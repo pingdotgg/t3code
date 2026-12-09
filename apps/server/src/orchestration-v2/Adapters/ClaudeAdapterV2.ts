@@ -7,6 +7,7 @@ import {
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
 import { repeatsAttachmentPrompt } from "./promptSuggestion.ts";
 import { claudeTaskOutputRoot, tailClaudeTaskOutput } from "./ClaudeTaskOutputTail.ts";
+import { classifyDeleteCommand } from "./deleteGuard.ts";
 import {
   dynamicToolTitle,
   formatReadToolLabel,
@@ -2689,6 +2690,48 @@ const subagentDeviceInstructions: HookCallback = () =>
     },
   });
 
+const CLAUDE_FILES_TRASH_INSTRUCTIONS = `
+### Deleting files outside the workspace
+
+To delete files or directories outside the workspace, use the \`files_trash\` MCP tool (moves them to the Windows Recycle Bin with user approval) instead of shell delete commands.
+`;
+
+function makeDeleteGuardHook(
+  roots: ReadonlyArray<string>,
+  platform: NodeJS.Platform,
+): HookCallback {
+  return (hookInput) => {
+    if (hookInput.hook_event_name !== "PreToolUse") return Promise.resolve({});
+    const command =
+      typeof hookInput.tool_input === "string"
+        ? hookInput.tool_input
+        : typeof hookInput.tool_input === "object" &&
+            hookInput.tool_input !== null &&
+            "command" in hookInput.tool_input &&
+            typeof (hookInput.tool_input as { readonly command?: unknown }).command === "string"
+          ? (hookInput.tool_input as { readonly command: string }).command
+          : "";
+    if (command.trim().length === 0) return Promise.resolve({});
+    const verdict = classifyDeleteCommand({
+      command,
+      hookCwd: hookInput.cwd,
+      roots,
+      platform,
+    });
+    if (verdict.kind !== "deny") return Promise.resolve({});
+    return Promise.resolve({
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse" as const,
+        permissionDecision: "deny" as const,
+        permissionDecisionReason:
+          `Delete guard blocked this command (${verdict.reason}). ` +
+          "Use the `files_trash` MCP tool for deletes outside the workspace (moves files to the Recycle Bin with approval). " +
+          "If deleting files inside the workspace, re-run with explicit literal paths inside the workspace.",
+      },
+    });
+  };
+}
+
 export function makeClaudeQueryOptions(input: {
   readonly modelSelection: ModelSelection;
   readonly modelCatalog?: ClaudeModelCatalog;
@@ -2708,6 +2751,10 @@ export function makeClaudeQueryOptions(input: {
   readonly agentFeedback?: AgentFeedbackMode;
   /** The thread's T3 MCP session holds the `device` capability. */
   readonly deviceToolsAvailable?: boolean;
+  /** The thread's T3 MCP session holds the `files-trash` capability (Windows). */
+  readonly filesTrashAvailable?: boolean;
+  /** Override host platform for the PreToolUse delete guard (defaults to `process.platform`). */
+  readonly platform?: NodeJS.Platform;
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
   readonly disallowedTools?: ReadonlyArray<string>;
@@ -2811,6 +2858,16 @@ export function makeClaudeQueryOptions(input: {
           },
         } as ClaudeSdkSettings);
   const deviceInstructions = input.mcpServers !== undefined && input.deviceToolsAvailable === true;
+  const filesTrashInstructions =
+    input.mcpServers !== undefined && input.filesTrashAvailable === true;
+  const deleteGuardRoots = [
+    ...(input.cwd === null ? [] : [input.cwd]),
+    ...(input.workspace?.extraRoots ?? []),
+  ];
+  const deleteGuardHook = makeDeleteGuardHook(
+    deleteGuardRoots,
+    input.platform ?? HostProcess.Platform.defaultValue(),
+  );
   const agentFeedback = input.mcpServers === undefined ? "off" : (input.agentFeedback ?? "off");
   const options: ClaudeAgentSdkQueryOptions = {
     model: compiledSelection.apiModelId,
@@ -2875,22 +2932,24 @@ export function makeClaudeQueryOptions(input: {
             : T3_CODE_ORCHESTRATION_INSTRUCTIONS +
               CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
               CLAUDE_SEND_TO_USER_INSTRUCTIONS +
+              (filesTrashInstructions ? CLAUDE_FILES_TRASH_INSTRUCTIONS : "") +
               (deviceInstructions
                 ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
                 : "")),
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
-    ...(deviceInstructions || input.onStop !== undefined
-      ? {
-          hooks: {
-            ...(deviceInstructions
-              ? { SubagentStart: [{ hooks: [subagentDeviceInstructions] }] }
-              : {}),
-            ...(input.onStop === undefined ? {} : { Stop: [{ hooks: [input.onStop] }] }),
-          },
-        }
-      : {}),
+    hooks: {
+      PreToolUse: [
+        {
+          matcher: "Bash|PowerShell|Monitor",
+          onFailure: "block",
+          hooks: [deleteGuardHook],
+        },
+      ],
+      ...(deviceInstructions ? { SubagentStart: [{ hooks: [subagentDeviceInstructions] }] } : {}),
+      ...(input.onStop === undefined ? {} : { Stop: [{ hooks: [input.onStop] }] }),
+    },
     ...(pluginDirectories.length === 0
       ? {}
       : { plugins: pluginDirectories.map((path) => ({ type: "local" as const, path })) }),
@@ -15079,6 +15138,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? {}
               : { mcpServers: mcpOverrides.mcpServers }),
             deviceToolsAvailable: mcpSession?.capabilities?.has("device") === true,
+            filesTrashAvailable: mcpSession?.capabilities?.has("files-trash") === true,
+            platform: yield* HostProcess.Platform,
             permissionMode: queryPolicy.permissionMode,
             ...(queryPolicy.allowDangerouslySkipPermissions === undefined
               ? {}
