@@ -196,7 +196,14 @@ function parseAntigravityCliVersion(output: string): string | null {
 
 /** Hashes `env`, or only the keys that differ from `base`; null when nothing differs. */
 function hashProbeEnvironment(env: NodeJS.ProcessEnv, base?: NodeJS.ProcessEnv): string | null {
-  const keys = base === undefined ? Object.keys(env) : Object.keys({ ...base, ...env });
+  if (env === base) return null;
+  // Spreading process.env reads every value; list its keys alone and read values once below.
+  const keys =
+    base === undefined
+      ? Object.keys(env)
+      : [...new Set([...Reflect.ownKeys(base), ...Reflect.ownKeys(env)])].filter(
+          (key): key is string => typeof key === "string",
+        );
   const entries = keys
     .filter((key) => (base === undefined ? env[key] !== undefined : env[key] !== base[key]))
     .toSorted()
@@ -667,6 +674,17 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     Effect.orElseSucceed(() => ({ output: null, retryable: true })),
   );
 
+  // Hashing reads every process.env value, each a scan of the environment. Launcher results
+  // expire after their TTL and rerun with the live env, so an env object's hash can be reused.
+  const launcherEnvironmentHashes = new WeakMap<NodeJS.ProcessEnv, string | null>();
+  const launcherEnvironmentHash = (processEnvironment: NodeJS.ProcessEnv) => {
+    const cached = launcherEnvironmentHashes.get(processEnvironment);
+    if (cached !== undefined) return cached;
+    const hash = hashProbeEnvironment(processEnvironment);
+    launcherEnvironmentHashes.set(processEnvironment, hash);
+    return hash;
+  };
+
   const probeExternalVersion = Effect.fn("AntigravityInstallation.probeExternalVersion")(
     function* (
       executablePath: string,
@@ -678,7 +696,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       // Instances share this cache, so scope results to what can change them: the whole env for
       // launchers, and an instance's env overrides (such as LD_LIBRARY_PATH) for native binaries.
       const envHash = launcher
-        ? hashProbeEnvironment(processEnvironment)
+        ? launcherEnvironmentHash(processEnvironment)
         : hashProbeEnvironment(processEnvironment, environment);
       const fingerprint = localBinaryFingerprint({ realExecutablePath, info, extra: envHash });
       const probed = yield* localProbeCache.probe({
@@ -754,14 +772,23 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       const resolved = yield* commandPath(command, processEnvironment);
       return resolved === null ? [] : [resolved];
     }
-    const pathValue =
-      platform === "win32"
-        ? Object.entries(processEnvironment).findLast(([key]) => key.toUpperCase() === "PATH")?.[1]
-        : processEnvironment.PATH;
+    // Copy only what the PATH search reads: copying process.env scans the environment per key.
+    const searchEnvironment: NodeJS.ProcessEnv = {};
+    let pathValue: string | undefined;
+    if (platform === "win32") {
+      const keys = Object.keys(processEnvironment);
+      const pathKey = keys.findLast((key) => key.toUpperCase() === "PATH");
+      pathValue = pathKey === undefined ? undefined : processEnvironment[pathKey];
+      for (const key of keys) {
+        if (key.toUpperCase() === "PATHEXT") searchEnvironment[key] = processEnvironment[key];
+      }
+    } else {
+      pathValue = processEnvironment.PATH;
+    }
     const candidates: string[] = [];
     for (const entry of (pathValue ?? "").split(platform === "win32" ? ";" : ":")) {
       if (entry.length === 0) continue;
-      const resolved = yield* commandPath(command, { ...processEnvironment, PATH: entry });
+      const resolved = yield* commandPath(command, { ...searchEnvironment, PATH: entry });
       if (resolved !== null) candidates.push(resolved);
     }
     return candidates;

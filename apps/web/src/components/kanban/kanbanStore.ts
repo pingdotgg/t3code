@@ -150,15 +150,6 @@ interface KanbanStoreState {
   recordActivity: (entry: Omit<KanbanActivityEntry, "id" | "at">) => void;
   markActivitySeen: () => void;
   clearActivity: () => void;
-  /** Groups the user made in the sidebar; a thread sits in one group at most. */
-  readonly sidebarGroups: ReadonlyArray<SidebarThreadGroup>;
-  createSidebarGroup: (name: string, threadKeys: ReadonlyArray<string>) => void;
-  renameSidebarGroup: (id: string, name: string) => void;
-  toggleSidebarGroup: (id: string) => void;
-  /** The group goes; its threads go back to their place in the sidebar. */
-  deleteSidebarGroup: (id: string) => void;
-  /** Null takes the threads out of every group. */
-  moveToSidebarGroup: (id: string | null, threadKeys: ReadonlyArray<string>) => void;
   /** Adds a card to Backlog, or to `column` as if it were dragged there. */
   addCard: (input: KanbanCardContent, column?: KanbanColumnId) => string;
   updateCard: (id: string, input: KanbanCardContent) => void;
@@ -302,42 +293,6 @@ function decodeActivity(value: unknown): KanbanActivityEntry[] {
     ];
   });
 }
-
-export interface SidebarThreadGroup {
-  readonly id: string;
-  readonly name: string;
-  readonly collapsed: boolean;
-  readonly threadKeys: ReadonlyArray<string>;
-}
-
-function decodeSidebarGroups(value: unknown): SidebarThreadGroup[] {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((raw: unknown) => {
-    if (typeof raw !== "object" || raw === null) return [];
-    const { id, name, collapsed, threadKeys } = raw as Record<string, unknown>;
-    if (typeof id !== "string" || typeof name !== "string") return [];
-    return [
-      {
-        id,
-        name,
-        collapsed: collapsed === true,
-        threadKeys: Array.isArray(threadKeys)
-          ? threadKeys.filter((key): key is string => typeof key === "string")
-          : [],
-      },
-    ];
-  });
-}
-
-const withoutThreads = (
-  groups: ReadonlyArray<SidebarThreadGroup>,
-  threadKeys: ReadonlyArray<string>,
-): SidebarThreadGroup[] =>
-  groups.map((group) =>
-    group.threadKeys.some((key) => threadKeys.includes(key))
-      ? { ...group, threadKeys: group.threadKeys.filter((key) => !threadKeys.includes(key)) }
-      : group,
-  );
 
 export interface KanbanMergeRequestFeedback {
   readonly at: string;
@@ -520,7 +475,6 @@ export const useKanbanStore = create<KanbanStoreState>()(
       mergeRequestSummaries: {},
       authoredSnapshots: {},
       mergeRequestFeedback: {},
-      sidebarGroups: [],
       activity: [],
       activitySeenAt: null,
       cardSteps: {},
@@ -546,35 +500,6 @@ export const useKanbanStore = create<KanbanStoreState>()(
         })),
       markActivitySeen: () => set({ activitySeenAt: new Date().toISOString() }),
       clearActivity: () => set({ activity: [] }),
-      createSidebarGroup: (name, threadKeys) =>
-        set((state) => ({
-          sidebarGroups: [
-            ...withoutThreads(state.sidebarGroups, threadKeys),
-            { id: randomUUID(), name: name.trim(), collapsed: false, threadKeys: [...threadKeys] },
-          ],
-        })),
-      renameSidebarGroup: (id, name) =>
-        set((state) => ({
-          sidebarGroups: state.sidebarGroups.map((group) =>
-            group.id === id ? { ...group, name: name.trim() } : group,
-          ),
-        })),
-      toggleSidebarGroup: (id) =>
-        set((state) => ({
-          sidebarGroups: state.sidebarGroups.map((group) =>
-            group.id === id ? { ...group, collapsed: !group.collapsed } : group,
-          ),
-        })),
-      deleteSidebarGroup: (id) =>
-        set((state) => ({ sidebarGroups: state.sidebarGroups.filter((group) => group.id !== id) })),
-      moveToSidebarGroup: (id, threadKeys) =>
-        set((state) => ({
-          sidebarGroups: withoutThreads(state.sidebarGroups, threadKeys).map((group) =>
-            group.id === id
-              ? { ...group, threadKeys: [...group.threadKeys, ...threadKeys] }
-              : group,
-          ),
-        })),
       addMergeRequestFeedback: (url, feedback) =>
         set((state) => {
           const previous = state.mergeRequestFeedback[url];
@@ -739,7 +664,6 @@ export const useKanbanStore = create<KanbanStoreState>()(
           mergeRequestSummaries: decodeMergeRequestSummaries(value.mergeRequestSummaries),
           authoredSnapshots: decodeAuthoredSnapshots(value.authoredSnapshots),
           mergeRequestFeedback: decodeFeedback(value.mergeRequestFeedback),
-          sidebarGroups: decodeSidebarGroups(value.sidebarGroups),
           activity: decodeActivity(value.activity),
           activitySeenAt: typeof value.activitySeenAt === "string" ? value.activitySeenAt : null,
           cardSteps: decodeCardSteps(value.cardSteps),
@@ -761,7 +685,6 @@ export const useKanbanStore = create<KanbanStoreState>()(
           mergeRequestSummaries: decodeMergeRequestSummaries(value.mergeRequestSummaries),
           authoredSnapshots: decodeAuthoredSnapshots(value.authoredSnapshots),
           mergeRequestFeedback: decodeFeedback(value.mergeRequestFeedback),
-          sidebarGroups: decodeSidebarGroups(value.sidebarGroups),
           activity: decodeActivity(value.activity),
           activitySeenAt: typeof value.activitySeenAt === "string" ? value.activitySeenAt : null,
           cardSteps: decodeCardSteps(value.cardSteps),
@@ -780,7 +703,6 @@ export const useKanbanStore = create<KanbanStoreState>()(
         mergeRequestSummaries,
         authoredSnapshots,
         mergeRequestFeedback,
-        sidebarGroups,
         activity,
         activitySeenAt,
         cardSteps,
@@ -797,7 +719,6 @@ export const useKanbanStore = create<KanbanStoreState>()(
         mergeRequestSummaries,
         authoredSnapshots,
         mergeRequestFeedback,
-        sidebarGroups,
         activity,
         activitySeenAt,
         cardSteps,
