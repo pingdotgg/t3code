@@ -1,73 +1,30 @@
-import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
+import { MACHINE_SYMBOLS } from "@t2code/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
-import { appThreadOpens } from "@t3tools/client-runtime/state/thread-search";
-import {
-  type ComposerEnvironmentCandidate,
-  matchComposerEnvironmentItems,
-  matchComposerProjectItems,
-  matchComposerThreadItems,
-} from "@t3tools/client-runtime/composerThreadItems";
-import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
-import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
-import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
-import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
-import {
-  formatComposerModelMention,
-  rankComposerModelMentions,
-} from "@t3tools/client-runtime/composer-model-mentions";
-import {
-  dedupeProviderSkillsByName,
-  dedupeSlashMenuItems,
-  getProviderSkillsForSlashMenu,
-  getProviderSlashCommandsForSlashMenu,
-  isProviderSkillUserInvocable,
-  providerSkillHasFile,
-  providerSkillSearchText,
-  type ProviderSkillSourceKind,
-  resolveProviderSkillSourceKind,
-  resolveProviderSkillsForCwd,
-  resolveProviderSlashCommandsForCwd,
-} from "@t3tools/client-runtime/providerSkills";
-import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type {
-  ComposerContextRecord,
-  PullRequestContextMetadata,
-} from "@t3tools/contracts/composerContext";
-import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ProjectSearchEntriesResult } from "@t3tools/contracts/project";
-import type { PullRequestListResult } from "@t3tools/contracts/pullRequest";
-import {
-  resolveEnvironmentMachineKind,
-  type ServerProvider,
-  type ServerProviderSkill,
-  type ServerProviderSlashCommand,
-} from "@t3tools/contracts/server";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
-import {
-  composerPullRequestsFromLinks,
-  filterComposerPullRequestMatches,
-  withLinkedComposerPullRequestsFirst,
-} from "@t3tools/shared/composerPullRequestMatches";
-import {
-  formatComposerContextReference,
-  threadContextRecord,
-} from "@t3tools/shared/composerContextReferences";
-import {
-  type ComposerTrigger,
-  type ComposerTriggerKind,
-  serializeComposerFileLink,
-} from "@t3tools/shared/composerTrigger";
-import { sanitizeComposerContextLabel } from "@t3tools/shared/composerContextReferences";
-import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
-import { foldSearchText } from "@t3tools/shared/path";
-import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
-import {
-  insertRankedSearchResult,
-  normalizeSearchQuery,
-  scoreQueryMatch,
-} from "@t3tools/shared/searchRanking";
-import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
+import { appThreadOpens } from "@t2code/client-runtime/state/thread-search";
+import { type ComposerEnvironmentCandidate, matchComposerEnvironmentItems, matchComposerProjectItems, matchComposerThreadItems } from "@t2code/client-runtime/composerThreadItems";
+import { offersLinkedEnvironments } from "@t2code/client-runtime/link-request";
+import { projectPanelPath } from "@t2code/client-runtime/project-entry-path";
+import { pullRequestComposerContext } from "@t2code/client-runtime/pull-request-agent-tasks";
+import { threadPullRequestKeyOf } from "@t2code/client-runtime/thread-pull-requests";
+import { formatComposerModelMention, rankComposerModelMentions } from "@t2code/client-runtime/composer-model-mentions";
+import { dedupeProviderSkillsByName, getProviderSkillsForSlashMenu, getProviderSlashCommandsForSlashMenu, isProviderSkillUserInvocable, providerSkillHasFile, providerSkillSearchText, type ProviderSkillSourceKind, resolveProviderSkillSourceKind, resolveProviderSkillsForCwd, resolveProviderSlashCommandsForCwd } from "@t2code/client-runtime/providerSkills";
+import { AuthFilesystemReadScope } from "@t2code/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import type { ComposerContextRecord, PullRequestContextMetadata } from "@t2code/contracts/composerContext";
+import type { EnvironmentMachineKind, ScopedThreadRef } from "@t2code/contracts/environment";
+import type { ProjectSearchEntriesResult } from "@t2code/contracts/project";
+import type { PullRequestListResult } from "@t2code/contracts/pullRequest";
+import { resolveEnvironmentMachineKind, type ServerProvider, type ServerProviderSkill, type ServerProviderSlashCommand } from "@t2code/contracts/server";
+import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
+import { composerPullRequestsFromLinks, filterComposerPullRequestMatches, withLinkedComposerPullRequestsFirst } from "@t2code/shared/composerPullRequestMatches";
+import { formatComposerContextReference, threadContextRecord } from "@t2code/shared/composerContextReferences";
+import { type ComposerTrigger, type ComposerTriggerKind, serializeComposerFileLink } from "@t2code/shared/composerTrigger";
+import { sanitizeComposerContextLabel } from "@t2code/shared/composerContextReferences";
+import { formatProviderSkillDisplayName } from "@t2code/shared/inlineSkills";
+import { foldSearchText } from "@t2code/shared/path";
+import { foldPullRequestCompletionSearch } from "@t2code/shared/pullRequestComposerTrigger";
+import { insertRankedSearchResult, normalizeSearchQuery, scoreQueryMatch } from "@t2code/shared/searchRanking";
+import { USAGE_LIMITS_COMMAND } from "@t2code/shared/usageLimits";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -84,24 +41,14 @@ import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { randomUUID } from "../../platform/native.ts";
 import { draftImportsPending, readDraftAttachments } from "../../state/composerAttachments.ts";
-import {
-  addComposerDraftRecord,
-  composerDraftContext,
-  readComposerDraft,
-  setFreshSessionPending,
-} from "../../state/composerDrafts.ts";
+import { addComposerDraftRecord, composerDraftContext, readComposerDraft, setFreshSessionPending } from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { formatQueryError, pullRequests } from "../../state/forge.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { providerWorkspaceSnapshotRefresh } from "../../state/providerWorkspace.ts";
-import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
-import {
-  environmentProjects,
-  environmentThreadDetails,
-  environmentThreadShells,
-} from "../../state/threads.ts";
+import { environmentProjects, environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
@@ -123,7 +70,7 @@ type CommandItem =
     }
   | {
       readonly id: string;
-      /** T3's own commands, which the composer runs rather than sends. */
+      /** T2's own commands, which the composer runs rather than sends. */
       readonly type: "command";
       readonly command: "side" | "btw" | "clear" | "fork" | "usage" | "secret";
       readonly label: string;
@@ -190,6 +137,7 @@ export type ComposerMenuEdit = (
 /** `:skill-name`: reads the local skill file and puts its instructions in place of the trigger. */
 export type ComposerSkillExpand = (trigger: ComposerTrigger, skillPath: string) => void;
 
+const IDLE_REFRESH = Atom.make<unknown>(null);
 const NO_PROJECT = Atom.make(null);
 const NO_WORKTREE = Atom.make<string | null>(null);
 const NO_ENTRIES = Atom.make(AsyncResult.initial<ProjectSearchEntriesResult, never>(false));
@@ -275,10 +223,9 @@ const PULL_REQUEST_STATE_LABELS = {
   merged: msg({ context: "pull request state" })`merged`,
 } as const;
 
-/** `/`: apps/mobile's T3 and provider commands, then skills. */
+/** `/`: apps/mobile's T2 and provider commands, then skills. */
 function slashItems(input: {
   readonly trigger: ComposerTrigger;
-  readonly atPromptStart: boolean;
   readonly provider: ServerProvider | null;
   readonly cwd: string | null;
   readonly hasThread: boolean;
@@ -327,11 +274,10 @@ function slashItems(input: {
   if (input.atPromptStart && input.local.offersFreshSession) {
     local("clear", resolve(msg("Start a fresh session")));
   }
-  if (input.atPromptStart && input.provider) {
+  if (input.trigger.rangeStart === 0 && input.provider) {
     const commands = getProviderSlashCommandsForSlashMenu(
       resolveProviderSlashCommandsForCwd(input.provider, input.cwd),
       visibleSkills,
-      input.provider.driver,
     );
     for (const command of commands) {
       if (!foldSearchText(command.name).includes(query)) continue;
@@ -362,16 +308,11 @@ function slashItems(input: {
     })
     .sort((left, right) => left.score - right.score)
     .map(({ skill }) => skillItem(skill, `skill:${skill.name}`));
-  return dedupeSlashMenuItems([...items, ...ranked]);
+  return [...items, ...ranked];
 }
 
 /** `$`: apps/mobile's skill ranking, 20 at most. */
-function skillItems(
-  trigger: ComposerTrigger,
-  provider: ServerProvider | null,
-  cwd: string | null,
-  expandsSkillText: boolean,
-) {
+function skillItems(trigger: ComposerTrigger, provider: ServerProvider | null, cwd: string | null) {
   const skills = dedupeProviderSkillsByName(
     (provider ? resolveProviderSkillsForCwd(provider, cwd) : []).filter(
       isProviderSkillUserInvocable,
@@ -460,7 +401,6 @@ function modelItems(
     query,
     (option) => ({
       name: option.label,
-      slug: option.selection.model,
       driverKind: option.driver,
       providerDisplayName: option.providerLabel,
     }),
@@ -757,7 +697,6 @@ function MenuPopover(props: {
   readonly threadRef: ScopedThreadRef;
   readonly draftKey: string;
   readonly trigger: ComposerTrigger;
-  readonly atPromptStart: boolean;
   readonly provider: ServerProvider | null;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly options: ReadonlyArray<ModelOption>;
@@ -767,7 +706,6 @@ function MenuPopover(props: {
   readonly mentionsEnvironments: boolean;
   readonly projectId: ProjectId | null;
   readonly repository: string | null;
-  readonly expandsSkillText: boolean;
   readonly onEdit: ComposerMenuEdit;
   readonly onExpandSkill: ComposerSkillExpand;
   readonly onAddSecret: (() => void) | null;
@@ -833,7 +771,6 @@ function MenuPopover(props: {
     trigger.kind === "slash-command"
       ? slashItems({
           trigger,
-          atPromptStart: props.atPromptStart,
           provider: props.provider,
           cwd: props.cwd,
           hasThread: props.hasThread,
@@ -842,7 +779,7 @@ function MenuPopover(props: {
           resolve: m,
         })
       : trigger.kind === "skill"
-        ? skillItems(trigger, props.provider, props.cwd, props.expandsSkillText)
+        ? skillItems(trigger, props.provider, props.cwd)
         : trigger.kind === "pull-request"
           ? pullRequestSearch.entries.map((entry): CommandItem => ({
               id: `pr:${entry.projectId}:${threadPullRequestKeyOf(entry)}`,
@@ -947,12 +884,6 @@ function MenuPopover(props: {
       case "pull-request":
         attach(pullRequestComposerContext(item.pullRequest, randomUUID()));
         return;
-      case "skill":
-        if (props.expandsSkillText) {
-          props.onExpandSkill(trigger, item.skill.path);
-          return;
-        }
-        break;
       default:
         break;
     }
@@ -1040,14 +971,9 @@ function MenuPopover(props: {
 
 const NO_SHELL = Atom.make(null);
 
-const WORKSPACE_REFRESH_DEFER_MS = 500;
-
 /** The project a composer's thread belongs to and the checkout its files and skills come from. */
-export function useComposerWorkspace(
-  threadRef: ScopedThreadRef,
-  hasThread: boolean,
-  picks: ReturnType<typeof useThreadPicks>,
-) {
+export function useComposerWorkspace(threadRef: ScopedThreadRef, hasThread: boolean) {
+  const picks = useThreadPicks(threadRef);
   const environmentId = threadRef.environmentId;
   const project = useAtomValue(
     picks.projectId
@@ -1073,16 +999,8 @@ export const ComposerCommandMenu = memo(
     readonly draftKey: string;
     /** Null hides the popover. */
     readonly trigger: ComposerTrigger | null;
-    /** Whether only whitespace comes before the trigger in the draft. */
-    readonly atPromptStart: boolean;
-    /** Whether the trigger is `:skill-name`, which inserts a skill's text instead of invoking it. */
-    readonly expandsSkillText: boolean;
     /** Whether the composer is an existing thread's rather than a new-thread draft's. */
     readonly hasThread: boolean;
-    readonly picks: ReturnType<typeof useThreadPicks>;
-    readonly local: LocalCommands;
-    readonly project: ReturnType<typeof useComposerWorkspace>["project"];
-    readonly cwd: string | null;
     /** Must keep its identity across renders. */
     readonly onEdit: ComposerMenuEdit;
     /** Must keep its identity across renders. */
@@ -1090,8 +1008,10 @@ export const ComposerCommandMenu = memo(
     /** Null where `/secret` is unavailable; otherwise must keep its identity across renders. */
     readonly onAddSecret: (() => void) | null;
   }) {
-    const { picks, local, project, cwd } = props;
+    const picks = useThreadPicks(props.threadRef);
+    const local = useComposerLocalCommands(props.threadRef, props.hasThread);
     const environmentId = props.threadRef.environmentId;
+    const { project, cwd } = useComposerWorkspace(props.threadRef, props.hasThread);
     const providers = picks.config?.providers ?? [];
     const provider =
       providers.find((candidate) => candidate.instanceId === picks.selection?.instanceId) ?? null;
@@ -1123,7 +1043,6 @@ export const ComposerCommandMenu = memo(
         threadRef={props.threadRef}
         draftKey={props.draftKey}
         trigger={props.trigger}
-        atPromptStart={props.atPromptStart}
         provider={provider}
         providers={providers}
         options={picks.options}
@@ -1133,7 +1052,6 @@ export const ComposerCommandMenu = memo(
         mentionsEnvironments={offersLinkedEnvironments(picks.config)}
         projectId={picks.config && project ? project.id : null}
         repository={project?.repositoryIdentity?.displayName ?? null}
-        expandsSkillText={props.expandsSkillText}
         onEdit={props.onEdit}
         onExpandSkill={props.onExpandSkill}
         onAddSecret={props.onAddSecret}

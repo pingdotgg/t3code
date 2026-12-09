@@ -1,4 +1,4 @@
-import { ModalScreen } from "app-t3uikit";
+import { ModalScreen } from "app-t2uikit";
 import {
   type ReactNode,
   useCallback,

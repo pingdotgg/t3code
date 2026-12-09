@@ -8,7 +8,7 @@ import { resolveServerBackgroundActivitySettings } from "@t2code/shared/backgrou
 import * as ServerSettings from "../serverSettings.ts";
 
 export class VcsAutomaticFetchInterval extends Context.Reference<Effect.Effect<Duration.Duration>>(
-  "@t2code/cli/vcs/VcsAutomaticFetchInterval",
+  "t2/vcs/VcsAutomaticFetchInterval",
   { defaultValue: () => Effect.succeed(DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL) },
 ) {}
 

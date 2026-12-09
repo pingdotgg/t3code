@@ -1,28 +1,7 @@
-import { TokenStore } from "@t3tools/client-runtime/authorization";
-import {
-  ConnectionTransientError,
-  CredentialStore,
-  makePullRequestRoutingPermissions,
-  ProfileStore,
-  PullRequestRoutingPermissions,
-} from "@t3tools/client-runtime/connection";
-import {
-  ConnectionCatalogDocument,
-  EMPTY_CONNECTION_CATALOG_DOCUMENT,
-  lastConnectedRoutesFromCatalog,
-  Persistence,
-  putRemoteDpopTokenInCatalog,
-  registerConnectionInCatalog,
-  removeCatalogValue,
-  forgetRemovedConnectionsInCatalog,
-  removeConnectionFromCatalog,
-  replaceCatalogValue,
-  setConnectionEnabledInCatalog,
-  setConnectionPinnedInCatalog,
-  setLastConnectedRouteInCatalog,
-  setRoutesInCatalog,
-} from "@t3tools/client-runtime/platform";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { TokenStore } from "@t2code/client-runtime/authorization";
+import { ConnectionTransientError, CredentialStore, makePullRequestRoutingPermissions, ProfileStore, PullRequestRoutingPermissions } from "@t2code/client-runtime/connection";
+import { ConnectionCatalogDocument, EMPTY_CONNECTION_CATALOG_DOCUMENT, lastConnectedRoutesFromCatalog, Persistence, putRemoteDpopTokenInCatalog, registerConnectionInCatalog, removeCatalogValue, forgetRemovedConnectionsInCatalog, removeConnectionFromCatalog, replaceCatalogValue, setConnectionEnabledInCatalog, setConnectionPinnedInCatalog, setLastConnectedRouteInCatalog, setRoutesInCatalog } from "@t2code/client-runtime/platform";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -33,10 +12,10 @@ import * as Semaphore from "effect/Semaphore";
 import { msg } from "gt-i18n";
 
 import { m as mNow } from "../i18n/messages.ts";
-import { randomUUID, t3Platform } from "../platform/native.ts";
+import { randomUUID, t2Platform } from "../platform/native.ts";
 import { markStartupPhase } from "../platform/startupTrace.ts";
 
-const CONNECTION_CATALOG_KEY = "t3code.connection-catalog.v1";
+const CONNECTION_CATALOG_KEY = "t2code.connection-catalog.v1";
 
 // Re-pairing and relay sign-out both erase removal records. Bind queued chats to one
 // registration instead, keeping its id through route changes but not removal.
@@ -75,7 +54,7 @@ const makeCatalog = Effect.gen(function* () {
     const raw = yield* Effect.try({
       try: () => {
         markStartupPhase("Connection catalog read started");
-        const item = t3Platform().getSecureItem(CONNECTION_CATALOG_KEY);
+        const item = t2Platform().getSecureItem(CONNECTION_CATALOG_KEY);
         markStartupPhase("Connection catalog read finished");
         return item;
       },
@@ -97,7 +76,7 @@ const makeCatalog = Effect.gen(function* () {
         const next = transform(yield* load);
         const raw = yield* encodeCatalog(next).pipe(Effect.mapError(catalogError("encode")));
         yield* Effect.try({
-          try: () => t3Platform().setSecureItem(CONNECTION_CATALOG_KEY, raw),
+          try: () => t2Platform().setSecureItem(CONNECTION_CATALOG_KEY, raw),
           catch: catalogError("save"),
         });
         yield* Ref.set(cached, Option.some(next));
@@ -123,7 +102,7 @@ const targetError = (operation: TargetOperation) => (error: ConnectionTransientE
 export class OutboxPairings extends Context.Service<
   OutboxPairings,
   Effect.Effect<ReadonlyMap<EnvironmentId, string | null>, ConnectionTransientError>
->()("@t3tools/mobile-nitro/connection/storage/OutboxPairings") {}
+>()("@t2code/mobile-nitro/connection/storage/OutboxPairings") {}
 
 export const layer = Layer.effectContext(
   Effect.gen(function* () {

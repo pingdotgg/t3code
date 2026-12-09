@@ -1,9 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { DeviceScreenSize } from "@t3tools/client-runtime/device/stream";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { PreviewStreamViewport } from "@t3tools/client-runtime/preview/server-browser-stream";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { FILL_PREVIEW_VIEWPORT } from "@t3tools/contracts/preview";
+import type { DeviceScreenSize } from "@t2code/client-runtime/device/stream";
+import { scopedThreadKey } from "@t2code/client-runtime/environment";
+import type { PreviewStreamViewport } from "@t2code/client-runtime/preview/server-browser-stream";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import { FILL_PREVIEW_VIEWPORT } from "@t2code/contracts/preview";
 import * as Atom from "effect/reactivity/Atom";
 import { create } from "zustand";
 
@@ -11,22 +11,12 @@ import { useBrowserSurfaceStore } from "~/browser/browserSurfaceStore";
 import { rendersServerTabNatively } from "~/browser/previewRuntime";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { useBrowserLayoutZoomFactor } from "~/browser/useBrowserLayoutZoomFactor";
-import {
-  type PreviewMiniPlayerSource,
-  type PreviewMiniPlayerState,
-  browserMiniPlayerSource,
-  previewMiniPlayerSourceKey,
-  previewMiniPlayerSourceThreadRef,
-} from "~/previewMiniPlayerStore";
+import { type PreviewMiniPlayerSource, type PreviewMiniPlayerState, browserMiniPlayerSource, previewMiniPlayerSourceKey, previewMiniPlayerSourceThreadRef } from "~/previewMiniPlayerStore";
 import { useThreadPreviewState } from "~/previewStateStore";
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import type { ChatCanvasPreview } from "../chat/chatCanvasLayout";
 import { deviceScreenKey, deviceStreamScreenAtom } from "../device/deviceStreamScreen";
-import {
-  type PreviewMiniPlayerSourceSize,
-  resolveDeviceMiniPlayerSourceSize,
-  resolvePreviewMiniPlayerSourceSize,
-} from "./previewMiniPlayerLayout";
+import { type PreviewMiniPlayerSourceSize, resolveDeviceMiniPlayerSourceSize, resolvePreviewMiniPlayerSourceSize } from "./previewMiniPlayerLayout";
 
 // What the stream reports about its source. It lives outside the player so the
 // chat canvas lays out the frame from the same source size the player uses. One

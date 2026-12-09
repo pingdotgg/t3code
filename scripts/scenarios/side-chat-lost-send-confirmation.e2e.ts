@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./t2.ts";
 
 declare global {
   interface Window {
@@ -13,13 +13,13 @@ declare global {
 test(
   "An accepted side chat does not come back as an unsent prompt after reconnecting",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo");
-    await t3.open();
+  async ({ t2, app, browser, screen }) => {
+    const project = await t2.project("demo");
+    await t2.open();
     await browser.locator("[data-chat-provider-model-picker-label]").first().tap();
     await screen.getByRole("option", /Multi turn/).waitFor();
     await browser.keyboard.press("Escape");
-    const parent = await t3.thread({ project, title: "Main work", messages: ["Start"] });
+    const parent = await t2.thread({ project, title: "Main work", messages: ["Start"] });
     await browser.addInitScript(() => {
       const sendReply = Promise.withResolvers<string>();
       const reconnected = Promise.withResolvers<void>();
@@ -75,7 +75,7 @@ test(
       };
     });
 
-    await t3.open(parent);
+    await t2.open(parent);
     await screen.getByText("first fixture turn complete", { exact: false }).waitFor();
     const composer = screen.getByRole("textbox", "Message Main work");
     const prompt = "/side What should we check?";

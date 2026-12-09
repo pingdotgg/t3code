@@ -1,4 +1,4 @@
-import { foldSearchQuery, rankSearchItems, scoreSearchTerms } from "@t3tools/shared/paletteSearch";
+import { foldSearchQuery, rankSearchItems, scoreSearchTerms } from "@t2code/shared/paletteSearch";
 import type { Msg } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";

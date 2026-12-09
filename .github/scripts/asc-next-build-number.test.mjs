@@ -117,7 +117,7 @@ NodeTest.test(
     };
 
     const versions = await fetchAscBuildNumbers({
-      bundleId: "com.t3tools.nitrotrial",
+      bundleId: "com.t2tools.nitrotrial",
       token: "test-jwt",
       fetchImpl,
     });
@@ -125,7 +125,7 @@ NodeTest.test(
     NodeAssert.equal(requested.length, 2);
     NodeAssert.equal(
       requested[0].url,
-      "https://api.appstoreconnect.apple.com/v1/apps?filter[bundleId]=com.t3tools.nitrotrial",
+      "https://api.appstoreconnect.apple.com/v1/apps?filter[bundleId]=com.t2tools.nitrotrial",
     );
     NodeAssert.equal(requested[0].auth, "Bearer test-jwt");
     NodeAssert.equal(
@@ -140,15 +140,15 @@ NodeTest.test(
   async () => {
     await NodeAssert.rejects(
       fetchAscBuildNumbers({
-        bundleId: "com.t3tools.missing",
+        bundleId: "com.t2tools.missing",
         token: "test-jwt",
         fetchImpl: async () => new Response(JSON.stringify({ data: [] }), { status: 200 }),
       }),
-      /No App Store Connect app found for bundleId "com\.t3tools\.missing"/,
+      /No App Store Connect app found for bundleId "com\.t2tools\.missing"/,
     );
     await NodeAssert.rejects(
       fetchAscBuildNumbers({
-        bundleId: "com.t3tools.nitrotrial",
+        bundleId: "com.t2tools.nitrotrial",
         token: "test-jwt",
         fetchImpl: async () => new Response("unauthorized", { status: 401 }),
       }),
@@ -176,7 +176,7 @@ NodeTest.test(
       const pbxprojPath = NodePath.join(dir, "project.pbxproj");
       NodeFS.writeFileSync(pbxprojPath, "CURRENT_PROJECT_VERSION = 47;\n");
       const next = await resolveNextBuildNumber({
-        bundleId: "com.t3tools.nitrotrial",
+        bundleId: "com.t2tools.nitrotrial",
         pbxprojPath,
         keyId: "KEY1234567",
         issuerId: "11111111-2222-3333-4444-555555555555",

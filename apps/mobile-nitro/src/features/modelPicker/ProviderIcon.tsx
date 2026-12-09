@@ -1,10 +1,5 @@
-import {
-  normalizeProviderAccentColor,
-  providerAccentForegroundColor,
-  providerInstanceInitials,
-  providerInstanceTabMetrics,
-} from "@t3tools/client-runtime/state/provider-instance-display";
-import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts/acpRegistry";
+import { normalizeProviderAccentColor, providerAccentForegroundColor, providerInstanceInitials } from "@t2code/client-runtime/state/provider-instance-display";
+import { resolveOfficialAcpRegistryIconUrl } from "@t2code/contracts/acpRegistry";
 import { memo } from "react";
 import { Image, type ImageStyleProps, Text, View } from "nitro-ui-renderer";
 
@@ -23,6 +18,22 @@ function boxLayout(size: number) {
   return layout;
 }
 
+const BADGE_ANCHOR_LAYOUT = {
+  position: "absolute" as const,
+  right: -3,
+  bottom: -3,
+  width: 32,
+  alignItems: "flex-end" as const,
+};
+const BADGE_PILL_LAYOUT = {
+  height: 12,
+  minWidth: 12,
+  paddingLeft: 2,
+  paddingRight: 2,
+  borderWidth: 1,
+  alignItems: "center" as const,
+  justifyContent: "center" as const,
+};
 const OPACITY_STYLE_06 = { opacity: 0.6 } as const;
 const OPACITY_STYLE_03 = { opacity: 0.3 } as const;
 const acpStyleCache = new Map<string, ImageStyleProps>();
@@ -110,62 +121,48 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   readonly opacity?: number;
 }) {
   const theme = useTheme();
-  const isDarkMode = theme.appearance === "dark";
+  const iconOpacity = props.opacity === undefined ? 0.6 : 0.6 * props.opacity;
   if (!props.showBadge) {
     return (
       <ProviderIcon
         driver={props.driver}
         size={props.size}
         iconUrl={props.iconUrl}
-        opacity={props.opacity}
+        opacity={iconOpacity}
       />
     );
   }
   const accentColor = normalizeProviderAccentColor(props.accentColor);
-  const tab = providerInstanceTabMetrics(props.size);
   const badgeDim = props.opacity !== undefined && props.opacity !== 1;
   return (
-    <View layout={{ flexDirection: "row", alignItems: "flex-end" }}>
+    <View layout={boxLayout(props.size)}>
       <ProviderIcon
         driver={props.driver}
         size={props.size}
         iconUrl={props.iconUrl}
-        opacity={props.opacity}
+        opacity={iconOpacity}
       />
-      <View
-        layout={{
-          height: tab.height + tab.ring * 2,
-          paddingLeft: tab.paddingHorizontal,
-          paddingRight: tab.paddingHorizontal,
-          borderWidth: tab.ring,
-          marginLeft: -tab.overlap,
-          marginBottom: -tab.drop,
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-        style={{
-          background: accentColor ?? (isDarkMode ? "#454545" : "#e4e4e7"),
-          borderColor: theme.screen,
-          cornerRadius: tab.borderRadius + tab.ring,
-          ...(badgeDim ? { opacity: props.opacity } : {}),
-        }}
-      >
-        <Text
-          fontSize={tab.fontSize}
-          lineHeight={tab.height}
-          fontWeight="bold"
-          color={
-            accentColor
-              ? providerAccentForegroundColor(accentColor)
-              : isDarkMode
-                ? "#ffffff"
-                : "#171717"
-          }
-          numberOfLines={1}
-          iosRenderer="label"
+      <View layout={BADGE_ANCHOR_LAYOUT}>
+        <View
+          layout={BADGE_PILL_LAYOUT}
+          style={{
+            background: accentColor ?? theme.card,
+            borderColor: theme.screen,
+            cornerRadius: 6,
+            ...(badgeDim ? { opacity: props.opacity } : {}),
+          }}
         >
-          {providerInstanceInitials(props.displayName)}
-        </Text>
+          <Text
+            fontSize={7}
+            lineHeight={9}
+            fontWeight="semibold"
+            color={accentColor ? providerAccentForegroundColor(accentColor) : theme.muted}
+            numberOfLines={1}
+            iosRenderer="label"
+          >
+            {providerInstanceInitials(props.displayName)}
+          </Text>
+        </View>
       </View>
     </View>
   );

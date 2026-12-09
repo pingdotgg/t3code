@@ -67,7 +67,7 @@ const readLoopbackAuthorizationAction = Effect.fn(
   "cloud.cli_token.read_loopback_authorization_action",
 )(function* (input: Queue.Dequeue<Terminal.UserInput, Cause.Done>) {
   while (true) {
-    // oxlint-disable-next-line t3code/require-error-cause -- Queue's Done only says the input closed; the library QuitError takes no cause
+    // oxlint-disable-next-line t2code/require-error-cause -- Queue's Done only says the input closed; the library QuitError takes no cause
     const event = yield* Queue.take(input).pipe(Effect.mapError(() => new Terminal.QuitError({})));
     const keyName = event.key.name.toLowerCase();
     if (!event.key.ctrl && !event.key.meta && keyName === "h") {
@@ -286,7 +286,7 @@ export class CloudCliTokenManager extends Context.Service<
     readonly store: (token: PersistedToken) => Effect.Effect<void, CloudCliTokenManagerError>;
     readonly clear: Effect.Effect<void, CloudCliTokenManagerError>;
   }
->()("@t2code/cli/cloud/CliTokenManager/CloudCliTokenManager") {}
+>()("t2/cloud/CliTokenManager/CloudCliTokenManager") {}
 
 function stringToBytes(value: string): Uint8Array {
   return new TextEncoder().encode(value);

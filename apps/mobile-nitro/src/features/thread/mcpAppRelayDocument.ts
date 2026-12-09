@@ -1,14 +1,14 @@
-import { MCP_APP_DOCUMENT_MESSAGE, MCP_APP_DOCUMENT_TIMEOUT_MS } from "@t3tools/shared/mcpApp";
+import { MCP_APP_DOCUMENT_MESSAGE, MCP_APP_DOCUMENT_TIMEOUT_MS } from "@t2code/shared/mcpApp";
 
 /**
  * apps/mobile's mcpAppRelayDocument. Android exposes ReactNativeWebView to every frame; only the
- * relay knows the secret and can attest activation. Host messages arrive as `{t3Host}` events this
+ * relay knows the secret and can attest activation. Host messages arrive as `{t2Host}` events this
  * window posts to itself, a source no frame can claim. The frame is fixed because heights in flow,
  * `vh` included, are zero in the Android view.
  */
 export function mcpAppRelayDocument(src: string, allow: string, secret: string, proof: string) {
   const scriptValue = (value: string) => JSON.stringify(value).replace(/</g, "\\u003c");
-  // oxlint-disable-next-line t3code/no-untranslated-copy -- The relay contains only HTML and JavaScript.
+  // oxlint-disable-next-line t2code/no-untranslated-copy -- The relay contains only HTML and JavaScript.
   return `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
 <style>html,body{margin:0;height:100%;background:transparent}iframe{border:0;position:fixed;width:100%;height:100%}</style></head>
 <body><script>(function(){
@@ -21,7 +21,7 @@ var dispose=function(){
   if(port){port.onmessage=null;port.close();port=undefined;}
   unconfirmed.clear();
 };
-var stop=function(reason){dispose();send({t3:reason});};
+var stop=function(reason){dispose();send({t2:reason});};
 window.addEventListener("pagehide",function(e){if(e.isTrusted&&live)stop(port?"navigated":"unlinked");});
 frame.addEventListener("load",function(){
   if(!live)return;
@@ -32,12 +32,12 @@ frame.addEventListener("load",function(){
 window.addEventListener("message",function(e){
   if(!live)return;
   if(e.source===window){
-    if(port&&e.data&&typeof e.data==="object"&&"t3Host" in e.data)port.postMessage({message:e.data.t3Host,origin:location.origin});
+    if(port&&e.data&&typeof e.data==="object"&&"t2Host" in e.data)port.postMessage({message:e.data.t2Host,origin:location.origin});
     return;
   }
   if(e.source!==frame.contentWindow)return;
   if(!port){
-    if(!e.data||e.data.t3!==${scriptValue(MCP_APP_DOCUMENT_MESSAGE)}||e.data.proof!==proof||e.ports.length!==1){
+    if(!e.data||e.data.t2!==${scriptValue(MCP_APP_DOCUMENT_MESSAGE)}||e.data.proof!==proof||e.ports.length!==1){
       for(var candidate of e.ports)candidate.close();
       stop("unlinked");
       return;

@@ -1,12 +1,12 @@
 // oxlint-disable effecttsgo/node-builtin-import -- The scenario stages a local ACP executable.
 import * as NodePath from "node:path";
 
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 
-import { T3_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { T2_HOME } from "../e2e.config.ts";
+import { rpcClient, runPromise, test, WEB } from "./t2.ts";
 
 const ACP = `
 import { createInterface } from "node:readline";
@@ -51,12 +51,12 @@ for await (const line of createInterface({ input: process.stdin })) {
 test(
   "Load more opens the next ACP session page when its cursor is long",
   WEB,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("demo", { "session-agent.mjs": ACP });
+  async ({ t2, app, screen }) => {
+    const project = await t2.project("demo", { "session-agent.mjs": ACP });
     const instanceId = ProviderInstanceId.make("scenario-long-session-cursor");
     await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
+        const client = yield* rpcClient(T2_HOME, app.baseUrl ?? "");
         yield* client["server.updateSettings"]({
           patch: {},
           providerInstanceMutation: {
@@ -77,7 +77,7 @@ test(
       }).pipe(Effect.scoped),
     );
 
-    await t3.open(`/settings/providers?instanceId=${instanceId}`);
+    await t2.open(`/settings/providers?instanceId=${instanceId}`);
     await screen.getByRole("button", "List sessions", { exact: true }).tap({ timeout: 60_000 });
     await screen.getByRole("button", "Load more", { exact: true }).tap();
     await screen.getByRole("button", "Refresh", { exact: true }).waitFor();

@@ -147,7 +147,7 @@ export class OrchestrationEventStore extends Context.Service<
       readonly filter?: (event: ApplicationStoredEvent) => boolean;
     }) => Stream.Stream<A, OrchestrationEventStoreError>;
   }
->()("@t2code/cli/persistence/OrchestrationEventStore") {}
+>()("t2/persistence/OrchestrationEventStore") {}
 
 const encodeProjectIcon = Schema.encodeSync(StoredProjectIcon);
 const decodeProjectEvent = Schema.decodeUnknownEffect(ApplicationProjectEvent);

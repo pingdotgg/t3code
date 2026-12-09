@@ -10,17 +10,17 @@ if (file("google-services.json").exists()) {
 }
 
 android {
-  namespace = "com.t3tools.nitrotrial"
+  namespace = "com.t2tools.nitrotrial"
   compileSdk = 36
   ndkVersion = "29.0.14206865"
   defaultConfig {
-    applicationId = "com.t3tools.nitrotrial"
+    applicationId = "com.t2tools.nitrotrial"
     minSdk = 26
     targetSdk = 36
     versionCode = providers.gradleProperty("nitroVersionCode").orNull?.toInt() ?: 1
     versionName = providers.gradleProperty("nitroVersionName").orNull ?: "1.0"
   }
-  sourceSets["main"].jniLibs.srcDir("../../../mobile/modules/t3-terminal/android/src/main/jniLibs")
+  sourceSets["main"].jniLibs.srcDir("../../../mobile/modules/t2-terminal/android/src/main/jniLibs")
   signingConfigs {
     getByName("debug") {
       storeFile = file("debug.keystore")

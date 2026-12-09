@@ -388,7 +388,7 @@ export class SpacesService extends Context.Service<
       readonly assetId: C.SpaceAssetId;
     }) => Effect.Effect<ResolvedAssetFile, C.SpaceServiceError, Scope.Scope>;
   }
->()("@t2code/cli/spaces/SpacesService") {}
+>()("t2/spaces/SpacesService") {}
 
 const make = Effect.fn("SpacesService.make")(function* (
   dbPath: string,

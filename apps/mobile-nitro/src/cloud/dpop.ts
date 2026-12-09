@@ -1,4 +1,4 @@
-import { DpopProof } from "@t3tools/client-runtime/relay";
+import { DpopProof } from "@t2code/client-runtime/relay";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Result from "effect/Result";
@@ -31,9 +31,9 @@ const decodePrivateJwk = Schema.decodeUnknownEffect(DpopPrivateJwkJson);
 const encodePrivateJwk = Schema.encodeEffect(DpopPrivateJwkJson);
 
 /** Same key as the React Native app, so the format stays interchangeable. */
-export const DPOP_PROOF_KEY_STORAGE_KEY = "t3code.cloud.dpop-proof-key";
+export const DPOP_PROOF_KEY_STORAGE_KEY = "t2code.cloud.dpop-proof-key";
 
-/** The native surface this port needs; `T3Platform` implements it with CryptoKit / java.security. */
+/** The native surface this port needs; `T2Platform` implements it with CryptoKit / java.security. */
 export interface DpopNative {
   getSecureItem(key: string): string | undefined;
   setSecureItem(key: string, value: string): void;

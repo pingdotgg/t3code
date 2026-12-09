@@ -10,6 +10,7 @@ import * as Struct from "effect/Struct";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import { EnvironmentId, ForwardCompatibleNullable, CliArgsString, ForwardCompatibleOptional, IsoDateTime, OmittedWhenNull, ProjectId, ThreadId, TrimmedNonEmptyString, TrimmedString } from "./baseSchemas.ts";
 import { canonicalJsonDigest } from "./canonicalDigest.ts";
+import { SpacesAssetReconciliationStatus } from "./spacesCapability.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 import { UsageModelFilter } from "./usage.ts";
 import { SecretProviderId, SecretProviderSlug } from "./secretReference.ts";

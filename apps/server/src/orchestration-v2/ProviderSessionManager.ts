@@ -116,7 +116,7 @@ const ACTIVE_SUBAGENT_STATUSES = OrchestrationV2Subagent.fields.status.literals.
 );
 
 /** Matches planDelegatedCompletionDelivery: true while a delegated task's result still wakes the thread. */
-const delegatedTaskWillWake = (records: {
+export const delegatedTaskWillWake = (records: {
   readonly thread: Pick<OrchestrationV2AppThread, "archivedAt" | "deletedAt">;
   readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "delegatedCompletion">>;
   readonly subagents: ReadonlyArray<
@@ -343,7 +343,7 @@ export interface ProviderSessionManagerV2Shape {
 export class ProviderSessionManagerV2 extends Context.Service<
   ProviderSessionManagerV2,
   ProviderSessionManagerV2Shape
->()("@t2code/cli/orchestration-v2/ProviderSessionManager/ProviderSessionManagerV2") {}
+>()("t2/orchestration-v2/ProviderSessionManager/ProviderSessionManagerV2") {}
 
 interface LiveSessionEntry {
   readonly openedCwd: string | null;

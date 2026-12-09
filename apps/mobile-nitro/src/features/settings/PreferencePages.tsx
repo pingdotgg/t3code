@@ -1,17 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
-import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
-import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
+import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t2code/client-runtime/locales";
+import type { SidebarProjectGroupingMode } from "@t2code/contracts/settings";
 import { msg, type Msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 
 import { SUPPORTED_LOCALES, useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
-import {
-  preferencesAtom,
-  preferencesLoadedAtom,
-  savePreferences,
-} from "../../state/preferences.ts";
+import { preferencesAtom, preferencesLoadedAtom, savePreferences } from "../../state/preferences.ts";
 import type { ComposerEnterBehavior, FollowUpBehavior } from "../../state/preferences.logic.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { openCommandPalette } from "../keyboard/CommandPalette.tsx";

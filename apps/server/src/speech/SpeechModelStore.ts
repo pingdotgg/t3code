@@ -143,7 +143,7 @@ export class SpeechModelStore extends Context.Service<
     /** Removes T2 Code's file or link; a linked file itself is left in place. */
     readonly remove: (model: ModelFile) => Effect.Effect<void, PlatformError.PlatformError>;
   }
->()("@t2code/cli/speech/SpeechModelStore") {}
+>()("t2/speech/SpeechModelStore") {}
 
 const DOWNLOAD_ATTEMPTS = 3;
 const PARTIAL_FILENAME =

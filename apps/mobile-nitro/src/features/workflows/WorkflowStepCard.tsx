@@ -1,35 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
-import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
-import {
-  isAtomCommandInterrupted,
-  atomCommandFailureMessage,
-  type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
-import {
-  answeredAgo,
-  answeredByAgo,
-  answeredByYouAgo,
-  formatRelativeTimeSentence,
-} from "@t3tools/client-runtime/relative-time";
-import {
-  buildWorkflowFeed,
-  buildWorkflowTimeline,
-  workflowRunChildren,
-  isOwnWorkflowAnswer,
-  workflowAgentSummary,
-  workflowAnswer,
-  workflowChip,
-  workflowWithdrawal,
-  type WorkflowBeat,
-  type WorkflowRunNode,
-  type WorkflowRunTone,
-} from "@t3tools/client-runtime/workflows";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { WorkflowRunDetail } from "@t3tools/contracts/workflow";
-import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
+import { scopeThreadRef } from "@t2code/client-runtime/environment";
+import { offersLinkedEnvironments } from "@t2code/client-runtime/link-request";
+import { resolveLinkedThreadOpen } from "@t2code/client-runtime/linked-thread";
+import { isAtomCommandInterrupted, atomCommandFailureMessage, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
+import { answeredAgo, answeredByAgo, answeredByYouAgo, formatRelativeTimeSentence } from "@t2code/client-runtime/relative-time";
+import { buildWorkflowFeed, buildWorkflowTimeline, workflowRunChildren, isOwnWorkflowAnswer, workflowAgentSummary, workflowAnswer, workflowChip, workflowWithdrawal, type WorkflowBeat, type WorkflowRunNode, type WorkflowRunTone } from "@t2code/client-runtime/workflows";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { WorkflowRunDetail } from "@t2code/contracts/workflow";
+import { themeColorWithAlpha } from "@t2code/shared/mobileTheme";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";

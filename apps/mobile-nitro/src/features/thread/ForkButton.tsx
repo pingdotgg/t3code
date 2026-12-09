@@ -1,10 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { resolveV2ItemSupport } from "@t3tools/client-runtime/state/item-support";
-import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
-import { type RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
+import { resolveV2ItemSupport } from "@t2code/client-runtime/state/item-support";
+import { isAtomCommandInterrupted, runAtomCommand } from "@t2code/client-runtime/state/runtime";
+import { canForkProjectedAssistantItem } from "@t2code/client-runtime/state/thread-workflows";
+import { type RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { OrchestrationV2ProjectedTurnItem } from "@t2code/contracts/orchestrationV2";
 import { msg } from "gt-i18n";
 import { memo, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -13,11 +13,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { randomUUID } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import {
-  environmentThreadDetails,
-  environmentThreadShells,
-  threadEnvironment,
-} from "../../state/threads.ts";
+import { environmentThreadDetails, environmentThreadShells, threadEnvironment } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";

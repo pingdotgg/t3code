@@ -142,7 +142,6 @@ describe("scheduleFromDraft", () => {
     ).toBeNull();
   });
 
-
   it.each(["0,5", "2,5,0", "Infinity", "150119987580", ""])(
     "rejects invalid interval minutes: %s",
     (intervalMinutes) => {

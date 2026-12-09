@@ -1,8 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ProviderAuthState } from "@t3tools/contracts/providerSetup";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ProviderAuthState } from "@t2code/contracts/providerSetup";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -46,7 +46,7 @@ const makeHarness = Effect.fn("CodexCliAuth.test.makeHarness")(function* (
     launch: {
       binaryPath: options.missingBinary ? path.join(dir, "missing-codex") : binaryPath,
       homePath: dir,
-      environment: { T3_CODEX_LOGIN_LOG: log, T3_CODEX_LOGIN_SCENARIO: scenario },
+      environment: { T2_CODEX_LOGIN_LOG: log, T2_CODEX_LOGIN_SCENARIO: scenario },
     },
     onChanged: Effect.sync(() => {
       changed += 1;

@@ -2,7 +2,7 @@ import {
   workflowRunState,
   type WorkflowRunNode,
   type WorkflowRunTone,
-} from "@t3tools/client-runtime/workflows";
+} from "@t2code/client-runtime/workflows";
 import { useGT, useMessages } from "gt-react";
 
 import { cn } from "../../lib/utils";

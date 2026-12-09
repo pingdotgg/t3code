@@ -4386,12 +4386,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const reflowScrollPendingRef = useRef(false);
   const reflowSettleFrameRef = useRef<number | null>(null);
   const headerSizeRef = useRef(usesNativeAutomaticInsets ? 0 : topContentInset);
-  const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    reportHeaderMaterialVisibility(
-      event.nativeEvent.contentOffset.y + (usesNativeAutomaticInsets ? barInset : 0) > 6,
-    );
-    handleMetricsChange();
-  };
   // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- subscribes to the list's end state to report it to the parent
   useLayoutEffect(() => {
     const state = listRef.current?.getState();

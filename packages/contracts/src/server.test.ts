@@ -1,12 +1,29 @@
+import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
+import { EnvironmentId, ProjectId } from "./baseSchemas.ts";
+import { canonicalJsonDigest } from "./canonicalDigest.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
-import { applyServerProviderDeltas, expandSnapshotUnchangedConfig, resolveEnvironmentMachineKind, type ServerConfig, ServerConfigProviderStatusDeltasPayload, ServerProvider, serverConfigSnapshotDigest, serverConfigSnapshotUnchangedEvent, serverProviderDeltas, ServerProviders, OtlpEndpointCheckInput, ServerObservability } from "./server.ts";
-import { ServerSettings } from "./settings.ts";
+import { applyServerProviderDeltas, expandSnapshotUnchangedConfig, resolveEnvironmentMachineKind, type ServerConfig, ServerConfigProviderStatusDeltasPayload, ServerProvider, serverConfigSnapshotDigest, serverConfigSnapshotUnchangedEvent, serverProviderDeltas, ServerProviders, OtlpEndpointCheckInput, ServerObservability, applyServerProviderCheckStamps, applyUsageLimitSourceCheckStamps, compactProviderModelCapabilities, expandCompactServerConfig, expandProviderModelCapabilities, ServerConfigStreamEvent, serverProviderCheckStamps, usageLimitSourceCheckStamps } from "./server.ts";
+import { ServerSettings, DEFAULT_SERVER_SETTINGS, SERVER_SETTINGS_DEFAULTS_DIGEST, ServerSettingsUpdateResult, applyServerSettingsWirePatch, decodeSparseServerSettings, diffServerSettingsWire, encodeSparseServerSettings } from "./settings.ts";
+import type { ProviderOptionDescriptor } from "./model.ts";
+import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
+import { type UsageLimitSourceSnapshot, UsageLimitSourceSnapshots } from "./providerUsageLimits.ts";
+import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 
 const decodeServerProvider = Schema.decodeUnknownSync(ServerProvider);
 const decodeServerProviders = Schema.decodeUnknownSync(ServerProviders);
+const decodeUsageLimitSourceSnapshots = Schema.decodeSync(UsageLimitSourceSnapshots);
+const serverConfigStreamEventJson = Schema.toCodecJson(ServerConfigStreamEvent);
+const decodeServerConfigStreamEvent = Schema.decodeUnknownSync(serverConfigStreamEventJson);
+const serverSettingsJson = Schema.toCodecJson(ServerSettings);
+const encodeServerSettingsJson = Schema.encodeSync(serverSettingsJson);
+const serverSettingsUpdateResultJson = Schema.toCodecJson(ServerSettingsUpdateResult);
+const encodeServerSettingsUpdateResult = Schema.encodeSync(serverSettingsUpdateResultJson);
+const decodeServerSettingsUpdateResult = Schema.decodeUnknownSync(serverSettingsUpdateResultJson);
+const textEncoder = new TextEncoder();
+const utf8Bytes = (value: string) => textEncoder.encode(value).byteLength;
 
 const baseProviderSnapshot = {
   instanceId: "codex",
@@ -66,6 +83,7 @@ describe("provider status deltas", () => {
     // Without the provider the delta builds on, its lists are unknown.
     expect(applyServerProviderDeltas([], received)).toEqual([claude]);
   });
+
   it("extracts, round-trips, and reapplies provider and usage-limit check stamps", () => {
     const codex = decodeServerProvider({
       ...baseProviderSnapshot,
@@ -174,6 +192,7 @@ describe("provider status deltas", () => {
     expect(rebuiltSources[0]?.accounts[0]?.models).toBe(sources[0]?.accounts[0]?.models);
     expect(rebuiltSources[0]?.accounts[1]).toBe(sources[0]?.accounts[1]);
   });
+
   it("matches usage-limit account check stamps by unique id even when wire decode drops an empty-id account", () => {
     const codec = Schema.toCodecJson(ServerConfigStreamEvent);
     const serverInitialSources: ReadonlyArray<UsageLimitSourceSnapshot> = [
@@ -300,8 +319,6 @@ describe("provider status deltas", () => {
     expect(afterAmbiguous[0]?.accounts[1]).toBe(duplicateHeld[0]?.accounts[1]);
     expect(afterAmbiguous[0]?.accounts[2]?.usageLimits.checkedAt).toBe("2026-04-10T00:05:00.000Z");
   });
-
-
 });
 
 describe("server config forward compatibility", () => {
@@ -349,7 +366,6 @@ describe("server config forward compatibility", () => {
     expect(Schema.decodeSync(codec)(Schema.encodeSync(codec)(decoded))).toEqual(decoded);
   });
 
-
   it("drops usage windows this build cannot decode instead of failing the provider", () => {
     const parsed = decodeServerProvider({
       ...baseProviderSnapshot,
@@ -385,7 +401,6 @@ describe("ServerObservability", () => {
     ).toThrow();
   });
 });
-
 describe("resolveEnvironmentMachineKind", () => {
   const decodeDescriptor = Schema.decodeUnknownSync(ExecutionEnvironmentDescriptor);
   const decodeSettings = Schema.decodeUnknownSync(ServerSettings);
@@ -416,6 +431,7 @@ describe("resolveEnvironmentMachineKind", () => {
     ).toBe("server");
   });
 });
+
 describe("model capability profiles", () => {
   const effort = {
     id: "effort",
@@ -640,6 +656,7 @@ describe("model capability profiles", () => {
     }
   });
 });
+
 describe("SERVER_SETTINGS_DEFAULTS_DIGEST", () => {
   it("computes a key-order-independent hex digest that changes when defaults change", () => {
     expect(SERVER_SETTINGS_DEFAULTS_DIGEST).toMatch(/^[0-9a-f]{16}$/);
@@ -679,6 +696,7 @@ describe("SERVER_SETTINGS_DEFAULTS_DIGEST", () => {
     ).not.toBe(SERVER_SETTINGS_DEFAULTS_DIGEST);
   });
 });
+
 describe("sparse ServerSettings wire encoding", () => {
   it("strips default fields and restores defaults and derived legacy maps identically", () => {
     const serverNormalizedDefault = {
@@ -1046,9 +1064,6 @@ describe("sparse ServerSettings wire encoding", () => {
     });
   });
 });
-
-
-
 
 describe("OtlpEndpointCheckInput", () => {
   const decode = Schema.decodeUnknownSync(OtlpEndpointCheckInput);

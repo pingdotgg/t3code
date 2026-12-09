@@ -295,7 +295,7 @@ export class ServerBrowser extends Context.Service<
 
     readonly profileReporter: Effect.Effect<ProfileReporter, never, Scope.Scope>;
   }
->()("@t2code/cli/preview/ServerBrowser") {}
+>()("t2/preview/ServerBrowser") {}
 
 interface ViewerState {
   readonly id: string;

@@ -1,16 +1,5 @@
-import {
-  applyPendingPullRequestReactions,
-  EMPTY_PENDING_REACTIONS,
-  PULL_REQUEST_REACTION_ORDER,
-  pullRequestReactionEmoji,
-  pullRequestReactionName,
-  retainPendingPullRequestReactions,
-  togglePullRequestReaction,
-} from "@t3tools/client-runtime/pull-request-reactions";
-import type {
-  PullRequestReaction,
-  PullRequestReactionContent,
-} from "@t3tools/contracts/pullRequest";
+import { applyPendingPullRequestReactions, EMPTY_PENDING_REACTIONS, PULL_REQUEST_REACTION_ORDER, pullRequestReactionEmoji, pullRequestReactionName, retainPendingPullRequestReactions, togglePullRequestReaction } from "@t2code/client-runtime/pull-request-reactions";
+import type { PullRequestReaction, PullRequestReactionContent } from "@t2code/contracts/pullRequest";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { Text, View } from "nitro-ui-renderer";

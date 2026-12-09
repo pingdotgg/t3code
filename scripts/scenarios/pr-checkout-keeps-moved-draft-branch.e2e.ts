@@ -19,7 +19,7 @@ test(
   WEB,
   async ({ t2, app, browser, screen }) => {
     const project = await t2.project("demo", {
-      "t3.json": JSON.stringify({ defaultThreadEnvMode: "local" }),
+      "t2.json": JSON.stringify({ defaultThreadEnvMode: "local" }),
     });
     await runPromise(
       run("git", ["remote", "add", "origin", "https://github.com/example/demo.git"], {
@@ -28,7 +28,7 @@ test(
     );
 
     await t2.project("other-project", {
-      "t3.json": JSON.stringify({ defaultThreadEnvMode: "local" }),
+      "t2.json": JSON.stringify({ defaultThreadEnvMode: "local" }),
     });
     const worktree = `${project}-review`;
     await runPromise(

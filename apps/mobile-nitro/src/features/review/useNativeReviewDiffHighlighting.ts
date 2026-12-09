@@ -2,20 +2,14 @@
 // Nitro view reports a patch's delivery through setTokensPatchJson's promise instead of events.
 import type { HighlightScheme } from "../../lib/highlights.ts";
 
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { settlePromise, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useEffect, useRef, useState } from "react";
 
-import {
-  highlightNativeReviewDiffVisibleRows,
-  type NativeReviewDiffHighlightChunk,
-} from "./nativeReviewDiffHighlighter.ts";
+import { highlightNativeReviewDiffVisibleRows, type NativeReviewDiffHighlightChunk } from "./nativeReviewDiffHighlighter.ts";
 import type { NativeReviewDiffFile, NativeReviewDiffRow } from "./nativeReviewDiffTypes.ts";
 
-import {
-  createReviewDiffHighlightScheduler,
-  type NativeReviewVisibleRange,
-} from "./reviewDiffHighlightScheduler.ts";
+import { createReviewDiffHighlightScheduler, type NativeReviewVisibleRange } from "./reviewDiffHighlightScheduler.ts";
 
 /** A token patch for the native view, with the keys its delivery is acknowledged by. */
 export interface NativeReviewTokenPatch {

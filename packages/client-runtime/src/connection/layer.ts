@@ -73,7 +73,7 @@ const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscoveredCompat
 );
 
 /**
- * Cuts a T3 Connect environment's retry backoff short once a fresh discovery health check
+ * Cuts a T2 Connect environment's retry backoff short once a fresh discovery health check
  * confirms the host is online again, such as when the user refocuses the app.
  */
 const wakeBackedOffDiscoveredEnvironments = Effect.fn(
@@ -120,7 +120,7 @@ const wakeBackedOffDiscoveredEnvironments = Effect.fn(
 });
 
 /**
- * Saves every compatible environment the T3 Connect account lists, so a signed-in client
+ * Saves every compatible environment the T2 Connect account lists, so a signed-in client
  * connects to all of them. Each state carries the relay generation captured when its refresh
  * started, so a listing queued across sign-out cannot re-adopt old environments.
  */
@@ -145,7 +145,7 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
           const saved = yield* SubscriptionRef.get(registry.entries);
           for (const { environment, availability, status } of current.environments.values()) {
             const environmentId = environment.environmentId;
-            // A machine saved over another route gets no T3 Connect route. An incompatible host
+            // A machine saved over another route gets no T2 Connect route. An incompatible host
             // is saved when a later health check accepts it.
             const descriptor = Option.getOrUndefined(status)?.descriptor;
             if (
@@ -165,7 +165,7 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
               )
               .pipe(
                 Effect.catch((error) =>
-                  Effect.logWarning("Could not save a discovered T3 Connect environment.", {
+                  Effect.logWarning("Could not save a discovered T2 Connect environment.", {
                     environmentId,
                     error,
                   }),
@@ -215,10 +215,10 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
       const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
       const platformSource = yield* PlatformConnectionSource.PlatformConnectionSource;
       yield* watchDiscoveredCompatibility().pipe(Effect.forkScoped);
-      yield* registry.start;
       yield* wakeBackedOffDiscoveredEnvironments().pipe(Effect.forkScoped);
+      yield* registry.start;
       // Platform environments are applied first, or this machine's own environment, which the
-      // account also lists, would be saved as a T3 Connect one. An empty scan is a local backend
+      // account also lists, would be saved as a T2 Connect one. An empty scan is a local backend
       // that has not answered yet. The wait is bounded so a dead one does not block the rest.
       const platformApplied = yield* Deferred.make<void>();
       const markPlatformApplied = Deferred.succeed(platformApplied, undefined);

@@ -261,7 +261,7 @@ export class TaskFolders extends Context.Service<
       projectId: ProjectId,
     ) => Effect.Effect<WorkspaceLayoutCommandsResult, TaskFolderError>;
   }
->()("@t2code/cli/workspace/TaskFolders") {}
+>()("t2/workspace/TaskFolders") {}
 
 const isTaskFolderError = Schema.is(TaskFolderError);
 
@@ -325,7 +325,7 @@ export const projectCommandsForAgent = (
 };
 
 /** Only `layoutCommand` makes one, so nothing runs that was not checked there. */
-const cleared: unique symbol = Symbol("@t2code/cli/workspace/TaskFolders/cleared");
+const cleared: unique symbol = Symbol("t2/workspace/TaskFolders/cleared");
 interface ClearedLayoutCommand {
   readonly [cleared]: true;
   readonly text: string;
@@ -382,7 +382,7 @@ const failureDetail = (cause: unknown) =>
       : String(cause);
 
 /** The deepest folder that holds every one of `folders`, or null when they share none. */
-const commonAncestor = (path: Path.Path, folders: ReadonlyArray<string>) => {
+export const commonAncestor = (path: Path.Path, folders: ReadonlyArray<string>) => {
   let ancestor = folders[0]!;
   for (const folder of folders.slice(1)) {
     while (!isWithinRoot(path, folder, ancestor)) {
@@ -399,7 +399,7 @@ const commonAncestor = (path: Path.Path, folders: ReadonlyArray<string>) => {
  * The folder a task folder mirrors: the deepest one holding the project and every tracked
  * repository that shares a root with it. The rest are `unreachable` and cannot be laid out.
  */
-const layoutAnchor = (
+export const layoutAnchor = (
   path: Path.Path,
   projectRoot: string,
   repositories: ReadonlyArray<string>,

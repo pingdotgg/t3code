@@ -2059,6 +2059,12 @@ describe("EnvironmentSupervisor", () => {
         createEnvironmentLinkChallenge: unused,
         linkEnvironment: unused,
         unlinkEnvironment: unused,
+        getT2ChatLink: unused,
+        listHostRequests: unused,
+        approveHostRequest: unused,
+        rejectHostRequest: unused,
+        createT2ChatLinkRequest: unused,
+        unlinkT2Chat: unused,
         getEnvironmentStatus: unused,
         connectEnvironment: Effect.fn("TestConnectionHttp.connectEnvironment")(function* () {
           yield* Ref.update(bootstrapCalls, (count) => count + 1);

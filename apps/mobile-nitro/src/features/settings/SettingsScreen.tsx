@@ -37,7 +37,7 @@ import { NOT_AVAILABLE_YET } from "./controls.tsx";
 import { useSettingsEnvironmentMenu } from "./EnvironmentPicker.tsx";
 import { NAVIGATION_TAB_ICONS } from "./NavigationTabsScreen.tsx";
 import { filterSettingsSections } from "./settingsSearch.ts";
-import { openAccount } from "./T3ConnectProfilePage.tsx";
+import { openAccount } from "./T2ConnectProfilePage.tsx";
 
 type Navigation = StackNavigationProp<SettingsRoutes>;
 
@@ -216,7 +216,7 @@ function settingsSections(input: {
         {
           id: "account",
           icon: "person.crop.circle",
-          title: m(msg("T3 Account")),
+          title: m(msg("T2 Account")),
           detail: input.accountLabel,
           disabled: !input.accountLoaded,
           terms: [
@@ -674,7 +674,7 @@ export function SettingsScreen() {
   const page = (
     <View layout={{ flex: 1 }}>
       <NavigationBar
-        title={showsBrandHeader ? { text: "T3 Code", brand: true } : { text: m(msg("Settings")) }}
+        title={showsBrandHeader ? { text: "T2 Code", brand: true } : { text: m(msg("Settings")) }}
         railCompose
         search={{ placeholder: m(msg("Search settings")), onChange: setQuery }}
         {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}

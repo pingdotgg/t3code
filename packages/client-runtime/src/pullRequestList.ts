@@ -1,13 +1,6 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  PullRequestInvolvement,
-  PullRequestListFilters,
-  PullRequestListState,
-  resolvePullRequestAuthorFilter,
-  type PullRequestListEntry,
-  type PullRequestListResult,
-} from "@t3tools/contracts/pullRequest";
-import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { PullRequestInvolvement, PullRequestListFilters, PullRequestListState, resolvePullRequestAuthorFilter, type PullRequestListEntry, type PullRequestListResult } from "@t2code/contracts/pullRequest";
+import { foldPullRequestCompletionSearch } from "@t2code/shared/pullRequestComposerTrigger";
 import * as Schema from "effect/Schema";
 
 import { pullRequestFilterProjects } from "./pullRequestProjectFilter.ts";

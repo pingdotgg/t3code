@@ -1,12 +1,9 @@
-import * as ClientState from "@t3tools/client-runtime/state/client-state";
-import { Connection } from "@t3tools/client-runtime/connection";
-import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
-import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
-import { ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
-import {
-  BoundedThreadSnapshotLoader,
-  ThreadHistoryController,
-} from "@t3tools/client-runtime/state/threads";
+import * as ClientState from "@t2code/client-runtime/state/client-state";
+import { Connection } from "@t2code/client-runtime/connection";
+import { layerRemoteHttpClient } from "@t2code/client-runtime/rpc";
+import { PullRequestDiffLoader } from "@t2code/client-runtime/state/pull-requests";
+import { ShellSnapshotLoader } from "@t2code/client-runtime/state/shell";
+import { BoundedThreadSnapshotLoader, ThreadHistoryController } from "@t2code/client-runtime/state/threads";
 import * as Layer from "effect/Layer";
 import * as Atom from "effect/reactivity/Atom";
 import { Platform } from "nitro-ui-core";
@@ -14,7 +11,7 @@ import { Platform } from "nitro-ui-core";
 import { RELAY_URL } from "../cloud/config.ts";
 import * as Crypto from "../platform/crypto.ts";
 import { platformFetch } from "../platform/globals.ts";
-import { t3Platform } from "../platform/native.ts";
+import { t2Platform } from "../platform/native.ts";
 import { markStartupPhase, startupTraceIsActive } from "../platform/startupTrace.ts";
 import * as NitroWebSocket from "../platform/webSocket.ts";
 import * as BackgroundActivity from "./backgroundActivity.ts";
@@ -23,7 +20,7 @@ import * as Relay from "./relay.ts";
 import * as ConnectionStorage from "./storage.ts";
 
 const tracedConnectionRequests = new Map([
-  ["/.well-known/t3/environment", "Environment descriptor"],
+  ["/.well-known/t2/environment", "Environment descriptor"],
   ["/api/auth/session", "Auth session"],
   ["/api/auth/websocket-ticket", "WebSocket ticket"],
   ["/api/auth/websocket-ticket/rpc", "WebSocket ticket"],
@@ -86,9 +83,9 @@ const traceStartupFetch: typeof platformFetch = (input, init) => {
   const request =
     endpoint.origin === relayOrigin
       ? path === "/v1/client/dpop-token"
-        ? "T3 Connect DPoP token"
+        ? "T2 Connect DPoP token"
         : relayConnectPath.test(path)
-          ? "T3 Connect environment route"
+          ? "T2 Connect environment route"
           : undefined
       : tracedConnectionRequests.get(path);
   if (request === undefined) return platformFetch(input, init);
@@ -97,11 +94,11 @@ const traceStartupFetch: typeof platformFetch = (input, init) => {
   const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
   const pending = (() => {
     if (request === "Environment descriptor" && method === "GET") {
-      const ready = t3Platform().takePrefetchedGetSync(endpoint.href);
+      const ready = t2Platform().takePrefetchedGetSync(endpoint.href);
       if (ready !== undefined) {
         return Promise.resolve(makePrefetchedResponse(endpoint.href, ready));
       }
-      return t3Platform()
+      return t2Platform()
         .takePrefetchedGet(endpoint.href)
         .then((prefetched) =>
           prefetched === undefined
@@ -187,5 +184,5 @@ const layerConnection = layerClientState.pipe(
 
 export const connectionAtomRuntime = Atom.runtime(layerConnection);
 
-/** The relay client alone, for account queries (T3 Connect's registered servers). */
+/** The relay client alone, for account queries (T2 Connect's registered servers). */
 export const relayAtomRuntime = Atom.runtime(layerHostWithRelay.pipe(Layer.orDie));

@@ -162,7 +162,7 @@ export class ServerSecretStore extends Context.Service<
     ) => Effect.Effect<Uint8Array, SecretStoreError>;
     readonly remove: (name: string) => Effect.Effect<void, SecretStoreError>;
   }
->()("@t2code/cli/auth/ServerSecretStore") {}
+>()("t2/auth/ServerSecretStore") {}
 
 /** @public */
 export const make = Effect.gen(function* () {

@@ -1,25 +1,25 @@
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { expect } from "e2e";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { T3_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { T2_HOME } from "../e2e.config.ts";
+import { rpcClient, runPromise, test, WEB } from "./t2.ts";
 
 test(
   "A provider's token share follows the Usage page language",
   WEB,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("usage-demo");
+  async ({ t2, app, screen }) => {
+    const project = await t2.project("usage-demo");
     await runPromise(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const timestamp = DateTime.formatIso(yield* DateTime.now);
-        const piSessions = path.join(T3_HOME, "pi-history");
-        const codexHome = path.join(T3_HOME, "usage-codex");
+        const piSessions = path.join(T2_HOME, "pi-history");
+        const codexHome = path.join(T2_HOME, "usage-codex");
         const codexSessions = path.join(codexHome, "sessions");
         const jsonLines = (entries: readonly unknown[]) =>
           entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n";
@@ -58,8 +58,8 @@ test(
             },
           ]),
         );
-        const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
-        const binaryPath = path.join(T3_HOME, "bin", "no-model");
+        const client = yield* rpcClient(T2_HOME, app.baseUrl ?? "");
+        const binaryPath = path.join(T2_HOME, "bin", "no-model");
         yield* client["server.updateSettings"]({
           patch: {},
           providerInstanceMutation: {
@@ -91,11 +91,11 @@ test(
         });
       }).pipe(Effect.scoped),
     );
-    await t3.open("/settings/general");
+    await t2.open("/settings/general");
     await screen.getByLabel("Language", { exact: true }).tap();
     await screen.getByText("Français", { exact: true }).tap();
     await screen.getByLabel("Langue", { exact: true }).waitFor();
-    await t3.open("/usage");
+    await t2.open("/usage");
     const usage = screen.getByRole("dialog", "Utilisation");
     await usage.getByRole("button", "Tokens", { exact: true }).tap();
     const share = usage.getByText(/^12[.,]5\s?% des tokens · 0,02\s?\$/);

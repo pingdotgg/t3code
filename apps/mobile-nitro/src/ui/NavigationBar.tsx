@@ -3,7 +3,7 @@ import {
   NavigationBarItems,
   type NavigationFilter,
   type NavigationMenuItem,
-} from "app-t3uikit";
+} from "app-t2uikit";
 import { msg } from "gt-i18n";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";

@@ -1,84 +1,33 @@
-import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
-import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
-import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
-import { homeProjectGroupOrder } from "@t3tools/client-runtime/state/home-project-scopes";
-import {
-  sameProjectGroupOrder,
-  sortProjectsByGroupOrder,
-} from "@t3tools/client-runtime/state/project-grouping";
-import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
+import { canShareWithGuest } from "@t2code/client-runtime/state/guest-share";
+import { threadRuntimeCanArchive } from "@t2code/client-runtime/state/models";
+import { threadCanChangeProject } from "@t2code/client-runtime/state/peerLinks";
+import { homeProjectGroupOrder } from "@t2code/client-runtime/state/home-project-scopes";
+import { sameProjectGroupOrder, sortProjectsByGroupOrder } from "@t2code/client-runtime/state/project-grouping";
+import { quietThreadShellList } from "@t2code/client-runtime/state/threads";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import {
-  claimThreadOpen,
-  filterSearchableThreads,
-  leadFor,
-  nextShownOrder,
-  threadSearchSubject,
-  type EnvironmentThreadSearchMatch,
-  type ShownOrder,
-} from "@t3tools/client-runtime/state/thread-search";
-import { pickTriageEnvironment } from "@t3tools/client-runtime/state/triage-target";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts/keybindings";
-import {
-  foldSearchQuery,
-  isMessageWordMatch,
-  PALETTE_MESSAGE_LIMIT,
-  pickedQuery,
-  projectSearchPathTerm,
-  rankMessageMatches,
-  threadRecentUse,
-} from "@t3tools/shared/paletteSearch";
-import { searchMatchHintLabel } from "@t3tools/shared/paletteSearchCopy";
-import { POP_DIRECTIONAL_ISOLATE, textDirectionIsolate } from "@t3tools/shared/textDirection";
-import { T3UIKit } from "app-t3uikit";
+import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
+import { claimThreadOpen, filterSearchableThreads, leadFor, nextShownOrder, threadSearchSubject, type EnvironmentThreadSearchMatch, type ShownOrder } from "@t2code/client-runtime/state/thread-search";
+import { pickTriageEnvironment } from "@t2code/client-runtime/state/triage-target";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t2code/contracts/keybindings";
+import { foldSearchQuery, isMessageWordMatch, PALETTE_MESSAGE_LIMIT, pickedQuery, projectSearchPathTerm, rankMessageMatches, threadRecentUse } from "@t2code/shared/paletteSearch";
+import { searchMatchHintLabel } from "@t2code/shared/paletteSearchCopy";
 import * as Atom from "effect/reactivity/Atom";
+import { T2UIKit } from "app-t2uikit";
 import { msg } from "gt-i18n";
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import {
-  ListDataSource,
-  List,
-  type ListRenderers,
-  renderRoot,
-  Text,
-  TextInput,
-  type TextInputRef,
-  View,
-  ViewController,
-} from "nitro-ui-renderer";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ListDataSource, List, type ListRenderers, renderRoot, Text, TextInput, type TextInputRef, View, ViewController } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
-import {
-  activeNavigationRouteAtom,
-  canToggleActiveInspector,
-  canToggleActiveSidebar,
-  openAppLink,
-  openNewChatWithDraft,
-  openTabDetail,
-} from "../../navigation/rootNavigation.ts";
+import { activeNavigationRouteAtom, canToggleActiveInspector, canToggleActiveSidebar, openAppLink, openNewChatWithDraft, openTabDetail } from "../../navigation/rootNavigation.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
 import { readNewThreadProject } from "../../state/newThreadProject.ts";
-import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { useThreadSearch } from "../../state/threadList.ts";
-import {
-  environmentProjects,
-  environmentThreadShells,
-  steadyNavigationThreadShellsAtom,
-  threadEnvironment,
-} from "../../state/threads.ts";
+import { environmentProjects, environmentThreadShells, steadyNavigationThreadShellsAtom, threadEnvironment } from "../../state/threads.ts";
 import { launchingChatsAtom, withLaunchingThreads } from "../../state/threadOutbox.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -88,12 +37,7 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { useCanMoveThreadWorkspace } from "../thread/useThreadWorkspace.ts";
 import { startTriage } from "../triage/useStartTriage.ts";
-import {
-  type CommandPaletteItem,
-  type CommandPaletteResult,
-  filterCommandPaletteItems,
-  nextPaletteIndex,
-} from "./commandPaletteItems.ts";
+import { type CommandPaletteItem, type CommandPaletteResult, filterCommandPaletteItems, nextPaletteIndex } from "./commandPaletteItems.ts";
 import { type HardwareKeyboardCommand, threadJumpIndex } from "./hardwareKeyboardCommands.ts";
 
 export const PALETTE_HARDWARE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
@@ -120,7 +64,6 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   addProject: "folder.badge.plus",
   settings: "gearshape",
   appearance: "paintbrush",
-  toggleBoringSidebar: "folder",
   threadRows: "text.alignleft",
   environments: "desktopcomputer",
   scheduledTasks: "clock",
@@ -629,11 +572,7 @@ function OpenCommandPaletteContent() {
         key: scopedKey(thread.environmentId, thread.id),
         kind: "thread",
         title: thread.title || m(msg("Untitled thread")),
-        // First-strong isolates keep right-to-left names from reordering across the dot.
-        detail: [project?.title, environment]
-          .filter(Boolean)
-          .map((label) => `\u2068${label}\u2069`)
-          .join(" · "),
+        detail: [project?.title, environment].filter(Boolean).join(" · "),
         searchTerms: [],
         threadSearch: threadSearchSubject(
           thread,
@@ -661,7 +600,6 @@ function OpenCommandPaletteContent() {
   }, [
     activeThread,
     activeThreadRef,
-    boringSidebarEnabled,
     canMoveWorkspace,
     shareWithGuestAllowed,
     canTriage,
@@ -851,7 +789,7 @@ function OpenCommandPaletteContent() {
         const detail = match
           ? match.snippet
           : item.matchHint
-            ? `${searchMatchHintLabel(item.matchHint.field, m)}: ${textDirectionIsolate(item.matchHint.text)}${item.matchHint.text}${POP_DIRECTIONAL_ISOLATE}`
+            ? `${searchMatchHintLabel(item.matchHint.field, m)}: ${item.matchHint.text}`
             : (item.detail ?? null);
         rows.push({
           type: "item",
@@ -953,8 +891,8 @@ const paletteThreadShellsAtom = quietThreadShellList(
   { followOpens: true },
 );
 
-let nativeUIKit: T3UIKit | undefined;
-const uikit = () => (nativeUIKit ??= new T3UIKit());
+let nativeUIKit: T2UIKit | undefined;
+const uikit = () => (nativeUIKit ??= new T2UIKit());
 let paletteController: ViewController | undefined;
 
 export function registerCommandPaletteCommandRunner(

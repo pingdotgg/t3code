@@ -394,7 +394,7 @@ export const PersistentThreadTerminalPanel = memo(function PersistentThreadTermi
 export function RightPanelTerminalReconciler({ threadRef }: { threadRef: ScopedThreadRef }) {
   const metadata = useTerminalDrawerSessions(threadRef.environmentId, threadRef.threadId);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- feeds the server's terminal list into the right panel store, which drops panel terminals it no longer lists
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- feeds the server's terminal list into the right panel store, which drops panel terminals it no longer lists
   useEffect(() => {
     if (!metadata) return;
     useRightPanelStore.getState().reconcileTerminalSurfaces(

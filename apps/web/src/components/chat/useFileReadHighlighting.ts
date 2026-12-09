@@ -1,6 +1,6 @@
 import { getFiletypeFromFileName } from "@pierre/diffs/utils/getFiletypeFromFileName";
 import type { DiffsStreamTokenizer, ThemedToken } from "@pierre/diffs";
-import type { FileReadExcerpt } from "@t3tools/client-runtime/work-log/item-detail";
+import type { FileReadExcerpt } from "@t2code/client-runtime/work-log/item-detail";
 import { startTransition, useState } from "react";
 
 import { useRenderedAppearance } from "../../hooks/useTheme";

@@ -452,26 +452,6 @@ describe("mergePathValues", () => {
       "C:\\Users\\testuser\\AppData\\Roaming\\npm;C:\\Program Files\\nodejs;C:\\Windows\\System32",
     );
   });
-  it.effect("returns the listed casing of a Windows executable found by case folding", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t2-listed-casing-" });
-      const executable = path.join(cwd, "audit-command.cmd");
-      yield* fs.writeFileString(executable, "@echo off\n");
-
-      const resolved = yield* resolveCommandPath("audit-command", {
-        env: { PATH: cwd, PATHEXT: ".CMD" },
-      }).pipe(
-        Effect.provideService(HostProcess.Platform, "win32"),
-        Effect.provideService(CommandResolutionCache, new Map()),
-        Effect.provideServiceEffect(PathDirectoryListings, makePathDirectoryListings),
-      );
-      expect(resolved).toBe(executable);
-    }),
-  );
-
-
   it("removes stray quotes from Windows entries", () => {
     expect(
       mergePathValues(

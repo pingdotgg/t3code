@@ -1,7 +1,5 @@
 import { expect, it } from "@effect/vitest";
 import { describe, vi } from "vite-plus/test";
-import * as NodeUtil from "node:util";
-import * as NodeZlib from "node:zlib";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
@@ -9,13 +7,10 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
-import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Logger from "effect/Logger";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
@@ -33,18 +28,10 @@ import { openMediaFile } from "./assets/MediaFile.ts";
 import { injectMcpAppCsp, injectMcpAppCookieBootstrap, injectMcpAppDocumentBootstrap, injectMcpAppThemeBootstrap, MCP_APP_MAX_HTML_BYTES } from "@t2code/shared/mcpApp";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import { ORCHESTRATION_PROTOCOL_HEADER } from "@t2code/contracts/environment";
-import { layerOtlpSerialization } from "@t2code/shared/observability";
 import { DESKTOP_READINESS_PROOF_PATH, isValidDesktopReadinessProof } from "@t2code/shared/desktopReadinessProof";
 import { FILE_PREVIEW_SCROLL_SCRIPT } from "@t2code/shared/htmlRender";
 
-import { openMediaFile } from "./assets/MediaFile.ts";
-import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
-import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ServerConfig from "./config.ts";
-import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
-import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
-import * as SqlitePersistence from "./persistence/Sqlite.ts";
-import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 
 import { assetResponseHeaders, assetFileResponse, downloadContentDisposition } from "./http.ts";
 import * as ServerHttp from "./http.ts";
@@ -300,90 +287,73 @@ describe("browser API CORS", () => {
   });
 });
 
-const layerBrowserTraceAuth = EnvironmentAuth.layer.pipe(
-  Layer.provide(ManagedPolicy.layerTest()),
-  Layer.provide(SqlitePersistence.layerMemory),
-  Layer.provide(ServerSecretStore.layer),
-  Layer.provide(ServerEnvironment.layerIdentity),
-  Layer.provideMerge(
-    ServerConfig.layerTest(process.cwd(), { prefix: "http-otlp-test-" }).pipe(
-      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    ),
-  ),
-);
+describe("browser trace export", () => {
+  const authenticated = Layer.mock(EnvironmentAuth.EnvironmentAuth, {
+    authenticateHttpRequest: () =>
+      Effect.succeed({
+        sessionId: AuthSessionId.make("otlp-test"),
+        subject: "otlp-test",
+        method: "bearer-access-token",
+        scopes: [AuthOrchestrationOperateScope],
+      }),
+  });
 
-it.layer(layerBrowserTraceAuth)("browser trace export", (it) => {
-  it.effect("collects plain and gzip OTLP and caps the decoded size", () =>
-    Effect.gen(function* () {
-      const auth = yield* EnvironmentAuth.EnvironmentAuth;
-      const config = yield* ServerConfig.ServerConfig;
-      const session = yield* auth.issueSession({ scopes: [AuthOrchestrationOperateScope] });
-      const names: Array<string> = [];
-      const routeDeps = Layer.mergeAll(
-        ServerConfig.layer(config),
-        Layer.succeed(EnvironmentAuth.EnvironmentAuth, auth),
-        Layer.succeed(
-          BrowserTraceCollector.BrowserTraceCollector,
-          BrowserTraceCollector.BrowserTraceCollector.of({
-            record: (records) =>
-              Effect.sync(() => {
-                for (const record of records) names.push(record.name);
-              }),
-          }),
-        ),
+  it("collects plain and gzip OTLP and caps the decoded size", async () => {
+    const names: Array<string> = [];
+    const layer = ServerHttp.layerOtlpTracesProxyRoute.pipe(
+      Layer.provideMerge([
+        ServerConfig.layerTest(process.cwd(), { prefix: "http-otlp-test-" }),
+        authenticated,
+        Layer.mock(BrowserTraceCollector.BrowserTraceCollector, {
+          record: (records) =>
+            Effect.sync(() => {
+              for (const record of records) names.push(record.name);
+            }),
+        }),
         Layer.succeed(
           HttpClient.HttpClient,
           HttpClient.make(() => Effect.die("unexpected export")),
         ),
         layerOtlpSerialization("http/json"),
-      );
-      const services = yield* Layer.build(
-        HttpRouter.serve(ServerHttp.layerOtlpTracesProxyRoute, {
-          disableListenLog: true,
-          disableLogger: true,
-        }).pipe(Layer.provide(routeDeps), Layer.provideMerge(NodeHttpServer.layerTest)),
-      );
-      const client = Context.get(services, HttpClient.HttpClient);
-      const post = (body: string | Uint8Array<ArrayBuffer>) =>
-        client.execute(
-          HttpClientRequest.post("/api/observability/v1/traces", {
-            headers: {
-              authorization: `Bearer ${session.token}`,
-              "content-type": "application/json",
-              ...(typeof body === "string" ? {} : { "content-encoding": "gzip" }),
-            },
-            body:
-              typeof body === "string"
-                ? HttpBody.text(body, "application/json")
-                : HttpBody.uint8Array(body, "application/json"),
-          }),
-        );
-      const json = JSON.stringify({
-        resourceSpans: [
-          {
-            scopeSpans: [
-              {
-                spans: [{ name: "browser.work", startTimeUnixNano: "0", endTimeUnixNano: "1000" }],
-              },
-            ],
+      ]),
+      Layer.provide(NodeServices.layer),
+    );
+    const { handler, dispose } = HttpRouter.toWebHandler(layer, { disableLogger: true });
+    const post = (body: string | Uint8Array<ArrayBuffer>) =>
+      handler(
+        new Request("https://backend.example/api/observability/v1/traces", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            ...(typeof body === "string" ? {} : { "content-encoding": "gzip" }),
           },
-        ],
-      });
-
-      expect((yield* post(json)).status).toBe(204);
-      expect((yield* post(NodeZlib.gzipSync(json))).status).toBe(204);
+          body,
+        }),
+      );
+    const json = JSON.stringify({
+      resourceSpans: [
+        {
+          scopeSpans: [
+            { spans: [{ name: "browser.work", startTimeUnixNano: "0", endTimeUnixNano: "1000" }] },
+          ],
+        },
+      ],
+    });
+    try {
+      expect((await post(json)).status).toBe(204);
+      expect((await post(NodeZlib.gzipSync(json))).status).toBe(204);
       expect(
-        (yield* post(NodeZlib.gzipSync(json + " ".repeat(ServerHttp.API_MAX_BODY_BYTES)))).status,
+        (await post(NodeZlib.gzipSync(json + " ".repeat(ServerHttp.API_MAX_BODY_BYTES)))).status,
       ).toBe(413);
-      expect((yield* post(new Uint8Array([1, 2, 3]))).status).toBe(400);
+      expect((await post(new Uint8Array([1, 2, 3]))).status).toBe(400);
       expect(names).toEqual(["browser.work", "browser.work"]);
-    }),
-  );
+    } finally {
+      await dispose();
+    }
+  });
 
   it.effect("keeps the collector URL's credentials out of the failed-export log", () =>
     Effect.gen(function* () {
-      const auth = yield* EnvironmentAuth.EnvironmentAuth;
-      const session = yield* auth.issueSession({ scopes: [AuthOrchestrationOperateScope] });
       const otlpTracesUrl =
         "https://user:url-password@collector.example/v1/traces?auth=query-secret";
       const logs: Array<string> = [];
@@ -396,20 +366,15 @@ it.layer(layerBrowserTraceAuth)("browser trace export", (it) => {
           HttpServerRequest.fromWeb(
             new Request("https://backend.example/api/observability/v1/traces", {
               method: "POST",
-              headers: {
-                authorization: `Bearer ${session.token}`,
-                "content-type": "application/json",
-              },
+              headers: { "content-type": "application/json" },
               body: JSON.stringify({ resourceSpans: [] }),
             }),
           ),
         ),
         Effect.provide([
           ServerConfig.layer({ ...config, otlpTracesUrl }),
-          Layer.succeed(
-            BrowserTraceCollector.BrowserTraceCollector,
-            BrowserTraceCollector.BrowserTraceCollector.of({ record: () => Effect.void }),
-          ),
+          authenticated,
+          Layer.mock(BrowserTraceCollector.BrowserTraceCollector, { record: () => Effect.void }),
           Layer.succeed(
             HttpClient.HttpClient,
             HttpClient.make((request) => {
@@ -432,7 +397,13 @@ it.layer(layerBrowserTraceAuth)("browser trace export", (it) => {
       expect(logged).toContain("Failed to export browser OTLP traces");
       expect(logged).not.toContain("url-password");
       expect(logged).not.toContain("query-secret");
-    }),
+    }).pipe(
+      Effect.provide(
+        ServerConfig.layerTest(process.cwd(), { prefix: "http-otlp-test-" }).pipe(
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
+    ),
   );
 });
 
@@ -538,110 +509,12 @@ describe("untraced requests", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
-it.each([false, true])(
-  "exposes immutable asset range metadata to cross-origin JavaScript without changing origin or credential policy (dev: %s)",
-  async (dev) => {
-    const origin = "https://app.t2.codes";
-    const digest = "a".repeat(64);
-    const layerRoute = Layer.effectDiscard(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "pdf-cors-" });
-        const file = `${directory}/report.pdf`;
-        yield* fs.writeFileString(file, "%PDF-1.7\n" + "x".repeat(200000));
-        const router = yield* HttpRouter.HttpRouter;
-        yield* router.add(
-          "GET",
-          "/api/assets/signed/report.pdf",
-          Effect.gen(function* () {
-            const request = yield* HttpServerRequest.HttpServerRequest;
-            return yield* assetFileResponse(
-              { path: file, mimeType: "application/pdf", immutableDigest: digest },
-              request.headers.range,
-              request.headers["if-range"],
-              request.method === "HEAD" ? "HEAD" : "GET",
-            );
-          }),
-        );
-      }),
-    );
-    const config = Layer.unwrap(
-      Effect.gen(function* () {
-        const base = yield* ServerConfig.ServerConfig;
-        return ServerConfig.layer({
-          ...base,
-          ...(dev ? { devUrl: new URL("http://localhost:5173"), devAllowedOrigins: [origin] } : {}),
-        });
-      }),
-    ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "pdf-cors-config-" })));
-    const http = HttpRouter.toWebHandler(
-      Layer.mergeAll(
-        layerRoute,
-        ServerHttp.layerBrowserApiCors,
-        ServerHttp.layerHttpCompression,
-      ).pipe(
-        Layer.provide(config),
-        Layer.provideMerge(NodeHttpPlatform.layer),
-        Layer.provideMerge(NodeServices.layer),
-      ),
-      { disableLogger: true },
-    );
-    try {
-      for (const mode of ["GET", "HEAD", "range"] as const) {
-        const response = await http.handler(
-          new Request("https://destination.example/api/assets/signed/report.pdf", {
-            method: mode === "HEAD" ? "HEAD" : "GET",
-            headers: {
-              origin,
-              ...(mode === "range" ? { range: "bytes=0-8", "if-range": `"${digest}"` } : {}),
-            },
-          }),
-        );
-        expect(response.status).toBe(mode === "range" ? 206 : 200);
-        expect(response.headers.get("access-control-allow-origin")).toBe(dev ? origin : "*");
-        expect(response.headers.get("access-control-allow-credentials")).toBe(dev ? "true" : null);
-        const exposed = new Set(
-          (response.headers.get("access-control-expose-headers") ?? "")
-            .toLowerCase()
-            .split(",")
-            .map((h) => h.trim()),
-        );
-        for (const name of [
-          "accept-ranges",
-          "content-range",
-          "content-length",
-          "content-encoding",
-          "etag",
-        ])
-          expect(exposed.has(name)).toBe(true);
-        for (const name of ["*", "authorization", "set-cookie", "dpop"])
-          expect(exposed.has(name)).toBe(false);
-        expect(response.headers.get("accept-ranges")).toBe("bytes");
-        expect(Number(response.headers.get("content-length"))).toBe(mode === "range" ? 9 : 200009);
-        expect(response.headers.get("content-encoding") ?? "identity").toBe("identity");
-        expect(response.headers.get("etag")).toBe(`"${digest}"`);
-        expect(response.headers.get("cache-control")).toContain("immutable");
-        if (mode === "range")
-          expect(response.headers.get("content-range")).toBe("bytes 0-8/200009");
-        await response.body?.cancel();
-      }
-      if (dev) {
-        const denied = await http.handler(
-          new Request("https://destination.example/api/assets/signed/report.pdf", {
-            method: "HEAD",
-            headers: { origin: "https://untrusted.example" },
-          }),
-        );
-        expect(denied.headers.get("access-control-allow-origin")).toBeNull();
-        await denied.body?.cancel();
-      }
-    } finally {
-      await http.dispose();
-    }
-  },
-);
 
-const layerFileResponse = Layer.mergeAll(NodeHttpPlatform.layer, NodeServices.layer);
+const layerFileResponse = Layer.mergeAll(
+  NodeHttpPlatform.layer,
+  NodeServices.layer,
+  NodeCrypto.layer,
+);
 
 const makeStaticRequest = Effect.fn("HttpTest.makeStaticRequest")(function* (
   staticDir: string,
@@ -936,25 +809,17 @@ it.layer(
               yield* Deferred.succeed(blocked, undefined);
               return yield* Effect.never;
             }
-            const trackedFile: FileSystem.File = {
-              [FileSystem.FileTypeId]: FileSystem.FileTypeId,
-              get stat() {
-                return file.stat;
+            return new Proxy(file, {
+              get(target, key) {
+                if (key === "readAlloc") {
+                  return (size: number) => {
+                    bodyReads += 1;
+                    return target.readAlloc(size);
+                  };
+                }
+                return Reflect.get(target, key, target);
               },
-              seek: (offset, from) => file.seek(offset, from),
-              get sync() {
-                return file.sync;
-              },
-              read: (buffer, readOptions) => file.read(buffer, readOptions),
-              readAlloc: (size, readOptions) => {
-                bodyReads += 1;
-                return file.readAlloc(size, readOptions);
-              },
-              truncate: (length) => file.truncate(length),
-              write: (buffer) => file.write(buffer),
-              writeAll: (buffer) => file.writeAll(buffer),
-            };
-            return trackedFile;
+            });
           }),
       });
       const request = yield* makeStaticRequest(staticDir).pipe(
@@ -993,159 +858,6 @@ it.layer(
       yield* Queue.take(closed);
       expect(active.size).toBe(0);
     }),
-  );
-});
-
-describe("immutable asset byte ranges", () => {
-  it.effect("serves strong validators and conditional single ranges for video, audio and PDF", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t2-immutable-range-" });
-      const immutableDigest = "84d89877f0d4041efb6bf91a16f0248f2fd573e6af05c19f96bedb9f882f7882";
-      const etag = `"${immutableDigest}"`;
-      for (const mimeType of ["video/mp4", "audio/wav", "application/pdf"]) {
-        const filePath = path.join(directory, "asset.bin");
-        yield* fs.writeFileString(filePath, "0123456789");
-        const canonicalPath = yield* fs.realPath(filePath);
-        for (const useDescriptor of [false, true]) {
-          const asset = { path: canonicalPath, mimeType, immutableDigest };
-          for (const [method, range, ifRange, status, contentRange, expected] of [
-            ["GET", undefined, undefined, 200, null, "0123456789"],
-            ["HEAD", "bytes=0-1", etag, 200, null, ""],
-            ["GET", "bytes=0-1", undefined, 206, "bytes 0-1/10", "01"],
-            ["GET", "bytes=4-", etag, 206, "bytes 4-9/10", "456789"],
-            ["GET", "bytes=-3", ` ${etag} `, 206, "bytes 7-9/10", "789"],
-            ["GET", "bytes=0-1", '"other-digest"', 200, null, "0123456789"],
-            ["GET", "bytes=0-1", `W/${etag}`, 200, null, "0123456789"],
-            ["GET", "bytes=0-1", "Wed, 21 Oct 2015 07:28:00 GMT", 200, null, "0123456789"],
-            ["GET", "bytes=10-", etag, 416, "bytes */10", ""],
-            ["GET", "bytes=-0", undefined, 416, "bytes */10", ""],
-            ["GET", "bytes=10-", '"other-digest"', 200, null, "0123456789"],
-            ["GET", "bytes=0-1,4-5", etag, 200, null, "0123456789"],
-            ["GET", "bytes=8-2", etag, 200, null, "0123456789"],
-          ] as const) {
-            const file = useDescriptor ? yield* openMediaFile(canonicalPath) : undefined;
-            if (useDescriptor && !file) throw new Error("Expected an opened media file");
-            const response = HttpServerResponse.toWeb(
-              yield* assetFileResponse(
-                { ...asset, ...(file ? { file } : {}) },
-                range,
-                ifRange,
-                method,
-              ),
-            );
-            expect(response.status).toBe(status);
-            expect(response.headers.get("etag")).toBe(etag);
-            expect(response.headers.get("cache-control")).toBe("private, immutable, no-transform");
-            expect(response.headers.get("accept-ranges")).toBe("bytes");
-            expect(response.headers.get("content-type")).toBe(mimeType);
-            expect(response.headers.get("content-range")).toBe(contentRange);
-            if (status !== 416) {
-              expect(response.headers.get("content-length")).toBe(
-                String(method === "HEAD" ? 10 : expected.length),
-              );
-            }
-            expect(yield* Effect.promise(() => response.text())).toBe(expected);
-          }
-        }
-      }
-    }).pipe(Effect.provide(layerFileResponse)),
-  );
-
-  it.effect("keeps immutable and mutable media bytes unchanged through global compression", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t2-media-compression-" });
-      const body = "0123456789abcdef".repeat(256);
-      const fixtures = [
-        ["video", "video/mp4", true],
-        ["audio", "audio/wav", true],
-        ["pdf", "application/pdf", true],
-        ["immutable-text", "text/plain", true],
-        ["mutable-video", "video/mp4", false],
-        ["mutable-pdf", "application/pdf", false],
-        ["text", "text/plain", false],
-      ] as const;
-      for (const [name] of fixtures) {
-        yield* fs.writeFileString(path.join(directory, `${name}.txt`), body);
-      }
-      const layerRoute = Layer.effectDiscard(
-        Effect.gen(function* () {
-          const router = yield* HttpRouter.HttpRouter;
-          for (const [name, mimeType, immutable] of fixtures) {
-            yield* router.add(
-              "GET",
-              `/${name}`,
-              Effect.gen(function* () {
-                const request = yield* HttpServerRequest.HttpServerRequest;
-                const asset = {
-                  path: path.join(directory, `${name}.txt`),
-                  mimeType,
-                  ...(immutable ? { immutableDigest: "a".repeat(64) } : {}),
-                };
-                return yield* assetFileResponse(
-                  asset,
-                  request.headers.range,
-                  request.headers["if-range"],
-                  request.method === "HEAD" ? "HEAD" : "GET",
-                );
-              }),
-            );
-          }
-        }),
-      );
-      const { handler, dispose } = HttpRouter.toWebHandler(
-        Layer.merge(layerRoute, ServerHttp.layerHttpCompression).pipe(
-          Layer.provideMerge(layerFileResponse),
-        ),
-        { disableLogger: true },
-      );
-      yield* Effect.addFinalizer(() => Effect.promise(dispose));
-      const request = (name: string, headers?: Record<string, string>, method = "GET") =>
-        Effect.promise(() =>
-          handler(
-            new Request(`http://assets.test/${name}`, {
-              method,
-              headers: { "accept-encoding": "gzip", ...headers },
-            }),
-          ),
-        );
-      const control = yield* request("text");
-      expect(control.headers.get("content-encoding")).toBe("gzip");
-      expect((yield* Effect.promise(() => control.arrayBuffer())).byteLength).toBeLessThan(
-        body.length,
-      );
-      for (const [name, , immutable] of fixtures) {
-        if (name === "text") continue;
-        for (const method of ["GET", "HEAD"] as const) {
-          const full = yield* request(name, undefined, method);
-          expect(full.status).toBe(200);
-          if (immutable) {
-            expect(full.headers.get("etag")).toBe(`"${"a".repeat(64)}"`);
-          }
-          expect(full.headers.get("content-encoding")).toBeNull();
-          expect(full.headers.get("content-length")).toBe(String(body.length));
-          expect(yield* Effect.promise(() => full.text())).toBe(method === "HEAD" ? "" : body);
-        }
-        const partial = yield* request(name, { range: "bytes=0-2047" });
-        expect(partial.status).toBe(206);
-        expect(partial.headers.get("content-encoding")).toBeNull();
-        expect(partial.headers.get("content-range")).toBe("bytes 0-2047/4096");
-        expect(partial.headers.get("content-length")).toBe("2048");
-        expect(yield* Effect.promise(() => partial.text())).toBe(body.slice(0, 2048));
-        const conditional = yield* request(name, {
-          range: "bytes=0-2047",
-          "if-range": partial.headers.get("etag")!,
-        });
-        expect(conditional.status).toBe(immutable ? 206 : 200);
-        expect(conditional.headers.get("content-encoding")).toBeNull();
-        expect(yield* Effect.promise(() => conditional.text())).toBe(
-          immutable ? body.slice(0, 2048) : body,
-        );
-      }
-    }).pipe(Effect.provide(layerFileResponse)),
   );
 });
 

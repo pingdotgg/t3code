@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema";
 import { EnvironmentId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 /**
- * T3 Connect host requests: a machine without an account token asks to join an
+ * T2 Connect host requests: a machine without an account token asks to join an
  * account, and a signed-in device approves or rejects it. `linked` means the host
  * claimed the approval once. It never authorizes another link. Terminal states
  * never change again.

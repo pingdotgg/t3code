@@ -245,7 +245,6 @@ it.effect("the peer names a linked environment by its current name after it is r
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-
 it.effect(
   "each machine's Linked environments beta gates links, and a link waits while it is off",
   () =>

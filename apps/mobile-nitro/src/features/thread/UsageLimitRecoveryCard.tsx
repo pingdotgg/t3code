@@ -1,23 +1,15 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import {
-  limitRecoveryOwnsSnooze,
-  threadLimitNoticeResetAt,
-} from "@t3tools/client-runtime/state/thread-execution";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  CHATGPT_USAGE_LIMIT_CODE,
-  CHATGPT_USAGE_URL,
-  CHATGPT_WORKSPACE_ADMIN_REQUEST,
-  CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
-} from "@t3tools/shared/usageLimits";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
+import { runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
+import { limitRecoveryOwnsSnooze, threadLimitNoticeResetAt } from "@t2code/client-runtime/state/thread-execution";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { CHATGPT_USAGE_LIMIT_CODE, CHATGPT_USAGE_URL, CHATGPT_WORKSPACE_ADMIN_REQUEST, CHATGPT_WORKSPACE_USAGE_LIMIT_CODE } from "@t2code/shared/usageLimits";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { copyText, t3Platform } from "../../platform/native.ts";
+import { copyText, t2Platform } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useDeadlinePassed, useNowAfter } from "../../state/threadList.ts";
 import { threadEnvironment } from "../../state/threads.ts";
@@ -151,7 +143,7 @@ function UsageLimitRecoveryCardContent(props: {
         run: () => {
           setError(null);
           setActionPending(true);
-          void t3Platform()
+          void t2Platform()
             .openURL(CHATGPT_USAGE_URL)
             .then((opened) => {
               if (!opened)

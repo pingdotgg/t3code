@@ -1,11 +1,12 @@
 import { compactProviderModelCapabilities, type ServerConfig, type ServerConfigStreamEvent } from "@t2code/contracts/server";
 import { DEFAULT_SERVER_SETTINGS, diffServerSettingsWire, encodeSparseServerSettings } from "@t2code/contracts/settings";
-import { ServerSettings, ServerConfigStreamSettingsUpdatedEvent, CALM_HOST_PRESSURE } from "@t2code/contracts";
+import { ServerSettings, ServerConfigStreamSettingsUpdatedEvent, CALM_HOST_PRESSURE, compactProviderModelCapabilities, diffServerSettingsWire, encodeSparseServerSettings } from "@t2code/contracts";
+import { DEFAULT_RESOLVED_KEYBINDINGS, compileResolvedKeybindingsConfig } from "@t2code/shared/keybindings";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
-import { applyServerConfigProjection, reuseUnchanged } from "./serverConfigProjection.ts";
+import { applyServerConfigProjection, expandServerConfigStreamEvent, reuseUnchanged } from "./serverConfigProjection.ts";
 
 const encodeSettings = Schema.encodeSync(ServerSettings);
 const decodeSettings = Schema.decodeSync(ServerSettings);
@@ -362,7 +363,7 @@ describe("applyServerConfigProjection discoveryUpdated", () => {
         settings,
         availableEditors: [],
         remoteOpenTargets: [],
-        directEndpoints: [{ kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" }],
+        directEndpoints: [{ kind: "lan", httpBaseUrl: "http://192.168.1.10:3772/" }],
       } as unknown as ServerConfig,
       latestEvent: {} as ServerConfigStreamEvent,
       source: "live" as const,

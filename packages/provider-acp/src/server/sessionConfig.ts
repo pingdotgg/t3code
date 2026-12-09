@@ -68,7 +68,7 @@ export function parseSessionModeState(
 
 export const ACP_SESSION_MODE_OPTION_ID = "_t2/session-mode";
 
-/** Encodes a valid empty ACP choice as a non-empty T3 ID; map back before applying. */
+/** Encodes a valid empty ACP choice as a non-empty T2 ID; map back before applying. */
 export const ACP_EMPTY_OPTION_VALUE = "_t3/empty";
 
 const MAX_OPTION_DESCRIPTORS = 16;
@@ -84,7 +84,7 @@ const boundedOpaqueValue = (value: string, maximumLength: number): string | unde
 
 // Longer than MAX_TEXT_LENGTH, so no advertised value is ever offered under this ID.
 export const ACP_LITERAL_EMPTY_OPTION_VALUE = `${ACP_EMPTY_OPTION_VALUE}/`.padEnd(257, "_");
-/** The T3 choice ID for an ACP select value, or undefined when T3 cannot offer it. */
+/** The T2 choice ID for an ACP select value, or undefined when T2 cannot offer it. */
 export const acpChoiceId = (value: string): string | undefined =>
   value === ""
     ? ACP_EMPTY_OPTION_VALUE
@@ -162,7 +162,7 @@ export function acpProviderOptionDescriptors(input: {
   let hasModeCategory = false;
 
   for (const option of input.configOptions ?? []) {
-    // Model and collaboration_mode choices use T3 model and interaction controls.
+    // Model and collaboration_mode choices use T2 model and interaction controls.
     if (option.category === "model" || option.category === "collaboration_mode") {
       continue;
     }

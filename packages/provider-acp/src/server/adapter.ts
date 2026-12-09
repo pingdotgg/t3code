@@ -1108,11 +1108,11 @@ function acpMcpProcessEnvironment(
     // the same variable (PortScanner.AGENT_THREAD_ENV; a string literal here
     // because this package cannot reach apps/server).
     T2CODE_THREAD_ID: session.threadId,
-    T3_ACP_MCP_ENDPOINT: session.endpoint,
-    T3_ACP_MCP_AUTHORIZATION: session.authorizationHeader,
-    T3_ACP_MCP_NODE: self.command,
-    ...(self.entrypoint === undefined ? {} : { T3_ACP_MCP_ENTRYPOINT: self.entrypoint }),
-    ...(callLauncher === undefined ? {} : { T3_ACP_MCP_CALL: callLauncher }),
+    T2_ACP_MCP_ENDPOINT: session.endpoint,
+    T2_ACP_MCP_AUTHORIZATION: session.authorizationHeader,
+    T2_ACP_MCP_NODE: self.command,
+    ...(self.entrypoint === undefined ? {} : { T2_ACP_MCP_ENTRYPOINT: self.entrypoint }),
+    ...(callLauncher === undefined ? {} : { T2_ACP_MCP_CALL: callLauncher }),
   };
 }
 
@@ -1132,7 +1132,7 @@ export function acpMcpContext(
   // Both lists carry them: an agent that takes T2's server over ACP or HTTP
   // gets only that list, so the user's servers would otherwise be lost.
   const userServers = acpUserMcpServers(session.tools?.servers ?? [], resolveCommand);
-  // The MCP gateway serves servers T3 signed in to at `<endpoint>/up/<name>`, with the session's
+  // The MCP gateway serves servers T2 signed in to at `<endpoint>/up/<name>`, with the session's
   // own bearer. Agents without HTTP MCP drop those, so they reach them through the stdio bridge.
   const sourceServers = session.tools?.servers ?? [];
   const isRouted = (server: ResolvedMcpServer) =>
@@ -1149,10 +1149,10 @@ export function acpMcpContext(
       env: [
         { name: "ELECTRON_RUN_AS_NODE", value: "1" },
         {
-          name: "T3_ACP_MCP_ENDPOINT",
+          name: "T2_ACP_MCP_ENDPOINT",
           value: server.transport.type === "http" ? server.transport.url : "",
         },
-        { name: "T3_ACP_MCP_AUTHORIZATION", value: session.authorizationHeader },
+        { name: "T2_ACP_MCP_AUTHORIZATION", value: session.authorizationHeader },
       ],
     })),
   ];
@@ -2096,7 +2096,7 @@ function acpPostSettleWakeEvidence(notification: EffectAcpSchema.SessionNotifica
 }
 
 /** Still-running tool updates can outlast the quiet window; they must not offer completion wakes. */
-function acpPostSettleContinuationOfferEvidence(
+export function acpPostSettleContinuationOfferEvidence(
   notification: EffectAcpSchema.SessionNotification,
   flavor: Pick<AcpAdapterFlavor, "normalizeToolCall"> = {},
 ): boolean {

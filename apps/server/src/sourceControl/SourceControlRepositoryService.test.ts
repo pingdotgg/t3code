@@ -18,7 +18,6 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerConfig from "../config.ts";
 import type { GitCloneProgressLine } from "../project/gitCloneProgress.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import * as VcsProcess from "../vcs/VcsProcess.ts";
 import type * as SourceControlProvider from "@t2code/source-control-core/server/SourceControlProvider";
 import * as SourceControlProviderRegistry from "./SourceControlProviderRegistry.ts";
 import * as SourceControlRepositoryService from "./SourceControlRepositoryService.ts";
@@ -33,7 +32,10 @@ function makeProvider(
   overrides: Partial<SourceControlProvider.SourceControlProvider["Service"]> = {},
 ): SourceControlProvider.SourceControlProvider["Service"] {
   const unsupported = (operation: string) =>
-    Effect.die(`unexpected provider operation ${operation}`);
+    Effect.die(`unexpected provider operation ${operation}`) as Effect.Effect<
+      never,
+      SourceControlProviderError
+    >;
 
   return {
     kind: SourceControlProviderKind.make("github"),
@@ -63,44 +65,27 @@ function layer(input: {
   readonly git?: Partial<GitVcsDriver.GitVcsDriver["Service"]>;
   readonly fileSystem?: FileSystem.FileSystem;
 }) {
-  const provider = input.provider ?? makeProvider();
-  const baseGitLayer = GitVcsDriver.layer.pipe(
-    Layer.provide(VcsProcess.layer),
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  );
   const layerService = SourceControlRepositoryService.layer.pipe(
     Layer.provide(
-      Layer.succeed(
-        SourceControlProviderRegistry.SourceControlProviderRegistry,
-        SourceControlProviderRegistry.SourceControlProviderRegistry.of({
-          resolveLink: () => Effect.undefined,
-          get: () => Effect.succeed(provider),
-          resolveHandle: () => Effect.succeed({ provider, context: null }),
-          resolve: () => Effect.succeed(provider),
-          discover: Effect.succeed([]),
-        }),
-      ),
+      Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
+        resolveLink: () => Effect.undefined,
+        get: () => Effect.succeed(input.provider ?? makeProvider()),
+      }),
     ),
     Layer.provide(
-      Layer.effect(
-        GitVcsDriver.GitVcsDriver,
-        Effect.map(GitVcsDriver.GitVcsDriver, (base) =>
-          GitVcsDriver.GitVcsDriver.of({
-            ...base,
-            execute: () => Effect.succeed(processOutput()),
-            invalidateRefs: () => Effect.void,
-            ensureRemote: () => Effect.succeed("origin"),
-            pushCurrentBranch: () =>
-              Effect.succeed({
-                status: "pushed" as const,
-                branch: "feature/remote-v1",
-                upstreamBranch: "origin/feature/remote-v1",
-                setUpstream: true,
-              }),
-            ...input.git,
+      Layer.mock(GitVcsDriver.GitVcsDriver)({
+        execute: () => Effect.succeed(processOutput()),
+        invalidateRefs: () => Effect.void,
+        ensureRemote: () => Effect.succeed("origin"),
+        pushCurrentBranch: () =>
+          Effect.succeed({
+            status: "pushed" as const,
+            branch: "feature/remote-v1",
+            upstreamBranch: "origin/feature/remote-v1",
+            setUpstream: true,
           }),
-        ),
-      ).pipe(Layer.provide(baseGitLayer)),
+        ...input.git,
+      }),
     ),
     Layer.provide(
       ServerConfig.layerTest(
@@ -521,16 +506,19 @@ function rejectingSsh(
       Effect.gen(function* () {
         const url = input.args.at(-2)!;
         urls.push(url);
-        if (url.startsWith("https://")) return processOutput();
+        if (url.startsWith("https://") && !httpsFails) return processOutput();
         yield* (
-          input.progress?.onStderrLine?.("git@github.com: Permission denied (publickey).") ??
-          Effect.void
+          input.progress?.onStderrLine?.(
+            url.startsWith("https://")
+              ? "fatal: could not read Username for 'https://github.com': terminal prompts disabled"
+              : "git@github.com: Permission denied (publickey).",
+          ) ?? Effect.void
         );
         return yield* new GitCommandError({
           operation: input.operation,
           command: "git",
           cwd: input.cwd,
-          reason: "authentication_failed",
+          reason,
           detail: "Git command exited with a non-zero status.",
         });
       }),
@@ -559,7 +547,7 @@ const cloneInTemporaryDirectory = (
 it.effect("retries a clone over HTTPS when the SSH login is refused", () =>
   Effect.gen(function* () {
     const urls: Array<string> = [];
-    const result = yield* cloneInTemporaryDirectory(rejectingSsh(urls), {
+    const result = yield* cloneInTemporaryDirectory(rejectingSsh(urls, false), {
       remoteUrl: CLONE_URLS.sshUrl,
     });
 
@@ -568,11 +556,29 @@ it.effect("retries a clone over HTTPS when the SSH login is refused", () =>
   }),
 );
 
-it.effect("retries an Azure SSH URL using its HTTPS host and repository path", () =>
+it.effect("reports both failures when the HTTPS retry fails too", () =>
   Effect.gen(function* () {
-    const remoteUrl = "git@ssh.dev.azure.com:v3/Fabrikam/Project1/fab_repo";
     const urls: Array<string> = [];
-    const result = yield* cloneInTemporaryDirectory(rejectingSsh(urls), {
+    const error = yield* Effect.flip(
+      cloneInTemporaryDirectory(rejectingSsh(urls, true), { remoteUrl: CLONE_URLS.sshUrl }),
+    );
+
+    assert.strictEqual(urls.length, 2);
+    assert.strictEqual(
+      error.detail,
+      "git@github.com: Permission denied (publickey). Cloning over HTTPS instead also failed: fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+    );
+  }),
+);
+
+it.effect.each([
+  "git@ssh.dev.azure.com:v3/Fabrikam/Project1/fab_repo",
+  "ssh://user:pa@rt@ssh.dev.azure.com/v3/Fabrikam/Project1/fab_repo",
+  "ssh://us%40er:pa%40ss@ssh.dev.azure.com/v3/Fabrikam/Project1/fab_repo",
+])("retries Azure SSH URL %s using its HTTPS host and repository path", (remoteUrl) =>
+  Effect.gen(function* () {
+    const urls: Array<string> = [];
+    const result = yield* cloneInTemporaryDirectory(rejectingSsh(urls, false), {
       remoteUrl,
     });
 
@@ -584,13 +590,16 @@ it.effect("retries an Azure SSH URL using its HTTPS host and repository path", (
   }),
 );
 
-it.effect("does not retry over HTTPS when the caller asked for SSH", () =>
+it.effect.each([
+  ["the caller asked for SSH", "ssh", "authentication_failed"],
+  ["git failed for another reason", undefined, "remote_unreachable"],
+] as const)("does not retry over HTTPS when %s", ([, protocol, reason]) =>
   Effect.gen(function* () {
     const urls: Array<string> = [];
     yield* Effect.flip(
-      cloneInTemporaryDirectory(rejectingSsh(urls), {
+      cloneInTemporaryDirectory(rejectingSsh(urls, false, reason), {
         remoteUrl: CLONE_URLS.sshUrl,
-        protocol: "ssh",
+        ...(protocol === undefined ? {} : { protocol }),
       }),
     );
 
@@ -600,23 +609,27 @@ it.effect("does not retry over HTTPS when the caller asked for SSH", () =>
 
 function rejectingHttps(
   calls: Array<{ readonly url: string; readonly env: NodeJS.ProcessEnv | undefined }>,
+  sshFails: boolean,
+  reason: GitCommandError["reason"] = "authentication_failed",
 ) {
   return {
     execute: (input: GitVcsDriver.ExecuteGitInput) =>
       Effect.gen(function* () {
         const url = input.args.at(-2)!;
         calls.push({ url, env: input.env });
-        if (!url.startsWith("http")) return processOutput();
+        if (!url.startsWith("http") && !sshFails) return processOutput();
         yield* (
           input.progress?.onStderrLine?.(
-            "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+            url.startsWith("http")
+              ? "fatal: could not read Username for 'https://github.com': terminal prompts disabled"
+              : "git@github.com: Permission denied (publickey).",
           ) ?? Effect.void
         );
         return yield* new GitCommandError({
           operation: input.operation,
           command: "git",
           cwd: input.cwd,
-          reason: "authentication_failed",
+          reason,
           detail: "Git command exited with a non-zero status.",
         });
       }),
@@ -626,17 +639,17 @@ function rejectingHttps(
 it.effect("retries a GitHub HTTPS clone over SSH when HTTPS authentication is refused", () =>
   Effect.gen(function* () {
     const calls: Array<{ readonly url: string; readonly env: NodeJS.ProcessEnv | undefined }> = [];
-    const result = yield* cloneInTemporaryDirectory(rejectingHttps(calls), {
-      remoteUrl: "https://github.com/octocat/t2code.git",
+    const result = yield* cloneInTemporaryDirectory(rejectingHttps(calls, false), {
+      remoteUrl: "https://github.com/octocat/t3code.git",
     });
 
     assert.deepStrictEqual(
       calls.map((call) => call.url),
-      ["https://github.com/octocat/t2code.git", "git@github.com:octocat/t2code.git"],
+      ["https://github.com/octocat/t3code.git", "git@github.com:octocat/t3code.git"],
     );
     assert.strictEqual(calls[1]?.env?.SSH_ASKPASS, "");
     assert.strictEqual(calls[1]?.env?.SSH_ASKPASS_REQUIRE, "never");
-    assert.strictEqual(result.remoteUrl, "git@github.com:octocat/t2code.git");
+    assert.strictEqual(result.remoteUrl, "git@github.com:octocat/t3code.git");
   }),
 );
 
@@ -645,7 +658,7 @@ it.effect("reports both failures and setup guidance when the GitHub SSH retry fa
     const calls: Array<{ readonly url: string; readonly env: NodeJS.ProcessEnv | undefined }> = [];
     const error = yield* Effect.flip(
       cloneInTemporaryDirectory(rejectingHttps(calls, true), {
-        remoteUrl: "https://github.com/octocat/t2code.git",
+        remoteUrl: "https://github.com/octocat/t3code.git",
       }),
     );
 
@@ -658,25 +671,46 @@ it.effect("reports both failures and setup guidance when the GitHub SSH retry fa
 );
 
 it.effect.each([
-  ["the caller asked for HTTPS", "https://github.com/octocat/t2code.git", undefined, "https"],
+  [
+    "the caller asked for HTTPS",
+    "https://github.com/octocat/t3code.git",
+    undefined,
+    "https",
+    "authentication_failed",
+  ],
   [
     "git failed for another reason",
-    "https://github.com/octocat/t2code.git",
+    "https://github.com/octocat/t3code.git",
     undefined,
     undefined,
     "remote_unreachable",
   ],
   [
     "the remote is not GitHub",
-    "https://gitlab.com/octocat/t2code.git",
+    "https://gitlab.com/octocat/t3code.git",
     SourceControlProviderKind.make("github"),
     undefined,
+    "authentication_failed",
   ],
-] as const)("does not retry over SSH when %s", ([, remoteUrl, provider, protocol]) =>
+  [
+    "the URL carries embedded credentials",
+    "https://token@github.com/octocat/t3code.git",
+    undefined,
+    undefined,
+    "authentication_failed",
+  ],
+  [
+    "the URL uses plain HTTP",
+    "http://github.com/octocat/t3code.git",
+    undefined,
+    undefined,
+    "authentication_failed",
+  ],
+] as const)("does not retry over SSH when %s", ([, remoteUrl, provider, protocol, reason]) =>
   Effect.gen(function* () {
     const calls: Array<{ readonly url: string; readonly env: NodeJS.ProcessEnv | undefined }> = [];
     yield* Effect.flip(
-      cloneInTemporaryDirectory(rejectingHttps(calls), {
+      cloneInTemporaryDirectory(rejectingHttps(calls, false, reason), {
         remoteUrl,
         ...(provider === undefined ? {} : { provider }),
         ...(protocol === undefined ? {} : { protocol }),
@@ -704,8 +738,8 @@ it.effect.each([
       token === "abc@secret"
         ? "https://github.com"
         : token === "path-token"
-          ? "https://github.com/octocat/t2code's.git"
-          : "https://github.com/octocat/t2code.git";
+          ? "https://github.com/octocat/t3code's.git"
+          : "https://github.com/octocat/t3code.git";
     const error = yield* Effect.flip(
       cloneInTemporaryDirectory(
         {
@@ -752,13 +786,26 @@ it.effect("strips embedded credentials from the remote URL it reports", () =>
     const path = yield* Path.Path;
     const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t2-source-control-redact-" });
     const destinationPath = path.join(parent, "t2code");
+    const cloneArgs: Array<ReadonlyArray<string>> = [];
     const result = yield* Effect.gen(function* () {
       const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
       return yield* service.prepareClone({
         remoteUrl: "https://user:s3cret@github.com/octocat/t2code.git",
         destinationPath,
       });
-    }).pipe(Effect.provide(layer({})));
+    }).pipe(
+      Effect.provide(
+        layer({
+          git: {
+            execute: (input) =>
+              Effect.sync(() => {
+                cloneArgs.push(input.args);
+                return processOutput();
+              }),
+          },
+        }),
+      ),
+    );
     assert.equal(result.remoteUrl, "https://github.com/octocat/t2code.git");
     assert.equal(result.cloneUrl, "https://user:s3cret@github.com/octocat/t2code.git");
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
@@ -885,6 +932,43 @@ it.effect("publishes to the remote name returned by ensureRemote", () => {
   );
 });
 
+function failingPush(reason?: GitCommandError["reason"]) {
+  return {
+    pushCurrentBranch: (cwd: string) =>
+      Effect.fail(
+        new GitCommandError({
+          operation: "GitVcsDriver.pushCurrentBranch.pushWithRequestedRemote",
+          command: "git",
+          cwd,
+          ...(reason === undefined ? {} : { reason }),
+          detail: "Git command exited with a non-zero status.",
+        }),
+      ),
+  } satisfies Partial<GitVcsDriver.GitVcsDriver["Service"]>;
+}
+
+it.effect("explains a rejected SSH push after creating the repository", () =>
+  Effect.gen(function* () {
+    const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+    const error = yield* Effect.flip(
+      service.publishRepository({
+        cwd: "/workspace",
+        provider: SourceControlProviderKind.make("github"),
+        repository: "octocat/t2code",
+        visibility: "private",
+        protocol: "ssh",
+      }),
+    );
+
+    assert.strictEqual(error.operation, "publishRepository");
+    assert.strictEqual(
+      error.detail,
+      'Created octocat/t2code and added it as remote "origin", but the push failed because SSH authentication was rejected. Add an SSH key to your account, or switch the remote to HTTPS with "git remote set-url origin https://github.com/octocat/t2code", then push again.',
+    );
+    assert.instanceOf(error.cause, GitCommandError);
+  }).pipe(Effect.provide(layer({ git: failingPush("authentication_failed") }))),
+);
+
 // regression: an auto-selected SSH remote kept failing every later fetch after a refused push
 it.effect("switches an auto-selected remote to HTTPS when the SSH push is refused", () => {
   const gitArgs: Array<ReadonlyArray<string>> = [];
@@ -894,7 +978,7 @@ it.effect("switches an auto-selected remote to HTTPS when the SSH push is refuse
     const result = yield* service.publishRepository({
       cwd: "/workspace",
       provider: SourceControlProviderKind.make("github"),
-      repository: "octocat/t2code",
+      repository: "octocat/t3code",
       visibility: "private",
     });
 
@@ -917,15 +1001,7 @@ it.effect("switches an auto-selected remote to HTTPS when the SSH push is refuse
           pushCurrentBranch: (cwd) => {
             pushAttempts += 1;
             return pushAttempts === 1
-              ? Effect.fail(
-                  new GitCommandError({
-                    operation: "GitVcsDriver.pushCurrentBranch.pushWithRequestedRemote",
-                    command: "git",
-                    cwd,
-                    reason: "authentication_failed",
-                    detail: "Git command exited with a non-zero status.",
-                  }),
-                )
+              ? failingPush("authentication_failed").pushCurrentBranch(cwd)
               : Effect.succeed({
                   status: "pushed" as const,
                   branch: "main",

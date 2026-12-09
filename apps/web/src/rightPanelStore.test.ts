@@ -499,7 +499,7 @@ describe("rightPanelStore", () => {
       projectId: "project-a",
       repository: "pingdotgg/t3code",
       number: 49038,
-      url: "https://source.tanstack.com/@pingdotgg/t2code/pull/49038",
+      url: "https://source.tanstack.com/@ashutoshpw/t2code/pull/49038",
     };
     const hosted = pullRequestSurface({ ...sourcePullRequest, host: "source.tanstack.com" });
     expect(withPullRequestUrlHost(sourcePullRequest)).toEqual({
@@ -785,6 +785,84 @@ describe("rightPanelStore", () => {
       "file:src/other.ts",
     ]);
   });
+
+  it.each([
+    ["generated\\", "generated"],
+    ["notes/meeting ", "notes/meeting"],
+    [" notes/meeting", "notes/meeting"],
+  ])("keeps %j and %j in separate file tabs", (firstPath, secondPath) => {
+    useRightPanelStore.getState().openFile(refA, firstPath);
+    useRightPanelStore.getState().openFile(refA, secondPath);
+
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces,
+    ).toMatchObject([
+      { id: `file:${firstPath}`, relativePath: firstPath },
+      { id: `file:${secondPath}`, relativePath: secondPath },
+    ]);
+  });
+
+  it("keeps attachment and workspace file ids disjoint", () => {
+    useRightPanelStore.getState().openFile(refA, "attachment:shared-id");
+    useRightPanelStore.getState().openAttachment(refA, {
+      type: "file",
+      id: "shared-id",
+      name: "report.pdf",
+      mimeType: "application/pdf",
+      sizeBytes: 42,
+    });
+
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces.map(
+        (surface) => surface.id,
+      ),
+    ).toEqual(["file:attachment:shared-id", "attachment:shared-id"]);
+  });
+
+  it.each(["none", "next"])(
+    "assigns a fresh line request after closing a file tab (persisted ID: %s)",
+    async (persisted) => {
+      const store = useRightPanelStore.getState();
+      const requestId = () => {
+        const surface = selectActiveRightPanelSurface(
+          useRightPanelStore.getState().byThreadKey,
+          refA,
+        );
+        if (surface?.kind !== "file") return expect.unreachable();
+        return surface.revealRequestId;
+      };
+      if (persisted !== "none") {
+        store.openFile(refA, "seed.log", 42);
+        const persistedId = requestId() + 1;
+        useRightPanelStore.setState({
+          byThreadKey: {
+            [scopedThreadKey(refA)]: {
+              isOpen: true,
+              activeSurfaceId: "file:app.log",
+              surfaces: [
+                {
+                  id: "file:app.log",
+                  kind: "file",
+                  relativePath: "app.log",
+                  revealLine: 42,
+                  revealRequestId: persistedId,
+                },
+              ],
+            },
+          },
+        });
+        await reloadRightPanelStore();
+      } else {
+        store.openFile(refA, "app.log", 42);
+      }
+      const first = requestId();
+      store.closeSurface(refA, "file:app.log");
+
+      store.openFile(refA, "app.log", 42);
+      const reopened = requestId();
+      expect(reopened).not.toBe(first);
+    },
+  );
 
   it("updates line reveal requests when reopening a file surface", () => {
     useRightPanelStore.getState().openFile(refA, "src/index.ts", 42);

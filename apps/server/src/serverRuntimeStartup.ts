@@ -103,7 +103,7 @@ export class ServerRuntimeStartup extends Context.Service<
       effect: Effect.Effect<A, E>,
     ) => Effect.Effect<A, E | ServerRuntimeStartupError>;
   }
->()("@t2code/cli/serverRuntimeStartup") {}
+>()("t2/serverRuntimeStartup") {}
 
 interface QueuedCommand {
   readonly run: Effect.Effect<void, never>;
@@ -442,16 +442,6 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
   } satisfies AutoBootstrapWelcomeTargets;
 });
 
-const resolveStartupBrowserTarget = Effect.gen(function* () {
-  const serverConfig = yield* ServerConfig.ServerConfig;
-  const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
-  const baseTarget =
-    serverConfig.devUrl?.toString() ?? resolveLocalOrigin(serverConfig.host, serverConfig.port);
-  return serverConfig.mode === "desktop"
-    ? baseTarget
-    : yield* serverAuth.issueStartupPairingUrl(baseTarget);
-});
-
 /** Prints the one-time admin pairing URL to stdout only; logger records reach trace files and collectors. */
 export const announceStartupPairingUrl = (pairingUrl: string) =>
   Effect.logInfo("Authentication required. Open T2 Code using the pairing URL.").pipe(
@@ -507,27 +497,27 @@ interface StartupOptions {
   readonly abort?: (error: ServerRuntimeStartupError) => Effect.Effect<void>;
 }
 
-const startEffectWorkerWithRelay = Effect.fn("ServerRuntimeStartup.startEffectWorkerWithRelay")(
-  function* <WorkerContext, RelayContext>(input: {
-    readonly runWorker: Effect.Effect<void, never, WorkerContext>;
-    readonly startRelay: Effect.Effect<void, never, RelayContext>;
-    readonly workerFiberRef: Ref.Ref<Fiber.Fiber<void, never> | null>;
-  }) {
-    const workerFiber = yield* forkParkedFiber(input.runWorker);
-    yield* Ref.set(input.workerFiberRef, workerFiber);
-    yield* input.startRelay.pipe(
-      Effect.onError(() =>
-        Ref.getAndSet(input.workerFiberRef, null).pipe(
-          Effect.flatMap((ownedWorkerFiber) =>
-            ownedWorkerFiber === null
-              ? Effect.void
-              : Fiber.interrupt(ownedWorkerFiber).pipe(Effect.asVoid),
-          ),
+export const startEffectWorkerWithRelay = Effect.fn(
+  "ServerRuntimeStartup.startEffectWorkerWithRelay",
+)(function* <WorkerContext, RelayContext>(input: {
+  readonly runWorker: Effect.Effect<void, never, WorkerContext>;
+  readonly startRelay: Effect.Effect<void, never, RelayContext>;
+  readonly workerFiberRef: Ref.Ref<Fiber.Fiber<void, never> | null>;
+}) {
+  const workerFiber = yield* forkParkedFiber(input.runWorker);
+  yield* Ref.set(input.workerFiberRef, workerFiber);
+  yield* input.startRelay.pipe(
+    Effect.onError(() =>
+      Ref.getAndSet(input.workerFiberRef, null).pipe(
+        Effect.flatMap((ownedWorkerFiber) =>
+          ownedWorkerFiber === null
+            ? Effect.void
+            : Fiber.interrupt(ownedWorkerFiber).pipe(Effect.asVoid),
         ),
       ),
-    );
-  },
-);
+    ),
+  );
+});
 
 const runOrderedV2StartupPhases = Effect.fn("serverRuntimeStartup.runOrderedV2StartupPhases")(
   function* <

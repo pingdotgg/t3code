@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  findTerminalTurnFoldAssistantIndex,
-  selectRetainedTurnFoldAssistantIds,
-  selectTurnFoldSteerAnswerIds,
-  type TurnFoldReplyEntry,
-} from "./turnFoldReplies.ts";
+import { findTerminalTurnFoldAssistantIndex, selectRetainedTurnFoldAssistantIds, selectTurnFoldSteerAnswerIds, type TurnFoldReplyEntry } from "./turnFoldReplies.ts";
 
 describe("turnFoldReplies", () => {
   it("keeps the assistant context immediately before an answered question", () => {

@@ -165,4 +165,4 @@ export class VcsDriver extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<string>, VcsError>;
     readonly initRepository: (input: VcsInitInput) => Effect.Effect<void, VcsError>;
   }
->()("@t2code/cli/vcs/VcsDriver") {}
+>()("t2/vcs/VcsDriver") {}

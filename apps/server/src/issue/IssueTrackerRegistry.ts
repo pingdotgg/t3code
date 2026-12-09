@@ -20,7 +20,7 @@ export class IssueTrackerRegistry extends Context.Service<
     readonly standalone: Effect.Effect<ReadonlyArray<StandaloneIssueTrackerApi>>;
     readonly standaloneKinds: ReadonlyArray<IssueTrackerKind>;
   }
->()("@t2code/cli/issue/IssueTrackerRegistry") {}
+>()("t2/issue/IssueTrackerRegistry") {}
 
 /** Exported for tests, which stand a registry up from trackers they supply themselves. */
 export function fromTrackers(

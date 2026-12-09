@@ -1416,7 +1416,7 @@ it.effect("an agent's clone is not cut off while git is still transferring", () 
     const repositories = Repositories.layer.pipe(
       Layer.provide(
         Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
-          resolveLink: () => undefined,
+          resolveLink: () => Effect.undefined,
         }),
       ),
       Layer.provide(

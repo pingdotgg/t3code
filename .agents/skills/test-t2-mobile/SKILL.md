@@ -55,7 +55,7 @@ the same `--abi`) before you open the device.
 
 For the Nitro UI client (`apps/mobile-nitro`), add `--app nitro` to the same
 commands instead of building it with Xcode or Gradle. It installs
-`com.t3tools.nitrotrial.dev` (Android: `com.t3tools.nitrotrial`); run
+`com.t2tools.nitrotrial.dev` (Android: `com.t2tools.nitrotrial`); run
 `vp run start` in `apps/mobile-nitro` and pass the dev server as launch
 arguments: `-NitroUIDevServerURL <url>` on iOS, `--es NitroUIDevServerURL <url>`
 on Android (`--metro <url>` does this for a session).

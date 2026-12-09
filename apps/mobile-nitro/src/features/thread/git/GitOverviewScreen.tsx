@@ -1,10 +1,6 @@
-import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  buildMenuItems,
-  type GitActionMenuItem,
-  getGitActionDisabledReason,
-} from "@t3tools/client-runtime/state/vcs";
+import { resolveCheckoutBranch } from "@t2code/client-runtime/checkout-branch";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { buildMenuItems, type GitActionMenuItem, getGitActionDisabledReason } from "@t2code/client-runtime/state/vcs";
 import { msg, plural, part, select } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -18,14 +14,7 @@ import { NavigationBar } from "../../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../../ui/ScrollPage.tsx";
 import { useTheme } from "../../../ui/theme.ts";
 import { copyText } from "../../../ui/uikit.ts";
-import {
-  openExistingPullRequest,
-  pullThreadBranch,
-  refreshThreadGitStatus,
-  runThreadGitActionWithPrompt,
-  termKind,
-  useThreadGit,
-} from "./threadGit.ts";
+import { openExistingPullRequest, pullThreadBranch, refreshThreadGitStatus, runThreadGitActionWithPrompt, termKind, useThreadGit } from "./threadGit.ts";
 import { statusSummary } from "./useThreadGitMenu.ts";
 
 const ITEM_ICONS: Record<GitActionMenuItem["icon"], string> = {

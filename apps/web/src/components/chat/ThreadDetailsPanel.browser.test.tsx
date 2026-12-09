@@ -13,6 +13,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
+const decodeIssueLink = Schema.decodeUnknownSync(ThreadIssueLink);
 const SCRATCH_ROOT = "/home/user/.t2/scratch";
 
 const state = vi.hoisted(() => ({
@@ -406,7 +407,7 @@ it("offers only machines where no worktree can come from and several machines ex
   await using _screen = await render(
     <Panel fixture={fixture} draftEnvMode="worktree" onMachines />,
   );
-  await page.getByRole("button", { name: "Run context: This Mac, Current checkout" }).click();
+  await page.getByRole("button", { name: "Run context: This Mac" }).click();
   await expect.element(page.getByText("Run on")).toBeVisible();
   await expect.element(page.getByText("New worktree")).not.toBeInTheDocument();
 });

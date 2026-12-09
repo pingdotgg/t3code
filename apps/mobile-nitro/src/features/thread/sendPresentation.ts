@@ -1,7 +1,7 @@
 import {
   type ActiveTurnComposerAction,
   alternateComposerDispatchAction,
-} from "@t3tools/client-runtime/state/composer-dispatch";
+} from "@t2code/client-runtime/state/composer-dispatch";
 import { msg, type Msg } from "gt-i18n";
 
 import { m as mNow, type MessageResolver } from "../../i18n/messages.ts";

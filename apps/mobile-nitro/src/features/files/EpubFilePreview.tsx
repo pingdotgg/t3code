@@ -1,4 +1,4 @@
-import { epubPreviewUrl } from "@t3tools/shared/filePreview";
+import { epubPreviewUrl } from "@t2code/shared/filePreview";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -62,7 +62,7 @@ function EpubPage(props: {
         source={{ url: readerUrl }}
         allowedURLs={["about:blank", "about:srcdoc", page]}
         opensLinksExternally
-        injectedScript='window.ReactNativeWebView.postMessage(document.getElementById("t3-epub-preview") ? "ready" : "unavailable");'
+        injectedScript='window.ReactNativeWebView.postMessage(document.getElementById("t2-epub-preview") ? "ready" : "unavailable");'
         onMessage={(data) => {
           if (data === "unavailable") handleLoadError();
           else if (data === "ready") {

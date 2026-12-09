@@ -6,7 +6,6 @@ import {
 import { clerkFrontendApiUrlFromPublishableKey } from "@t2code/shared/relayAuth";
 import { isRelayTracingEnabled } from "@t2code/shared/otelEnvironment";
 import { normalizeSecureRelayUrl } from "@t2code/shared/relayUrl";
-import { legacyEnvName } from "@t2code/shared/legacyEnv";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
@@ -89,7 +88,7 @@ export function resolveRelayClientTracingConfig(
     : null;
 }
 
-function makeRelayUrlConfig(fallback = buildTimeRelayUrl) {
+export function makeRelayUrlConfig(fallback = buildTimeRelayUrl) {
   const runtimeConfig = Config.NonEmptyString("T2CODE_RELAY_URL");
   return (fallback ? runtimeConfig.pipe(Config.withDefault(fallback)) : runtimeConfig).pipe(
     Config.mapEffect(validateRelayUrl),

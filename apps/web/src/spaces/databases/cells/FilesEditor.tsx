@@ -23,7 +23,7 @@ const filesOf = (value: SpaceCellValue | undefined): SpaceFileItem[] =>
     : [];
 
 /** An http or https link, named after the last path segment. */
-export function fileFromUrl(text: string): SpaceFileItem | null {
+function fileFromUrl(text: string): SpaceFileItem | null {
   let url: URL;
   try {
     url = new URL(text.trim());

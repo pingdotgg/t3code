@@ -10,7 +10,7 @@
     "reason": "Upstream docs site ships its own wordmark artwork; the fork does not publish apps/docs yet. Replace the SVG with the canonical T2 wordmark asset before the fork serves this site."
   },
   {
-    "file": "apps/mobile/deps/react-native-enriched-markdown-1.2.0-t3.20-f770272a.tgz",
+    "file": "apps/mobile/deps/react-native-enriched-markdown-1.2.0-t3.21-cc403e25.tgz",
     "line": "",
     "reason": "Vendored dependency archive. The filename retains its upstream build version."
   },
@@ -43,5 +43,30 @@
     "file": "apps/web/deps/pierre-words-0.2.2-t3.4-7c04b7f1.tgz",
     "line": "",
     "reason": "Vendored dependency archive. The filename retains its upstream build version."
+  },
+  {
+    "file": "apps/web/src/components/clerk/T3ChatUserProfilePage.tsx",
+    "line": "",
+    "reason": "Manages the T3 Chat (t3.chat) account link, a separate product; the file keeps upstream's product-named path while its copy is rebranded to T2 Connect."
+  },
+  {
+    "file": "apps/web/src/components/clerk/useT3ChatLink.ts",
+    "line": "",
+    "reason": "Hook for the T3 Chat (t3.chat) account link, a separate product; the file keeps upstream's product-named path."
+  },
+  {
+    "file": "infra/relay/README.md",
+    "line": "- `T3CHAT_LINK_SECRET`, optional, shared with T3 Chat's `T3CODE_LINK_SECRET`. Without it the",
+    "reason": "`T3CODE_LINK_SECRET` names the env var inside T3 Chat's own deployment; renaming it would make the shared-secret doc wrong, so the third-party spelling stays."
+  },
+  {
+    "file": "infra/relay/src/t3chat/T3ChatAccounts.test.ts",
+    "line": "",
+    "reason": "Relay tests for the T3 Chat (t3.chat) account link, a separate product; upstream's product-named path is kept."
+  },
+  {
+    "file": "infra/relay/src/t3chat/T3ChatAccounts.ts",
+    "line": "",
+    "reason": "Relay module for the T3 Chat (t3.chat) account link, a separate product; upstream's product-named path is kept."
   }
 ]

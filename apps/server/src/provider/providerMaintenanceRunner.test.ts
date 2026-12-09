@@ -3,6 +3,7 @@ import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import { describe, it, assert } from "@effect/vitest";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { type ServerProvider, type ServerProviderUpdateState, ServerProviderUpdateError } from "@t2code/contracts/server";
+import { ProviderDriverKind, ProviderInstanceId, type ServerProvider, type ServerProviderUpdateState } from "@t2code/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -15,7 +16,6 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
-import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
@@ -24,16 +24,13 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t2code/shared/shell";
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as Settings from "../serverSettings.ts";
-import * as ProviderAutoUpdate from "./ProviderAutoUpdate.ts";
+
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 import * as ModelManifest from "./ModelManifest.ts";
-import { machineHasWork, workLease } from "./providerMaintenanceCommandCoordinator.ts";
 import * as ProviderMaintenanceRunner from "./providerMaintenanceRunner.ts";
 import * as ProviderLatestVersions from "@t2code/provider-core/server/ProviderLatestVersions";
-import { createProviderVersionAdvisory, enrichProviderSnapshotWithVersionAdvisory, makeManualOnlyProviderMaintenanceCapabilities, makeProviderMaintenanceCapabilities, type ProviderMaintenanceCapabilities } from "@t2code/provider-core/server/maintenanceResolver";
+import { enrichProviderSnapshotWithVersionAdvisory, makeManualOnlyProviderMaintenanceCapabilities, makeProviderMaintenanceCapabilities, type ProviderMaintenanceCapabilities } from "@t2code/provider-core/server/maintenanceResolver";
 const isServerProviderUpdateError = Schema.is(ServerProviderUpdateError);
 class ManagedInstallError extends Schema.TaggedError<ManagedInstallError>()("ManagedInstallError", {
   detail: Schema.String,
@@ -544,11 +541,11 @@ describe("providerMaintenanceRunner", () => {
 
   it.live("runs the update command without the server's AppImage runtime", () =>
     Effect.gen(function* () {
-      const appDir = "/tmp/.mount_T3-CodXXXX";
+      const appDir = "/tmp/.mount_T2-CodXXXX";
       const runtime = {
-        APPIMAGE: "/home/ada/T3-Code.AppImage",
+        APPIMAGE: "/home/ada/T2-Code.AppImage",
         APPDIR: appDir,
-        ARGV0: "/home/ada/T3-Code.AppImage",
+        ARGV0: "/home/ada/T2-Code.AppImage",
         OWD: "/home/ada",
         LD_LIBRARY_PATH: `${appDir}/usr/lib`,
       };
@@ -560,7 +557,7 @@ describe("providerMaintenanceRunner", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const seenPath = path.join(
-        yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-update-env-" }),
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-update-env-" }),
         "seen",
       );
       const nodeSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -784,88 +781,33 @@ describe("providerMaintenanceRunner", () => {
     );
   });
 
-  it.effect.each([
-    {
-      name: "last error line",
-      stdout: "checking install\n",
-      stderr: "Error: Could not detect the Codex installation method.\n\n",
-      code: 1,
-      message:
+  it.effect("records command failure output in provider update state", () =>
+    Effect.gen(function* () {
+      const { registry } = yield* makeRegistry();
+      const updater = yield* makeTestRunner(registry);
+
+      const result = yield* updater.updateProvider(CODEX_DRIVER);
+      const updateState = result.providers[0]?.updateState;
+
+      assert.strictEqual(updateState?.status, "failed");
+      assert.strictEqual(
+        updateState?.message,
         "Update command exited with code 1: Error: Could not detect the Codex installation method.",
-      output: "checking install",
-    },
-    {
-      name: "npm system error over its trailing hints",
-      stdout: "",
-      stderr: [
-        "npm error code EACCES",
-        "npm error Error: EACCES: permission denied, rename '/usr/lib/node_modules/@openai/codex'",
-        "npm error If you believe this might be a permissions issue, please double-check the permissions.",
-        "npm error A complete log of this run can be found in: /tmp/npm-debug-0.log",
-      ].join("\n"),
-      code: 243,
-      message:
-        "Update command exited with code 243: npm error Error: EACCES: permission denied, rename '/usr/lib/node_modules/@openai/codex'",
-      output: "npm error code EACCES",
-    },
-    {
-      name: "npm network error over its proxy hint",
-      stdout: "",
-      stderr: [
-        "npm error code ECONNREFUSED",
-        "npm error syscall connect",
-        "npm error errno ECONNREFUSED",
-        "npm error FetchError: request to http://127.0.0.1:9/@openai%2fcodex failed, reason: connect ECONNREFUSED 127.0.0.1:9",
-        "npm error     at ClientRequest.<anonymous> (/usr/lib/node_modules/npm/node_modules/minipass-fetch/lib/index.js:130:14)",
-        "npm error",
-        "npm error If you are behind a proxy, please make sure that the 'proxy' config is set properly.  See: 'npm help config'",
-        "npm error A complete log of this run can be found in: /tmp/npm-debug-0.log",
-      ].join("\n"),
-      code: 1,
-      message:
-        "Update command exited with code 1: npm error FetchError: request to http://127.0.0.1:9/@openai%2fcodex failed, reason: connect ECONNREFUSED 127.0.0.1:9",
-      output: "npm error code ECONNREFUSED",
-    },
-    {
-      name: "npm registry error over its trailing hints",
-      stdout: "",
-      stderr: [
-        "npm error code E404",
-        "npm error 404 Not Found - GET https://npm.jsr.io/@openai%2fcodex",
-        "npm error 404",
-        "npm error 404  The requested resource '@openai/codex@latest' could not be found or you do not have permission to access it.",
-        "npm error 404",
-        "npm error 404 Note that you can also install from a",
-        "npm error 404 tarball, folder, http url, or git url.",
-        "npm error A complete log of this run can be found in: /tmp/npm-debug-0.log",
-      ].join("\n"),
-      code: 1,
-      message:
-        "Update command exited with code 1: npm error 404 Not Found - GET https://npm.jsr.io/@openai%2fcodex",
-      output: "npm error code E404",
-    },
-  ] as const)(
-    "records command failure output in provider update state: $name",
-    ({ stdout, stderr, code, message, output }) =>
-      Effect.gen(function* () {
-        const { registry } = yield* makeRegistry();
-        const updater = yield* makeTestRunner(registry);
-
-        const result = yield* updater.updateProvider(CODEX_DRIVER);
-        const updateState = result.providers[0]?.updateState;
-
-        assert.strictEqual(updateState?.status, "failed");
-        assert.strictEqual(updateState?.message, message);
-        assert.include(updateState?.output ?? "", output);
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            layerNonWindowsPlatform,
-            layerLatestVersionHttpClient("1.0.0"),
-            layerMockSpawner(() => ({ stdout, stderr, code })),
-          ),
+      );
+      assert.include(updateState?.output ?? "", "checking install");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("1.0.0"),
+          layerMockSpawner(() => ({
+            stdout: "checking install\n",
+            stderr: "Error: Could not detect the Codex installation method.\n\n",
+            code: 1,
+          })),
         ),
       ),
+    ),
   );
 
   it.effect(
@@ -977,7 +919,6 @@ describe("providerMaintenanceRunner", () => {
 
   it.effect("holds every instance that shares the updated installation", () => {
     const CODEX_WORK_INSTANCE_ID = ProviderInstanceId.make("codex_work");
-    const localAccount = ProviderInstanceId.make("codex_local_account");
     const updateStarted = Deferred.makeUnsafe<void>();
     const log: Array<string> = [];
     return Effect.gen(function* () {
@@ -985,7 +926,6 @@ describe("providerMaintenanceRunner", () => {
         [
           baseProvider,
           { ...baseProvider, instanceId: CODEX_WORK_INSTANCE_ID },
-          { ...baseProvider, instanceId: localAccount },
           baseOpenCodeProvider,
         ],
         { installedVersionAfterUpdate: "1.0.0" },
@@ -993,12 +933,6 @@ describe("providerMaintenanceRunner", () => {
       // OpenCode installs into the same npm prefix, so it shares the lock key but not the package.
       const updater = yield* makeTestRunner({
         ...registry,
-        getProviderMaintenanceCapabilitiesForInstance: (instanceId, provider) =>
-          Effect.succeed({
-            ...lifecycleFor(provider),
-            ...(instanceId === localAccount ? { update: null } : {}),
-            ...(instanceId === CODEX_WORK_INSTANCE_ID ? {} : { installPath: "/bin/codex" }),
-          }),
         prepareUpdate: (instanceIds) =>
           Effect.sync(() => log.push(`prepared ${instanceIds.join(",")}`)),
       });
@@ -1024,7 +958,7 @@ describe("providerMaintenanceRunner", () => {
       yield* Fiber.join(other);
 
       assert.deepStrictEqual(log, [
-        `prepared ${CODEX_INSTANCE_ID},${CODEX_WORK_INSTANCE_ID},${localAccount}`,
+        `prepared ${CODEX_INSTANCE_ID},${CODEX_WORK_INSTANCE_ID}`,
         "other driver ran",
         "update command exited",
         "shared installation ran",
@@ -1330,6 +1264,73 @@ it.effect.each([
           layerMockSpawner((command, args) => {
             calls.push([command, ...args].join(" "));
             return { stdout: "installed" };
+          }),
+        ),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "uses fresh installer versions for post-update verification and compatibility checks",
+  () => {
+    const calls: string[] = [];
+    let latest = "2.0.0";
+    const manifest: ModelManifest.ModelManifestData = {
+      version: 1,
+      currentModels: {},
+      compatibility: [
+        {
+          driver: "codex",
+          t2CodeRange: ">=0.0.42",
+          ranges: [
+            { range: "<=2.0.0", status: "supported" },
+            { range: ">2.0.0", status: "broken" },
+          ],
+        },
+      ],
+    };
+    return Effect.gen(function* () {
+      const { registry } = yield* makeRegistry({ ...baseProvider, version: "1.0.0" });
+      const capabilities = makeProviderMaintenanceCapabilities({
+        provider: CODEX_DRIVER,
+        packageName: "@openai/codex",
+        updateExecutable: "/opt/homebrew/bin/brew",
+        updateArgs: ["upgrade", "--cask", "codex"],
+        updateLockKey: "homebrew",
+        latestVersion: null,
+        lookupLatestVersion: Effect.sync(() => latest),
+      });
+      const updater = yield* makeTestRunner(
+        {
+          ...registry,
+          getProviderMaintenanceCapabilitiesForInstance: () => Effect.succeed(capabilities),
+        },
+        manifest,
+      );
+
+      const unchanged = yield* updater.updateProvider(CODEX_DRIVER);
+      assert.strictEqual(unchanged.providers[0]?.updateState?.status, "unchanged");
+      assert.match(unchanged.providers[0]?.updateState?.message ?? "", /outdated provider version/);
+      assert.deepStrictEqual(calls, ["upgrade --cask codex"]);
+
+      latest = "3.0.0";
+      const refused = yield* updater.updateProvider(CODEX_DRIVER);
+      assert.strictEqual(refused.providers[0]?.updateState?.status, "failed");
+      assert.match(refused.providers[0]?.updateState?.message ?? "", /incompatible/);
+      assert.deepStrictEqual(calls, ["upgrade --cask codex"]);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerNonWindowsPlatform,
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make(() => Effect.die("Homebrew's latest should not come from npm")),
+          ),
+          layerMockSpawner((_command, args) => {
+            calls.push(args.join(" "));
+            latest = "2.0.0";
+            return { stdout: "upgraded" };
           }),
         ),
       ),

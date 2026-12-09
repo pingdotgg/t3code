@@ -1,4 +1,4 @@
-import type { ReviewCommentTarget } from "@t3tools/shared/reviewCommentFormat";
+import type { ReviewCommentTarget } from "@t2code/shared/reviewCommentFormat";
 import * as Atom from "effect/reactivity/Atom";
 
 import type { ReviewInlineComment } from "./nativeReviewDiffAdapter.ts";

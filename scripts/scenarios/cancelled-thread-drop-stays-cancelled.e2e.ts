@@ -3,25 +3,25 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { T3_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { T2_HOME } from "../e2e.config.ts";
+import { rpcClient, runPromise, test, WEB } from "./t2.ts";
 
 test(
   "Cancelling a file drop's navigation leaves the thread composer empty",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo");
-    await t3.thread({ project, title: "Drop destination", messages: ["Destination message"] });
-    const file = `${T3_HOME}/workflows/drop-test.ts`;
+  async ({ t2, app, browser, screen }) => {
+    const project = await t2.project("demo");
+    await t2.thread({ project, title: "Drop destination", messages: ["Destination message"] });
+    const file = `${T2_HOME}/workflows/drop-test.ts`;
     await runPromise(
       FileSystem.FileSystem.use((fs) =>
         fs
-          .makeDirectory(`${T3_HOME}/workflows`, { recursive: true })
+          .makeDirectory(`${T2_HOME}/workflows`, { recursive: true })
           .pipe(
             Effect.andThen(
               fs.writeFileString(
                 file,
-                'export default T3.workflow("drop-test", { version: 1, payload: Schema.Struct({}) }, Effect.fn(function* () { return "Done"; }));\n',
+                'export default T2.workflow("drop-test", { version: 1, payload: Schema.Struct({}) }, Effect.fn(function* () { return "Done"; }));\n',
               ),
             ),
           ),
@@ -33,7 +33,7 @@ test(
     };
     const previous = await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, app.baseUrl);
+        const client = yield* rpcClient(T2_HOME, app.baseUrl);
         const { workflowsEnabled } = yield* client["server.getSettings"]({});
         yield* client["server.updateSettings"]({ patch: { workflowsEnabled: true } });
         return workflowsEnabled;
@@ -43,12 +43,12 @@ test(
       [Symbol.asyncDispose]: () =>
         runPromise(
           Effect.gen(function* () {
-            const client = yield* rpcClient(T3_HOME, app.baseUrl);
+            const client = yield* rpcClient(T2_HOME, app.baseUrl);
             yield* client["server.updateSettings"]({ patch: { workflowsEnabled: previous } });
           }).pipe(Effect.scoped),
         ),
     };
-    await t3.open("/workflows?definitions=true&file=drop-test.ts");
+    await t2.open("/workflows?definitions=true&file=drop-test.ts");
     const editor = browser.locator('[contenteditable="true"]');
     await editor.focus();
     await browser.keyboard.press("Control+Home");

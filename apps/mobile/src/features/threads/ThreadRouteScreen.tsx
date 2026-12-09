@@ -85,7 +85,7 @@ import { resolveProjectDisplayTitle } from "@t2code/client-runtime/state/project
 import { scratchProjectDefaultLabel } from "@t2code/client-runtime/state/scratch-project-title";
 import { type EnvironmentProject, SYNCING_SHOW_DELAY_MS } from "@t2code/client-runtime/state/shell";
 import { resolveLatestMergeBackRun } from "@t2code/client-runtime/state/thread-workflows";
-import { threadEnvironment, unconfirmedEnvironmentAtom, useThreadFamily } from "../../state/threads";
+import { threadEnvironment, unconfirmedEnvironmentAtom } from "../../state/threads";
 import { threadErrorText, type ThreadSyncError } from "@t2code/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t2code/client-runtime/state/turn-item-presentation";
 import { useProjects, useSideChats } from "../../state/entities";

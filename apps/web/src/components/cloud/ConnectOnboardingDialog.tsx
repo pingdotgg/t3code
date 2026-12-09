@@ -383,8 +383,11 @@ function OnboardingTunnelLimitAlert({
 }: {
   readonly onOpenAccountPage: ((page: T2ConnectAccountPageUrl) => void) | null;
 }) {
+  const { upgrade } = useManagedTunnelUsage();
   return (
     <TunnelLimitAlert
+      upgrade={upgrade}
+      onLinkT3Chat={onOpenAccountPage ? () => onOpenAccountPage("t3-chat") : null}
       onManageTunnels={onOpenAccountPage ? () => onOpenAccountPage("t2-connect") : null}
     />
   );

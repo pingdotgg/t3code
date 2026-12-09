@@ -62,7 +62,7 @@ function addPendingFavicon(
   );
 }
 
-function resolveBrowserFaviconStorage(): StateStorage {
+export function resolveBrowserFaviconStorage(): StateStorage {
   const fallback = createMemoryStorage();
   const shadowedNames = new Set<string>();
   let primary: Storage;
@@ -286,7 +286,7 @@ export function useFaviconForThreadUrl(threadRef: ScopedThreadRef, url: string):
  * A capture waiting for its thread's project still shows on that thread, and wins
  * over an older stored capture for the same origin.
  */
-function lookupFaviconForThread(
+export function lookupFaviconForThread(
   state: Pick<BrowserFaviconStoreState, "byKey" | "pendingByThreadKey">,
   threadKey: string,
   projectRef: ScopedProjectRef | null,

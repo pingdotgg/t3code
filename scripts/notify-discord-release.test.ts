@@ -104,7 +104,6 @@ it("keeps stable announcements short even when a long changelog is provided", ()
   );
 });
 
-
 it("links the Full Changelog label instead of displaying the comparison URL", () => {
   const url = "https://github.com/ashutoshpw/t2code/compare/previous...next";
   const releaseNotes = `**Full Changelog**: ${url}\nFull Changelog: ${url}`;
@@ -147,7 +146,6 @@ it("falls back when notes are missing, empty, or whitespace", () => {
     fallback,
   );
 });
-
 
 it("splits long notes at line boundaries without dropping changes or the comparison link", () => {
   const longNotes =

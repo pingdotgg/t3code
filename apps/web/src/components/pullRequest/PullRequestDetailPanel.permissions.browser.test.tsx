@@ -26,7 +26,7 @@ const { command, executeQuery, newThread, permissions, prepareThread, reads, sho
   }),
 );
 
-vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
+vi.mock(import("@t2code/client-runtime/state/runtime"), async (original) => ({
   ...(await original()),
   executeAtomQuery: ((...args: unknown[]) => executeQuery(...args)) as never,
 }));

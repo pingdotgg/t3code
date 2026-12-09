@@ -3,18 +3,18 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
 import { startSecondServer } from "./second-server.ts";
-import { runPromise, test, WEB } from "./t3.ts";
+import { runPromise, test, WEB } from "./t2.ts";
 
 test(
   "Copy ignored files finds a matching file beyond a large ignored inventory",
   WEB,
-  async ({ t3, app, browser, screen }) => {
+  async ({ t2, app, browser, screen }) => {
     const deepFolder = Array.from(
       { length: 4 },
       (_, index) => `cache-${index}-${"x".repeat(120)}`,
     ).join("/");
     const targetFile = "z-local.secret";
-    const project = await t3.project("demo", {
+    const project = await t2.project("demo", {
       ".git/config": '[remote "origin"]\nurl = https://example.invalid/scenario/demo.git\n',
       ".gitignore": "*.secret\n",
       // Keep Git from reporting the ignored files here as one directory entry.
@@ -36,7 +36,7 @@ test(
     const second = startSecondServer(app.baseUrl ?? "");
     try {
       const { host, token } = await second.ready;
-      await t3.open("/settings/connections");
+      await t2.open("/settings/connections");
       await screen.getByRole("button", "Add environment").tap();
       const pairing = screen.getByRole("dialog");
       await pairing.getByPlaceholder("backend.example.com").fill(host);

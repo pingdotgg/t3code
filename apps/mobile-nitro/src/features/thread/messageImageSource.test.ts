@@ -1,5 +1,5 @@
-import { SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts/assets";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { SOURCE_CONTROL_MEDIA_ASSET } from "@t2code/contracts/assets";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { decodeDataImageUri, decodeInlineSvgDataUrl } from "../../ui/dataImageUri.ts";
@@ -13,7 +13,7 @@ const baseContext = {
 
 describe("resolveMessageMedia", () => {
   it("resolves absolute host paths outside the workspace, even when workspaceRoot is null", () => {
-    const path = "/Users/julius/.t3/userdata/scratch/before.png";
+    const path = "/Users/julius/.t2/userdata/scratch/before.png";
     expect(
       resolveMessageMedia(path, "Before screenshot", { ...baseContext, workspaceRoot: null }),
     ).toEqual({

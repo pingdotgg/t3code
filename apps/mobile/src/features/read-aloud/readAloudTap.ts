@@ -2,7 +2,7 @@ import {
   readAloudSourceAtShown,
   readAloudTapAtShown,
   type ReadAloudShownOptions,
-} from "@t3tools/shared/read-aloud";
+} from "@t2code/shared/read-aloud";
 import type { RenderedTextChangeEvent, TextPressEvent } from "react-native-enriched-markdown";
 
 /**

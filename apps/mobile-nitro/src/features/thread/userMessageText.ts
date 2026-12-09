@@ -1,10 +1,7 @@
-import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
-import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
-import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
-import {
-  collectComposerContextReferences,
-  replaceComposerContextReferences,
-} from "@t3tools/shared/composerContextReferences";
+import { pastedSecretReferenceFiles } from "@t2code/client-runtime/secret-request";
+import type { OrchestrationMessageContext } from "@t2code/contracts/composerContext";
+import { collectAssistantCitations } from "@t2code/shared/assistantCitations";
+import { collectComposerContextReferences, replaceComposerContextReferences } from "@t2code/shared/composerContextReferences";
 
 // Anything markdown would draw differently from plain text: inline syntax, links and bare URLs,
 // mail addresses, model mentions, list items, setext underlines and rules, indented code.

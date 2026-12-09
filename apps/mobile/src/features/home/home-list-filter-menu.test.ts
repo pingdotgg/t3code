@@ -16,6 +16,7 @@ function environment(
     displayUrl: "",
     isRelayManaged: false,
     isEnabled,
+    isPinned: false,
     connectionState: isEnabled ? "connected" : "available",
     connectionError: null,
     connectionErrorTraceId: null,
@@ -30,8 +31,8 @@ it("offers only switched-on environments, sorted by label", () => {
       environment("env-desk", "Desk", true),
     ]),
   ).toEqual([
-    { environmentId: "env-desk", label: "Desk", connectionState: "connected" },
-    { environmentId: "env-studio", label: "Studio", connectionState: "connected" },
+    { environmentId: "env-desk", label: "Desk", connectionState: "connected", isPinned: false },
+    { environmentId: "env-studio", label: "Studio", connectionState: "connected", isPinned: false },
   ]);
 });
 

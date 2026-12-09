@@ -1,31 +1,12 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { isSourceControlProviderOffered } from "@t3tools/client-runtime/operations/projects";
-import {
-  boundIssueTrackerScopes,
-  hasIssueTrackerTeams,
-  issueTrackerBindInput,
-  issueTrackerBindingFor,
-  issueTrackerBindings,
-  issueTrackerConnectFailure,
-  issueTrackerScopeOptions,
-  issueTrackerSummary,
-} from "@t3tools/client-runtime/state/issue-trackers";
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import {
-  readHostCredentialSettings,
-  sourceControlClients,
-  sourceControlHostSettingsFields,
-  sourceControlProviderReady,
-  sourceControlProviderSummary,
-  type SourceControlAppSignIn,
-  type SourceControlDefinition,
-  type SourceControlHostCredentials,
-  type SourceControlHostSettings,
-} from "@t3tools/client-runtime/source-control-clients";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { IssueTrackerConnection, IssueTrackerConnectionList } from "@t3tools/contracts/issue";
-import type { SourceControlSignInPrompt } from "@t3tools/contracts/sourceControl";
+import { isSourceControlProviderOffered } from "@t2code/client-runtime/operations/projects";
+import { boundIssueTrackerScopes, hasIssueTrackerTeams, issueTrackerBindInput, issueTrackerBindingFor, issueTrackerBindings, issueTrackerConnectFailure, issueTrackerScopeOptions, issueTrackerSummary } from "@t2code/client-runtime/state/issue-trackers";
+import { runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { readHostCredentialSettings, sourceControlClients, sourceControlHostSettingsFields, sourceControlProviderReady, sourceControlProviderSummary, type SourceControlAppSignIn, type SourceControlDefinition, type SourceControlHostCredentials, type SourceControlHostSettings } from "@t2code/client-runtime/source-control-clients";
+import { AuthSettingsWriteScope } from "@t2code/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import type { IssueTrackerConnection, IssueTrackerConnectionList } from "@t2code/contracts/issue";
+import type { SourceControlSignInPrompt } from "@t2code/contracts/sourceControl";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Atom from "effect/reactivity/Atom";
@@ -484,7 +465,7 @@ export function SourceControlProviderScreen() {
   );
 }
 
-/** Signs an environment in through a forge's own app, such as T3 Code for GitHub. */
+/** Signs an environment in through a forge's own app, such as T2 Code for GitHub. */
 function AppSignInRow(props: {
   readonly environment: SettingsTarget;
   readonly definition: SourceControlDefinition;

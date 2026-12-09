@@ -1,29 +1,15 @@
-import { foldSearchText } from "@t3tools/shared/path";
+import { foldSearchText } from "@t2code/shared/path";
 import { useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { createOrchestrationEnvironmentAtoms } from "@t3tools/client-runtime/state/orchestration";
-import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import {
-  scopeProject,
-  scopeThreadShell,
-  type EnvironmentProject,
-  type EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/shell";
-import {
-  type ArchivedSnapshotEntry,
-  createArchivedThreadSnapshotsAtomFamily,
-  makeArchivedThreadsEnvironmentKey,
-} from "@t3tools/client-runtime/state/threads";
-import { threadSearchSubject } from "@t3tools/client-runtime/state/thread-search";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  foldSearchQuery,
-  projectSearchPathTerm,
-  rankSearchItems,
-  scoreThreadSearch,
-} from "@t3tools/shared/paletteSearch";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
+import { createOrchestrationEnvironmentAtoms } from "@t2code/client-runtime/state/orchestration";
+import { orderPinnedEnvironmentsFirst } from "@t2code/client-runtime/state/presentation";
+import { runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { scopeProject, scopeThreadShell, type EnvironmentProject, type EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
+import { type ArchivedSnapshotEntry, createArchivedThreadSnapshotsAtomFamily, makeArchivedThreadsEnvironmentKey } from "@t2code/client-runtime/state/threads";
+import { threadSearchSubject } from "@t2code/client-runtime/state/thread-search";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { foldSearchQuery, projectSearchPathTerm, rankSearchItems, scoreThreadSearch } from "@t2code/shared/paletteSearch";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 import * as Atom from "effect/reactivity/Atom";
@@ -44,7 +30,7 @@ import { filterGroup, filterMenu, NavigationBar } from "../../ui/NavigationBar.t
 import { useTheme } from "../../ui/theme.ts";
 import { rem, useTextRoles } from "../../ui/typography.ts";
 import { chooseOption, confirmAlert, showAlert } from "../../ui/uikit.ts";
-import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
+import { formatCompactRelativeTime } from "@t2code/client-runtime/relative-time";
 import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
 import { Note, SETTINGS_SECTION_GAP, SettingsPage } from "./controls.tsx";
 

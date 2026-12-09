@@ -62,7 +62,6 @@ export interface McpCommandHost {
 export interface McpProviderSessionConfig {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
-  readonly subagent?: boolean;
   readonly providerSessionId: string;
   readonly providerInstanceId: ProviderInstanceId;
   readonly endpoint: string;
@@ -84,9 +83,6 @@ export interface McpProviderSessionConfig {
   ) => Effect.Effect<McpProviderSessionConfig>;
   /** The user's servers and skill switches; absent means none. */
   readonly tools?: McpProviderSessionTools;
-  readonly mcpProject?:
-    | { readonly id: ProjectId; readonly servers: ReadonlySet<string> }
-    | undefined;
   /**
    * MCP gateway: whether T3 must sign this routed server in again before it can serve it.
    * Only then should Settings offer sign-in for a failed startup.

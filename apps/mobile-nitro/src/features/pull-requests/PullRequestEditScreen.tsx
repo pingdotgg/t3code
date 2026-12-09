@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, select } from "gt-i18n";
 import { useRef, useState } from "react";
@@ -14,10 +14,7 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { dismissKeyboard } from "../../ui/uikit.ts";
-import {
-  PullRequestCompletionSuggestions,
-  usePullRequestCompletions,
-} from "./PullRequestCompletions.tsx";
+import { PullRequestCompletionSuggestions, usePullRequestCompletions } from "./PullRequestCompletions.tsx";
 import { changeRequestTerm, changeRequestTermKind } from "./pullRequestActions.ts";
 import { pullRequestTarget } from "./pullRequestDiff.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";

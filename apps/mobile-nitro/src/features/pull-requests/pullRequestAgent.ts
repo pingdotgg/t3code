@@ -1,22 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  appendPullRequestAgentPrompt,
-  pullRequestAgentThread,
-  pullRequestComposerContext,
-  type PullRequestAgentTask,
-} from "@t3tools/client-runtime/pull-request-agent-tasks";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
-import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
-import { normalizeThreadPullRequestKey } from "@t3tools/client-runtime/thread-pull-requests";
-import {
-  AuthOrchestrationOperateScope,
-  AuthSourceControlWriteScope,
-} from "@t3tools/contracts/auth";
-import type {
-  PullRequestDetail,
-  PullRequestLinkedThreadsResult,
-} from "@t3tools/contracts/pullRequest";
+import { appendPullRequestAgentPrompt, pullRequestAgentThread, pullRequestComposerContext, type PullRequestAgentTask } from "@t2code/client-runtime/pull-request-agent-tasks";
+import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
+import { visibleLinkedThreads } from "@t2code/client-runtime/state/threads";
+import { threadPullRequestLinkMode } from "@t2code/client-runtime/thread-pull-request-compatibility";
+import { normalizeThreadPullRequestKey } from "@t2code/client-runtime/thread-pull-requests";
+import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope } from "@t2code/contracts/auth";
+import type { PullRequestDetail, PullRequestLinkedThreadsResult } from "@t2code/contracts/pullRequest";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, select } from "gt-i18n";

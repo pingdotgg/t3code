@@ -81,7 +81,7 @@ export class ThreadImportService extends Context.Service<
       },
     ) => Effect.Effect<OrchestratorMcpThreadImportResult, ThreadImportError | E>;
   }
->()("@t2code/cli/orchestration-v2/ThreadImportService") {}
+>()("t2/orchestration-v2/ThreadImportService") {}
 
 /** The thread an import of `source` creates here, the same on every retry. */
 export const importedThreadId = (

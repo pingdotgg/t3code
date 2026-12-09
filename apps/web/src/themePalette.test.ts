@@ -9,6 +9,7 @@ import {
   applyThemePalette,
   canonicalThemePreference,
   contextChipVariables,
+  themeIdFromName,
   getThemeDefinition,
   getThemeColorsForMode,
   getThemeModes,

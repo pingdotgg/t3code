@@ -1,9 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  type SavedViewIdentity,
-  savedViewNameError,
-  savedViewSelection,
-} from "@t3tools/client-runtime/saved-views";
+import { type SavedViewIdentity, savedViewNameError, savedViewSelection } from "@t2code/client-runtime/saved-views";
 import { msg, select } from "gt-i18n";
 import { useState } from "react";
 

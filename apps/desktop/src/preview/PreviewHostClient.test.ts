@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - Stands in for a WebSocket.
 import { it, expect } from "@effect/vitest";
 import {
   DESKTOP_BROWSER_HOST_REFUSED_CLOSE_CODE,
@@ -73,6 +72,7 @@ const makeHarness = Effect.gen(function* () {
     attach: () => undefined,
     detach: () => undefined,
     loadFailed: () => undefined,
+    isShown: () => true,
     setShown: () => undefined,
     setCaptureDrawn: () => undefined,
     humanStartedDownload: () => false,

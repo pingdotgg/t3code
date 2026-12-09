@@ -1,6 +1,6 @@
 import { expect, it, vi } from "@effect/vitest";
 import * as NodeZlib from "node:zlib";
-import { ROUTINE_ATTRIBUTE } from "@t3tools/shared/routineSpan";
+import { ROUTINE_ATTRIBUTE } from "@t2code/shared/routineSpan";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

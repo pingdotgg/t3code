@@ -1,4 +1,4 @@
-import type { AuthClientMetadata, AuthPairingLink } from "@t3tools/contracts/auth";
+import type { AuthClientMetadata, AuthPairingLink } from "@t2code/contracts/auth";
 import { msg } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
@@ -36,7 +36,7 @@ export function connectDeviceApprovalPrompts(input: {
       pairingLinkId: link.id,
       title: m(msg("Approve this device?")),
       message: m(
-        msg`${{ device: describeConnectDevice(device) }} wants to connect to ${{ environment: input.environmentLabel }} through ${{ product: "T3 Connect" }}. It shows code ${{ code: verificationCode }}. Approve it only if that code matches.`,
+        msg`${{ device: describeConnectDevice(device) }} wants to connect to ${{ environment: input.environmentLabel }} through ${{ product: "T2 Connect" }}. It shows code ${{ code: verificationCode }}. Approve it only if that code matches.`,
       ),
     }));
 }

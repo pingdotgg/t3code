@@ -25,6 +25,7 @@ vi.mock("electron", () => ({
   BrowserWindow: { fromWebContents: ownerWindow },
 }));
 
+import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopBackendConfiguration from "../../backend/DesktopBackendConfiguration.ts";
 import * as DesktopBackendManager from "../../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../../backend/DesktopBackendPool.ts";
@@ -36,7 +37,7 @@ import * as ElectronDialog from "../../electron/ElectronDialog.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
-import { getLocalEnvironmentBootstraps, installRelayTelemetryEnabled, pickProjectFavicon, probeRemoteEditors, readMedia, syncHtmlFullscreen, toLocalBackendPath } from "./window.ts";
+import { getLocalEnvironmentBootstraps, installRelayTelemetryEnabled, pickFolder, pickProjectFavicon, probeRemoteEditors, readMedia, syncHtmlFullscreen, toLocalBackendPath } from "./window.ts";
 
 const readyWslConfig: DesktopBackendManager.DesktopBackendStartConfig = {
   executablePath: "wsl.exe",
@@ -280,7 +281,6 @@ describe("pickFolder", () => {
     }),
   );
 });
-
 
 describe("toLocalBackendPath", () => {
   const { runningDistro: _, ...windowsConfig } = readyWslConfig;

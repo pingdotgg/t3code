@@ -27,7 +27,7 @@ interface TaskRunSummary {
 // Vite Task records every directory Vitest's `include` globs list as an input, so a new file anywhere
 // would miss every cached task; generated commands set this marker to include only the named files.
 // Inspect with `vp run -vv` (each cached run's inputs) or `vp run --dry-run --json` (would it hit).
-const includeMarker = "T3_CACHED_TEST_INCLUDE";
+const includeMarker = "T2_CACHED_TEST_INCLUDE";
 
 /** The literal `test.include` for a generated cached test command, or undefined for any other run. */
 export async function cachedTestInclude(

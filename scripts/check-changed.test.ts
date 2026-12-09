@@ -16,13 +16,16 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
+  changedInputCategories,
   comparisonBase,
+  compactStepOutput,
   defaultConcurrency,
   docReaderTests,
   gitLines,
   ignoredCheckInputs,
   runSteps,
   splitTests,
+  type InputCategoryDigests,
   type Step,
 } from "./check-changed.ts";
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
@@ -406,6 +409,7 @@ function launcherFixture() {
   write("pnpm-workspace.yaml", "packages:\n  - packages/*\n");
   write("package.json", JSON.stringify({ type: "module" }));
   write("packages/example/package.json", JSON.stringify({ name: "example" }));
+  write("packages/web/package.json", JSON.stringify({ name: "@t2code/web" }));
   const source = "packages/example/space & (draft) %PATH% ! 研究.ts";
   write(source, "export const value = 1;\n");
   write(
@@ -419,8 +423,28 @@ function launcherFixture() {
     import path from 'node:path';
     const args = process.argv.slice(2);
     fs.writeFileSync(path.join(process.env.RECORDS, process.pid + '.json'), JSON.stringify({ args, cwd: process.cwd() }));
-    console.log('fixture stdout: ' + args[0]);
-    console.error('fixture stderr: ' + args[0]);
+    if (process.env.FORMAT_ADD_FILE && args[0] === 'fmt' && !args.includes('--check')) {
+      const dest = path.join(process.cwd(), process.env.FORMAT_ADD_FILE);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, 'export const concurrent = 1;\\n');
+    }
+    if (process.env.FORMAT_REWRITE && args[0] === 'fmt' && !args.includes('--check')) {
+      const target = args.at(-1);
+      fs.writeFileSync(path.join(process.cwd(), target), fs.readFileSync(path.join(process.cwd(), target), 'utf8') + '// formatted\\n');
+    }
+    if (process.env.MUTATE_STEP === args[0] && process.env.MUTATE_FILE) {
+      const dest = path.join(process.cwd(), process.env.MUTATE_FILE);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, 'export declare const generated: number;\\n');
+    }
+    if (process.env.NOISY_STEP === args[0]) {
+      for (let i = 1; i <= 50; i += 1) console.log('✓ ok line ' + i);
+      console.log('FAIL packages/example/foo.test.ts');
+      console.error('AssertionError: expected 1 to be 2');
+    } else {
+      console.log('fixture stdout: ' + args[0]);
+      console.error('fixture stderr: ' + args[0]);
+    }
     process.exit(args[0] === process.env.FAIL_STEP ? 23 : 0);
   `,
   );
@@ -464,12 +488,26 @@ function launcherFixture() {
     root,
     source,
     write,
-    run(failStep = "") {
-      return NodeChildProcess.spawnSync(process.execPath, ["scripts/check-changed.ts", "HEAD"], {
-        cwd: root,
-        encoding: "utf8",
-        env: { ...env, TEMP: NodeOS.tmpdir(), RECORDS: records, FAIL_STEP: failStep },
-      });
+    run(
+      failStep = "",
+      extraArgs: ReadonlyArray<string> = [],
+      extraEnv: Record<string, string> = {},
+    ) {
+      return NodeChildProcess.spawnSync(
+        process.execPath,
+        ["scripts/check-changed.ts", ...extraArgs, "HEAD"],
+        {
+          cwd: root,
+          encoding: "utf8",
+          env: {
+            ...env,
+            TEMP: NodeOS.tmpdir(),
+            RECORDS: records,
+            FAIL_STEP: failStep,
+            ...extraEnv,
+          },
+        },
+      );
     },
     calls: (): Array<{ args: Array<string>; cwd: string }> =>
       NodeFS.readdirSync(records).map((file) =>
@@ -670,5 +708,3 @@ it("reports which input category changed when files mutate during a passing run"
     NodeFS.existsSync(NodePath.join(project.root, "node_modules/.cache/check-changed.json")),
   ).toBe(false);
 });
-
-

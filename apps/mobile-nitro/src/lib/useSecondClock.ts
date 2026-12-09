@@ -1,5 +1,5 @@
-import { durationClock, secondTick } from "@t3tools/client-runtime/clock";
-import { useMemo, useSyncExternalStore } from "react";
+import { secondTick } from "@t2code/client-runtime/clock";
+import { useSyncExternalStore } from "react";
 
 import { useAppForeground } from "./screenState.ts";
 
@@ -25,7 +25,7 @@ function useClock(
 ): number {
   const foreground = useAppForeground();
   const readSnapshot = () => {
-    const nowMs = active ? clock.getSnapshot() : 0;
+    const nowMs = active ? secondTick.getSnapshot() : 0;
     return select ? select(nowMs) : nowMs;
   };
   return useSyncExternalStore(

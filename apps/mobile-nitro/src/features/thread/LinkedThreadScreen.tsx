@@ -1,16 +1,7 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import {
-  isLinkedThreadWorking,
-  type LinkedThreadFailure,
-  type LinkedThreadTarget,
-  linkedThreadFailure,
-} from "@t3tools/client-runtime/linked-thread";
-import {
-  buildThreadFeed,
-  createThreadFeedCache,
-  type ThreadFeedEntry,
-} from "@t3tools/client-runtime/work-log/thread-feed";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { isLinkedThreadWorking, type LinkedThreadFailure, type LinkedThreadTarget, linkedThreadFailure } from "@t2code/client-runtime/linked-thread";
+import { buildThreadFeed, createThreadFeedCache, type ThreadFeedEntry } from "@t2code/client-runtime/work-log/thread-feed";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
 import { useState } from "react";

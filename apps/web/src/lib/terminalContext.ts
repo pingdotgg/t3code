@@ -17,7 +17,7 @@ export interface TerminalContextDraft extends TerminalContextSelection {
   createdAt: string;
 }
 
-const INLINE_TERMINAL_CONTEXT_PLACEHOLDER = "\uFFFC";
+export const INLINE_TERMINAL_CONTEXT_PLACEHOLDER = "\uFFFC";
 
 export interface TerminalContextReferenceSource {
   id: string;

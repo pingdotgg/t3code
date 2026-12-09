@@ -65,7 +65,7 @@ export class AcpRegistrySessions extends Context.Service<
       input: AcpRegistryImportSessionInput,
     ) => Effect.Effect<AcpRegistryImportSessionResult, AcpRegistryOperationError>;
   }
->()("@t2code/cli/provider/AcpRegistrySessions") {}
+>()("t2/provider/AcpRegistrySessions") {}
 
 const make = Effect.gen(function* () {
   const projectService = yield* ProjectService.ProjectService;

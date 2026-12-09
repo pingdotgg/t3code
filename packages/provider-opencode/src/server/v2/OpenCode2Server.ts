@@ -60,7 +60,7 @@ const generatePassword = Effect.gen(function* () {
 const decodeInlineConfig = Schema.decodeOption(fromLenientJson(Schema.Unknown));
 
 /** OPENCODE_PASSWORD overrides OPENCODE_SERVER_PASSWORD; drop the inherited 1.x variable. */
-const serverEnvironment = (
+export const serverEnvironment = (
   environment: NodeJS.ProcessEnv,
   password: Redacted.Redacted,
   disableBackgroundCompaction: boolean,

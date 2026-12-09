@@ -14,6 +14,7 @@ import {
 import * as C from "@t2code/contracts/spaces";
 import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
 import * as Duration from "effect/Duration";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -543,7 +544,10 @@ const pdf = new TextEncoder().encode("%PDF-1.7\n1 0 obj << /Type /Catalog >> end
 
 const httpHarness = Effect.fn("PageShareTest.httpHarness")(function* () {
   const context = yield* Effect.context<
-    PageShareService.SpacePageShareService | FileSystem.FileSystem | HttpPlatform.HttpPlatform
+    | PageShareService.SpacePageShareService
+    | FileSystem.FileSystem
+    | HttpPlatform.HttpPlatform
+    | Digest.Digest
   >();
   const { handler, dispose } = HttpRouter.toWebHandler(
     PageShareHttp.layer.pipe(Layer.provide(Layer.succeedContext(context))),

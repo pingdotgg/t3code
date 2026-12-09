@@ -1,18 +1,13 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
-import {
-  createPendingThreadOrder,
-  createThreadMovePlanner,
-  threadDropLifecycle,
-  type ThreadMoveDestination,
-} from "@t3tools/client-runtime/state/thread-order";
-import { canSnooze, resolveCustomSnooze } from "@t3tools/client-runtime/state/thread-settled";
-import { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
-import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
+import { threadRuntimeCanArchive } from "@t2code/client-runtime/state/models";
+import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
+import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
+import { getThreadListV2OrderedSection } from "@t2code/client-runtime/state/thread-list";
+import { createPendingThreadOrder, createThreadMovePlanner, threadDropLifecycle, type ThreadMoveDestination } from "@t2code/client-runtime/state/thread-order";
+import { canSnooze, resolveCustomSnooze } from "@t2code/client-runtime/state/thread-settled";
+import { pinOrderKeyBetween } from "@t2code/client-runtime/state/thread-sort";
+import * as ThreadUndo from "@t2code/client-runtime/state/thread-undo";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural } from "gt-i18n";
@@ -22,23 +17,9 @@ import { readPreferences } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, readEnvironmentScope } from "../../state/server.ts";
-import {
-  connectedEnvironmentIdsAtom,
-  environmentServerConfigsAtom,
-} from "../../state/threadList.ts";
-import {
-  beginPendingThreadOrder,
-  getPendingThreadOrder,
-  threadDropBusyAtom,
-} from "../../state/threadOrder.ts";
-import {
-  environmentThreadShells,
-  showLatestThreadRows,
-  steadyNavigationThreadShellsAtom,
-  steadyShellsHoldingAtom,
-  steadyShellsHoldingEnvironmentIdsAtom,
-  threadEnvironment,
-} from "../../state/threads.ts";
+import { connectedEnvironmentIdsAtom, environmentServerConfigsAtom } from "../../state/threadList.ts";
+import { beginPendingThreadOrder, getPendingThreadOrder, threadDropBusyAtom } from "../../state/threadOrder.ts";
+import { environmentThreadShells, showLatestThreadRows, steadyNavigationThreadShellsAtom, steadyShellsHoldingAtom, steadyShellsHoldingEnvironmentIdsAtom, threadEnvironment } from "../../state/threads.ts";
 import { alert, chooseOption, confirm, impactHaptic, pickDate, prompt } from "../../ui/uikit.ts";
 import { showThreadUndoNotice } from "./threadUndoNotice.ts";
 
@@ -808,10 +789,12 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
   const shells = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
   const loaded = new Set(configs.keys());
   const nowIso = new Date().toISOString();
-  const ordered = getThreadListOrderedSection({
+  const ordered = getThreadListV2OrderedSection({
     threads: appAtomRegistry.get(steadyNavigationThreadShellsAtom),
     section,
     now: nowIso,
+    settlementEnvironmentIds: loaded,
+    snoozeEnvironmentIds: loaded,
   });
   const assignments = createThreadMovePlanner({
     allThreads: shells,

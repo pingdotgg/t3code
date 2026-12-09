@@ -123,13 +123,11 @@ export default memo(function DatabaseBlock(props: DatabaseBlockProps) {
   const capability = useEnvironment(host?.environmentId ?? null)?.serverConfig?.environment
     .capabilities.spaces;
   if (host === null) return null;
-  if (
-    !(
-      capability?.version === 2 &&
-      capability.features?.databases === true &&
-      capability.limits.databases
-    )
-  )
+  if (!(
+    capability?.version === 2 &&
+    capability.features?.databases === true &&
+    capability.limits.databases
+  ))
     return <Note>{gt`Databases need a newer T2 Code server.`}</Note>;
   return <Loaded host={host} {...props} />;
 });

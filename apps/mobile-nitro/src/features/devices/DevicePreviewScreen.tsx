@@ -1,11 +1,7 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import {
-  deviceToolUpdateOwnership,
-  deviceToolUpdatePolicy,
-  deviceToolVersionLabels,
-} from "@t3tools/client-runtime/state/device";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { deviceToolUpdateOwnership, deviceToolUpdatePolicy, deviceToolVersionLabels } from "@t2code/client-runtime/state/device";
+import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
@@ -15,7 +11,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
-import { t3Platform } from "../../platform/native.ts";
+import { t2Platform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { deviceEnvironment, useDeviceHubAccess } from "../../state/device.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -30,11 +26,7 @@ import { alert, impactHaptic } from "../../ui/uikit.ts";
 import { browserInk, RoundButton } from "../browser/BrowserChrome.tsx";
 import { DeviceStreamWebView, type DeviceStreamRef } from "./DeviceStreamWebView.tsx";
 import { createShakeDetector } from "./shakeDetector.ts";
-import {
-  selectedThreadDevicePreview,
-  threadDevicePreviews,
-  type ThreadDevicePreview,
-} from "./threadDevicePreviews.ts";
+import { selectedThreadDevicePreview, threadDevicePreviews, type ThreadDevicePreview } from "./threadDevicePreviews.ts";
 
 let nextViewerId = 0;
 
@@ -93,7 +85,7 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
   useEffect(() => {
     if (!focused || !foreground) return;
     const shaken = createShakeDetector();
-    const platform = t3Platform();
+    const platform = t2Platform();
     platform.setAccelerometerListener((x, y, z, timestamp) => {
       if (!shaken({ x, y, z, timestamp })) return;
       impactHaptic();

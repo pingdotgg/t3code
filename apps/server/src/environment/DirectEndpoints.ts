@@ -36,7 +36,7 @@ export class DirectEndpoints extends Context.Service<
     readonly resolveAvailable: () => Effect.Effect<ReadonlyArray<ServerDirectEndpoint>>;
     readonly resolve: () => Effect.Effect<ReadonlyArray<ServerDirectEndpoint>>;
   }
->()("@t2code/cli/environment/DirectEndpoints") {}
+>()("t2/environment/DirectEndpoints") {}
 
 // Credentials travel over HTTP; public IPs leak them and hostnames can resolve differently per client.
 // Wildcard binds stay IPv4: the private-network listener check accepts only IPv4 peers.
@@ -102,40 +102,39 @@ const SYSFS_NET = "/sys/class/net";
  * under any name. A host bridge like `br0` enslaves the NIC, directly or
  * through a bond or VLAN, and stays listed.
  */
-const readIsolatedLinuxBridges = Effect.fn("DirectEndpoints.readIsolatedLinuxBridges")(function* (
-  names: ReadonlyArray<string>,
-  root = SYSFS_NET,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const exists = (path: string) => fs.exists(path).pipe(Effect.orElseSucceed(() => false));
-  const list = (path: string) =>
-    fs.readDirectory(path).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-  const reachesHardware: (name: string, depth: number) => Effect.Effect<boolean> =
-    Effect.fnUntraced(function* (name: string, depth: number) {
-      if (yield* exists(`${root}/${name}/device`)) return true;
-      if (depth === 0) return false;
-      const lowers = (yield* list(`${root}/${name}`)).flatMap((entry) =>
-        entry.startsWith("lower_") ? [entry.slice("lower_".length)] : [],
-      );
-      for (const lower of lowers) {
-        if (yield* reachesHardware(lower, depth - 1)) return true;
+export const readIsolatedLinuxBridges = Effect.fn("DirectEndpoints.readIsolatedLinuxBridges")(
+  function* (names: ReadonlyArray<string>, root = SYSFS_NET) {
+    const fs = yield* FileSystem.FileSystem;
+    const exists = (path: string) => fs.exists(path).pipe(Effect.orElseSucceed(() => false));
+    const list = (path: string) =>
+      fs.readDirectory(path).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    const reachesHardware: (name: string, depth: number) => Effect.Effect<boolean> =
+      Effect.fnUntraced(function* (name: string, depth: number) {
+        if (yield* exists(`${root}/${name}/device`)) return true;
+        if (depth === 0) return false;
+        const lowers = (yield* list(`${root}/${name}`)).flatMap((entry) =>
+          entry.startsWith("lower_") ? [entry.slice("lower_".length)] : [],
+        );
+        for (const lower of lowers) {
+          if (yield* reachesHardware(lower, depth - 1)) return true;
+        }
+        return false;
+      });
+    const isolated = new Set<string>();
+    for (const name of names) {
+      if (!(yield* exists(`${root}/${name}/bridge`))) continue;
+      let uplinked = false;
+      for (const port of yield* list(`${root}/${name}/brif`)) {
+        if (yield* reachesHardware(port, 3)) {
+          uplinked = true;
+          break;
+        }
       }
-      return false;
-    });
-  const isolated = new Set<string>();
-  for (const name of names) {
-    if (!(yield* exists(`${root}/${name}/bridge`))) continue;
-    let uplinked = false;
-    for (const port of yield* list(`${root}/${name}/brif`)) {
-      if (yield* reachesHardware(port, 3)) {
-        uplinked = true;
-        break;
-      }
+      if (!uplinked) isolated.add(name);
     }
-    if (!uplinked) isolated.add(name);
-  }
-  return isolated;
-});
+    return isolated;
+  },
+);
 
 /**
  * Most clouds serve instance metadata here. A raw socket skips HTTP proxies

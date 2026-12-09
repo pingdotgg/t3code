@@ -69,7 +69,6 @@ it.effect("points an attached thread's thread_ context id at the thread it names
   }),
 );
 
-
 it.effect("points a bare launch hash at the mcp:launch: thread it belongs to", () =>
   Effect.gen(function* () {
     const hash = "3f9a1c0be47d25a86e1f0c9d4b7a2e5f8c3d6b9a0e1f4c7d2a5b8e0f3c6d9a1b";

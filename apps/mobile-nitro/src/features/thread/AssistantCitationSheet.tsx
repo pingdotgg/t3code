@@ -2,20 +2,14 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import { fileQuotePreview } from "@t3tools/client-runtime/user-message";
-import {
-  ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
-  ASSISTANT_CITATION_MAX_TEXT_LENGTH,
-  type AssistantCitation,
-} from "@t3tools/contracts/assistantCitations";
+import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, ASSISTANT_CITATION_MAX_TEXT_LENGTH, type AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ReviewCommentContextRecord } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import {
-  createAssistantTextSelector,
-  withAssistantCitationComment,
-} from "@t3tools/shared/assistantCitations";
-import { T3UIKit } from "app-t3uikit";
 import * as Atom from "effect/reactivity/Atom";
+import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, ASSISTANT_CITATION_MAX_TEXT_LENGTH, type AssistantCitation, type EnvironmentId, type MessageId, type ReviewCommentContextRecord, type ThreadId } from "@t2code/contracts";
+import { createAssistantTextSelector, withAssistantCitationComment } from "@t2code/shared/assistantCitations";
+import { T2UIKit } from "app-t2uikit";
 import { msg } from "gt-i18n";
 import { useMemo, useState } from "react";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -34,11 +28,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { colorWithAlpha, useTheme } from "../../ui/theme.ts";
 import { alert, copyText } from "../../ui/uikit.ts";
-import {
-  assistantCitationDraftWithinLimit,
-  extractQuotablePassages,
-  selectedCitationPassage,
-} from "./assistantCitationHelpers.ts";
+import { assistantCitationDraftWithinLimit, extractQuotablePassages, selectedCitationPassage } from "./assistantCitationHelpers.ts";
 
 export { assistantCitationDraftWithinLimit, extractQuotablePassages };
 
@@ -84,9 +74,9 @@ type CitationSheetTarget =
 
 const sheetTargetAtom = Atom.make<CitationSheetTarget | null>(null).pipe(Atom.keepAlive);
 let sheet: ViewController | undefined;
-let native: T3UIKit | undefined;
+let native: T2UIKit | undefined;
 let sessions = 0;
-const uikit = () => (native ??= new T3UIKit());
+const uikit = () => (native ??= new T2UIKit());
 
 function presentCitationSheet(target: CitationSheetTarget, title: string) {
   appAtomRegistry.set(sheetTargetAtom, target);

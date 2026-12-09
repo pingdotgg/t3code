@@ -37,6 +37,7 @@ import * as DesktopChannel from "./DesktopBrowserChannel.ts";
 import * as Manager from "./Manager.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as ServerBrowser from "./ServerBrowser.ts";
+import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import { SessionControl } from "./SessionControl.ts";
 
@@ -74,6 +75,19 @@ const fakeContextsLayer = Layer.succeed(ServerBrowser.ServerBrowserContextsProvi
     },
   }),
 });
+
+const makeJpeg = (width: number, height: number) => {
+  const bytes = Buffer.alloc(17);
+  bytes.writeUInt16BE(0xffd8, 0);
+  bytes.writeUInt16BE(0xffc0, 2);
+  bytes.writeUInt16BE(11, 4);
+  bytes[6] = 8;
+  bytes.writeUInt16BE(height, 7);
+  bytes.writeUInt16BE(width, 9);
+  bytes[11] = 1;
+  bytes.writeUInt16BE(0xffd9, 15);
+  return bytes.toString("base64");
+};
 
 const PNG_HEADER = (() => {
   const header = Buffer.alloc(24);
@@ -880,7 +894,6 @@ it.effect(
       }),
     ).pipe(Effect.provide(layer)),
 );
-
 
 it.effect("a server started without the desktop browser channel marks its tabs headless", () =>
   Effect.scoped(
@@ -2037,18 +2050,6 @@ it.effect(
     ).pipe(Effect.provide(layer)),
 );
 
-
-
-
-
-
-
-
-
-
-
-
-
 it.effect("a first still that never returns does not stall the tab's later captures", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -2593,7 +2594,6 @@ it.effect(
       }),
     ).pipe(Effect.provide(layer)),
 );
-
 
 const basicChallenge = {
   requestId: "auth-1",

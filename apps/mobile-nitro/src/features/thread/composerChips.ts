@@ -1,31 +1,16 @@
-import {
-  collectComposerModelMentions,
-  type ComposerModelMentionOccurrence,
-} from "@t3tools/client-runtime/composer-model-mentions";
-import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
-import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
-import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
-import {
-  assistantCitationLabel,
-  collectAssistantCitations,
-} from "@t3tools/shared/assistantCitations";
-import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
-import {
-  collectComposerInlineTokens,
-  composerMathRanges,
-  excludeOverlappingRanges,
-  type ComposerInlineToken,
-} from "@t3tools/shared/composerInlineTokens";
-import { imageMimeType } from "@t3tools/shared/image";
-import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
-import { markdownMathRanges } from "@t3tools/shared/markdownMath";
-import {
-  flattenThemeColor,
-  isDarkThemeColor,
-  themeAccentWithContrast,
-} from "@t3tools/shared/mobileTheme";
-import { fileDisplayName } from "@t3tools/shared/path";
-import { videoMimeType } from "@t3tools/shared/video";
+import { collectComposerModelMentions } from "@t2code/client-runtime/composer-model-mentions";
+import { pastedSecretReferenceFiles } from "@t2code/client-runtime/secret-request";
+import { formatAttachmentSize } from "@t2code/client-runtime/state/attachments";
+import type { ComposerContextRecord } from "@t2code/contracts/composerContext";
+import { assistantCitationLabel, collectAssistantCitations } from "@t2code/shared/assistantCitations";
+import { collectComposerContextReferences } from "@t2code/shared/composerContextReferences";
+import { collectComposerInlineTokens, composerMathRanges, excludeOverlappingRanges, type ComposerInlineToken } from "@t2code/shared/composerInlineTokens";
+import { imageMimeType } from "@t2code/shared/image";
+import { resolveMarkdownFileIcon } from "@t2code/shared/markdownFileIcon";
+import { markdownMathRanges } from "@t2code/shared/markdownMath";
+import { flattenThemeColor, isDarkThemeColor, themeAccentWithContrast } from "@t2code/shared/mobileTheme";
+import { fileDisplayName } from "@t2code/shared/path";
+import { videoMimeType } from "@t2code/shared/video";
 import { msg } from "gt-i18n";
 
 import { currentFormattingLocale, m as mNow, type MessageResolver } from "../../i18n/messages.ts";
@@ -156,8 +141,6 @@ export interface ComposerChipInputs {
   readonly theme: Theme;
   /** The previous result's inline tokens, so a chip keeps while backspace removes its space. */
   readonly previous: ReadonlyArray<ComposerInlineToken>;
-  /** The previous result's model mentions, kept the same way. */
-  readonly previousModels: ReadonlyArray<ComposerModelMentionOccurrence>;
   readonly resolve?: MessageResolver;
   readonly locale?: string;
 }
@@ -169,7 +152,6 @@ export interface ComposerChipInputs {
 export function composerChips(input: ComposerChipInputs): {
   readonly chips: ReadonlyArray<ComposerChip>;
   readonly inlineTokens: ReadonlyArray<ComposerInlineToken>;
-  readonly models: ReadonlyArray<ComposerModelMentionOccurrence>;
 } {
   const { text, theme } = input;
   // Parsing for formulas costs a Markdown pass; only `$` can open one.
@@ -267,5 +249,5 @@ export function composerChips(input: ComposerChipInputs): {
     ),
     ...secrets.map((secret) => chip(secret, secret.name, PRESENTATIONS.secret)),
   ].sort((left, right) => left.start - right.start);
-  return { chips, inlineTokens, models };
+  return { chips, inlineTokens };
 }

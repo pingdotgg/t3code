@@ -1,6 +1,6 @@
-import type { BackgroundScope, ClientActivityReportInput } from "@t3tools/contracts/background";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { BackgroundScope, ClientActivityReportInput } from "@t2code/contracts/background";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { WS_METHODS } from "@t2code/contracts/rpc";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -13,11 +13,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
-import {
-  EnvironmentRpcSubscriptionObserver,
-  type EnvironmentRpcSubscriptionObservation,
-  request,
-} from "./client.ts";
+import { EnvironmentRpcSubscriptionObserver, type EnvironmentRpcSubscriptionObservation, request } from "./client.ts";
 
 const REPORT_INTERVAL_MS = 75_000;
 // Capped tightly so a stalled lookup cannot push renewals past the 120s lease.

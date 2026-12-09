@@ -215,6 +215,7 @@ function setup() {
           label: id,
           displayUrl: null,
           relayManaged: false,
+          pinned: false,
           entry: {
             target: new PrimaryConnectionTarget({
               environmentId: id,

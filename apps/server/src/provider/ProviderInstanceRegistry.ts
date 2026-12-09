@@ -37,7 +37,7 @@ export class ProviderInstanceRegistry extends Context.Service<
     readonly streamChanges: Stream.Stream<void>;
     readonly subscribeChanges: Effect.Effect<PubSub.Subscription<void>, never, Scope.Scope>;
   }
->()("@t2code/cli/provider/ProviderInstanceRegistry") {}
+>()("t2/provider/ProviderInstanceRegistry") {}
 
 interface InstanceSecrets {
   readonly environment: ResolvedProviderInstanceEnvironment;

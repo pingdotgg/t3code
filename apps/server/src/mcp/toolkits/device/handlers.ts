@@ -30,7 +30,7 @@ const commandWord = (value: string, platform: NodeJS.Platform) =>
     : shellWord(value);
 
 /** `targetArgs` are the flags the command still needs; a bound launcher needs none. */
-function agentDeviceQuickStart(
+export function agentDeviceQuickStart(
   device: DeviceSummary,
   targetArgs = agentDeviceTargetArgs(device),
   command = "agent-device",
@@ -95,7 +95,7 @@ function agentDeviceQuickStart(
 const requireDeviceAccess = McpInvocationContext.requireThreadMcpCapability("device").pipe(
   Effect.mapError(
     () =>
-      // oxlint-disable-next-line t3code/require-error-cause -- tool failure is encoded to the agent; this instruction replaces the capability denial
+      // oxlint-disable-next-line t2code/require-error-cause -- tool failure is encoded to the agent; this instruction replaces the capability denial
       new DeviceToolUnavailableError({
         reason:
           "Agent device access is turned off for this environment. Ask the user to turn on the Device hub and Agent device access in Settings > Integrations > Devices; it applies when the agent session next starts, such as in a new thread.",
@@ -478,7 +478,7 @@ const handlers = {
   ),
 } satisfies McpToolAccess.Handlers<typeof DeviceToolkit.tools>;
 
-function pngDimensions(png: Uint8Array): { width: number; height: number } {
+export function pngDimensions(png: Uint8Array): { width: number; height: number } {
   if (png.length < 24) return { width: 0, height: 0 };
   const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
   const isPng =

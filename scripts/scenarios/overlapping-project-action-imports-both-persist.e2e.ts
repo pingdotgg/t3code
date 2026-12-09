@@ -14,7 +14,7 @@ test(
   WEB,
   async ({ t2, app, browser, screen }) => {
     const project = await t2.project("demo", {
-      "t3.json": JSON.stringify({
+      "t2.json": JSON.stringify({
         scripts: [
           { name: "Shared build", command: "echo build" },
           { name: "Shared checks", command: "echo check" },

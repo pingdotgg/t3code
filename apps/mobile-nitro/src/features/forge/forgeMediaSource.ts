@@ -1,7 +1,6 @@
-import { withHttpsScheme } from "@t3tools/client-runtime/pull-request-references";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { SOURCE_CONTROL_MEDIA_ASSET, type AssetResource } from "@t3tools/contracts/assets";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
+import { SOURCE_CONTROL_MEDIA_ASSET, type AssetResource } from "@t2code/contracts/assets";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 
 import type { AssetUrlState } from "../../state/assets.ts";
 
@@ -20,8 +19,7 @@ export function forgeMediaSource(
   url: string,
   location: ForgeMediaLocation | null,
 ): ForgeMediaSource {
-  const direct = withHttpsScheme(url);
-  const fetchUrl = sourceControlClients.mediaUrl(direct)?.fetchUrl;
+  const fetchUrl = sourceControlClients.mediaUrl(url)?.fetchUrl;
   return location && fetchUrl
     ? {
         environmentId: location.environmentId,
@@ -32,7 +30,7 @@ export function forgeMediaSource(
           ...(location.repository ? { repository: location.repository } : {}),
         },
       }
-    : { url: direct };
+    : { url };
 }
 
 /**
@@ -45,7 +43,7 @@ export function forgeMediaUri(
   asset: AssetUrlState,
 ): { readonly uri: string | null; readonly proxied: boolean; readonly unavailable: boolean } {
   if (!proxied || (asset._tag === "Failure" && asset.reason !== "missing-file-access")) {
-    return { uri: withHttpsScheme(url), proxied: false, unavailable: false };
+    return { uri: url, proxied: false, unavailable: false };
   }
   return {
     uri: asset._tag === "Success" ? asset.url : null,

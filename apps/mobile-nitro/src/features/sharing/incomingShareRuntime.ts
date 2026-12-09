@@ -1,14 +1,11 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import { msg } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
-import {
-  activeNavigationRouteAtom,
-  openNewChatWithDraft,
-} from "../../navigation/rootNavigation.ts";
+import { activeNavigationRouteAtom, openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
-import { t3Platform } from "../../platform/native.ts";
+import { t2Platform } from "../../platform/native.ts";
 import { addSharedAttachmentFiles } from "../../state/composerAttachments.ts";
 import { readComposerDraft, waitForComposerDraftsLoaded } from "../../state/composerDrafts.ts";
 import { environmentCatalog } from "../../state/environments.ts";
@@ -18,12 +15,7 @@ import { environmentProjects } from "../../state/threads.ts";
 import { chooseOption, showAlert } from "../../ui/uikit.ts";
 import { queueComposerDraft } from "../thread/Composer.tsx";
 import { globalVoiceSession } from "../voice/voiceSession.ts";
-import {
-  incomingShareFingerprint,
-  mergeSharedText,
-  parseIncomingSharePayloads,
-  type ParsedIncomingShare,
-} from "./incomingShareModel.ts";
+import { incomingShareFingerprint, mergeSharedText, parseIncomingSharePayloads, type ParsedIncomingShare } from "./incomingShareModel.ts";
 
 const INITIAL_SHARE_CHECK_DELAY_MS = 350;
 
@@ -66,7 +58,7 @@ async function applyShareToTarget(
 }
 
 async function cleanupShareFiles(uris: ReadonlyArray<string>): Promise<void> {
-  const platform = t3Platform();
+  const platform = t2Platform();
   await Promise.all(uris.map((uri) => platform.removeFileAtUri(uri).catch(() => undefined)));
 }
 
@@ -109,7 +101,7 @@ async function presentShare(share: ParsedIncomingShare): Promise<boolean> {
 }
 
 async function ingestOnce(): Promise<void> {
-  const platform = t3Platform();
+  const platform = t2Platform();
   let payloads;
   try {
     payloads = platform.getIncomingSharePayloads();
@@ -171,7 +163,7 @@ export function installIncomingShareRuntime(): () => void {
   if (installed) return () => {};
   installed = true;
 
-  const platform = t3Platform();
+  const platform = t2Platform();
   try {
     platform.setIncomingShareListener(() => triggerIngest());
   } catch {}

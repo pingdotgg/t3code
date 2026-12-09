@@ -870,8 +870,6 @@ describe("scoped settings writes", () => {
       });
     });
 
-
-
     it.each(["remote", "previous save"] as const)(
       "keeps the current base when a %s push arrives during a save",
       async (push) => {

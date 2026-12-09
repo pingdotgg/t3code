@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
+import { formatDiffCount } from "@t2code/client-runtime/diff-count";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -22,12 +22,7 @@ import { useTheme } from "../../../ui/theme.ts";
 import { dismissKeyboard } from "../../../ui/uikit.ts";
 import { CardGroup } from "../../pull-requests/PullRequestUI.tsx";
 import { SelectionRow } from "../../pull-requests/PullRequestLabelsScreen.tsx";
-import {
-  pendingCreatedBranchForDraft,
-  reconcileCommitSelectionBranch,
-  type RetainedCommitDraft,
-  settleRetainedCommitDraft,
-} from "./commitDraft.ts";
+import { pendingCreatedBranchForDraft, reconcileCommitSelectionBranch, type RetainedCommitDraft, settleRetainedCommitDraft } from "./commitDraft.ts";
 import { returnToThread, runThreadGitAction, useThreadGit } from "./threadGit.ts";
 
 // The screen closes on submit, but a reopened screen needs to observe the action settling.

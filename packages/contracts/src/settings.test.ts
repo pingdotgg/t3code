@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
+import { DEFAULT_READ_ALOUD_SETTINGS } from "./readAloud.ts";
 import { type CommandId, ProjectId } from "./baseSchemas.ts";
 import {
   ProviderDriverKind,
@@ -717,7 +718,6 @@ it.each(["chatgpt", "openai"])(
     expect(settings.speechCorrectionWord).toBe("correct");
   },
 );
-
 
 it("preserves old Spaces storage reports without defaulting optional reclaim metadata", () => {
   const decode = Schema.decodeUnknownSync(SpacesStorageStatus, { onExcessProperty: "error" });

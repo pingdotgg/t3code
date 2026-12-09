@@ -1,8 +1,11 @@
 {
-  "64e0499bb84f2dbc": "Digite a URL raiz de um servidor de desenvolvimento do T3 Code ativo neste dispositivo, na sua rede local ou na sua tailnet.",
+  "6aa8e3e5681b545e": "T2 Code failed to start",
+  "eb8f596e12221972": "This T2 home is unavailable",
+  "64e0499bb84f2dbc": "Digite a URL raiz de um servidor de desenvolvimento do T2 Code ativo neste dispositivo, na sua rede local ou na sua tailnet.",
   "be9c862bf6362cf6": "Digite o caminho completo de uma pasta de compilação com index.html.",
   "2fcf62b16083c240": "Não foi possível salvar a preferência da interface",
   "e65bbe9fcd576a10": "OK",
+  "4fe3e91712ec8ec0": "Allow T2 Code in System Settings › Privacy & Security, then restart T2 Code.",
   "0d4569fb5cff90e0": "Verificando se há uma versão mais recente…",
   "be924a534cb8ecc5": ["A versão ", ["version"], " está disponível. Ela pode conter uma correção."],
   "72dea87608e4858d": ["Atualizar para ", ["version"]],
@@ -14,16 +17,16 @@
   "8ac85f6f6b935f15": "O servidor não gerou saída.",
   "7ac6c5e098aabe51": "O tempo de espera do wslpath pela resposta do WSL se esgotou.",
   "4b99117c06a10209": ["Versão ", ["version"], ". Logs: ", ["logDir"]],
-  "c7854618856ecd2f": ["Versão ", ["version"], ". O T3 Code tenta novamente em segundo plano. Logs: ", ["logDir"]],
+  "c7854618856ecd2f": ["Versão ", ["version"], ". O T2 Code tenta novamente em segundo plano. Logs: ", ["logDir"]],
   "4f12f349194f1c68": "O backend do WSL continua indisponível",
   "1d2cdba7f33a334f": "O backend do WSL não pôde iniciar",
   "f0c0472d40ded9c8": [
-    "Outro servidor do T3 Code, como o serviço em segundo plano, está usando este diretório de dados, ou um serviço em segundo plano mais antigo está configurado para ele. Pare esse servidor ou tente `t3 update`. Se o inicializador mais antigo não conseguir atualizar, execute `t3 service uninstall` e, se quiser, reinstale com `t3 service install` a partir de uma CLI atual. Use `npx t3@latest` se o `t3` estiver ausente ou desatualizado e passe `",
+    "Outro servidor do T2 Code, como o serviço em segundo plano, está usando este diretório de dados, ou um serviço em segundo plano mais antigo está configurado para ele. Pare esse servidor ou tente `t3 update`. Se o inicializador mais antigo não conseguir atualizar, execute `t3 service uninstall` e, se quiser, reinstale com `t3 service install` a partir de uma CLI atual. Use `npx t3@latest` se o `t3` estiver ausente ou desatualizado e passe `",
     ["flag"],
-    "` em cada comando. Depois, reabra o T3 Code. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
+    "` em cada comando. Depois, reabra o T2 Code. Você também pode definir um T2CODE_HOME separado e parear com o servidor em execução."
   ],
   "da633553704329ef": [
-    "O serviço em segundo plano do T3 Code está usando este T3 home (PID ",
+    "O serviço em segundo plano do T2 Code está usando este T3 home (PID ",
     ["pid"],
     ", porta ",
     ["port"],
@@ -31,16 +34,16 @@
     ["version"],
     "). Pare-o com `",
     ["command"],
-    "` e reabra o T3 Code. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
+    "` e reabra o T2 Code. Você também pode definir um T2CODE_HOME separado e parear com o servidor em execução."
   ],
   "8d2a42527fff502b": [
-    "O serviço em segundo plano do T3 Code está usando este T3 home (PID ",
+    "O serviço em segundo plano do T2 Code está usando este T3 home (PID ",
     ["pid"],
     ", porta ",
     ["port"],
     "). Pare-o com `",
     ["command"],
-    "` e reabra o T3 Code. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
+    "` e reabra o T2 Code. Você também pode definir um T2CODE_HOME separado e parear com o servidor em execução."
   ],
   "8d0e24a49eef1cd1": "Verifique o servidor de desenvolvimento e tente novamente.",
   "84da4a267b180590": "Compile o app web nesta pasta. A janela recarrega quando o index.html aparecer.",
@@ -76,94 +79,12 @@
     ["origin"],
     " quer ver textos e imagens copiados para a área de transferência"
   ],
-  "3dc72d36f773ee32": "Sair",
-  "21da1557b49dac2b": "Permanecer",
-  "91e43e48467582a4": "Sair desta página?",
-  "024cc23f99870bbd": "As alterações feitas talvez não sejam salvas.",
-  "2605288cfd106cc8": ["Pré-visualização · ", ["title"]],
-  "5fc83e63e028cfed": "Pré-visualização do navegador",
-  "9a977b37cce7d9ea": "Chave de acesso sem nome",
-  "8cfcc2b2943aae3e": "Escolha uma chave de acesso",
-  "936b24e87270b744": "Nightly",
-  "e0b83984bb26f730": "Estável",
-  "401d077e95c45668": "Você está atualizado!",
-  "bc180ba81f137d59": "Atualização disponível",
-  "716c7a6c7bba40ad": "Baixar",
-  "e821adbeb7085e2f": "Depois",
-  "6b1b0f96f8c91702": "Baixando atualização",
-  "e53efea34895f488": "Atualização pronta",
-  "2a756fa33474e953": "Reiniciar",
-  "ff98238d55935e08": "Falha ao verificar atualizações",
-  "fd5639b545281ae6": "Não foi possível verificar atualizações.",
-  "e370358afa225f8f": ["Esta build ", ["build"], " não consegue se atualizar sozinha pelo canal ", ["saved"], ". Volte o canal de atualização para ", ["build"], " ou use Revisar ao lado de Canal de atualização para tentar de novo a mudança para ", ["saved"], "."],
-  "1f5f812f6dfbddce": "Ocorreu um erro desconhecido. Tente novamente mais tarde.",
-  "21f3082feec7a4a3": "Atualizações indisponíveis",
-  "f50c240922fc42a6": "As atualizações automáticas não estão disponíveis no momento.",
-  "461d2709ee66419a": ["Sobre o ", ["appName"]],
-  "7899be6b2ab267c9": "Verificar atualizações...",
-  "87111169e6f002e4": "Configurações...",
-  "4a68edd86ac8138e": "Serviços",
-  "ea5807311cde5ccb": ["Ocultar ", ["appName"]],
-  "ed6261c81e85b1be": "Ocultar outros",
-  "683ee862a8f20cb3": "Mostrar tudo",
-  "3b81d07d6c446645": ["Sair do ", ["appName"]],
-  "0d91c5bf1f88e860": "Arquivo",
-  "3d4f5cfdfbc1ee83": "Fechar ferramentas do desenvolvedor",
-  "2fc9e196cf9b50a6": "Fechar janela",
-  "e0475c1e40e72822": "Sair",
-  "f0a4283faf8a9b3e": "Encerrar",
-  "77e5b4caff8b68af": "Editar",
-  "cb7c384358c99ef5": "Desfazer",
-  "8b7c108f4c450ea9": "Refazer",
-  "6b66a40eb1b6de36": "Recortar",
-  "f1c4123bdda8f587": "Copiar",
-  "0b59c01867047580": "Colar",
-  "875c75f97723efa8": "Colar como texto",
-  "2d865f0f73e3358d": "Apagar",
-  "063d52948fe3de2b": "Selecionar tudo",
-  "48b3cd9af32266c7": "Fala",
-  "1314a9133a4e95ce": "Iniciar fala",
-  "bfea98a52f6d0ffa": "Parar fala",
-  "4590a513415c6cef": "Exibir",
-  "cc423ba542c74378": "Recarregar",
-  "f3ff0e3448460f67": "Forçar recarregamento",
-  "27887a295c8c4ffa": "Alternar ferramentas do desenvolvedor",
-  "dd0d11e600a7b1c0": "Usar interface personalizada…",
-  "2460235e5d97a094": "Interface salva indisponível",
-  "65b878f79a7dbd5a": "Restaurar interface padrão",
-  "0ab7f3c4b5dc0f32": "Restaurar interface integrada",
-  "3f9808d216329e7f": "Tamanho real",
-  "02adc8412a6aa3bf": "Aumentar zoom",
-  "5cba23e34a00dd4f": "Diminuir zoom",
-  "f2a4757041c347dd": "Alternar tela cheia",
-  "9729883c44cfa502": "Janela",
-  "8a377dbaf8e3aa33": "Minimizar",
-  "e70c04e71faf3b55": "Zoom",
-  "212f81a832f97856": "Trazer tudo para a frente",
-  "b6cdad5a66a21f36": "Ajuda",
-  "cfbdf75fdb0c8102": "Interface personalizada",
-  "a2177e063575e325": "O T3 Code carregará esta interface ao iniciar. Você pode voltar à anterior em Exibir.",
-  "8186594f19285dea": "URL do servidor de desenvolvimento ou pasta de compilação",
-  "d0e24bc088b596e9": "Procurar…",
-  "823f1de841139edb": "Use apenas código em que você confia.",
-  "bcc8af7701664bbc": "Esta interface e futuras alterações podem acessar seus ambientes conectados e executar comandos com suas permissões.",
-  "913be9aaf7c9ef7c": "Use por sua conta e risco. A responsabilidade da T3 Tools é limitada.",
-  "5b9857a9cd0e7a6f": "Termos de Serviço",
-  "da5fddb339325f89": "Guia de interfaces personalizadas",
-  "cb27bf7770f47446": "Confiar e usar",
-  "0b5b18ce5695dd0c": "A identidade do servidor da interface mudou",
-  "15966797423d9820": "Confiar neste servidor de interface?",
-  "b98a6454af6f04d4": "O HTTP sem criptografia pode expor seu código e o tráfego de recarregamento a quente. Use HTTPS ou Tailscale em redes compartilhadas.",
-  "4a406815f8830c75": "Compare esta impressão digital com a exibida no terminal do servidor. Só continue se forem iguais e você confiar na rede.",
-  "45e4a6de6b15817b": "Nenhuma sugestão",
-  "65f3b974446a77d7": "Copiar link",
-  "699e785bd8e7ccee": "Copiar endereço de e-mail",
-  "7b82ecc522028dbb": "Copiar imagem",
-  "a99041bf11de0677": "Configuração do desktop",
-  "4188ef53a7b02ef1": "Imagens",
-  "6aa8e3e5681b545e": "T2 Code failed to start",
-  "eb8f596e12221972": "This T2 home is unavailable",
-  "4fe3e91712ec8ec0": "Allow T2 Code in System Settings › Privacy & Security, then restart T2 Code.",
+  "72dea87608e4858d": [
+    "Atualizar para ",
+    [
+      "version"
+    ]
+  ],
   "5040dcfa19ed4344": [
     "Downloading ",
     [
@@ -196,8 +117,12 @@
     ]
   ],
   "60372d4553a730fd": "Obtenha outra versão na página de versões.",
+  "c53bda742e62e95f": "Abrir versões",
   "9208b541cdbcf2c1": "Your organization's managed policy stopped T2 Code from starting. Send the details below to your IT administrator.",
   "cc934a938aa31e60": "T2 Code could not start",
+  "2a1bb6d6e945a5e9": "Copiar detalhes",
+  "36376190a4b2e0fa": "Sair",
+  "8ac85f6f6b935f15": "O servidor não gerou saída.",
   "0514aaba6e84b0db": [
     "Version ",
     [
@@ -208,7 +133,9 @@
       "logDir"
     ]
   ],
+  "4f12f349194f1c68": "O backend do WSL continua indisponível",
   "d632cb7228287039": "T2 Code will use the Windows backend for this launch and retry WSL the next time the app starts.",
+  "1d2cdba7f33a334f": "O backend do WSL não pôde iniciar",
   "4e1b2550877dbda5": "Falling back to the Windows backend so T2 Code can open. Re-enable the WSL backend from Settings > Sharing & access once the WSL distro is fixed.",
   "110767743d9d5d08": "Another T2 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t2 update`. If the older launcher cannot update, run `t2 service uninstall` and optionally reinstall with `t2 service install` from a current CLI. Use `npx @t2code/cli@latest` if `t2` is missing or outdated, and pass `--base-dir` with the service's T2 home to each command. Then reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server.",
   "39267869f7b66ed5": [
@@ -263,12 +190,129 @@
     ],
     "). If a T2 Code app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server."
   ],
+  "8d0e24a49eef1cd1": "Verifique o servidor de desenvolvimento e tente novamente.",
+  "84da4a267b180590": "Compile o app web nesta pasta. A janela recarrega quando o index.html aparecer.",
+  "248cca9d2ff58753": "Frontend personalizado indisponível",
+  "54aa046892677e0e": "Tentar novamente",
+  "986a47a9a75b3176": "Usar o frontend incluído",
+  "90ccaf218f2b1927": "Configurar Gravação de Tela",
+  "bec9cd92b8557fb9": "Configurar Acessibilidade",
+  "b4083a48aa3b4572": "Configurar Acesso Total ao Disco",
+  "399c67c8d01fcfa7": "Fechar o assistente de permissões",
   "b08f9a1d115e0f11": "↑ Drag T2 Code into the list above",
   "4b6ad595f2b3a7ad": "Drag T2 Code to System Settings, or click to reveal in Finder",
+  "8930286b4c6e67d8": "Nenhuma autoridade confiável emitiu este certificado.",
+  "fafa28a9a0c86ad8": "Este certificado não é para este endereço.",
+  "534feb3050ddeb82": "Este certificado expirou ou ainda não é válido.",
+  "b5c3a0e2519a5be0": [
+    [
+      "origin"
+    ],
+    " quer usar sua câmera e seu microfone"
+  ],
+  "b1ae3d5ae4066f18": [
+    [
+      "origin"
+    ],
+    " quer usar seu microfone"
+  ],
+  "fae6dfa023d0a4a4": [
+    [
+      "origin"
+    ],
+    " quer usar sua câmera"
+  ],
   "9a064d80608892d6": "macOS blocked T2 Code from using your camera and microphone",
   "c1a1848586f81cdf": "macOS blocked T2 Code from using your microphone",
   "9935949855b6ca64": "macOS blocked T2 Code from using your camera",
+  "c345d00924a92be1": "Abrir",
+  "744985ab3a0d1e4e": "Cancelar",
+  "7fbe6d61df6b59b8": [
+    "Abrir este link ",
+    [
+      "protocol"
+    ],
+    "?"
+  ],
+  "e2bde7802b0fb8b2": [
+    "Uma página no navegador quer abrir outro aplicativo:\n\n",
+    [
+      "url"
+    ]
+  ],
+  "c4e4ae0b8fe1b147": "Confiar e lembrar",
+  "1c99bdb4ea717497": [
+    [
+      "host"
+    ],
+    " tem um certificado não confiável"
+  ],
+  "cf80c5ce72c27154": [
+    "Emitido para: ",
+    [
+      "name"
+    ]
+  ],
+  "b6276c40af82225c": [
+    "Emitido por: ",
+    [
+      "name"
+    ]
+  ],
+  "d6aea91e5a2a33c0": [
+    "Válido: ",
+    [
+      "start"
+    ],
+    " – ",
+    [
+      "end"
+    ]
+  ],
+  "b6885e2f5a4dda1a": [
+    "Impressão digital: ",
+    [
+      "fingerprint"
+    ]
+  ],
+  "adb80c5e0028772a": "Confie nele só se você souber que este certificado pertence ao site. Limpar os cookies deste perfil do navegador faz com que ele seja esquecido.",
+  "08b5d738539b7463": [
+    "Não foi possível confiar no certificado de ",
+    [
+      "host"
+    ]
+  ],
   "7062dce8f62589e2": "T2 Code could not save this approval, so the page stays blocked. Check that the disk is not full and its data folder is writable, then try again.",
+  "68efd8afc5acda41": "Permitir",
+  "b99b41c2bbd45a69": "Bloquear",
+  "50f30c68d9047924": [
+    [
+      "origin"
+    ],
+    " quer saber sua localização"
+  ],
+  "d2531b5fc19c58b3": [
+    [
+      "origin"
+    ],
+    " quer ver textos e imagens copiados para a área de transferência"
+  ],
+  "3dc72d36f773ee32": "Sair",
+  "21da1557b49dac2b": "Permanecer",
+  "91e43e48467582a4": "Sair desta página?",
+  "024cc23f99870bbd": "As alterações feitas talvez não sejam salvas.",
+  "2605288cfd106cc8": [
+    "Pré-visualização · ",
+    [
+      "title"
+    ]
+  ],
+  "5fc83e63e028cfed": "Pré-visualização do navegador",
+  "9a977b37cce7d9ea": "Chave de acesso sem nome",
+  "8cfcc2b2943aae3e": "Escolha uma chave de acesso",
+  "936b24e87270b744": "Nightly",
+  "e0b83984bb26f730": "Estável",
+  "401d077e95c45668": "Você está atualizado!",
   "a082aba601cc44fa": [
     "T2 Code ",
     [
@@ -276,6 +320,7 @@
     ],
     " is currently the newest version available."
   ],
+  "bc180ba81f137d59": "Atualização disponível",
   "3ed9bc3e4817c249": "A new version of T2 Code is available.",
   "2a5d56e5ae648065": [
     "T2 Code ",
@@ -291,6 +336,9 @@
     ],
     "."
   ],
+  "716c7a6c7bba40ad": "Baixar",
+  "e821adbeb7085e2f": "Depois",
+  "6b1b0f96f8c91702": "Baixando atualização",
   "e67f76aa6af929dc": "A new version of T2 Code is already downloading.",
   "cdeaf7c2f9229c3a": [
     "T2 Code ",
@@ -299,6 +347,7 @@
     ],
     " is already downloading."
   ],
+  "e53efea34895f488": "Atualização pronta",
   "6436ecc3e5d29aa9": "A new version of T2 Code is ready to install.",
   "ab98fc25ebffec16": [
     "T2 Code ",
@@ -307,5 +356,107 @@
     ],
     " is ready to install."
   ],
-  "f05f8ba7a7560886": "T2 Code will restart to install it. Any running tasks will be interrupted."
+  "f05f8ba7a7560886": "T2 Code will restart to install it. Any running tasks will be interrupted.",
+  "2a756fa33474e953": "Reiniciar",
+  "ff98238d55935e08": "Falha ao verificar atualizações",
+  "fd5639b545281ae6": "Não foi possível verificar atualizações.",
+  "e370358afa225f8f": [
+    "Esta build ",
+    [
+      "build"
+    ],
+    " não consegue se atualizar sozinha pelo canal ",
+    [
+      "saved"
+    ],
+    ". Volte o canal de atualização para ",
+    [
+      "build"
+    ],
+    " ou use Revisar ao lado de Canal de atualização para tentar de novo a mudança para ",
+    [
+      "saved"
+    ],
+    "."
+  ],
+  "1f5f812f6dfbddce": "Ocorreu um erro desconhecido. Tente novamente mais tarde.",
+  "21f3082feec7a4a3": "Atualizações indisponíveis",
+  "f50c240922fc42a6": "As atualizações automáticas não estão disponíveis no momento.",
+  "461d2709ee66419a": [
+    "Sobre o ",
+    [
+      "appName"
+    ]
+  ],
+  "7899be6b2ab267c9": "Verificar atualizações...",
+  "87111169e6f002e4": "Configurações...",
+  "4a68edd86ac8138e": "Serviços",
+  "ea5807311cde5ccb": [
+    "Ocultar ",
+    [
+      "appName"
+    ]
+  ],
+  "ed6261c81e85b1be": "Ocultar outros",
+  "683ee862a8f20cb3": "Mostrar tudo",
+  "3b81d07d6c446645": [
+    "Sair do ",
+    [
+      "appName"
+    ]
+  ],
+  "0d91c5bf1f88e860": "Arquivo",
+  "3d4f5cfdfbc1ee83": "Fechar ferramentas do desenvolvedor",
+  "2fc9e196cf9b50a6": "Fechar janela",
+  "e0475c1e40e72822": "Sair",
+  "f0a4283faf8a9b3e": "Encerrar",
+  "77e5b4caff8b68af": "Editar",
+  "cb7c384358c99ef5": "Desfazer",
+  "8b7c108f4c450ea9": "Refazer",
+  "6b66a40eb1b6de36": "Recortar",
+  "f1c4123bdda8f587": "Copiar",
+  "0b59c01867047580": "Colar",
+  "875c75f97723efa8": "Colar como texto",
+  "2d865f0f73e3358d": "Apagar",
+  "063d52948fe3de2b": "Selecionar tudo",
+  "48b3cd9af32266c7": "Fala",
+  "1314a9133a4e95ce": "Iniciar fala",
+  "bfea98a52f6d0ffa": "Parar fala",
+  "4590a513415c6cef": "Exibir",
+  "cc423ba542c74378": "Recarregar",
+  "f3ff0e3448460f67": "Forçar recarregamento",
+  "27887a295c8c4ffa": "Alternar ferramentas do desenvolvedor",
+  "dd0d11e600a7b1c0": "Usar interface personalizada…",
+  "2460235e5d97a094": "Interface salva indisponível",
+  "65b878f79a7dbd5a": "Restaurar interface padrão",
+  "0ab7f3c4b5dc0f32": "Restaurar interface integrada",
+  "3f9808d216329e7f": "Tamanho real",
+  "02adc8412a6aa3bf": "Aumentar zoom",
+  "5cba23e34a00dd4f": "Diminuir zoom",
+  "f2a4757041c347dd": "Alternar tela cheia",
+  "9729883c44cfa502": "Janela",
+  "8a377dbaf8e3aa33": "Minimizar",
+  "e70c04e71faf3b55": "Zoom",
+  "212f81a832f97856": "Trazer tudo para a frente",
+  "b6cdad5a66a21f36": "Ajuda",
+  "cfbdf75fdb0c8102": "Interface personalizada",
+  "a2177e063575e325": "O T2 Code carregará esta interface ao iniciar. Você pode voltar à anterior em Exibir.",
+  "8186594f19285dea": "URL do servidor de desenvolvimento ou pasta de compilação",
+  "d0e24bc088b596e9": "Procurar…",
+  "823f1de841139edb": "Use apenas código em que você confia.",
+  "bcc8af7701664bbc": "Esta interface e futuras alterações podem acessar seus ambientes conectados e executar comandos com suas permissões.",
+  "913be9aaf7c9ef7c": "Use por sua conta e risco. A responsabilidade da T2 Tools é limitada.",
+  "5b9857a9cd0e7a6f": "Termos de Serviço",
+  "da5fddb339325f89": "Guia de interfaces personalizadas",
+  "cb27bf7770f47446": "Confiar e usar",
+  "0b5b18ce5695dd0c": "A identidade do servidor da interface mudou",
+  "15966797423d9820": "Confiar neste servidor de interface?",
+  "b98a6454af6f04d4": "O HTTP sem criptografia pode expor seu código e o tráfego de recarregamento a quente. Use HTTPS ou Tailscale em redes compartilhadas.",
+  "4a406815f8830c75": "Compare esta impressão digital com a exibida no terminal do servidor. Só continue se forem iguais e você confiar na rede.",
+  "45e4a6de6b15817b": "Nenhuma sugestão",
+  "65f3b974446a77d7": "Copiar link",
+  "699e785bd8e7ccee": "Copiar endereço de e-mail",
+  "7b82ecc522028dbb": "Copiar imagem",
+  "a99041bf11de0677": "Configuração do desktop",
+  "4188ef53a7b02ef1": "Imagens"
 }

@@ -1,12 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- newGroupFor is a pure synchronous helper that mints the group id with randomUUID
-import { graphemePrefix } from "@t3tools/shared/graphemes";
+import { graphemePrefix } from "@t2code/shared/graphemes";
 import * as NodeCrypto from "node:crypto";
 
-import {
-  isListedThreadLineage,
-  type OrchestrationV2ThreadShell,
-  type ThreadGroup,
-} from "@t3tools/contracts/orchestrationV2";
+import { isListedThreadLineage, type OrchestrationV2ThreadShell, type ThreadGroup } from "@t2code/contracts/orchestrationV2";
 
 const NAME_MAX_LENGTH = 80;
 

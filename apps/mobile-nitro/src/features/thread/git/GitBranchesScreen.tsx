@@ -1,9 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
-import type { VcsRef } from "@t3tools/contracts/git";
-import { sanitizeNewRefName } from "@t3tools/shared/git";
+import { resolveCheckoutBranch } from "@t2code/client-runtime/checkout-branch";
+import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
+import { trimAsciiWhitespace } from "@t2code/contracts/baseSchemas";
+import type { VcsRef } from "@t2code/contracts/git";
+import { sanitizeNewRefName } from "@t2code/shared/git";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
@@ -22,13 +22,7 @@ import { ScrollPage } from "../../../ui/ScrollPage.tsx";
 import { useTheme } from "../../../ui/theme.ts";
 import { dismissKeyboard } from "../../../ui/uikit.ts";
 import { ChoiceRow, FieldRow } from "../../settings/controls.tsx";
-import {
-  checkoutThreadBranch,
-  createThreadBranch,
-  createThreadWorktree,
-  returnToThread,
-  useThreadGit,
-} from "./threadGit.ts";
+import { checkoutThreadBranch, createThreadBranch, createThreadWorktree, returnToThread, useThreadGit } from "./threadGit.ts";
 
 const PAGE_SIZE = 100;
 const NO_PAGES = Atom.make<ReadonlyArray<AsyncResult.AsyncResult<unknown, unknown>>>([]);

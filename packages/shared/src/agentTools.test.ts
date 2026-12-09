@@ -5,7 +5,7 @@ import { DEFAULT_SERVER_SETTINGS, requiredScopesForServerSettingsPatch, ServerSe
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { applyThreadToolOverrides, withThreadToolOverride } from "./agentTools.ts";
+import { applyThreadToolOverrides } from "./agentTools.ts";
 import { resolveProjectSettings } from "./projectSettings.ts";
 import { applyServerSettingsPatch } from "./serverSettings.ts";
 
@@ -104,31 +104,6 @@ describe("thread tool overrides", () => {
       disabledSkills: ["grill-me"],
       mcpServers: { linear, supabase: { ...supabase, enabled: false } },
     });
-  });
-
-  it("drops a switch that matches settings, so the thread follows settings again", () => {
-    expect(
-      withThreadToolOverride(
-        { skills: { "grill-me": false } },
-        "mcpServers",
-        "linear",
-        true,
-        false,
-      ),
-    ).toEqual({ skills: { "grill-me": false }, mcpServers: { linear: true } });
-    expect(
-      withThreadToolOverride(
-        { mcpServers: { linear: true } },
-        "mcpServers",
-        "linear",
-        false,
-        false,
-      ),
-    ).toEqual({});
-    // Skill names ignore case, as the sessions read them.
-    expect(
-      withThreadToolOverride({ skills: { Playwright: false } }, "skills", "playwright", true, true),
-    ).toEqual({});
   });
 });
 

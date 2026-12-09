@@ -1,11 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  pullRequestStackMergeScope,
-  savedPullRequestStack,
-} from "@t3tools/client-runtime/pull-request-stack";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
-import type { PullRequestDetail, PullRequestStack } from "@t3tools/contracts/pullRequest";
+import { pullRequestStackMergeScope, savedPullRequestStack } from "@t2code/client-runtime/pull-request-stack";
+import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
+import { threadPullRequestLinkMode } from "@t2code/client-runtime/thread-pull-request-compatibility";
+import type { PullRequestDetail, PullRequestStack } from "@t2code/contracts/pullRequest";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, select } from "gt-i18n";

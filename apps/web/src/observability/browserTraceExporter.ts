@@ -1,9 +1,5 @@
-import type { ServerObservability } from "@t3tools/contracts/server";
-import {
-  keepRoutineSample,
-  ROUTINE_ATTRIBUTE,
-  SLOW_ROUTINE_SPAN_NANOS,
-} from "@t3tools/shared/routineSpan";
+import type { ServerObservability } from "@t2code/contracts/server";
+import { keepRoutineSample, ROUTINE_ATTRIBUTE, SLOW_ROUTINE_SPAN_NANOS } from "@t2code/shared/routineSpan";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -22,7 +18,7 @@ const MAX_PENDING = 512;
 const BATCH_SIZE = 64;
 const RECOVERY_GRACE_MS = 750;
 const MAX_STORED_UPLOADS = 16;
-const UNSENT_KEY = "t3code:browser-traces:unsent";
+const UNSENT_KEY = "t2code:browser-traces:unsent";
 const decodeUnsent = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.String)));
 
 type UploadPolicy = NonNullable<ServerObservability["browserTraceUpload"]>;

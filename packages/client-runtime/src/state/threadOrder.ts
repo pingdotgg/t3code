@@ -1,15 +1,9 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { mSource, msg, type M } from "gt-i18n";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { msg, type M, mFallback } from "gt-i18n";
 
 import type { EnvironmentThreadShell } from "./models.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
-import {
-  activeOrderKeyAt,
-  activeSortKeys,
-  generateSpreadPinOrderKeys,
-  pinOrderKeyBetween,
-  planPinnedReorder,
-} from "./threadSort.ts";
+import { activeOrderKeyAt, activeSortKeys, generateSpreadPinOrderKeys, pinOrderKeyBetween, planPinnedReorder } from "./threadSort.ts";
 
 export type ThreadMoveDestination =
   | "up"
@@ -384,7 +378,7 @@ export type ThreadDragSection = "pinned" | "active" | "snoozed" | "settled";
 export function threadDragAction(
   source: ThreadDragSection,
   destination: ThreadDragSection,
-  resolve: M = mSource,
+  resolve: M = mFallback,
 ) {
   if (destination === "snoozed") return null;
   if (destination === "settled")

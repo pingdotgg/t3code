@@ -1,40 +1,21 @@
 import { useAtomValue } from "@effect/atom-react";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import {
-  hostRequestObservedLabel,
-  verifiedHostRequestCode,
-  type HostRequestDecision,
-  managedRelaySessionAtom,
-} from "@t3tools/client-runtime/relay";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import type { RelayHostRequest } from "@t3tools/contracts/relay";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
+import { hostRequestObservedLabel, verifiedHostRequestCode, type HostRequestDecision, managedRelaySessionAtom } from "@t2code/client-runtime/relay";
+import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import type { RelayHostRequest } from "@t2code/contracts/relay";
 import { MonitorSmartphoneIcon } from "lucide-react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useEffect, useEffectEvent, useState } from "react";
 
-import {
-  decideManagedRelayHostRequestCommand,
-  useManagedRelayHostRequests,
-  useHostRequestNotice,
-} from "../../cloud/managedRelayState";
-import { relayFailureReason } from "@t3tools/client-runtime/relay";
+import { decideManagedRelayHostRequestCommand, useManagedRelayHostRequests, useHostRequestNotice } from "../../cloud/managedRelayState";
+import { relayFailureReason } from "@t2code/client-runtime/relay";
 import { useClientSettings, useClientSettingsHydrated } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
+import { formatRelativeTimeLabel } from "@t2code/client-runtime/relative-time";
 import { ClerkUserProfileRow } from "../clerk/ClerkUserProfilePage";
 import { DialogWindow } from "../DialogWindow";
-import {
-  AlertDialog,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogPopup,
-  AlertDialogTitle,
-} from "../ui/alert-dialog";
+import { AlertDialog, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogPopup, AlertDialogTitle } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 
@@ -69,7 +50,7 @@ function HostRequestDetails({ request }: { readonly request: RelayHostRequest })
     <>
       <p>
         <T>
-          Reported: <Var>{platform}</Var> <Var>{arch}</Var>, T3 Code{" "}
+          Reported: <Var>{platform}</Var> <Var>{arch}</Var>, T2 Code{" "}
           <Var>{request.reported.version}</Var>
         </T>
       </p>
@@ -102,9 +83,9 @@ function HostRequestWatcher({ accountId }: { readonly accountId: string }) {
   const requestId = toast?.requestId;
   const onReview = useEffectEvent(() => review(toast));
   const onDismiss = useEffectEvent(mute);
-  const title = gt`Add machine to T3 Connect?`;
+  const title = gt`Add machine to T2 Connect?`;
   const reviewLabel = gt({
-    context: "verb, review a machine's request to join T3 Connect",
+    context: "verb, review a machine's request to join T2 Connect",
   })`Review`;
   const nameLabel = gt`Reported name`;
 
@@ -204,8 +185,8 @@ export function T3ConnectHostRequests() {
   const list = requests.data ?? [];
   if (list.length === 0 && !requests.error) return null;
   return (
-    <section className="border-t py-4" aria-labelledby="t3-connect-host-requests">
-      <h3 id="t3-connect-host-requests" className="text-sm font-medium text-foreground">
+    <section className="border-t py-4" aria-labelledby="t2-connect-host-requests">
+      <h3 id="t2-connect-host-requests" className="text-sm font-medium text-foreground">
         <T>Machines waiting to join</T>
       </h3>
       {requests.error ? (

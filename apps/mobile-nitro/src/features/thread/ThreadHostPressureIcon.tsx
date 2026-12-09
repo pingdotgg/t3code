@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { hostPressureCulprit, hostPressureRanking } from "@t3tools/contracts/resourceTelemetry";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { hostPressureCulprit, hostPressureRanking } from "@t2code/contracts/resourceTelemetry";
 import { msg } from "gt-i18n";
 
 import { useMessages } from "../../i18n/messages.ts";

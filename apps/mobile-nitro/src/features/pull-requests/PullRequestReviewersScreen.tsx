@@ -1,21 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  hostReviewerQuery,
-  reviewerCandidateView,
-  type ReviewerTruncation,
-} from "@t3tools/client-runtime/pull-request-reviewers";
-import {
-  changeBatches,
-  emptySelection,
-  isSelected,
-  selectionChanges,
-  toggleSelection,
-} from "@t3tools/client-runtime/pull-request-selection";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type {
-  PullRequestReviewerCandidate,
-  PullRequestReviewerCandidateList,
-} from "@t3tools/contracts/pullRequest";
+import { hostReviewerQuery, reviewerCandidateView, type ReviewerTruncation } from "@t2code/client-runtime/pull-request-reviewers";
+import { changeBatches, emptySelection, isSelected, selectionChanges, toggleSelection } from "@t2code/client-runtime/pull-request-selection";
+import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
+import type { PullRequestReviewerCandidate, PullRequestReviewerCandidateList } from "@t2code/contracts/pullRequest";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, select } from "gt-i18n";

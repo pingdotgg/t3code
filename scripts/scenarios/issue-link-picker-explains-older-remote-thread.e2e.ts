@@ -1,26 +1,26 @@
-import { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { CommandId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { T2_HOME } from "../e2e.config.ts";
 import { stubIssueDetail } from "./issue-link-picker-fixture.ts";
 import { SECOND_HOME, startSecondServer } from "./second-server.ts";
-import { environmentId, makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { environmentId, makeState, rpcClient, runPromise, test, WEB } from "./t2.ts";
 
 const olderTitle = "Older deployment notes";
 
 test(
   "The issue link picker explains why an older thread on another environment cannot be linked",
   WEB,
-  async ({ t3, app, screen, browser }) => {
+  async ({ t2, app, screen, browser }) => {
     const primary = app.baseUrl ?? "";
-    const localProject = await t3.project("demo");
+    const localProject = await t2.project("demo");
     const localProjectId = await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, primary);
+        const client = yield* rpcClient(T2_HOME, primary);
         const { projects } = yield* client["orchestration.getArchivedShellSnapshot"]({});
         const id = projects.find((project) => project.workspaceRoot === localProject)?.id;
         if (id === undefined) throw new Error("The issue project was not found.");
@@ -83,7 +83,7 @@ test(
       );
 
       await stubIssueDetail(browser);
-      await t3.open("/settings/connections");
+      await t2.open("/settings/connections");
       await screen.getByRole("button", "List", { exact: true }).tap();
       await screen.getByRole("button", "Add environment").tap();
       const pairing = screen.getByRole("dialog");
@@ -92,7 +92,7 @@ test(
       await pairing.getByRole("button", "Add environment").tap();
       await screen.getByRole("button", "More actions for Scenario").waitFor({ timeout: 60_000 });
 
-      await t3.open(
+      await t2.open(
         `/issues?selectedEnvironmentId=${localEnvironmentId}&selectedProjectId=${localProjectId}&tracker=github&scope=example/demo&key=42`,
       );
       await screen.getByText("Publish the release notes", { exact: true }).waitFor();

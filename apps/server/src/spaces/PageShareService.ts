@@ -241,7 +241,7 @@ export class SpacePageShareService extends Context.Service<
       submission: SpaceSharedFormSubmission,
     ) => Effect.Effect<void, SpacePageShareAccessError | SharedFormRejectedError>;
   }
->()("@t2code/cli/spaces/PageShareService/SpacePageShareService") {}
+>()("t2/spaces/PageShareService/SpacePageShareService") {}
 
 const make = Effect.gen(function* () {
   const analytics = yield* AnalyticsService.AnalyticsService;

@@ -30,7 +30,7 @@ export interface PageChangeBatch {
 
 /** The default collector is detached: records made outside a published transaction go nowhere. */
 export const CurrentPageChangeCollector = Context.Reference<PageCollector | undefined>(
-  "@t2code/cli/spaces/CurrentPageChangeCollector",
+  "t2/spaces/CurrentPageChangeCollector",
   { defaultValue: () => undefined },
 );
 

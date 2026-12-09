@@ -1,30 +1,12 @@
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
-import {
-  T3_TOOLS_TITLE,
-  alwaysAllowedCount,
-  projectToolApprovals,
-  revokeToolApprovalWrites,
-  supportsSharedSettingsSync,
-} from "@t3tools/client-runtime/state/shared-settings";
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ThreadEnvMode, WorktreeSubmodules } from "@t3tools/contracts/environment";
-import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
-import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import {
-  type AgentFeedbackMode,
-  type ProjectScopedServerSettingKey,
-  type ResponseStreamingMode,
-  type ServerSettings,
-  type ServerSettingsPatch,
-  codexMcpToolApprovalKey,
-  BranchNamingMode,
-  DEFAULT_SERVER_SETTINGS,
-  MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
-  MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
-  PROJECT_SCOPED_SERVER_SETTING_KEYS,
-} from "@t3tools/contracts/settings";
+import { supportsSharedSettingsSync } from "@t2code/client-runtime/state/shared-settings";
+import { runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { AuthSettingsWriteScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ThreadEnvMode, WorktreeSubmodules } from "@t2code/contracts/environment";
+import { isManagedSettingPath } from "@t2code/contracts/managedPolicy";
+import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
+import { type AgentFeedbackMode, type ProjectScopedServerSettingKey, type ResponseStreamingMode, type ServerSettings, type ServerSettingsPatch, codexMcpToolApprovalKey, BranchNamingMode, DEFAULT_SERVER_SETTINGS, MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS, MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS, PROJECT_SCOPED_SERVER_SETTING_KEYS } from "@t2code/contracts/settings";
 import { msg, part, plural, type Msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
@@ -34,11 +16,7 @@ import { Text, TextInput, View } from "nitro-ui-renderer";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { ServerSettingsPage, SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import {
-  readEnvironmentScope,
-  serverEnvironment,
-  useEnvironmentScope,
-} from "../../state/server.ts";
+import { readEnvironmentScope, serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -46,21 +24,8 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { prompt } from "../../ui/uikit.ts";
 import { ChoiceRow, Note, SETTINGS_SECTION_GAP, SettingsPage, ToggleRow } from "./controls.tsx";
-import {
-  type SettingsTarget,
-  SettingsFilterBar,
-  useSettingsScopeFilter,
-} from "./EnvironmentPicker.tsx";
-import {
-  clampAutoSettleDays,
-  managedSettingReason,
-  planAutoSettleSettingsSync,
-  planMobileScopedSettingsClear,
-  planServerSettingsWrites,
-  resolveMobileSettingsTargets,
-  type ScopedMobileSettingsTarget,
-  uniformMobileSetting,
-} from "./scopedServerSettings.ts";
+import { type SettingsTarget, SettingsFilterBar, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
+import { clampAutoSettleDays, managedSettingReason, planAutoSettleSettingsSync, planMobileScopedSettingsClear, planServerSettingsWrites, resolveMobileSettingsTargets, type ScopedMobileSettingsTarget, uniformMobileSetting } from "./scopedServerSettings.ts";
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice.tsx";
 import { SourceControlSections } from "./SourceControlScreens.tsx";
 
@@ -101,7 +66,7 @@ const WORKSPACE_CHOICES: ReadonlyArray<Choice<ThreadEnvMode | null>> = [
   {
     value: null,
     title: msg({ context: "use the inherited value" })`Inherit`,
-    description: msg("Use the repository's t3.json, or the current checkout."),
+    description: msg("Use the repository's t2.json, or the current checkout."),
   },
   {
     value: "local",
@@ -155,7 +120,7 @@ const SUBMODULE_CHOICES: ReadonlyArray<Choice<WorktreeSubmodules | null>> = [
   {
     value: null,
     title: msg({ context: "use the inherited value" })`Inherit`,
-    description: msg("Use the repository's t3.json, or initialize recursively."),
+    description: msg("Use the repository's t2.json, or initialize recursively."),
   },
   {
     value: "recursive",
@@ -369,7 +334,7 @@ function BranchNamingSettings(props: {
         >
           <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
             {m(
-              msg`Use ${{ short: "t3" }} or ${{ slash: "t3/" }} for ${{ example: "t3/add-search" }}. Leave empty for no prefix.`,
+              msg`Use ${{ short: "t2" }} or ${{ slash: "t2/" }} for ${{ example: "t2/add-search" }}. Leave empty for no prefix.`,
             )}
           </Text>
           <View
@@ -474,9 +439,7 @@ export function ServerSettingsScreen() {
       readEnvironmentScope(target.environment.environmentId, AuthSettingsWriteScope),
     );
   const pending = pendingWrites > 0;
-  const [approvalsOpen, setApprovalsOpen] = useState(false);
-  const rememberedApprovals =
-    page === "threads" ? projectToolApprovals(targets, projectGroups) : [];
+
   const executeWrites = (
     writes: ReadonlyArray<{
       readonly environmentId: EnvironmentId;
@@ -553,7 +516,7 @@ export function ServerSettingsScreen() {
     return (
       <View layout={{ flex: 1 }}>
         {navBar}
-        <SettingsPage lazy>
+        <SettingsPage>
           <Note>
             {scopeConfigPending
               ? m(msg("Loading…"))
@@ -670,7 +633,7 @@ export function ServerSettingsScreen() {
   return (
     <View layout={{ flex: 1 }}>
       {navBar}
-      <SettingsPage lazy>
+      <SettingsPage>
         {canWrite ? null : (
           <Note>
             {m(
@@ -824,59 +787,6 @@ export function ServerSettingsScreen() {
               </GroupedSection>
             ) : null}
           </>
-        ) : null}
-
-        {rememberedApprovals.length > 0 ? (
-          <GroupedSection>
-            <GroupedRow
-              icon="wrench.and.screwdriver"
-              title={m(T3_TOOLS_TITLE)}
-              detail={m(alwaysAllowedCount(rememberedApprovals.length))}
-              accessory={
-                <Icon
-                  name={approvalsOpen ? "chevron.down" : "chevron.right"}
-                  size={14}
-                  color={theme.chevron}
-                />
-              }
-              onPress={() => setApprovalsOpen(!approvalsOpen)}
-            />
-            {approvalsOpen
-              ? rememberedApprovals.map((entry) => {
-                  const { approval, environmentId, detail } = entry;
-                  return (
-                    <GroupedRow
-                      key={JSON.stringify([environmentId, codexMcpToolApprovalKey(approval)])}
-                      title={approval.tool}
-                      subtitle={detail}
-                      accessory={
-                        <Button
-                          label={m(msg("Revoke"))}
-                          tone="secondary"
-                          disabled={
-                            pending || !readEnvironmentScope(environmentId, AuthSettingsWriteScope)
-                          }
-                          onPress={() => executeWrites(revokeToolApprovalWrites([entry]))}
-                        />
-                      }
-                    />
-                  );
-                })
-              : null}
-            {approvalsOpen ? (
-              <GroupedRow
-                title={m(msg("Reset all"))}
-                tint={theme.danger}
-                disabled={
-                  pending ||
-                  !rememberedApprovals.every(({ environmentId }) =>
-                    readEnvironmentScope(environmentId, AuthSettingsWriteScope),
-                  )
-                }
-                onPress={() => executeWrites(revokeToolApprovalWrites(rememberedApprovals))}
-              />
-            ) : null}
-          </GroupedSection>
         ) : null}
 
         {page === "source-control" ? (
@@ -1065,7 +975,7 @@ const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   {
     mode: "auto",
     title: msg("Automatic"),
-    description: msg("Agents also report T3 Code problems they hit on their own."),
+    description: msg("Agents also report T2 Code problems they hit on their own."),
   },
 ];
 

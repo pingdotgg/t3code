@@ -1,4 +1,4 @@
-import type { SpeechSynthesisWord } from "@t3tools/contracts/readAloud";
+import type { SpeechSynthesisWord } from "@t2code/contracts/readAloud";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -51,7 +51,7 @@ export class SpeechAligner extends Context.Service<
       language: string,
     ) => Effect.Effect<AlignmentSession | undefined>;
   }
->()("t3/speech/SpeechAligner") {}
+>()("t2/speech/SpeechAligner") {}
 
 /**
  * A word as the aligner spells it: lowercase ASCII letters and apostrophes, or undefined when it

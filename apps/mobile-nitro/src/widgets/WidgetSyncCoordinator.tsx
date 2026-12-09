@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import { useEffect, useRef } from "react";
@@ -8,50 +8,29 @@ import { Platform } from "nitro-ui-core";
 
 import { useLocale, useMessages, type MessageResolver } from "../i18n/messages.ts";
 import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
-import { t3Platform } from "../platform/native.ts";
-import {
-  environmentCatalog,
-  environmentPresentations,
-  environmentShell,
-} from "../state/environments.ts";
+import { t2Platform } from "../platform/native.ts";
+import { environmentCatalog, environmentPresentations, environmentShell } from "../state/environments.ts";
 import { preferencesAtom, preferencesLoadedAtom } from "../state/preferences.ts";
 import { appAtomRegistry } from "../state/registry.ts";
 import { serverEnvironment } from "../state/server.ts";
 import { themeFor } from "../ui/theme.ts";
 import { republishAppShortcuts } from "../features/shortcuts/appShortcutsRuntime.ts";
 import { republishAgentActivityWidget } from "./agentActivityWidget.ts";
-import {
-  buildSubscriptionUsageSnapshot,
-  subscriptionUsageDeadlines,
-  WIDGET_REFRESH_INTERVAL,
-} from "./subscriptionUsageSnapshot.ts";
-import {
-  createWidgetPresenceTracker,
-  installGatedSubscriptionUsageRefresh,
-} from "./subscriptionUsageWidgetGate.ts";
-import {
-  homeWidgetSourcesAtom,
-  publishHomeWidgets,
-  syncHomeWidgetEdits,
-} from "./homeWidgetsRuntime.ts";
+import { buildSubscriptionUsageSnapshot, subscriptionUsageDeadlines, WIDGET_REFRESH_INTERVAL } from "./subscriptionUsageSnapshot.ts";
+import { createWidgetPresenceTracker, installGatedSubscriptionUsageRefresh } from "./subscriptionUsageWidgetGate.ts";
 import { createWidgetTheme } from "./widgetTheme.ts";
 
 // Defer initial widget IPC/disk work past cold launch (<500ms) and coalesce bursts during hydration.
 const INITIAL_WIDGET_PUBLISH_DELAY_MS = 750;
 const WIDGET_PUBLISH_DEBOUNCE_MS = 300;
 
-// Provider presentations change on every limits reply; rebuild the widget once they settle.
-const settledPresentationsAtom = environmentPresentations.presentationsWithProvidersAtom.pipe(
-  Atom.debounce(`${WIDGET_PUBLISH_DEBOUNCE_MS} millis`),
-);
-
 const snapshotAtoms = new Map<string, ReturnType<typeof makeSnapshotAtom>>();
 
 function makeSnapshotAtom(resolve: MessageResolver) {
   return Atom.make((get) =>
     buildSubscriptionUsageSnapshot(
-      get(settledPresentationsAtom),
-      "t3nitro://settings/usage?tab=limits",
+      get(environmentPresentations.presentationsWithProvidersAtom),
+      "t2nitro://settings/usage?tab=limits",
       Platform.OS === "android" ? Infinity : 6,
       resolve,
     ),
@@ -84,7 +63,7 @@ const refreshableEnvironmentsAtom = Atom.make((get) =>
 );
 
 const subscriptionUsageWidgetPresence = createWidgetPresenceTracker(() =>
-  t3Platform().hasInstalledWidget("SubscriptionUsage"),
+  t2Platform().hasInstalledWidget("SubscriptionUsage"),
 );
 
 function installSubscriptionUsageRefresh(): () => void {
@@ -120,12 +99,6 @@ function installSubscriptionUsageRefresh(): () => void {
   };
 }
 
-function widgetTheme(preferences: typeof preferencesAtom extends Atom.Atom<infer A> ? A : never) {
-  const light = themeFor(preferences.lightThemeId, "light").variables;
-  const dark = themeFor(preferences.darkThemeId, "dark").variables;
-  return createWidgetTheme(preferences.theme, { light, dark });
-}
-
 /**
  * Publishes throttled, deferred subscription usage and agent activity snapshots to native
  * Home Screen widgets (iOS WidgetKit & Android AppWidgetProvider).
@@ -137,7 +110,6 @@ export function WidgetSyncCoordinator() {
   const resolve = useMessages();
   const locale = useLocale();
   const snapshot = useAtomValue(snapshotAtom(locale, resolve));
-  const homeWidgetSources = useAtomValue(homeWidgetSourcesAtom);
   const hasPublishedOnceRef = useRef(false);
 
   // Quota refresher for the usage widget: only while one is installed, after thread shells settle.
@@ -151,41 +123,27 @@ export function WidgetSyncCoordinator() {
     const timer = setTimeout(() => {
       hasPublishedOnceRef.current = true;
       try {
-        const theme = widgetTheme(preferences);
+        const light = themeFor(preferences.lightThemeId, "light").variables;
+        const dark = themeFor(preferences.darkThemeId, "dark").variables;
+        const payload = {
+          ...snapshot,
+          theme: createWidgetTheme(preferences.theme, { light, dark }),
+        };
         const deadlines = subscriptionUsageDeadlines(snapshot, Date.now());
-        t3Platform().setWidgetSnapshot(
-          "SubscriptionUsage",
-          JSON.stringify({ ...snapshot, theme }),
-          deadlines,
-        );
+        t2Platform().setWidgetSnapshot("SubscriptionUsage", JSON.stringify(payload), deadlines);
       } catch {
         // Non-fatal if widget host is unavailable.
       }
     }, delay);
     return () => clearTimeout(timer);
-  }, [catalog.isReady, preferencesLoaded, snapshot, preferences]);
-
-  // Always published, even with no widget placed: the widget picker reads this list.
-  useEffect(() => {
-    if (!catalog.isReady || !preferencesLoaded) return;
-    const timer = setTimeout(() => {
-      try {
-        publishHomeWidgets(homeWidgetSources, widgetTheme(preferences), resolve);
-      } catch {
-        // Non-fatal if widget host is unavailable.
-      }
-    }, INITIAL_WIDGET_PUBLISH_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [catalog.isReady, preferencesLoaded, homeWidgetSources, preferences, resolve]);
-
-  // Taps on interactive widgets wait on the phone until the app is back in front.
-  useEffect(
-    () =>
-      onAppStateChange((state) => {
-        if (state === "active") void syncHomeWidgetEdits();
-      }),
-    [],
-  );
+  }, [
+    catalog.isReady,
+    preferencesLoaded,
+    snapshot,
+    preferences.theme,
+    preferences.lightThemeId,
+    preferences.darkThemeId,
+  ]);
 
   useEffect(() => {
     republishAgentActivityWidget(resolve);

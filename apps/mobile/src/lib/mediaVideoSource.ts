@@ -110,7 +110,7 @@ export class RetainedMediaVideoSource {
   async load(
     player: RetainedVideoPlayer,
     signal: AbortSignal,
-    play: () => Promise<void> | undefined,
+    play: () => Promise<unknown> | undefined,
     pause: () => void,
   ) {
     if (this.#loading || this.#player !== player || !this.ports.current())

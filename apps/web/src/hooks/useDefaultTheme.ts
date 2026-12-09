@@ -38,7 +38,7 @@ export function defaultThemeToApply(input: {
 }
 
 /** A single-appearance theme sets its own mode unless a mode was set with it or after it. */
-function themeSetsOwnMode(input: {
+export function themeSetsOwnMode(input: {
   readonly defaultThemeSetAt: string;
   readonly defaultAppearance: string;
   readonly defaultAppearanceSetAt: string;

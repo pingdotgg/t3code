@@ -178,9 +178,9 @@ import { beginQueuedRunEdit, getQueuedRunEdit, queuedEditDraftKey } from "./queu
 import { appAtomRegistry } from "./atom-registry";
 import { startComposerDraftOperation } from "./composerDraftOperations";
 import { questionAttachmentDraftKey } from "./question-attachments";
-import { pickQuestionAttachments, resolveQuestionImagePreparations } from "./question-attachment-preparation";
+import { moveQuestionAttachmentsToThread, pickQuestionAttachments, resolveQuestionImagePreparations } from "./question-attachment-preparation";
 import { threadOutboxManager } from "./thread-outbox";
-import { appendComposerDraftAttachments, captureComposerDraftInsertion, countComposerDraftAttachmentsAfterSelection, getComposerDraftAfterSelection, archiveCloudComposerDrafts, clearComposerDraftContent, clearComposerDraftContentState, subscribeComposerDraftModelReconciliation, clearComposerDraftsEnvironment, composerDraftsAtom, composerCloudDraftsAtom, createNewTaskDraft, createComposerDraftContextHistory, findLocalComposerClipboardAttachment, setComposerDraftContext, decodePersistedComposerState, ensureComposerDraftsLoaded, type ComposerDraft, findNewTaskDraftKeys, flushComposerDrafts, getComposerCloudAccountId, getComposerDraftSnapshot, mergeComposerDraftContentState, migrateLegacyNewTaskDraft, modelOptionMemoryAtom, releaseUnusedComposerAttachmentFiles, removeComposerDraftsForEnvironment, replaceComposerDraftAttachments, resetComposerDraftsLoadState, restoreCloudComposerDrafts, retargetNewTaskDraft, setComposerDraftText, insertComposerDraftContext, rememberComposerDraftSelection, setComposerDraftAttachmentUpload, waitForComposerDraftsLoaded, stickyComposerModelSelectionAtom, undoComposerDraftMergeState, updateComposerDraftSettings, ComposerDraftPersistenceError, mergeComposerDraftContent, restoreComposerDraftSnapshotState, retargetSavedNewTaskDraft, insertComposerDraftText, setStickyComposerModelSelection, setComposerDraftContextDraft, setComposerDraftSpaceIncludeChildPages, sameComposerDraftState } from "./use-composer-drafts";
+import { appendComposerDraftAttachments, captureComposerDraftInsertion, countComposerDraftAttachmentsAfterSelection, getComposerDraftAfterSelection, archiveCloudComposerDrafts, clearComposerDraftContent, clearComposerDraftContentState, subscribeComposerDraftModelReconciliation, clearComposerDraftsEnvironment, composerDraftsAtom, composerCloudDraftsAtom, createNewTaskDraft, createComposerDraftContextHistory, findLocalComposerClipboardAttachment, setComposerDraftContext, decodePersistedComposerState, ensureComposerDraftsLoaded, type ComposerDraft, findNewTaskDraftKeys, flushComposerDrafts, getComposerCloudAccountId, getComposerDraftSnapshot, mergeComposerDraftContentState, migrateLegacyNewTaskDraft, modelOptionMemoryAtom, releaseUnusedComposerAttachmentFiles, removeComposerDraftsForEnvironment, replaceComposerDraftAttachments, resetComposerDraftsLoadState, restoreCloudComposerDrafts, retargetNewTaskDraft, setComposerDraftText, insertComposerDraftContext, rememberComposerDraftSelection, setComposerDraftAttachmentUpload, waitForComposerDraftsLoaded, stickyComposerModelSelectionAtom, undoComposerDraftMergeState, updateComposerDraftSettings, ComposerDraftPersistenceError, mergeComposerDraftContent, restoreComposerDraftSnapshotState, retargetSavedNewTaskDraft, insertComposerDraftText, setStickyComposerModelSelection, setComposerDraftContextDraft, setComposerDraftSpaceIncludeChildPages, sameComposerDraftState, cutComposerDraftImageIds } from "./use-composer-drafts";
 import { retainComposerAttachmentFileForPreview } from "../lib/composerAttachmentPreviewRetention";
 
 const DRAFT: ComposerDraft = {
@@ -223,7 +223,7 @@ it.each(["picker open", "reading image"] as const)(
     });
     const picking = pickQuestionAttachments({
       key: questionKey,
-      kind: "media",
+      kind: "library",
       isActive: () => true,
       append: (attachments) => appendComposerDraftAttachments(questionKey, attachments),
     });
@@ -346,6 +346,7 @@ function modelReconciliationHarness(
     connectionPhaseAtom: () => Atom.make("connected" as const),
     snapshotAtom: () => snapshotAtom,
     hiddenThreadTagsAtom: () => Atom.make(null),
+    threadGroupsEnabledAtom: () => Atom.make(true),
   });
   const selectedShell = shells.threadShellAtom({ environmentId, threadId: selectedThreadId });
   onTestFinished(registry.mount(selectedShell));
@@ -1003,7 +1004,6 @@ describe("mobile composer drafts", () => {
     expect(getComposerDraftSnapshot(questionKey).attachments).toEqual([]);
   });
 
-
   it.each(["attachment", "context", "imported context"])(
     "releases a selected file when replaced by %s",
     async (kind) => {
@@ -1250,7 +1250,6 @@ describe("mobile composer drafts", () => {
     // A photo still referenced by a chip is never reused.
     expect(cutComposerDraftImageIds(getComposerDraftSnapshot(key), environmentId).size).toBe(0);
   });
-
 
   it("keeps each draft's caret when another composer moves its own caret", () => {
     const threadKey = "caret-environment:caret-thread";

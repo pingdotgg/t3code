@@ -1,10 +1,10 @@
 // Must load before any module that touches these globals. Nitro UI's runtime has no `crypto`.
 // Installs fetch and the other runtime globals; release builds do it only on this import.
 import "nitro-ui-runtime";
-import { randomUUID, t3Platform } from "./native.ts";
+import { randomUUID, t2Platform } from "./native.ts";
 import { markPerf, markStartupPhase, setStartupTraceSink } from "./startupTrace.ts";
 
-setStartupTraceSink(t3Platform());
+setStartupTraceSink(t2Platform());
 markPerf("js-start");
 markStartupPhase("JavaScript globals installing");
 
@@ -16,7 +16,7 @@ export const platformFetch: typeof globalThis.fetch = globalThis.fetch;
 
 function getRandomValues<T extends ArrayBufferView | null>(array: T): T {
   if (array === null) return array;
-  const random = new Uint8Array(t3Platform().randomBytes(array.byteLength));
+  const random = new Uint8Array(t2Platform().randomBytes(array.byteLength));
   new Uint8Array(array.buffer, array.byteOffset, array.byteLength).set(random);
   return array;
 }

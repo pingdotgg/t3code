@@ -1,16 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  getCloneDirectoryName,
-  projectSubdirectory,
-} from "@t3tools/client-runtime/operations/projects";
-import {
-  AuthOrchestrationOperateScope,
-  AuthSourceControlWriteScope,
-} from "@t3tools/contracts/auth";
-import type { EnvironmentId, ProjectId, TurnItemId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ThreadHandoffProjectChoice } from "@t3tools/contracts/rpc";
-import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
+import { getCloneDirectoryName, projectSubdirectory } from "@t2code/client-runtime/operations/projects";
+import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope } from "@t2code/contracts/auth";
+import type { EnvironmentId, ProjectId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { ThreadHandoffProjectChoice } from "@t2code/contracts/rpc";
+import { withoutRemoteUrlCredentials } from "@t2code/shared/cloneUrl";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -19,11 +13,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
-import {
-  environmentProjects,
-  environmentThreadShells,
-  projectAtomOrNone,
-} from "../../state/threads.ts";
+import { environmentProjects, environmentThreadShells, projectAtomOrNone } from "../../state/threads.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";

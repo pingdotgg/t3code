@@ -89,7 +89,9 @@ export function ConnectionsRouteScreen() {
                 onSetEnabled={onSetEnvironmentEnabled}
                 onSetPinned={onSetEnvironmentPinned}
                 onUpdate={onUpdateEnvironment}
-                onRename={(environmentId) => navigation.navigate("EnvironmentRename", { environmentId })}
+                onRename={(environmentId) =>
+                  navigation.navigate("EnvironmentRename", { environmentId })
+                }
               />
             </View>
           ) : null}
@@ -118,7 +120,9 @@ export function ConnectionsRouteScreen() {
                 onSetEnabled={onSetEnvironmentEnabled}
                 onSetPinned={onSetEnvironmentPinned}
                 onUpdate={onUpdateEnvironment}
-                onRename={(environmentId) => navigation.navigate("EnvironmentRename", { environmentId })}
+                onRename={(environmentId) =>
+                  navigation.navigate("EnvironmentRename", { environmentId })
+                }
               />
             </View>
           ) : null}

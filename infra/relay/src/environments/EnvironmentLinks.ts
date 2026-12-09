@@ -200,6 +200,8 @@ export class EnvironmentLinks extends Context.Service<
     /** Deletes links revoked before the retention period; returns how many were removed. */
     readonly pruneRevoked: Effect.Effect<number, EnvironmentLinkPrunePersistenceError>;
     readonly updateLabel: (input: {
+      readonly environmentId: string;
+      readonly environmentPublicKey: string;
       readonly label: string;
     }) => Effect.Effect<void, EnvironmentLabelUpdatePersistenceError>;
   }

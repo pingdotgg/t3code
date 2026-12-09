@@ -171,7 +171,6 @@ it.effect("fetches a file from its own URL and keeps a repository subfolder out 
   }).pipe(Effect.provide(dependencies)),
 );
 
-
 it.effect("rejects a same-size download whose SHA-256 differs from the catalog", () =>
   Effect.gen(function* () {
     const h = yield* harness;

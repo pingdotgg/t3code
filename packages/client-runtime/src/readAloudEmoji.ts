@@ -1,4 +1,4 @@
-import type { SpeakEmoji } from "@t3tools/shared/read-aloud";
+import type { SpeakEmoji } from "@t2code/shared/read-aloud";
 
 const HAS_EMOJI = /\p{Extended_Pictographic}|\p{Regional_Indicator}|⃣/u;
 // Presentation selectors and skin tones do not change an emoji's name.

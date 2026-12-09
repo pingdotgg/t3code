@@ -1,13 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
-import {
-  isAtomCommandInterrupted,
-  runAtomCommand,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
+import { threadCanStartHandoff } from "@t2code/client-runtime/state/peerLinks";
+import { isAtomCommandInterrupted, runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
+import type { ProjectId } from "@t2code/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -17,11 +13,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import {
-  environmentProjects,
-  environmentThreadShells,
-  projectAtomOrNone,
-} from "../../state/threads.ts";
+import { environmentProjects, environmentThreadShells, projectAtomOrNone } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";

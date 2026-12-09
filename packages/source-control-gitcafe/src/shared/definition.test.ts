@@ -132,4 +132,3 @@ describe("GitCafe issue URLs", () => {
     }
   });
 });
-

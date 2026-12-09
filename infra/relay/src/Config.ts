@@ -48,6 +48,12 @@ export interface ApnsCredentials {
   readonly environment: ApnsEnvironment;
 }
 
+export interface T3ChatSettings {
+  readonly baseUrl: string;
+  // Shared with T3 Chat: signs link tokens and authenticates relay calls.
+  readonly linkSecret: Redacted.Redacted<string>;
+}
+
 export class RelayConfiguration extends Context.Service<
   RelayConfiguration,
   {

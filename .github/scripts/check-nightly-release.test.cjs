@@ -268,7 +268,6 @@ test("update feed check reads the pointer again after a stray error status", asy
   assert.deepEqual(options.sleeps, [10_000]);
 });
 
-
 test("stable releases derive the version from legacy nightly tags", async () => {
   const { options } = nightlyCommitFixture({
     releases: [nightly(1, { tagName: "nightly-v0.9.0-nightly.20260905.5" })],

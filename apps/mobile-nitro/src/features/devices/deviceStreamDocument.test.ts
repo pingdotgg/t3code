@@ -7,14 +7,14 @@ import {
 
 describe("deviceStreamDocument", () => {
   it("picks baseUrl by viewer and device platform", () => {
-    expect(deviceStreamBaseUrl("ios", "ios", "http://10.0.0.2:3773/api/device-hub")).toBe(
+    expect(deviceStreamBaseUrl("ios", "ios", "http://10.0.0.2:3772/api/device-hub")).toBe(
       "file:///",
     );
-    expect(deviceStreamBaseUrl("android", "android", "http://10.0.0.2:3773/api/device-hub")).toBe(
+    expect(deviceStreamBaseUrl("android", "android", "http://10.0.0.2:3772/api/device-hub")).toBe(
       "https://localhost/",
     );
-    expect(deviceStreamBaseUrl("android", "ios", "http://10.0.0.2:3773/api/device-hub")).toBe(
-      "http://10.0.0.2:3773/",
+    expect(deviceStreamBaseUrl("android", "ios", "http://10.0.0.2:3772/api/device-hub")).toBe(
+      "http://10.0.0.2:3772/",
     );
   });
 

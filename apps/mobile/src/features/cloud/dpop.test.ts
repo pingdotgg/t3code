@@ -82,7 +82,6 @@ describe("mobile DPoP", () => {
     }).pipe(Effect.provide(Dpop.layer)),
   );
 
-
   it.effect("rejects malformed persisted proof keys", () =>
     Effect.gen(function* () {
       secureStore.set("t2code.cloud.dpop-proof-key", `{"kty":"EC","crv":"P-256","d":42}`);

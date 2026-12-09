@@ -1,19 +1,7 @@
 import * as NodeOS from "node:os";
-import {
-  SpeechSynthesisError,
-  WORD_TIMING_MODEL_ID,
-  type SpeechSynthesisCatalog,
-  type SpeechSynthesisModelInstall,
-  type SpeechSynthesisRequest,
-} from "@t3tools/contracts/readAloud";
-import {
-  AUDIO_CPP_ESPEAK_DATA,
-  AUDIO_CPP_VERSION,
-  audioCppRuntime,
-  type AudioCppRuntime,
-} from "@t3tools/audio-cpp";
-import { cliArchiveTarCommand } from "@t3tools/shared/cliRelease";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { SpeechSynthesisError, WORD_TIMING_MODEL_ID, type SpeechSynthesisCatalog, type SpeechSynthesisModelInstall, type SpeechSynthesisRequest } from "@t2code/contracts/readAloud";
+import { AUDIO_CPP_ESPEAK_DATA, AUDIO_CPP_VERSION, audioCppRuntime, type AudioCppRuntime } from "@t2code/audio-cpp";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -34,12 +22,7 @@ import * as Stream from "effect/Stream";
 import * as ServerConfig from "../config.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 import type { SpeechSynthesisPart } from "./CloudSpeech.ts";
-import {
-  loadLocalAlignmentModel,
-  loadLocalSynthesisModel,
-  type LocalAlignmentModel,
-  type LocalSynthesisModel,
-} from "./localSynthesisWorker.ts";
+import { loadLocalAlignmentModel, loadLocalSynthesisModel, type LocalAlignmentModel, type LocalSynthesisModel } from "./localSynthesisWorker.ts";
 import { speechSentenceSpans, supertonicText } from "./synthesisAudio.ts";
 
 /** A preset the model names itself, one it reads from its own file, or a speaker it imitates. */
@@ -1320,7 +1303,7 @@ export class LocalSpeechSynthesis extends Context.Service<
       request: Parameters<LocalAlignmentModel["align"]>[0],
     ) => Effect.Effect<Awaited<ReturnType<LocalAlignmentModel["align"]>>, SpeechSynthesisError>;
   }
->()("t3/speech/LocalSpeechSynthesis") {}
+>()("t2/speech/LocalSpeechSynthesis") {}
 
 // Meta's MMS-300M forced aligner (CC BY-NC 4.0), quantized to Q4_K by audio.cpp's converter.
 const SPEECH_ALIGNER_FILE: SpeechModelStore.ModelFile = {
@@ -1381,7 +1364,6 @@ const make = Effect.gen(function* () {
   const scope = yield* Effect.scope;
   const platform = yield* HostProcess.Platform;
   const architecture = yield* HostProcess.Architecture;
-  const environment = yield* HostProcess.Environment;
   const { runtime, error: unavailable } = localSynthesisRuntime({
     platform,
     architecture,
@@ -1427,15 +1409,11 @@ const make = Effect.gen(function* () {
     yield* fs.makeDirectory(staging, { recursive: true });
     yield* Effect.gen(function* () {
       const child = yield* spawner.spawn(
-        ChildProcess.make(
-          cliArchiveTarCommand(platform, environment),
-          ["-xf", archivePath, "-C", staging],
-          {
-            stdin: "ignore",
-            stdout: "ignore",
-            stderr: "ignore",
-          },
-        ),
+        ChildProcess.make("tar", ["-xf", archivePath, "-C", staging], {
+          stdin: "ignore",
+          stdout: "ignore",
+          stderr: "ignore",
+        }),
       );
       const exitCode = yield* child.exitCode;
       if (exitCode !== 0 || !(yield* fs.exists(path.join(staging, library))))

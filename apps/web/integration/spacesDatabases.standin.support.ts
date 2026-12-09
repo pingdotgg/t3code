@@ -3,6 +3,7 @@ import {
   AuthOrchestrationReadScope,
   type AuthEnvironmentScope,
   type AuthSessionState,
+  type EnvironmentAuthorizationError,
   EnvironmentId,
   WS_METHODS,
 } from "@t2code/contracts";
@@ -46,7 +47,7 @@ type Service = SpacesService.SpacesService["Service"];
 type SpacesCapability = NonNullable<Effect.Success<ReturnType<Service["getCapability"]>>>;
 
 /** What a session of the browser holds: the grants decide `permissionAtom` and the guard. */
-export const sessionStateOf = (scopes: ReadonlyArray<AuthEnvironmentScope>): AuthSessionState => ({
+const sessionStateOf = (scopes: ReadonlyArray<AuthEnvironmentScope>): AuthSessionState => ({
   authenticated: true,
   auth: {
     policy: "remote-reachable",
@@ -72,7 +73,25 @@ const decoderFor = (tag: string, schema: Schema.Decoder<unknown>) => {
   }
   return decode;
 };
-const decodeError = Schema.decodeUnknownOption(C.SpaceServiceError);
+
+/** Wire failures the stand-in cannot decode into a spaces domain error. */
+class SpacesWireFailure extends Schema.TaggedError<SpacesWireFailure>()("SpacesWireFailure", {
+  message: Schema.String,
+  cause: Schema.Defect(),
+}) {}
+
+type SpacesCallError = C.SpaceServiceError | EnvironmentAuthorizationError | SpacesWireFailure;
+export type { SpacesCallError };
+
+const errorDecoders = new Map<string, (value: unknown) => Option.Option<SpacesCallError>>();
+const errorDecoderFor = (tag: string, schema: Schema.Decoder<SpacesCallError>) => {
+  let decode = errorDecoders.get(tag);
+  if (decode === undefined) {
+    decode = Schema.decodeUnknownOption(schema);
+    errorDecoders.set(tag, decode);
+  }
+  return decode;
+};
 
 /** A server over the real wire format (JSON frames, strict payloads, scope middleware). */
 export const wireServer = Effect.fn("DatabasesIntegration.wireServer")(function* (
@@ -148,15 +167,28 @@ export const call = (request: WireRequest, tag: string, input: unknown) =>
   Effect.gen(function* () {
     const rpc = SpacesRpc.group.requests.get(tag);
     if (rpc === undefined) return yield* Effect.die(`Unknown spaces method ${tag}`);
+    // oxlint-disable-next-line effecttsgo/global-json-in-effect -- the stand-in carries the payload exactly as a socket would.
     const response = yield* request(tag, JSON.parse(JSON.stringify(input)));
+    // oxlint-disable-next-line effecttsgo/global-json-in-effect -- failure evidence is the raw envelope.
     if (response._tag !== "Exit") return yield* Effect.die(JSON.stringify(response));
     if (response.exit._tag === "Success")
       return decoderFor(tag, rpc.successSchema as Schema.Decoder<unknown>)(response.exit.value);
     for (const cause of response.exit.cause) {
       if (cause._tag !== "Fail") continue;
-      const decoded = decodeError(cause.error);
-      return yield* Effect.fail(Option.isSome(decoded) ? decoded.value : cause.error);
+      // The generated client decodes failures with the rpc's own error schema, which also
+      // carries EnvironmentAuthorizationError from the scope middleware.
+      const decoded = errorDecoderFor(
+        tag,
+        rpc.errorSchema as Schema.Decoder<SpacesCallError>,
+      )(cause.error);
+      return Option.isSome(decoded)
+        ? yield* decoded.value
+        : yield* new SpacesWireFailure({
+            message: "Unexpected Spaces service failure",
+            cause: cause.error,
+          });
     }
+    // oxlint-disable-next-line effecttsgo/global-json-in-effect -- failure evidence is the raw envelope.
     return yield* Effect.die(JSON.stringify(response.exit));
   });
 
@@ -171,9 +203,9 @@ export interface DatabasesWorld {
   readonly log: Array<{ readonly tag: string; readonly input: unknown }>;
   readonly spaceId: C.SpaceId;
   /** A request through a connection that only holds the read grant, straight to the server. */
-  readonly readOnlyCall: (tag: string, input: unknown) => Effect.Effect<unknown, unknown>;
+  readonly readOnlyCall: (tag: string, input: unknown) => Effect.Effect<unknown, SpacesCallError>;
   /** Raw spaces RPC through the full-grant connection, for seeding what the web layer lacks. */
-  readonly call: (tag: string, input: unknown) => Effect.Effect<unknown, unknown>;
+  readonly call: (tag: string, input: unknown) => Effect.Effect<unknown, SpacesCallError>;
 }
 
 /** Set by `withDatabasesWorld`; read by the stand-ins that module mocks install. */
@@ -207,6 +239,7 @@ const makeSession = (): RpcSession => ({
   probe: Effect.void,
   closed: Effect.never,
   inboundFrames: Effect.never,
+  awaitingReply: Effect.succeed(false),
 });
 
 const supervisor = Effect.gen(function* () {
@@ -231,7 +264,7 @@ const supervisor = Effect.gen(function* () {
 
 type Registry = EnvironmentRegistry.EnvironmentRegistry["Service"];
 const environments = EnvironmentRegistry.EnvironmentRegistry.of({
-  run: ((_id: EnvironmentId, effect: Effect.Effect<unknown, unknown, unknown>) =>
+  run: ((_id: EnvironmentId, effect: Effect.Effect<never, never, never>) =>
     Effect.provideService(
       effect,
       EnvironmentSupervisor.EnvironmentSupervisor,

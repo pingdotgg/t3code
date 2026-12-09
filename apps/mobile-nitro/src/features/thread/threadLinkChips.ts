@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { threadLinkRefs } from "@t3tools/shared/threadLinks";
+import { offersLinkedEnvironments } from "@t2code/client-runtime/link-request";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { threadLinkRefs } from "@t2code/shared/threadLinks";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -15,18 +15,9 @@ import { environmentThreadShells } from "../../state/threads.ts";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import type { MarkdownStyleVariant } from "../markdown/markdownStyle.ts";
 import { useTheme } from "../../ui/theme.ts";
-import {
-  FALLBACK_THREAD_TITLE,
-  liveThreadLinkMarkdown,
-  messageChipColor,
-  messageTextColor,
-  THREAD_CHIP_ACCENT,
-  threadLinkEntries,
-  threadLinkKey,
-  type ThreadLinkTitle,
-} from "./threadLinkChips.logic.ts";
+import { FALLBACK_THREAD_TITLE, liveThreadLinkMarkdown, messageChipColor, messageTextColor, THREAD_CHIP_ACCENT, threadLinkEntries, threadLinkKey, type ThreadLinkTitle } from "./threadLinkChips.logic.ts";
 
-export { hasThreadLinks } from "@t3tools/shared/threadLinks";
+export { hasThreadLinks } from "@t2code/shared/threadLinks";
 
 const decodeThreadKey = Schema.decodeUnknownSync(Schema.Tuple([EnvironmentId, ThreadId]));
 const decodeTitlesKey = Schema.decodeUnknownSync(Schema.Array(Schema.String));

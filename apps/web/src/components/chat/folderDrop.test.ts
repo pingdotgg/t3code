@@ -2,7 +2,7 @@ import { BearerConnectionTarget, SshConnectionTarget, RelayConnectionTarget } fr
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
-import { folderDropTarget } from "./folderDrop";
+import { canFallbackLocalFileToPath, folderDropTarget } from "./folderDrop";
 
 const environmentId = EnvironmentId.make("saved-local");
 const base = { environmentId, label: "server" };
@@ -51,7 +51,7 @@ describe("folderDropTarget", () => {
       {
         ...thinClient,
         trustSavedLoopback: false,
-        connection: savedServer("http://127.0.0.1:3773"),
+        connection: savedServer("http://127.0.0.1:3772"),
       },
       "remote",
     ],
@@ -69,6 +69,15 @@ describe("folderDropTarget", () => {
       "a desktop WSL backend",
       { ...thinClient, connection: savedServer("http://127.0.0.1:3774", "local:wsl:Ubuntu") },
       { wslBackendId: "wsl:Ubuntu" },
+    ],
+    [
+      "a saved LAN server matching the host environment id",
+      {
+        ...thinClient,
+        hostEnvironmentId: environmentId,
+        connection: savedServer("http://192.168.1.20:3772"),
+      },
+      "local",
     ],
     [
       "an SSH forward on loopback",
@@ -97,6 +106,7 @@ describe("folderDropTarget", () => {
     expect(folderDropTarget(input)).toEqual(expected);
   });
 });
+
 describe("canFallbackLocalFileToPath", () => {
   const allowed = {
     runtimeMode: "full-access" as const,
@@ -131,4 +141,3 @@ describe("canFallbackLocalFileToPath", () => {
     expect(canFallbackLocalFileToPath(input)).toBe(expected);
   });
 });
-

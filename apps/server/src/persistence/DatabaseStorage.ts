@@ -44,11 +44,11 @@ export class DatabaseStorage extends Context.Service<
     /** Checks free space, then stops the server; its shutdown runs the offline repair. */
     readonly requestReclaim: Effect.Effect<void, DatabaseReclaimError>;
   }
->()("@t2code/cli/persistence/DatabaseStorage") {}
+>()("t2/persistence/DatabaseStorage") {}
 
 /** Stops this server so its desktop app or background service starts it again; null when run by hand. */
 export const ServerRestart = Context.Reference<Effect.Effect<void> | null>(
-  "@t2code/cli/persistence/DatabaseStorage/ServerRestart",
+  "t2/persistence/DatabaseStorage/ServerRestart",
   { defaultValue: () => null },
 );
 

@@ -209,7 +209,7 @@ export const runDoctor = Effect.fn("runDoctor")(function* (
     );
     return;
   }
-  if (selected.includes("database")) {
+  if (selected.includes("database") && status !== null) {
     // Check free space before pausing the background service or pruning the event store.
     yield* DatabaseMaintenance.checkReclaimSpace(
       databasePath,

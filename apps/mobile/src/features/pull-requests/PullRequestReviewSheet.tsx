@@ -11,7 +11,7 @@ import { msg, T, useGT, useMessages, plural, part, select } from "gt-react-nativ
 import { useRef, useState } from "react";
 import { useFocusEffect } from "@react-navigation/native";
 import { Pressable, View } from "react-native";
-import { clearSubmittedReview } from "@t3tools/client-runtime/pull-request-review-drafts";
+import { clearSubmittedReview } from "@t2code/client-runtime/pull-request-review-drafts";
 import { usePullRequestReviewDraft } from "./usePullRequestReviewDraft";
 import { reviewPositionLabel } from "./pullRequestDiffComments";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";

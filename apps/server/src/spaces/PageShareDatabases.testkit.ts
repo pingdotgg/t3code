@@ -3,6 +3,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentId, SPACE_PAGE_SHARE_HEADER } from "@t2code/contracts";
 import * as C from "@t2code/contracts/spaces";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Deferred from "effect/Deferred";
@@ -363,7 +364,10 @@ const jsonText = (value: unknown) => JSON.stringify(value);
 /** The routes mounted on a web handler, as the share tests drive them. */
 export const httpHarness = Effect.fn("PageShareDatabasesTest.httpHarness")(function* () {
   const context = yield* Effect.context<
-    PageShareService.SpacePageShareService | FileSystem.FileSystem | HttpPlatform.HttpPlatform
+    | PageShareService.SpacePageShareService
+    | FileSystem.FileSystem
+    | HttpPlatform.HttpPlatform
+    | Digest.Digest
   >();
   const { handler, dispose } = HttpRouter.toWebHandler(
     PageShareHttp.layer.pipe(Layer.provide(Layer.succeedContext(context))),

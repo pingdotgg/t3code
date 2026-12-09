@@ -7,7 +7,8 @@ import { markdownMathRanges } from "@t2code/shared/markdownMath";
 import { serializeAssistantCitation } from "@t2code/shared/assistantCitations";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT, collectComposerContextReferences, formatComposerContextReference, projectComposerContextForProvider } from "@t2code/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
-import { assistantCitationDraftWithinLimit, collectComposerModelTokens, composerContextEditorTokens, composerSkillLabels, composerContextSendBlockReason, composerMentionPath, createComposerContextHistory, referencedComposerContext, reidentifyComposerContext, uploadedComposerContext, serializeComposerMessageForServer, pullRequestComposerContext } from "./composerContext";
+import { assistantCitationDraftWithinLimit, collectComposerModelTokens, composerContextEditorTokens, composerSkillLabels, composerContextSendBlockReason, composerMentionPath, createComposerContextHistory, referencedComposerContext, reidentifyComposerContext, uploadedComposerContext, serializeComposerMessageForServer } from "./composerContext";
+import { pullRequestComposerContext } from "@t2code/client-runtime/pull-request-agent-tasks";
 
 const terminal = {
   version: 1 as const,

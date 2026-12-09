@@ -36,7 +36,7 @@ export class EventLoopMonitor extends Context.Reference<{
    * first, so a stall that ended just before a client reconnected is included.
    */
   readonly latestNoticeableStall: Effect.Effect<ServerEventLoopStall | undefined>;
-}>("@t2code/cli/observability/EventLoopMonitor", {
+}>("t2/observability/EventLoopMonitor", {
   defaultValue: () => ({ latestNoticeableStall: Effect.undefined }),
 }) {}
 

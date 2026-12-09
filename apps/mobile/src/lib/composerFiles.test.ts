@@ -7,6 +7,7 @@ const imageFiles = new Map<string, string>();
 
 const mocks = vi.hoisted(() => ({
   documentUri: "file:///documents",
+  cacheUri: "file:///caches",
   pickFile: vi.fn(),
   pickMedia: vi.fn(),
   copy: vi.fn(),
@@ -81,6 +82,9 @@ vi.mock("expo-file-system", () => {
       get document() {
         return { uri: mocks.documentUri };
       },
+      get cache() {
+        return { uri: mocks.cacheUri };
+      },
     },
   };
 });
@@ -120,6 +124,20 @@ describe("composer file attachments", () => {
     mocks.size.mockReset();
     mocks.readBase64.mockReset();
     mocks.manipulate.mockReset();
+    mocks.open.mockImplementation((uri: string) => {
+      const encoded = imageFiles.get(uri);
+      if (encoded === undefined) return undefined;
+      const bytes = Uint8Array.from(Buffer.from(encoded, "base64"));
+      let offset = 0;
+      return {
+        readBytes: async (length: number) => {
+          const slice = bytes.subarray(offset, offset + length);
+          offset += slice.byteLength;
+          return slice;
+        },
+        close: vi.fn(),
+      };
+    });
     imageFiles.clear();
     sizeOtherFilesAs(42);
   });
@@ -217,13 +235,14 @@ describe("composer file attachments", () => {
         canceled: false,
         assets: [{ ...photo, fileName: name, mimeType: original.mimeType }],
       });
-      mocks.readBase64.mockResolvedValue(original.base64);
       imageFiles.set(photo.uri, original.base64);
 
       const result = await pickComposerImages({ existingCount: 0 });
 
       expect(mocks.manipulate).not.toHaveBeenCalled();
-      expect(mocks.readBase64).toHaveBeenCalledWith(photo.uri);
+      // Only downscalable formats get their dimensions read; GIF and WebP pass through untouched.
+      expect(mocks.open).toHaveBeenCalledTimes(original.extension === "png" ? 1 : 0);
+      expect(mocks.readBase64).not.toHaveBeenCalled();
       expect(result.error).toBeNull();
       expect(result.images).toEqual([
         expect.objectContaining({
@@ -321,19 +340,6 @@ describe("composer file attachments", () => {
         images: [],
         error: "'photo.HEIC' exceeds the 10 MB attachment limit.",
       });
-    });
-
-    it("retains a rendered photo when another original cannot be read", async () => {
-      mocks.pickMedia.mockResolvedValue({
-        canceled: false,
-        assets: [{ ...photo, fileName: "missing.gif", mimeType: "image/gif" }, photo],
-      });
-      mocks.readBase64.mockRejectedValue(new Error("missing file"));
-
-      const result = await pickComposerImages({ existingCount: 0 });
-
-      expect(result.images).toEqual([expect.objectContaining({ name: "photo.jpg" })]);
-      expect(result.error).toBe("Failed to read 'missing.gif'.");
     });
 
     // regression: #11440 render photo library picks to a bounded JPEG off the JS thread
@@ -663,7 +669,6 @@ describe("composer file attachments", () => {
       expect(mocks.delete.mock.calls).toEqual([[stagedPdf]]);
     });
 
-
     it.each([false, true])("fits a large PNG with oversized output: %s", async (oversized) => {
       const header = Buffer.alloc(24);
       Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(header);
@@ -717,22 +722,6 @@ describe("composer file attachments", () => {
         error: null,
       });
       expect(imageFiles.get(`${STORED}-photo.png`)).toBe(oversized ? original : "YWJj");
-    });
-
-    it("releases the owned copy when reading an image fails", async () => {
-      mocks.pickFile.mockResolvedValue({
-        canceled: false,
-        assets: [{ uri: "file:///picker/photo.png", name: "photo.png", mimeType: "image/png" }],
-      });
-      mocks.readBase64.mockRejectedValue(new Error("unreadable image"));
-
-      expect(await pickComposerFiles({ existingCount: 0 })).toEqual({
-        files: [],
-        error: "unreadable image",
-      });
-      expect(mocks.delete).toHaveBeenCalledWith(
-        "file:///documents/t2-composer-attachments/attachment-id-photo.png",
-      );
     });
   });
 

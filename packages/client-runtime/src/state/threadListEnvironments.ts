@@ -1,10 +1,6 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
-import {
-  resolveEnvironmentMachineKind,
-  type ServerConfig,
-  type ServerProvider,
-} from "@t3tools/contracts/server";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t2code/contracts/environment";
+import { resolveEnvironmentMachineKind, type ServerConfig, type ServerProvider } from "@t2code/contracts/server";
 import * as Atom from "effect/reactivity/Atom";
 
 export type ThreadListProvider = Pick<

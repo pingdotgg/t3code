@@ -674,6 +674,58 @@ describe("host mount parsers", () => {
 });
 
 
+describe("host mount parsers", () => {
+  it("parses Linux mountinfo, filtering pseudo/boot/loop mounts and deduplicating bind, btrfs, and WSL mounts", () => {
+    const mountInfo = [
+      "34 48 0:30 / /run rw,nosuid - tmpfs tmpfs rw",
+      "48 1 252:0 / / rw,relatime - ext4 /dev/mapper/ubuntu--vg-root rw",
+      "54 48 259:2 / /boot rw,relatime - ext4 /dev/nvme0n1p2 rw",
+      "60 48 7:0 / /snap/core/1 ro,nodev - squashfs /dev/loop0 ro",
+      "62 48 8:16 / /mnt/readonly ro,relatime - ext4 /dev/sdb1 ro",
+      "67 48 252:4 / /work rw,noatime - xfs /dev/mapper/ubuntu--vg-work rw",
+      "395 48 252:4 /.t3 /home/theo/.t3 rw,noatime - xfs /dev/mapper/ubuntu--vg-work rw",
+      "410 48 0:45 / /run/media/theo/My\\040Drive rw,relatime - exfat /dev/sdc1 rw",
+      "420 48 0:51 /@ /mnt/btrfs rw,relatime - btrfs /dev/nvme1n1p1 rw",
+      "421 48 0:52 /@home /mnt/btrfs/home rw,relatime - btrfs /dev/nvme1n1p1 rw",
+      "430 48 0:60 / /tank/projects rw,noatime - zfs tank/projects rw",
+      "440 48 0:70 / /mnt/c rw,noatime - 9p drvfs rw,aname=drvfs;path=C:\\;symlinkroot=/mnt/",
+      "441 48 0:70 /Users /mnt/win-users rw,noatime - 9p drvfs rw,aname=drvfs;path=C:\\;symlinkroot=/mnt/",
+    ].join("\n");
+
+    expect(
+      HostResources.parseLinuxMounts(mountInfo, ["/home/theo/.t3", "/home/theo/.t3/worktrees"]),
+    ).toEqual([
+      { mount: "/", isT3Storage: false },
+      { mount: "/work", isT3Storage: true },
+      { mount: "/run/media/theo/My Drive", isT3Storage: false },
+      { mount: "/mnt/btrfs", isT3Storage: false },
+      { mount: "/mnt/c", isT3Storage: false },
+    ]);
+  });
+
+  it("parses macOS mount output, collapsing APFS containers and ignoring nobrowse/network mounts", () => {
+    const mountOutput = [
+      "/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)",
+      "devfs on /dev (devfs, local, nobrowse)",
+      "/dev/disk3s5 on /System/Volumes/Data (apfs, local, journaled, nobrowse, protect, root data)",
+      "/dev/disk3s7 on /Volumes/SharedPool (apfs, local, journaled)",
+      "/dev/disk5s1 on /Volumes/Samsung T7 (apfs, local, nodev, nosuid, journaled)",
+      "/dev/disk7s1 on /Volumes/Firefox (apfs, local, nodev, nosuid, read-only, noowners)",
+      "//user@nas/share on /Volumes/NAS (smbfs, nodev, nosuid, mounted by user)",
+    ].join("\n");
+
+    expect(
+      HostResources.parseDarwinMounts(mountOutput, [
+        "/System/Volumes/Data/Users/theo/.t3",
+        "/Volumes/Samsung T7/worktrees",
+      ]),
+    ).toEqual([
+      { mount: "/", isT3Storage: true },
+      { mount: "/Volumes/Samsung T7", label: "Samsung T7", isT3Storage: true },
+    ]);
+  });
+});
+
 const quiet: HostResources.PressureSample = {
   memorySome: 0,
   memoryFull: 0,

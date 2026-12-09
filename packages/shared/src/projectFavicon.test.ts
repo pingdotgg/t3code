@@ -8,7 +8,7 @@ import {
 
 describe("isProjectFaviconFallbackUrl", () => {
   it.each([
-    [`https://host:3773/api/assets/favicons/${PROJECT_FAVICON_FALLBACK_MARKER}?token=abc`, true],
+    [`https://host:3772/api/assets/favicons/${PROJECT_FAVICON_FALLBACK_MARKER}?token=abc`, true],
     [`/api/assets/favicons/${PROJECT_FAVICON_FALLBACK_MARKER}#x`, true],
     [`https://host/api/assets/favicons/${PROJECT_FAVICON_FALLBACK_MARKER}-old.svg`, false],
     ["https://host/api/assets/favicons/favicon.svg?next=/project-favicon-missing", false],
@@ -21,7 +21,7 @@ describe("isProjectFaviconFallbackUrl", () => {
 
 describe("getProjectFaviconCacheKey", () => {
   it.each([
-    ["https://host:3773/api/assets/favicons/abc123.png?token=xyz", "abc123.png"],
+    ["https://host:3772/api/assets/favicons/abc123.png?token=xyz", "abc123.png"],
     ["/api/assets/favicons/abc123.png#frag", "abc123.png"],
   ])("keys %s by its file name", (url, revision) => {
     expect(getProjectFaviconCacheKey("env", "/repo", url)).toBe(

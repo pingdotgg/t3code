@@ -1,4 +1,4 @@
-import { READ_ALOUD_SPEEDS } from "@t3tools/contracts/readAloud";
+import { READ_ALOUD_SPEEDS } from "@t2code/contracts/readAloud";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useGT } from "gt-react";
 import { ArrowDownIcon, ArrowUpIcon, PauseIcon, PlayIcon, SquareIcon } from "lucide-react";
@@ -6,11 +6,7 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { readAloudController } from "../../speech/readAloud";
-import {
-  readAloudAway,
-  returnToReadAloud,
-  subscribeReadAloudAway,
-} from "../../speech/readAloudHighlight";
+import { readAloudAway, returnToReadAloud, subscribeReadAloudAway } from "../../speech/readAloudHighlight";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -32,9 +28,9 @@ export function ReadAloudBar() {
   const shown =
     state.status === "loading" || state.status === "playing" || state.status === "paused";
   const [level, setLevel] = useState(0);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Follows the playing audio's loudness, which only the player reports.
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- Follows the playing audio's loudness, which only the player reports.
   useEffect(() => (shown ? readAloudController.subscribeLevel(setLevel) : undefined), [shown]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Holds a document listener that pauses reading when a page video or audio starts.
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- Holds a document listener that pauses reading when a page video or audio starts.
   useEffect(() => {
     if (!shown) return;
     // Media events do not bubble, so only a capture listener hears every page video start.

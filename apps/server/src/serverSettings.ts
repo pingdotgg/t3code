@@ -398,7 +398,7 @@ export class ServerSettingsService extends Context.Service<
     /** Subscribe before reading a snapshot to retain changes before lazy stream startup. */
     readonly subscribeChanges: Effect.Effect<Stream.Stream<ServerSettings>, never, Scope.Scope>;
   }
->()("@t2code/cli/serverSettings/ServerSettingsService") {
+>()("t2/serverSettings/ServerSettingsService") {
   static readonly layerTest = (
     overrides: DeepPartial<ServerSettings> = {},
     managedPolicy?: ManagedPolicySummary,
@@ -587,10 +587,8 @@ const decodeLegacyProviderSettingsJsonExit = Schema.decodeUnknownExit(LegacyProv
 /**
  * An MCP server written the way other agents' configs and server docs write one, as
  * `{command, args, env}` or `{url, headers, oauth}`, read as T2's shape. Headers (often a login)
- * and the OAuth client secret read as sensitive: clients see them redacted, and saving the
- * redacted entry moves the value to the secret store.
- * OAuth client secret count as secrets, so the load moves them to the secret store and rewrites
- * the entry.
+ * and the OAuth client secret read as sensitive: clients see them redacted, saving the redacted
+ * entry moves the value to the secret store, and the load rewrites the entry.
  */
 function readMcpServerSnippet(entry: unknown): unknown {
   if (!Predicate.isObject(entry) || "transport" in entry) return entry;

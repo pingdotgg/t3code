@@ -199,7 +199,7 @@ export function ComposerEditor({
           detail:
             token.type === "context"
               ? record && "selection" in record
-                ? "at send"
+                ? gt`at send`
                 : composerChipSizeSuffix(record, messages, locale)
               : "",
           iconUri: model ? modelChipIconUri(model) : contextChipIconUri(icon),

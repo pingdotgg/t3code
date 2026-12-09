@@ -10,7 +10,7 @@ import { composerPullRequests, filesViewedReadsFamily, filesViewedReadsKey } fro
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
-import { pullRequestReviewKey } from "@t3tools/client-runtime/pull-request-review-drafts";
+import { pullRequestReviewKey } from "@t2code/client-runtime/pull-request-review-drafts";
 import { viewedOverlay, type ViewedState } from "./pullRequestFilesViewed";
 
 export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullRequestDetail | null) {

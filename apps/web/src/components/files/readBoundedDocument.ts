@@ -1,8 +1,4 @@
-import {
-  downloadError,
-  downloadWithRetry,
-  filePreviewResponseSize,
-} from "@t3tools/client-runtime/file-preview";
+import { downloadError, downloadWithRetry, filePreviewResponseSize } from "@t2code/client-runtime/file-preview";
 import { isPreviewError, PreviewError } from "./previewFailure";
 
 interface ReadOptions {

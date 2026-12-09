@@ -1,6 +1,6 @@
 import type { WorktreeSubmodules } from "@t2code/contracts/environment";
 import { MAX_HANDOFF_SUBAGENT_BRANCHES } from "@t2code/contracts/orchestratorMcp";
-import { T3_PROJECT_FILE_NAME } from "@t2code/contracts/t3ProjectFile";
+import { T2_PROJECT_FILE_NAME } from "@t2code/contracts/t2ProjectFile";
 import { VcsProcessTimeoutError } from "@t2code/contracts/vcs";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as KeyedLock from "@t2code/shared/KeyedLock";
@@ -201,7 +201,7 @@ export class HandoffGit extends Context.Service<
       HandoffGitError
     >;
   }
->()("@t2code/cli/peer/handoff/HandoffGit") {}
+>()("t2/peer/handoff/HandoffGit") {}
 
 const IDENTITY = {
   GIT_AUTHOR_NAME: "T2 Code",
@@ -1563,12 +1563,12 @@ const make = Effect.gen(function* () {
         savedSetting != null
           ? null
           : // Read repoRoot's own HEAD so incoming bundle content cannot override destination policy.
-            yield* git(repoRoot, ["show", `HEAD:${T3_PROJECT_FILE_NAME}`], {
+            yield* git(repoRoot, ["show", `HEAD:${T2_PROJECT_FILE_NAME}`], {
               allowNonZeroExit: true,
             }).pipe(
               Effect.map((result) =>
                 result.exitCode === 0 && !result.stdoutTruncated
-                  ? parseT3ProjectFile(result.stdout)
+                  ? parseT2ProjectFile(result.stdout)
                   : null,
               ),
               Effect.orElseSucceed(() => null),

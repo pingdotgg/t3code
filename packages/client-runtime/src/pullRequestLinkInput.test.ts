@@ -201,8 +201,6 @@ describe("parsePullRequestReference", () => {
     expect(parsePullRequestReference("fj pr checkout 42")).toBe("42");
   });
 
-
-
   it("accepts glab mr checkout commands with raw numbers", () => {
     expect(parsePullRequestReference("glab mr checkout 42")).toBe("42");
   });

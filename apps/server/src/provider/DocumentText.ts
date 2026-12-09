@@ -44,7 +44,7 @@ export class DocumentText extends Context.Service<
   {
     readonly ensure: (path: string) => Effect.Effect<string | undefined>;
   }
->()("@t2code/cli/provider/DocumentText") {}
+>()("t2/provider/DocumentText") {}
 
 export const makeAttachmentTextPreparer = Effect.fn("DocumentText.makeAttachmentTextPreparer")(
   function* () {

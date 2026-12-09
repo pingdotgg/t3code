@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- structural identities use the platform cryptographic generator.
+// oxlint-disable effecttsgo/node-builtin-import -- structural identities use the platform cryptographic generator.
 import * as NodeCrypto from "node:crypto";
 
 import * as C from "@t2code/contracts/spaces";
@@ -253,13 +253,11 @@ export const plan = Effect.fn("SpacesStructure.plan")(function* (
   const destination = recoveryDestination;
   if (!recovery) {
     if (source?.trash_batch_id !== null && source !== undefined) {
-      if (
-        !(
-          source.root_order === null &&
-          destination?.kind === "root" &&
-          destination.spaceId === source.space_id
-        )
-      )
+      if (!(
+        source.root_order === null &&
+        destination?.kind === "root" &&
+        destination.spaceId === source.space_id
+      ))
         yield* PageStore.assertActive(source);
     }
     if (input.target.kind === "blocks")

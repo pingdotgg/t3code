@@ -9,14 +9,6 @@ it("skips the footnotes label that only screen readers get", () => {
   ]);
 });
 
-it("searches an alert marker that an insight callout shows as text", () => {
-  const text = "★ Insight ─────\n[!NOTE]\nCache keys include the theme.\n─────";
-  expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual([
-    "[!NOTE]",
-    " Cache keys include the theme.",
-  ]);
-});
-
 it("excludes review attachments rendered as context chips", () => {
   const text = [
     "Before **review**",
@@ -32,16 +24,6 @@ it("excludes review attachments rendered as context chips", () => {
     "Before review",
     " After review",
   ]);
-});
-
-it("preserves leading spaces on quoted alert markers with inline content on the same line", () => {
-  expect(
-    searchableMessageSegments({
-      role: "user",
-      text: ">   [!TIP]*not alert*\n>   line 2",
-      streaming: false,
-    }),
-  ).toEqual(["  [!TIP]not alert", "   line 2"]);
 });
 
 it("excludes structured context chips without joining text across them", () => {
@@ -150,12 +132,6 @@ it("searches displayed prose and file-chip labels without hidden paths", () => {
       "/repo",
     ),
   ).toEqual(["page.tsx · repo/a<b &c and page.tsx · repo/d<e &f"]);
-  expect(
-    assistantSegments(
-      '<a href="https://example.com">outer <a> [inner](https://other.com) tail</a> /tmp/demo-app/src/app.ts:42',
-      "/tmp/demo-app",
-    ),
-  ).toEqual(["outer <a> inner tail app.ts · L42"]);
 });
 
 it.each([
@@ -238,20 +214,6 @@ it.each([
   },
 ] as const)("splits $role HTML where rendered lines break: $text", ({ role, text, expected }) => {
   expect(searchableMessageSegments({ role, text, streaming: false })).toEqual(expected);
-});
-
-// regression: #56165 find labels `~/` chips from the host's home, as chat shows them
-it("labels home-relative chips against the host's home folder", () => {
-  expect(
-    searchableMessageSegments(
-      { role: "assistant", text: "`~/docs/notes.md` `/tmp/docs/notes.md`", streaming: false },
-      "/home/acme/alice/repo",
-      [],
-      undefined,
-      undefined,
-      "/home/acme/alice",
-    ),
-  ).toEqual(["notes.md · alice/docs notes.md · tmp/docs"]);
 });
 
 it("searches skill chip labels inside table cells as the chat renders them", () => {

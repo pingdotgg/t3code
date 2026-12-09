@@ -267,9 +267,10 @@ class Parser {
     while (this.is(".")) {
       this.next();
       const name = this.tok;
-      if (
-        !(name.kind === "ident" || (name.kind === "kw" && ["and", "or", "not"].includes(name.text)))
-      ) {
+      if (!(
+        name.kind === "ident" ||
+        (name.kind === "kw" && ["and", "or", "not"].includes(name.text))
+      )) {
         this.unexpected(name, "a function name");
       }
       this.next();

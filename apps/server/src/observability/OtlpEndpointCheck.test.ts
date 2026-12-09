@@ -2,6 +2,7 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import type { ObservabilitySettings } from "@t2code/contracts/settings";
+import type { ObservabilitySettings } from "@t2code/contracts";
 import { DEFAULT_SIGNAL_EXPORT } from "@t2code/shared/observability";
 import * as OtelEnvironment from "@t2code/shared/otelEnvironment";
 import * as Effect from "effect/Effect";
@@ -18,6 +19,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { describe } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as OtlpEndpointCheck from "./OtlpEndpointCheck.ts";
 
 interface PostedRequest {
@@ -31,6 +33,7 @@ const checkWith = (
   status: number | null,
   overrides: Partial<ServerConfig.ServerConfig["Service"]> = {},
   httpClientLayer?: Layer.Layer<HttpClient.HttpClient>,
+  saved: Partial<ObservabilitySettings> = {},
 ) => {
   const requests: Array<PostedRequest> = [];
   const httpClient = HttpClient.make((request, _url, signal) => {
@@ -58,6 +61,7 @@ const checkWith = (
   const layer = OtlpEndpointCheck.layer.pipe(
     Layer.provide(httpClientLayer ?? Layer.succeed(HttpClient.HttpClient, httpClient)),
     Layer.provide(configLayer),
+    Layer.provide(ServerSettings.layerTest({ observability: saved })),
     Layer.provide(NodeServices.layer),
   );
   return { requests, layer };
@@ -143,8 +147,6 @@ describe("OtlpEndpointCheck", () => {
     }).pipe(Effect.provide(layer));
   });
 
-
-
   it.effect("does not send export credentials when the signal has no running endpoint", () => {
     const { requests, layer } = checkWith(200, {
       otlpLogsUrl: undefined,
@@ -187,6 +189,14 @@ describe("OtlpEndpointCheck", () => {
 
       assert.strictEqual(requests[0]?.headers["x-honeycomb-team"], "header-secret");
       assert.notInclude(JSON.stringify(recorded), "secret");
+
+      // Clients only see the redacted running URL; checking it checks the running endpoint.
+      yield* check({
+        signal: "logs",
+        url: "https://collector.example.com/v1/logs?api_key=REDACTED",
+      });
+      assert.strictEqual(requests[1]?.url, url);
+      assert.strictEqual(requests[1]?.headers["x-honeycomb-team"], "header-secret");
     }).pipe(Effect.provide(layer));
   });
 

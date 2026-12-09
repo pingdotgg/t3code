@@ -4,7 +4,7 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as Result from "effect/Result";
 
 /**
- * Shared math for T3 Connect host requests. The relay, the host CLI and every
+ * Shared math for T2 Connect host requests. The relay, the host CLI and every
  * signed-in client compute these the same way, so a client never has to trust
  * a code or fingerprint the relay sends.
  */

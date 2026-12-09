@@ -22,6 +22,8 @@ import {
   RelayMobileRegistrationScope,
   type RelayOkResponse,
   type RelayPublicClientId,
+  type RelayT2ChatLinkRequestResponse,
+  type RelayT2ChatLinkResponse,
   RelayRegisterDeviceEndpoint,
   RelayAgentActivitySnapshotEndpoint,
   RelayRegisterLiveActivityEndpoint,
@@ -420,6 +422,9 @@ export class ManagedRelayClient extends Context.Service<
       readonly clerkToken: string;
       readonly environmentId: RelayClientEnvironmentRecord["environmentId"];
     }) => Effect.Effect<RelayOkResponse, ManagedRelayClientError>;
+    readonly getT2ChatLink: (input: {
+      readonly clerkToken: string;
+    }) => Effect.Effect<RelayT2ChatLinkResponse, ManagedRelayClientError>;
     /** Pending and approved requests addressed to the signed-in account. */
     readonly listHostRequests: (input: {
       readonly clerkToken: string;
@@ -434,6 +439,12 @@ export class ManagedRelayClient extends Context.Service<
       readonly clerkToken: string;
       readonly requestId: RelayHostRequestId;
     }) => Effect.Effect<RelayHostRequest, ManagedRelayClientError>;
+    readonly createT2ChatLinkRequest: (input: {
+      readonly clerkToken: string;
+    }) => Effect.Effect<RelayT2ChatLinkRequestResponse, ManagedRelayClientError>;
+    readonly unlinkT2Chat: (input: {
+      readonly clerkToken: string;
+    }) => Effect.Effect<RelayOkResponse, ManagedRelayClientError>;
     readonly getEnvironmentStatus: (input: {
       readonly clerkToken: string;
       readonly scopes: ReadonlyArray<RelayDpopAccessTokenScope>;
@@ -592,9 +603,12 @@ function disabledManagedRelayClient(relayUrl: string): ManagedRelayClient["Servi
     ),
     linkEnvironment: unavailable("clientRuntime.managedRelay.linkEnvironment"),
     unlinkEnvironment: unavailable("clientRuntime.managedRelay.unlinkEnvironment"),
+    getT2ChatLink: unavailable("clientRuntime.managedRelay.getT2ChatLink"),
     listHostRequests: unavailable("clientRuntime.managedRelay.listHostRequests"),
     approveHostRequest: unavailable("clientRuntime.managedRelay.approveHostRequest"),
     rejectHostRequest: unavailable("clientRuntime.managedRelay.rejectHostRequest"),
+    createT2ChatLinkRequest: unavailable("clientRuntime.managedRelay.createT2ChatLinkRequest"),
+    unlinkT2Chat: unavailable("clientRuntime.managedRelay.unlinkT2Chat"),
     getEnvironmentStatus: unavailable("clientRuntime.managedRelay.getEnvironmentStatus"),
     connectEnvironment: unavailable("clientRuntime.managedRelay.connectEnvironment"),
     registerDevice: unavailable("clientRuntime.managedRelay.registerDevice"),
@@ -1041,6 +1055,42 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
           );
       },
       Effect.withSpan("clientRuntime.managedRelay.rejectHostRequest"),
+      withRelayClientTracing,
+    ),
+    getT2ChatLink: Effect.fnUntraced(
+      function* (input) {
+        return yield* client.client
+          .getT2ChatLink({ headers: bearerHeaders(input.clerkToken) })
+          .pipe(
+            Effect.mapError(relayRequestError("read linked T3 Chat account")),
+            timeoutRelayRequest("Relay T3 Chat link lookup"),
+          );
+      },
+      Effect.withSpan("clientRuntime.managedRelay.getT2ChatLink"),
+      withRelayClientTracing,
+    ),
+    createT2ChatLinkRequest: Effect.fnUntraced(
+      function* (input) {
+        return yield* client.client
+          .createT2ChatLinkRequest({ headers: bearerHeaders(input.clerkToken) })
+          .pipe(
+            Effect.mapError(relayRequestError("start T3 Chat linking")),
+            timeoutRelayRequest("Relay T3 Chat link request"),
+          );
+      },
+      Effect.withSpan("clientRuntime.managedRelay.createT2ChatLinkRequest"),
+      withRelayClientTracing,
+    ),
+    unlinkT2Chat: Effect.fnUntraced(
+      function* (input) {
+        return yield* client.client
+          .unlinkT2Chat({ headers: bearerHeaders(input.clerkToken) })
+          .pipe(
+            Effect.mapError(relayRequestError("unlink T3 Chat account")),
+            timeoutRelayRequest("Relay T3 Chat unlinking"),
+          );
+      },
+      Effect.withSpan("clientRuntime.managedRelay.unlinkT2Chat"),
       withRelayClientTracing,
     ),
     getEnvironmentStatus: Effect.fnUntraced(

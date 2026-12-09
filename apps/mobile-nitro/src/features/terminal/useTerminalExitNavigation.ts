@@ -1,4 +1,4 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { useEffect, useEffectEvent, useRef } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 

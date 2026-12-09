@@ -1,13 +1,8 @@
 import { resolveSidebarRowLayout, type SidebarRowLayout } from "../threadRowLayout.ts";
-import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
-import type { ProjectIconColor } from "@t3tools/contracts/project";
-import { foldSearchText } from "@t3tools/shared/path";
-import {
-  legacyThreadPullRequestKey,
-  resolveThreadCurrentPullRequestLink,
-  threadPullRequestKeyOf,
-  visibleThreadPullRequests,
-} from "../threadPullRequests.ts";
+import type { ThreadGroup } from "@t2code/contracts/orchestrationV2";
+import type { ProjectIconColor } from "@t2code/contracts/project";
+import { foldSearchText } from "@t2code/shared/path";
+import { legacyThreadPullRequestKey, resolveThreadCurrentPullRequestLink, threadPullRequestKeyOf, visibleThreadPullRequests } from "../threadPullRequests.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import type { ThreadListSection } from "./threadList.ts";
 

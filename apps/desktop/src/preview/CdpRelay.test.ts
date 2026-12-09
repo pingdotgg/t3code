@@ -541,5 +541,4 @@ describe("CDP relay reconnects", () => {
       extraB.sessionId,
     ]);
   });
-
 });

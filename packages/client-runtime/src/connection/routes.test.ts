@@ -1,13 +1,11 @@
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
 import * as Option from "effect/Option";
-import { mSource } from "gt-i18n";
-import type { M } from "gt-i18n";
 
 import { BearerConnectionProfile, type ConnectionCatalogEntry, type ConnectionRoute } from "./catalog.ts";
 import { pullRequestRoutingConnectionKey } from "./pullRequestRoutingPermissions.ts";
 import { BearerConnectionTarget, RelayConnectionTarget } from "./model.ts";
-import { connectionRouteId, connectionRouteKind, connectionRouteLabel, credentialConnectionId, insertRoute, entryWithRoutes, isNearbyAddress, mergeLearnedRoutes, isDirectUploadConnection, pendingRouteOrder, removedWithRelay, routeKeepsItsHost, routesAfterRemoving, sendsTokenInClear, upsertRoute, usableRoutes } from "./routes.ts";
+import { connectionRouteId, connectionRouteKind, connectionRouteLabelText, credentialConnectionId, insertRoute, entryWithRoutes, isNearbyAddress, mergeLearnedRoutes, isDirectUploadConnection, pendingRouteOrder, removedWithRelay, routeKeepsItsHost, routesAfterRemoving, sendsTokenInClear, upsertRoute, usableRoutes } from "./routes.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 
@@ -51,13 +49,13 @@ describe("connection routes", () => {
   it("classifies direct routes by address", () => {
     expect(connectionRouteKind(LAN)).toBe("lan");
     // Tailscale, Cloudflare WARP and Mesh, and other VPNs share 100.64.0.0/10.
-    expect(connectionRouteKind(direct("ip", "http://100.101.102.103:3773/"))).toBe("vpn");
-    expect(connectionRouteLabelText(direct("mesh", "http://100.96.0.1:3773/"))).toBe("VPN");
+    expect(connectionRouteKind(direct("ip", "http://100.101.102.103:3772/"))).toBe("vpn");
+    expect(connectionRouteLabelText(direct("mesh", "http://100.96.0.1:3772/"))).toBe("VPN");
     expect(connectionRouteKind(TAILNET)).toBe("tailnet");
     expect(connectionRouteKind(PUBLIC)).toBe("public");
-    expect(connectionRouteKind(direct("lo", "http://127.0.0.1:3773/"))).toBe("loopback");
-    expect(connectionRouteKind(direct("ts6", "http://[fd7a:115c:a1e0::1]:3773/"))).toBe("tailnet");
-    expect(connectionRouteLabelText(direct("ts-ip", "http://[fd7a:115c:a1e0::1]:3773/"))).toBe(
+    expect(connectionRouteKind(direct("lo", "http://127.0.0.1:3772/"))).toBe("loopback");
+    expect(connectionRouteKind(direct("ts6", "http://[fd7a:115c:a1e0::1]:3772/"))).toBe("tailnet");
+    expect(connectionRouteLabelText(direct("ts-ip", "http://[fd7a:115c:a1e0::1]:3772/"))).toBe(
       "Tailscale",
     );
     expect(connectionRouteLabelText(direct("ts-serve", "https://box.tail1234.ts.net/"))).toBe(
@@ -106,7 +104,7 @@ describe("connection routes", () => {
 
   it("translates the Tailscale HTTPS label", () => {
     const resolve: M = (encodedMsg, options) => {
-      const english = mSource(encodedMsg, options);
+      const english = mFallback(encodedMsg, options);
       return `[${english}]` as typeof english;
     };
     expect(connectionRouteLabelText(TAILNET, resolve)).toBe("[Tailscale HTTPS]");
@@ -245,7 +243,11 @@ describe("learned routes", () => {
       reported: [tailscale, mesh],
       allowInsecure: true,
     })!;
-    expect(first.map(connectionRouteLabel)).toEqual(["Tailscale", "VPN", "T2 Connect"]);
+    expect(first.map((route) => connectionRouteLabelText(route))).toEqual([
+      "Tailscale",
+      "VPN",
+      "T2 Connect",
+    ]);
 
     const corrected = mergeLearnedRoutes({
       entry: entryWithRoutes(relayOnly, first),
@@ -254,7 +256,11 @@ describe("learned routes", () => {
       allowInsecure: true,
     })!;
     expect(ids(corrected)).toEqual(ids(first));
-    expect(corrected.map(connectionRouteLabel)).toEqual(["VPN", "VPN", "T2 Connect"]);
+    expect(corrected.map((route) => connectionRouteLabelText(route))).toEqual([
+      "VPN",
+      "VPN",
+      "T2 Connect",
+    ]);
     expect(
       mergeLearnedRoutes({
         entry: entryWithRoutes(relayOnly, corrected),

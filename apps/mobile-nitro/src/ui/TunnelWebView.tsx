@@ -1,9 +1,5 @@
-import {
-  TunnelWebView as NativeTunnelWebView,
-  type TunnelLoadError,
-  type TunnelNavigation,
-} from "app-t3uikit";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { TunnelWebView as NativeTunnelWebView, type TunnelLoadError, type TunnelNavigation } from "app-t2uikit";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { type Ref, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
@@ -56,13 +52,13 @@ export interface TunnelLoadFailure {
   readonly debug: string;
   /**
    * Whether the environment itself was out of reach (`environment`), answered that nothing
-   * listens on the port (`port`), or runs a T3 Code server without the tunnel (`outdated`).
+   * listens on the port (`port`), or runs a T2 Code server without the tunnel (`outdated`).
    */
   readonly cause: TunnelFailureCause | undefined;
 }
 
 /**
- * apps/mobile's TunnelWebView (Modules/T3UIKit/src/TunnelWebView.nitro.ts): a native webview whose
+ * apps/mobile's TunnelWebView (Modules/T2UIKit/src/TunnelWebView.nitro.ts): a native webview whose
  * localhost is the environment's loopback, reached through its preview tunnel. Remount it with a
  * `key` for another environment.
  */

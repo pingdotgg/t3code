@@ -25,7 +25,7 @@ it("changes only for the platform whose native inputs changed", () => {
     write("apps/mobile-nitro/android/app/Main.kt", "one");
     write("apps/mobile-nitro/Modules/Kit/ios/Kit.swift", "one");
     write("apps/mobile-nitro/Modules/Kit/src/Kit.nitro.ts", "one");
-    // A module that links a source kept in apps/mobile, as T3Terminal does.
+    // A module that links a source kept in apps/mobile, as T2Terminal does.
     write("apps/mobile/modules/terminal/Terminal.swift", "one");
     NodeFS.symlinkSync(
       "../../../mobile/modules/terminal",

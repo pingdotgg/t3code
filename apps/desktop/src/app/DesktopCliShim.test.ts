@@ -80,6 +80,15 @@ const SLOW_SERVER = [
 // The launcher mounts only under setsid, which stock macOS and Windows lack; there it extracts instead.
 const hasSetsid = NodeChildProcess.spawnSync("setsid", ["true"]).status === 0;
 
+const isAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 const lines = (stream: NodeJS.ReadableStream) => {
   const seen: Array<string> = [];
   const waiters: Array<() => void> = [];
@@ -215,7 +224,6 @@ describe("renderCliShim", () => {
       }
     }
   });
-
 
   it("keeps the install's T2 home under sudo, unless one is set", () => {
     const root = tempRoot();

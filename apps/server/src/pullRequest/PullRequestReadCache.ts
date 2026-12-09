@@ -84,7 +84,7 @@ export class PullRequestReadCache extends Context.Service<
     ) => Effect.Effect<string, ReadError>;
     readonly invalidate: (scope: string) => Effect.Effect<void>;
   }
->()("@t2code/cli/pullRequest/PullRequestReadCache") {}
+>()("t2/pullRequest/PullRequestReadCache") {}
 
 export const make = Effect.gen(function* () {
   const backing = yield* KeyValueStore.KeyValueStore;
@@ -219,33 +219,33 @@ export const make = Effect.gen(function* () {
  * The persisted cache drops an expired entry only when it is read again, so
  * files for PRs nobody reopens would otherwise stay forever.
  */
-const pruneExpiredEntryFiles = Effect.fn("PullRequestReadCache.pruneExpiredEntryFiles")(function* (
-  directory: string,
-) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const cutoff = (yield* Clock.currentTimeMillis) - Duration.toMillis(ENTRY_FILE_MAX_AGE);
-  const entries = (yield* fileSystem.readDirectory(directory)).filter((name) =>
-    ENTRY_FILE_NAME.test(name),
-  );
-  const [, failures] = yield* Effect.partition(entries, (name) => {
-    const entryPath = path.join(directory, name);
-    return fileSystem.stat(entryPath).pipe(
-      Effect.flatMap((info) =>
-        Option.exists(info.mtime, (mtime) => mtime.getTime() < cutoff)
-          ? fileSystem.remove(entryPath)
-          : Effect.void,
-      ),
-      Effect.catchReason("PlatformError", "NotFound", () => Effect.void),
+export const pruneExpiredEntryFiles = Effect.fn("PullRequestReadCache.pruneExpiredEntryFiles")(
+  function* (directory: string) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cutoff = (yield* Clock.currentTimeMillis) - Duration.toMillis(ENTRY_FILE_MAX_AGE);
+    const entries = (yield* fileSystem.readDirectory(directory)).filter((name) =>
+      ENTRY_FILE_NAME.test(name),
     );
-  });
-  if (failures.length > 0) {
-    yield* Effect.logWarning("Failed to prune some PR cache files", {
-      failed: failures.length,
-      cause: failures[0],
+    const [, failures] = yield* Effect.partition(entries, (name) => {
+      const entryPath = path.join(directory, name);
+      return fileSystem.stat(entryPath).pipe(
+        Effect.flatMap((info) =>
+          Option.exists(info.mtime, (mtime) => mtime.getTime() < cutoff)
+            ? fileSystem.remove(entryPath)
+            : Effect.void,
+        ),
+        Effect.catchReason("PlatformError", "NotFound", () => Effect.void),
+      );
     });
-  }
-});
+    if (failures.length > 0) {
+      yield* Effect.logWarning("Failed to prune some PR cache files", {
+        failed: failures.length,
+        cause: failures[0],
+      });
+    }
+  },
+);
 
 export const layer = Layer.unwrap(
   Effect.gen(function* () {

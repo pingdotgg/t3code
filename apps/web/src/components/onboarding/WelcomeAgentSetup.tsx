@@ -1,40 +1,24 @@
 import { textDirection } from "~/textDirection";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ProviderAuthState, ProviderInstallState } from "@t3tools/contracts/providerSetup";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import type { ServerSettings } from "@t3tools/contracts/settings";
-import { resolveProviderInstanceDisplayName as agentName } from "@t3tools/client-runtime/state/provider-instance-display";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-  type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
-import { vendorInstallerNote } from "@t3tools/client-runtime/provider-install";
-import { vendorCliInstallCommand } from "@t3tools/shared/vendorCliInstall";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ProviderAuthState, ProviderInstallState } from "@t2code/contracts/providerSetup";
+import type { ServerProvider } from "@t2code/contracts/server";
+import type { ServerSettings } from "@t2code/contracts/settings";
+import { resolveProviderInstanceDisplayName as agentName } from "@t2code/client-runtime/state/provider-instance-display";
+import { thrownErrorMessage } from "@t2code/client-runtime/errors";
+import { isAtomCommandInterrupted, squashAtomCommandFailure, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
+import { vendorInstallerNote } from "@t2code/client-runtime/provider-install";
+import { vendorCliInstallCommand } from "@t2code/shared/vendorCliInstall";
 import type * as Atom from "effect/reactivity/Atom";
 import { type M, msg, T, useGT, useMessages } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import { isWebUrl } from "@t3tools/shared/url";
+import { isWebUrl } from "@t2code/shared/url";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { ensureLocalApi } from "../../localApi";
 import { cn } from "../../lib/utils";
-import {
-  agentSetupSteps,
-  enqueueSetup,
-  installOutcome,
-  isAuthRunning,
-  isInstallRunning,
-  NO_SETUP_MARKS,
-  ownInstallState,
-  welcomeSetupStep,
-  type AgentSetupMarks,
-  type AgentSetupStep,
-  type WelcomeSetupStep,
-} from "../../onboarding/welcomeSetup.logic";
+import { agentSetupSteps, enqueueSetup, installOutcome, isAuthRunning, isInstallRunning, NO_SETUP_MARKS, ownInstallState, welcomeSetupStep, type AgentSetupMarks, type AgentSetupStep, type WelcomeSetupStep } from "../../onboarding/welcomeSetup.logic";
 import { isFirstClassAgentDriver, welcomeAgentState } from "../../onboarding/welcomePage.logic";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useEnvironmentQuery } from "../../state/query";
@@ -194,7 +178,7 @@ export function useWelcomeSetup({
   const closedRef = useRef(false);
   // The sign-in method the user picked under Other ways to sign in.
   const [methods, setMethods] = useState<ReadonlyMap<ProviderInstanceId, string>>(() => new Map());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends the waits on server state when the page unmounts
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- ends the waits on server state when the page unmounts
   useEffect(() => {
     const controllers = controllersRef.current;
     closedRef.current = false;
@@ -564,7 +548,7 @@ export function SetupAgentRow({
   const name = agentName(provider);
   const state = welcomeAgentState(provider, settings);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the server's sign-in flow when its step becomes current, so the vendor's link is ready before the user presses Open
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- starts the server's sign-in flow when its step becomes current, so the vendor's link is ready before the user presses Open
   useEffect(() => {
     if (open && phase === "signIn" && authQuery.isSuccess && !isAuthRunning(auth)) {
       setup.beginSignIn(provider);

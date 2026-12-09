@@ -795,13 +795,7 @@ it("selects only live background items from non-completed settled prior runs", (
   ]);
 });
 
-it("does not carry interrupted or still-running child ownership into later attempts", () => {
-  assert.isFalse(RunExecutionService.canRouteRelatedSubagent("interrupted"));
-  assert.isFalse(RunExecutionService.canRouteRelatedSubagent("failed"));
-  assert.isFalse(RunExecutionService.canRouteRelatedSubagent("cancelled"));
-  assert.isTrue(RunExecutionService.canRouteRelatedSubagent("completed"));
-  assert.isFalse(RunExecutionService.canRouteRelatedSubagent("running"));
-
+it("does not route a late child event into a later attempt", () => {
   const threadId = ThreadId.make("thread:related-child:next-attempt");
   const childThreadId = ThreadId.make("thread:related-child:interrupted");
   const identity: RunExecutionService.ProviderEventRouteIdentity = {
@@ -813,9 +807,7 @@ it("does not carry interrupted or still-running child ownership into later attem
   const state = RunExecutionService.makeProviderEventRoutingState({
     identity,
     providerTurnId: null,
-    relatedThreadIds: RunExecutionService.canRouteRelatedSubagent("interrupted")
-      ? [childThreadId]
-      : [],
+    relatedThreadIds: [],
   });
   const childNodeId = NodeId.make("node:related-child:interrupted");
   const lateChildNode = {

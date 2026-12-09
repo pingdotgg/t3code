@@ -1,28 +1,10 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import {
-  availableScratchWorkspaceRoot,
-  getCloneDirectoryName,
-} from "@t3tools/client-runtime/operations/projects";
-import {
-  findPromptLinkProjects,
-  findPromptLinkPullRequestThread,
-  parseNewThreadLink,
-  resolvePromptLinkModelSelection,
-} from "@t3tools/client-runtime/prompt-links";
-import {
-  executeAtomQuery,
-  isAtomCommandInterrupted,
-  runAtomCommand,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  type LinkedPrompt,
-  type PromptLinkPullRequest,
-  type PromptLinkRepository,
-  promptLinkRepositoryName,
-} from "@t3tools/shared/promptLinks";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
+import { availableScratchWorkspaceRoot, getCloneDirectoryName } from "@t2code/client-runtime/operations/projects";
+import { findPromptLinkProjects, findPromptLinkPullRequestThread, parseNewThreadLink, resolvePromptLinkModelSelection } from "@t2code/client-runtime/prompt-links";
+import { executeAtomQuery, isAtomCommandInterrupted, runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { type LinkedPrompt, type PromptLinkPullRequest, type PromptLinkRepository, promptLinkRepositoryName } from "@t2code/shared/promptLinks";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
@@ -30,32 +12,17 @@ import { msg } from "gt-i18n";
 import { m } from "../../i18n/messages.ts";
 import { waitForComposerDraftsLoaded } from "../../state/composerDrafts.ts";
 import { pullRequests } from "../../state/forge.ts";
-import {
-  beginNewChat,
-  beginNewChatFromPullRequest,
-  newChatDraftAtom,
-  selectNewChatProject,
-  updateNewChat,
-} from "../../state/newChat.ts";
+import { beginNewChat, beginNewChatFromPullRequest, newChatDraftAtom, selectNewChatProject, updateNewChat } from "../../state/newChat.ts";
 import { readNewThreadProject } from "../../state/newThreadProject.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { workspaceConnections, workspaceStateAtom } from "../../state/threadList.ts";
-import {
-  environmentProjects,
-  environmentThreadShells,
-  selectThreadModel,
-} from "../../state/threads.ts";
+import { environmentProjects, environmentThreadShells, selectThreadModel } from "../../state/threads.ts";
 import { alert, showAlert } from "../../ui/uikit.ts";
 import { queueComposerDraft } from "../thread/Composer.tsx";
 import { applyLinkedPromptToThreadDraft, showPromptLinkNotice } from "./prompt-link-actions.ts";
-import {
-  latestThreadEnvironmentIds,
-  promptLinkNotice,
-  promptLinkScratchEnvironmentId,
-  stepPendingPromptLink,
-} from "./prompt-link-model.ts";
+import { latestThreadEnvironmentIds, promptLinkNotice, promptLinkScratchEnvironmentId, stepPendingPromptLink } from "./prompt-link-model.ts";
 
 type LinkedDraftRequest = {
   readonly prompt: LinkedPrompt | null;

@@ -105,7 +105,7 @@ const fixture = Effect.fn("SpacesCommentsMcpTest.fixture")(function* <A, E, R>(
     NativeIcons.layer.pipe(Layer.provide(configLayer)),
     NodeHttpPlatform.layer,
     Layer.mock(Orchestrator.OrchestratorV2)({}),
-    Layer.succeed(BuiltInDrivers.SourceControlDrivers, []),
+    Layer.succeed(BuiltInDrivers.SourceControlDrivers, BuiltInDrivers.fromInstances([])),
     Layer.succeed(Clock.Clock, clock),
   ).pipe(Layer.provideMerge(NodeServices.layer), Layer.provideMerge(NodePlatformCrypto.layer));
   const context = yield* Layer.buildWithScope(

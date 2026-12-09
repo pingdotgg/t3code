@@ -1,30 +1,10 @@
-import { errorDisplayMessage, gitCommandErrorDetail } from "@t3tools/client-runtime/errors";
-import {
-  createIssueEnvironmentAtoms,
-  createMergedIssueCandidatesAtoms,
-  createMergedIssueListAtoms,
-} from "@t3tools/client-runtime/state/issues";
-import {
-  createPullRequestEnvironmentAtoms,
-  createPullRequestStackAtomFamily,
-  editHeldPullRequestListEntries,
-  patchPullRequestListEntries,
-  pullRequestPendingEditsAtom,
-  withObservedPullRequestMergeability,
-} from "@t3tools/client-runtime/state/pull-requests";
-import {
-  type AtomCommandResult,
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type {
-  PullRequestListEntry,
-  PullRequestListInput,
-  PullRequestRef,
-  PullRequestSummary,
-} from "@t3tools/contracts/pullRequest";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
+import { createIssueEnvironmentAtoms, createMergedIssueCandidatesAtoms, createMergedIssueListAtoms } from "@t2code/client-runtime/state/issues";
+import { createPullRequestEnvironmentAtoms, createPullRequestStackAtomFamily, editHeldPullRequestListEntries, patchPullRequestListEntries, pullRequestPendingEditsAtom, withObservedPullRequestMergeability } from "@t2code/client-runtime/state/pull-requests";
+import { type AtomCommandResult, isAtomCommandInterrupted, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
+import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import type { PullRequestListEntry, PullRequestListInput, PullRequestRef, PullRequestSummary } from "@t2code/contracts/pullRequest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -34,15 +14,7 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg } from "gt-i18n";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
-import {
-  EMPTY_PULL_REQUEST_STATS_CACHE,
-  type PullRequestListPages,
-  type PullRequestStatsCache,
-  pullRequestListHead,
-  readPullRequestStat,
-  withAnsweredPullRequestStats,
-  withListedPullRequests,
-} from "../features/pull-requests/pullRequestList.ts";
+import { EMPTY_PULL_REQUEST_STATS_CACHE, type PullRequestListPages, type PullRequestStatsCache, pullRequestListHead, readPullRequestStat, withAnsweredPullRequestStats, withListedPullRequests } from "../features/pull-requests/pullRequestList.ts";
 import { type MessageResolver, m as mNow } from "../i18n/messages.ts";
 import { environmentPresentations, environmentShell } from "./environments.ts";
 import { observePullRequestSummary } from "./pullRequestObservations.ts";
@@ -297,18 +269,18 @@ export function commandError(
     return resolve(msg("The connection dropped before this finished."));
   }
   const cause = squashAtomCommandFailure(result);
-  // A Git failure's own message leads with the internal operation and folder.
-  const gitDetail = gitCommandErrorDetail(cause);
-  if (gitDetail !== null) return gitDetail;
   return cause instanceof Error
     ? (errorDisplayMessage(cause, resolve) ?? cause.message)
     : resolve(msg("The request failed. Try again."));
 }
 
-export const mergedIssueLists = createMergedIssueListAtoms(issues);
+export const mergedIssueLists = createMergedIssueListAtoms(issues, formatQueryError);
 
 /** The labels and people of every scope an issue list filter covers. */
-export const mergedIssueCandidates = createMergedIssueCandidatesAtoms(issues.candidates);
+export const mergedIssueCandidates = createMergedIssueCandidatesAtoms(
+  issues.candidates,
+  formatQueryError,
+);
 
 export interface ForgeEnvironment {
   readonly environmentId: EnvironmentId;

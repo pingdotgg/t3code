@@ -133,7 +133,7 @@ const fixture = Effect.fn("SpacesAssetsPublicTest.fixture")(
         NodeHttpPlatform.layer,
         // Legacy non-Spaces branches are outside this fixture; the actual Spaces service/files/SQL are used.
         Layer.mock(Orchestrator.OrchestratorV2)({}),
-        Layer.succeed(BuiltInDrivers.SourceControlDrivers, []),
+        Layer.succeed(BuiltInDrivers.SourceControlDrivers, BuiltInDrivers.fromInstances([])),
         Layer.succeed(Clock.Clock, clock),
         Layer.effect(HttpMiddleware.TracerDisabledWhen, HttpMiddleware.TracerDisabledWhen).pipe(
           ServerHttp.withUntracedRequests,

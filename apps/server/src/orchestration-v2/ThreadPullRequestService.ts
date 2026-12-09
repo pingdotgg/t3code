@@ -37,7 +37,7 @@ class ThreadPullRequestServiceV2 extends Context.Service<
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
     readonly drain: Effect.Effect<void>;
   }
->()("@t2code/cli/orchestration-v2/ThreadPullRequestService/ThreadPullRequestServiceV2") {}
+>()("t2/orchestration-v2/ThreadPullRequestService/ThreadPullRequestServiceV2") {}
 
 function samePullRequest(
   left: ThreadLinkedPullRequest | null | undefined,
@@ -94,7 +94,7 @@ const resolveProjectForPullRequestDiscovery = Effect.fn(
   };
 });
 
-function projectWorkspaceMatchesSnapshot(
+export function projectWorkspaceMatchesSnapshot(
   currentProject: Option.Option<Pick<OrchestrationProjectShell, "workspaceRoot">>,
   expectedWorkspaceRoot: string,
 ): boolean {

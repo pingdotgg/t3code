@@ -1,12 +1,8 @@
-import { ManagedRelay } from "@t3tools/client-runtime/relay";
-import { createRuntimeCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { resolveThreadAlertKinds } from "@t3tools/client-runtime/state/thread-alert-kinds";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type {
-  RelayAgentActivitySnapshotResponse,
-  RelayDeviceRegistrationRequest,
-  RelayLiveActivityRegistrationRequest,
-} from "@t3tools/contracts/relay";
+import { ManagedRelay } from "@t2code/client-runtime/relay";
+import { createRuntimeCommand, runAtomCommand } from "@t2code/client-runtime/state/runtime";
+import { resolveThreadAlertKinds } from "@t2code/client-runtime/state/thread-alert-kinds";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { RelayAgentActivitySnapshotResponse, RelayDeviceRegistrationRequest, RelayLiveActivityRegistrationRequest } from "@t2code/contracts/relay";
 import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -16,16 +12,12 @@ import { loadDeviceId, loadOrCreateDeviceId } from "../../connection/backgroundA
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { m } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
-import { t3Platform } from "../../platform/native.ts";
+import { t2Platform } from "../../platform/native.ts";
 import { markStartupPhase } from "../../platform/startupTrace.ts";
 import { loadPreferences, readPreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
-import {
-  AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS,
-  agentActivityText,
-  publishAgentActivityWidget,
-} from "../../widgets/agentActivityWidget.ts";
+import { AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS, agentActivityText, publishAgentActivityWidget } from "../../widgets/agentActivityWidget.ts";
 
 export interface PushRegistrationState {
   readonly status: "unknown" | "pending" | "registered" | "failed";
@@ -112,7 +104,7 @@ function setState(next: PushRegistrationState): void {
 function readPushToken(): Promise<string | null> {
   return new Promise((resolve) => {
     const timer = setTimeout(() => resolve(lastPushToken), PUSH_TOKEN_WAIT_MS);
-    t3Platform()
+    t2Platform()
       .registerForPushNotifications()
       .then(
         (token) => {
@@ -131,7 +123,7 @@ function isLiveActivitiesEnabled(): boolean {
 }
 
 function appUrlScheme(bundleId: string): string {
-  return bundleId.endsWith(".dev") ? "t3nitro-dev" : "t3nitro";
+  return bundleId.endsWith(".dev") ? "t2nitro-dev" : "t2nitro";
 }
 
 /** Resolves false only when the relay rejected this registration. */
@@ -143,13 +135,13 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<boolean> 
   await loadPreferences();
   if (expected !== generation) return true;
   const liveActivitiesEnabled = overrideLiveActivities ?? isLiveActivitiesEnabled();
-  const build = t3Platform().getAppBuild();
+  const build = t2Platform().getAppBuild();
   const isAndroid = build.apsEnvironment === "";
   const deviceId = loadOrCreateDeviceId();
 
   if (isAndroid) {
     try {
-      t3Platform().configureAndroidAgentNotifications(
+      t2Platform().configureAndroidAgentNotifications(
         deviceId,
         current.accountId,
         appUrlScheme(build.bundleId),
@@ -160,7 +152,7 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<boolean> 
     }
   }
 
-  const permission = await t3Platform().getNotificationPermission();
+  const permission = await t2Platform().getNotificationPermission();
   // Android FCM data delivery is independent of notification permission; iOS requires permission.
   const pushToken = permission === "granted" || isAndroid ? await readPushToken() : null;
   // Read after the waits above so a switch flipped meanwhile is what gets sent.
@@ -169,7 +161,7 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<boolean> 
   const payload: RelayDeviceRegistrationRequest = isAndroid
     ? {
         deviceId,
-        // oxlint-disable-next-line t3code/no-untranslated-copy -- stored by the relay as the device's name
+        // oxlint-disable-next-line t2code/no-untranslated-copy -- stored by the relay as the device's name
         label: build.deviceName.trim() || "Android device",
         platform: "android",
         androidApiLevel: Number.isFinite(parsedMajor) ? Math.max(parsedMajor, 24) : 26,
@@ -184,7 +176,7 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<boolean> 
       }
     : {
         deviceId,
-        // oxlint-disable-next-line t3code/no-untranslated-copy -- stored by the relay as the device's name
+        // oxlint-disable-next-line t2code/no-untranslated-copy -- stored by the relay as the device's name
         label: build.deviceName.trim() || "iOS device",
         platform: "ios",
         iosMajorVersion: Number.isFinite(parsedMajor) ? Math.max(parsedMajor, 18) : 18,
@@ -276,7 +268,7 @@ function ensureLiveActivityTokenListener(): void {
   if (liveActivityTokenListenerInstalled || Platform.OS !== "ios") return;
   liveActivityTokenListenerInstalled = true;
   try {
-    t3Platform().setLiveActivityPushTokenListener((_activityId, pushToken) => {
+    t2Platform().setLiveActivityPushTokenListener((_activityId, pushToken) => {
       if (pushToken) void registerLiveActivityTokenWithRelay(pushToken).catch(() => undefined);
     });
   } catch {
@@ -331,7 +323,7 @@ async function reconcileAgentActivityAndLiveActivities(): Promise<void> {
     return;
   }
 
-  const platform = t3Platform();
+  const platform = t2Platform();
   try {
     platform.dismissEndedAgentLiveActivities();
   } catch {}
@@ -407,12 +399,12 @@ export function armLiveActivityForLocalWork(input: {
 
   void (async () => {
     try {
-      const platform = t3Platform();
+      const platform = t2Platform();
       if (platform.getActiveAgentLiveActivityIds().length > 0) return;
       const nowIso = new Date().toISOString();
       const props = {
         text: agentActivityText(1, m),
-        title: "T3 Code",
+        title: "T2 Code",
         subtitle: m(msg("Agent work in progress")),
         activeCount: 1,
         updatedAt: nowIso,
@@ -482,7 +474,7 @@ export async function updateLiveActivityRegistrationPreference(enabled: boolean)
   acceptedSignature = null;
   if (!enabled && Platform.OS === "ios") {
     try {
-      await t3Platform().endAllAgentLiveActivities();
+      await t2Platform().endAllAgentLiveActivities();
     } catch {}
   }
   if (session === null) return;
@@ -492,13 +484,13 @@ export async function updateLiveActivityRegistrationPreference(enabled: boolean)
   }
 }
 
-/** Reads a fresh Clerk relay token from the active T3 Connect session, or null when signed out. */
+/** Reads a fresh Clerk relay token from the active T2 Connect session, or null when signed out. */
 export async function readPushSessionClerkToken(): Promise<string | null> {
   if (session === null) return null;
   return session.readClerkToken().catch(() => null);
 }
 
-/** Follows the T3 Connect session: registers on sign-in, stops on sign-out. */
+/** Follows the T2 Connect session: registers on sign-in, stops on sign-out. */
 export function setPushRegistrationSession(next: PushRegistrationSession | null): void {
   const sameAccount = next !== null && session !== null && next.accountId === session.accountId;
   session = next;
@@ -524,10 +516,10 @@ export function setPushRegistrationSession(next: PushRegistrationSession | null)
     stopForegroundListener = null;
     if (Platform.OS === "android") {
       try {
-        t3Platform().clearAndroidAgentNotifications();
+        t2Platform().clearAndroidAgentNotifications();
       } catch {}
     } else if (Platform.OS === "ios") {
-      void t3Platform()
+      void t2Platform()
         .endAllAgentLiveActivities()
         .catch(() => undefined);
     }
@@ -567,12 +559,12 @@ function toPermission(value: string): NotificationPermission {
 }
 
 export async function readNotificationPermission(): Promise<NotificationPermission> {
-  return toPermission(await t3Platform().getNotificationPermission());
+  return toPermission(await t2Platform().getNotificationPermission());
 }
 
 /** Asks for notification access when undetermined, and registers the token once granted. */
 export async function requestNotificationPermission(): Promise<NotificationPermission> {
-  const permission = toPermission(await t3Platform().requestNotificationPermission());
+  const permission = toPermission(await t2Platform().requestNotificationPermission());
   if (permission === "granted") await refreshPushRegistration();
   return permission;
 }

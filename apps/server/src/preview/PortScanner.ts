@@ -86,7 +86,7 @@ export class PortDiscovery extends Context.Service<
      */
     readonly hasAgentServerForThreads: (threadIds: ReadonlySet<ThreadId>) => Effect.Effect<boolean>;
   }
->()("@t2code/cli/preview/PortScanner/PortDiscovery") {}
+>()("t2/preview/PortScanner/PortDiscovery") {}
 
 /**
  * Agents launch with this set to their thread, and every job they start inherits it, so a

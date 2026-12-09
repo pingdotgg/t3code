@@ -1,14 +1,10 @@
-import { orderDiffFilesForReview } from "@t3tools/client-runtime/diff-file-order";
-import type { PullRequestDiffResult } from "@t3tools/contracts/pullRequest";
+import { orderDiffFilesForReview } from "@t2code/client-runtime/diff-file-order";
+import type { PullRequestDiffResult } from "@t2code/contracts/pullRequest";
 
 import { msg } from "gt-i18n";
 
 import { m, type MessageResolver } from "../../i18n/messages.ts";
-import {
-  buildReviewParsedDiff,
-  type ReviewParsedDiff,
-  type ReviewRenderableFile,
-} from "./reviewModel.ts";
+import { buildReviewParsedDiff, type ReviewParsedDiff, type ReviewRenderableFile } from "./reviewModel.ts";
 
 // Copied from apps/mobile's features/pull-requests, with the host's term fixed to "pull request".
 

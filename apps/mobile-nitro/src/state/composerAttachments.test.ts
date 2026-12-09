@@ -1,38 +1,18 @@
-import type { EditQueuedRunInput } from "@t3tools/client-runtime/operations";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import {
-  MessageId,
-  RunId,
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
-import { ComposerContextId } from "@t3tools/contracts/composerContext";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import type { EditQueuedRunInput } from "@t2code/client-runtime/operations";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
+import { MessageId, RunId, EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { ChatAttachmentId } from "@t2code/contracts/chatAttachment";
+import { ComposerContextId } from "@t2code/contracts/composerContext";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { formatComposerContextReference } from "@t2code/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 
-import {
-  addPastedImages,
-  addPastedTextAttachment,
-  clearDraftAttachments,
-  draftImportsPending,
-  readDraftAttachments,
-  restoreDraftAttachments,
-  takeDraftAttachments,
-  uploadAttachmentsForSend,
-} from "./composerAttachments.ts";
-import {
-  composerDraftContext,
-  readComposerDraft,
-  setComposerDraftText,
-  setNewChatTarget,
-} from "./composerDrafts.ts";
+import { addPastedImages, addPastedTextAttachment, clearDraftAttachments, draftImportsPending, readDraftAttachments, restoreDraftAttachments, takeDraftAttachments, uploadAttachmentsForSend } from "./composerAttachments.ts";
+import { composerDraftContext, readComposerDraft, setComposerDraftText, setNewChatTarget } from "./composerDrafts.ts";
 
 const {
   registry,
@@ -50,8 +30,8 @@ const {
   importAttachmentFiles: vi.fn(),
 }));
 
-vi.mock("app-t3uikit", () => ({
-  T3UIKit: vi.fn(function () {
+vi.mock("app-t2uikit", () => ({
+  T2UIKit: vi.fn(function () {
     return { importAttachmentFiles };
   }),
 }));
@@ -59,9 +39,11 @@ vi.mock("nitro-ui-core", () => ({ Platform: { OS: "ios" } }));
 vi.mock("./preferences.ts", () => ({
   readPreferences: () => ({ resizeImageAttachments: true }),
 }));
+
+vi.mock("app-t2uikit", () => ({ T2UIKit: vi.fn() }));
 vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "id",
-  t3Platform: () => ({
+  t2Platform: () => ({
     readCacheFile: async () => undefined,
     writeCacheFile: async () => {},
     uploadCacheFile,
@@ -79,7 +61,7 @@ vi.mock("./registry.ts", () => ({
   },
 }));
 vi.mock("./environments.ts", () => ({
-  environmentPresentations: { connectionPhaseAtom: (id: string) => phaseAtoms.get(id) },
+  environmentPresentations: { connectionPhaseAtom: () => phaseAtom.current },
 }));
 vi.mock("./server.ts", () => ({
   environmentSession: {
@@ -87,49 +69,30 @@ vi.mock("./server.ts", () => ({
     preparedConnectionValueAtom: () => Atom.make(Option.some({ httpBaseUrl: "http://host" })),
   },
   readEnvironmentScope: () => true,
-  serverEnvironment: { configValueAtom: (id: string) => configAtoms.get(id) },
+  serverEnvironment: { configValueAtom: () => configAtom.current },
   sessionHasScope: () => true,
 }));
-vi.mock("@t3tools/client-runtime/state/attachments", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@t3tools/client-runtime/state/attachments")>()),
+vi.mock("@t2code/client-runtime/state/attachments", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@t2code/client-runtime/state/attachments")>()),
   createAttachmentEnvironmentAtoms: () => ({}),
   runAttachmentUploadCycle,
-  verifyPersistedAttachmentUpload: () => Effect.succeed({ status: "verified" }),
 }));
 
-// One module instance for the file: re-importing it per test re-evaluates the workspace packages
-// it pulls in, which under a loaded CI runner outlasted the test timeout. Each test gets its own
-// environment and draft key instead, since the module keys all of its state by those.
-const atoms = AtomRegistry.make();
-registry.current = atoms;
-
-function environment<Phase extends string, Config>(name: string, phase: Phase, config: Config) {
-  const environmentId = EnvironmentId.make(name);
-  const phaseAtom = Atom.make<Phase>(phase).pipe(Atom.keepAlive);
-  const configAtom = Atom.make<Config | null>(config).pipe(Atom.keepAlive);
-  phaseAtoms.set(environmentId, phaseAtom);
-  configAtoms.set(environmentId, configAtom);
-  return { environmentId, phaseAtom, configAtom };
-}
-
-it("uploads a picked attachment once, after its environment has reconnected", () => {
+it("uploads a picked attachment once, after its environment has reconnected", async () => {
+  const phase = Atom.make<"reconnecting" | "connected">("reconnecting").pipe(Atom.keepAlive);
   const serverConfig = { environment: { capabilities: {} } };
-  const {
-    environmentId,
-    phaseAtom: phase,
-    configAtom: config,
-  } = environment<"reconnecting" | "connected", typeof serverConfig>(
-    "reconnect",
-    "reconnecting",
-    serverConfig,
-  );
-  runAttachmentUploadCycle.mockClear();
+  const config = Atom.make<typeof serverConfig | null>(serverConfig).pipe(Atom.keepAlive);
+  const atoms = AtomRegistry.make();
+  registry.current = atoms;
+  phaseAtom.current = phase;
+  configAtom.current = config;
   runAttachmentUploadCycle.mockReturnValue(
     Effect.succeed({ status: "uploaded", attachmentId: "uploaded" }),
   );
+  const { restoreDraftAttachments } = await import("./composerAttachments.ts");
 
   // Android drops the socket while a system picker covers the app; the pick lands before it is back.
-  restoreDraftAttachments("reconnect-draft", environmentId, [
+  restoreDraftAttachments("draft", EnvironmentId.make("env"), [
     {
       id: "attachment",
       kind: "image",
@@ -155,16 +118,23 @@ it("uploads a picked attachment once, after its environment has reconnected", ()
 });
 
 it("sends a folded paste as pasted text, and a picked file without a source", async () => {
-  const { environmentId } = environment("paste", "reconnecting", {
+  vi.resetModules();
+  const serverConfig = {
     environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
-  });
+  };
+  registry.current = AtomRegistry.make();
+  phaseAtom.current = Atom.make("reconnecting").pipe(Atom.keepAlive);
+  configAtom.current = Atom.make(serverConfig).pipe(Atom.keepAlive);
   runAttachmentUploadCycle.mockReturnValue(
     Effect.succeed({ status: "uploaded", attachmentId: "uploaded" }),
   );
+  const { addPastedTextAttachment, readDraftAttachments, uploadAttachmentsForSend } =
+    await import("./composerAttachments.ts");
+  const environmentId = EnvironmentId.make("env");
 
-  await addPastedTextAttachment({ key: "paste-draft", environmentId, text: "a long paste" });
+  await addPastedTextAttachment({ key: "draft", environmentId, text: "a long paste" });
   const result = await uploadAttachmentsForSend(environmentId, [
-    ...readDraftAttachments("paste-draft"),
+    ...readDraftAttachments("draft"),
     {
       id: "picked",
       kind: "file",

@@ -1,4 +1,4 @@
-import { type ImageViewerItem, T3UIKit } from "app-t3uikit";
+import { type ImageViewerItem, T2UIKit } from "app-t2uikit";
 import * as Base64 from "effect/encoding/Base64";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
@@ -6,10 +6,10 @@ import { Platform } from "nitro-ui-core";
 import { m } from "../i18n/messages.ts";
 import { copyText as copyPlatformText, t3Platform } from "../platform/native.ts";
 
-let native: T3UIKit | undefined;
+let native: T2UIKit | undefined;
 
 export function dismissKeyboard(): void {
-  native ??= new T3UIKit();
+  native ??= new T2UIKit();
   native.dismiss();
 }
 
@@ -20,12 +20,12 @@ export function bottomBarLine(): number | undefined {
 }
 
 export function isListScrolling(): boolean {
-  native ??= new T3UIKit();
+  native ??= new T2UIKit();
   return native.isListScrolling();
 }
 
 export function waitForScrollIdle(): Promise<void> {
-  native ??= new T3UIKit();
+  native ??= new T2UIKit();
   return native.waitForScrollIdle();
 }
 
@@ -34,30 +34,30 @@ export function chooseOption(
   title: string,
   options: ReadonlyArray<{ readonly title: string; readonly selected: boolean }>,
 ): Promise<number> {
-  native ??= new T3UIKit();
+  native ??= new T2UIKit();
   return native.chooseOption(title, [...options]);
 }
 
-/** See T3UIKit.setAlertButtonTitles. */
+/** See T2UIKit.setAlertButtonTitles. */
 export function setAlertButtonTitles(cancel: string, ok: string): void {
-  native ??= new T3UIKit();
+  native ??= new T2UIKit();
   native.setAlertButtonTitles(cancel, ok);
 }
 
-/** See T3UIKit.installComposeTab: the compose button that floats beside the tab bar. */
+/** See T2UIKit.installComposeTab: the compose button that floats beside the tab bar. */
 export function installComposeTab(
   title: string,
   systemImage: string,
   selectedSystemImages: ReadonlyArray<string>,
   onPress: () => void,
 ): void {
-  native ??= new T3UIKit();
+  native ??= new T2UIKit();
   native.installComposeTab(title, systemImage, [...selectedSystemImages], onPress);
 }
 
-/** See T3UIKit.rasterizeSvg: PNG bytes for SVG source, which Nitro's Image cannot decode. */
+/** See T2UIKit.rasterizeSvg: PNG bytes for SVG source, which Nitro's Image cannot decode. */
 export function rasterizeSvg(svg: string, pixelSize: number): Promise<ArrayBuffer> {
-  native ??= new T3UIKit();
+  native ??= new T2UIKit();
   return native.rasterizeSvg(svg, pixelSize);
 }
 
@@ -67,7 +67,7 @@ export function presentImageViewer(
   selectedIndex: number,
   onDismiss: () => void,
 ): void {
-  native ??= new T3UIKit();
+  native ??= new T2UIKit();
   const position = "{position}";
   const total = "{total}";
   native.presentImageViewer(
@@ -80,7 +80,7 @@ export function presentImageViewer(
       saved: m(msg("Saved to Photos")),
       saveFailed: m(msg("Could not save image")),
       saveFailedDetail: m(msg("Try again.")),
-      photosDenied: m(msg("Allow T3 Code to add photos in Settings.")),
+      photosDenied: m(msg("Allow T2 Code to add photos in Settings.")),
       ok: m(msg("OK")),
       counter: m(msg`${{ position }} of ${{ total }}`),
     },
@@ -90,13 +90,13 @@ export function presentImageViewer(
 
 /** Delivers the open gallery a URL that was still resolving; an empty one marks the page failed. */
 export function updateImageViewer(index: number, url: string): void {
-  native ??= new T3UIKit();
+  native ??= new T2UIKit();
   native.updateImageViewer(index, url);
 }
 
 /** A video's first frame as JPEG bytes, for an inline player's poster. */
 export function videoPoster(url: string, maxEdge: number): Promise<ArrayBuffer> {
-  native ??= new T3UIKit();
+  native ??= new T2UIKit();
   return native.videoPoster(url, maxEdge);
 }
 
@@ -111,7 +111,7 @@ export function showAlert(
   message: string,
   actions: ReadonlyArray<AlertAction> = [],
 ): Promise<number> {
-  native ??= new T3UIKit();
+  native ??= new T2UIKit();
   return native.alert(
     title,
     message,
@@ -133,15 +133,12 @@ export async function confirmAlert(input: {
   return index === 1;
 }
 
-export async function showCameraError(title: string, error: unknown): Promise<void> {
+export async function showCameraError(title: string): Promise<void> {
   native ??= new T3UIKit();
-  const microphoneDenied = String(error).includes("Microphone access was denied.");
-  if (microphoneDenied || (Platform.OS === "ios" && native.cameraPermission() === "denied")) {
+  if (Platform.OS === "ios" && native.cameraPermission() === "denied") {
     const open = await confirmAlert({
-      title: microphoneDenied ? m(msg("Microphone access")) : m(msg("Camera access needed")),
-      message: microphoneDenied
-        ? m(msg("Allow microphone access in Settings to record video with sound."))
-        : m(msg("Camera access was denied for this app. Open Settings to enable it.")),
+      title: m(msg("Camera access needed")),
+      message: m(msg("Camera access was denied for this app. Open Settings to enable it.")),
       confirmTitle: m(msg("Open Settings")),
     });
     if (open) t3Platform().openAppSettings();
@@ -162,30 +159,22 @@ export function confirm(input: {
   readonly confirmText: string;
   readonly destructive?: boolean;
 }): Promise<boolean> {
-  native ??= new T3UIKit();
+  native ??= new T2UIKit();
   return native.confirm(input.title, input.message, input.confirmText, input.destructive ?? false);
 }
 
 /** Resolves the entered text, or undefined when cancelled. */
 export function prompt(input: {
   readonly title: string;
-  readonly message?: string;
-  readonly placeholder?: string;
   readonly initialValue: string;
   readonly confirmText: string;
 }): Promise<string | undefined> {
-  native ??= new T3UIKit();
-  return native.prompt(
-    input.title,
-    input.message ?? "",
-    input.placeholder ?? "",
-    input.initialValue,
-    input.confirmText,
-  );
+  native ??= new T2UIKit();
+  return native.prompt(input.title, input.initialValue, input.confirmText);
 }
 
 /**
- * See T3UIKit.promptSecrets: masked fields kept out of autofill and password saving. Resolves the
+ * See T2UIKit.promptSecrets: masked fields kept out of autofill and password saving. Resolves the
  * values in field order, or undefined when cancelled. Send them on and drop them; never store them.
  */
 export async function promptSecrets(input: {
@@ -198,7 +187,7 @@ export async function promptSecrets(input: {
   }>;
   readonly confirmText: string;
 }): Promise<ReadonlyArray<string> | undefined> {
-  native ??= new T3UIKit();
+  native ??= new T2UIKit();
   return native.promptSecrets(input.title, input.message, [...input.fields], input.confirmText);
 }
 
@@ -228,7 +217,7 @@ export function pickDate(input: {
   readonly initial: Date;
   readonly minimum: Date;
 }): Promise<string | undefined> {
-  native ??= new T3UIKit();
+  native ??= new T2UIKit();
   return native.pickDate(
     input.title,
     input.confirmText,
@@ -239,7 +228,7 @@ export function pickDate(input: {
 
 let toastToken = 0;
 
-/** See T3UIKit.showToast. Returns a disposer that hides the toast only if it is still current. */
+/** See T2UIKit.showToast. Returns a disposer that hides the toast only if it is still current. */
 export function showToast(input: {
   readonly message: string;
   readonly actionTitle: string;
@@ -247,7 +236,7 @@ export function showToast(input: {
   readonly onAction: () => void;
   readonly onDismiss: () => void;
 }): () => void {
-  native ??= new T3UIKit();
+  native ??= new T2UIKit();
   const token = ++toastToken;
   native.showToast(
     input.message,
@@ -269,62 +258,58 @@ export function showToast(input: {
 
 export function hideToast(): void {
   toastToken += 1;
-  native ??= new T3UIKit();
+  native ??= new T2UIKit();
   native.hideToast();
 }
 
-/** See T3UIKit.preloadSymbols. */
+/** See T2UIKit.preloadSymbols. */
 export function preloadSymbols(
   symbols: ReadonlyArray<{ readonly name: string; readonly size: number; readonly color: string }>,
 ): void {
-  native ??= new T3UIKit();
+  native ??= new T2UIKit();
   native.preloadSymbols([...symbols]);
 }
 
-/** See T3UIKit's frame hitch recording: dropped frames and the list binds inside them. */
+/** See T2UIKit's frame hitch recording: dropped frames and the list binds inside them. */
 export const hitchRecorder = {
-  isOn: (): boolean => (native ??= new T3UIKit()).isHitchRecording(),
-  set: (enabled: boolean): void => (native ??= new T3UIKit()).setHitchRecording(enabled),
-  report: (): string => (native ??= new T3UIKit()).hitchReport(),
-  clear: (): void => (native ??= new T3UIKit()).clearHitches(),
+  isOn: (): boolean => (native ??= new T2UIKit()).isHitchRecording(),
+  set: (enabled: boolean): void => (native ??= new T2UIKit()).setHitchRecording(enabled),
+  report: (): string => (native ??= new T2UIKit()).hitchReport(),
+  clear: (): void => (native ??= new T2UIKit()).clearHitches(),
 };
 
 export function impactHaptic(): void {
-  native ??= new T3UIKit();
+  native ??= new T2UIKit();
   native.impactHaptic();
 }
 
-/** See T3UIKit.setFocusedTextSelection: places the focused input's caret after a `setText`. */
+/** See T2UIKit.setFocusedTextSelection: places the focused input's caret after a `setText`. */
 export function setFocusedTextSelection(start: number, end: number = start): void {
-  native ??= new T3UIKit();
+  native ??= new T2UIKit();
   native.setFocusedTextSelection(start, end);
 }
 
-/**
- * See T3UIKit.setComposeTabHidden and setComposeFabShown: hides the tab bar while a tab has a
- * screen pushed, and shows Android's compose FAB on every tab, like apps/mobile and iOS.
- */
+/** See T2UIKit.setComposeTabHidden: hides the floating tab bar while a tab has a screen pushed. */
 export function setComposeTabHidden(hidden: boolean): void {
-  native ??= new T3UIKit();
+  native ??= new T2UIKit();
   native.setComposeTabHidden(hidden);
-  native.setComposeFabShown(true);
 }
 
-/** See T3UIKit.setAndroidNavigationStyle: syncs the native chrome palette. */
+/** See T2UIKit.setAndroidNavigationStyle: syncs the native chrome palette. */
 export function setAndroidNavigationStyle(style: string): void {
-  native ??= new T3UIKit();
+  native ??= new T2UIKit();
   native.setAndroidNavigationStyle(style);
 }
 
-/** See T3UIKit.chromePosture. */
+/** See T2UIKit.chromePosture. */
 export function getChromePosture(): string {
-  native ??= new T3UIKit();
+  native ??= new T2UIKit();
   return native.chromePosture();
 }
 
-/** See T3UIKit.setOnChromePostureChanged. */
+/** See T2UIKit.setOnChromePostureChanged. */
 export function setOnChromePostureChanged(listener: ((posture: string) => void) | undefined): void {
-  native ??= new T3UIKit();
+  native ??= new T2UIKit();
   native.setOnChromePostureChanged(listener);
 }
 
@@ -335,7 +320,7 @@ export function confirmAction(input: {
   readonly actionTitle: string;
   readonly destructive?: boolean;
 }): Promise<boolean> {
-  native ??= new T3UIKit();
+  native ??= new T2UIKit();
   return native.confirm(
     input.title,
     input.message ?? "",
@@ -351,13 +336,13 @@ export function copyText(text: string): void {
 
 /** The system share sheet for a link. */
 export function shareUrl(url: string): void {
-  native ??= new T3UIKit();
+  native ??= new T2UIKit();
   native.shareURL(url);
 }
 
 /** The system share sheet for bytes as a file; resolves whether the user shared or saved it. */
 export function shareFile(bytes: Uint8Array, fileName: string): Promise<boolean> {
-  native ??= new T3UIKit();
+  native ??= new T2UIKit();
   return native.shareFile(Base64.encode(bytes), fileName);
 }
 
@@ -386,27 +371,27 @@ export function mediaLibraryKind(mimeType: string): "image" | "video" | null {
   return null;
 }
 
-/** Saves an image or video URL to Photos on iOS, or Pictures/Movies/T3 Code on Android. */
+/** Saves an image or video URL to Photos on iOS, or Pictures/Movies/T2 Code on Android. */
 export function saveToMediaLibrary(
   url: string,
   mimeType: string,
   name: string,
   toastMessage = "",
 ): Promise<void> {
-  native ??= new T3UIKit();
+  native ??= new T2UIKit();
   return native.saveToMediaLibrary(url, baseMimeType(mimeType), name, toastMessage);
 }
 
-/** See T3UIKit.setHardwareKeyboardCommands. */
+/** See T2UIKit.setHardwareKeyboardCommands. */
 export function setHardwareKeyboardCommands(
   enabledCommands: ReadonlyArray<string>,
   onCommand: ((command: string) => void) | undefined,
 ): void {
-  native ??= new T3UIKit();
+  native ??= new T2UIKit();
   native.setHardwareKeyboardCommands([...enabledCommands], onCommand);
 }
 
-/** See T3UIKit.showVoicePill. */
+/** See T2UIKit.showVoicePill. */
 export function showVoicePill(input: {
   readonly phase: string;
   readonly label: string;
@@ -417,7 +402,7 @@ export function showVoicePill(input: {
   readonly onStop: () => void;
   readonly onRetry: () => void;
 }): void {
-  native ??= new T3UIKit();
+  native ??= new T2UIKit();
   native.showVoicePill(
     input.phase,
     input.label,
@@ -430,8 +415,8 @@ export function showVoicePill(input: {
   );
 }
 
-/** See T3UIKit.hideVoicePill. */
+/** See T2UIKit.hideVoicePill. */
 export function hideVoicePill(): void {
-  native ??= new T3UIKit();
+  native ??= new T2UIKit();
   native.hideVoicePill();
 }

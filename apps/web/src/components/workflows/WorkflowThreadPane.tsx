@@ -22,7 +22,7 @@ import { LinkedThread } from "../chat/LinkedThreadPane";
 import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
 
 /** Opens the thread as a full thread view; `linked` reads it through `viaEnvironmentId`. */
-function useOpenThreadPage(): (
+export function useOpenThreadPage(): (
   threadRef: ScopedThreadRef,
   viaEnvironmentId?: EnvironmentId,
 ) => void {
@@ -40,6 +40,16 @@ function useOpenThreadPage(): (
  * An agent step's thread beside its run: the same chat as anywhere, composer included, so a
  * person can read what the agent did and talk to it without leaving the run.
  */
+/** What a transcript's tab is called: the step its agent did, or the thread's own title. */
+export function WorkflowThreadTabLabel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+  const gt = useGT();
+  const shell = useQuietThreadShell(threadRef);
+  const step = shell?.workflowRun?.step;
+  return step === undefined
+    ? (shell?.title ?? gt({ context: "fallback title of a coding agent's thread" })`Agent`)
+    : gt({ context: "tab: the agent thread of a workflow step" })`${{ step }} · transcript`;
+}
+
 export default function WorkflowThreadPane({
   viaEnvironmentId,
   threadRef,

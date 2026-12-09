@@ -1,16 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { deviceRowKey } from "@t3tools/client-runtime/access-matrix";
-import {
-  mergeUnseenConnectDevices,
-  unseenConnectDevices,
-} from "@t3tools/client-runtime/connect-device-notices";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthAccessWriteScope,
-  type AuthConnectDevice,
-  type AuthPairingLink,
-} from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { deviceRowKey } from "@t2code/client-runtime/access-matrix";
+import { mergeUnseenConnectDevices, unseenConnectDevices } from "@t2code/client-runtime/connect-device-notices";
+import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
+import { AuthAccessWriteScope, type AuthConnectDevice, type AuthPairingLink } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural } from "gt-i18n";
 import { Fragment, useEffect, useRef } from "react";
@@ -24,15 +17,10 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { showAlert } from "../../ui/uikit.ts";
 import { selectAllSettingsEnvironments } from "../settings/EnvironmentPicker.tsx";
-import {
-  type ConnectDeviceApprovalPrompt,
-  connectDeviceApprovalPrompts,
-  createApprovalPromptQueue,
-  describeConnectDevice,
-} from "./connectDeviceApproval.ts";
+import { type ConnectDeviceApprovalPrompt, connectDeviceApprovalPrompts, createApprovalPromptQueue, describeConnectDevice } from "./connectDeviceApproval.ts";
 
 /**
- * apps/mobile's ConnectDeviceApprovalCoordinator: asks to approve T3 Connect devices waiting on
+ * apps/mobile's ConnectDeviceApprovalCoordinator: asks to approve T2 Connect devices waiting on
  * hosts that require it and this phone manages, and alerts on devices that got in on hosts that
  * do not.
  */
@@ -174,7 +162,7 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, an
           ),
       notice.devices.length === 1
         ? m(
-            msg`${{ device: firstDevice }} connected through ${{ product: "T3 Connect" }}. If this was not you, revoke it in Settings → Sharing & access.`,
+            msg`${{ device: firstDevice }} connected through ${{ product: "T2 Connect" }}. If this was not you, revoke it in Settings → Sharing & access.`,
           )
         : m(
             msg`${plural(
@@ -183,7 +171,7 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((_notice, an
                 one: part`${{ count: notice.devices.length }} device`,
                 other: part`${{ count: notice.devices.length }} devices`,
               },
-            )} connected through ${{ product: "T3 Connect" }}. If this was not you, revoke them in Settings → Sharing & access.`,
+            )} connected through ${{ product: "T2 Connect" }}. If this was not you, revoke them in Settings → Sharing & access.`,
           ),
       [
         {

@@ -1,15 +1,9 @@
 import { RegistryContext } from "@effect/atom-react";
-import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  AuthProvidersManageScope,
-  AuthTerminalOperateScope,
-  type AuthSessionState,
-} from "@t3tools/contracts/auth";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ProviderAuthState, ProviderInstallState } from "@t3tools/contracts/providerSetup";
-import type { ServerProvider } from "@t3tools/contracts/server";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope, AuthProvidersManageScope, AuthTerminalOperateScope, type AuthSessionState } from "@t2code/contracts/auth";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ProviderAuthState, ProviderInstallState } from "@t2code/contracts/providerSetup";
+import type { ServerProvider } from "@t2code/contracts/server";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -41,7 +35,7 @@ const state = vi.hoisted(() => ({
   openExternal: vi.fn(),
 }));
 
-vi.mock(import("@t3tools/client-runtime/state/session"), async (original) => {
+vi.mock(import("@t2code/client-runtime/state/session"), async (original) => {
   const actual = await original();
   return {
     ...actual,

@@ -1,32 +1,15 @@
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { resolveEnvironmentMachineKind } from "@t2code/contracts/server";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import * as Option from "effect/Option";
 import * as Speech from "expo-speech";
 import { plural, part, T, useGT } from "gt-react-native";
 import { ScrollView, TextInput, View } from "react-native";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  CloudSpeechSynthesisProvider,
-  READ_ALOUD_LABELS,
-  READ_ALOUD_SPEEDS,
-  EMPTY_SPEECH_SYNTHESIS_CATALOG,
-  WORD_TIMING_MODEL_ID,
-  type ReadAloudSettings,
-  type SpeechSynthesisCatalog,
-} from "@t3tools/contracts/readAloud";
-import { CLOUD_SPEECH_PROVIDER_NAMES, type CloudSpeechKeys } from "@t3tools/contracts/speech";
-import {
-  cancelSpeechSynthesisModelDownload,
-  downloadSpeechSynthesisModel,
-  getCloudSpeechKeys,
-  getSpeechSynthesisModels,
-  isSpeechModelBusyError,
-  removeSpeechSynthesisModel,
-  setCloudSpeechKey,
-  speechModelDownloadErrorDetail,
-} from "@t3tools/client-runtime/voice-input";
+import { AuthSettingsWriteScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { CloudSpeechSynthesisProvider, READ_ALOUD_LABELS, READ_ALOUD_SPEEDS, EMPTY_SPEECH_SYNTHESIS_CATALOG, WORD_TIMING_MODEL_ID, type ReadAloudSettings, type SpeechSynthesisCatalog } from "@t2code/contracts/readAloud";
+import { CLOUD_SPEECH_PROVIDER_NAMES, type CloudSpeechKeys } from "@t2code/contracts/speech";
+import { cancelSpeechSynthesisModelDownload, downloadSpeechSynthesisModel, getCloudSpeechKeys, getSpeechSynthesisModels, isSpeechModelBusyError, removeSpeechSynthesisModel, setCloudSpeechKey, speechModelDownloadErrorDetail } from "@t2code/client-runtime/voice-input";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -56,7 +39,7 @@ export function ReadAloudSection() {
   const { environments } = useEnvironments();
 
   const [sheet, setSheet] = useState<"source" | "model" | "voice" | "speed" | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The preview belongs to this screen, so leaving it stops the sample.
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- The preview belongs to this screen, so leaving it stops the sample.
   useEffect(
     () => () => {
       if (readAloudController.getSnapshot().id === "preview") readAloudController.stop();
@@ -112,7 +95,7 @@ export function ReadAloudSection() {
     void savePreferences({ readAloud });
   };
   const cloud = catalog.apiKeyProvider !== null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read installed system voices from the native speech engine.
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- Read installed system voices from the native speech engine.
   useEffect(() => {
     let mounted = true;
     void Speech.getAvailableVoicesAsync().then(
@@ -125,7 +108,7 @@ export function ReadAloudSection() {
       mounted = false;
     };
   }, []);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Load models and invalidate speech requests when their environment or provider changes.
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- Load models and invalidate speech requests when their environment or provider changes.
   useEffect(() => {
     if (!prepared || settings.provider === "system" || settings.provider === "off") return;
     const abort = new AbortController();
@@ -178,7 +161,7 @@ export function ReadAloudSection() {
     wordTiming?.state === "verifying";
   // Waits for the catalog request in flight; refreshing again would abort it.
   const refreshing = catalogState.version !== catalogVersion;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Poll the environment's download progress while it runs.
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- Poll the environment's download progress while it runs.
   useEffect(() => {
     if ((!downloading && !timingDownloading) || refreshing) return;
     const timer = setTimeout(() => setCatalogVersion((value) => value + 1), 1_000);
@@ -338,7 +321,7 @@ export function ReadAloudSection() {
                   ? readAloudController.stop()
                   : void readAloudController.start(
                       "preview",
-                      gt`This is T3 Code. Your agent’s response is ready to read aloud.`,
+                      gt`This is T2 Code. Your agent’s response is ready to read aloud.`,
                       settings,
                     )
               }

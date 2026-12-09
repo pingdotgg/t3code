@@ -29,6 +29,7 @@ import { SERVICE_LAUNCHER_CONTEXT_ENV, SERVICE_LAUNCHER_PROTOCOL } from "../clou
 import { deriveServerPaths, ensureServerDirectories } from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { acquireServerOwnership } from "../serverOwnership.ts";
+import { resolveLocalOrigin } from "../startupAccess.ts";
 import { resolveServerConfig } from "./config.ts";
 
 const deriveExplicitServerPaths = (baseDir: string, devUrl: URL | undefined) =>
@@ -667,7 +668,6 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       expect(resolveLocalOrigin(config.host, config.port)).toBe("http://127.0.0.1:50123");
     }),
   );
-
 
   it.effect("decodes percent-encoded OTLP headers from env", () =>
     Effect.gen(function* () {

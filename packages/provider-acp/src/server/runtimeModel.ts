@@ -1092,7 +1092,7 @@ export function extractMcpToolCallIdentity(
   // checked before titles so a `__` inside an argument cannot pass for a foreign server name.
   const commandCall = T2_MCP_COMMAND_CALL.exec(toolCall.command ?? "")?.groups;
   if (commandCall?.program !== undefined && !/^\s*(?:--help|-h)\s*$/.test(commandCall.args ?? "")) {
-    const commandTool = T3_MCP_TITLE_CALL.exec(commandCall.program)?.groups?.tool;
+    const commandTool = T2_MCP_TITLE_CALL.exec(commandCall.program)?.groups?.tool;
     if (commandTool === T2_MCP_TOOL_CALL_PROXY) {
       const proxied = T2_MCP_COMMAND_PROXY_ARGS.exec(commandCall.args ?? "")?.groups;
       const input = acpMcpFallbackInput(proxied?.arguments);
@@ -1311,7 +1311,7 @@ export function unreadToolCallUpdate(
 }
 
 /** Past this many tool calls with an unread notification, every tool call counts as one. */
-const MAX_UNREAD_TOOL_CALLS = 4096;
+export const MAX_UNREAD_TOOL_CALLS = 4096;
 
 /**
  * The tool calls of one provider session that had a notification dropped before it was read,

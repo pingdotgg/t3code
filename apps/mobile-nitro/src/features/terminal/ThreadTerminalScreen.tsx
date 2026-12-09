@@ -1,20 +1,9 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import {
-  createTerminalPasteSession,
-  hostPlatformFromOs,
-  resolveModifiedTerminalInput,
-  type HostPlatform,
-  type PendingModifier,
-} from "@t3tools/client-runtime/mobile-terminal-input";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { KnownTerminalSession } from "@t3tools/client-runtime/state/terminal";
-import {
-  AuthTerminalOperateScope,
-  AuthTerminalReadScope,
-  sessionGrantsScope,
-} from "@t3tools/contracts/auth";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { DEFAULT_TERMINAL_ID, type TerminalWriteInput } from "@t3tools/contracts/terminal";
+import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
+import type { KnownTerminalSession } from "@t2code/client-runtime/state/terminal";
+import { AuthTerminalOperateScope, AuthTerminalReadScope, sessionGrantsScope } from "@t2code/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { DEFAULT_TERMINAL_ID, type TerminalWriteInput } from "@t2code/contracts/terminal";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { useMemo, useRef, useState } from "react";
@@ -22,28 +11,15 @@ import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navi
 import { Text, View } from "nitro-ui-renderer";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
-import { randomUUID, t3Platform } from "../../platform/native.ts";
+import { randomUUID, t2Platform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
-import {
-  MAX_TERMINAL_FONT_SIZE,
-  MIN_TERMINAL_FONT_SIZE,
-  normalizeTerminalFontSize,
-  TERMINAL_FONT_SIZE_STEP,
-} from "../../state/preferences.logic.ts";
+import { MAX_TERMINAL_FONT_SIZE, MIN_TERMINAL_FONT_SIZE, normalizeTerminalFontSize, TERMINAL_FONT_SIZE_STEP } from "../../state/preferences.logic.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, readEnvironmentScope } from "../../state/server.ts";
-import {
-  terminalEnvironment,
-  useAttachedTerminalSession,
-  useKnownTerminalSessions,
-} from "../../state/terminal.ts";
-import {
-  environmentThreadDetails,
-  environmentThreadShells,
-  projectAtomOrNone,
-} from "../../state/threads.ts";
+import { terminalEnvironment, useAttachedTerminalSession, useKnownTerminalSessions } from "../../state/terminal.ts";
+import { environmentThreadDetails, environmentThreadShells, projectAtomOrNone } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { EnvironmentConnectionNotice } from "../../ui/EnvironmentConnectionNotice.tsx";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -51,27 +27,13 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 import { alert, confirm } from "../../ui/uikit.ts";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { useTheme } from "../../ui/theme.ts";
-import {
-  type PendingTerminalLaunch,
-  takePendingTerminalLaunch,
-  useInitialTerminalLaunchLocation,
-} from "./terminalLaunchContext.ts";
-import {
-  basename,
-  buildTerminalMenuSessions,
-  getTerminalStatusLabel,
-  nextOpenTerminalId,
-  previousLiveTerminalId,
-  resolveTerminalSessionLabel,
-  type TerminalMenuSession,
-} from "./terminalMenu.ts";
+import { hostPlatformFromOs, type HostPlatform, type PendingModifier, resolveModifiedTerminalInput } from "./terminalInput.ts";
+import { type PendingTerminalLaunch, takePendingTerminalLaunch, useInitialTerminalLaunchLocation } from "./terminalLaunchContext.ts";
+import { basename, buildTerminalMenuSessions, getTerminalStatusLabel, nextOpenTerminalId, previousLiveTerminalId, resolveTerminalSessionLabel, type TerminalMenuSession } from "./terminalMenu.ts";
+import { createTerminalPasteSession } from "./terminalPaste.ts";
 import { getMobileTerminalTheme } from "./terminalTheme.ts";
 import { cacheTerminalGridSize, getCachedTerminalGridSize } from "./terminalUiState.ts";
-import {
-  type TerminalAccessoryItem,
-  TerminalSurface,
-  type TerminalSurfaceHandle,
-} from "./TerminalSurface.tsx";
+import { type TerminalAccessoryItem, TerminalSurface, type TerminalSurfaceHandle } from "./TerminalSurface.tsx";
 import { useTerminalExitNavigation } from "./useTerminalExitNavigation.ts";
 
 const DEFAULT_TERMINAL_COLS = 80;
@@ -451,7 +413,7 @@ function ThreadTerminal(props: {
         );
       },
     });
-  const readClipboard = async () => (await t3Platform().pastedText()) ?? "";
+  const readClipboard = async () => (await t2Platform().pastedText()) ?? "";
 
   const writeModifiedInput = (data: string) => {
     if (pendingModifier === null) {

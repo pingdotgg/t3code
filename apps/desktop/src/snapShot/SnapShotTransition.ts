@@ -84,7 +84,7 @@ function snapShotAnimationOverlayBounds(
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
-function snapShotAnimationDisplayBounds(
+export function snapShotAnimationDisplayBounds(
   displays: ReadonlyArray<Pick<Electron.Display, "bounds">>,
   source: Electron.Rectangle,
   destination: Electron.Rectangle,

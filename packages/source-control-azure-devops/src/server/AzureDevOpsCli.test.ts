@@ -686,7 +686,6 @@ describe("scopeAzureCliArgs", () => {
     ]);
   });
 
-
   it.each([
     ["https://dev.azure.com/acme/My%20Project/_git/My%20Repo", "https://dev.azure.com/acme"],
     ["https://user@dev.azure.com/acme/My%20Project/_git/My%20Repo", "https://dev.azure.com/acme"],

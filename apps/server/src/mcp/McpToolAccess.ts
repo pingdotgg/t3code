@@ -25,7 +25,7 @@ import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes
 import { assertBroadestAccess, assertFullAccess, assertLiveCaller, assertTargetWithinLimits, type Caller, loadCaller, readCaller, unavailable } from "./threadAccess.ts";
 
 /** Private constructors only enforce types; the token also blocks runtime construction. */
-const builtHere: unique symbol = Symbol("@t2code/cli/mcp/McpToolAccess/builtHere");
+const builtHere: unique symbol = Symbol("t2/mcp/McpToolAccess/builtHere");
 
 const refuseOutsideConstruction = (token: symbol) => {
   if (token !== builtHere) {

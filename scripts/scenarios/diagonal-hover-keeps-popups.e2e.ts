@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./t2.ts";
 
 interface Point {
   readonly x: number;
@@ -34,12 +34,12 @@ async function glide(
 test(
   "Hover cards and context submenus stay open when the pointer moves diagonally",
   WEB,
-  async ({ t3, app, browser }) => {
-    const project = await t3.project("demo");
-    await t3.thread({ project, title: "Alpha", messages: ["a"] });
-    await t3.thread({ project, title: "Bravo", messages: ["b"] });
-    const charlie = await t3.thread({ project, title: "Charlie", messages: ["c"] });
-    await t3.open(charlie);
+  async ({ t2, app, browser }) => {
+    const project = await t2.project("demo");
+    await t2.thread({ project, title: "Alpha", messages: ["a"] });
+    await t2.thread({ project, title: "Bravo", messages: ["b"] });
+    const charlie = await t2.thread({ project, title: "Charlie", messages: ["c"] });
+    await t2.open(charlie);
 
     const rowSelector = `[data-sidebar-row$=":${charlie.threadId}"]`;
     const row = browser.locator(rowSelector);

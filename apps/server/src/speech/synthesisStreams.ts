@@ -1,13 +1,5 @@
-import {
-  SPEECH_SYNTHESIS_AUDIO_PATH,
-  SpeechSynthesisError,
-  type SpeechSynthesisLevel,
-  type SpeechSynthesisProvider,
-  type SpeechSynthesisRequest,
-  type SpeechSynthesisTimings,
-  type SpeechSynthesisWord,
-} from "@t3tools/contracts/readAloud";
-import type { ServerSettingsError } from "@t3tools/contracts/settings";
+import { SPEECH_SYNTHESIS_AUDIO_PATH, SpeechSynthesisError, type SpeechSynthesisLevel, type SpeechSynthesisProvider, type SpeechSynthesisRequest, type SpeechSynthesisTimings, type SpeechSynthesisWord } from "@t2code/contracts/readAloud";
+import type { ServerSettingsError } from "@t2code/contracts/settings";
 import type * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -28,12 +20,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as CloudSpeech from "./CloudSpeech.ts";
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
 import * as SpeechAligner from "./SpeechAligner.ts";
-import {
-  MP3_ENCODER_DELAY_SAMPLES,
-  mp3Duration,
-  mp3FrameAt,
-  speechLevels,
-} from "./synthesisTimings.ts";
+import { MP3_ENCODER_DELAY_SAMPLES, mp3Duration, mp3FrameAt, speechLevels } from "./synthesisTimings.ts";
 
 // A started stream nobody opens is abandoned.
 const UNREAD_GRACE: Duration.Input = "30 seconds";
@@ -103,7 +90,7 @@ export class SpeechSynthesisStreams extends Context.Service<
       levelsAfter?: number,
     ) => Effect.Effect<SpeechSynthesisTimings>;
   }
->()("t3/speech/synthesisStreams/SpeechSynthesisStreams") {}
+>()("t2/speech/synthesisStreams/SpeechSynthesisStreams") {}
 
 const make = Effect.gen(function* () {
   const cloud = yield* CloudSpeech.CloudSpeech;

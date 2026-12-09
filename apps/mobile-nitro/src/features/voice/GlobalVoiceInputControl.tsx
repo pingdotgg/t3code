@@ -2,7 +2,7 @@ import { msg } from "gt-i18n";
 import { useEffect, useRef } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { t3Platform } from "../../platform/native.ts";
+import { t2Platform } from "../../platform/native.ts";
 import { hideVoicePill, showVoicePill } from "../../ui/uikit.ts";
 import { formatVoiceElapsed, resolveVoiceComposerPresentation } from "./voiceInputPresentation.ts";
 import { useGlobalVoiceInput } from "./voiceSession.ts";
@@ -29,11 +29,7 @@ export function GlobalVoiceInputControl() {
       ? m(msg("Saving…"))
       : (presentation.statusLabel ?? "");
   const elapsedText = formatVoiceElapsed(voice.elapsedSeconds);
-  const retryable =
-    phase === "error" && voice.state.errorCode !== "no-speech" && (openSettings || voice.canRetry);
-
-  // The hook returns a new object on every level update; the session behind it never changes.
-  const { session } = voice;
+  const retryable = phase === "error" && (openSettings || voice.canRetry);
 
   useEffect(() => {
     if (!visible) {
@@ -50,18 +46,18 @@ export function GlobalVoiceInputControl() {
       statusLabel,
       elapsedText,
       retryable,
-      onCancel: () => session.cancel(),
-      onStop: () => session.stop(),
+      onCancel: () => voice.cancel(),
+      onStop: () => voice.stop(),
       onRetry: () => {
         if (openSettings) {
-          session.cancel();
-          t3Platform().openAppSettings();
+          voice.cancel();
+          t2Platform().openAppSettings();
           return;
         }
-        void session.retry();
+        voice.retry();
       },
     });
-  }, [visible, phase, label, statusLabel, elapsedText, retryable, openSettings, session]);
+  }, [visible, phase, label, statusLabel, elapsedText, retryable, openSettings, voice]);
 
   useEffect(
     () => () => {

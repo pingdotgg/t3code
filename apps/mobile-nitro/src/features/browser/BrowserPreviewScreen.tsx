@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { normalizePreviewUrl, previewPdfAssetUrl } from "@t3tools/shared/preview";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { normalizePreviewUrl, previewPdfAssetUrl } from "@t2code/shared/preview";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -18,11 +18,7 @@ import { BrowserChrome, browserInk, RoundButton } from "./BrowserChrome.tsx";
 import { BrowserTabMenu } from "./BrowserTabMenu.tsx";
 import { browserTabTitle, browserTabUrl, latestBrowserTab } from "./browserTabs.ts";
 import { openLocalPreview } from "./openLocalPreview.ts";
-import {
-  type PreviewPictureInPictureState,
-  PreviewStream,
-  type PreviewStreamRef,
-} from "./PreviewStream.tsx";
+import { type PreviewPictureInPictureState, PreviewStream, type PreviewStreamRef } from "./PreviewStream.tsx";
 import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
 
 const NO_PICTURE_IN_PICTURE: PreviewPictureInPictureState = { supported: false, active: false };

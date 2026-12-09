@@ -1,12 +1,7 @@
-import {
-  issueAssigneeHeld,
-  issueAssigneesAfterPicks,
-  issueLabelsAfterPicks,
-  matchingIssueLabels,
-} from "@t3tools/client-runtime/issue-selection";
-import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
-import { foldSearchText } from "@t3tools/shared/path";
-import { withTextDirectionMark } from "@t3tools/shared/textDirection";
+import { issueAssigneeHeld, issueAssigneesAfterPicks, issueLabelsAfterPicks, matchingIssueLabels } from "@t2code/client-runtime/issue-selection";
+import { isSelected, toggleSelection } from "@t2code/client-runtime/pull-request-selection";
+import { foldSearchText } from "@t2code/shared/path";
+import { withTextDirectionMark } from "@t2code/shared/textDirection";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { useRoute } from "nitro-ui-navigation";

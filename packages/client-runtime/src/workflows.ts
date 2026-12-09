@@ -271,7 +271,7 @@ export function workflowRunInvolves(node: WorkflowRunNode, workflow: string): bo
  * The filter value for the questions listed as Other: asked with no kind, or with one their
  * workflow does not declare. A workflow cannot declare a blank kind.
  */
-const WORKFLOW_OTHER_KIND = "";
+export const WORKFLOW_OTHER_KIND = "";
 
 export interface WorkflowQuestionKind {
   /** The kind as its workflow declares it, or `WORKFLOW_OTHER_KIND`. */
@@ -298,7 +298,7 @@ function workflowListedKind(
 }
 
 /** The first run among these, or the runs they invoked, that itself asks a question listed under this kind. */
-function workflowRunAskingKind(
+export function workflowRunAskingKind(
   workflows: ReadonlyArray<WorkflowSummary>,
   nodes: ReadonlyArray<WorkflowRunNode>,
   kind: string,

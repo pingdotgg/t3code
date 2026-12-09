@@ -1,39 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
-import { resolveThreadReferenceCopyTarget } from "@t3tools/client-runtime/thread-reference";
+import { resolveThreadReferenceCopyTarget } from "@t2code/client-runtime/thread-reference";
 import * as Atom from "effect/reactivity/Atom";
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
-import {
-  activeNavigationRouteAtom,
-  canGoBackInActiveStack,
-  canToggleActiveInspector,
-  canToggleActiveSidebar,
-  goBackInActiveStack,
-  openNewChatWithDraft,
-  openTabDetail,
-  toggleActiveInspector,
-  toggleActiveSidebar,
-} from "../../navigation/rootNavigation.ts";
+import { activeNavigationRouteAtom, canGoBackInActiveStack, canToggleActiveInspector, canToggleActiveSidebar, goBackInActiveStack, openNewChatWithDraft, openTabDetail, toggleActiveInspector, toggleActiveSidebar } from "../../navigation/rootNavigation.ts";
 import { subscribeTabSplitLayout } from "../../navigation/splitView.ts";
 import { beginNewChat } from "../../state/newChat.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
 import { copyText, hideToast, setHardwareKeyboardCommands, showToast } from "../../ui/uikit.ts";
-import {
-  commandPaletteOpenAtom,
-  handleCommandPaletteKey,
-  openCommandPalette,
-  PALETTE_HARDWARE_COMMANDS,
-  registerCommandPaletteCommandRunner,
-} from "./CommandPalette.tsx";
-import {
-  dispatchHardwareKeyboardCommand,
-  getHardwareKeyboardCommandRegistrationVersion,
-  getRegisteredHardwareKeyboardCommands,
-  subscribeToHardwareKeyboardCommandRegistrations,
-  threadJumpHints,
-  type HardwareKeyboardCommand,
-} from "./hardwareKeyboardCommands.ts";
+import { commandPaletteOpenAtom, handleCommandPaletteKey, openCommandPalette, PALETTE_HARDWARE_COMMANDS, registerCommandPaletteCommandRunner } from "./CommandPalette.tsx";
+import { dispatchHardwareKeyboardCommand, getHardwareKeyboardCommandRegistrationVersion, getRegisteredHardwareKeyboardCommands, subscribeToHardwareKeyboardCommandRegistrations, threadJumpHints, type HardwareKeyboardCommand } from "./hardwareKeyboardCommands.ts";
 
 const NO_THREAD = Atom.make(null);
 

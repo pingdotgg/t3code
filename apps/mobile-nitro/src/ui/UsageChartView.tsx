@@ -1,4 +1,4 @@
-import { UsageChartView as NativeUsageChartView } from "app-t3uikit";
+import { UsageChartView as NativeUsageChartView } from "app-t2uikit";
 import { useLayoutEffect, useRef, useState } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 

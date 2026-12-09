@@ -477,7 +477,6 @@ describe("DesktopServerExposure", () => {
     },
   );
 
-
   it.effect("advertises loopback, LAN, and configured manual endpoints from runtime state", () =>
     withHarness(
       lanNetworkInterfaces,

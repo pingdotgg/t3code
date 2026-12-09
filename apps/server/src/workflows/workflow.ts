@@ -88,7 +88,7 @@ export class RunContext extends Context.Service<
     /** Hands out the places a pause gave back. */
     readonly placesFreed: Effect.Effect<void>;
   }
->()("@t2code/cli/workflows/workflow/RunContext") {}
+>()("t2/workflows/workflow/RunContext") {}
 
 /** What a workflow body may require: the run it is in, the engine, and somewhere to run agents. */
 export type InRun =
@@ -384,8 +384,11 @@ export const sleep = Effect.fn("workflow.sleep")(function* (
 ): Effect.fn.Return<void, never, InRun> {
   const length = durationOf(`sleep("${name}")`, duration);
   if (!Duration.isFinite(length)) {
-    throw new Error(
-      `sleep("${name}") needs a finite duration. Use wait(...) to wait without a timeout.`,
+    // A non-finite duration is a caller bug, not a recoverable failure: sleep would never wake.
+    return yield* Effect.die(
+      new Error(
+        `sleep("${name}") needs a finite duration. Use wait(...) to wait without a timeout.`,
+      ),
     );
   }
   const run = yield* claim(name);
@@ -698,7 +701,7 @@ export const wait = <A, I>(
 
 /** The pools the code running here holds a place in, and what took each. */
 const PoolsHeld = Context.Reference<ReadonlyMap<string, "within" | "concurrency">>(
-  "@t2code/cli/workflows/workflow/PoolsHeld",
+  "t2/workflows/workflow/PoolsHeld",
   { defaultValue: () => new Map() },
 );
 

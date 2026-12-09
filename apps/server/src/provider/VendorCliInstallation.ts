@@ -1,17 +1,9 @@
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
-import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import {
-  CommandResolutionCache,
-  resolveCommandPath,
-  resolveSpawnCommand,
-} from "@t3tools/shared/shell";
-import {
-  type VendorCliInstallDriver,
-  vendorCliBinary,
-  vendorCliInstallCommand,
-} from "@t3tools/shared/vendorCliInstall";
+import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
+import type { ProviderInstallState } from "@t2code/contracts/providerSetup";
+import { collectUint8StreamText } from "@t2code/provider-core/server/collectStreamText";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { CommandResolutionCache, resolveCommandPath, resolveSpawnCommand } from "@t2code/shared/shell";
+import { type VendorCliInstallDriver, vendorCliBinary, vendorCliInstallCommand } from "@t2code/shared/vendorCliInstall";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -78,7 +70,7 @@ export class VendorCliInstallation extends Context.Service<
     readonly state: (driver: VendorCliInstallDriver) => Effect.Effect<ProviderInstallState>;
     readonly changes: (driver: VendorCliInstallDriver) => Stream.Stream<ProviderInstallState>;
   }
->()("t3/provider/VendorCliInstallation") {}
+>()("t2/provider/VendorCliInstallation") {}
 
 const DISPLAY_NAMES: Record<VendorCliInstallDriver, string> = {
   claudeAgent: "Claude Code",
@@ -189,7 +181,7 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
   ) {
     const name = DISPLAY_NAMES[driver];
     const missing = () =>
-      failure(driver, "verify", `The ${name} installer finished, but T3 Code cannot find the CLI.`);
+      failure(driver, "verify", `The ${name} installer finished, but T2 Code cannot find the CLI.`);
     const executablePath = yield* resolveCommandPath(vendorCliBinary(driver), { env }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),

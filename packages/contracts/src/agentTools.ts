@@ -249,19 +249,19 @@ export const AgentMcpServerSource = Schema.Struct({
 export type AgentMcpServerSource = typeof AgentMcpServerSource.Type;
 
 /**
- * A server an agent loads from its own config, as T3 would save it. Written environment and
+ * A server an agent loads from its own config, as T2 would save it. Written environment and
  * header values stay behind: they are left empty and sensitive for the user to enter, while
  * `${NAME}` references come along as they are.
  */
 export const AgentMcpServer = Schema.Struct({
-  /** The agent's name for it, which T3 may not accept as is. */
+  /** The agent's name for it, which T2 may not accept as is. */
   name: Schema.String,
-  /** Absent when T3 can't run it: `sse` servers predate the HTTP transport T3 speaks. */
+  /** Absent when T2 can't run it: `sse` servers predate the HTTP transport T2 speaks. */
   transport: Schema.optionalKey(McpServerTransport),
   unsupported: Schema.optionalKey(Schema.Literal("sse")),
   /** Variables and headers whose written values the user enters again. */
   valuesToEnter: Schema.Array(Schema.String),
-  /** Settings T3 keeps no place for, such as a working folder or timeouts. */
+  /** Settings T2 keeps no place for, such as a working folder or timeouts. */
   dropped: Schema.Array(Schema.String),
   sources: Schema.Array(AgentMcpServerSource),
   /** Its icon as a small data URL: the one it advertises, else its site's favicon. */
@@ -283,7 +283,7 @@ const mcpServerNameBase = (name: string) =>
 const numberedMcpServerName = (base: string, suffix: number) =>
   `${base.slice(0, MCP_SERVER_NAME_MAX_CHARS - String(suffix).length - 1)}-${suffix}`;
 
-/** A name T3 accepts for a server an agent named `name`, unused among `taken`. */
+/** A name T2 accepts for a server an agent named `name`, unused among `taken`. */
 export function suggestMcpServerName(name: string, taken: ReadonlySet<string>): string {
   const base = mcpServerNameBase(name);
   const free = (candidate: string) =>

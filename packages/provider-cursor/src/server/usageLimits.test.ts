@@ -89,7 +89,7 @@ describe("Cursor usage limits", () => {
         ],
       ]);
       expect(limits.windows[0]?.usedPercent).toBe(37);
-    }),
+    }).pipe(withNodeServices),
   );
   it.effect("does not send an API key to a custom endpoint", () =>
     Effect.gen(function* () {
@@ -108,10 +108,8 @@ describe("Cursor usage limits", () => {
         expect(limits.unavailable?.reason).toBe("unsupported");
         expect(limits.unavailable?.message).toContain("default Cursor endpoint");
       }
-    }),
+    }).pipe(withNodeServices),
   );
-
-
 
   it("reports the billing-cycle length so pace can be computed", () => {
     const planUsage = { totalPercentUsed: 40, autoPercentUsed: 30, apiPercentUsed: 20 };

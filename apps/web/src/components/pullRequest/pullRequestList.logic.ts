@@ -746,7 +746,7 @@ function rankByTierThenRecency<Entry extends PullRequestListEntry>(
     .map(({ entry }) => entry);
 }
 
-function rankPullRequestsBlockedOnAuthor<Entry extends PullRequestListEntry>(
+export function rankPullRequestsBlockedOnAuthor<Entry extends PullRequestListEntry>(
   entries: ReadonlyArray<Entry>,
 ): ReadonlyArray<Entry> {
   return rankByTierThenRecency(entries, pullRequestAuthorPriority);

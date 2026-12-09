@@ -1,8 +1,8 @@
-import { createGitEnvironmentAtoms } from "@t3tools/client-runtime/state/git";
+import { createGitEnvironmentAtoms } from "@t2code/client-runtime/state/git";
 import {
   createVcsActionManager,
   createVcsEnvironmentAtoms,
-} from "@t3tools/client-runtime/state/vcs";
+} from "@t2code/client-runtime/state/vcs";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 

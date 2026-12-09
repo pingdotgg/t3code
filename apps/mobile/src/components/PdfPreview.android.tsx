@@ -1,6 +1,6 @@
 import { FilePasswordPrompt } from "../features/files/FilePasswordPrompt";
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
-import { TrackedPdfPreview, type PdfTrackingOwner } from "./TrackedPdfPreview";
+import { TrackedPdfPreview } from "./TrackedPdfPreview";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

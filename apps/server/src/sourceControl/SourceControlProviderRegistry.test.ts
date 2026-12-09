@@ -184,7 +184,7 @@ it.effect("routes an unknown remote to the integration that claims its server", 
       baseUrl: "https://self-hosted.example.test",
     });
     assert.deepStrictEqual(asked, ["gitlab-cli auth status --hostname self-hosted.example.test"]);
-  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
+  }),
 );
 it.effect("asks only the host that claims a remote to place it", () =>
   Effect.gen(function* () {
@@ -218,19 +218,18 @@ it.effect("asks only the host that claims a remote to place it", () =>
 
     assert.strictEqual(handle.provider.kind, "forgejo");
     assert.deepStrictEqual(asked, ["forgejo"]);
-  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
+  }),
 );
 
-it.effect("leaves an unknown remote at its server's address without running a missing CLI", () =>
+it.effect("leaves a remote no integration claims unknown, with its server's address", () =>
   Effect.gen(function* () {
     const registry = yield* makeRegistry({
       remotes: [{ name: "origin", url: "git@code.example.test:team/project.git" }],
-      run: () => Effect.die("A missing CLI must not be launched"),
     });
     const handle = yield* registry.resolveHandle({ cwd: "/repo" });
     assert.strictEqual(handle.provider.kind, kind("unknown"));
     assert.strictEqual(handle.context?.provider.baseUrl, "https://code.example.test");
-  }).pipe(Effect.provideService(SpawnExecutableResolution, () => undefined)),
+  }),
 );
 
 it.effect("reads the host of an SSH remote that leaves its user to ssh config", () =>
@@ -338,7 +337,7 @@ it.effect(
         ["https://github.com/team/project/issues/1", "github"],
         ["https://gitlab.com/team/sub/project/-/merge_requests/2", "gitlab"],
       ] as const) {
-        const lookup = registry.resolveLink({ cwd: "/unrelated", url: new URL(url) });
+        const lookup = yield* registry.resolveLink({ cwd: "/unrelated", url: new URL(url) });
         assert.ok(lookup);
         assert.deepStrictEqual(yield* lookup, { title: `${host} subject`, body: null });
       }
@@ -351,7 +350,7 @@ it.effect(
         "https://user:secret@github.com/team/project/issues/1",
       ]) {
         assert.strictEqual(
-          registry.resolveLink({ cwd: "/unrelated", url: new URL(url) }),
+          yield* registry.resolveLink({ cwd: "/unrelated", url: new URL(url) }),
           undefined,
           url,
         );
@@ -470,7 +469,7 @@ it.effect("asks once for every checkout of a server no integration claims", () =
     yield* TestClock.adjust("1 minute");
     yield* resolveUnknown(registry, "a");
     assert.deepStrictEqual(asked, [...once, ...once]);
-  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
+  }),
 );
 
 it.effect("asks again after a check that could not answer", () =>

@@ -81,7 +81,7 @@ function createFileSaveSession({
   return {
     change: (contents: string) => coordinatorRef.current?.change(contents),
     setup: () => {
-      const coordinator = new FileSaveCoordinator({
+      const coordinator = new FileSaveCoordinator<unknown, unknown>({
         debounceMs: FILE_SAVE_DEBOUNCE_MS,
         canPersist: () => readEnvironmentScope(environmentId, AuthFilesystemWriteScope),
         onPendingChange: (pending) => onPendingChange(relativePath, pending),

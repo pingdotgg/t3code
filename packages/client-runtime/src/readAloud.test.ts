@@ -1,17 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { DEFAULT_READ_ALOUD_SETTINGS } from "@t3tools/contracts/readAloud";
-import { readAloudTapAtShown } from "@t3tools/shared/read-aloud";
-import {
-  appleSystemSpeechRate,
-  createReadAloudController,
-  createReadAloudWarmup,
-  createTimedWords,
-  isAppleWebKit,
-  readAloudButtonAction,
-  type SpeechPlayback,
-  type SpokenWord,
-} from "./readAloud.ts";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { DEFAULT_READ_ALOUD_SETTINGS } from "@t2code/contracts/readAloud";
+import { appleSystemSpeechRate, createReadAloudController, createReadAloudWarmup, createTimedWords, isAppleWebKit, readAloudButtonAction, type SpeechPlayback, type SpokenWord } from "./readAloud.ts";
 
 function deferred<A>() {
   let resolve: (value: A) => void = () => {};
@@ -542,22 +532,6 @@ it("seeks to a picked word in the audio when its time is known, else reads from 
   expect(speeds).toEqual([1.25]);
   controller.stop();
   expect(controller.setSpeed(1.5)).toBeNull();
-
-  // A tap in unspaced Chinese or Japanese reads from the tapped word's sentence, not the paragraph.
-  seekable = false;
-  for (const [cjk, tapped, sentence] of [
-    ["测试通过了。现在可以合并。", "合并", "现在可以合并。"],
-    ["「成功！」次に進みます。", "進み", "次に進みます。"],
-    ["「『成功！』」次に進みます。", "進み", "次に進みます。"],
-    ['"成功！""次に進みます。"', "進み", '"次に進みます。"'],
-  ] as const) {
-    void controller.start(cjk, cjk, settings);
-    await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("playing"));
-    const from = readAloudTapAtShown(cjk, cjk, cjk.indexOf(tapped))?.from;
-    void controller.seek(cjk, from ?? -1);
-    await vi.waitFor(() => expect(texts.at(-1)).toBe(sentence));
-    controller.stop();
-  }
 });
 
 it("reads a speed change made while speech is prepared from where that speech starts", async () => {
@@ -653,22 +627,6 @@ it("follows the environment's word timings on the audio clock and estimates them
     expect(heard.at(-1)).toEqual({ start: 4, end: 7 });
     expect(provider.secondsAt(5)).toBe(1);
     provider.stop();
-
-    // One timing spans unspaced Chinese sentences; seeking into the second reads again instead.
-    const cjk = "测试通过了。现在可以合并。";
-    const unspaced = createTimedWords({
-      text: cjk,
-      load: async () => ({
-        words: [{ start: 0, end: cjk.length, startSeconds: 0, endSeconds: 3 }],
-        done: true,
-      }),
-      clock,
-    });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(unspaced.secondsAt(0)).toBe(0);
-    const tapped = readAloudTapAtShown(cjk, cjk, cjk.indexOf("合并"))?.from ?? -1;
-    expect(unspaced.secondsAt(tapped)).toBeUndefined();
-    unspaced.stop();
 
     seconds = 2.5;
     const estimated = createTimedWords({

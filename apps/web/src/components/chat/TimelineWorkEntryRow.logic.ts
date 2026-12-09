@@ -87,8 +87,8 @@ ${{ input: JSON.stringify(input, null, 2) }}`),
 // Look past the visible label so long destinations and inline delimiters can close.
 // This is bounded lookahead, not document-wide Markdown parity: a closing delimiter
 // or reference definition beyond this prefix remains unresolved by the parser.
-const THOUGHT_PREVIEW_SOURCE_MAX_LENGTH = 8_192;
-const THOUGHT_PREVIEW_MAX_LENGTH = 2_048;
+export const THOUGHT_PREVIEW_SOURCE_MAX_LENGTH = 8_192;
+export const THOUGHT_PREVIEW_MAX_LENGTH = 2_048;
 
 export function sliceThoughtPreviewSource(text: string): string {
   return text.slice(

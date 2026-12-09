@@ -1,26 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { PullRequestDetail } from "@t3tools/contracts/pullRequest";
-import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
+import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
+import type { PullRequestDetail } from "@t2code/contracts/pullRequest";
+import { isTestChangedFile } from "@t2code/shared/changedFileKind";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useCallback, useMemo, useState } from "react";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import {
-  commandError,
-  filesViewedReadsFamily,
-  filesViewedReadsKey,
-  formatQueryError,
-  pullRequests,
-} from "../../state/forge.ts";
+import { commandError, filesViewedReadsFamily, filesViewedReadsKey, formatQueryError, pullRequests } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import {
-  getCachedPullRequestDiffPages,
-  retainPullRequestDiffPage,
-  withWithheldFiles,
-  type PullRequestDiffPage,
-} from "../review/pullRequestDiffPages.ts";
+import { getCachedPullRequestDiffPages, retainPullRequestDiffPage, withWithheldFiles, type PullRequestDiffPage } from "../review/pullRequestDiffPages.ts";
 import type { ReviewParsedDiff } from "../review/reviewModel.ts";
 
 export type PullRequestParams = DetailRoutes["PullRequest"];

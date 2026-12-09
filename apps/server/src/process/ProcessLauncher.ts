@@ -15,13 +15,13 @@ import * as NonBlockingSpawner from "./NonBlockingSpawner.ts";
  */
 export class ProcessLauncher extends Context.Reference<{
   readonly currentPid: Effect.Effect<number | undefined>;
-}>("@t2code/cli/process/ProcessLauncher", {
+}>("t2/process/ProcessLauncher", {
   defaultValue: () => ({ currentPid: Effect.undefined }),
 }) {}
 
 // On Linux, libuv forks the whole server for every spawn and blocks the event loop while the
 // kernel copies its page tables, so commands are launched by a small long-lived helper instead.
-const make = Effect.fn("ProcessLauncher.make")(function* (responseTimeout?: Duration.Input) {
+export const make = Effect.fn("ProcessLauncher.make")(function* (responseTimeout?: Duration.Input) {
   const fallback = Context.make(
     ChildProcessSpawner.ChildProcessSpawner,
     yield* ChildProcessSpawner.ChildProcessSpawner,

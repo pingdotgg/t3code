@@ -37,7 +37,7 @@ export class VcsDriverRegistry extends Context.Service<
     ) => Effect.Effect<VcsDriverHandle | null, VcsError>;
     readonly resolve: (input: VcsDriverResolveInput) => Effect.Effect<VcsDriverHandle, VcsError>;
   }
->()("@t2code/cli/vcs/VcsDriverRegistry") {}
+>()("t2/vcs/VcsDriverRegistry") {}
 
 function normalizeDetectionKind(requestedKind: VcsDriverKind | "auto"): VcsDriverKind {
   return requestedKind === "auto" || requestedKind === "unknown" ? "git" : requestedKind;

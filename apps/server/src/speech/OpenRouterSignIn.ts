@@ -1,8 +1,4 @@
-import {
-  OpenRouterSignInError,
-  type OpenRouterSignIn as SignIn,
-  type OpenRouterSignInStatus,
-} from "@t3tools/contracts/speech";
+import { OpenRouterSignInError, type OpenRouterSignIn as SignIn, type OpenRouterSignInStatus } from "@t2code/contracts/speech";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -45,7 +41,7 @@ export class OpenRouterSignIn extends Context.Service<
     /** Where a sign-in stands, so a client can tell it finished even when a key was saved before. */
     readonly status: (state: string) => Effect.Effect<OpenRouterSignInStatus["status"]>;
   }
->()("t3/speech/OpenRouterSignIn") {}
+>()("t2/speech/OpenRouterSignIn") {}
 
 const make = Effect.gen(function* () {
   const cloud = yield* CloudSpeech.CloudSpeech;

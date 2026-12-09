@@ -1,15 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  changeBatches,
-  emptySelection,
-  isSelected,
-  matchingPullRequestLabels,
-  selectionChanges,
-  toggleSelection,
-} from "@t3tools/client-runtime/pull-request-selection";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { PullRequestLabelCandidate } from "@t3tools/contracts/pullRequest";
-import { withTextDirectionMark } from "@t3tools/shared/textDirection";
+import { changeBatches, emptySelection, isSelected, matchingPullRequestLabels, selectionChanges, toggleSelection } from "@t2code/client-runtime/pull-request-selection";
+import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
+import type { PullRequestLabelCandidate } from "@t2code/contracts/pullRequest";
+import { withTextDirectionMark } from "@t2code/shared/textDirection";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";

@@ -364,7 +364,7 @@ export function formatConnectReachable(
 }
 
 /** Sections of docs/user/t2-connect-troubleshooting.md (GitHub heading anchors). */
-const T2_CONNECT_TROUBLESHOOTING_SECTIONS = [
+export const T2_CONNECT_TROUBLESHOOTING_SECTIONS = [
   "the-hosts-tunnel-is-offline",
   "port-7844-is-blocked-on-the-host",
   "the-tunnel-works-but-t2-code-does-not-answer",

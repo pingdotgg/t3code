@@ -1,49 +1,19 @@
-import * as NodeWorkerThreads from "node:worker_threads";
-
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, it } from "@effect/vitest";
 import { CheckpointId, CheckpointRef, CheckpointScopeId, CommandId, EventId, MessageId, NodeId, ProjectId, ProviderSessionId, ProviderThreadId, ProviderTurnId, RunAttemptId, RunId, RuntimeRequestId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
 import type { OrchestrationV2DomainEvent, OrchestrationV2ExecutionNode, OrchestrationV2ProviderThread, OrchestrationV2RuntimeRequest, OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
-import * as Cause from "effect/Cause";
-import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
-import * as FileSystem from "effect/FileSystem";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
-import * as Path from "effect/Path";
-import * as Queue from "effect/Queue";
-import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
-import * as Scheduler from "effect/Scheduler";
-import * as Schema from "effect/Schema";
-import * as SqlClient from "effect/sql/SqlClient";
-import * as Statement from "effect/sql/Statement";
-import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
-import * as Tracer from "effect/Tracer";
-import { vi } from "vite-plus/test";
 
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ServerSettings from "../serverSettings.ts";
-import * as CommandReceiptStore from "./CommandReceiptStore.ts";
-import * as EffectOutbox from "./EffectOutbox.ts";
+import * as Sqlite from "../persistence/Sqlite.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
-import { LIVE_STREAM_MAX_ITEMS, LiveStreamBufferError } from "./LiveStreamBudget.ts";
 import { planProjectCommand } from "./ProjectCommands.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import * as ProjectStore from "./ProjectStore.ts";
-import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
-import * as ThreadViewers from "./ThreadViewers.ts";
-import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
-import { makeDynamicToolItem, makeMessage, makeNode, makeProviderSession, makeProviderThread, makeRun, makeThread, makeTurnItem, messageUpdatedEvent, nodeUpdatedEvent, providerThreadUpdatedEvent, runEvent, TEST_PROVIDER_DRIVER, TEST_PROVIDER_INSTANCE_ID, threadCreatedEvent, turnItemUpdatedEvent } from "../../testkit/PersistenceFixtures.ts";
+import { makeTurnItem } from "../../testkit/PersistenceFixtures.ts";
 import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
 
 const {
@@ -874,7 +844,7 @@ describe("EventSinkV2 batching and isolation", () => {
         Effect.withTracerEnabled(true),
         Effect.provideService(
           ConfigProvider.ConfigProvider,
-          ConfigProvider.fromUnknown({ T3CODE_PROVIDER_COMMIT_BATCHING: true }),
+          ConfigProvider.fromUnknown({ T2CODE_PROVIDER_COMMIT_BATCHING: true }),
         ),
       );
     },

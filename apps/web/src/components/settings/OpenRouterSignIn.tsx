@@ -1,9 +1,9 @@
-import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import type { PreparedConnection } from "@t2code/client-runtime/connection";
 import {
   finishOpenRouterSignIn,
   getOpenRouterSignInStatus,
   startOpenRouterSignIn,
-} from "@t3tools/client-runtime/voice-input";
+} from "@t2code/client-runtime/voice-input";
 import { useGT } from "gt-react";
 import { useEffect, useId, useState } from "react";
 import { ensureLocalApi } from "../../localApi";
@@ -52,7 +52,7 @@ export function OpenRouterSignIn({
   };
 
   const waitingFor = phase.kind === "waiting" ? phase.state : null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- OpenRouter finishes in another tab or the system browser; coming back is when the sign-in may have finished.
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- OpenRouter finishes in another tab or the system browser; coming back is when the sign-in may have finished.
   useEffect(() => {
     if (waitingFor === null) return;
     let checking = false;

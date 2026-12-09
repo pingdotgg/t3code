@@ -13,6 +13,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { T2ConnectHostRequests } from "../cloud/HostRequests";
 import { T3CHAT_SUBSCRIPTION_URL, TunnelUsageMeter, tunnelUpgradeCopy } from "../cloud/TunnelUsage";
 import { Button, InlineButton } from "../ui/button";
+import { useT3ChatLink } from "./useT3ChatLink";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { toastManager } from "../ui/toast";
@@ -122,6 +123,55 @@ function T2ConnectEnvironmentRow(props: {
   );
 }
 
+function T2ConnectTunnelUsage() {
+  const usage = useManagedTunnelUsage();
+  const t3Chat = useT3ChatLink();
+  const gt = useGT();
+  const m = useMessages();
+  if (usage.used === null || usage.limit === null) return null;
+  return (
+    <div className="border-t py-4">
+      <TunnelUsageMeter used={usage.used} limit={usage.limit} />
+      {usage.upgrade ? (
+        <p className="mt-2 text-xs leading-4.5 text-muted-foreground">
+          {usage.upgrade === "link" && t3Chat.linkUrl ? (
+            <T>
+              Confirm on{" "}
+              <a
+                className="underline"
+                href={t3Chat.linkUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                t3.chat
+              </a>
+              , then select Refresh.
+            </T>
+          ) : (
+            <>
+              {tunnelUpgradeCopy(usage.upgrade, m)}{" "}
+              {usage.upgrade === "link" ? (
+                <InlineButton disabled={t3Chat.pending !== null} onClick={() => void t3Chat.link()}>
+                  {t3Chat.pending === "link" ? gt`Opening…` : gt`Link T3 Chat`}
+                </InlineButton>
+              ) : (
+                <a
+                  className="underline"
+                  href={T3CHAT_SUBSCRIPTION_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <T>Upgrade on T3 Chat</T>
+                </a>
+              )}
+            </>
+          )}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export function T2ConnectUserProfilePage() {
   const environmentsState = useManagedRelayEnvironments();
   const gt = useGT();
@@ -228,7 +278,7 @@ export function T2ConnectUserProfilePage() {
         <ClerkUserProfileRefreshButton
           disabled={deregisteringEnvironmentId !== null}
           isPending={environmentsState.isPending}
-          onClick={environmentsState.refresh}
+          onClick={refreshAll}
         />
       }
     >

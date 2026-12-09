@@ -112,7 +112,7 @@ export class ThreadHandoff extends Context.Service<
     /** Settles one thread's move now: what the follower does when its turn ends. */
     readonly settle: (threadId: ThreadId) => Effect.Effect<void>;
   }
->()("@t2code/cli/peer/handoff/ThreadHandoff") {}
+>()("t2/peer/handoff/ThreadHandoff") {}
 
 const stillFenced = (threadId: ThreadId) =>
   isMovedThreadId(threadId)
@@ -616,7 +616,7 @@ const make = Effect.gen(function* () {
       .pipe(
         Effect.mapError(
           () =>
-            // oxlint-disable-next-line t3code/require-error-cause -- the request error names the signed upload URL
+            // oxlint-disable-next-line t2code/require-error-cause -- the request error names the signed upload URL
             new ThreadHandoffError({
               reason: "failed",
               message: "The linked environment stopped answering mid-upload.",

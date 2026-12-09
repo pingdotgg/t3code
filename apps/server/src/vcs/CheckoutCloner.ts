@@ -26,7 +26,7 @@ export class CheckoutCloneError extends Schema.TaggedError<CheckoutCloneError>()
  */
 export const CheckoutCloner = Context.Reference<
   ((source: string, destination: string) => Effect.Effect<void, CheckoutCloneError>) | undefined
->("@t2code/cli/vcs/CheckoutCloner", { defaultValue: () => undefined });
+>("t2/vcs/CheckoutCloner", { defaultValue: () => undefined });
 
 // A single-executable server resolves packages on disk only through `require`.
 const requireForFfi = NodeModule.createRequire(import.meta.url);

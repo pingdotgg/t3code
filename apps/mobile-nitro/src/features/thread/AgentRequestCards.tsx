@@ -1,47 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  feedbackCardPreview,
-  feedbackConversationHint,
-  feedbackPreviewFields,
-  feedbackRequestDisplay,
-  feedbackRequestFailureMessage,
-  type FeedbackRequestItem,
-  feedbackTraceLines,
-  feedbackTraceSummary,
-} from "@t3tools/client-runtime/feedback-request";
-import {
-  secretRequestAnswerInput,
-  secretRequestDisplay,
-  secretRequestFailureMessage,
-  secretRequestInputs,
-  secretRequestLink,
-  secretRequestPrivacyLabel,
-  secretRequestPrivacyNote,
-  secretRequestReference,
-  configuredSecretSources,
-  type SecretRequestItem,
-  type SecretRequestReply,
-  type SecretRequestSource,
-} from "@t3tools/client-runtime/secret-request";
-import {
-  isAtomCommandInterrupted,
-  runAtomCommand,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
-import {
-  isFeedbackRequestActivityGroup,
-  isHandoffRequestActivityGroup,
-  isLinkRequestActivityGroup,
-  isSecretRequestActivityGroup,
-  type ThreadFeedEntry,
-} from "@t3tools/client-runtime/work-log/thread-feed";
-import type { AgentFeedbackPreview } from "@t3tools/contracts/agentFeedback";
-import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
-import type { SecretProviderId } from "@t3tools/contracts/secretReference";
-import type { ServerSettings } from "@t3tools/contracts/settings";
+import { feedbackCardPreview, feedbackConversationHint, feedbackPreviewFields, feedbackRequestDisplay, feedbackRequestFailureMessage, type FeedbackRequestItem, feedbackTraceLines, feedbackTraceSummary } from "@t2code/client-runtime/feedback-request";
+import { secretRequestAnswerInput, secretRequestDisplay, secretRequestFailureMessage, secretRequestInputs, secretRequestLink, secretRequestPrivacyLabel, secretRequestPrivacyNote, secretRequestReference, configuredSecretSources, type SecretRequestItem, type SecretRequestReply, type SecretRequestSource } from "@t2code/client-runtime/secret-request";
+import { isAtomCommandInterrupted, runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { hasFeatureFlag } from "@t2code/client-runtime/state/server";
+import { isFeedbackRequestActivityGroup, isHandoffRequestActivityGroup, isLinkRequestActivityGroup, isSecretRequestActivityGroup, type ThreadFeedEntry } from "@t2code/client-runtime/work-log/thread-feed";
+import type { AgentFeedbackPreview } from "@t2code/contracts/agentFeedback";
+import { AuthProvidersManageScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2ProjectedTurnItem } from "@t2code/contracts/orchestrationV2";
+import type { SecretProviderId } from "@t2code/contracts/secretReference";
+import type { ServerSettings } from "@t2code/contracts/settings";
 import { msg } from "gt-i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -59,14 +27,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { alert, confirmAlert, promptSecrets } from "../../ui/uikit.ts";
 import { HandoffRequestCard } from "./HandoffRequestCard.tsx";
 import { LinkRequestCard } from "./LinkRequestCard.tsx";
-import {
-  Card,
-  RequestError,
-  RequestField,
-  RequestNote,
-  RequestOutcome,
-  RequestTitle,
-} from "./RequestCards.tsx";
+import { Card, RequestError, RequestField, RequestNote, RequestOutcome, RequestTitle } from "./RequestCards.tsx";
 
 type ActivityGroup = Extract<ThreadFeedEntry, { type: "activity-group" }>;
 
@@ -416,7 +377,7 @@ function PendingSecretRequest(props: {
   );
 }
 
-const FEEDBACK_TITLE = msg("Feedback for the T3 team");
+const FEEDBACK_TITLE = msg("Feedback for the T2 team");
 
 function FeedbackRequestCard(props: {
   readonly environmentId: EnvironmentId;
@@ -498,7 +459,7 @@ function PendingFeedbackRequest(props: {
     <Card>
       <View layout={{ gap: 4 }}>
         <Text fontSize={16} fontWeight="bold" color={theme.foreground}>
-          {m(msg("Send this report to the T3 team?"))}
+          {m(msg("Send this report to the T2 team?"))}
         </Text>
         <RequestNote>
           {m(

@@ -1,70 +1,39 @@
 import { useAtomValue } from "@effect/atom-react";
-import { toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
-import { usageProgress } from "@t3tools/client-runtime/state/usage-progress";
-import type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-access";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { UsageProviderKind } from "@t3tools/contracts/usage";
-import {
-  enumerateDays,
-  enumerateHourStarts,
-  formatCount,
-  formatDayShort,
-  formatHourShort,
-  formatPercent,
-  formatTokens,
-  formatUsd,
-  makeWindow,
-} from "@t3tools/shared/usageFormat";
-import { formatCacheSavings, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
-import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
-import { collectExternalUsageLinks } from "@t3tools/shared/usageLimitsCopy";
-import {
-  isModelCostUnknown,
-  splitOutputTokens,
-  type DailyTotals,
-  type MergedUsage,
-} from "@t3tools/shared/usageMerge";
+import { usageProgress } from "@t2code/client-runtime/state/usage-progress";
+import type { UsageAccessPrompt } from "@t2code/client-runtime/state/usage-access";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { UsageProviderKind } from "@t2code/contracts/usage";
+import { enumerateDays, enumerateHourStarts, formatCount, formatDayShort, formatHourShort, formatPercent, formatTokens, formatUsd, makeWindow } from "@t2code/shared/usageFormat";
+import { formatCacheSavings, usageSourceMessages } from "@t2code/shared/usageFormatCopy";
+import { CHATGPT_USAGE_URL } from "@t2code/shared/usageLimits";
+import { collectExternalUsageLinks } from "@t2code/shared/usageLimitsCopy";
+import { isModelCostUnknown, type DailyTotals, type MergedUsage } from "@t2code/shared/usageMerge";
 import { msg, part, plural, type Msg } from "gt-i18n";
-import {
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigation } from "nitro-ui-navigation";
-import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
+import { createListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
-import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
+import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { usageAccessPendingAtom, useUsage } from "../../state/usage.ts";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
-import { filterMenu, NavigationBar } from "../../ui/NavigationBar.tsx";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
-import {
-  ManageUsage,
-  selectPresentations,
-  useRefreshLimits,
-  useUsageLimitBlocks,
-} from "./UsageLimits.tsx";
+import { ManageUsage, selectPresentations, useRefreshLimits, UsageLimitsSection } from "./UsageLimits.tsx";
 import { UsageAccessCard } from "./UsageAccessCard.tsx";
 import { buildChartDays, type UsageChartMetric } from "./usageChartData.ts";
 import { UsageDailyChart } from "./UsageDailyChart.tsx";
 import { useProviderColors, useUsageMixColors } from "./usageColors.ts";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection.ts";
-import { PROVIDER_LABEL, PROVIDER_ORDER } from "./usageProviders.ts";
+import { PROVIDER_LABEL } from "./usageProviders.ts";
 import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 type UsageView = UsageChartMetric | "limits";
-const TOKENS_LABEL = msg({ context: "usage view tab" })`Tokens`;
 const VIEW_OPTIONS = [
   { value: "cost", label: msg({ context: "usage view tab" })`Cost` },
-  { value: "tokens", label: TOKENS_LABEL },
+  { value: "tokens", label: msg({ context: "usage view tab" })`Tokens` },
   { value: "limits", label: msg({ context: "usage view tab, subscription limits" })`Limits` },
 ] as const satisfies readonly { value: UsageView; label: string | Msg }[];
 
@@ -75,16 +44,11 @@ const WINDOW_OPTIONS = [
   { value: 90, label: msg({ context: "short label for the past 90 days" })`90d` },
 ] as const;
 
-const CHART_HEIGHT = 156;
+const CHART_HEIGHT = 180;
 const providerLabel = (provider: UsageProviderKind) => PROVIDER_LABEL[provider];
 
-type BlockItem = { readonly node: ReactNode; readonly signature?: string };
-type Blocks = { block: BlockItem };
+type Blocks = { block: { readonly node: ReactNode } };
 const renderers: ListRenderers<Blocks> = { block: ({ item }) => item.data.node };
-const sameBlock = (left: BlockItem, right: BlockItem) =>
-  left.signature !== undefined && right.signature !== undefined
-    ? left.signature === right.signature
-    : left.node === right.node;
 
 function useIsFocused(): boolean {
   const navigation = useNavigation();
@@ -104,6 +68,7 @@ function useIsFocused(): boolean {
 export function UsageScreen() {
   const theme = useTheme();
   const m = useMessages();
+  const viewOptions = VIEW_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
   const windowOptions = WINDOW_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
   const insets = useSafeArea("left", "right");
   const listBottomPadding = useListBottomPadding(18);
@@ -122,9 +87,6 @@ export function UsageScreen() {
   const isPast24Hours = windowDays === 1;
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
-  const [hiddenProviders, setHiddenProviders] = useState<ReadonlySet<UsageProviderKind>>(
-    () => new Set(),
-  );
   const { merged, environments, selectedEnvironments, isPending, refresh } = useUsage(
     window,
     selectedEnvironmentIds,
@@ -140,13 +102,12 @@ export function UsageScreen() {
     })),
   );
   const isFocused = useIsFocused();
+  const showingLimits = view === "limits";
   const limits = useRefreshLimits(selectedEnvironmentIds, isFocused && showingLimits);
-  const sourceMessages = showingLimits
-    ? []
-    : usageSourceMessages(
-        selectedEnvironments.flatMap((environment) => environment.summary?.sources ?? []),
-        m,
-      );
+  const sourceMessages = usageSourceMessages(
+    selectedEnvironments.flatMap((environment) => environment.summary?.sources ?? []),
+    m,
+  );
   const canReadDiagnostics = selectedEnvironments.some(
     (environment) => environment.canReadDiagnostics,
   );
@@ -154,30 +115,21 @@ export function UsageScreen() {
 
   const [refreshingUsage, setRefreshingUsage] = useState(false);
   const refreshingRef = useRef(false);
-  const progress = showingLimits
-    ? { label: null, dimmed: false }
-    : usageProgress(
-        selectedEnvironments,
-        {
-          refreshing: refreshingUsage,
-          providerLabel,
-        },
-        m,
-      );
+  const progress = usageProgress(
+    selectedEnvironments,
+    {
+      refreshing: refreshingUsage,
+      providerLabel,
+    },
+    m,
+  );
 
-  const selectView = useCallback((next: UsageView) => {
-    if (next !== "limits") {
-      setWindowSelection((current) => current ?? { days: 30, window: makeWindow(30) });
-    }
-    setView(next);
-  }, []);
   const selectWindow = (days: number) =>
     setWindowSelection({ days, window: makeWindow(days, undefined, days === 1 ? "hour" : "day") });
   const refreshWindow = () => {
     if (refreshingRef.current) return;
     const nextWindow = makeWindow(windowDays, undefined, isPast24Hours ? "hour" : "day");
     if (
-      window === null ||
       nextWindow.sinceDay !== window.sinceDay ||
       nextWindow.untilDay !== window.untilDay ||
       nextWindow.sinceTime !== window.sinceTime ||
@@ -194,11 +146,9 @@ export function UsageScreen() {
   };
 
   const chartDays =
-    window === null
-      ? []
-      : isPast24Hours && window.sinceTime !== undefined && window.untilTime !== undefined
-        ? enumerateHourStarts(window.sinceTime, window.untilTime)
-        : enumerateDays(window.sinceDay, window.untilDay);
+    isPast24Hours && window.sinceTime !== undefined && window.untilTime !== undefined
+      ? enumerateHourStarts(window.sinceTime, window.untilTime)
+      : enumerateDays(window.sinceDay, window.untilDay);
   const chartTotals: readonly DailyTotals[] = isPast24Hours
     ? merged.hourly.map((hour) => ({
         day: hour.hourStart,
@@ -224,43 +174,21 @@ export function UsageScreen() {
         on: selectedEnvironmentIds === null,
       },
       ...environments.map((environment) => ({
-        id: `environment:${environment.environmentId}`,
+        id: environment.environmentId,
         title: environment.label,
         systemImage: symbolOf(environment.environmentId),
         group: m(msg("Environments")),
         on: selectedEnvironmentIds?.has(environment.environmentId) ?? false,
       })),
     ],
-    select: (id: string) => {
-      const environment = environments.find((entry) => `environment:${entry.environmentId}` === id);
-      if (id !== "all" && !environment) return false;
-      selectEnvironment(environment?.environmentId ?? null);
-      return true;
-    },
-  };
-  const providerFilter = {
-    items: [null, ...PROVIDER_ORDER].map((provider) => ({
-      id: `provider:${provider ?? "all"}`,
-      title: provider === null ? m(msg("All providers")) : PROVIDER_LABEL[provider],
-      group: m(msg("Providers")),
-      on: provider === null ? hiddenProviders.size === 0 : !hiddenProviders.has(provider),
-    })),
-    select: (id: string) => {
-      const provider = PROVIDER_ORDER.find((entry) => `provider:${entry}` === id);
-      if (id !== "provider:all" && !provider) return false;
-      setHiddenProviders((hidden) => toggleUsageProvider(hidden, provider ?? null));
-      return true;
-    },
+    onSelect: (id: string) =>
+      selectEnvironment(
+        environments.find((environment) => environment.environmentId === id)?.environmentId ?? null,
+      ),
   };
 
-  const filters = [
-    ...(showEnvironmentFilter ? [environmentFilter] : []),
-    ...(!showingLimits && environments.length > 0 ? [providerFilter] : []),
-  ];
-
-  const blocks: { key: string; node: ReactNode; signature?: string }[] = [];
-  const add = (key: string, node: ReactNode, signature?: string) =>
-    blocks.push(signature === undefined ? { key, node } : { key, node, signature });
+  const blocks: { key: string; node: ReactNode }[] = [];
+  const add = (key: string, node: ReactNode) => blocks.push({ key, node });
   const muted = (key: string, text: string) =>
     add(
       key,
@@ -275,29 +203,7 @@ export function UsageScreen() {
       </Text>,
     );
 
-  const viewBlock = useMemo(
-    () => (
-      <SegmentedControl
-        options={VIEW_OPTIONS.map((option) => ({ ...option, label: m(option.label) }))}
-        selected={view}
-        onSelect={selectView}
-      />
-    ),
-    [m, selectView, view],
-  );
-  const failedLabelsKey = limits.failedLabels.join("\0");
-  const stableFailedLabels = useMemo(
-    () => (failedLabelsKey === "" ? [] : failedLabelsKey.split("\0")),
-    [failedLabelsKey],
-  );
-  const limitBlocks = useUsageLimitBlocks({
-    enabled: showingLimits,
-    now: limits.now,
-    failedLabels: stableFailedLabels,
-    selectedEnvironmentIds,
-  });
-
-  add("view", viewBlock);
+  add("view", <SegmentedControl options={viewOptions} selected={view} onSelect={setView} />);
 
   if (accessPrompts.length > 0) {
     add("access", <UsageAccessCard prompts={accessPrompts} />, JSON.stringify(accessPrompts));
@@ -306,18 +212,14 @@ export function UsageScreen() {
   } else if (window !== null) {
     add(
       "window",
-      <View layout={{ paddingTop: 10, paddingBottom: 12 }}>
-        <SegmentedControl
-          options={windowOptions}
-          selected={windowDays}
-          onSelect={selectWindow}
-          compact
-        />
-      </View>,
+      <SegmentedControl
+        options={windowOptions}
+        selected={windowDays}
+        onSelect={selectWindow}
+        compact
+      />,
     );
-    if (!hiddenProviders.has("codex")) {
-      add("chatgpt", <ChatGptUsageSummary selectedEnvironmentIds={selectedEnvironmentIds} />);
-    }
+    add("chatgpt", <ChatGptUsageSummary selectedEnvironmentIds={selectedEnvironmentIds} />);
     if (merged.duplicateSources.length > 0) {
       add(
         "duplicates",
@@ -354,13 +256,6 @@ export function UsageScreen() {
           ))}
         </View>,
       );
-    } else if (
-      hiddenProviders.size > 0 &&
-      merged.providers.length === 0 &&
-      sourceMessages.length === 0 &&
-      progress.label === null
-    ) {
-      muted("empty", m(msg("No activity matches these filters.")));
     } else {
       for (const message of sourceMessages) {
         add(
@@ -389,49 +284,22 @@ export function UsageScreen() {
           />,
         ),
       );
-      add("totals", dim(<TotalsSection merged={merged} isPast24Hours={isPast24Hours} />));
-      if (metric === "cost" ? merged.costUsd > 0 : merged.totalTokens > 0) {
-        add("breakdown", dim(<BreakdownSection merged={merged} metric={metric} />));
+      if (merged.providers.length > 0) {
+        add("providers", dim(<ProviderSection merged={merged} metric={metric} />));
       }
+      add("totals", dim(<TotalsSection merged={merged} isPast24Hours={isPast24Hours} />));
+      if (merged.costUsd > 0) add("cost", dim(<CostSection merged={merged} />));
       if (merged.models.length > 0) {
-        add(
-          "models",
-          dim(
-            <SectionCard title={m(msg("By model"))}>
-              <View layout={{ padding: 16 }}>
-                <UsageRows entries={merged.models} metric={metric} />
-              </View>
-            </SectionCard>,
-          ),
-        );
+        add("models", dim(<ModelsSection merged={merged} metric={metric} />));
       }
     }
   }
 
-  const [rows] = useState(
-    () =>
-      new ListDataSource<Blocks>({
-        isContentEqualByType: { block: (left, right) => sameBlock(left.data, right.data) },
-      }),
-  );
-  // The native List owns its rows outside React; skip republishing when keys and block signatures are unchanged.
+  const [rows] = useState(() => createListDataSource<Blocks>());
+  // The native List owns its rows outside React.
   useEffect(() => {
-    const changed =
-      rows.itemCount !== blocks.length ||
-      blocks.some((block, index) => {
-        const previous = rows.getItem(index);
-        return previous.key !== block.key || !sameBlock(previous.data, block);
-      });
-    if (!changed) return;
     rows.replaceData(
-      blocks.map((block) => ({
-        type: "block",
-        key: block.key,
-        data:
-          block.signature === undefined
-            ? { node: block.node }
-            : { node: block.node, signature: block.signature },
-      })),
+      blocks.map((block) => ({ type: "block", key: block.key, data: { node: block.node } })),
     );
   });
 
@@ -440,7 +308,7 @@ export function UsageScreen() {
       <NavigationBar
         title={{ text: m(msg({ context: "screen title" })`Usage`) }}
         railCompose
-        {...(filters.length > 0 ? { filters: filterMenu(filters) } : {})}
+        {...(showEnvironmentFilter ? { filters: environmentFilter } : {})}
       />
       <List
         dataSource={rows}
@@ -491,9 +359,15 @@ function Hairline() {
   return <View layout={{ height: 1 }} style={{ background: theme.separator }} />;
 }
 
-function ColorKey(props: { readonly color: string }) {
+function Dot(props: { readonly color: string; readonly size: number; readonly square?: boolean }) {
   return (
-    <View layout={{ width: 8, height: 8 }} style={{ background: props.color, cornerRadius: 2 }} />
+    <View
+      layout={{ width: props.size, height: props.size }}
+      style={{
+        background: props.color,
+        cornerRadius: props.square === true ? 2 : props.size / 2,
+      }}
+    />
   );
 }
 
@@ -502,6 +376,7 @@ function ChatGptUsageSummary(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const colors = useProviderColors();
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const usage = collectExternalUsageLinks(
     selectPresentations(presentations, props.selectedEnvironmentIds),
@@ -511,7 +386,7 @@ function ChatGptUsageSummary(props: {
   return (
     <View layout={{ gap: 4 }}>
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <ProviderIcon driver="codex" size={16} />
+        <Dot color={colors.codex} size={10} />
         <Text fontSize={14} color={theme.foreground} layout={{ flex: 1 }}>
           {m(msg("ChatGPT shared usage"))}
         </Text>
@@ -526,30 +401,27 @@ function ChatGptUsageSummary(props: {
   );
 }
 
-function sessionLabel(count: number, locale: string, resolve: MessageResolver) {
-  const formatted = formatCount(count, locale);
-  return resolve(
-    msg`${plural({ count }, { one: part`${{ formatted }} session`, other: part`${{ formatted }} sessions` })}`,
-  );
-}
-
 function UsageSummary(props: { readonly merged: MergedUsage; readonly metric: UsageChartMetric }) {
   const { merged, metric } = props;
   const theme = useTheme();
   const m = useMessages();
   const locale = useFormattingLocale();
-  const sessions = sessionLabel(merged.sessions, locale, m);
   return (
     <View layout={{ gap: 2 }}>
+      <Text fontSize={14} color={theme.secondary}>
+        {metric === "cost" ? m(msg("Raw token cost")) : m(msg("Processed tokens"))}
+      </Text>
       <Text fontSize={36} fontWeight="bold" color={theme.foreground}>
         {metric === "cost"
-          ? formatUsd(merged.costUsd, locale)
+          ? `${formatUsd(merged.costUsd, locale)}*`
           : formatTokens(merged.totalTokens, locale)}
       </Text>
-      <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
+      <Text fontSize={14} color={theme.secondary}>
         {metric === "cost"
-          ? `${sessions} · ${m(msg("API estimate"))}`
-          : `${m(msg("Processed tokens"))} · ${sessions}`}
+          ? m(msg("* if billed at full API rate"))
+          : m(
+              msg`${plural({ count: merged.sessions }, { one: part`Across ${{ sessions: formatCount(merged.sessions, locale) }} session`, other: part`Across ${{ sessions: formatCount(merged.sessions, locale) }} sessions` })}`,
+            )}
       </Text>
     </View>
   );
@@ -568,6 +440,7 @@ function ChartCard(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const colors = useProviderColors();
   const locale = useFormattingLocale();
   const [scrubIndex, setScrubIndex] = useState<number | null>(null);
   const hasActivity = props.daily.some((period) => period.totalTokens > 0);
@@ -591,16 +464,14 @@ function ChartCard(props: {
         <View layout={{ flex: 1 }}>
           {scrubbed !== null ? (
             <View layout={{ gap: 2 }}>
-              <View layout={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
-                <Text fontSize={36} fontWeight="bold" color={theme.foreground}>
-                  {props.metric === "cost"
-                    ? formatUsd(scrubbed.total, locale)
-                    : formatTokens(scrubbed.total, locale)}
-                </Text>
-                <Text fontSize={14} color={theme.secondary}>
-                  {axisLabel(scrubIndex!, scrubbed.day)}
-                </Text>
-              </View>
+              <Text fontSize={14} color={theme.secondary}>
+                {axisLabel(scrubIndex!, scrubbed.day)}
+              </Text>
+              <Text fontSize={36} fontWeight="bold" color={theme.foreground}>
+                {props.metric === "cost"
+                  ? formatUsd(scrubbed.total, locale)
+                  : formatTokens(scrubbed.total, locale)}
+              </Text>
               <Text fontSize={14} color={theme.secondary} numberOfLines={1} iosRenderer="label">
                 {scrubbed.values.length > 0
                   ? scrubbed.values
@@ -647,109 +518,120 @@ function ChartCard(props: {
           </Text>
         </View>
       )}
-      <View layout={{ flexDirection: "row", justifyContent: "space-between" }}>
-        <Text fontSize={12} color={theme.tertiary}>
-          {axisLabel(0, props.sinceDay)}
-        </Text>
-        <Text fontSize={12} color={theme.tertiary}>
-          {axisLabel(props.days.length - 1, props.untilDay)}
-        </Text>
+      <View layout={{ gap: 8 }}>
+        <View layout={{ flexDirection: "row", justifyContent: "space-between" }}>
+          <Text fontSize={12} color={theme.tertiary}>
+            {axisLabel(0, props.sinceDay)}
+          </Text>
+          <Text fontSize={12} color={theme.tertiary}>
+            {axisLabel(props.days.length - 1, props.untilDay)}
+          </Text>
+        </View>
+        <View
+          layout={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            alignItems: "center",
+            columnGap: 16,
+            rowGap: 4,
+          }}
+        >
+          {props.merged.providers.map((provider) => (
+            <View
+              key={provider.provider}
+              layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+            >
+              <Dot color={colors[provider.provider]} size={8} />
+              <Text fontSize={12} color={theme.secondary}>
+                {PROVIDER_LABEL[provider.provider]}
+              </Text>
+            </View>
+          ))}
+        </View>
       </View>
-      {props.merged.providers.length > 0 ? (
-        <UsageRows entries={props.merged.providers} metric={props.metric} />
-      ) : null}
     </View>
   );
 }
 
-function UsageRows(props: {
-  readonly entries: MergedUsage["providers"] | MergedUsage["models"];
+function ShareBar(props: { readonly share: number; readonly color: string }) {
+  const theme = useTheme();
+  return (
+    <View
+      layout={{ height: 4, flexDirection: "row", overflow: "hidden" }}
+      style={{ background: theme.subtle, cornerRadius: 2 }}
+    >
+      <View layout={{ flex: props.share }} style={{ background: props.color, cornerRadius: 2 }} />
+      <View layout={{ flex: 1 - props.share }} />
+    </View>
+  );
+}
+
+function ProviderSection(props: {
+  readonly merged: MergedUsage;
   readonly metric: UsageChartMetric;
 }) {
+  const { merged, metric } = props;
   const theme = useTheme();
   const m = useMessages();
   const colors = useProviderColors();
   const locale = useFormattingLocale();
-  const cost = props.metric === "cost";
-  const ordered = [...props.entries].sort((a, b) =>
-    cost
-      ? b.costUsd - a.costUsd || b.totalTokens - a.totalTokens
-      : b.totalTokens - a.totalTokens || b.costUsd - a.costUsd,
+  const ordered = [...merged.providers].sort((a, b) =>
+    metric === "cost" ? b.costUsd - a.costUsd : b.totalTokens - a.totalTokens,
   );
   return (
-    <View layout={{ gap: 12 }}>
-      {ordered.map((entry) => {
-        const { provider } = entry;
-        const model = "model" in entry;
-        const unpriced = model && isModelCostUnknown(entry);
-        const amount = unpriced
-          ? m(msg({ context: "model with no known price" })`Unpriced`)
-          : formatUsd(entry.costUsd, locale);
-        const tokens = formatTokens(entry.totalTokens, locale);
-        const share =
-          cost && unpriced
-            ? null
-            : formatPercent(cost ? entry.costShare : entry.tokenShare, undefined, locale);
+    <SectionCard title={m(msg("Providers"))}>
+      {ordered.map((provider, index) => {
+        const share = metric === "cost" ? provider.costShare : provider.tokenShare;
         return (
-          <View
-            key={model ? `${provider}:${entry.model}` : provider}
-            layout={{ flexDirection: "row", alignItems: "center", gap: 10 }}
-          >
-            <ProviderIcon driver={provider === "claude" ? "claudeAgent" : provider} size={20} />
-            <View layout={{ flex: 1, gap: 2 }}>
-              <Text fontSize={15} color={theme.foreground} numberOfLines={2}>
-                {model ? entry.model : PROVIDER_LABEL[provider]}
-              </Text>
-              <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                {model ? null : <ColorKey color={colors[provider]} />}
-                <Text fontSize={12} color={theme.secondary} numberOfLines={2} layout={{ flex: 1 }}>
-                  {[
-                    share && (cost ? m(msg`${{ share }} of cost`) : m(msg`${{ share }} of tokens`)),
-                    model ? PROVIDER_LABEL[provider] : sessionLabel(entry.sessions, locale, m),
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
+          <View key={provider.provider}>
+            {index > 0 ? <Hairline /> : null}
+            <View layout={{ gap: 8, padding: 16 }}>
+              <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <Dot color={colors[provider.provider]} size={10} />
+                <Text fontSize={18} color={theme.foreground} layout={{ flex: 1 }}>
+                  {PROVIDER_LABEL[provider.provider]}
+                </Text>
+                <Text fontSize={18} color={theme.foreground}>
+                  {metric === "cost"
+                    ? formatUsd(provider.costUsd, locale)
+                    : formatTokens(provider.totalTokens, locale)}
                 </Text>
               </View>
-            </View>
-            <View layout={{ alignItems: "flex-end", gap: 2 }}>
-              <Text fontSize={15} fontWeight="medium" color={theme.foreground}>
-                {cost ? amount : tokens}
-              </Text>
-              <Text fontSize={12} color={theme.secondary}>
-                {cost
+              <ShareBar share={share} color={colors[provider.provider]} />
+              <Text fontSize={14} color={theme.secondary}>
+                {metric === "cost"
                   ? m(
-                      msg`${plural({ count: Math.round(entry.totalTokens) }, { one: part`${{ tokens }} token`, other: part`${{ tokens }} tokens` })}`,
+                      msg`${{ share: formatPercent(share, undefined, locale) }} of cost · ${{ tokens: formatTokens(provider.totalTokens, locale) }} tokens`,
                     )
-                  : amount}
+                  : m(
+                      msg`${{ share: formatPercent(share, undefined, locale) }} of tokens · ${{ cost: formatUsd(provider.costUsd, locale) }}`,
+                    )}
               </Text>
             </View>
           </View>
         );
       })}
-    </View>
+    </SectionCard>
   );
 }
 
 function MetricCell(props: {
   readonly label: string;
   readonly value: string;
-  readonly detail: string | null;
+  readonly detail: string;
 }) {
   const theme = useTheme();
   return (
-    <View layout={{ flex: 1, gap: 2, paddingLeft: 8, paddingRight: 8 }}>
-      <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
+    <View layout={{ flex: 1, gap: 2, padding: 16 }}>
+      <Text fontSize={14} color={theme.secondary}>
         {props.label}
       </Text>
       <Text fontSize={20} fontWeight="medium" color={theme.foreground}>
         {props.value}
       </Text>
-      {props.detail ? (
-        <Text fontSize={12} color={theme.tertiary} numberOfLines={0}>
-          {props.detail}
-        </Text>
-      ) : null}
+      <Text fontSize={12} color={theme.tertiary} numberOfLines={0}>
+        {props.detail}
+      </Text>
     </View>
   );
 }
@@ -764,7 +646,6 @@ function TotalsSection(props: { readonly merged: MergedUsage; readonly isPast24H
   const periodAverage = activePeriods === 0 ? 0 : merged.totalTokens / activePeriods;
   const observedInput = merged.uncachedInputTokens + merged.cachedInputTokens;
   const cachedShare = observedInput === 0 ? 0 : merged.cachedInputTokens / observedInput;
-  const { thinking } = splitOutputTokens(merged);
   const cells = [
     {
       label: m(msg("Processed tokens")),
@@ -805,8 +686,7 @@ function TotalsSection(props: { readonly merged: MergedUsage; readonly isPast24H
     {
       label: m(msg({ context: "output tokens" })`Output`),
       value: formatTokens(merged.outputTokens, locale),
-      detail:
-        thinking > 0 ? m(msg`incl. ${{ tokens: formatTokens(thinking, locale) }} reasoning`) : null,
+      detail: m(msg`incl. ${{ tokens: formatTokens(merged.reasoningTokens, locale) }} reasoning`),
     },
     {
       label: m(msg({ context: "share of usage records with no known price" })`Unpriced`),
@@ -821,23 +701,18 @@ function TotalsSection(props: { readonly merged: MergedUsage; readonly isPast24H
   const pairs = [cells.slice(0, 2), cells.slice(2, 4), cells.slice(4, 6)];
   return (
     <SectionCard title={m(msg("Totals"))}>
-      <View
-        layout={{ gap: 20, paddingTop: 16, paddingBottom: 16, paddingLeft: 8, paddingRight: 8 }}
-      >
-        {pairs.map((pair) => (
-          <View key={pair[0]!.label} layout={{ flexDirection: "row" }}>
-            {pair.map((cell) => (
-              <MetricCell key={cell.label} {...cell} />
-            ))}
-          </View>
-        ))}
-      </View>
+      {pairs.map((pair) => (
+        <View key={pair[0]!.label} layout={{ flexDirection: "row" }}>
+          {pair.map((cell) => (
+            <MetricCell key={cell.label} {...cell} />
+          ))}
+        </View>
+      ))}
     </SectionCard>
   );
 }
 
-function UsageShareBar(props: {
-  readonly format: (value: number, locale: string) => string;
+function CostShareBar(props: {
   readonly label: string;
   readonly segments: readonly { label: string; value: number; color: string }[];
   readonly aside?: string;
@@ -872,12 +747,12 @@ function UsageShareBar(props: {
       <View layout={{ flexDirection: "row", flexWrap: "wrap", columnGap: 16, rowGap: 6 }}>
         {visible.map((segment) => (
           <View key={segment.label} layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <ColorKey color={segment.color} />
+            <Dot color={segment.color} size={8} square />
             <Text fontSize={14} color={theme.secondary}>
               {segment.label}
             </Text>
             <Text fontSize={14} color={theme.foreground}>
-              {props.format(segment.value, props.locale)}
+              {formatUsd(segment.value, props.locale)}
             </Text>
           </View>
         ))}
@@ -886,65 +761,45 @@ function UsageShareBar(props: {
   );
 }
 
-function BreakdownSection(props: {
-  readonly merged: MergedUsage;
-  readonly metric: UsageChartMetric;
-}) {
-  const { merged, metric } = props;
-  const { categoryCost, speedCost } = merged;
-  const { thinking, otherOutput } = splitOutputTokens(merged);
-  const tokens = metric === "tokens";
+function CostSection(props: { readonly merged: MergedUsage }) {
+  const { categoryCost, speedCost } = props.merged;
   const colors = useUsageMixColors();
   const m = useMessages();
   const locale = useFormattingLocale();
   return (
-    <SectionCard title={tokens ? m(TOKENS_LABEL) : m(msg({ context: "section heading" })`Cost`)}>
-      <UsageShareBar
-        format={tokens ? formatTokens : formatUsd}
+    <SectionCard title={m(msg({ context: "section heading" })`Cost`)}>
+      <CostShareBar
         label={m(msg("By type"))}
         locale={locale}
         segments={[
           {
             label: m(msg({ context: "input tokens" })`Input`),
-            value: tokens ? merged.uncachedInputTokens : categoryCost.input,
+            value: categoryCost.input,
             color: colors.input,
           },
-          {
-            label: m(msg("Cache read")),
-            value: tokens ? merged.cachedInputTokens : categoryCost.cacheRead,
-            color: colors.cacheRead,
-          },
+          { label: m(msg("Cache read")), value: categoryCost.cacheRead, color: colors.cacheRead },
           {
             label: m(msg("Cache write")),
-            value: tokens ? merged.cacheCreationTokens : categoryCost.cacheWrite,
+            value: categoryCost.cacheWrite,
             color: colors.cacheWrite,
           },
           {
-            label: m(msg("Thinking")),
-            value: tokens ? thinking : 0,
-            color: colors.other,
-          },
-          {
-            label:
-              tokens && thinking > 0
-                ? m(msg("Other output"))
-                : m(msg({ context: "output tokens" })`Output`),
-            value: tokens ? otherOutput : categoryCost.output,
+            label: m(msg({ context: "output tokens" })`Output`),
+            value: categoryCost.output,
             color: colors.output,
           },
           // Reported cost with no rates to split it, or from older servers. Below a cent it is rounding.
           {
             label: m(msg({ context: "cost category" })`Other`),
-            value: !tokens && categoryCost.unsplit >= 0.005 ? categoryCost.unsplit : 0,
+            value: categoryCost.unsplit >= 0.005 ? categoryCost.unsplit : 0,
             color: colors.other,
           },
         ]}
       />
-      {!tokens && speedCost.fast + speedCost.ultrafast > 0 ? (
+      {speedCost.fast + speedCost.ultrafast > 0 ? (
         <View>
           <Hairline />
-          <UsageShareBar
-            format={formatUsd}
+          <CostShareBar
             label={m(msg("By speed"))}
             locale={locale}
             aside={m(msg`${{ cost: formatUsd(speedCost.premium, locale) }} premium`)}
@@ -968,6 +823,65 @@ function BreakdownSection(props: {
           />
         </View>
       ) : null}
+    </SectionCard>
+  );
+}
+
+function ModelsSection(props: { readonly merged: MergedUsage; readonly metric: UsageChartMetric }) {
+  const { merged, metric } = props;
+  const theme = useTheme();
+  const m = useMessages();
+  const colors = useProviderColors();
+  const locale = useFormattingLocale();
+  const ordered = [...merged.models].sort((a, b) =>
+    metric === "cost"
+      ? b.costUsd - a.costUsd || b.totalTokens - a.totalTokens
+      : b.totalTokens - a.totalTokens || b.costUsd - a.costUsd,
+  );
+  return (
+    <SectionCard title={m(msg("By model"))}>
+      {ordered.map((model, index) => {
+        const unknown = isModelCostUnknown(model);
+        const detail =
+          metric === "tokens"
+            ? unknown
+              ? m(
+                  msg`${{ share: formatPercent(model.tokenShare, undefined, locale) }} of tokens · no known rates`,
+                )
+              : m(
+                  msg`${{ share: formatPercent(model.tokenShare, undefined, locale) }} of tokens · ${{ cost: formatUsd(model.costUsd, locale) }}`,
+                )
+            : unknown
+              ? m(
+                  msg`no known rates · ${{ tokens: formatTokens(model.totalTokens, locale) }} tokens`,
+                )
+              : m(
+                  msg`${{ share: formatPercent(model.costShare, undefined, locale) }} of cost · ${{ tokens: formatTokens(model.totalTokens, locale) }} tokens`,
+                );
+        return (
+          <View key={`${model.provider}:${model.model}`}>
+            {index > 0 ? <Hairline /> : null}
+            <View layout={{ flexDirection: "row", alignItems: "center", gap: 12, padding: 16 }}>
+              <Dot color={colors[model.provider]} size={10} />
+              <View layout={{ flex: 1, gap: 2 }}>
+                <Text fontSize={16} color={theme.foreground} numberOfLines={1} iosRenderer="label">
+                  {model.model}
+                </Text>
+                <Text fontSize={14} color={theme.secondary} numberOfLines={1} iosRenderer="label">
+                  {detail}
+                </Text>
+              </View>
+              <Text fontSize={16} color={theme.foreground}>
+                {metric === "tokens"
+                  ? formatTokens(model.totalTokens, locale)
+                  : unknown
+                    ? m(msg({ context: "model with no known price" })`Unpriced`)
+                    : formatUsd(model.costUsd, locale)}
+              </Text>
+            </View>
+          </View>
+        );
+      })}
     </SectionCard>
   );
 }

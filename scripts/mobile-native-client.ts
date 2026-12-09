@@ -161,7 +161,7 @@ const clientApps = {
     name: "nitro",
     directory: "apps/mobile-nitro",
     packageName: "@t2code/mobile-nitro",
-    bundleId: { ios: "com.t3tools.nitrotrial.dev", android: "com.t3tools.nitrotrial" },
+    bundleId: { ios: "com.t2tools.nitrotrial.dev", android: "com.t2tools.nitrotrial" },
     artifactNames: { ios: "ReactNitro.app", android: "app-debug.apk" },
     variant: "nitro-development",
     install: "vp run mobile:install --app nitro",
@@ -947,7 +947,7 @@ export type NativeBuildMode = "default" | "local" | "remote";
 
 /**
  * `remote` never builds on this machine: a cache miss goes to Blacksmith or fails. The marker
- * wins over `T3_NATIVE_CLIENT_BUILD=local`, so an agent cannot opt a constrained host back in.
+ * wins over `T2_NATIVE_CLIENT_BUILD=local`, so an agent cannot opt a constrained host back in.
  */
 export const nativeBuildMode = Effect.fn("nativeClient.buildMode")(function* (home: string) {
   const fs = yield* FileSystem.FileSystem;
@@ -960,9 +960,9 @@ export const nativeBuildMode = Effect.fn("nativeClient.buildMode")(function* (ho
       mode: "remote" as const,
       reason: marker ? `~/${remoteOnlyMarker} exists` : `could not check ~/${remoteOnlyMarker}`,
     };
-  const requested = (yield* HostProcess.Environment).T3_NATIVE_CLIENT_BUILD;
+  const requested = (yield* HostProcess.Environment).T2_NATIVE_CLIENT_BUILD;
   if (requested === "local" || requested === "remote")
-    return { mode: requested, reason: `T3_NATIVE_CLIENT_BUILD=${requested}` };
+    return { mode: requested, reason: `T2_NATIVE_CLIENT_BUILD=${requested}` };
   return { mode: "default" as const, reason: "" };
 });
 
@@ -1193,7 +1193,7 @@ export const resolveArtifact = Effect.fn("nativeClient.resolveArtifact")(functio
         ...(remote
           ? []
           : [
-              "  - Log in with bash infra/task-cache/install.sh, and do not set T3_NATIVE_CLIENT_CACHE=off",
+              "  - Log in with bash infra/task-cache/install.sh, and do not set T2_NATIVE_CLIENT_CACHE=off",
             ]),
         "  - Push HEAD, including its native changes, to GitHub and run this again",
         `  - Check that gh is logged in and may run ${buildWorkflow} on GitHub`,

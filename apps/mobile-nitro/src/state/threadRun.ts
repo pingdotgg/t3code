@@ -1,43 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
-import {
-  makeQueuedRunEditStore,
-  makeQueuedRunsAtom,
-  resolveQueuedEditExit,
-} from "@t3tools/client-runtime/queued-run-edit";
-import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
-import {
-  canResumeThread,
-  deriveResumableRunId,
-  deriveThreadRuntime,
-  deriveThreadStructureRuntime,
-  threadRuntimeHasInterruptibleRun,
-} from "@t3tools/client-runtime/state/thread-execution";
-import { runStopRequested } from "@t3tools/client-runtime/state/thread-workflows";
-import {
-  type EnvironmentId,
-  type RunId,
-  type ThreadId,
-  MessageId,
-} from "@t3tools/contracts/baseSchemas";
-import {
-  type ChatAttachment,
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-} from "@t3tools/contracts/chatAttachment";
-import type {
-  ComposerContextRecord,
-  OrchestrationMessageContext,
-} from "@t3tools/contracts/composerContext";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import {
-  collectComposerContextReferences,
-  replaceComposerContextReferences,
-  restoreAttachmentOnlyBootstrapPrompt,
-} from "@t3tools/shared/composerContextReferences";
-import { trimMessageText } from "@t3tools/shared/model";
-import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
+import type { ThreadStructure } from "@t2code/client-runtime/state/models";
+import { makeQueuedRunEditStore, makeQueuedRunsAtom, resolveQueuedEditExit } from "@t2code/client-runtime/queued-run-edit";
+import { resumeThread } from "@t2code/client-runtime/state/resume-thread";
+import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
+import { threadRuntimeIsActive } from "@t2code/client-runtime/state/shell";
+import { canResumeThread, deriveResumableRunId, deriveThreadRuntime, deriveThreadStructureRuntime, threadRuntimeHasInterruptibleRun } from "@t2code/client-runtime/state/thread-execution";
+import { runStopRequested } from "@t2code/client-runtime/state/thread-workflows";
+import { type EnvironmentId, type RunId, type ThreadId, MessageId } from "@t2code/contracts/baseSchemas";
+import { type ChatAttachment, PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t2code/contracts/chatAttachment";
+import type { ComposerContextRecord, OrchestrationMessageContext } from "@t2code/contracts/composerContext";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { collectComposerContextReferences, replaceComposerContextReferences, restoreAttachmentOnlyBootstrapPrompt } from "@t2code/shared/composerContextReferences";
+import { trimMessageText } from "@t2code/shared/model";
+import { subscribeMovedThreadDrafts } from "@t2code/client-runtime/state/peerLinks";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useMemo } from "react";
@@ -47,41 +22,12 @@ import { inlineReferencedAttachmentIds } from "../features/thread/userMessageTex
 import { globalVoiceSession } from "../features/voice/voiceSession.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
-import {
-  clearDraftAttachments,
-  type DraftAttachment,
-  draftAttachmentKeysAtom,
-  moveDraftAttachments,
-  readDraftAttachments,
-  uploadAttachmentsForSend,
-} from "./composerAttachments.ts";
-import {
-  clearComposerDraft,
-  composerDraftsAtom,
-  composerDraftsReadyAtom,
-  isEmptyComposerDraft,
-  moveComposerDraft,
-  queuedEditDraftKey,
-  readComposerDraft,
-  restoreComposerDraft,
-  setComposerDraftText,
-  waitForComposerDraftsLoaded,
-} from "./composerDrafts.ts";
+import { clearDraftAttachments, type DraftAttachment, draftAttachmentKeysAtom, moveDraftAttachments, readDraftAttachments, uploadAttachmentsForSend } from "./composerAttachments.ts";
+import { clearComposerDraft, composerDraftsAtom, composerDraftsReadyAtom, isEmptyComposerDraft, moveComposerDraft, queuedEditDraftKey, readComposerDraft, restoreComposerDraft, setComposerDraftText, waitForComposerDraftsLoaded } from "./composerDrafts.ts";
 import { environmentCatalog } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
-import {
-  moveReviewComments,
-  readPendingReviewComments,
-  reviewCommentsReadyAtom,
-  reviewCommentThreadKeysAtom,
-  waitForReviewCommentsLoaded,
-} from "./reviewComments.ts";
-import {
-  environmentProjects,
-  environmentThreadDetails,
-  environmentThreadShells,
-  threadEnvironment,
-} from "./threads.ts";
+import { moveReviewComments, readPendingReviewComments, reviewCommentsReadyAtom, reviewCommentThreadKeysAtom, waitForReviewCommentsLoaded } from "./reviewComments.ts";
+import { environmentProjects, environmentThreadDetails, environmentThreadShells, threadEnvironment } from "./threads.ts";
 
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 

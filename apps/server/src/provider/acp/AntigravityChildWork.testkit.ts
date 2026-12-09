@@ -46,7 +46,7 @@ export const invokeStep = (input: {
       ),
     ),
   );
-const plannerStep = (callIds: ReadonlyArray<string>) =>
+export const plannerStep = (callIds: ReadonlyArray<string>) =>
   proto(field(20, proto(...callIds.map((id) => field(7, toolCall(id))))));
 
 export const transcriptLines = [

@@ -285,7 +285,7 @@ export function SettingsThreadRowsRouteScreen() {
       >
         <View className="gap-2">
           <View className="flex-row items-center justify-between gap-2 px-2">
-            <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
+            <Text textRole="footnote" className="font-t2-medium text-foreground-muted">
               {gt({ context: "sample of how thread rows look" })`Preview`}
             </Text>
             <Pressable
@@ -301,7 +301,7 @@ export function SettingsThreadRowsRouteScreen() {
                 size={13}
                 tintColorClassName="accent-primary-text"
               />
-              <Text className="text-sm font-t3-medium text-primary-text">
+              <Text className="text-sm font-t2-medium text-primary-text">
                 {gt({ context: "make a new random set of sample threads" })`Randomize`}
               </Text>
             </Pressable>
@@ -329,8 +329,8 @@ export function SettingsThreadRowsRouteScreen() {
                     className={cn(
                       "text-xs",
                       active
-                        ? "font-t3-bold text-foreground"
-                        : "font-t3-medium text-foreground-muted",
+                        ? "font-t2-bold text-foreground"
+                        : "font-t2-medium text-foreground-muted",
                     )}
                   >
                     {label}

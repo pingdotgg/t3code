@@ -1,49 +1,30 @@
 import { useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import {
-  deriveProjectGroupLabel,
-  pickableProjectGroups,
-  type ProjectGroup,
-} from "@t3tools/client-runtime/state/project-grouping";
-import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
-import {
-  runAtomCommand,
-  squashAtomCommandFailure,
-  type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
-import {
-  type EnvironmentProject,
-  type EnvironmentThreadShell,
-  shellSnapshotSequence,
-} from "@t3tools/client-runtime/state/shell";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
+import { deriveProjectGroupLabel, pickableProjectGroups, type ProjectGroup } from "@t2code/client-runtime/state/project-grouping";
+import { planProjectRemoval } from "@t2code/client-runtime/state/projects";
+import { runAtomCommand, squashAtomCommandFailure, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
+import { type EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import * as Atom from "effect/reactivity/Atom";
+import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
 import { msg, plural, part } from "gt-i18n";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import type { AddProjectRoutes, SettingsRoutes } from "../../routes.ts";
-import { environmentPresentations, environmentShell } from "../../state/environments.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import { projectEnvironment, projectGroupsAtom } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, sessionHasScope } from "../../state/server.ts";
-import { environmentThreadShells, readUnloadedThreadCount } from "../../state/threads.ts";
+import { environmentThreadShells } from "../../state/threads.ts";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { SwipeActions } from "../../ui/SwipeActions.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirmAlert, showAlert } from "../../ui/uikit.ts";
-import {
-  ActionRow,
-  ConfirmRow,
-  FieldRow,
-  Note,
-  SettingsPage,
-  TextBlock,
-  ToggleRow,
-} from "./controls.tsx";
+import { ActionRow, ConfirmRow, FieldRow, Note, SettingsPage, TextBlock, ToggleRow } from "./controls.tsx";
 import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection.tsx";
 
 type Navigation = StackNavigationProp<SettingsRoutes & AddProjectRoutes>;
@@ -205,7 +186,7 @@ export function ProjectsScreen() {
     );
   };
   return (
-    <SettingsPage lazy>
+    <SettingsPage>
       <GroupedSection key="add">
         <GroupedRow
           icon="plus"
@@ -248,7 +229,7 @@ export function ProjectScreen() {
   const group = useAtomValue(projectGroupsAtom).find((entry) => entry.key === groupKey);
   if (group === undefined) {
     return (
-      <SettingsPage lazy>
+      <SettingsPage>
         <Note>{m(msg("This project is no longer on a connected environment."))}</Note>
       </SettingsPage>
     );
@@ -309,6 +290,15 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
         input: { projectId: member.id, ...input },
       }),
     );
+  const remove = (targets: ReadonlyArray<EnvironmentProject>) =>
+    void runAll(targets, (member) =>
+      runAtomCommand(appAtomRegistry, projectEnvironment.delete, {
+        environmentId: member.environmentId,
+        input: { projectId: member.id, force: true },
+      }),
+    ).then((removed) => {
+      if (removed && targets.length === members.length) navigation.goBack();
+    });
   const plan = (targets: ReadonlyArray<EnvironmentProject>) =>
     planRemoval(props.group, targets, presentations, threads, m);
   // The plan each row was armed with: later renders may hold threads its prompt never counted.
@@ -329,7 +319,7 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
   const trimmed = name.trim();
 
   return (
-    <SettingsPage lazy>
+    <SettingsPage>
       <GroupedSection title={m(msg("Project"))} footer={checkoutCount(members.length, m)}>
         <FieldRow
           placeholder={m(msg("Project name"))}
@@ -378,9 +368,10 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
                   key={`${member.environmentId}:${member.id}:remove`}
                   icon="minus.circle"
                   title={m(msg("Remove checkout"))}
+                  confirmTitle={plan([member]).confirmationMessage}
                   destructive
                   disabled={pending || !connected(member)}
-                  {...removalRow(`${member.environmentId}:${member.id}`, [member])}
+                  onConfirm={() => remove([member])}
                 />,
               ]
             : []),
@@ -401,9 +392,10 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
         <ConfirmRow
           icon="trash"
           title={m(msg("Remove project"))}
+          confirmTitle={plan(members).confirmationMessage}
           destructive
           disabled={pending || !members.every(connected)}
-          {...removalRow("project", members)}
+          onConfirm={() => remove(members)}
         />
       </GroupedSection>
       {error === null ? null : <Note tone="danger">{error}</Note>}

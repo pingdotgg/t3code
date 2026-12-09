@@ -1,5 +1,5 @@
 {
-  "name": "T3Nitro",
+  "name": "T2Nitro",
   "modules": ["Modules/*", "node_modules/nitro-ui-glass"],
   "ios": {
     "project": "ios/ReactNitro.xcodeproj",

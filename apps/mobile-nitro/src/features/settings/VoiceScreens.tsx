@@ -1,42 +1,19 @@
-import { foldSearchText } from "@t3tools/shared/path";
+import { foldSearchText } from "@t2code/shared/path";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { connectionCatalogDisplayUrl } from "@t3tools/client-runtime/connection";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import {
-  configuredSecretSources,
-  secretRequestReference,
-} from "@t3tools/client-runtime/secret-request";
-import {
-  runAtomCommand,
-  squashAtomCommandFailure,
-  type AtomCommand,
-} from "@t3tools/client-runtime/state/runtime";
-import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
-import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
-import {
-  AuthFilesystemReadScope,
-  AuthProvidersManageScope,
-  AuthSettingsWriteScope,
-} from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { SecretProviderId } from "@t3tools/contracts/secretReference";
-import {
-  isSecretReference,
-  type SettingsSecretValue,
-} from "@t3tools/contracts/settingsSecretValue";
-import {
-  CLOUD_SPEECH_LABELS,
-  CLOUD_SPEECH_PROVIDER_NAMES,
-  CloudSpeechApiKey,
-  CloudSpeechModelId,
-  CloudSpeechProvider,
-  type CloudSpeechModel,
-  type EnvironmentSpeechModel,
-  type SpeechBenchmarkTier,
-} from "@t3tools/contracts/speech";
-import { formatBytes } from "@t3tools/shared/formatBytes";
-import { chooseSetupSpeechModel, speechModelDownloadPercent } from "@t3tools/shared/speech";
-import { cloudSpeechDisclosure } from "@t3tools/shared/speechCopy";
+import { connectionCatalogDisplayUrl } from "@t2code/client-runtime/connection";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
+import { configuredSecretSources, secretRequestReference } from "@t2code/client-runtime/secret-request";
+import { runAtomCommand, squashAtomCommandFailure, type AtomCommand } from "@t2code/client-runtime/state/runtime";
+import { speechLanguageLabel } from "@t2code/client-runtime/speech-model-search";
+import { hasFeatureFlag } from "@t2code/client-runtime/state/server";
+import { AuthFilesystemReadScope, AuthProvidersManageScope, AuthSettingsWriteScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { SecretProviderId } from "@t2code/contracts/secretReference";
+import { isSecretReference, type SettingsSecretValue } from "@t2code/contracts/settingsSecretValue";
+import { CLOUD_SPEECH_LABELS, CLOUD_SPEECH_PROVIDER_NAMES, CloudSpeechApiKey, CloudSpeechModelId, CloudSpeechProvider, type CloudSpeechModel, type EnvironmentSpeechModel, type SpeechBenchmarkTier } from "@t2code/contracts/speech";
+import { formatBytes } from "@t2code/shared/formatBytes";
+import { chooseSetupSpeechModel, speechModelDownloadPercent } from "@t2code/shared/speech";
+import { cloudSpeechDisclosure } from "@t2code/shared/speechCopy";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { msg, part, plural, type Msg } from "gt-i18n";
@@ -46,62 +23,23 @@ import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navi
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
-import { t3Platform } from "../../platform/native.ts";
+import { t2Platform } from "../../platform/native.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import {
-  preferencesAtom,
-  preferencesLoadedAtom,
-  readPreferences,
-  savePreferences,
-} from "../../state/preferences.ts";
+import { preferencesAtom, preferencesLoadedAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/server.ts";
-import {
-  cancelVoiceModelDownload,
-  chooseVoiceDestination,
-  cloudVoiceConnectionAtom,
-  cloudVoiceKeysAtom,
-  cloudVoiceModelsAtom,
-  type CloudVoiceDestination,
-  getNativeVoice,
-  installVoiceModel,
-  pendingCloudVoiceChoice,
-  removeVoiceModel,
-  selectVoiceModel,
-  setCloudVoiceKey,
-  unloadVoiceModel,
-  voiceBenchmarksAtom,
-  voiceConnectionAtom,
-  voiceGrantAtom,
-  voiceModelsAtom,
-  voiceStatusAtom,
-} from "../../state/voice.ts";
+import { cancelVoiceModelDownload, chooseVoiceDestination, cloudVoiceConnectionAtom, cloudVoiceKeysAtom, cloudVoiceModelsAtom, type CloudVoiceDestination, getNativeVoice, installVoiceModel, pendingCloudVoiceChoice, removeVoiceModel, selectVoiceModel, setCloudVoiceKey, unloadVoiceModel, voiceBenchmarksAtom, voiceConnectionAtom, voiceGrantAtom, voiceModelsAtom, voiceStatusAtom } from "../../state/voice.ts";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { SwipeActions } from "../../ui/SwipeActions.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, chooseOption, confirmAlert, promptSecret } from "../../ui/uikit.ts";
-import {
-  isMicrophoneDevice,
-  type MicrophoneEntry,
-  type MicrophoneKind,
-  microphoneEntryKey,
-  rememberMicrophones,
-} from "../voice/microphonePriority.ts";
+import { isMicrophoneDevice, type MicrophoneEntry, type MicrophoneKind, microphoneEntryKey, rememberMicrophones } from "../voice/microphonePriority.ts";
 import { deviceMicrophoneOrder, useLocalSpeechAvailable } from "../voice/voiceSession.ts";
-import {
-  ActionRow,
-  ChoiceRow,
-  ConfirmRow,
-  Note,
-  SETTINGS_SECTION_GAP,
-  SettingsPage,
-  TextBlock,
-  ToggleRow,
-} from "./controls.tsx";
+import { ActionRow, ChoiceRow, ConfirmRow, Note, SETTINGS_SECTION_GAP, SettingsPage, TextBlock, ToggleRow } from "./controls.tsx";
 
 const isDownloading = (model: EnvironmentSpeechModel) =>
   model.state === "downloading" || model.state === "verifying";
@@ -268,7 +206,7 @@ function LocalModelMethodRow(props: {
       : canManage
         ? m(msg("No model installed · Choose one to download"))
         : m(
-            msg`No model installed · Add one using ${{ product: "T3 Code" }} on ${{ environment: props.label }}`,
+            msg`No model installed · Add one using ${{ product: "T2 Code" }} on ${{ environment: props.label }}`,
           );
 
   return (
@@ -544,7 +482,7 @@ function EnvironmentVoiceStatus(props: {
         icon="waveform"
         title={m(msg("Local model"))}
         subtitle={m(
-          msg`No model installed · Add one using ${{ product: "T3 Code" }} on ${{ environment: props.label }}`,
+          msg`No model installed · Add one using ${{ product: "T2 Code" }} on ${{ environment: props.label }}`,
         )}
       />
     );
@@ -837,7 +775,7 @@ export function VoiceScreen() {
             permission === "undetermined"
               ? m(msg("Allow microphone access to record and to see your microphones."))
               : m(
-                  msg`Turn on microphone access for ${{ product: "T3 Code" }} in Settings to use voice input.`,
+                  msg`Turn on microphone access for ${{ product: "T2 Code" }} in Settings to use voice input.`,
                 )
           }
         >
@@ -854,7 +792,7 @@ export function VoiceScreen() {
                   .requestMicrophonePermission()
                   .then(() => setPermission(readMicPermission()));
               } else {
-                t3Platform().openAppSettings();
+                t2Platform().openAppSettings();
               }
             }}
           />
@@ -891,7 +829,7 @@ export function VoiceAdvancedScreen() {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const { presentations, grant, grantEnvironment } = useGrantEnvironment();
   const preferences = useAtomValue(preferencesAtom);
-  const [permission] = useState(readMicPermission);
+  const [permission, setPermission] = useState(readMicPermission);
   const [detectingMics, setDetectingMics] = useState(false);
   const entries = deviceMicrophoneOrder(preferences.microphones);
 
@@ -964,6 +902,37 @@ export function VoiceAdvancedScreen() {
             ),
           )}
         </Note>
+      ) : null}
+
+      {permission === "undetermined" || permission === "denied" ? (
+        <GroupedSection
+          title={m(msg("Microphone access"))}
+          footer={
+            permission === "undetermined"
+              ? m(msg("Allow microphone access to record and to see your microphones."))
+              : m(
+                  msg`Turn on microphone access for ${{ product: "T2 Code" }} in Settings to use voice input.`,
+                )
+          }
+        >
+          <ActionRow
+            icon="mic"
+            title={
+              permission === "undetermined"
+                ? m(msg("Allow microphone access"))
+                : m(msg("Open Settings"))
+            }
+            onPress={() => {
+              if (permission === "undetermined") {
+                void getNativeVoice()
+                  .requestMicrophonePermission()
+                  .then(() => setPermission(readMicPermission()));
+              } else {
+                t2Platform().openAppSettings();
+              }
+            }}
+          />
+        </GroupedSection>
       ) : null}
 
       <GroupedSection

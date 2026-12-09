@@ -1,6 +1,6 @@
-import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { imageMimeType } from "@t3tools/shared/image";
+import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import { imageMimeType } from "@t2code/shared/image";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import type { View } from "nitro-ui-renderer/hybrids";
 

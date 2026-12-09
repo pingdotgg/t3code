@@ -1,14 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  type IssuePicks,
-  issuePicksAfterFailedWrite,
-  issuePicksFor,
-  issueWriteAfterPicks,
-  noIssuePicks,
-} from "@t3tools/client-runtime/issue-selection";
-import type { SelectionDraft } from "@t3tools/client-runtime/pull-request-selection";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { IssueDetail } from "@t3tools/contracts/issue";
+import { type IssuePicks, issuePicksAfterFailedWrite, issuePicksFor, issueWriteAfterPicks, noIssuePicks } from "@t2code/client-runtime/issue-selection";
+import type { SelectionDraft } from "@t2code/client-runtime/pull-request-selection";
+import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
+import type { IssueDetail } from "@t2code/contracts/issue";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Atom from "effect/reactivity/Atom";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";

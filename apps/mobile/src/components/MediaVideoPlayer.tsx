@@ -225,8 +225,8 @@ function VideoActionBar(props: {
               numberOfLines={1}
               className={
                 saveToLibrary.disabled
-                  ? "font-t3-medium text-xs text-foreground-muted"
-                  : "font-t3-medium text-xs text-secondary-foreground"
+                  ? "font-t2-medium text-xs text-foreground-muted"
+                  : "font-t2-medium text-xs text-secondary-foreground"
               }
             >
               {media.saving
@@ -265,8 +265,8 @@ function VideoActionBar(props: {
               numberOfLines={1}
               className={
                 shareAction.disabled
-                  ? "font-t3-medium text-xs text-foreground-muted"
-                  : "font-t3-medium text-xs text-secondary-foreground"
+                  ? "font-t2-medium text-xs text-foreground-muted"
+                  : "font-t2-medium text-xs text-secondary-foreground"
               }
             >
               {shareAction.title}

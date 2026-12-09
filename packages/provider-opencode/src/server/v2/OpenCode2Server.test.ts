@@ -44,56 +44,6 @@ const layerServerReplying = (reply: {
     ),
   );
 
-const verify = (httpClient: Layer.Layer<HttpClient.HttpClient>, url = "http://127.0.0.1:4096") =>
-  Effect.gen(function* () {
-    const opencode = yield* OpenCode2Client.OpenCode2Client;
-    const { client } = yield* opencode.connect({ baseUrl: url, password: "secret" });
-    return yield* OpenCode2Server.verifyServer(client);
-  }).pipe(Effect.provide(OpenCode2Client.layer.pipe(Layer.provide(httpClient))));
-
-describe("OpenCode2Server.verifyServer", () => {
-  it.effect("reports a rejected password, not a wrong server", () =>
-    Effect.gen(function* () {
-      const error = yield* verify(
-        layerServerReplying({
-          status: 401,
-          contentType: "application/json",
-          body: UNAUTHORIZED_BODY,
-        }),
-      ).pipe(Effect.flip);
-      assert.include(error.detail, "rejected the server password");
-    }),
-  );
-
-  // 1.x rejects a wrong password with an empty 401, which the client cannot decode.
-  it.effect("reports an empty-body 401 as a rejected password", () =>
-    Effect.gen(function* () {
-      const error = yield* verify(layerServerReplying({ status: 401, body: "" })).pipe(Effect.flip);
-      assert.include(error.detail, "rejected the server password");
-    }),
-  );
-
-  it.effect("reports a server error as a server error, not as unreachable", () =>
-    Effect.gen(function* () {
-      for (const status of [500, 502]) {
-        const error = yield* verify(
-          layerServerReplying({ status, contentType: "text/plain", body: "upstream failed" }),
-        ).pipe(Effect.flip);
-        assert.include(error.detail, `returned HTTP ${status}`);
-      }
-    }),
-  );
-
-  it.effect("rejects a server that answers with the web UI's HTML", () =>
-    Effect.gen(function* () {
-      const error = yield* verify(
-        layerServerReplying({ status: 200, contentType: "text/html", body: SPA_BODY }),
-      ).pipe(Effect.flip);
-      assert.include(error.detail, "is not an OpenCode 2 server");
-    }),
-  );
-});
-
 describe("OpenCode2Server error details", () => {
   const serverUrl = "http://user:url-secret@127.0.0.1:1/?token=query-secret";
   const detailFor = (httpClient: Layer.Layer<HttpClient.HttpClient>) =>

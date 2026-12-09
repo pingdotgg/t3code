@@ -1,12 +1,12 @@
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
-import { DEFAULT_TERMINAL_ID } from "@t3tools/contracts/terminal";
+import { ThreadId } from "@t2code/contracts/baseSchemas";
+import { DEFAULT_TERMINAL_ID } from "@t2code/contracts/terminal";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 
-import { T3_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { T2_HOME } from "../e2e.config.ts";
+import { rpcClient, runPromise, test, WEB } from "./t2.ts";
 
 const PROBE = String.raw`import { watchFile, writeFileSync } from "node:fs";
 const file = (name) => new URL(name, import.meta.url);
@@ -44,9 +44,9 @@ const LINE = `echo ${"x".repeat(5_000)}`;
 test(
   "A long paste stays intact after answering a startup prompt",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const cwd = await t3.project("demo", { "startup.mjs": PROBE });
-    const thread = await t3.thread({
+  async ({ t2, app, browser, screen }) => {
+    const cwd = await t2.project("demo", { "startup.mjs": PROBE });
+    const thread = await t2.thread({
       project: cwd,
       title: "Slow shell startup",
       messages: ["hello"],
@@ -66,20 +66,20 @@ test(
         .pipe(Effect.andThen(fs.chmod(shell, 0o755))),
     );
     await runPromise(
-      rpcClient(T3_HOME, app.baseUrl ?? "").pipe(
+      rpcClient(T2_HOME, app.baseUrl ?? "").pipe(
         Effect.flatMap((client) =>
           client["terminal.open"]({
             threadId,
             terminalId: DEFAULT_TERMINAL_ID,
             cwd,
-            env: { T3CODE_TERMINAL_SHELL: shell },
+            env: { T2CODE_TERMINAL_SHELL: shell },
           }),
         ),
         Effect.scoped,
       ),
     );
     await expect.poll(() => read("ready")).toBe("ready");
-    await t3.open(thread);
+    await t2.open(thread);
     await screen.getByRole("button", "Toggle terminal drawer").tap();
     const input = screen.getByLabel("Terminal input");
     await expect
@@ -93,7 +93,7 @@ test(
 
     await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
+        const client = yield* rpcClient(T2_HOME, app.baseUrl ?? "");
         const target = { threadId, terminalId: DEFAULT_TERMINAL_ID };
         const long = yield* client["terminal.write"]({ ...target, data: `${LINE}\r` }).pipe(
           Effect.forkScoped({ startImmediately: true }),

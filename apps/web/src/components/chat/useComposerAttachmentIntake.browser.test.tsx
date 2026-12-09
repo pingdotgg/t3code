@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t2code/contracts/chatAttachment";
 import { scopeThreadRef, scopeProjectRef } from "@t2code/client-runtime/environment";
-import { ProjectId } from "@t2code/contracts";
+import { ProjectId, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t2code/contracts";
 import { makeThreadRequestsResolvedAnnouncer } from "@t2code/client-runtime/state/thread-requests";
 import { PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES } from "@t2code/client-runtime/text-paste";
 import { expect, it, vi } from "vite-plus/test";
@@ -20,8 +20,9 @@ import { questionAttachmentDraftId } from "../../questionAttachments";
 import { type ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import { readComposerImageBytes } from "./composerAttachmentFiles";
+import { MAX_COMPRESSIBLE_SOURCE_BYTES } from "../../lib/imageCompression";
 import { getPreparingComposerImages, useSubmitAfterPreparingImages } from "./preparingComposerImages";
-import { useComposerAttachmentIntake } from "./useComposerAttachmentIntake";
+import { type LocalFilePathFallbackEntry, useComposerAttachmentIntake } from "./useComposerAttachmentIntake";
 
 const compression = vi.hoisted(() => ({ prepare: vi.fn() }));
 vi.mock("../../lib/imageCompression", async (importOriginal) => ({

@@ -1,4 +1,4 @@
-import type { UsageProviderKind } from "@t3tools/contracts/usage";
+import type { UsageProviderKind } from "@t2code/contracts/usage";
 
 import { useTheme } from "../../ui/theme.ts";
 

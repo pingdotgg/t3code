@@ -44,7 +44,7 @@ export class KnownWorkspaces extends Context.Service<
     /** Fails unless `cwd` exists and resolves inside a known workspace. */
     readonly assertContains: (cwd: string) => Effect.Effect<void, UnknownWorkspaceError>;
   }
->()("@t2code/cli/workspace/KnownWorkspaces") {}
+>()("t2/workspace/KnownWorkspaces") {}
 
 /** @public */
 export const make = Effect.gen(function* () {

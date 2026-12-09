@@ -23,7 +23,8 @@ import { recallComposerMessage } from "./composerPromptHistory";
 import { asKnownContextRecord, fileContextReference, imageContextReference, reviewCommentContextId, reviewCommentContextReference, reviewCommentFromRecord, terminalContextDraftFromRecord, terminalContextReference } from "../../lib/composerContextRecords";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
-import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { formatInlineContextReference } from "@t2code/client-runtime/composer-editor/inline-context-references";
+import { toastManager } from "../ui/toast";
 
 // Kept per route so a send in flight, and the multiple-model selections, survive
 // ChatView remounting while the user navigates.

@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AuthEnvironmentMaintainScope, sessionGrantsScope } from "@t3tools/contracts/auth";
-import { sessionPermissionsUnavailableMessage } from "@t3tools/shared/authScopeOptions";
+import { AuthEnvironmentMaintainScope, sessionGrantsScope } from "@t2code/contracts/auth";
+import { sessionPermissionsUnavailableMessage } from "@t2code/shared/authScopeOptions";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { useState } from "react";
@@ -19,7 +19,7 @@ import { selectOnlySettingsEnvironment } from "./EnvironmentPicker.tsx";
 import { ProvidersSection, RoutesSection, ServerUpdateSection } from "./EnvironmentSections.tsx";
 import { ConnectionEnvironmentRow, setEnvironmentPinned } from "./EnvironmentRows.tsx";
 
-/** apps/mobile's environment detail page: connection, routes, T3 Code updates and providers. */
+/** apps/mobile's environment detail page: connection, routes, T2 Code updates and providers. */
 export function EnvironmentScreen() {
   const theme = useTheme();
   const m = useMessages();

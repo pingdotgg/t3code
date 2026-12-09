@@ -1,14 +1,6 @@
-import {
-  isMonochromeSourceControlIcon,
-  sourceControlClients,
-} from "@t3tools/client-runtime/source-control-clients";
-import { inlineCodeFileLinkRegexFor } from "@t3tools/shared/markdownLinks";
-import {
-  flattenThemeColor,
-  isDarkThemeColor,
-  themeAccentWithContrast,
-  themeColorWithContrast,
-} from "@t3tools/shared/mobileTheme";
+import { isMonochromeSourceControlIcon, sourceControlClients } from "@t2code/client-runtime/source-control-clients";
+import { INLINE_CODE_FILE_LINK_REGEX } from "@t2code/shared/markdownLinks";
+import { flattenThemeColor, isDarkThemeColor, themeAccentWithContrast, themeColorWithContrast } from "@t2code/shared/mobileTheme";
 
 import { msg } from "gt-i18n";
 
@@ -25,7 +17,7 @@ const TRANSPARENT = "#00000000";
 const HAIRLINE = 1 / 3;
 // apps/mobile's "mention" chip accent, the color file links take.
 const FILE_LINK_ACCENT = "#0096af";
-// Bundled with the T3Markdown module (scripts/vendor.sh copies apps/mobile's link icons).
+// Bundled with the T2Markdown module (scripts/vendor.sh copies apps/mobile's link icons).
 const LINK_ICON_KINDS = new Set([
   "azure-devops",
   "bitbucket",
@@ -105,7 +97,6 @@ export function markdownStyleJson(
   resolve: MessageResolver,
   typography?: AppearanceTypography,
   variant?: MarkdownStyleVariant,
-  windowsDrivePaths?: boolean,
 ): string {
   let byResolver = styleJsons.get(theme);
   if (byResolver === undefined) {
@@ -117,11 +108,11 @@ export function markdownStyleJson(
     byTypography = new Map();
     byResolver.set(resolve, byTypography);
   }
-  const cacheKey = `${variant ?? ""}:${typography?.key ?? "default"}:${windowsDrivePaths !== false}`;
+  const cacheKey = `${variant ?? ""}:${typography?.key ?? "default"}`;
   let json = byTypography.get(cacheKey);
   if (json === undefined) {
     if (byTypography.size >= 8) byTypography.clear();
-    json = buildStyleJson(theme, resolve, typography, variant, windowsDrivePaths);
+    json = buildStyleJson(theme, resolve, typography, variant);
     byTypography.set(cacheKey, json);
   }
   return json;
@@ -132,7 +123,6 @@ function buildStyleJson(
   resolve: MessageResolver,
   typography?: AppearanceTypography,
   variant?: MarkdownStyleVariant,
-  windowsDrivePaths?: boolean,
 ): string {
   const sizes = resolveMarkdownFontSizes(
     typography?.appearance.baseFontSize ?? DEFAULT_BASE_FONT_SIZE,
@@ -190,7 +180,7 @@ function buildStyleJson(
     h4: heading(4),
     h5: heading(5),
     h6: heading(6),
-    link: { FontFamily: "", Color: linkColor, Underline: true },
+    link: { FontFamily: "", Color: linkColor, Underline: false },
     strong: { FontFamily: uiBoldFamily, FontWeight: "bold", Color: strongColor },
     emphasis: { FontFamily: "", FontStyle: "italic" },
     strikethrough: { Color: theme.tertiary },

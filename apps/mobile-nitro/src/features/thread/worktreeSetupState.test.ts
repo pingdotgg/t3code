@@ -1,13 +1,9 @@
-import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
+import type { ThreadFeedEntry } from "@t2code/client-runtime/work-log/thread-feed";
+import { ThreadId } from "@t2code/contracts/baseSchemas";
+import type { WorktreeSetupSnapshot } from "@t2code/contracts/worktreeSetup";
 import { describe, expect, it } from "@effect/vitest";
 
-import {
-  resolveWorktreeSetupAnchorIndex,
-  resolveWorktreeSetupSnapshot,
-  worktreeSetupCardMode,
-} from "./worktreeSetupState.ts";
+import { resolveWorktreeSetupAnchorIndex, resolveWorktreeSetupSnapshot, worktreeSetupCardMode } from "./worktreeSetupState.ts";
 
 const hold = (value: WorktreeSetupSnapshot) => ({ snapshot: value, released: false });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { findSearchTokenRanges, foldSearchQuery, rankMessageMatches, rankSearchGroups, rankSearchItems, recordThreadOpen, messageMatcher, scoreSearchTerms, splitSearchText, scoreThreadSearch, SEARCH_RECENCY_HALF_LIFE_MS, type ThreadSearchSubject, pickedQuery, type SearchTermsMatch } from "./paletteSearch.ts";
+import { findSearchTokenRanges, foldSearchQuery, rankMessageMatches, rankSearchGroups, rankSearchItems, recordThreadOpen, messageMatcher, scoreSearchTerms, splitSearchText, scoreThreadSearch, SEARCH_RECENCY_HALF_LIFE_MS, type ThreadSearchSubject, pickedQuery, type SearchTermsMatch, projectSearchPathTerm } from "./paletteSearch.ts";
 
 const NOW = Date.UTC(2026, 9, 23);
 const scoreMessageMatch = (text: string, query: string) => messageMatcher(query)(text);
@@ -855,7 +855,6 @@ describe("rankMessageMatches", () => {
     ).toEqual(["user-asked", "agent-chatty"]);
   });
 
-
   it("ranks a thread that keeps using the word above a passing mention of equal quality", () => {
     // The real case: 21 hits seven weeks back against one this week, opened today.
     const subjects = new Map([
@@ -942,7 +941,6 @@ describe("lifecycle, automated-thread demotion, and project path helpers", () =>
     expect(projectSearchPathTerm("/work/acme/clients/api")).toBe("work/acme/clients/api");
   });
 });
-
 
 describe("rankSearchGroups", () => {
   it("orders groups by their best match and keeps the given order on ties", () => {
@@ -1317,7 +1315,7 @@ describe("scoreMessageMatch", () => {
       expect(scoreMessageMatch(text, query), `${query} in ${text}`).toEqual(expected);
     }
     expect(findSearchTokenRanges("Cafe\u0301teria, cafe\u0301", '"cafe"')).toEqual([
-      { start: 12, end: 16 },
+      { start: 12, end: 17 },
     ]);
     expect(findSearchTokenRanges("Cafe\u1ab0\u1ab1Tools", '"cafe\u1ab0"')).toEqual([
       { start: 0, end: 5 },

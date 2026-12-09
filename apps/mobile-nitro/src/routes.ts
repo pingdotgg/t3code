@@ -1,23 +1,12 @@
-import type { ScheduledTaskTemplate } from "@t3tools/client-runtime/scheduled-task-templates";
-import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
-import type { DefaultBranchConfirmableAction } from "@t3tools/client-runtime/state/vcs";
-import type { AssetResource } from "@t3tools/contracts/assets";
-import type {
-  EnvironmentId,
-  MessageId,
-  ProjectId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type {
-  PullRequestActor,
-  PullRequestListEntry,
-  PullRequestReviewPosition,
-  PullRequestSummary,
-} from "@t3tools/contracts/pullRequest";
-import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import type { ScheduledTaskTemplate } from "@t2code/client-runtime/scheduled-task-templates";
+import type { IssueCandidatesTarget } from "@t2code/client-runtime/state/issues";
+import type { DefaultBranchConfirmableAction } from "@t2code/client-runtime/state/vcs";
+import type { AssetResource } from "@t2code/contracts/assets";
+import type { EnvironmentId, MessageId, ProjectId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import type { ThreadGroup } from "@t2code/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { PullRequestActor, PullRequestListEntry, PullRequestReviewPosition, PullRequestSummary } from "@t2code/contracts/pullRequest";
+import type { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 
 /** The root stack: just the tabs. `Tabs` params open a screen in a tab's stack. */
 export type RootRoutes = {
@@ -427,7 +416,7 @@ export type SettingsRoutes = {
   Legal: undefined;
   Labs: undefined;
   Archive: undefined;
-  /** apps/mobile's ConnectOnboarding: the account's environments, after a T3 Connect sign-in. */
+  /** apps/mobile's ConnectOnboarding: the account's environments, after a T2 Connect sign-in. */
   ConnectOnboarding: undefined;
   /** Overflow navigation tabs opened from the top of Settings when not pinned to the tab bar. */
   OverflowChats: undefined;

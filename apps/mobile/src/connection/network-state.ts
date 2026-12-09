@@ -1,4 +1,4 @@
-import { Connectivity, type NetworkStatus } from "@t3tools/client-runtime/connection";
+import { Connectivity, type NetworkStatus } from "@t2code/client-runtime/connection";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";

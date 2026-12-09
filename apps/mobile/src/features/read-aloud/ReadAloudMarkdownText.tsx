@@ -1,4 +1,4 @@
-import { readAloudShownText } from "@t3tools/shared/read-aloud";
+import { readAloudShownText } from "@t2code/shared/read-aloud";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { useGT } from "gt-react-native";
 import { View, type ViewInstance } from "react-native";

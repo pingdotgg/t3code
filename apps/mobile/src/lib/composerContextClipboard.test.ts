@@ -321,7 +321,6 @@ describe("mobile context clipboard imports", () => {
     expect(result!.attachments).toHaveLength(1);
   });
 
-
   // regression: #18322 don't send or paste attached threads a machine can't read
   it("reports foreign threads and failed files together while keeping the rest of a paste", async () => {
     mocks.download.mockRejectedValueOnce(new Error("source disconnected"));

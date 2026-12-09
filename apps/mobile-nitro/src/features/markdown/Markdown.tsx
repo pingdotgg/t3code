@@ -1,23 +1,14 @@
 import { msg } from "gt-i18n";
-import { T3MarkdownView } from "app-t3markdown";
-import { memo, type ReactNode, useCallback, useLayoutEffect, useState } from "react";
+import { memo, type ReactNode, useCallback, useLayoutEffect, useState, useContext } from "react";
 import { Platform } from "nitro-ui-core";
-import { registerView, type SharedViewProps, View, viewPropsSetters } from "nitro-ui-renderer";
+import { registerView, type SharedViewProps, View, viewPropsSetters, RootLayoutContext } from "nitro-ui-renderer";
+import { T2MarkdownView } from "app-t2markdown";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { appearanceTypographyAtom, useAppearanceTypography } from "../../ui/fonts.ts";
 import { type Theme, useTheme } from "../../ui/theme.ts";
-import {
-  androidMathJson,
-  joinLinksJson,
-  type MarkdownImage,
-  markdownLinksJson,
-  markdownCitationRange,
-  markdownParts,
-  markdownWithoutFileLinks,
-  preparedMarkdown,
-} from "./markdownDocument.ts";
+import { androidMathJson, joinLinksJson, type MarkdownImage, markdownLinksJson, markdownCitationRange, markdownParts, markdownWithoutFileLinks, preparedMarkdown } from "./markdownDocument.ts";
 import { fileLinkColor, markdownStyleJson, type MarkdownStyleVariant } from "./markdownStyle.ts";
 
 interface NativeMarkdownProps extends SharedViewProps {
@@ -36,11 +27,11 @@ interface NativeMarkdownProps extends SharedViewProps {
 
 declare module "nitro-ui-renderer" {
   interface ViewDefinitionMap {
-    T3MarkdownView: { view: T3MarkdownView; props: NativeMarkdownProps };
+    T2MarkdownView: { view: T2MarkdownView; props: NativeMarkdownProps };
   }
 }
 
-const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView(), {
+const NativeMarkdown = registerView("T2MarkdownView", () => new T2MarkdownView(), {
   ...viewPropsSetters,
   styleJson: (view, styleJson) => {
     view.styleJson = styleJson ?? "";
@@ -96,7 +87,7 @@ function preparedForRenderer(
   };
 }
 
-let prewarmHost: T3MarkdownView | null = null;
+let prewarmHost: T2MarkdownView | null = null;
 
 /** Pre-parses and pre-lays out non-streaming markdown off the scroll critical path. */
 export function prewarmMarkdown(
@@ -111,7 +102,7 @@ export function prewarmMarkdown(
   },
 ): void {
   if (text.trim().length === 0) return;
-  const host = (prewarmHost ??= new T3MarkdownView());
+  const host = (prewarmHost ??= new T2MarkdownView());
   const typography = appAtomRegistry.get(appearanceTypographyAtom);
   const { variant, windowsDrivePaths, width = 0, splitImages } = options ?? {};
   const styleJson = markdownStyleJson(theme, m, typography, variant, windowsDrivePaths);
@@ -154,8 +145,6 @@ export interface MarkdownProps {
   readonly linksJson?: string;
   /** Where the text is drawn, when not on the thread's canvas. */
   readonly variant?: MarkdownStyleVariant;
-  /** The host's `windowsDrivePaths` capability; `false` leaves inline `C:\x` as code. */
-  readonly windowsDrivePaths?: boolean;
   /** An image drawn inside the native renderer tapped; falls back to `onLinkPress`. */
   readonly onImagePress?: (url: string) => void;
   /** Called when a GFM task-list checkbox is toggled. */
@@ -177,7 +166,7 @@ const IMAGE_PART_LAYOUT = { alignItems: "flex-start" } as const;
  * rebinds no native listener.
  */
 interface CitationGroup {
-  readonly views: Map<number, T3MarkdownView>;
+  readonly views: Map<number, T2MarkdownView>;
   parts: ReturnType<typeof markdownParts>;
   cite: MarkdownProps["onCite"];
 }
@@ -206,7 +195,6 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
         onLinkMenuAction={props.onLinkMenuAction}
         linksJson={props.linksJson}
         variant={props.variant}
-        windowsDrivePaths={props.windowsDrivePaths}
         onImagePress={props.onImagePress}
         onTaskListItemPress={props.onTaskListItemPress}
         blockSlotsJson={props.blockSlotsJson}
@@ -236,7 +224,6 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
             onLinkMenuAction={props.onLinkMenuAction}
             linksJson={props.linksJson}
             variant={props.variant}
-            windowsDrivePaths={props.windowsDrivePaths}
             onImagePress={props.onImagePress}
             onTaskListItemPress={props.onTaskListItemPress}
             blockSlotsJson={props.blockSlotsJson}
@@ -261,7 +248,6 @@ const MarkdownText = memo(function MarkdownText(props: {
   readonly onLinkMenuAction?: ((url: string, id: string) => void) | undefined;
   readonly linksJson?: string | undefined;
   readonly variant?: MarkdownStyleVariant | undefined;
-  readonly windowsDrivePaths?: boolean | undefined;
   readonly onImagePress?: ((url: string) => void) | undefined;
   readonly onTaskListItemPress?:
     | ((index: number, checked: boolean, text: string) => void)
@@ -271,6 +257,7 @@ const MarkdownText = memo(function MarkdownText(props: {
 }) {
   const theme = useTheme();
   const typography = useAppearanceTypography();
+  const requestLayout = useContext(RootLayoutContext);
   const m = useMessages();
   const styleJson = markdownStyleJson(theme, m, typography, props.variant, props.windowsDrivePaths);
   const { preparedText, fileLinks, mathJson } = preparedForRenderer(
@@ -292,7 +279,7 @@ const MarkdownText = memo(function MarkdownText(props: {
   } = props;
   const imagePress = onImagePress ?? onLinkPress;
   const bind = useCallback(
-    (view: T3MarkdownView | null) => {
+    (view: T2MarkdownView | null) => {
       if (view === null) return;
       citationGroup?.views.set(partIndex, view);
       const cite = citationGroup

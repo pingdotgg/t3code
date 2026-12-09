@@ -19,6 +19,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { type Tool } from "effect/ai";
 
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import {
@@ -30,6 +31,7 @@ import * as PullRequestService from "../../../pullRequest/PullRequestService.ts"
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
+import * as WorkspaceFolders from "../../../workspace/WorkspaceFolders.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
@@ -236,7 +238,19 @@ export const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function*
         Effect.die("pullRequests.detail is not mocked"),
       ...options.git,
     }),
+    Layer.mock(WorkspaceFolders.WorkspaceFolders)({
+      forThread: () =>
+        Effect.succeed({
+          folders: (project?.trackedFolders ?? []).map((folder) => ({
+            name: folder.name,
+            path: folder.path,
+            isGitRepository: true,
+          })),
+          extraRoots: [],
+        }),
+    }),
     Layer.succeed(SecureRandom.SecureRandom, testCrypto),
+    NodeServices.layer,
     ServerSettings.layerTest({}, options.managedPolicy),
     McpToolAccessTestkit.liveThreadsLayer,
   );

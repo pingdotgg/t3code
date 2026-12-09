@@ -1,4 +1,4 @@
-import type { parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
+import type { parseDelimitedPreview } from "@t2code/shared/delimitedPreview";
 import { msg } from "gt-i18n";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 

@@ -901,7 +901,6 @@ describe("composer rich text document model", () => {
     const json = buildDocJson("1234567890. call me", () => null);
     expect(json.content?.[0]?.type).toBe("paragraph");
   });
-
 });
 
 describe("serializeSelection", () => {

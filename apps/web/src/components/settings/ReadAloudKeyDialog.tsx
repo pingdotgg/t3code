@@ -1,17 +1,11 @@
-import {
-  configuredSecretSources,
-  secretRequestReference,
-} from "@t3tools/client-runtime/secret-request";
-import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
-import { getCloudSpeechKeys, setCloudSpeechKey } from "@t3tools/client-runtime/voice-input";
-import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import { READ_ALOUD_LABELS, type CloudSpeechSynthesisProvider } from "@t3tools/contracts/readAloud";
-import type { SecretProviderId } from "@t3tools/contracts/secretReference";
-import {
-  isSecretReference,
-  type SettingsSecretValue,
-} from "@t3tools/contracts/settingsSecretValue";
-import { CloudSpeechApiKey, CLOUD_SPEECH_PROVIDER_NAMES } from "@t3tools/contracts/speech";
+import { configuredSecretSources, secretRequestReference } from "@t2code/client-runtime/secret-request";
+import { hasFeatureFlag } from "@t2code/client-runtime/state/server";
+import { getCloudSpeechKeys, setCloudSpeechKey } from "@t2code/client-runtime/voice-input";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t2code/contracts/auth";
+import { READ_ALOUD_LABELS, type CloudSpeechSynthesisProvider } from "@t2code/contracts/readAloud";
+import type { SecretProviderId } from "@t2code/contracts/secretReference";
+import { isSecretReference, type SettingsSecretValue } from "@t2code/contracts/settingsSecretValue";
+import { CloudSpeechApiKey, CLOUD_SPEECH_PROVIDER_NAMES } from "@t2code/contracts/speech";
 import { T, useGT, useMessages, Var } from "gt-react";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -21,15 +15,7 @@ import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
 import type { EnvironmentPresentation } from "../../state/environments";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import { Button } from "../ui/button";
-import {
-  Dialog,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogPanel,
-  DialogPopup,
-  DialogTitle,
-} from "../ui/dialog";
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { useCloudRead } from "./CloudVoiceConfiguration";

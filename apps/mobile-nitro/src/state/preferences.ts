@@ -1,16 +1,13 @@
-import { T3Voice } from "app-t3voice";
 import * as Atom from "effect/reactivity/Atom";
+import { T2Voice } from "app-t2voice";
+import { Platform } from "nitro-ui-core";
 import { Appearance } from "nitro-ui-renderer";
 
 import { applyLanguage } from "../i18n/messages.ts";
-import { t3Platform } from "../platform/native.ts";
+import { t2Platform } from "../platform/native.ts";
+import { setAndroidNavigationStyle } from "../ui/uikit.ts";
 import { applyLoadedConnectionTraces, setConnectionTracesEnabled } from "./connectionTraces.ts";
-import {
-  decodePreferences,
-  DEFAULT_PREFERENCES,
-  encodePreferences,
-  type Preferences,
-} from "./preferences.logic.ts";
+import { decodePreferences, DEFAULT_PREFERENCES, encodePreferences, resolveAndroidNavigationStyle, type Preferences } from "./preferences.logic.ts";
 import { appAtomRegistry } from "./registry.ts";
 
 /**
@@ -33,9 +30,9 @@ export const preferencesLoadedAtom = Atom.make(false).pipe(
 function systemLocales(): ReadonlyArray<string> {
   const locales: string[] = [];
   try {
-    locales.push(...new T3Voice().preferredLocales());
+    locales.push(...new T2Voice().preferredLocales());
   } catch {}
-  // Android's T3Voice lists none; Hermes reports the device locale.
+  // Android's T2Voice lists none; Hermes reports the device locale.
   try {
     locales.push(Intl.DateTimeFormat().resolvedOptions().locale);
   } catch {}
@@ -44,6 +41,16 @@ function systemLocales(): ReadonlyArray<string> {
 
 let loaded = false;
 let writes: Promise<void> = Promise.resolve();
+
+function applyAndroidNav(preference: Preferences["androidNavigationStyle"]): void {
+  if (Platform.OS !== "android") return;
+  try {
+    const manufacturer = t2Platform().deviceManufacturer();
+    setAndroidNavigationStyle(resolveAndroidNavigationStyle(preference, manufacturer));
+  } catch {
+    // Non-fatal on stub or non-Android runtimes.
+  }
+}
 
 /**
  * Reads the saved preferences and applies the theme, once, before the app module loads. The
@@ -55,7 +62,7 @@ export function loadPreferences(): void {
   loaded = true;
   let raw: string | undefined;
   try {
-    raw = t3Platform().readCacheFileSync(PREFERENCES_FILE);
+    raw = t2Platform().readCacheFileSync(PREFERENCES_FILE);
   } catch {
     raw = undefined;
   }
@@ -63,6 +70,7 @@ export function loadPreferences(): void {
   if (preferences !== DEFAULT_PREFERENCES) appAtomRegistry.set(preferencesAtom, preferences);
   Appearance.setColorScheme(preferences.theme);
   applyLoadedConnectionTraces(preferences.connectionTracesEnabled);
+  applyAndroidNav(preferences.androidNavigationStyle);
   void applyLanguage(preferences.language, systemLocales());
   appAtomRegistry.set(preferencesLoadedAtom, true);
 }
@@ -80,8 +88,11 @@ export function savePreferences(patch: Partial<Preferences>): Promise<void> {
   if (patch.connectionTracesEnabled !== undefined) {
     setConnectionTracesEnabled(patch.connectionTracesEnabled);
   }
+  if (patch.androidNavigationStyle !== undefined) {
+    applyAndroidNav(patch.androidNavigationStyle);
+  }
   writes = writes
     .catch(() => undefined)
-    .then(() => t3Platform().writeCacheFile(PREFERENCES_FILE, encodePreferences(next)));
+    .then(() => t2Platform().writeCacheFile(PREFERENCES_FILE, encodePreferences(next)));
   return writes;
 }

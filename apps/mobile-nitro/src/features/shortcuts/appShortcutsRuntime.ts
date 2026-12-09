@@ -1,19 +1,14 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
 
 import { parseAppLink } from "../../navigation/appLinks.ts";
 import { activeNavigationRouteAtom, openAppLink } from "../../navigation/rootNavigation.ts";
-import { t3Platform } from "../../platform/native.ts";
+import { t2Platform } from "../../platform/native.ts";
 import { environmentCatalog } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
-import {
-  buildAppShortcutItems,
-  createRecentThreadShortcuts,
-  shortcutHref,
-  type RecentThreadShortcut,
-} from "./appShortcuts.ts";
+import { buildAppShortcutItems, createRecentThreadShortcuts, shortcutHref, type RecentThreadShortcut } from "./appShortcuts.ts";
 
 const SHORTCUTS_FILE = "recent-thread-shortcuts.json";
 const INITIAL_SHORTCUT_SYNC_DELAY_MS = 800;
@@ -31,7 +26,7 @@ const decodeFile = Schema.decodeUnknownOption(Schema.fromJsonString(ShortcutsFil
 const encodeFile = Schema.encodeSync(Schema.fromJsonString(ShortcutsFileSchema));
 
 async function loadRecentThreadShortcuts(): Promise<ReadonlyArray<RecentThreadShortcut>> {
-  const raw = await t3Platform().readCacheFile(SHORTCUTS_FILE);
+  const raw = await t2Platform().readCacheFile(SHORTCUTS_FILE);
   if (raw === undefined) return [];
   const parsed = decodeFile(raw);
   return parsed._tag === "Some" ? parsed.value.recents : [];
@@ -40,7 +35,7 @@ async function loadRecentThreadShortcuts(): Promise<ReadonlyArray<RecentThreadSh
 async function saveRecentThreadShortcuts(
   recents: ReadonlyArray<RecentThreadShortcut>,
 ): Promise<void> {
-  await t3Platform().writeCacheFile(SHORTCUTS_FILE, encodeFile({ version: 1, recents }));
+  await t2Platform().writeCacheFile(SHORTCUTS_FILE, encodeFile({ version: 1, recents }));
 }
 
 let installedRecents: ReturnType<typeof createRecentThreadShortcuts> | null = null;
@@ -73,7 +68,7 @@ const activeThreadShortcutAtom = Atom.make((get): RecentThreadShortcut | null =>
  * publishing for both iOS and Android.
  */
 export function installAppShortcuts(): () => void {
-  const platform = t3Platform();
+  const platform = t2Platform();
   try {
     platform.setAppShortcutListener((rawHref) => {
       const href = shortcutHref(rawHref);

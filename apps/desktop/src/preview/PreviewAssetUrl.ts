@@ -10,8 +10,8 @@ const FORMS = [
 
 /**
  * Text with each opened file's `/api/assets/<token>/` address shortened to `/api/assets/`. Only
- * T3's own addresses change: root-relative paths, and absolute or scheme-relative URLs on
- * `origin`, the T3 server that serves the previewed file. Annotations persist in the thread, so they record the file's path
+ * T2's own addresses change: root-relative paths, and absolute or scheme-relative URLs on
+ * `origin`, the T2 server that serves the previewed file. Annotations persist in the thread, so they record the file's path
  * rather than its short-lived access URL.
  */
 export function withoutPreviewAssetToken(text: string, origin: string): string {

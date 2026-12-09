@@ -451,7 +451,6 @@ it.each(["retry"])(
   },
 );
 
-
 it.each([false, undefined])(
   "keeps colors queued until native accepts them and recovers rejected patches (%s)",
   async (rejected) => {

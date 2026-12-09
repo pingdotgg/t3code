@@ -1,28 +1,12 @@
-import { videoMimeType } from "@t3tools/shared/video";
+import { videoMimeType } from "@t2code/shared/video";
 import { useAtomValue } from "@effect/atom-react";
-import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
-import {
-  expandGithubEmojiAliases,
-  makePullRequestMediaKindAtom,
-  splitPullRequestBody,
-  type PullRequestBodySegment,
-} from "@t3tools/client-runtime/pull-request-markdown";
-import {
-  resolveChangeRequestMediaUrl,
-  resolveRelativeArtifactLink,
-} from "@t3tools/client-runtime/pull-request-references";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { normalizeMarkdownLinkDestination } from "@t3tools/shared/markdownLinks";
+import { mediaReferenceFileName } from "@t2code/client-runtime/media-reference";
+import { expandGithubEmojiAliases, makePullRequestMediaKindAtom, splitPullRequestBody, type PullRequestBodySegment } from "@t2code/client-runtime/pull-request-markdown";
+import { resolveChangeRequestMediaUrl, resolveRelativeArtifactLink } from "@t2code/client-runtime/pull-request-references";
+import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
+import { normalizeMarkdownLinkDestination } from "@t2code/shared/markdownLinks";
 import { msg } from "gt-i18n";
-import {
-  createContext,
-  memo,
-  useCallback,
-  useContext,
-  useMemo,
-  useState,
-  type ReactNode,
-} from "react";
+import { createContext, memo, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
 
@@ -41,12 +25,7 @@ import { Markdown, type MarkdownImage } from "../markdown/Markdown.tsx";
 import { useTimelineEmbedWidth } from "../thread/embedWidth.ts";
 import { openThreadPullRequest } from "../thread/git/threadGit.ts";
 import { displaySize } from "../thread/ViewedImages.tsx";
-import {
-  forgeGalleryIndex,
-  forgeMediaSource,
-  forgeMediaUri,
-  type ForgeMediaLocation,
-} from "./forgeMediaSource.ts";
+import { forgeGalleryIndex, forgeMediaSource, forgeMediaUri, type ForgeMediaLocation } from "./forgeMediaSource.ts";
 import { openImagePreview } from "../files/openImagePreview.ts";
 
 const WEB_URL = /^(?:https?:)?\/\//i;

@@ -43,7 +43,7 @@ export const AGENT_ACTIVITY_PUBLISH_RATE_LIMIT = { limit: 120, periodSeconds: 60
 export class AgentActivityPublishRateLimiter extends Context.Service<
   AgentActivityPublishRateLimiter,
   { readonly allow: (environmentId: string) => Effect.Effect<boolean> }
->()("t3code-relay/agentActivity/AgentActivityPublisher/AgentActivityPublishRateLimiter") {}
+>()("t2code-relay/agentActivity/AgentActivityPublisher/AgentActivityPublishRateLimiter") {}
 
 export class AgentActivityPublishRateLimited extends Schema.TaggedError<AgentActivityPublishRateLimited>()(
   "AgentActivityPublishRateLimited",

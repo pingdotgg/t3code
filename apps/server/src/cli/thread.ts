@@ -1,13 +1,11 @@
-import { graphemePrefix } from "@t3tools/shared/graphemes";
-
-import { NonBlankString, NonNegativeInt, ProjectId, RunId, RuntimeRequestId, ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
-import { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { OrchestratorMcpFailure, OrchestratorMcpThreadListResult, OrchestratorMcpThreadPullRequest, OrchestratorMcpThreadReadResult, OrchestratorMcpThreadSendResult, OrchestratorMcpThreadWaitResult, type OrchestratorMcpThreadDetail, type OrchestratorMcpThreadListRow, type OrchestratorMcpThreadRun, type OrchestratorMcpThreadStatus, type OrchestratorMcpThreadTimelineItem } from "@t3tools/contracts/orchestratorMcp";
-import { ProjectTrackedFolders } from "@t3tools/contracts/project";
-import { ModelSelection, NonNegativeInt, OrchestratorMcpFailure, OrchestratorMcpThreadListResult, OrchestratorMcpThreadPullRequest, OrchestratorMcpThreadReadResult, OrchestratorMcpThreadSendResult, OrchestratorMcpThreadWaitResult, ProjectId, ProjectTrackedFolders, RunId, RuntimeRequestId, ThreadId, TrimmedNonEmptyString, type OrchestratorMcpThreadDetail, type OrchestratorMcpThreadListItem, type OrchestratorMcpThreadRun, type OrchestratorMcpThreadStatus, type OrchestratorMcpThreadTimelineItem } from "@t2code/contracts";
+import { graphemePrefix } from "@t2code/shared/graphemes";
+import { NonBlankString, NonNegativeInt, ProjectId, RunId, RuntimeRequestId, ThreadId, TrimmedNonEmptyString } from "@t2code/contracts/baseSchemas";
+import { ModelSelection } from "@t2code/contracts/modelSelection";
+import { OrchestratorMcpFailure, OrchestratorMcpThreadListResult, OrchestratorMcpThreadPullRequest, OrchestratorMcpThreadReadResult, OrchestratorMcpThreadSendResult, OrchestratorMcpThreadWaitResult, type OrchestratorMcpThreadDetail, type OrchestratorMcpThreadListRow, type OrchestratorMcpThreadRun, type OrchestratorMcpThreadStatus, type OrchestratorMcpThreadTimelineItem } from "@t2code/contracts/orchestratorMcp";
+import { ProjectTrackedFolders } from "@t2code/contracts/project";
+import { ModelSelection, NonNegativeInt, OrchestratorMcpFailure, OrchestratorMcpThreadListResult, OrchestratorMcpThreadReadResult, OrchestratorMcpThreadSendResult, OrchestratorMcpThreadWaitResult, ProjectId, ProjectTrackedFolders, RunId, RuntimeRequestId, ThreadId, TrimmedNonEmptyString, type OrchestratorMcpThreadDetail, type OrchestratorMcpThreadListItem, type OrchestratorMcpThreadRun, type OrchestratorMcpThreadStatus, type OrchestratorMcpThreadTimelineItem } from "@t2code/contracts";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Console from "effect/Console";
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -18,7 +16,6 @@ import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
-import * as Struct from "effect/Struct";
 import * as Argument from "effect/cli/Argument";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
@@ -247,13 +244,6 @@ const makeThreadTools = (session: McpToolSession, origin: string) => {
 };
 export type ThreadTools = ReturnType<typeof makeThreadTools>;
 
-export const ThreadToolSessionConnector = Context.Reference<typeof mcpToolSession>(
-  "@t3tools/server/cli/thread/ThreadToolSessionConnector",
-  {
-    defaultValue: () => mcpToolSession,
-  },
-);
-
 /**
  * Signs in as a short-lived MCP client of the running server, the same way an
  * outside agent does, and revokes that session when the command ends.
@@ -292,8 +282,7 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
       (session) =>
         environmentAuth.revokeSession(session.sessionId).pipe(Effect.ignore({ log: true })),
     );
-    const connectSession = yield* ThreadToolSessionConnector;
-    const session = yield* connectSession({
+    const session = yield* mcpToolSession({
       endpoint: new URL("/mcp", origin).href,
       authorization: `Bearer ${issued.token}`,
       clientName: "t2-thread-cli",
@@ -642,7 +631,6 @@ export const readLatestMessages = Effect.fn("cli.thread.readLatestMessages")(fun
     { threadId, limit: 1, runLimit: 1 },
     OrchestratorMcpThreadReadResult,
   );
-  if (count === 0) return { thread, messages: [] };
   let messages: Array<OrchestratorMcpThreadTimelineItem> = [];
   // The newest window has no upper bound, so items added since the first
   // read are still shown.
@@ -736,7 +724,7 @@ const runResultText = Effect.fn("cli.thread.runResultText")(function* (
 });
 
 /** The latest run's last error once it ended without completing, else null. */
-const latestRunError = Effect.fn("cli.thread.latestRunError")(function* (
+export const latestRunError = Effect.fn("cli.thread.latestRunError")(function* (
   tools: ThreadTools,
   thread: Pick<OrchestratorMcpThreadDetail, "threadId" | "status" | "latestRunId">,
 ) {
@@ -945,7 +933,9 @@ const finishRun = Effect.fn("cli.thread.finishRun")(function* (
   }
 });
 
-const titleFromMessage = (message: string) => {
+const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+export const titleFromMessage = (message: string) => {
   const firstLine =
     message
       .trim()
@@ -1040,7 +1030,7 @@ const outputSchemaFlag = Flag.String("output-schema").pipe(
 const decodeOutputSchema = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json)),
 );
-const readOutputSchema = Effect.fn("cli.thread.readOutputSchema")(function* (
+export const readOutputSchema = Effect.fn("cli.thread.readOutputSchema")(function* (
   path: Option.Option<string>,
 ) {
   if (Option.isNone(path)) return {};
@@ -1106,9 +1096,7 @@ const threadListCommand = Command.make("list", {
           cursor = page.nextCursor;
         }
         if (flags.json) {
-          return yield* printJson(
-            yield* Effect.forEach(threads, (thread) => withAllPullRequests(tools, thread)),
-          );
+          return yield* printJson(threads);
         }
         for (const thread of threads) {
           const status = thread.waitingForInput === true ? "needs input" : thread.status;
@@ -1203,17 +1191,7 @@ const threadStartCommand = Command.make("start", {
 const PendingRequestList = Schema.Struct({ requestIds: Schema.Array(RuntimeRequestId) });
 const PendingQuestions = Schema.Struct({
   requestId: RuntimeRequestId,
-  questions: Schema.Array(
-    Schema.Struct({
-      id: Schema.String,
-      options: Schema.Array(
-        Schema.Struct({ label: Schema.String, value: Schema.optional(Schema.String) }),
-      ),
-      multiSelect: Schema.optional(Schema.Boolean),
-      minSelections: Schema.optional(Schema.Number),
-      allowCustomAnswer: Schema.optional(Schema.Boolean),
-    }),
-  ),
+  questions: Schema.Array(Schema.Struct({ id: Schema.String })),
 });
 const PendingRequestAnswered = Schema.Struct({ sequence: NonNegativeInt });
 
@@ -1257,7 +1235,7 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
   fresh: boolean,
 ) {
   const { requestIds } = yield* tools.call(
-    "t3_pending_request",
+    "t2_pending_request",
     { action: "list", threadId },
     PendingRequestList,
   );
@@ -1265,33 +1243,32 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
   if (requestId === undefined) return null;
   if (fresh) {
     return yield* new ThreadUsageError({
-      detail: `Thread ${threadId} is waiting on a question, so --fresh can't start a new session. Answer the question first (send without --fresh, or in T3 Code).`,
+      detail: `Thread ${threadId} is waiting on a question, so --fresh can't start a new session. Answer the question first (send without --fresh, or in T2 Code).`,
     });
   }
   if (others.length > 0) {
     return yield* new ThreadUsageError({
-      detail: `Thread ${threadId} is waiting on ${requestIds.length} questions. Answer them in T3 Code.`,
+      detail: `Thread ${threadId} is waiting on ${requestIds.length} questions. Answer them in T2 Code.`,
     });
   }
   const { questions } = yield* tools.call(
-    "t3_pending_request",
+    "t2_pending_request",
     { action: "read", threadId, requestId },
     PendingQuestions,
   );
   if (questions.length > 1) {
     return yield* new ThreadUsageError({
-      detail: `Thread ${threadId} is waiting on ${questions.length} questions. Answer them in T3 Code.`,
-    });
-  }
-  const answers = questions.map((question) => [question.id, messageAnswer(question, message)]);
-  if (answers.some(([, answer]) => answer === null)) {
-    return yield* new ThreadUsageError({
-      detail: `Thread ${threadId} is waiting on a question this message does not answer. Answer it in T3 Code.`,
+      detail: `Thread ${threadId} is waiting on ${questions.length} questions. Answer them in T2 Code.`,
     });
   }
   yield* tools.call(
-    "t3_pending_request",
-    { action: "respond", threadId, requestId, answers: Object.fromEntries(answers) },
+    "t2_pending_request",
+    {
+      action: "respond",
+      threadId,
+      requestId,
+      answers: Object.fromEntries(questions.map((question) => [question.id, message])),
+    },
     PendingRequestAnswered,
   );
   return requestId;
@@ -1328,7 +1305,7 @@ const threadSendCommand = Command.make("send", {
           if (requestId !== null) {
             if (flags.wait) {
               const { thread } = yield* tools.call(
-                "t3_thread_read",
+                "t2_thread_read",
                 { threadId, limit: 1, runLimit: 1 },
                 OrchestratorMcpThreadReadResult,
               );
@@ -1410,11 +1387,7 @@ const threadShowCommand = Command.make("show", {
           );
           const error = yield* latestRunError(tools, thread);
           if (flags.json) {
-            return yield* printJson({
-              thread: yield* withAllPullRequests(tools, thread),
-              messages,
-              error,
-            });
+            return yield* printJson({ thread, messages, error });
           }
           yield* Console.log(thread.title);
           yield* Console.log(
@@ -1466,13 +1439,13 @@ const threadConfigureCommand = Command.make("configure", {
         Effect.fn("cli.thread.configure")(function* (tools) {
           if (modelSelection !== undefined) {
             yield* tools.call(
-              "t3_thread_configure",
+              "t2_thread_configure",
               { threadId, modelSelection },
               ThreadConfigured,
             );
           }
           const configuration = yield* tools.call(
-            "t3_thread_configure",
+            "t2_thread_configure",
             { threadId },
             ThreadConfiguration,
           );
@@ -1514,7 +1487,7 @@ const makeSettlementCommand = (action: "settle" | "unsettle") =>
         yield* withThreadTools(
           flags,
           Effect.fn("cli.thread.organize")(function* (tools) {
-            yield* tools.call("t3_thread_organize", { threadId, action }, ThreadOrganized);
+            yield* tools.call("t2_thread_organize", { threadId, action }, ThreadOrganized);
             yield* flags.json
               ? printJson({ threadId, settled: action === "settle" })
               : Console.log(action === "settle" ? "Settled." : "Unsettled.");

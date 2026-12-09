@@ -1,28 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import {
-  pullRequestLinkProject,
-  resolveLinkPullRequestInput,
-} from "@t3tools/client-runtime/pull-request-link-input";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import {
-  type AtomCommandResult,
-  isAtomCommandInterrupted,
-  runAtomCommand,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import {
-  canStartThreadPullRequestWatch,
-  planThreadPullRequestMutation,
-} from "@t3tools/client-runtime/thread-pull-request-compatibility";
-import {
-  openFirstPullRequestListLines,
-  type PullRequestListLine,
-  threadPullRequestKeyOf,
-} from "@t3tools/client-runtime/thread-pull-requests";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
+import { pullRequestLinkProject, resolveLinkPullRequestInput } from "@t2code/client-runtime/pull-request-link-input";
+import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
+import { type AtomCommandResult, isAtomCommandInterrupted, runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { canStartThreadPullRequestWatch, planThreadPullRequestMutation } from "@t2code/client-runtime/thread-pull-request-compatibility";
+import { openFirstPullRequestListLines, type PullRequestListLine, threadPullRequestKeyOf } from "@t2code/client-runtime/thread-pull-requests";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
 import { msg, select } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -35,11 +20,7 @@ import { useReconciledThreadPullRequests } from "../../state/pullRequestObservat
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
-import {
-  environmentThreadShells,
-  projectAtomOrNone,
-  threadEnvironment,
-} from "../../state/threads.ts";
+import { environmentThreadShells, projectAtomOrNone, threadEnvironment } from "../../state/threads.ts";
 import { ContextMenu, type MenuEntry } from "../../ui/ContextMenu.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -48,11 +29,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { copyText, prompt, showAlert } from "../../ui/uikit.ts";
 import { PullRequestAvatar } from "../pull-requests/PullRequestListRow.tsx";
-import {
-  changeRequestTermKind,
-  pullRequestStatus,
-  toneColor,
-} from "../pull-requests/pullRequestPresentation.ts";
+import { changeRequestTermKind, pullRequestStatus, toneColor } from "../pull-requests/pullRequestPresentation.ts";
 
 const isOpenLink = (link: ThreadPullRequestLink) =>
   link.snapshot === null || link.snapshot.state === "open";

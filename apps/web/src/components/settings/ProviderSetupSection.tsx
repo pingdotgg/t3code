@@ -33,7 +33,7 @@ interface ProviderSetupSectionProps {
   readonly onEnable: () => void;
   // The name the user sees, such as "Antigravity" or "Claude Code".
   readonly displayName: string;
-  // Antigravity can also download a runtime T3 Code manages, next to a CLI on PATH.
+  // Antigravity can also download a runtime T2 Code manages, next to a CLI on PATH.
   readonly managedRuntime?: boolean;
 }
 

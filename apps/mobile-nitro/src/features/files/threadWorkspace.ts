@@ -1,15 +1,11 @@
 import { msg } from "gt-i18n";
 import { useAtomValue } from "@effect/atom-react";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 
 import { useMessages } from "../../i18n/messages.ts";
 
 import { newChatDraftAtom } from "../../state/newChat.ts";
-import {
-  environmentThreadDetails,
-  environmentThreadShells,
-  projectAtomOrNone,
-} from "../../state/threads.ts";
+import { environmentThreadDetails, environmentThreadShells, projectAtomOrNone } from "../../state/threads.ts";
 
 /**
  * The folder a thread works in, its worktree or its project's, and the project's name. A

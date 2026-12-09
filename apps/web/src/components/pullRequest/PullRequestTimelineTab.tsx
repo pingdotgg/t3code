@@ -1,6 +1,5 @@
 import { parsePullRequestAnchor, pullRequestAnchorMatchesUrl, resolvePullRequestReviewAnchor } from "@t2code/shared/pullRequestAnchor";
 import { holdLinkedNodeInView, holdScrollTop } from "./holdLinkedNodeInView";
-import { holdLinkedNodeInView } from "./holdLinkedNodeInView";
 import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
 import { useAtomCommand } from "~/state/use-atom-command";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";

@@ -63,7 +63,7 @@ export class SpacesDatabaseTools extends Context.Service<
       SpacesDatabaseInspectError | SpacesDatabaseInitializeError | SpacesDatabaseOrphanSidecarsError
     >;
   }
->()("@t2code/cli/spaces/SpacesDatabaseTools") {}
+>()("t2/spaces/SpacesDatabaseTools") {}
 
 const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;

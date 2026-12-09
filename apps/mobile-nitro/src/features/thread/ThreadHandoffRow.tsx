@@ -1,24 +1,13 @@
-import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
+import { MACHINE_SYMBOLS } from "@t2code/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  resolveHandoffEndpoints,
-  resolveModelSwitchLabel,
-  type HandoffEndpoints,
-} from "@t3tools/client-runtime/handoff";
-import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
-import {
-  normalizeProviderAccentColor,
-  resolveProviderInstanceDisplayName,
-  shouldShowInstanceBadge,
-} from "@t3tools/client-runtime/state/provider-instance-display";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2ModelSwitch,
-  OrchestrationV2ProjectedTurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { resolveEnvironmentMachineKind, type ServerProvider } from "@t3tools/contracts/server";
+import { scopeThreadRef } from "@t2code/client-runtime/environment";
+import { resolveHandoffEndpoints, resolveModelSwitchLabel, type HandoffEndpoints } from "@t2code/client-runtime/handoff";
+import { resolveModelShortName } from "@t2code/client-runtime/provider-clients";
+import { normalizeProviderAccentColor, resolveProviderInstanceDisplayName, shouldShowInstanceBadge } from "@t2code/client-runtime/state/provider-instance-display";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2ModelSwitch, OrchestrationV2ProjectedTurnItem } from "@t2code/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import { resolveEnvironmentMachineKind, type ServerProvider } from "@t2code/contracts/server";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { type ReactNode, useMemo } from "react";

@@ -8,7 +8,7 @@ interface BuildOptions {
  */
 export default function stripImportMetaEnv(context: { readonly mode: string }) {
   return {
-    name: "t3-strip-import-meta-env",
+    name: "t2-strip-import-meta-env",
     options(options: BuildOptions) {
       if (context.mode !== "development") return null;
       return {

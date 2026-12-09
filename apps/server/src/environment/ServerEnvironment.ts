@@ -56,14 +56,14 @@ export class ServerEnvironment extends Context.Service<
     readonly getDescriptor: Effect.Effect<ExecutionEnvironmentDescriptor>;
     readonly setEnvironmentLabel: (label: string) => Effect.Effect<void>;
   }
->()("@t2code/cli/environment/ServerEnvironment") {}
+>()("t2/environment/ServerEnvironment") {}
 
 export class ServerEnvironmentIdentity extends Context.Service<
   ServerEnvironmentIdentity,
   {
     readonly getEnvironmentId: Effect.Effect<EnvironmentId>;
   }
->()("@t2code/cli/environment/ServerEnvironment/ServerEnvironmentIdentity") {}
+>()("t2/environment/ServerEnvironment/ServerEnvironmentIdentity") {}
 
 function platformOs(platform: NodeJS.Platform): ExecutionEnvironmentDescriptor["platform"]["os"] {
   switch (platform) {
@@ -400,25 +400,43 @@ export const make = Effect.gen(function* () {
     setEnvironmentLabel: Effect.fn("ServerEnvironment.setEnvironmentLabel")((label) =>
       Ref.set(environmentLabel, label),
     ),
-    getDescriptor: Effect.all({
-      agentActivityPublishing,
-      customLabel: Ref.get(environmentLabel),
-      spaces: Option.match(spacesService, {
-        onNone: () => Effect.succeed(null),
-        onSome: (service) =>
-          service.getCapability(environmentId).pipe(Effect.orElseSucceed(() => null)),
-      }),
-    }).pipe(
-      Effect.map(({ agentActivityPublishing, customLabel, spaces }) => ({
-        ...descriptor,
-        label: customLabel || descriptor.label,
+    getDescriptor: Effect.gen(function* () {
+      const [
+        { label: machineLabel, machine },
+        { agentActivityPublishing, alwaysOn },
+        name,
+        customLabel,
+        spaces,
+      ] = yield* Effect.all(
+        [
+          Fiber.join(hostMetadataFiber),
+          runtimeFields,
+          environmentName,
+          Ref.get(environmentLabel),
+          Option.match(spacesService, {
+            onNone: () => Effect.succeed(null),
+            onSome: (service) =>
+              service.getCapability(environmentId).pipe(Effect.orElseSucceed(() => null)),
+          }),
+        ],
+        { concurrency: "unbounded" },
+      );
+      return {
+        ...baseDescriptor,
+        label: customLabel || name || machineLabel,
+        platform: {
+          os: platformOs(hostPlatform),
+          arch: platformArch(hostArchitecture),
+          ...(machine === null ? {} : { machine }),
+        },
+        ...(alwaysOn === undefined ? {} : { alwaysOn }),
         capabilities: {
-          ...descriptor.capabilities,
+          ...baseDescriptor.capabilities,
           agentActivityPublishing,
           ...(spaces === null ? {} : { spaces }),
         },
-      })),
-    ),
+      };
+    }),
   });
 });
 

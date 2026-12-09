@@ -3,9 +3,9 @@ import {
   ConnectionTransientError,
   Connectivity,
   Wakeups,
-} from "@t3tools/client-runtime/connection";
-import { ClientCapabilities, PlatformConnectionSource } from "@t3tools/client-runtime/platform";
-import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
+} from "@t2code/client-runtime/connection";
+import { ClientCapabilities, PlatformConnectionSource } from "@t2code/client-runtime/platform";
+import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t2code/client-runtime/relay";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -16,7 +16,7 @@ import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 
-import type { NetworkPath } from "app-t3platform";
+import type { NetworkPath } from "app-t2platform";
 
 import { m as mNow } from "../i18n/messages.ts";
 import {
@@ -141,7 +141,7 @@ const layerCapabilities = Layer.succeedContext(
         if (session === null) {
           return yield* new ConnectionBlockedError({
             reason: "authentication",
-            detail: mNow(msg`Sign in to ${{ product: "T3 Connect" }} to connect this environment.`),
+            detail: mNow(msg`Sign in to ${{ product: "T2 Connect" }} to connect this environment.`),
           });
         }
         const token = yield* session.readClerkToken().pipe(
@@ -154,7 +154,7 @@ const layerCapabilities = Layer.succeedContext(
               Effect.fail(
                 new ConnectionTransientError({
                   reason: "timeout",
-                  detail: mNow(msg`The ${{ product: "T3 Connect" }} session is unavailable.`),
+                  detail: mNow(msg`The ${{ product: "T2 Connect" }} session is unavailable.`),
                 }),
               ),
           }),
@@ -162,7 +162,7 @@ const layerCapabilities = Layer.succeedContext(
         if (token === null) {
           return yield* new ConnectionBlockedError({
             reason: "authentication",
-            detail: mNow(msg`The ${{ product: "T3 Connect" }} session is unavailable.`),
+            detail: mNow(msg`The ${{ product: "T2 Connect" }} session is unavailable.`),
           });
         }
         return token;
@@ -182,8 +182,8 @@ const layerCapabilities = Layer.succeedContext(
       ClientCapabilities.ClientPresentation,
       ClientCapabilities.ClientPresentation.of({
         metadata: {
-          // oxlint-disable-next-line t3code/no-untranslated-copy -- product name, stored by the server
-          label: "T3 Code Nitro",
+          // oxlint-disable-next-line t2code/no-untranslated-copy -- product name, stored by the server
+          label: "T2 Code Nitro",
           deviceType: "mobile",
           os: Platform.OS === "android" ? "Android" : "iOS",
           surface: "mobile",

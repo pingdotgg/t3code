@@ -1,7 +1,7 @@
 // HTTP routes relay bytes verbatim and add the upstream token on the last hop.
 // Claude command routes use the same session check before bridging JSON-RPC to stdio.
-import { mcpServerVariableRecord } from "@t3tools/contracts/agentTools";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { mcpServerVariableRecord } from "@t2code/contracts/agentTools";
+import type { ThreadId } from "@t2code/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -131,7 +131,7 @@ const makeHandler = Effect.gen(function* () {
       return HttpServerResponse.jsonUnsafe(
         {
           error: "invalid_mcp_credential",
-          message: "A valid T3 Code MCP credential is required.",
+          message: "A valid T2 Code MCP credential is required.",
         },
         {
           status: 401,
@@ -257,7 +257,7 @@ const makeHandler = Effect.gen(function* () {
         return refuse(
           401,
           "mcp_sign_in_required",
-          `Sign in to ${name} in T3 Code, then try again.`,
+          `Sign in to ${name} in T2 Code, then try again.`,
         );
       }),
     ).pipe(Effect.map((result) => result?.value ?? revokedResponse));

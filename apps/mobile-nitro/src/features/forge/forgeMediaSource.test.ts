@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 import { forgeGalleryIndex, forgeMediaSource, forgeMediaUri } from "./forgeMediaSource.ts";
 

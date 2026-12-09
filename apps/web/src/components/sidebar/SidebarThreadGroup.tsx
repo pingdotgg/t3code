@@ -1,80 +1,29 @@
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import {
-  threadGroupPinnable,
-  threadGroupPullRequestCount,
-  threadGroups,
-} from "@t3tools/client-runtime/state/thread-groups";
-import {
-  canSnooze,
-  hasQueuedTurnStart,
-  QUEUED_TURN_START_GRACE_MS,
-} from "@t3tools/client-runtime/state/thread-settled";
-import {
-  hasUnseenCompletion,
-  resolveThreadListRowStatus,
-  type ThreadListStatus,
-} from "@t3tools/client-runtime/state/thread-status";
-import type { TimestampFormat } from "@t3tools/contracts/settings";
+import { scopedThreadKey, scopeThreadRef } from "@t2code/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/models";
+import { threadGroupPinnable, threadGroups } from "@t2code/client-runtime/state/thread-groups";
+import { canSnooze, hasQueuedTurnStart, QUEUED_TURN_START_GRACE_MS } from "@t2code/client-runtime/state/thread-settled";
+import { resolveThreadCurrentPullRequestLink } from "@t2code/client-runtime/thread-pull-requests";
+import type { TimestampFormat } from "@t2code/contracts/settings";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import * as Schema from "effect/Schema";
 import { useLayoutEffect, useState } from "react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
-import { observeResize } from "~/lib/observeResize";
-import { useUiStateStore } from "../../uiStateStore";
 import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "../Sidebar.snooze";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
-import type { ScopedProjectRef } from "@t3tools/contracts/environment";
-import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
-import type { ProjectIconColor } from "@t3tools/contracts/project";
-import { T, useGT, useMessages } from "gt-react";
-import {
-  AlarmClockOffIcon,
-  ClockIcon,
-  ChevronDownIcon,
-  CircleCheckIcon,
-  EllipsisIcon,
-  PencilIcon,
-  PinIcon,
-  PinOffIcon,
-  SquarePenIcon,
-  Undo2Icon,
-  UngroupIcon,
-} from "lucide-react";
+import type { ScopedProjectRef } from "@t2code/contracts/environment";
+import type { ThreadGroup } from "@t2code/contracts/orchestrationV2";
+import type { ProjectIconColor } from "@t2code/contracts/project";
+import { T, useGT, useMessages, part, plural } from "gt-react";
+import { AlarmClockOffIcon, ClockIcon, ChevronDownIcon, CircleCheckIcon, EllipsisIcon, PencilIcon, PinIcon, PinOffIcon, SquarePenIcon, Undo2Icon, UngroupIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
-import { ThreadGroupIcon } from "../ProjectFavicon";
-import { projectIconTintClassName } from "../../projectIconColors";
-import {
-  animateSidebarLayoutChanges,
-  resolveThreadLastVisitedAt,
-  type SidebarSection,
-  type ThreadGroupDestination,
-} from "../Sidebar.logic";
-import {
-  SIDEBAR_GROUP_DRAG_OFFSET,
-  SIDEBAR_SORTABLE_DRAG_DISABLED,
-  SIDEBAR_SORTABLE_DRAG_ENABLED,
-  SnoozeWakeLabel,
-  TopStatusIcon,
-  resolveThreadStatusPresentation,
-} from "./SidebarThreadRow";
+import { animateSidebarLayoutChanges, type SidebarSection, type ThreadGroupDestination, resolveSidebarFolderDot } from "../Sidebar.logic";
+import { SIDEBAR_GROUP_DRAG_OFFSET, SIDEBAR_SORTABLE_DRAG_DISABLED, SIDEBAR_SORTABLE_DRAG_ENABLED, SnoozeWakeLabel } from "./SidebarThreadRow";
 import { Button } from "../ui/button";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
-import {
-  Menu,
-  MenuItem,
-  MenuPopup,
-  MenuSeparator,
-  MenuTrigger,
-  MenuSub,
-  MenuSubTrigger,
-  MenuSubPopup,
-  MenuItemDetail,
-} from "../ui/menu";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger, MenuSub, MenuSubTrigger, MenuSubPopup, MenuItemDetail } from "../ui/menu";
 
 type Thread = EnvironmentThreadShell;
 interface Outline {
@@ -89,41 +38,12 @@ interface Outline {
   readonly sharedWakeAt: string | null;
 }
 
-// Lower is more urgent. A status left out, like offline, leaves the heading its count.
-const HEADING_STATUS_RANK: Partial<Record<ThreadListStatus, number>> = {
-  input: 0,
-  approval: 1,
-  request: 2,
-  limited: 2,
-  failed: 3,
-  preparing: 4,
-  working: 4,
-  waiting: 5,
-};
-const UNREAD_DONE_RANK = 6;
-
-/** The status of the member whose row status is most urgent, or null when none has one. */
-function resolveHeadingStatus(
-  members: readonly Thread[],
-  localLastVisitedAtById: Readonly<Record<string, string>>,
-) {
-  let best: { status: ThreadListStatus; unread: boolean; goal: boolean; rank: number } | null =
-    null;
-  for (const thread of members) {
-    const lastVisitedAt = resolveThreadLastVisitedAt(
-      thread.lastVisitedAt,
-      localLastVisitedAtById[scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))],
-    );
-    const row = { ...thread, lastVisitedAt };
-    const status = resolveThreadListRowStatus(row);
-    const unread = status === "ready" && hasUnseenCompletion(row);
-    const rank =
-      status === "ready" ? (unread ? UNREAD_DONE_RANK : undefined) : HEADING_STATUS_RANK[status];
-    if (rank !== undefined && (best === null || rank < best.rank)) {
-      best = { status, unread, goal: thread.goal?.status === "active", rank };
-    }
-  }
-  return best;
+function hasVisiblePullRequest(thread: Thread) {
+  return (
+    resolveThreadCurrentPullRequestLink(thread.pullRequests) !== null ||
+    thread.linkedPullRequest != null ||
+    thread.branchPullRequest != null
+  );
 }
 
 /** The group of a heading's row id. Undefined for a thread row. */
@@ -148,25 +68,16 @@ function sidebarOutlines(
   toggled: ReadonlySet<string>,
   activeKey: string | null,
   settledThreads: readonly Thread[],
-  loadedThreads: readonly Thread[],
 ) {
   const result = new Map<string, Outline>();
   const settledGroups = threadGroups(settledThreads);
-  // A group's icon lives on its members; the first that has one shows in every section.
-  const groupIcons = new Map<string, NonNullable<ThreadGroup["icon"]>>();
-  for (const thread of loadedThreads) {
-    if (thread.group?.icon && !groupIcons.has(thread.group.id))
-      groupIcons.set(thread.group.id, thread.group.icon);
-  }
   for (const [section, threads] of sections) {
     for (const [groupId, members] of threadGroups(threads)) {
       const keys = members.map((t) => scopedThreadKey(scopeThreadRef(t.environmentId, t.id)));
       const id = `group:${section}:${groupId}`;
-      const group = members[0]!.group!;
-      const icon = groupIcons.get(groupId);
       const outline = {
         id,
-        group: icon ? { ...group, icon } : group,
+        group: members[0]!.group!,
         section,
         members,
         partial:
@@ -184,7 +95,7 @@ function sidebarOutlines(
   return result;
 }
 
-const COLLAPSED_GROUPS_KEY = "t3code:sidebar:collapsed-groups";
+const COLLAPSED_GROUPS_KEY = "t2code:sidebar:collapsed-groups";
 const CollapsedGroupIds = Schema.Array(Schema.String);
 const MAX_COLLAPSED_GROUPS = 200;
 const NO_COLLAPSED_GROUPS: ReadonlyArray<string> = [];
@@ -201,8 +112,6 @@ export function useSidebarOutlines(input: {
   readonly threadKeys: readonly string[];
   /** Every loaded settled thread, to tell a group the Settled page shows in part. */
   readonly settledThreads: readonly Thread[];
-  /** Every loaded thread, so a heading finds its group's icon in a closed section. */
-  readonly loadedThreads: readonly Thread[];
 }) {
   const { routeKey, threadKeys } = input;
   const [stored, setStored] = useLocalStorage(
@@ -219,13 +128,7 @@ export function useSidebarOutlines(input: {
         : [...ids, key].slice(-MAX_COLLAPSED_GROUPS),
     );
   };
-  const outlines = sidebarOutlines(
-    input.sections,
-    new Set(stored),
-    routeKey,
-    input.settledThreads,
-    input.loadedThreads,
-  );
+  const outlines = sidebarOutlines(input.sections, new Set(stored), routeKey, input.settledThreads);
   return {
     /** By thread key. */
     outlines,
@@ -263,7 +166,6 @@ export function SidebarThreadGroup(props: {
   /** Read when the menu opens: the projects and machines a new thread in the group can start in. */
   newThreadDestinations: () => readonly ThreadGroupDestination[];
   onNewThread: (projectRef: ScopedProjectRef) => void;
-  tint: ProjectIconColor | undefined;
 }) {
   const gt = useGT();
   const { group, active, collapsed, members, id, section } = props.outline;
@@ -328,10 +230,9 @@ export function SidebarThreadGroup(props: {
     disabled: props.draggable ? SIDEBAR_SORTABLE_DRAG_ENABLED : SIDEBAR_SORTABLE_DRAG_DISABLED,
     animateLayoutChanges: animateSidebarLayoutChanges,
   });
-  const [cutOffName, setCutOffName] = useState<string | null>(null);
   const dragging = isDragging && !props.contextDrag;
   const offset = dragging ? (transform?.y ?? 0) : null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the lifted heading's offset to its member rows, so they move in the same frame
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- publishes the lifted heading's offset to its member rows, so they move in the same frame
   useLayoutEffect(() => {
     const keys = new Set(
       members.map((t) => scopedThreadKey(scopeThreadRef(t.environmentId, t.id))),
@@ -351,12 +252,6 @@ export function SidebarThreadGroup(props: {
       // The gap above is padding: the drag preview sums row heights and ignores margins.
       className={cn(
         "group/thread-group relative flex h-9 shrink-0 list-none items-center pt-1",
-        props.tint &&
-          cn(
-            "isolate before:absolute before:inset-x-0 before:top-1 before:bottom-0 before:-z-10 before:rounded-t-md",
-            collapsed && "before:rounded-b-md",
-            projectIconTintClassName(props.tint),
-          ),
         dragging && "z-20 rounded-md bg-sidebar shadow-lg",
       )}
       style={{
@@ -401,26 +296,23 @@ export function SidebarThreadGroup(props: {
         <ChevronDownIcon
           className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")}
         />
-        {group.icon ? <ThreadGroupIcon icon={group.icon} className="size-4 shrink-0" /> : null}
-        <SharedTooltipTrigger
-          render={
-            <span
-              ref={(name) => {
-                if (name === null) return;
-                return observeResize(name, () =>
-                  setCutOffName(name.scrollWidth > name.clientWidth ? group.name : null),
-                );
-              }}
-              className="min-w-0 flex-1 truncate"
-              dir={textDirection(group.name)}
-            />
-          }
-          label={group.name}
-          align="start"
-          disabled={cutOffName !== group.name || isDragging || menuOpen}
-        >
+        <span className="min-w-0 flex-1 truncate" dir={textDirection(group.name)}>
           {group.name}
-        </SharedTooltipTrigger>
+        </span>
+        {dot ? (
+          <span
+            className={cn(
+              "size-1.5 rounded-full",
+              dot === "attention"
+                ? "bg-warning"
+                : dot === "failed"
+                  ? "bg-error"
+                  : dot === "unread"
+                    ? "bg-success"
+                    : "bg-info",
+            )}
+          />
+        ) : null}
         {sharedWake ? (
           <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-info-foreground">
             <ClockIcon className="size-3" />
@@ -431,29 +323,25 @@ export function SidebarThreadGroup(props: {
           <span className="flex shrink-0 items-center gap-0.5 text-xs font-normal text-secondary-label tabular-nums">
             <PullRequestGlyph.pullRequest aria-hidden className="size-3" />
             <span aria-hidden>{pullRequestLabel}</span>
-            <span className="sr-only">{gt`Pull requests: ${{ count: pullRequestLabel }}`}</span>
+            <span className="sr-only">
+              {gt`${plural(
+                { count: pullRequestCount },
+                {
+                  one: part`${{ shown: pullRequestLabel }} thread with a pull request`,
+                  other: part`${{ shown: pullRequestLabel }} threads with a pull request`,
+                },
+              )}`}
+            </span>
           </span>
         ) : null}
         <span
           className={cn(
-            "flex min-w-3 justify-center text-xs font-normal text-secondary-label tabular-nums not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/thread-group:opacity-0 not-any-pointer-coarse:group-any-hover/thread-group:opacity-0",
+            "min-w-3 text-center text-xs font-normal text-secondary-label tabular-nums not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/thread-group:opacity-0 not-any-pointer-coarse:group-any-hover/thread-group:opacity-0",
             menuOpen && "not-any-pointer-coarse:opacity-0",
           )}
         >
-          {status ? (
-            <>
-              <TopStatusIcon
-                icon={status.icon}
-                className={status.icon === "waiting" ? "text-info-foreground" : status.className}
-              />
-              <span className="sr-only">{status.label}</span>
-            </>
-          ) : (
-            <>
-              {members.length}
-              {props.outline.partial ? "+" : null}
-            </>
-          )}
+          {members.length}
+          {props.outline.partial ? "+" : null}
         </span>
       </button>
       <Menu
@@ -588,7 +476,7 @@ export function SidebarThreadGroup(props: {
           <MenuSeparator />
           <MenuItem disabled={!props.canEdit} onClick={() => props.onEdit("rename")}>
             <PencilIcon />
-            <T>Edit group</T>
+            <T>Rename group</T>
           </MenuItem>
           <MenuItem disabled={!props.canEdit} onClick={() => props.onEdit("dissolve")}>
             <UngroupIcon />

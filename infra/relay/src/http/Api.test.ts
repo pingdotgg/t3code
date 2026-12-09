@@ -63,6 +63,9 @@ import * as HookInbox from "../hooks/HookInbox.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as ManagedEndpointAllocations from "../environments/ManagedEndpointAllocations.ts";
 import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvider.ts";
+import * as ManagedTunnelLimits from "../environments/ManagedTunnelLimits.ts";
+import * as T3ChatAccounts from "../t3chat/T3ChatAccounts.ts";
+import * as HostRequests from "../environments/HostRequests.ts";
 import * as AgentActivityPublisher from "../agentActivity/AgentActivityPublisher.ts";
 import * as EnvironmentPublishSignatures from "../environments/EnvironmentPublishSignatures.ts";
 
@@ -127,6 +130,11 @@ describe("managed endpoint provisioning errors", () => {
           Layer.mock(EnvironmentLinks.EnvironmentLinks, {}),
           Layer.mock(ManagedEndpointProvider.ManagedEndpointProvider, {}),
           Layer.mock(Devices.Devices, {}),
+          Layer.mock(HostRequests.HostRequests, {}),
+          Layer.mock(T3ChatAccounts.T3ChatAccounts, { available: false }),
+          Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {
+            getOverride: () => Effect.succeed(null),
+          }),
         ),
       ),
       Layer.provideMerge(
@@ -237,6 +245,11 @@ describe("device listing compatibility", () => {
               return Effect.succeed([iphone, android]);
             },
           }),
+          Layer.mock(HostRequests.HostRequests, {}),
+          Layer.mock(T3ChatAccounts.T3ChatAccounts, { available: false }),
+          Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {
+            getOverride: () => Effect.succeed(null),
+          }),
         ),
       ),
       Layer.provideMerge(
@@ -317,6 +330,11 @@ describe("Cloudflare rate-limit retry hint", () => {
           Layer.mock(EnvironmentLinks.EnvironmentLinks, {}),
           Layer.mock(ManagedEndpointProvider.ManagedEndpointProvider, {}),
           Layer.mock(Devices.Devices, {}),
+          Layer.mock(HostRequests.HostRequests, {}),
+          Layer.mock(T3ChatAccounts.T3ChatAccounts, { available: false }),
+          Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {
+            getOverride: () => Effect.succeed(null),
+          }),
         ),
       ),
       Layer.provideMerge(
@@ -464,6 +482,7 @@ describe("relay environment authentication", () => {
       create: () => Effect.die("unused create"),
       authenticate: () => Effect.fail(failure),
       revokeForEnvironmentPublicKey: () => Effect.die("unused revoke"),
+      pruneRevoked: Effect.die("unused pruneRevoked"),
     };
 
     return Effect.gen(function* () {
@@ -525,6 +544,7 @@ function layerRelayUnlinkTest(input?: {
     Layer.succeed(
       EnvironmentLinks.EnvironmentLinks,
       EnvironmentLinks.EnvironmentLinks.of({
+        pruneRevoked: Effect.die("unused pruneRevoked"),
         updateLabel: () => Effect.die("unused updateLabel"),
         upsert: () => Effect.die("unused upsert"),
         listDeliveryUsersForEnvironment: () => Effect.die("unused listDeliveryUsersForEnvironment"),
@@ -543,6 +563,7 @@ function layerRelayUnlinkTest(input?: {
         create: () => Effect.die("unused create"),
         authenticate: () => Effect.die("unused authenticate"),
         revokeForEnvironmentPublicKey: input?.revokeCredential ?? (() => Effect.succeed(false)),
+        pruneRevoked: Effect.die("unused pruneRevoked"),
       }),
     ),
     Layer.succeed(
@@ -1459,6 +1480,7 @@ describe("relay routing fallback", () => {
           ),
       });
       const environmentLinks = EnvironmentLinks.EnvironmentLinks.of({
+        pruneRevoked: Effect.die("unused pruneRevoked"),
         updateLabel: () => Effect.die("unused updateLabel"),
         updateLiveActivityPreference: () => Effect.die("unused updateLiveActivityPreference"),
         upsert: () => Effect.die("unused upsert"),
@@ -1482,7 +1504,12 @@ describe("relay routing fallback", () => {
                 Layer.mock(ManagedEndpointProvider.ManagedEndpointProvider, {}),
               ),
             ),
-            Layer.provide([layerPublisher, layerSignatures, Layer.mock(HeldHooks.HeldHooks, {})]),
+            Layer.provide([
+              layerPublisher,
+              layerSignatures,
+              Layer.mock(HeldHooks.HeldHooks, {}),
+              Layer.mock(AgentActivityPublisher.AgentActivityPublishRateLimiter, {}),
+            ]),
           ),
         ),
         Layer.provide(layerAuth),

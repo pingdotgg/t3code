@@ -7,7 +7,9 @@ import { deriveMessagesTimelineRows } from "./components/chat/MessagesTimeline.l
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { deriveCanInterruptRunningThread, deriveTimelineEntriesFromVisibleTurnItems, deriveTimelineEntriesFromVisibleTurnItemsWithState, deriveRevertTurnCountByUserMessageId, derivePhase, findLatestTaskList, findRevertCheckpoint, isLatestRunSettled, selectHandoffImageResources, selectMessageImageResources, createMessageAttachmentPreviewProjector, providerErrorPresentation, type TimelineEntry, workEntryIndicatesToolFailure, workEntryDisplayIndicatesToolFailure, workEntryIndicatesToolSuccess } from "./session-logic";
+import { deriveCanInterruptRunningThread, deriveTimelineEntriesFromVisibleTurnItems, deriveTimelineEntriesFromVisibleTurnItemsWithState, deriveRevertTurnCountByUserMessageId, derivePhase, findLatestTaskList, isLatestRunSettled, selectHandoffImageResources, selectMessageImageResources, createMessageAttachmentPreviewProjector, providerErrorPresentation, type TimelineEntry, workEntryDisplayIndicatesToolFailure, workEntryIndicatesToolSuccess } from "./session-logic";
+import { workEntryIndicatesToolFailure } from "@t2code/client-runtime/work-log/presentation";
+import { findRevertCheckpoint } from "@t2code/client-runtime/state/thread-checkpoints";
 import { makeStreamingTimelineFixture, makeStreamingWorkTimelineFixture, makeThreadProjectionFixture, withStreamedText } from "./test-fixtures";
 import type { ChatMessage } from "./types";
 
@@ -406,7 +408,12 @@ describe("V2 session presentation", () => {
             checkpoints: [checkpoint(1), checkpoint(99), checkpoint(100)],
             historyGaps: hasGap ? [{ seamItemId: "prompt-100", ordinal: 100 }] : undefined,
             threadStartCheckpointAvailable: true,
-            availableRevertTurnCounts: new Set([0, 1, 99, 100]),
+            availableRevertTurnCounts: new Map([
+              [null, 0],
+              [runId(1), 1],
+              [runId(99), 99],
+              [runId(100), 100],
+            ]),
           }),
         );
       expect(rewindTargets([1, 100, 101], true)).toEqual({ "user-1": 0, "user-101": 100 });
@@ -420,7 +427,10 @@ describe("V2 session presentation", () => {
             timelineEntries: [1, 2, 3].flatMap(turn),
             checkpoints: [checkpoint(1), checkpoint(2), checkpoint(3)],
             threadStartCheckpointAvailable: true,
-            availableRevertTurnCounts: new Set([0, 1]),
+            availableRevertTurnCounts: new Map([
+              [null, 0],
+              [runId(1), 1],
+            ]),
           }),
         ),
       ).toEqual({ "user-1": 0, "user-2": 1 });
@@ -1373,7 +1383,6 @@ describe("native provider presentation in the v2 timeline", () => {
       expect(workEntryIndicatesToolSuccess(entry.entry)).toBe(false);
     },
   );
-
 
   it("removes a withdrawn streaming reply without leaving an empty message", () => {
     const draft: OrchestrationV2TurnItem = {

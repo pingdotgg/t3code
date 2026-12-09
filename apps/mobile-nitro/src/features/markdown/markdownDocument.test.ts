@@ -102,8 +102,8 @@ describe("markdownParts", () => {
   it("splits consecutive absolute-path images directly under a heading/caption line", () => {
     const markdown = [
       "**Duo Landscape Timeline — Before vs After**",
-      "![Before: Duo Landscape](/Users/julius/.t3/scratch/before.png)",
-      "![After: Duo Landscape](/Users/julius/.t3/scratch/after.png)",
+      "![Before: Duo Landscape](/Users/julius/.t2/scratch/before.png)",
+      "![After: Duo Landscape](/Users/julius/.t2/scratch/after.png)",
       "",
       "Follow-up text.",
     ].join("\n");
@@ -112,12 +112,12 @@ describe("markdownParts", () => {
       {
         kind: "image",
         line: 1,
-        image: { alt: "Before: Duo Landscape", url: "/Users/julius/.t3/scratch/before.png" },
+        image: { alt: "Before: Duo Landscape", url: "/Users/julius/.t2/scratch/before.png" },
       },
       {
         kind: "image",
         line: 2,
-        image: { alt: "After: Duo Landscape", url: "/Users/julius/.t3/scratch/after.png" },
+        image: { alt: "After: Duo Landscape", url: "/Users/julius/.t2/scratch/after.png" },
       },
       { kind: "markdown", line: 3, text: "\nFollow-up text." },
     ]);

@@ -923,7 +923,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
     }),
   );
 
-
   // Live clock: the job is found by polling while the CLI runs, and the CLI exits on its own.
   it.live("stops a job the CLI started in its own process group when the CLI exits", () =>
     Effect.gen(function* () {
@@ -1016,7 +1015,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         yield* tracker.refresh;
         yield* tracker.refresh;
         assert.deepStrictEqual(
-          (yield* tracker.leftovers).map((row) => row.pid),
+          (yield* tracker.leftovers).tracked.map((row) => row.pid),
           [1300],
         );
       });
@@ -1038,7 +1037,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
     return Effect.gen(function* () {
       yield* tracker.refresh;
       yield* tracker.refresh;
-      assert.deepStrictEqual(yield* tracker.leftovers, []);
+      assert.deepStrictEqual(yield* tracker.leftovers, { tracked: [], startedSince: [] });
     });
   });
 
@@ -1075,7 +1074,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         yield* Fiber.join(newer);
         read = Effect.succeed([processRow(1200, 1, 1), processRow(1300, 1, 2)]);
         assert.deepStrictEqual(
-          (yield* tracker.leftovers).map((row) => row.pid).toSorted(byNumber),
+          (yield* tracker.leftovers).tracked.map((row) => row.pid).toSorted(byNumber),
           [1200, 1300],
         );
       });

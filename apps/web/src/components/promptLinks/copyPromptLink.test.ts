@@ -2,7 +2,7 @@ import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import type { ComposerContextId } from "@t2code/contracts/composerContext";
 import { formatComposerContextReference } from "@t2code/shared/composerContextReferences";
-import { parseNewThreadLink } from "@t2code/shared/promptLinks";
+import { parseNewThreadLink } from "@t2code/client-runtime/prompt-links";
 import { describe, expect, it } from "vite-plus/test";
 
 import { useComposerDraftStore } from "~/composerDraftStore";

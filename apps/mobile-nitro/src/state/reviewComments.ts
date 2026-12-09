@@ -1,26 +1,15 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  COMPOSER_CONTEXT_MAX_RECORDS,
-  ReviewCommentContextRecord,
-  type ComposerContextId,
-  type OrchestrationMessageContext,
-} from "@t3tools/contracts/composerContext";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import {
-  formatComposerContextReference,
-  reidentifyComposerContext,
-} from "@t3tools/shared/composerContextReferences";
-import {
-  buildReviewCommentContextRecord,
-  relocateReviewComment,
-  type ReviewCommentTarget,
-} from "@t3tools/shared/reviewCommentFormat";
+import { scopedThreadKey } from "@t2code/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { COMPOSER_CONTEXT_MAX_RECORDS, ReviewCommentContextRecord, type ComposerContextId, type OrchestrationMessageContext } from "@t2code/contracts/composerContext";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import { upgradeLegacyContextMessage } from "@t2code/shared/composerContextLegacy";
+import { formatComposerContextReference, reidentifyComposerContext } from "@t2code/shared/composerContextReferences";
+import { relocateReviewComment, type ReviewCommentTarget, formatReviewCommentContext } from "@t2code/shared/reviewCommentFormat";
 import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
-import { randomUUID, t3Platform } from "../platform/native.ts";
+import { randomUUID, t2Platform } from "../platform/native.ts";
 import { appAtomRegistry } from "./registry.ts";
 
 /** A review comment waiting in the thread's draft: its chip and the record the chip names. */
@@ -100,7 +89,7 @@ function mergePendingComments(
 
 function load(): Promise<void> {
   loading ??= Promise.resolve()
-    .then(() => t3Platform().readCacheFile(COMMENTS_FILE))
+    .then(() => t2Platform().readCacheFile(COMMENTS_FILE))
     .catch(() => undefined)
     .then((raw) => {
       const document = raw === undefined ? undefined : decodeDocument(raw);
@@ -138,7 +127,7 @@ function save(): Promise<void> {
           items.length === 0 ? [] : [[key, items.map((item) => item.record)] as const],
         ),
       );
-      return t3Platform().writeCacheFile(COMMENTS_FILE, encodeDocument({ version: 1, comments }));
+      return t2Platform().writeCacheFile(COMMENTS_FILE, encodeDocument({ version: 1, comments }));
     })
     // A failed write leaves the comments in memory; the next edit writes again.
     .catch(() => undefined);

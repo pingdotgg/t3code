@@ -506,12 +506,12 @@ function FloatingStatusLabel(props: {
         >
           {props.status.label}
           {props.status.usage !== null ? (
-            <Text className="font-t3-medium text-xs text-foreground-muted">
+            <Text className="font-t2-medium text-xs text-foreground-muted">
               {` · ${props.status.usage}`}
             </Text>
           ) : null}
           {inlineObjective.length > 0 ? (
-            <Text className="font-t3-regular text-xs text-foreground-muted">
+            <Text className="font-t2-regular text-xs text-foreground-muted">
               {` · ${inlineObjective}`}
             </Text>
           ) : null}

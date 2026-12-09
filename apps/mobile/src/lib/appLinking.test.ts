@@ -1,8 +1,8 @@
 import * as NodeModule from "node:module";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { NavigationState } from "@react-navigation/native";
-import { FILE_PATH_LINK_PARAM, findLinkedRoute, findStackRoute, restoreDraftLinkState, shouldHandleAppLink, takeCachedAndroidNotificationPath, updateLinkedRoute } from "./appLinking";
+import { FILE_PATH_LINK_PARAM, findLinkedRoute, findStackRoute, restoreDraftLinkState, shouldHandleAppLink, takeCachedAndroidNotificationPath, updateLinkedRoute, consumeInitialAppURL } from "./appLinking";
 
 describe("shouldHandleAppLink", () => {
   it.each(["t2code://", "t2code:///", "t2code-dev://", "t2code-preview://"])(
@@ -27,7 +27,6 @@ describe("shouldHandleAppLink", () => {
   it.each(["t2code://expo-sharing/anything"])("ignores lifecycle URL %s", (url) => {
     expect(shouldHandleAppLink(url, true)).toBe(false);
   });
-
 
   it.each(["t2code://expo-development-client/?url=x", "t2code://expo-sharing/anything"])(
     "ignores lifecycle URL %s",

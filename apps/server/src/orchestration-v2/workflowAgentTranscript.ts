@@ -35,7 +35,7 @@ export const WorkflowAgentTranscriptReadObserver = Context.Reference<
     readonly endOffset: number;
     readonly lineCount: number;
   }) => Effect.Effect<void>
->("@t2code/cli/orchestration-v2/WorkflowAgentTranscriptReadObserver", {
+>("t2/orchestration-v2/WorkflowAgentTranscriptReadObserver", {
   defaultValue: () => () => Effect.void,
 });
 

@@ -27,6 +27,7 @@ import {
   type PreparedConnection,
   type SupervisorConnectionState,
 } from "../connection/model.ts";
+import * as ConnectionWakeups from "../connection/wakeups.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import * as Persistence from "../platform/persistence.ts";
@@ -502,6 +503,7 @@ describe("environment shell synchronization", () => {
       expect(yield* Fiber.join(statuses)).toEqual(["live", "cached", "synchronizing", "cached"]);
     }),
   );
+
 
   it.effect("opts in to shell omissions and counts authoritative snapshots and removals", () =>
     Effect.gen(function* () {

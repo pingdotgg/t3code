@@ -1,0 +1,12 @@
+{
+  "environment": "bare",
+  "cxxNamespace": ["app", "t2clerk"],
+  "apple": {
+    "moduleName": "T2Clerk"
+  },
+  "android": {
+    "namespace": ["app", "t2clerk"],
+    "cxxLibName": "T2Clerk"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm"]
+}

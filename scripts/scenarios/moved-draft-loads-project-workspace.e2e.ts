@@ -7,7 +7,7 @@ test(
   WEB,
   async ({ t2, app, browser, screen }) => {
     await t2.project("checkout-project", {
-      "t3.json": JSON.stringify({ defaultThreadEnvMode: "local" }),
+      "t2.json": JSON.stringify({ defaultThreadEnvMode: "local" }),
     });
     await t2.open();
     const picker = browser.locator("[data-draft-project-trigger]");
@@ -16,7 +16,7 @@ test(
     await screen.getByRole("textbox").fill("Plan the implementation");
 
     await t2.project("worktree-project", {
-      "t3.json": JSON.stringify({ defaultThreadEnvMode: "worktree" }),
+      "t2.json": JSON.stringify({ defaultThreadEnvMode: "worktree" }),
     });
     await picker.tap();
     await screen.getByRole("option", "worktree-project", { exact: true }).tap();

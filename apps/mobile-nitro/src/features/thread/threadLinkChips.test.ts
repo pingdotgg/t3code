@@ -1,21 +1,8 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { themeColorContrastRatio } from "@t3tools/shared/mobileTheme";
+import { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
+import { themeColorContrastRatio } from "@t2code/shared/mobileTheme";
 import { describe, expect, it } from "vite-plus/test";
-import {
-  mentionedSkills,
-  mentionLinkPattern,
-  mentionLinksJson,
-  mentionLinkTarget,
-} from "./mentionLinks.logic.ts";
-import {
-  liveThreadLinkMarkdown,
-  messageChipColor,
-  messageTextColor,
-  THREAD_CHIP_ACCENT,
-  threadLinkEntries,
-  threadLinkKey,
-  type ThreadLinkTitle,
-} from "./threadLinkChips.logic.ts";
+import { mentionedSkills, mentionLinkPattern, mentionLinksJson, mentionLinkTarget } from "./mentionLinks.logic.ts";
+import { liveThreadLinkMarkdown, messageChipColor, messageTextColor, THREAD_CHIP_ACCENT, threadLinkEntries, threadLinkKey, type ThreadLinkTitle } from "./threadLinkChips.logic.ts";
 
 const environmentId = EnvironmentId.make("env-a");
 const resolve = (message: unknown) => String(message);
@@ -33,26 +20,26 @@ function titles(entries: Record<string, ThreadLinkTitle>) {
 describe("thread link chips", () => {
   it("writes a link with its thread's current title and gives that link a chip entry", () => {
     const live = liveThreadLinkMarkdown(
-      "See [old name](t3-thread://v1/t1) and <t3-thread://v1/t2>.",
+      "See [old name](t2-thread://v1/t1) and <t2-thread://v1/t2>.",
       environmentId,
       titles({ t1: "Fix the build", t2: "Ship it" }),
       resolve as never,
     );
-    expect(live).toBe("See [Fix the build](t3-thread://v1/t1) and [Ship it](t3-thread://v1/t2).");
+    expect(live).toBe("See [Fix the build](t2-thread://v1/t1) and [Ship it](t2-thread://v1/t2).");
     expect(threadLinkEntries(live, look).map((entry) => entry.url)).toEqual([
-      "t3-thread://v1/t1",
-      "t3-thread://v1/t2",
+      "t2-thread://v1/t1",
+      "t2-thread://v1/t2",
     ]);
   });
 
   it("leaves a thread nobody can name as plain text, with no chip", () => {
     const live = liveThreadLinkMarkdown(
-      "Gone: <t3-thread://v1/t9> and [docs](https://example.com).",
+      "Gone: <t2-thread://v1/t9> and [docs](https://example.com).",
       environmentId,
       titles({}),
       resolve as never,
     );
-    expect(live).not.toContain("t3-thread://");
+    expect(live).not.toContain("t2-thread://");
     expect(threadLinkEntries(live, look)).toEqual([]);
   });
 });

@@ -26,7 +26,6 @@ describe("promptLinkSearchFromParams", () => {
           path: "pingdotgg/t3code",
           url: "https://github.com/pingdotgg/t3code",
         },
-        repository: { owner: "pingdotgg", name: "t3code" },
         provider: "codex",
         model: null,
       },

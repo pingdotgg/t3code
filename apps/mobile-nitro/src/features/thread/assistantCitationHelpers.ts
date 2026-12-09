@@ -1,9 +1,6 @@
-import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
-import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
-import {
-  expandAssistantCitationsForProvider,
-  splitsSurrogatePair,
-} from "@t3tools/shared/assistantCitations";
+import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t2code/contracts/assistantCitations";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t2code/contracts/chatAttachment";
+import { expandAssistantCitationsForProvider } from "@t2code/shared/assistantCitations";
 
 export function assistantCitationDraftWithinLimit(text: string): boolean {
   return (
@@ -33,12 +30,9 @@ export function extractQuotablePassages(markdown: string): ReadonlyArray<{
     cursor = end;
     const trimmed = chunk.trim();
     if (trimmed.length === 0) continue;
-    const clampEnd =
-      ASSISTANT_CITATION_MAX_TEXT_LENGTH -
-      (splitsSurrogatePair(trimmed, ASSISTANT_CITATION_MAX_TEXT_LENGTH) ? 1 : 0);
     const clamped =
       trimmed.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH
-        ? trimmed.slice(0, clampEnd).trimEnd()
+        ? trimmed.slice(0, ASSISTANT_CITATION_MAX_TEXT_LENGTH).trimEnd()
         : trimmed;
     const trimmedStart = normalized.indexOf(clamped, start);
     if (trimmedStart < 0) continue;

@@ -9,7 +9,7 @@ import { isProviderDriverKind } from "@t2code/contracts/providerInstance";
 import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
 import type { ServerConfig as T2ServerConfig } from "@t2code/contracts/server";
 import { resolveReportedProviderEnabled } from "@t2code/contracts/settings";
-import { normalizeSelectionOptions } from "@t2code/shared/model";
+import { buildExplicitProviderOptionSelectionsFromDescriptors, getProviderOptionDescriptors } from "@t2code/shared/model";
 import { resolveModelShortName } from "@t2code/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t2code/client-runtime/providerSkills";
 import { resolveUnstartedThreadModelSelection } from "@t2code/client-runtime/state/unstarted-thread-model";
@@ -42,8 +42,8 @@ export type ModelOption = {
   readonly isDefault: boolean;
   readonly isLegacy: boolean;
   readonly isUnavailable?: boolean;
-  readonly isRetired?: boolean;
   readonly isHidden?: boolean;
+  readonly canHide?: boolean;
   readonly capabilities: ModelCapabilities | null;
   readonly selection: ModelSelection;
   readonly providerUpdateRequired?: ProviderUpdateRequired;
@@ -136,7 +136,32 @@ function isDriverDisallowed(config: T2ServerConfig | null | undefined, driver: s
   );
 }
 
-const configsForCwd = new WeakMap<T3ServerConfig, Map<string | null, T3ServerConfig>>();
+function normalizeSelectionOptions(
+  selection: ModelSelection,
+  capabilities: ModelCapabilities | null,
+): ModelSelection {
+  if (!capabilities) {
+    return selection;
+  }
+  if (!selection.options?.length) {
+    return { instanceId: selection.instanceId, model: selection.model };
+  }
+  const options = buildExplicitProviderOptionSelectionsFromDescriptors(
+    getProviderOptionDescriptors({
+      caps: capabilities,
+      selections: selection.options,
+    }),
+    selection.options,
+  );
+  return options
+    ? { ...selection, options }
+    : {
+        instanceId: selection.instanceId,
+        model: selection.model,
+      };
+}
+
+const configsForCwd = new WeakMap<T2ServerConfig, Map<string | null, T2ServerConfig>>();
 
 /**
  * The config as a project at `cwd` sees it, with that project's own provider models. The same
@@ -162,8 +187,8 @@ export function serverConfigForCwd<C extends T2ServerConfig | null | undefined>(
 }
 
 /** A saved selection can name a model by an alias, such as Antigravity's default. */
-export function findSelectedModel(
-  provider: T3ServerConfig["providers"][number] | undefined,
+function findSelectedModel(
+  provider: T2ServerConfig["providers"][number] | undefined,
   model: string,
 ) {
   return (
@@ -307,7 +332,7 @@ export function resolveNewTaskModelSelection(input: {
 
 /** The thread's model, or the first usable one when its unstarted seed's agent can't run. */
 export function resolveThreadModelSelection(
-  config: T3ServerConfig | null | undefined,
+  config: T2ServerConfig | null | undefined,
   thread: Parameters<typeof resolveUnstartedThreadModelSelection>[0] & {
     readonly projectId: ProjectId;
   },
@@ -324,22 +349,23 @@ export function resolveThreadModelSelection(
 
 // Rows built after a pick on another instance carry no options for the thread's own model.
 export function withStoredThreadModelOptions(
-  option: ModelOption,
+  selection: ModelSelection,
   stored: ModelSelection,
 ): ModelSelection {
-  const { selection } = option;
-  const pick =
-    !selection.options?.length &&
-    selection.instanceId === stored.instanceId &&
-    selection.model === stored.model
-      ? stored
-      : selection;
-  return normalizeSelectionOptions(pick, option.providerDriver, option.capabilities);
+  if (
+    (selection.options?.length ?? 0) > 0 ||
+    !stored.options?.length ||
+    selection.instanceId !== stored.instanceId ||
+    selection.model !== stored.model
+  ) {
+    return selection;
+  }
+  return { ...selection, options: stored.options };
 }
 
 // A config is replaced, never changed, when the server pushes one. Thread screens, drafts and
 // settings each rebuild options for every model it offers, hundreds with some providers.
-const modelOptionsCache = new WeakMap<T3ServerConfig, Map<string, ReadonlyArray<ModelOption>>>();
+const modelOptionsCache = new WeakMap<T2ServerConfig, Map<string, ReadonlyArray<ModelOption>>>();
 
 export function buildModelOptions(
   config: T2ServerConfig | null | undefined,
@@ -383,7 +409,7 @@ export function buildModelOptions(
 }
 
 function computeModelOptions(
-  config: T3ServerConfig | null | undefined,
+  config: T2ServerConfig | null | undefined,
   fallbackModelSelection: ModelSelection | null,
   providerInstanceId: ModelSelection["instanceId"] | undefined,
   projectId: ProjectId | null,
@@ -492,12 +518,19 @@ function computeModelOptions(
           : { supportedRuntimeModes: provider.supportedRuntimeModes }),
         ...(provider.iconUrl ? { providerIconUrl: provider.iconUrl } : {}),
         isHidden: !model.isCustom && hiddenModels.has(model.slug),
+        canHide: !model.isCustom,
         isDefault: model.isDefault === true,
         isLegacy: model.isLegacy === true,
         ...(updateRequired ? { providerUpdateRequired: updateRequired } : {}),
         ...(provider.subProviders?.length ? { providerSubProviders: provider.subProviders } : {}),
         capabilities: model.capabilities,
-        selection: { instanceId: provider.instanceId, model: model.slug },
+        selection: normalizeSelectionOptions(
+          {
+            instanceId: provider.instanceId,
+            model: model.slug,
+          },
+          model.capabilities,
+        ),
       });
     }
   }
@@ -516,11 +549,10 @@ function computeModelOptions(
     if (existing) {
       options.set(key, {
         ...existing,
-        selection: normalizeSelectionOptions(
-          fallbackModelSelection,
-          existing.providerDriver,
-          existing.capabilities,
-        ),
+        selection:
+          existing.providerDriver === "antigravity"
+            ? fallbackModelSelection
+            : normalizeSelectionOptions(fallbackModelSelection, existing.capabilities),
       });
     } else if (
       // A hidden model adds no row. Hidden models are saved by slug, also for a saved alias.
@@ -555,7 +587,6 @@ function computeModelOptions(
         providerBadge,
         isDefault: false,
         isLegacy: model?.isLegacy === true,
-        isRetired: !model && provider?.installed === true && provider.models.length > 0,
         ...(isModelSelectionUnavailable(config, fallbackModelSelection, projectId) ||
         (provider !== undefined && !isProviderEnabledForProject(config, provider, projectId)) ||
         provider?.updateRequiredModels?.some((gated) => gated.slug === slug)

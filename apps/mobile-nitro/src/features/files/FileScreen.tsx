@@ -1,39 +1,22 @@
-import { projectEntryPath } from "@t3tools/client-runtime/project-entry-path";
+import { projectEntryPath } from "@t2code/client-runtime/project-entry-path";
 import { useAtomValue } from "@effect/atom-react";
-import type { AssetResource } from "@t3tools/contracts/assets";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { ProjectReadFileError } from "@t3tools/contracts/project";
-import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
-import { filePreviewKind, isWorkspaceImagePreviewPath } from "@t3tools/shared/filePreview";
-import {
-  fileBasename,
-  isAbsolutePath,
-  isWindowsAbsolutePath,
-  resolveWorkspaceFilePath,
-} from "@t3tools/shared/path";
-import {
-  buildReviewCommentTarget,
-  FILE_COMMENT_SECTION_TITLE,
-  formatReviewSelectedRangeLabel,
-  getSelectedReviewCommentLines,
-} from "@t3tools/shared/reviewCommentFormat";
+import type { AssetResource } from "@t2code/contracts/assets";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import { ProjectReadFileError } from "@t2code/contracts/project";
+import { filePreviewDelimiter, parseDelimitedPreview } from "@t2code/shared/delimitedPreview";
+import { filePreviewKind, isWorkspaceBrowserPreviewPath, isWorkspaceImagePreviewPath } from "@t2code/shared/filePreview";
+import { fileBasename, isAbsolutePath, resolveWorkspaceFilePath } from "@t2code/shared/path";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { msg, part, plural } from "gt-i18n";
-import { useEffect, useMemo, useState } from "react";
-import { Platform } from "nitro-ui-core";
+import { msg } from "gt-i18n";
+import { useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
+import { ScrollView, ScrollViewContent, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
-import {
-  SplitInspector,
-  type SplitInspectorConfig,
-  useCanUseSplitInspector,
-  useOptionalSplitView,
-} from "../../navigation/splitView.ts";
+import { SplitInspector, type SplitInspectorConfig, useCanUseSplitInspector, useOptionalSplitView } from "../../navigation/splitView.ts";
 import { copyText } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useAssetUrl } from "../../state/assets.ts";
@@ -41,36 +24,20 @@ import { useFilesystemReadAccess } from "../../state/filesystem.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { addReviewComment } from "../../state/reviewComments.ts";
-import { Button } from "../../ui/Button.tsx";
-import { Icon } from "../../ui/Icon.tsx";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
-import { Pressable } from "../../ui/Pressable.tsx";
 import { useFloatingBottom } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { alert } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
-import {
-  EMPTY_REVIEW_COMMENT_SELECTION,
-  isSameReviewCommentSelectionScope,
-  reviewCommentSelectionAtom,
-} from "../review/reviewCommentSelection.ts";
 import { MessageMarkdown } from "../thread/MessageMarkdown.tsx";
 import { AudioFilePreview } from "./AudioFilePreview.tsx";
 import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
 import { EpubFilePreview } from "./EpubFilePreview.tsx";
-import { FittedImage, urlMenuItems } from "./FilePreviews.tsx";
-import { HtmlFilePreview } from "./HtmlFilePreview.tsx";
+import { ExternalFilePreview, FittedImage, urlMenuItems } from "./FilePreviews.tsx";
 import { ThreadFilesInspectorPane } from "./FilesScreen.tsx";
 import { PdfFilePreview } from "./PdfFilePreview.tsx";
-import {
-  buildSourceCommentLines,
-  sourceLineRowId,
-  SourceView,
-  splitSourceFileLines,
-} from "./SourceView.tsx";
+import { SourceView } from "./SourceView.tsx";
 import { SvgFilePreview } from "./SvgFilePreview.tsx";
 import { useThreadWorkspace } from "./threadWorkspace.ts";
 import { VideoFilePreview } from "./VideoFilePreview.tsx";
@@ -79,11 +46,8 @@ import { isZipFile } from "./zipFile.ts";
 
 const isProjectReadFileError = Schema.is(ProjectReadFileError);
 
-type AssetViewKind = "image" | "pdf" | "video" | "audio" | "epub" | "zip";
-type TextView = "text" | "markdown" | "svg" | "html";
-type FileView = AssetViewKind | TextView;
-
-const IDLE_FILE_ATOM = Atom.make(AsyncResult.initial());
+type AssetViewKind = "image" | "pdf" | "video" | "audio" | "epub" | "zip" | "external";
+type FileView = AssetViewKind | "markdown" | "svg" | "text";
 
 function fileView(path: string): FileView {
   if (/\.svg$/i.test(path)) return "svg";
@@ -95,12 +59,12 @@ function fileView(path: string): FileView {
   if (kind === "audio") return "audio";
   if (kind === "epub") return "epub";
   if (kind === "markdown") return "markdown";
-  if (kind === "html") return "html";
+  if (isWorkspaceBrowserPreviewPath(path)) return "external";
   return "text";
 }
 
 function isAssetView(view: FileView): view is AssetViewKind {
-  return view !== "text" && view !== "markdown" && view !== "svg" && view !== "html";
+  return view !== "text" && view !== "markdown" && view !== "svg";
 }
 
 /** What the server may sign for `path`: video and audio, or files outside the workspace, as media. */
@@ -122,7 +86,7 @@ function workspaceAssetResource(
 
 /**
  * apps/mobile's ThreadFile: full rich in-app viewer for source, Markdown, CSV/TSV, SVG,
- * pinch-zoomable images, PDF, Video, Audio, EPUB, HTML, and ZIP archives.
+ * pinch-zoomable images, PDF, Video, Audio, EPUB, and ZIP archives.
  */
 export function ThreadFileScreen() {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes, "ThreadFile">>();
@@ -286,15 +250,24 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
         <AudioFilePreview url={url} />
       ) : props.view === "epub" ? (
         <EpubFilePreview url={url} name={props.title} />
-      ) : (
+      ) : props.view === "zip" ? (
         <ZipArchiveView name={props.title} url={url} />
+      ) : (
+        <ExternalFilePreview
+          url={url}
+          icon="doc.richtext"
+          title={m(msg("Preview not available here"))}
+          detail={m(msg("Open it in Safari or share it to another app."))}
+        />
       )}
     </View>
   );
 }
 
 /** A text file as highlighted source, Markdown, CSV/TSV table, or SVG vector preview. */
-function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: number }) {
+function TextFile(
+  props: FileProps & { readonly kind: "text" | "markdown" | "svg"; readonly line?: number },
+) {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -312,115 +285,17 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
     environmentId: threadRef.environmentId,
     input: { cwd, relativePath: path },
   });
-  const previewsHtml = props.kind === "html" && rendered;
-  const htmlUrl = useAssetUrl(
-    threadRef.environmentId,
-    previewsHtml ? workspaceAssetResource(threadRef, cwd, path) : null,
-  );
-  // The HTML preview loads the file itself; its source is read only when shown.
-  const fileResult: Atom.Type<typeof fileAtom> = useAtomValue(
-    previewsHtml ? IDLE_FILE_ATOM : fileAtom,
-  );
+  const fileResult = useAtomValue(fileAtom);
   const file = AsyncResult.getOrElse(fileResult, () => null);
   const delimiter = filePreviewDelimiter({ name: path });
   const table =
     file && delimiter
       ? parseDelimitedPreview(file.contents, delimiter, { inputComplete: !file.truncated })
       : null;
-  const hasRenderedView =
-    props.kind === "markdown" || props.kind === "svg" || props.kind === "html" || table !== null;
+  const hasRenderedView = props.kind === "markdown" || props.kind === "svg" || table !== null;
   const showsSource = !hasRenderedView || !rendered;
-  const sourceCommentLines = useMemo(
-    () =>
-      file !== null && showsSource
-        ? buildSourceCommentLines(splitSourceFileLines(file.contents))
-        : [],
-    [file, showsSource],
-  );
-  const selectionScope =
-    file !== null && showsSource
-      ? {
-          key: JSON.stringify([threadRef.environmentId, threadRef.threadId, `file:${path}`]),
-          content: file.contents,
-        }
-      : null;
-  const storedSelection = useAtomValue(reviewCommentSelectionAtom);
-  const selection = isSameReviewCommentSelectionScope(storedSelection.scope, selectionScope)
-    ? storedSelection
-    : EMPTY_REVIEW_COMMENT_SELECTION;
-  const activeTarget = selection.target;
-  const selectedRowIds = activeTarget
-    ? getSelectedReviewCommentLines(activeTarget).map((line) => line.id)
-    : selection.pending
-      ? [selection.pending.rowId]
-      : [];
-  const [quotedCount, setQuotedCount] = useState(0);
-  useEffect(() => {
-    if (quotedCount === 0) return;
-    const timer = setTimeout(() => setQuotedCount(0), 2200);
-    return () => clearTimeout(timer);
-  }, [quotedCount]);
-  const clearSelection = () =>
-    appAtomRegistry.set(reviewCommentSelectionAtom, EMPTY_REVIEW_COMMENT_SELECTION);
-  const onPressSourceLine = (rowId: string, gesture: "tap" | "longPress") => {
-    if (selectionScope === null || sourceCommentLines.length === 0) return;
-    const match = /^source-line:(\d+)$/.exec(rowId);
-    if (!match) return;
-    const lineIndex = Number(match[1]);
-    if (lineIndex < 0 || lineIndex >= sourceCommentLines.length) return;
-    const anchor = {
-      sectionId: `file:${path}`,
-      sectionTitle: FILE_COMMENT_SECTION_TITLE,
-      filePath: path,
-      lines: sourceCommentLines,
-      lineIndex,
-      rowId: sourceLineRowId(lineIndex),
-    };
-    const pendingRange = selection.pending;
-    if (gesture === "longPress" || pendingRange === null || pendingRange.filePath !== path) {
-      appAtomRegistry.set(reviewCommentSelectionAtom, {
-        scope: selectionScope,
-        target: buildReviewCommentTarget(anchor, lineIndex, lineIndex),
-        pending: anchor,
-      });
-      return;
-    }
-    if (
-      activeTarget !== null &&
-      activeTarget.startIndex === lineIndex &&
-      activeTarget.endIndex === lineIndex
-    ) {
-      clearSelection();
-      return;
-    }
-    appAtomRegistry.set(reviewCommentSelectionAtom, {
-      scope: selectionScope,
-      target: buildReviewCommentTarget(pendingRange, pendingRange.lineIndex, lineIndex),
-      pending: pendingRange,
-    });
-  };
-  const quoteSelection = () => {
-    if (activeTarget === null) return;
-    if (!addReviewComment(threadRef, activeTarget, "")) {
-      alert(
-        m(msg("Too many context items")),
-        m(msg("Remove some context from the draft and try again.")),
-      );
-      return;
-    }
-    clearSelection();
-    setQuotedCount((count) => count + 1);
-  };
-  const commentSelection = () => {
-    if (activeTarget === null) return;
-    navigation.push("ThreadReviewComment", { ...threadRef });
-  };
-  const quoteIcon = Platform.OS === "ios" ? "quote.bubble" : "text.bubble";
   const absolutePath = resolveWorkspaceFilePath(path, cwd);
-  const slash = absolutePath.lastIndexOf("/");
-  const separator = isWindowsAbsolutePath(absolutePath)
-    ? Math.max(slash, absolutePath.lastIndexOf("\\"))
-    : slash;
+  const separator = Math.max(absolutePath.lastIndexOf("/"), absolutePath.lastIndexOf("\\"));
   const fileDirectory = separator > 0 ? absolutePath.slice(0, separator) : cwd;
 
   const fileError =
@@ -468,7 +343,6 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
       icon: "doc.on.doc",
       onPress: () => copyText(path),
     },
-    ...(previewsHtml ? urlMenuItems(htmlUrl, m) : []),
     ...(file === null
       ? []
       : [
@@ -492,7 +366,6 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
         />
       );
     }
-    if (previewsHtml) return <HtmlFilePreview url={htmlUrl} />;
     if (file === null) return <ListMessage icon="ellipsis" title={m(msg("Loading file..."))} />;
     if (props.kind === "svg" && rendered) {
       return <SvgFilePreview svg={file.contents} />;
@@ -526,9 +399,6 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
             ? { notice: m(msg("Preview limited to the first 1 MB of a truncated file.")) }
             : {})}
           {...(props.line === undefined ? {} : { initialLine: props.line })}
-          selectedRowIds={selectedRowIds}
-          onPressLine={onPressSourceLine}
-          extraBottomInset={activeTarget !== null ? 120 : 0}
           refreshing={fileResult.waiting}
           onRefresh={refresh}
         />

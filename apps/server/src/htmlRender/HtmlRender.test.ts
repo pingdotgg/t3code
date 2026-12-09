@@ -144,6 +144,7 @@ describe("HtmlRender", () => {
           ...kept.map((src) => `<img src="${src}">`),
           "</body></html>",
         ].join(""),
+        true,
       );
 
       const pngUri = `data:image/png;base64,${Base64.encode(PNG_BYTES)}`;
@@ -216,7 +217,7 @@ describe("HtmlRender", () => {
         `<main style="--a:&quot;'&quot;;height:100vh;--b:&quot;'&quot;">x</main>`,
         `<script>document.write("<style>" + 'main{height:100vh}' + "</style>");</script>`,
       ]) {
-        const error = yield* htmlRender.prepare(page).pipe(Effect.flip);
+        const error = yield* htmlRender.prepare(page, false).pipe(Effect.flip);
         expect(error).toBeInstanceOf(HtmlRender.HtmlRenderViewportHeightError);
       }
       yield* htmlRender.prepare(
@@ -229,18 +230,25 @@ describe("HtmlRender", () => {
       );
       yield* htmlRender.prepare(
         "<p>Avoid 100vh here.</p><!-- <div style=\"height:100vh\"></div> --><script>const unit = '100vh';</script>",
+        false,
       );
       yield* htmlRender.prepare(
         "<!doctype html><html><body><style-guide><p>Avoid 100vh here.</p></style-guide></body></html>",
+        false,
       );
       yield* htmlRender.prepare(
         "<style-guide title=\"Example style='height:100vh'\">ok</style-guide>",
+        false,
       );
       yield* htmlRender.prepare(
         "<script>const markup = '<!-- <div style=\"height:100vh\"></div> -->';</script>",
+        false,
       );
-      yield* htmlRender.prepare(`<style>${"1".repeat(200_000)}vx</style>`);
-      yield* htmlRender.prepare(`<style>p::after{content:"\\"100vh\\""}</style><p>Unit: </p>`);
+      yield* htmlRender.prepare(`<style>${"1".repeat(200_000)}vx</style>`, false);
+      yield* htmlRender.prepare(
+        `<style>p::after{content:"\\"100vh\\""}</style><p>Unit: </p>`,
+        false,
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -259,7 +267,7 @@ describe("HtmlRender", () => {
       ].join("\n");
       yield* fileSystem.writeFileString(svg, source);
 
-      const prepared = yield* htmlRender.prepare(`<img src="${svg}">`);
+      const prepared = yield* htmlRender.prepare(`<img src="${svg}">`, true);
 
       expect(prepared).toContain(`data:image/svg+xml;base64,${Base64.encode(source)}`);
     }).pipe(Effect.provide(layerTest)),
@@ -296,6 +304,7 @@ describe("HtmlRender", () => {
       const error = yield* htmlRender
         .prepare(
           `<img title="<!--" src="${missing}"><img src="${missingSvg}#svgView(viewBox(0,0,64,64))"><img src='${folder}'><img src="C:\\nope\\shot.webp"><img src="${secret}"><img src="${report}"><img src="${config}"><img src="${stalling}"><img src="${unclosed}"><img src="${upper}"><img src="${longer}"><img src="/%2Fattacker/share/shot.png">`,
+          true,
         )
         .pipe(Effect.flip);
 
@@ -340,6 +349,7 @@ describe("HtmlRender", () => {
         html: `<p>Quarterly revenue</p>${" ".repeat(8_000)}`,
         title: "  Revenue  ",
         height: 9_000,
+        localImages: true,
       });
 
       expect(reference).toEqual({
@@ -370,27 +380,27 @@ describe("HtmlRender", () => {
       ).toBe(undefined);
       expect(yield* mcpSessions.takeHtmlRender(threadId, page)).toEqual(reference);
       expect(yield* mcpSessions.takeHtmlRender(threadId, page)).toBe(undefined);
-      const reused = yield* htmlRender.publish({ threadId, ...page });
+      const reused = yield* htmlRender.publish({ localImages: true, threadId, ...page });
       yield* mcpSessions.set({ ...session, browserToolsAvailable: true });
       expect(yield* mcpSessions.takeHtmlRender(threadId, page)).toEqual(reused);
-      const first = yield* htmlRender.publish({ threadId, ...page });
-      const second = yield* htmlRender.publish({ threadId, ...page });
+      const first = yield* htmlRender.publish({ localImages: true, threadId, ...page });
+      const second = yield* htmlRender.publish({ localImages: true, threadId, ...page });
       expect(yield* mcpSessions.takeHtmlRender(threadId, page)).toEqual(first);
       expect(yield* mcpSessions.takeHtmlRender(threadId, page)).toEqual(second);
       expect(yield* mcpSessions.takeHtmlRender(threadId, page)).toBe(undefined);
 
-      yield* htmlRender.publish({ threadId, ...page });
+      yield* htmlRender.publish({ localImages: true, threadId, ...page });
       yield* mcpSessions.set({
         ...session,
         providerSessionId: "replacement-credential",
         providerInstanceId: ProviderInstanceId.make("antigravity"),
         authorizationHeader: "Bearer replacement-token",
       });
-      const replacement = yield* htmlRender.publish({ threadId, ...page });
+      const replacement = yield* htmlRender.publish({ localImages: true, threadId, ...page });
       expect(yield* mcpSessions.takeHtmlRender(threadId, page)).toEqual(replacement);
       expect(yield* mcpSessions.takeHtmlRender(threadId, page)).toBe(undefined);
       // Clearing the thread's MCP session drops the pages it kept.
-      yield* htmlRender.publish({ threadId, ...page });
+      yield* htmlRender.publish({ localImages: true, threadId, ...page });
       yield* mcpSessions.clear(threadId);
       expect(yield* mcpSessions.takeHtmlRender(threadId, page)).toBe(undefined);
     }).pipe(Effect.provide(layerTest)),
@@ -409,11 +419,11 @@ describe("HtmlRender", () => {
       yield* fileSystem.writeFileString(file, "<!doctype html><p>First draft</p>");
       const page = { path: file, title: "Report", height: 300 };
 
-      const first = yield* htmlRender.publish({ threadId, ...page });
+      const first = yield* htmlRender.publish({ localImages: true, threadId, ...page });
       yield* fileSystem.writeFileString(file, "<!doctype html><p>Second draft</p>");
-      const second = yield* htmlRender.publish({ threadId, ...page });
+      const second = yield* htmlRender.publish({ localImages: true, threadId, ...page });
       const inline = { html: "<!doctype html><p>First draft</p>", title: "Report", height: 300 };
-      const inlineReference = yield* htmlRender.publish({ threadId, ...inline });
+      const inlineReference = yield* htmlRender.publish({ localImages: true, threadId, ...inline });
 
       const stored = yield* fileSystem.readFileString(
         resolveAttachmentPathById({
@@ -470,7 +480,7 @@ describe("HtmlRender", () => {
         internal,
       ]) {
         const error = yield* htmlRender
-          .publish({ threadId, path: file, title: "X", height: 200 })
+          .publish({ localImages: true, threadId, path: file, title: "X", height: 200 })
           .pipe(Effect.flip);
         expect(error, file).toBeInstanceOf(HtmlRender.HtmlRenderFileError);
       }
@@ -478,7 +488,7 @@ describe("HtmlRender", () => {
       yield* fileSystem.writeFileString(huge, "");
       yield* fileSystem.truncate(huge, 25 * 1024 * 1024 + 1);
       const tooLarge = yield* htmlRender
-        .publish({ threadId, path: huge, title: "X", height: 200 })
+        .publish({ localImages: true, threadId, path: huge, title: "X", height: 200 })
         .pipe(Effect.flip);
       expect(tooLarge).toBeInstanceOf(HtmlRender.HtmlRenderFileTooLargeError);
       expect(tooLarge.message).toBe(`${huge} is 25.1 MiB; a page must be at most 25.0 MiB.`);
@@ -525,6 +535,7 @@ describe("HtmlRender", () => {
           path: symlinked,
           title: "X",
           height: 200,
+          localImages: true,
         })
         .pipe(Effect.flip);
 
@@ -546,7 +557,9 @@ describe("HtmlRender", () => {
           .readDirectory(config.attachmentsDir, { recursive: true })
           .pipe(Effect.map((names) => names.filter((name) => name.endsWith(".html"))));
 
-        const publishing = yield* htmlRender.publish({ threadId, ...page }).pipe(Effect.forkChild);
+        const publishing = yield* htmlRender
+          .publish({ localImages: true, threadId, ...page })
+          .pipe(Effect.forkChild);
         yield* Deferred.await(measuring);
         expect(yield* storedPages).toHaveLength(1);
         yield* Fiber.interrupt(publishing);
@@ -573,7 +586,7 @@ describe("HtmlRender", () => {
           const path = yield* Path.Path;
           const file = yield* fileSystem.makeTempFileScoped({ prefix: "t2-browser-spawn-" });
           const outcome = yield* HtmlRender.HtmlRender.use((htmlRender) =>
-            htmlRender.preview({ html: "<p>x</p>" }).pipe(Effect.flip),
+            htmlRender.preview({ localImages: true, html: "<p>x</p>" }).pipe(Effect.flip),
           ).pipe(
             Effect.provide(layerHtmlRender(path.join(file, "chrome-headless-shell"))),
             Effect.exit,
@@ -638,7 +651,7 @@ fs.createReadStream(null, { fd: 3 }).on("end", quit).on("data", (chunk) => {
           );
 
           const preview = yield* HtmlRender.HtmlRender.use((htmlRender) =>
-            htmlRender.preview({ html: "<p>x</p>" }),
+            htmlRender.preview({ localImages: true, html: "<p>x</p>" }),
           ).pipe(Effect.provide(layerHtmlRender(executable)));
           const logged = preview.consoleMessages[0]?.text ?? "";
           expect(logged.isWellFormed()).toBe(true);
@@ -666,7 +679,9 @@ fs.createReadStream(null, { fd: 3 }).on("end", quit).on("data", (chunk) => {
           const { error, baseDir } = yield* Effect.gen(function* () {
             const { baseDir } = yield* ServerConfig.ServerConfig;
             const htmlRender = yield* HtmlRender.HtmlRender;
-            const error = yield* htmlRender.preview({ html: "<p>x</p>" }).pipe(Effect.flip);
+            const error = yield* htmlRender
+              .preview({ localImages: true, html: "<p>x</p>" })
+              .pipe(Effect.flip);
             return { error, baseDir };
           }).pipe(
             Effect.provide(layerHtmlRender(executable)),
@@ -694,7 +709,7 @@ fs.createReadStream(null, { fd: 3 }).on("end", quit).on("data", (chunk) => {
           );
 
           const error = yield* HtmlRender.HtmlRender.use((htmlRender) =>
-            htmlRender.preview({ html: "<p>hello</p>" }),
+            htmlRender.preview({ localImages: true, html: "<p>hello</p>" }),
           ).pipe(
             Effect.flip,
             Effect.provide(layerHtmlRender(executable)),
@@ -714,6 +729,7 @@ fs.createReadStream(null, { fd: 3 }).on("end", quit).on("data", (chunk) => {
         const htmlRender = yield* HtmlRender.HtmlRender;
         for (const appearance of [undefined, "dark", "light"] as const) {
           const preview = yield* htmlRender.preview({
+            localImages: true,
             appearance,
             html: [
               "<style>h1{color:#18181b}@media(prefers-color-scheme:dark){h1{color:#fafafa}}</style>",
@@ -759,9 +775,14 @@ fs.createReadStream(null, { fd: 3 }).on("end", quit).on("data", (chunk) => {
           'matchMedia("(prefers-color-scheme: light)").matches);</script>',
         ].join("");
         const matchesViewer = { level: "log", text: "#f5e8fe #98329b true" };
-        const preview = yield* htmlRender.preview({ threadId, html });
+        const preview = yield* htmlRender.preview({ localImages: true, threadId, html });
         expect(preview.consoleMessages).toContainEqual(matchesViewer);
-        const override = yield* htmlRender.preview({ threadId, html, appearance: "dark" });
+        const override = yield* htmlRender.preview({
+          localImages: true,
+          threadId,
+          html,
+          appearance: "dark",
+        });
         expect(override.consoleMessages).not.toContainEqual(matchesViewer);
         expect(override.consoleMessages[0]?.text.endsWith(" false")).toBe(true);
         expect(viewers.previewTheme(ThreadId.make("other-thread"))).toBeUndefined();
@@ -785,6 +806,7 @@ fs.createReadStream(null, { fd: 3 }).on("end", quit).on("data", (chunk) => {
         const secretUrl = NodeURL.pathToFileURL(secret).href;
 
         const preview = yield* htmlRender.preview({
+          localImages: true,
           html: [
             `<script src="${secretUrl}"></script>`,
             `<iframe src="${secretUrl}" onload="console.log('frame loaded')"></iframe>`,
@@ -867,6 +889,7 @@ fs.createReadStream(null, { fd: 3 }).on("end", quit).on("data", (chunk) => {
       yield* Effect.gen(function* () {
         const htmlRender = yield* HtmlRender.HtmlRender;
         yield* htmlRender.preview({
+          localImages: true,
           html: [
             `<img src="${origin}/x.png"><iframe src="${origin}/"></iframe>`,
             `<script type="speculationrules">{"prefetch":[{"source":"list","urls":["${origin}/prefetch"]}]}</script>`,

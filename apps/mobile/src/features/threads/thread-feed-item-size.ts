@@ -1,5 +1,5 @@
 import { THREAD_WORK_ROW_MIN_HEIGHT } from "../../lib/layout";
-import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
+import type { ThreadFeedEntry } from "@t2code/client-runtime/work-log/thread-feed";
 
 // Content-driven rows must be measured by LegendList: returning a fixed size
 // makes the list skip native measurement entirely.

@@ -1,12 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  TurnItemId,
-  type ScheduledTaskId,
-} from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { EnvironmentId, ProjectId, ThreadId, TurnItemId, type ScheduledTaskId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import type { ComponentRef } from "react";
@@ -15,15 +9,9 @@ import type { NavigationContainer } from "nitro-ui-navigation";
 
 import { m } from "../i18n/messages.ts";
 
-import {
-  resolvePendingNewTaskPromptLink,
-  takeNewTaskPromptLink,
-} from "../features/prompt-links/newTaskPromptLink.ts";
-import {
-  resolvePendingThreadPromptLink,
-  takeThreadPromptLink,
-} from "../features/prompt-links/threadPromptLink.ts";
-import { t3Platform } from "../platform/native.ts";
+import { resolvePendingNewTaskPromptLink, takeNewTaskPromptLink } from "../features/prompt-links/newTaskPromptLink.ts";
+import { resolvePendingThreadPromptLink, takeThreadPromptLink } from "../features/prompt-links/threadPromptLink.ts";
+import { t2Platform } from "../platform/native.ts";
 import { selectForgeList } from "../features/forge/forgeList.tsx";
 import type { TabRoutes } from "../routes.ts";
 import { environmentCatalog, environmentPresentations } from "../state/environments.ts";
@@ -34,12 +22,7 @@ import { setComposeTabHidden } from "../ui/uikit.ts";
 import { type AppLink, parseAppLink } from "./appLinks.ts";
 import { notificationLinkFromBody } from "./notificationLinks.ts";
 import { isPresentedRoute } from "./routePresentations.ts";
-import {
-  getTabSplitController,
-  getTabSplitLayout,
-  shouldHideComposeTabBar,
-  useIsSplitExpanded,
-} from "./splitView.ts";
+import { getTabSplitController, getTabSplitLayout, shouldHideComposeTabBar, useIsSplitExpanded } from "./splitView.ts";
 
 type Container = ComponentRef<typeof NavigationContainer>;
 type NavState = NonNullable<ReturnType<Container["getRootState"]>>;
@@ -696,7 +679,7 @@ export function recordRootNavigationState(): void {
     route?.name === "Thread" && threadRef !== null
       ? `/threads/${encodeURIComponent(threadRef.environmentId)}/${encodeURIComponent(threadRef.threadId)}`
       : undefined;
-  t3Platform().setForegroundSuppressedDeepLink(onScreen);
+  t2Platform().setForegroundSuppressedDeepLink(onScreen);
 
   resolvePendingNewTaskPromptLink(promptLinkNav);
   resolvePendingThreadPromptLink(isThreadOnActiveStack);
@@ -708,7 +691,7 @@ let installed = false;
 export function installAppLinks(): void {
   if (installed) return;
   installed = true;
-  const platform = t3Platform();
+  const platform = t2Platform();
   platform.setOpenURLListener((url) => {
     const link = parseAppLink(url);
     if (link !== null) openAppLink(link);

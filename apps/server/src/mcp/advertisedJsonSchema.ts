@@ -172,7 +172,7 @@ const advertiseNullPaths = (ast: SchemaAST.AST, path = ""): ReadonlyArray<string
 };
 
 /**
- * The input schema T3 advertises for a tool, without JSON noise every thread pays for. Optional
+ * The input schema T2 advertises for a tool, without JSON noise every thread pays for. Optional
  * properties lose their `null` branch unless annotated `advertiseNull`. Tagged unions become one
  * object, array-or-object maps the object map. Decoding still uses the full schema.
  */

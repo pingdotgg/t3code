@@ -53,23 +53,6 @@ export const probeTimeout = (origin: string) =>
 /** How long a listing waits on a link's addresses; a real call still gives a waking peer `probeTimeout`. */
 const LIST_PROBE_TIMEOUT = Duration.seconds(3);
 
-/** Node's TLS verification code in a failed request's cause chain, if any. */
-const certificateErrorCode = (error: unknown) => {
-  let current = error;
-  for (let depth = 0; depth < 6 && Predicate.isObject(current); depth++) {
-    if (
-      Predicate.hasProperty(current, "code") &&
-      typeof current.code === "string" &&
-      /CERT|SELF_SIGNED|UNABLE_TO_(GET|VERIFY)|INVALID_(CA|PURPOSE)|PATH_LENGTH_EXCEEDED|HOSTNAME_MISMATCH/.test(
-        current.code,
-      )
-    )
-      return current.code;
-    current = Predicate.hasProperty(current, "cause") ? current.cause : undefined;
-  }
-  return undefined;
-};
-
 /** A usable link: where to reach the peer and the token to send there. */
 export interface ResolvedPeerLink {
   readonly link: PeerLink;
@@ -134,7 +117,7 @@ export class PeerLinks extends Context.Service<
       expiresAt: DateTime.Utc,
     ) => Effect.Effect<void>;
   }
->()("@t2code/cli/peer/PeerLinks") {}
+>()("t2/peer/PeerLinks") {}
 
 interface PeerLinkRow {
   readonly environment_id: string;
@@ -201,7 +184,7 @@ const peerOrigin = (url: string) => {
 
 /** Whether a host is this machine's own loopback. Tests serve their peers there, so they narrow it. */
 export const LoopbackHost = Context.Reference<(host: string) => boolean>(
-  "@t2code/cli/peer/PeerLinks/LoopbackHost",
+  "t2/peer/PeerLinks/LoopbackHost",
   { defaultValue: () => isLocalLoopbackHost },
 );
 

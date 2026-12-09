@@ -1,5 +1,4 @@
-import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
@@ -91,20 +90,8 @@ vi.mock("./threads.ts", () => ({
 }));
 
 import * as drafts from "./composerDrafts.ts";
-import {
-  beginNewChatFromPullRequest,
-  newChatDraftAtom,
-  newChatSent,
-  pendingTasksAtom,
-  resetNewChat,
-  selectNewChatProject,
-  restoreUnsentNewChats,
-  sendNewChat,
-  startNewChat,
-  updateNewChat,
-} from "./newChat.ts";
+import { beginNewChatFromPullRequest, newChatDraftAtom, newChatSent, pendingTasksAtom, resetNewChat, selectNewChatProject, restoreUnsentNewChats, sendNewChat, startNewChat, updateNewChat } from "./newChat.ts";
 import { appAtomRegistry } from "./registry.ts";
-import { addPullRequestContext } from "./reviewComments.ts";
 
 const unsentSettings = Atom.make<object>({}).pipe(Atom.keepAlive);
 const queued = Atom.make<object | null>({}).pipe(Atom.keepAlive);

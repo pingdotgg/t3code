@@ -1,16 +1,16 @@
-import { type KnownTerminalSession } from "@t3tools/client-runtime/state/terminal";
-import type { ProjectScript } from "@t3tools/contracts/project";
-import { DEFAULT_TERMINAL_ID } from "@t3tools/contracts/terminal";
-import { fileBasename, isWindowsAbsolutePath } from "@t3tools/shared/path";
-import { nextTerminalId } from "@t3tools/shared/terminalLabels";
-import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
+import { type KnownTerminalSession } from "@t2code/client-runtime/state/terminal";
+import type { ProjectScript } from "@t2code/contracts/project";
+import { DEFAULT_TERMINAL_ID } from "@t2code/contracts/terminal";
+import { fileBasename, isWindowsAbsolutePath } from "@t2code/shared/path";
+import { nextTerminalId } from "@t2code/shared/terminalLabels";
+import { resolveTerminalSessionLabel } from "@t2code/shared/terminalLabelsCopy";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 import { msg } from "gt-i18n";
 
 import { m, type MessageResolver } from "../../i18n/messages.ts";
 
-export { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
+export { resolveTerminalSessionLabel } from "@t2code/shared/terminalLabelsCopy";
 
 export interface TerminalMenuSession {
   readonly terminalId: string;

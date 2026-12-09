@@ -14,8 +14,18 @@
   "0d4569fb5cff90e0": "새 버전을 확인하는 중…",
   "be924a534cb8ecc5": ["버전 ", ["version"], "을(를) 사용할 수 있습니다. 문제가 수정되었을 수 있습니다."],
   "72dea87608e4858d": [["version"], "(으)로 업데이트"],
-  "6c20f0e321c37953": [["version"], "을(를) 다운로드하는 중입니다."],
-  "c94fd55a1205c79a": [["version"], "을(를) 다운로드하는 중입니다(", ["percent"], "%)."],
+  "5040dcfa19ed4344": [
+    "Downloading ",
+    ["version"],
+    ". T2 Code restarts when the download is done."
+  ],
+  "e505ab413ec43edd": [
+    "Downloading ",
+    ["version"],
+    " (",
+    ["percent"],
+    "%). T2 Code restarts when the download is done."
+  ],
   "542df728e6d87def": "릴리스 페이지에서 업데이트를 확인하세요.",
   "c53bda742e62e95f": "릴리스 열기",
   "d9798df2bfdb7606": "조직의 관리 정책 때문에 T2 Code를 시작하지 못했습니다. 아래 세부 정보를 IT 관리자에게 보내세요.",
@@ -35,32 +45,23 @@
   "4f12f349194f1c68": "WSL 백엔드를 여전히 사용할 수 없습니다",
   "d632cb7228287039": "T2 Code will use the Windows backend for this launch and retry WSL the next time the app starts.",
   "1d2cdba7f33a334f": "WSL 백엔드를 시작할 수 없습니다",
-  "c3833e8fb4e7d79b": "T2 Code를 열 수 있도록 Windows 백엔드로 전환합니다. WSL 배포판을 고친 후 설정 > 공유 및 액세스에서 WSL 백엔드를 다시 켜세요.",
-  "f2fcf18e12c0e62e": "백그라운드 서비스 같은 다른 T2 Code 서버가 이 데이터 디렉터리를 사용 중이거나, 이 디렉터리에 이전 백그라운드 서비스가 설정되어 있습니다. 해당 서버를 중지하거나 `t2 update`를 실행해 보세요. 이전 실행기를 업데이트할 수 없으면 `t2 service uninstall`을 실행하고, 필요하면 최신 CLI에서 `t2 service install`로 다시 설치하세요. `t2`이 없거나 오래되었으면 `npx @t2code/cli@latest`를 사용하고, 각 명령에 서비스의 T2 홈과 함께 `--base-dir`을 전달하세요. 그런 다음 T2 Code를 다시 여세요. 별도의 T2CODE_HOME을 설정하고 실행 중인 서버와 페어링할 수도 있습니다.",
-  "f0c0472d40ded9c8": [
-    "백그라운드 서비스 같은 다른 T2 Code 서버가 이 데이터 디렉터리를 사용 중이거나, 이 디렉터리에 이전 백그라운드 서비스가 설정되어 있습니다. 해당 서버를 중지하거나 `t2 update`를 실행해 보세요. 이전 실행기를 업데이트할 수 없으면 `t2 service uninstall`을 실행하고, 필요하면 최신 CLI에서 `t2 service install`로 다시 설치하세요. `t2`이 없거나 오래되었으면 `npx @t2code/cli@latest`를 사용하고, 각 명령에 `",
-    ["flag"],
-    "`을 전달하세요. 그런 다음 T2 Code를 다시 여세요. 별도의 T2CODE_HOME을 설정하고 실행 중인 서버와 페어링할 수도 있습니다."
-  ],
-  "da633553704329ef": [
-    "T2 Code 백그라운드 서비스가 이 T2 홈을 사용 중입니다(PID ",
+  "4e1b2550877dbda5": "Falling back to the Windows backend so T2 Code can open. Re-enable the WSL backend from Settings > Sharing & access once the WSL distro is fixed.",
+  "110767743d9d5d08": "Another T2 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t2 update`. If the older launcher cannot update, run `t2 service uninstall` and optionally reinstall with `t2 service install` from a current CLI. Use `npx @t2code/cli@latest` if `t2` is missing or outdated, and pass `--base-dir` with the service's T2 home to each command. Then reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server.",
+  "39267869f7b66ed5": [
+    "The T2 Code background service is using this T2 home (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", version ",
     ["version"],
-    "). `",
-    ["command"],
-    "`로 중지한 후 T2 Code를 다시 여세요. 별도의 T2CODE_HOME을 설정하고 실행 중인 서버와 페어링할 수도 있습니다."
+    "). Stop it with `t2 service uninstall`, passing `--base-dir` with this T2 home, and reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server."
   ],
-  "8d2a42527fff502b": [
-    "T2 Code 백그라운드 서비스가 이 T2 홈을 사용 중입니다(PID ",
+  "f78a2362aa2cd976": [
+    "The T2 Code background service is using this T2 home (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). `",
-    ["command"],
-    "`로 중지한 후 T2 Code를 다시 여세요. 별도의 T2CODE_HOME을 설정하고 실행 중인 서버와 페어링할 수도 있습니다."
+    "). Stop it with `t2 service uninstall`, passing `--base-dir` with this T2 home, and reopen T2 Code. You can also set a separate T2CODE_HOME and pair with the running server."
   ],
   "b19c9514f1ce38f9": [
     "Another T2 Code server (for example `t2 serve`, or one started over SSH) is using this T2 home (PID ",
@@ -210,7 +211,7 @@
   ],
   "1f0546c43b56fda7": "이번 실행에서는 T2 Code가 Windows 백엔드를 사용하고, 다음에 앱을 시작할 때 WSL을 다시 시도합니다.",
   "c3833e8fb4e7d79b": "T2 Code를 열 수 있도록 Windows 백엔드로 전환합니다. WSL 배포판을 고친 후 설정 > 공유 및 액세스에서 WSL 백엔드를 다시 켜세요.",
-  "f2fcf18e12c0e62e": "백그라운드 서비스 같은 다른 T2 Code 서버가 이 데이터 디렉터리를 사용 중이거나, 이 디렉터리에 이전 백그라운드 서비스가 설정되어 있습니다. 해당 서버를 중지하거나 `t2 update`를 실행해 보세요. 이전 실행기를 업데이트할 수 없으면 `t2 service uninstall`을 실행하고, 필요하면 최신 CLI에서 `t2 service install`로 다시 설치하세요. `t2`이 없거나 오래되었으면 `npx @t2code/cli@latest`를 사용하고, 각 명령에 서비스의 T2 홈과 함께 `--base-dir`을 전달하세요. 그런 다음 T2 Code를 다시 여세요. 별도의 T2CODE_HOME을 설정하고 실행 중인 서버와 페어링할 수도 있습니다.",
+  "f2fcf18e12c0e62e": "백그라운드 서비스 같은 다른 T2 Code 서버가 이 데이터 디렉터리를 사용 중이거나, 이 디렉터리에 이전 백그라운드 서비스가 설정되어 있습니다. 해당 서버를 중지하거나 `t2 update`를 실행해 보세요. 이전 실행기를 업데이트할 수 없으면 `t2 service uninstall`을 실행하고, 필요하면 최신 CLI에서 `t2 service install`로 다시 설치하세요. `t2`이 없거나 오래되었으면 `npx t2@latest`를 사용하고, 각 명령에 서비스의 T2 홈과 함께 `--base-dir`을 전달하세요. 그런 다음 T2 Code를 다시 여세요. 별도의 T2CODE_HOME을 설정하고 실행 중인 서버와 페어링할 수도 있습니다.",
   "f8a451b31416092a": [
     "T2 Code 백그라운드 서비스가 이 T2 홈을 사용 중입니다(PID ",
     ["pid"],
@@ -228,7 +229,7 @@
     "). 이 T2 홈과 함께 `--base-dir`을 전달해 `t2 service uninstall`로 중지한 후 T2 Code를 다시 여세요. 별도의 T2CODE_HOME을 설정하고 실행 중인 서버와 페어링할 수도 있습니다."
   ],
   "57a607f86f2e172e": [
-    "다른 T2 Code 서버(예: `t3 serve` 또는 SSH로 시작한 서버)가 이 T2 홈을 사용 중입니다(PID ",
+    "다른 T2 Code 서버(예: `t2 serve` 또는 SSH로 시작한 서버)가 이 T2 홈을 사용 중입니다(PID ",
     ["pid"],
     ", 포트 ",
     ["port"],
@@ -237,7 +238,7 @@
     "). 다른 머신의 T2 Code 앱이 SSH로 시작했다면 그 앱이 서버를 다시 시작합니다. 그 앱에서 해당 SSH 환경을 제거하거나 연결을 끊거나, 앱을 종료하세요. 그런 다음 서버를 중지하고 T2 Code를 다시 여세요. 별도의 T2CODE_HOME을 설정하고 실행 중인 서버와 페어링할 수도 있습니다."
   ],
   "ced465c680b76749": [
-    "다른 T2 Code 서버(예: `t3 serve` 또는 SSH로 시작한 서버)가 이 T2 홈을 사용 중입니다(PID ",
+    "다른 T2 Code 서버(예: `t2 serve` 또는 SSH로 시작한 서버)가 이 T2 홈을 사용 중입니다(PID ",
     ["pid"],
     ", 포트 ",
     ["port"],
@@ -278,7 +279,7 @@
   "d0e24bc088b596e9": "찾아보기…",
   "823f1de841139edb": "신뢰하는 코드만 사용하세요.",
   "bcc8af7701664bbc": "이 프런트엔드와 이후 변경 사항은 연결된 환경에 접근하고 사용자의 권한으로 명령을 실행할 수 있습니다.",
-  "913be9aaf7c9ef7c": "사용에 따른 위험은 사용자가 부담합니다. T3 Tools의 책임은 제한됩니다.",
+  "913be9aaf7c9ef7c": "사용에 따른 위험은 사용자가 부담합니다. T2 Tools의 책임은 제한됩니다.",
   "5b9857a9cd0e7a6f": "서비스 약관",
   "da5fddb339325f89": "사용자 지정 프런트엔드 가이드",
   "cb27bf7770f47446": "신뢰하고 사용",

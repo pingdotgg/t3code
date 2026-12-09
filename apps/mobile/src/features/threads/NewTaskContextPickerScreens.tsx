@@ -248,14 +248,14 @@ export function NewTaskEnvironmentPickerRouteScreen() {
           {pinnedEnvironments.length > 0 ? (
             <>
               <View className="gap-2">
-                <Text className="px-1 text-xs font-t3-bold text-foreground-muted">
+                <Text className="px-1 text-xs font-t2-bold text-foreground-muted">
                   {gt({ context: "section heading for pinned environments" })`Pinned`.toUpperCase()}
                 </Text>
                 {renderRows(pinnedEnvironments)}
               </View>
               {otherEnvironments.length > 0 ? (
                 <View className="gap-2">
-                  <Text className="px-1 text-xs font-t3-bold text-foreground-muted">
+                  <Text className="px-1 text-xs font-t2-bold text-foreground-muted">
                     {gt({
                       context: "section heading for unpinned environments",
                     })`Other environments`.toUpperCase()}

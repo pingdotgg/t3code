@@ -89,7 +89,6 @@ it("counts every match of a file, not only the rendered ones", async () => {
   }
 });
 
-
 it("keeps typing in the search after clicking an option toggle", async () => {
   await using _screen = await render(<ProjectContentSearchDialog onOpenChange={vi.fn()} />);
   const input = page.getByRole("combobox");

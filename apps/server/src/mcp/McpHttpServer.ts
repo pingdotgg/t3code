@@ -67,7 +67,7 @@ import { HTML_RENDER_TOOL_NAME } from "@t2code/shared/htmlRender";
 import { compactT2McpToolOutput, MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH, MAX_TOOL_OUTPUT_IMAGES } from "@t2code/shared/toolOutput";
 import { resolveT2McpToolId } from "@t2code/shared/t2McpToolPresentation";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
-import { CODEX_DIRECT_ONLY_T3_TOOL_SET, MCP_DIRECT_TOOLS_HEADER, MCP_TOOL_EXPOSURE_HEADER, parseMcpToolExposureMode } from "@t2code/provider-core/server/mcpSession";
+import { CODEX_DIRECT_ONLY_T2_TOOL_SET, MCP_DIRECT_TOOLS_HEADER, MCP_TOOL_EXPOSURE_HEADER, parseMcpToolExposureMode } from "@t2code/provider-core/server/mcpSession";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts";
@@ -161,7 +161,7 @@ export class McpClientAuthenticator extends Context.Service<
       request: HttpServerRequest.HttpServerRequest,
     ) => Effect.Effect<McpInvocationContext.McpInvocationScope | undefined>;
   }
->()("@t2code/cli/mcp/McpHttpServer/McpClientAuthenticator") {}
+>()("t2/mcp/McpHttpServer/McpClientAuthenticator") {}
 
 type AuthenticatedHttpEffect = Effect.Effect<
   HttpServerResponse.HttpServerResponse,
@@ -1961,7 +1961,7 @@ const layerDeferredListing = McpServer.visibility(
       if (
         providerSessionId !== undefined &&
         headers[MCP_DIRECT_TOOLS_HEADER]?.trim() === "1" &&
-        !CODEX_DIRECT_ONLY_T3_TOOL_SET.has(target)
+        !CODEX_DIRECT_ONLY_T2_TOOL_SET.has(target)
       ) {
         return false;
       }

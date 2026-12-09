@@ -1,3 +1,4 @@
+import { createClerkClient } from "@clerk/backend";
 import { hmac } from "@noble/hashes/hmac";
 import { sha256 } from "@noble/hashes/sha2";
 import * as Context from "effect/Context";
@@ -10,16 +11,15 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import { RelayT3ChatLink } from "@t2code/contracts/relay";
+import { RelayT2ChatLink } from "@t2code/contracts/relay";
 
-import * as IdentityProvider from "../auth/IdentityProvider.ts";
 import * as RelayConfiguration from "../Config.ts";
 
 const LINK_TOKEN_TTL_SECONDS = 10 * 60;
 const T3CHAT_REQUEST_TIMEOUT = "5 seconds";
 
 const decodeLinkResponse = Schema.decodeUnknownEffect(
-  Schema.Struct({ link: Schema.NullOr(RelayT3ChatLink) }),
+  Schema.Struct({ link: Schema.NullOr(RelayT2ChatLink) }),
 );
 
 export class T3ChatNotConfigured extends Schema.TaggedError<T3ChatNotConfigured>()(
@@ -65,12 +65,12 @@ export class T3ChatAccounts extends Context.Service<
     }) => Effect.Effect<string, T3ChatNotConfigured | ClerkUserLookupFailed>;
     readonly getLink: (input: {
       readonly userId: string;
-    }) => Effect.Effect<RelayT3ChatLink | null, T3ChatNotConfigured | T3ChatRequestFailed>;
+    }) => Effect.Effect<RelayT2ChatLink | null, T3ChatNotConfigured | T3ChatRequestFailed>;
     readonly unlink: (input: {
       readonly userId: string;
     }) => Effect.Effect<void, T3ChatNotConfigured | T3ChatRequestFailed>;
   }
->()("t3code-relay/t3chat/T3ChatAccounts") {}
+>()("t2code-relay/t3chat/T3ChatAccounts") {}
 
 /** Token format shared with T3 Chat: `<base64url JSON payload>.<base64url HMAC-SHA256>`. */
 export const signLinkToken = (
@@ -88,7 +88,6 @@ export const signLinkToken = (
 
 export const make = Effect.gen(function* () {
   const config = yield* RelayConfiguration.RelayConfiguration;
-  const identityProvider = yield* IdentityProvider.IdentityProvider;
   const client = yield* HttpClient.HttpClient;
   const settings = config.t3Chat;
 
@@ -117,21 +116,18 @@ export const make = Effect.gen(function* () {
   const lookupClerkPrimaryEmail = Effect.fn("relay.t3chat.lookup_clerk_primary_email")(function* (
     userId: string,
   ) {
-    return yield* identityProvider.getUserEmails(userId).pipe(
-      Effect.flatMap(({ primaryEmail }) =>
-        primaryEmail
-          ? Effect.succeed(primaryEmail)
-          : Effect.fail(
-              new ClerkUserLookupFailed({
-                cause: new Error("Clerk user has no primary email address."),
-              }),
-            ),
-      ),
-      Effect.mapError((error) =>
-        error._tag === "ClerkUserLookupFailed"
-          ? error
-          : new ClerkUserLookupFailed({ cause: error.cause }),
-      ),
+    return yield* Effect.tryPromise({
+      try: async () => {
+        const user = await createClerkClient({
+          secretKey: Redacted.value(config.clerkSecretKey),
+          publishableKey: config.clerkPublishableKey,
+        }).users.getUser(userId);
+        const email = user.primaryEmailAddress?.emailAddress;
+        if (!email) throw new Error("Clerk user has no primary email address.");
+        return email;
+      },
+      catch: (cause) => new ClerkUserLookupFailed({ cause }),
+    }).pipe(
       Effect.timeoutOrElse({
         duration: T3CHAT_REQUEST_TIMEOUT,
         orElse: () => Effect.fail(new ClerkUserLookupFailed({ cause: "timed out" })),
@@ -155,14 +151,14 @@ export const make = Effect.gen(function* () {
       return url.toString();
     }),
     getLink: Effect.fn("relay.t3chat.get_link")(function* (input) {
-      const body = yield* post("get-link", "/api/t2code/link", input.userId);
+      const body = yield* post("get-link", "/api/t3code/link", input.userId);
       const decoded = yield* decodeLinkResponse(body).pipe(
         Effect.mapError((cause) => new T3ChatRequestFailed({ operation: "get-link", cause })),
       );
       return decoded.link;
     }),
     unlink: Effect.fn("relay.t3chat.unlink")(function* (input) {
-      yield* post("unlink", "/api/t2code/unlink", input.userId);
+      yield* post("unlink", "/api/t3code/unlink", input.userId);
     }),
   });
 });

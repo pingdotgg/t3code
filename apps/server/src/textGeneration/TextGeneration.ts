@@ -25,7 +25,7 @@ import * as TextGenerationOperations from "@t2code/provider-core/server/textGene
 export type { BranchNameGenerationInput, BranchNameGenerationResult, CommitMessageGenerationInput, CommitMessageGenerationResult, PrContentGenerationInput, PrContentGenerationResult, ReviewGuideGenerationInput, ReviewGuideGenerationResult, ThreadTitleGenerationInput, ThreadTitleGenerationResult, TranscriptionPostProcessingInput, TranscriptionPostProcessingResult } from "@t2code/provider-core/server/textGeneration";
 
 export class TextGeneration extends Context.Service<TextGeneration, ProviderTextGeneration>()(
-  "@t2code/cli/textGeneration/TextGeneration",
+  "t2/textGeneration/TextGeneration",
 ) {}
 
 type TextGenerationOp =

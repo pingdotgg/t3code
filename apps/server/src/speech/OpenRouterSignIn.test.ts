@@ -51,7 +51,7 @@ it.effect("saves the key OpenRouter returns for a started sign-in, once", () => 
     const signIn = yield* OpenRouterSignIn.OpenRouterSignIn;
     const { authorizationUrl, state } = yield* signIn.start({
       callbackUrl: "http://localhost:7243/api/voice/cloud/openrouter/callback",
-      label: "T3 Code (Laptop)",
+      label: "T2 Code (Laptop)",
     });
     const url = new URL(authorizationUrl);
     expect(url.origin + url.pathname).toBe("https://openrouter.ai/auth");
@@ -59,7 +59,7 @@ it.effect("saves the key OpenRouter returns for a started sign-in, once", () => 
       "http://localhost:7243/api/voice/cloud/openrouter/callback",
     );
     expect(url.searchParams.get("state")).toBe(state);
-    expect(url.searchParams.get("key_label")).toBe("T3 Code (Laptop)");
+    expect(url.searchParams.get("key_label")).toBe("T2 Code (Laptop)");
     expect(url.searchParams.get("code_challenge_method")).toBe("S256");
     expect(yield* signIn.status(state)).toBe("pending");
 
@@ -94,7 +94,7 @@ it.effect("asks for a code to paste without a callback, and reports a refused co
   const fake = setup(() => new Response("Invalid code or code_verifier", { status: 403 }));
   return Effect.gen(function* () {
     const signIn = yield* OpenRouterSignIn.OpenRouterSignIn;
-    const { authorizationUrl, state } = yield* signIn.start({ callbackUrl: null, label: "T3" });
+    const { authorizationUrl, state } = yield* signIn.start({ callbackUrl: null, label: "T2" });
     expect(new URL(authorizationUrl).searchParams.has("callback_url")).toBe(false);
     const refused = yield* signIn.finish(state, "typo").pipe(Effect.flip);
     expect(refused.reason).toBe("rejected");

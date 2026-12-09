@@ -296,7 +296,6 @@ describe("composerSubmissionIntentForKey", () => {
     }
   });
 
-
   it("sends on Enter when a binding conditioned on !rightPanelOpen is inactive", () => {
     const keybindings = mergeWithDefaultKeybindings(
       compileResolvedKeybindingsConfig([
@@ -361,7 +360,6 @@ describe("detectComposerTrigger", () => {
   it.each(["https://example.com/review", "Use /review "])("does not trigger for %j", (text) =>
     expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );
-
 
   it.each(["Use/review", "https://example.com/review", "Use /review "])(
     "does not trigger for %j",

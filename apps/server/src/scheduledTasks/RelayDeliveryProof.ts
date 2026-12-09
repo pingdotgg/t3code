@@ -41,7 +41,7 @@ export class RelayDeliveryProof extends Context.Service<
       readonly hookId: string;
     }) => Effect.Effect<RelayDelivery>;
   }
->()("@t2code/cli/scheduledTasks/RelayDeliveryProof") {}
+>()("t2/scheduledTasks/RelayDeliveryProof") {}
 
 const make = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;

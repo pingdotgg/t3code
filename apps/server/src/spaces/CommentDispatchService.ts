@@ -34,7 +34,7 @@ export class CommentDispatchService extends Context.Service<
     /** Follows dispatched runs; started once with the server. */
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
   }
->()("@t2code/cli/spaces/CommentDispatchService") {}
+>()("t2/spaces/CommentDispatchService") {}
 
 const failure = (reason: C.SpaceCommentError["reason"], id?: C.SpaceCommentId) =>
   new C.SpaceCommentError(id === undefined ? { reason } : { reason, id });

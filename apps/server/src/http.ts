@@ -47,9 +47,9 @@ import * as OtlpTracer from "effect/observability/OtlpTracer";
 import * as OtlpSerialization from "effect/observability/OtlpSerialization";
 
 import * as ServerConfig from "./config.ts";
-import { ASSET_ROUTE_PREFIX, readMcpAppHtml, resolveAsset, type ResolvedAsset } from "./assets/AssetAccess.ts";
+import { ASSET_ROUTE_PREFIX, readMcpAppHtml, resolveAsset } from "./assets/AssetAccess.ts";
 import { sourceControlMediaResponse } from "./assets/sourceControlMediaResponse.ts";
-import { statMediaFile, streamMediaFile } from "./assets/MediaFile.ts";
+import { statMediaFile, streamMediaFile, type OpenMediaFile } from "./assets/MediaFile.ts";
 import { ATTACHMENT_UPLOAD_ROUTE_PREFIX, storeAttachmentUpload, validateAttachmentUploadToken } from "./assets/AttachmentUpload.ts";
 import { PROJECT_FILE_UPLOAD_ROUTE_PREFIX, storeProjectFileUpload, validateProjectFileUploadToken } from "./workspace/WorkspaceFileUpload.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
@@ -312,16 +312,6 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
       );
     }
   }
-  const immutableEtag =
-    asset.immutableDigest === undefined ? undefined : `"${asset.immutableDigest}"`;
-  if (immutableEtag !== undefined) {
-    headers.ETag = immutableEtag;
-    headers["Cache-Control"] = "private, immutable, no-transform";
-    headers["Content-Type"] ??= Option.getOrElse(
-      Mime.getType(asset.path),
-      () => "application/octet-stream",
-    );
-  }
   if (
     asset.htmlRenderScript &&
     !asset.download &&
@@ -354,7 +344,7 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
   const mediaFile = asset.file;
   const mediaInfo = mediaFile ? yield* statMediaFile(asset.path, mediaFile) : undefined;
   const isMedia = /^(?:audio|video)\//i.test(asset.mimeType ?? headers["Content-Type"] ?? "");
-  if (isMedia && immutableEtag === undefined) {
+  if (isMedia) {
     // Without file identity, validators cannot guarantee byte equality; attachments must also expire with their URL.
     headers["Cache-Control"] = "private, no-store";
   }
@@ -409,12 +399,8 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
   let bytesToRead: bigint | undefined;
   {
     headers["Accept-Ranges"] = "bytes";
-    if (
-      method === "GET" &&
-      rangeHeader &&
-      (ifRangeHeader === undefined ||
-        (immutableEtag !== undefined && ifRangeHeader.trim() === immutableEtag))
-    ) {
+    // If-Range requires a matching validator. A full response is safe when we cannot validate it.
+    if (method === "GET" && rangeHeader && ifRangeHeader === undefined) {
       const fs = yield* FileSystem.FileSystem;
       const info = mediaInfo ?? fileInfo ?? (yield* fs.stat(asset.path));
       const range = assetByteRange(rangeHeader, info.size);
@@ -432,18 +418,8 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
       }
     }
   }
-  if (method === "HEAD" && immutableEtag !== undefined) {
-    const fs = yield* FileSystem.FileSystem;
-    const info = mediaInfo ?? (yield* fs.stat(asset.path));
-    headers["Content-Length"] = String(info.size);
-    return HttpServerResponse.empty({ status: 200, headers });
-  }
   if (mediaFile && mediaInfo) {
     const size = bytesToRead ?? mediaInfo.size;
-    headers["Content-Type"] ??= Option.getOrElse(
-      Mime.getType(asset.path),
-      () => "application/octet-stream",
-    );
     headers["Content-Length"] = String(size);
     if (method === "HEAD" || size === 0n) {
       return HttpServerResponse.stream(Stream.empty, { status, headers });
@@ -464,13 +440,13 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     headers,
   });
   // The platform file helper replaces caller validators with filesystem metadata.
-  return immutableEtag === undefined
-    ? response
-    : HttpServerResponse.setHeader(
-        HttpServerResponse.removeHeader(response, "last-modified"),
-        "etag",
-        immutableEtag,
-      );
+  if (isMedia || headers.ETag === undefined) {
+    return response.pipe(
+      HttpServerResponse.removeHeader("etag"),
+      HttpServerResponse.removeHeader("last-modified"),
+    );
+  }
+  return HttpServerResponse.setHeader(response, "etag", headers.ETag);
 });
 
 // The default body limit for API routes. Routes that take more set their own limit.
@@ -636,14 +612,6 @@ function withVaryOrigin(
     existing ? `${existing}, Origin` : "Origin",
   );
 }
-
-const browserApiCorsExposedHeaders = [
-  "accept-ranges",
-  "content-range",
-  "content-length",
-  "content-encoding",
-  "etag",
-];
 
 export const layerBrowserApiCors = Layer.unwrap(
   Effect.gen(function* () {

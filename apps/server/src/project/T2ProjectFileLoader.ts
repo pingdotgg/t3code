@@ -31,7 +31,7 @@ export class T2ProjectFileLoader extends Context.Service<
     /** Never fails; missing/unreadable/invalid files return none, with warnings for invalid files. */
     readonly load: (workspaceRoot: string) => Effect.Effect<Option.Option<T2ProjectFile>>;
   }
->()("@t2code/cli/project/T2ProjectFileLoader") {}
+>()("t2/project/T2ProjectFileLoader") {}
 
 const logT2ProjectFileLoadError = (error: T2ProjectFileLoadError) =>
   Effect.logWarning(error).pipe(

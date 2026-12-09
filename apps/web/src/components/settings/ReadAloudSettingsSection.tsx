@@ -1,75 +1,30 @@
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { resolveEnvironmentMachineKind } from "@t2code/contracts/server";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
-import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
+import { speechLanguageLabel } from "@t2code/client-runtime/speech-model-search";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { plural, part, T, useGT, useLocale, Var } from "gt-react";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import {
-  cancelSpeechSynthesisModelDownload,
-  downloadSpeechSynthesisModel,
-  getCloudSpeechKeys,
-  getSpeechSynthesisModels,
-  isSpeechModelBusyError,
-  linkSpeechSynthesisModels,
-  removeSpeechSynthesisModel,
-  speechModelDownloadErrorDetail,
-} from "@t3tools/client-runtime/voice-input";
-import type { PreparedConnection } from "@t3tools/client-runtime/connection";
-import { AuthFilesystemReadScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  CloudSpeechSynthesisProvider,
-  READ_ALOUD_LABELS,
-  READ_ALOUD_SPEEDS,
-  EMPTY_SPEECH_SYNTHESIS_CATALOG,
-  WORD_TIMING_MODEL_ID,
-  type ReadAloudSettings,
-  type SpeechSynthesisCatalog,
-  type SpeechSynthesisModelInstall,
-  type SpeechSynthesisProvider,
-} from "@t3tools/contracts/readAloud";
-import { CLOUD_SPEECH_PROVIDER_NAMES } from "@t3tools/contracts/speech";
-import { foldSearchText } from "@t3tools/shared/path";
-import {
-  getClientSettings,
-  useClientSettings,
-  updateClientSettings,
-} from "../../hooks/useSettings";
+import { cancelSpeechSynthesisModelDownload, downloadSpeechSynthesisModel, getCloudSpeechKeys, getSpeechSynthesisModels, isSpeechModelBusyError, linkSpeechSynthesisModels, removeSpeechSynthesisModel, speechModelDownloadErrorDetail } from "@t2code/client-runtime/voice-input";
+import type { PreparedConnection } from "@t2code/client-runtime/connection";
+import { AuthFilesystemReadScope, AuthSettingsWriteScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { CloudSpeechSynthesisProvider, READ_ALOUD_LABELS, READ_ALOUD_SPEEDS, EMPTY_SPEECH_SYNTHESIS_CATALOG, WORD_TIMING_MODEL_ID, type ReadAloudSettings, type SpeechSynthesisCatalog, type SpeechSynthesisModelInstall, type SpeechSynthesisProvider } from "@t2code/contracts/readAloud";
+import { CLOUD_SPEECH_PROVIDER_NAMES } from "@t2code/contracts/speech";
+import { foldSearchText } from "@t2code/shared/path";
+import { getClientSettings, useClientSettings, updateClientSettings } from "../../hooks/useSettings";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useEnvironments } from "../../state/environments";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
 import { readAloudController } from "../../speech/readAloud";
-import {
-  CheckIcon,
-  DownloadIcon,
-  KeyRoundIcon,
-  StarIcon,
-  Trash2Icon,
-  UnplugIcon,
-  XIcon,
-} from "lucide-react";
+import { CheckIcon, DownloadIcon, KeyRoundIcon, StarIcon, Trash2Icon, UnplugIcon, XIcon } from "lucide-react";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
-import {
-  Select,
-  SelectItem,
-  SelectPopup,
-  SelectTrigger,
-  SelectValue,
-  SelectGroup,
-  SelectGroupLabel,
-} from "../ui/select";
-import {
-  SettingsInertControl,
-  SettingsRow,
-  SettingsSearchTarget,
-  SettingsSection,
-  useSettingsControlLock,
-} from "./settingsLayout";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue, SelectGroup, SelectGroupLabel } from "../ui/select";
+import { SettingsInertControl, SettingsRow, SettingsSearchTarget, SettingsSection, useSettingsControlLock } from "./settingsLayout";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useCloudRead } from "./CloudVoiceConfiguration";
 import { CatalogCombobox } from "./CatalogCombobox";
@@ -115,7 +70,7 @@ function LocalSpeechModel({
   const removeLabel = install?.linkedFrom
     ? gt`Stop using your ${{ name: model.name }} file; the file stays on disk`
     : gt`Delete ${{ name: model.name }}`;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Poll the environment's download progress while it runs.
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- Poll the environment's download progress while it runs.
   useEffect(() => {
     if ((!downloading && !requesting) || refreshing) return;
     const timer = window.setTimeout(onChanged, 1_000);
@@ -294,7 +249,7 @@ function WordTimingRow({
   const [requesting, setRequesting] = useState(false);
   const [error, setError] = useState("");
   const downloading = install.state === "downloading" || install.state === "verifying";
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Poll the environment's download progress while it runs.
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- Poll the environment's download progress while it runs.
   useEffect(() => {
     if ((!downloading && !requesting) || refreshing) return;
     const timer = window.setTimeout(onChanged, 1_000);
@@ -608,7 +563,7 @@ export function ReadAloudSettingsSection() {
     settings.provider === "local" ? catalog.models.filter((entry) => entry.install) : [];
   const refreshCatalog = () => setCatalogVersion((value) => value + 1);
   const [systemVoices, setSystemVoices] = useState<SpeechSynthesisVoice[]>([]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The preview belongs to this page, so closing settings stops it.
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- The preview belongs to this page, so closing settings stops it.
   useEffect(
     () => () => {
       if (readAloudController.getSnapshot().id === "read-aloud-preview") readAloudController.stop();
@@ -624,7 +579,7 @@ export function ReadAloudSettingsSection() {
     readAloudController.stop();
     void updateClientSettings({ readAloud: { ...settings, ...patch } });
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The browser loads its installed voices asynchronously.
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- The browser loads its installed voices asynchronously.
   useEffect(() => {
     if (!("speechSynthesis" in window)) return;
     const refresh = () => setSystemVoices(speechSynthesis.getVoices());
@@ -632,7 +587,7 @@ export function ReadAloudSettingsSection() {
     speechSynthesis.addEventListener("voiceschanged", refresh);
     return () => speechSynthesis.removeEventListener("voiceschanged", refresh);
   }, []);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Fetch speech model and voice choices from the selected environment.
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- Fetch speech model and voice choices from the selected environment.
   useEffect(() => {
     if (!remote || !prepared) return;
     const abort = new AbortController();
@@ -1023,7 +978,7 @@ export function ReadAloudSettingsSection() {
                     ? readAloudController.stop()
                     : void readAloudController.start(
                         "read-aloud-preview",
-                        gt`This is T3 Code. Your agent’s response is ready to read aloud.`,
+                        gt`This is T2 Code. Your agent’s response is ready to read aloud.`,
                         settings,
                       )
                 }

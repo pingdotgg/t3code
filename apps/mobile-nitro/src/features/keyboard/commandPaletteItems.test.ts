@@ -12,7 +12,7 @@ describe("commandPaletteItems & hardwareKeyboardCommands & triageTarget", () => 
   const noop = () => {};
   const items: CommandPaletteItem[] = [
     { key: "settings", kind: "action", title: "Open settings", searchTerms: ["prefs"], run: noop },
-    { key: "project:1", kind: "project", title: "t3code", searchTerms: ["/repo"], run: noop },
+    { key: "project:1", kind: "project", title: "t2code", searchTerms: ["/repo"], run: noop },
     { key: "thread:1", kind: "thread", title: "Fix voice input", searchTerms: [], run: noop },
   ];
 
@@ -24,7 +24,7 @@ describe("commandPaletteItems & hardwareKeyboardCommands & triageTarget", () => 
     expect(filterCommandPaletteItems(items, ">set", []).map((item) => item.key)).toEqual([
       "settings",
     ]);
-    expect(filterCommandPaletteItems(items, "t3code", []).map((item) => item.key)).toEqual([
+    expect(filterCommandPaletteItems(items, "t2code", []).map((item) => item.key)).toEqual([
       "project:1",
     ]);
   });

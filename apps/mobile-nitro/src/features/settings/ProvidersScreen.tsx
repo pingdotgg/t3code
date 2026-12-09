@@ -1,41 +1,17 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  CHATGPT_ACCOUNT_HINT,
-  CHATGPT_SIGN_OUT_HINT,
-  chatGptSignInHint,
-  chatGptSignOutWarning,
-  savedChatGptAccounts,
-  signInChoices,
-} from "@t3tools/client-runtime/chatgpt-accounts";
-import { canSignOutOfAcpAgent } from "@t3tools/client-runtime/acp-sessions";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
-import { newProviderEnvironments, newProviderOptions } from "@t3tools/client-runtime/new-provider";
-import {
-  type ProviderAccountRow,
-  providerCellKey,
-  providerRowNote,
-  providersReadOnlyNote,
-} from "@t3tools/client-runtime/providers-matrix";
-import {
-  isAtomCommandInterrupted,
-  runAtomCommand,
-  squashAtomCommandFailure,
-  type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
-import type { AcpRegistryUrlAuthAction } from "@t3tools/contracts/acpRegistry";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  providerInstallStep,
-  providerNeedsInstall,
-} from "@t3tools/client-runtime/provider-install";
-import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
-import type {
-  ProviderAuthMethod,
-  ProviderAuthResponse,
-  ProviderInstallState,
-} from "@t3tools/contracts/providerSetup";
-import type { ServerProvider } from "@t3tools/contracts/server";
+import { CHATGPT_ACCOUNT_HINT, CHATGPT_SIGN_OUT_HINT, chatGptSignInHint, chatGptSignOutWarning, savedChatGptAccounts, signInChoices } from "@t2code/client-runtime/chatgpt-accounts";
+import { canSignOutOfAcpAgent } from "@t2code/client-runtime/acp-sessions";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
+import { isProviderCheckPending } from "@t2code/client-runtime/state/provider-instance-display";
+import { newProviderEnvironments, newProviderOptions } from "@t2code/client-runtime/new-provider";
+import { type ProviderAccountRow, providerCellKey, providerRowNote, providersReadOnlyNote } from "@t2code/client-runtime/providers-matrix";
+import { isAtomCommandInterrupted, runAtomCommand, squashAtomCommandFailure, type AtomCommandResult } from "@t2code/client-runtime/state/runtime";
+import type { AcpRegistryUrlAuthAction } from "@t2code/contracts/acpRegistry";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { providerInstallStep, providerNeedsInstall } from "@t2code/client-runtime/provider-install";
+import { PROVIDER_DISPLAY_NAMES } from "@t2code/contracts/model";
+import type { ProviderAuthMethod, ProviderAuthResponse, ProviderInstallState } from "@t2code/contracts/providerSetup";
+import type { ServerProvider } from "@t2code/contracts/server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -375,7 +351,7 @@ export function ProviderAccount(props: {
             : signedOutOfAgent
               ? m(msg("Signed out"))
               : needsExternalSetup
-                ? m(msg`Sign in outside ${{ product: "T3 Code" }}`)
+                ? m(msg`Sign in outside ${{ product: "T2 Code" }}`)
                 : install !== null && install.kind !== "offer"
                   ? install.status
                   : isProviderCheckPending(provider)

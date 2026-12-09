@@ -16,12 +16,12 @@ const nitroTsconfig = NodePath.join(nitroRoot, "tsconfig.json");
 const targets = [
   {
     entry: NodePath.resolve(nitroRoot, "../mobile/src/features/browser/preview-stream.browser.ts"),
-    name: "T3PreviewStream",
+    name: "T2PreviewStream",
     destination: NodePath.join(nitroRoot, "src/features/browser/previewStream.generated.ts"),
   },
   {
     entry: NodePath.resolve(nitroRoot, "../mobile/src/features/devices/device-stream.browser.ts"),
-    name: "T3DeviceStream",
+    name: "T2DeviceStream",
     destination: NodePath.join(nitroRoot, "src/features/devices/deviceStream.generated.ts"),
   },
 ] as const;
@@ -30,7 +30,7 @@ for (const target of targets) {
   const result = await build({
     configFile: false,
     root: nitroRoot,
-    // Filtered installs (--filter=@t3tools/mobile-nitro...) omit apps/mobile/node_modules,
+    // Filtered installs (--filter=@t2code/mobile-nitro...) omit apps/mobile/node_modules,
     // so apps/mobile/tsconfig.json (extends expo/tsconfig.base.json) and its node_modules are absent.
     tsconfig: nitroTsconfig,
     logLevel: "silent",

@@ -1,15 +1,10 @@
 import * as NodeOS from "node:os";
 
-import {
-  RelayHostRequestHostView,
-  RelayHostRequestStatus,
-  RelayProtectedError,
-  type RelayHostRequestReported,
-} from "@t3tools/contracts/relay";
-import { hostKeyThumbprint, maskHostRequestAddress } from "@t3tools/shared/hostRequest";
-import { normalizeRelayIssuer, RELAY_HOST_REQUEST_TYP } from "@t3tools/shared/relayJwt";
-import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { RelayHostRequestHostView, RelayHostRequestStatus, RelayProtectedError, type RelayHostRequestReported } from "@t2code/contracts/relay";
+import { hostKeyThumbprint, maskHostRequestAddress } from "@t2code/shared/hostRequest";
+import { normalizeRelayIssuer, RELAY_HOST_REQUEST_TYP } from "@t2code/shared/relayJwt";
+import { withRelayClientTracing } from "@t2code/shared/relayTracing";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -86,7 +81,7 @@ const terminalStatusForRefusal = (
     : null;
 };
 
-/** True when this machine holds a T3 Connect link that was not revoked. */
+/** True when this machine holds a T2 Connect link that was not revoked. */
 export const isLinkedLocally = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const [linkedUser, revoked] = yield* Effect.all([
@@ -215,7 +210,7 @@ const signHostProof = Effect.fn("cloud.host_enrollment.sign_proof")(function* (
     .sign({
       typ: RELAY_HOST_REQUEST_TYP,
       payload: {
-        iss: `t3-env:${environmentId}`,
+        iss: `t2-env:${environmentId}`,
         aud: normalizeRelayIssuer(relayUrl),
         sub: environmentId,
         jti: yield* random.uuidV4(),
@@ -231,7 +226,7 @@ const signHostProof = Effect.fn("cloud.host_enrollment.sign_proof")(function* (
 
 const unreachable = (cause: unknown) =>
   new HostEnrollmentUnavailableError({
-    message: "Could not reach T3 Connect. Check this machine's network connection.",
+    message: "Could not reach T2 Connect. Check this machine's network connection.",
     cause,
   });
 
@@ -250,7 +245,7 @@ const postHostProof = Effect.fn("cloud.host_enrollment.post")(
         Effect.mapError(
           (cause) =>
             new HostEnrollmentUnavailableError({
-              message: "T3 Connect returned an unexpected response.",
+              message: "T2 Connect returned an unexpected response.",
               cause,
             }),
         ),
@@ -261,7 +256,7 @@ const postHostProof = Effect.fn("cloud.host_enrollment.post")(
     );
     if (response.status >= 500 || response.status === 408 || Option.isNone(decoded)) {
       return yield* new HostEnrollmentUnavailableError({
-        message: `T3 Connect is unavailable (HTTP ${response.status}). Retry later.`,
+        message: `T2 Connect is unavailable (HTTP ${response.status}). Retry later.`,
       });
     }
     const error = decoded.value;
@@ -399,7 +394,7 @@ export const stepHostEnrollment = Effect.fn("cloud.host_enrollment.step")(functi
   if (linked._tag === "Failure") {
     const error = Cause.squash(linked.cause);
     yield* update({ lastError: error instanceof Error ? error.message : "Linking failed." });
-    yield* Effect.logWarning("T3 Connect host enrollment could not link yet", {
+    yield* Effect.logWarning("T2 Connect host enrollment could not link yet", {
       requestId: record.requestId,
       cause: linked.cause,
     });
@@ -427,7 +422,7 @@ export const runHostEnrollment = Effect.fn("cloud.host_enrollment.run")(function
       Effect.catchCause((cause) =>
         Cause.hasInterrupts(cause)
           ? Effect.interrupt
-          : Effect.logWarning("T3 Connect host enrollment poll failed", { cause }).pipe(
+          : Effect.logWarning("T2 Connect host enrollment poll failed", { cause }).pipe(
               Effect.as(undefined),
             ),
       ),

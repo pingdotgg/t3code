@@ -63,7 +63,7 @@ const EMPTY_SNAPSHOT: WorkflowRunsSnapshot = { runs: [], workflows: [], question
 const runRowFocusOrigin = (origin: HTMLElement | null) =>
   origin?.hasAttribute("data-workflow-run-row") ? origin : null;
 
-export function getWorkflowsShortcutContext() {
+function getWorkflowsShortcutContext() {
   return {
     terminalFocus: isTerminalFocused(),
     terminalOpen: false,
@@ -94,7 +94,7 @@ const NOTHING: Record<WorkflowListTab, string> = {
   all: msg("No runs yet."),
 };
 
-export function WorkflowsEmpty({
+function WorkflowsEmpty({
   title,
   description,
 }: {

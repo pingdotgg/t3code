@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// Runs and compares T3 Code's bidirectional server wire transfer benchmark and client wire
+// Runs and compares T2 Code's bidirectional server wire transfer benchmark and client wire
 // efficiency suite. See docs/internals/16_performance-regressions.md.
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
+import { fromJsonStringPretty } from "@t2code/shared/schemaJson";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -134,8 +134,8 @@ const runCommand = Command.make(
             label: "server wire benchmark",
             testFile: SERVER_BENCHMARK_TEST,
             extraEnv: {
-              T3CODE_WIRE_BENCHMARK_RESULT_PATH: serverJsonPath,
-              T3CODE_WIRE_BENCHMARK_REPORT_PATH: serverMdPath,
+              T2CODE_WIRE_BENCHMARK_RESULT_PATH: serverJsonPath,
+              T2CODE_WIRE_BENCHMARK_REPORT_PATH: serverMdPath,
             },
           });
           if (code !== 0) failed = true;
@@ -158,8 +158,8 @@ const runCommand = Command.make(
             label: "client wire efficiency benchmark",
             testFile: CLIENT_BENCHMARK_TEST,
             extraEnv: {
-              T3CODE_CLIENT_WIRE_BENCHMARK_RESULT_PATH: clientJsonPath,
-              T3CODE_CLIENT_WIRE_BENCHMARK_REPORT_PATH: clientMdPath,
+              T2CODE_CLIENT_WIRE_BENCHMARK_RESULT_PATH: clientJsonPath,
+              T2CODE_CLIENT_WIRE_BENCHMARK_REPORT_PATH: clientMdPath,
             },
           });
           if (code !== 0) failed = true;
@@ -257,7 +257,7 @@ const summaryCommand = Command.make(
 
 const wireMetricsCommand = Command.make("wire-metrics").pipe(
   Command.withDescription(
-    `Measure and compare T3 Code wire bytes (RX + TX) and client wire efficiency.
+    `Measure and compare T2 Code wire bytes (RX + TX) and client wire efficiency.
 
 Examples:
   vp run report:wire run --out /tmp/wire-before.json

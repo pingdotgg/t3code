@@ -156,13 +156,11 @@ export default function DatabaseFullPage(props: DatabaseFullPageProps) {
   const ownerKey = JSON.stringify([environmentId, databaseId]);
   const peekedPage = peeked?.key === ownerKey ? peeked.pageId : null;
   if (!canBrowseSpaces(availability)) return <SpacesUnavailable availability={availability} />;
-  if (
-    !(
-      capability?.version === 2 &&
-      capability.features?.databases === true &&
-      capability.limits.databases
-    )
-  )
+  if (!(
+    capability?.version === 2 &&
+    capability.features?.databases === true &&
+    capability.limits.databases
+  ))
     return (
       <Note>
         <T>Databases need a newer T2 Code server.</T>

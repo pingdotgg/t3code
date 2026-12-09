@@ -2,8 +2,11 @@ import { ProjectId } from "@t2code/contracts/baseSchemas";
 import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
 import { type PullRequestSummary, SourceControlProviderKind } from "@t2code/contracts";
 import { reconcileThreadPullRequestSnapshots } from "@t2code/client-runtime/state/pull-requests";
+import { linkedPullRequestMenuTitle, openFirstPullRequestListLines, selectInlineLinkedPullRequests } from "@t2code/client-runtime/thread-pull-requests";
 import { describe, expect, it } from "vite-plus/test";
 
+import { PullRequestGlyph } from "../features/pull-requests/pullRequestGlyphs";
+import { linkedPullRequestMenuIcon, linkedPullRequestMenuSubtitle } from "../features/threads/ThreadGitControls.logic";
 import { knownPullRequestSummary, presentThreadLinkedPullRequests, rememberBounded, resolveThreadPrSource } from "./thread-pr-presentation";
 
 function linkedPr(
@@ -180,7 +183,7 @@ describe("git menu linked pull requests", () => {
 
     const plan = selectInlineLinkedPullRequests(
       links,
-      "https://github.com/t2tools/t2code/pull/10/",
+      "https://github.com/ashutoshpw/t2code/pull/10/",
       "open_pr",
     );
     expect(plan.inline.map((line) => line.link.number)).toEqual([10, 11, 12]);
@@ -191,7 +194,7 @@ describe("git menu linked pull requests", () => {
 
     const dirtyPlan = selectInlineLinkedPullRequests(
       links,
-      "https://github.com/t2tools/t2code/pull/10",
+      "https://github.com/ashutoshpw/t2code/pull/10",
       "run_action",
     );
     expect(dirtyPlan.quickActionDuplicatesLinkedPr).toBe(false);
@@ -225,9 +228,9 @@ describe("git menu linked pull requests", () => {
       selectInlineLinkedPullRequests(links, link.url, "open_pr").quickActionDuplicatesLinkedPr,
     ).toBe(true);
     for (const url of [
-      "https://github.example.com/t2tools/t2code/pull/10",
+      "https://github.example.com/ashutoshpw/t2code/pull/10",
       "https://github.com/other/repo/pull/10",
-      "https://github.com/t2tools/t2code/pull/11",
+      "https://github.com/ashutoshpw/t2code/pull/11",
     ]) {
       expect(
         selectInlineLinkedPullRequests(links, url, "open_pr").quickActionDuplicatesLinkedPr,
@@ -285,7 +288,6 @@ describe("git menu linked pull requests", () => {
     expect(truncated.endsWith("…")).toBe(true);
   });
 });
-
 
 describe("knownPullRequestSummary", () => {
   it("seeds from the newest summary of the same pull request, never another's", () => {

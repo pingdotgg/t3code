@@ -774,8 +774,6 @@ export function PullRequestDetailPanel({
     if (loadActivity) activityQuery.refresh();
   });
   // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- refreshes the activity query after commit when render counts a new detail revision
-  const revalidateActivity = useEffectEvent(() => activityQuery.refresh());
-  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- refreshes the activity query after commit when render counts a new detail revision
   useEffect(() => {
     if (activityRevalidations > 0) revalidateActivity();
   }, [activityRevalidations]);

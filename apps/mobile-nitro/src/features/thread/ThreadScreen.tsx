@@ -1,112 +1,38 @@
-import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
-import { hasPendingMergeBack } from "@t3tools/client-runtime/state/thread-workflows";
+import { hasPendingMergeBack } from "@t2code/client-runtime/state/thread-workflows";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import {
-  resolveThreadWorkingStartedAt,
-  type ThreadStructure,
-  threadRuntimeCanArchive,
-} from "@t3tools/client-runtime/state/models";
-import {
-  threadCanChangeProject,
-  threadHandoffClosesComposer,
-} from "@t3tools/client-runtime/state/peerLinks";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  finishThreadMessageJump,
-  pendingThreadMessageJump,
-  subscribeThreadMessageJump,
-  threadMessageJumpStep,
-} from "@t3tools/client-runtime/thread-message-jump";
-import { iosThreadMenuTitle } from "@t3tools/client-runtime/mobile-thread-title";
-import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
-import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
-import {
-  executeAtomQuery,
-  isAtomCommandInterrupted,
-  runAtomCommand,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import {
-  type EnvironmentProject,
-  SYNCING_SHOW_DELAY_MS,
-} from "@t3tools/client-runtime/state/shell";
-import {
-  backgroundWorkRefusedRunId,
-  deriveProviderSubagentStatus,
-  deriveRunlessWorkStartedAt,
-  deriveThreadActivityRun,
-  deriveThreadRuntime,
-  deriveThreadStructureRuntime,
-  formatModelSelectionEffort,
-  isBackgroundWorkRefusal,
-  threadRuntimeHasInterruptibleRun,
-} from "@t3tools/client-runtime/state/thread-execution";
-import {
-  EMPTY_ENVIRONMENT_THREAD_STATE,
-  threadErrorText,
-} from "@t3tools/client-runtime/state/threads";
-import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
-import {
-  buildThreadFeed,
-  createThreadFeedCache,
-  createWorkRowCopyCoordinator,
-  type ThreadFeedCache,
-  deriveThreadFeedPresentation,
-  failedFeedRunIds,
-  feedReplyIsInProgress,
-  isContextCompactionActivityGroup,
-  terminalAnswerIds,
-  type ThreadFeedEntry,
-  type ThreadFeedLatestRun,
-  type WorkRowCopyCoordinator,
-  threadFeedRunIsUnsettled,
-} from "@t3tools/client-runtime/work-log/thread-feed";
-import { resolveUserMessageGrouping } from "@t3tools/client-runtime/user-message";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ThreadGuestMessage } from "@t3tools/contracts/guestShare";
-import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
-import { imageMimeType } from "@t3tools/shared/image";
-import { formatModelSlugName } from "@t3tools/shared/model";
-import { voiceMessageDuration } from "@t3tools/shared/speech";
-import { videoMimeType } from "@t3tools/shared/video";
+import { resolveThreadWorkingStartedAt, type ThreadStructure, threadRuntimeCanArchive } from "@t2code/client-runtime/state/models";
+import { threadCanChangeProject, threadHandoffClosesComposer } from "@t2code/client-runtime/state/peerLinks";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
+import { scopedThreadKey } from "@t2code/client-runtime/environment";
+import { finishThreadMessageJump, pendingThreadMessageJump, subscribeThreadMessageJump, threadMessageJumpStep } from "@t2code/client-runtime/thread-message-jump";
+import { resolveProjectDisplayTitle } from "@t2code/client-runtime/state/project-grouping";
+import { scratchProjectDefaultLabel } from "@t2code/client-runtime/state/scratch-project-title";
+import { executeAtomQuery, isAtomCommandInterrupted, runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { type EnvironmentProject, SYNCING_SHOW_DELAY_MS } from "@t2code/client-runtime/state/shell";
+import { backgroundWorkRefusedRunId, deriveProviderSubagentStatus, deriveRunlessWorkStartedAt, deriveThreadActivityRun, deriveThreadRuntime, deriveThreadStructureRuntime, formatModelSelectionEffort, isBackgroundWorkRefusal, threadRuntimeHasInterruptibleRun } from "@t2code/client-runtime/state/thread-execution";
+import { EMPTY_ENVIRONMENT_THREAD_STATE, threadErrorText } from "@t2code/client-runtime/state/threads";
+import { workspacePreparationRetryRunIds } from "@t2code/client-runtime/state/turn-item-presentation";
+import { buildThreadFeed, createThreadFeedCache, createWorkRowCopyCoordinator, deriveThreadFeedPresentation, failedFeedRunIds, feedReplyIsInProgress, isContextCompactionActivityGroup, terminalAnswerIds, type ThreadFeedEntry, type ThreadFeedLatestRun, type WorkRowCopyCoordinator, threadFeedRunIsUnsettled } from "@t2code/client-runtime/work-log/thread-feed";
+import { resolveUserMessageGrouping } from "@t2code/client-runtime/user-message";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
+import type { MessageId, RunId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { ThreadGuestMessage } from "@t2code/contracts/guestShare";
+import { isProviderNativeSubagentThread } from "@t2code/contracts/orchestrationV2";
+import { formatModelSlugName } from "@t2code/shared/model";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural } from "gt-i18n";
-import {
-  memo,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import {
-  ListDataSource,
-  List,
-  type ListItem,
-  type ListRenderers,
-  Text,
-  View,
-} from "nitro-ui-renderer";
+import { createListDataSource, List, type ListItem, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
-import {
-  SplitInspector,
-  type SplitInspectorConfig,
-  useCanUseInspectorSheet,
-  useCanUseSplitInspector,
-  useOptionalSplitView,
-} from "../../navigation/splitView.ts";
+import { SplitInspector, type SplitInspectorConfig, useCanUseInspectorSheet, useCanUseSplitInspector, useOptionalSplitView } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useDeviceSupportEnabled, useThreadDevicePreviewCount } from "../../state/device.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
@@ -114,44 +40,23 @@ import { usePromptSuggestion } from "./usePromptSuggestion.ts";
 import { useCanMoveThreads } from "../../state/peerLinks.ts";
 import { useServerBrowserEnabled, useThreadServerBrowserTabCount } from "../../state/preview.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { isScratchProject } from "@t2code/client-runtime/state/projects";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
-import {
-  readEnvironmentScope,
-  serverEnvironment,
-  useEnvironmentScope,
-} from "../../state/server.ts";
+import { readEnvironmentScope, serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { shellEnvironment } from "../../state/shell.ts";
 import { resumeThreadRun, stopThread, useThreadRunControls } from "../../state/threadRun.ts";
 import { type PendingThreadMessage, threadPendingMessageAtom } from "../../state/threadOutbox.ts";
-import {
-  composerSettingsAtom,
-  environmentProjects,
-  environmentThreadDetails,
-  environmentThreadShells,
-  projectAtomOrNone,
-  threadEnvironment,
-  threadStateAtom,
-  unconfirmedEnvironmentAtom,
-  visitThread,
-} from "../../state/threads.ts";
+import { composerSettingsAtom, environmentProjects, environmentThreadDetails, environmentThreadShells, projectAtomOrNone, threadEnvironment, threadStateAtom, unconfirmedEnvironmentAtom, visitThread } from "../../state/threads.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
-import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { appearanceTypographyAtom } from "../../ui/fonts.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { type Theme, useTheme } from "../../ui/theme.ts";
-import {
-  confirm,
-  copyText,
-  isListScrolling,
-  showAlert,
-  waitForScrollIdle,
-} from "../../ui/uikit.ts";
+import { confirm, copyText, isListScrolling, showAlert, waitForScrollIdle } from "../../ui/uikit.ts";
 import { BrowserPreviewScreen, useOpenBrowserPreview } from "../browser/BrowserPreviewScreen.tsx";
 import { LocalPreviewScreen } from "../browser/LocalPreviewScreen.tsx";
 import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat.tsx";
@@ -166,62 +71,29 @@ import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import { ThreadTerminalScreen } from "../terminal/ThreadTerminalScreen.tsx";
 import { useThreadTerminalMenu } from "../terminal/useThreadTerminalMenu.ts";
 import { ChildThreadApprovals } from "./ChildThreadApprovals.tsx";
-import { Composer, insertComposerCitation, useComposerQuoteLocked } from "./Composer.tsx";
+import { Composer, insertComposerCitation } from "./Composer.tsx";
 import { useThreadContentInsets, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { GitOverviewScreen } from "./git/GitOverviewScreen.tsx";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
-import { useThreadTitleMenu } from "./useThreadTitleMenu.ts";
 import { LinkedThreadScreen } from "./LinkedThreadScreen.tsx";
-import { threadLinkStep } from "./messageLinks.ts";
 import { ProviderSubagentBar } from "./ProviderSubagentBar.tsx";
-import { PendingApprovalCard } from "./RequestCards.tsx";
-import {
-  ThreadAgentsScreen,
-  ThreadInlineWorkflowCards,
-  ThreadStatusPills,
-  useThreadHasSubagents,
-} from "./ThreadAgentsScreen.tsx";
-import {
-  ThreadInspectorPreviewContext,
-  type ThreadInspectorPreviewTarget,
-} from "./threadInspectorContext.ts";
-import { BackgroundWorkLines } from "./ThreadBackgroundWorkScreen.tsx";
+import { PendingApprovalCard, PendingUserInputCard } from "./RequestCards.tsx";
+import { ThreadAgentsScreen, ThreadInlineWorkflowCards, ThreadStatusPills, useThreadHasSubagents } from "./ThreadAgentsScreen.tsx";
+import { ThreadInspectorPreviewContext, type ThreadInspectorPreviewTarget } from "./threadInspectorContext.ts";
+import { BackgroundWorkLine } from "./ThreadBackgroundWorkScreen.tsx";
 import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar.tsx";
 import { useCanShareWithGuest } from "./ThreadGuestShareScreen.tsx";
 import { ThreadHandoffCard } from "./ThreadHandoffCard.tsx";
-import {
-  showThreadHostPressureNote,
-  useThreadHostPressureNote,
-} from "./ThreadHostPressureIcon.tsx";
+import { showThreadHostPressureNote, useThreadHostPressureNote } from "./ThreadHostPressureIcon.tsx";
 import { PendingMergeBackRow } from "./ThreadHandoffRow.tsx";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow.tsx";
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet.tsx";
 import { useCanMoveThreadWorkspace, useMissingWorkspace } from "./useThreadWorkspace.ts";
-import {
-  createRunFoldExpansionController,
-  INITIAL_RUN_FOLD_EXPANSION_STATE,
-  isRunFoldLoadFailed,
-} from "./runFoldExpansion.ts";
+import { createRunFoldExpansionController, INITIAL_RUN_FOLD_EXPANSION_STATE, isRunFoldLoadFailed } from "./runFoldExpansion.ts";
 import { threadStreamHaptics } from "./threadStreamHaptics.ts";
-import {
-  automationRowId,
-  isAutomationMessage,
-  LoadEarlier,
-  PendingGuestMessageRow,
-  type TimelineActions,
-  TimelineContext,
-  TimelineEntry,
-  type TimelineRow,
-} from "./Timeline.tsx";
+import { LoadEarlier, PendingGuestMessageRow, type TimelineActions, TimelineContext, TimelineEntry, type TimelineRow } from "./Timeline.tsx";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard.tsx";
-import {
-  syncWorktreeSetupDetails,
-  useWorktreeSetup,
-  WorktreePreparingHeader,
-  WorktreeSetupCard,
-  type WorktreeSetupCardProps,
-  worktreeSetupHandedOff,
-} from "./WorktreeSetupCard.tsx";
+import { syncWorktreeSetupDetails, useWorktreeSetup, WorktreePreparingHeader, WorktreeSetupCard, type WorktreeSetupCardProps, worktreeSetupHandedOff } from "./WorktreeSetupCard.tsx";
 import { resolveWorktreeSetupAnchorIndex } from "./worktreeSetupState.ts";
 
 // UIKit reuses a cell only for items of its type. One type per entry kind hands a scrolled-in
@@ -229,7 +101,6 @@ import { resolveWorktreeSetupAnchorIndex } from "./worktreeSetupState.ts";
 // every native view (markdown text views included) on the main thread.
 const ENTRY_CELL_TYPES = [
   "user-message",
-  "automation-message",
   "assistant-message",
   "run-fold",
   "thinking",
@@ -252,8 +123,7 @@ interface JumpAnchor {
 function entryCellType(entry: TimelineRow["entry"]): EntryCellType {
   switch (entry.type) {
     case "message":
-      if (entry.message.role !== "user") return "assistant-message";
-      return isAutomationMessage(entry.message) ? "automation-message" : "user-message";
+      return entry.message.role === "user" ? "user-message" : "assistant-message";
     case "run-fold":
     case "thinking":
     case "work-toggle":
@@ -262,7 +132,6 @@ function entryCellType(entry: TimelineRow["entry"]): EntryCellType {
       return entry.type;
     case "viewed-images":
     case "html-render":
-    case "home-widget":
     case "mcp-app":
       return "embed";
     default:
@@ -336,58 +205,29 @@ const renderers = {
   mergeBack: () => <PendingMergeBackRow />,
 } satisfies ListRenderers<Rows>;
 
-const MAX_RETAINED_FEED_CACHES = 8;
-const threadFeedCaches = new Map<string, ThreadFeedCache>();
-
-/** Reuses a thread's feed cache across reopens, so a recently viewed thread rebuilds incrementally. */
-function acquireThreadFeedCache(threadRef: ScopedThreadRef): ThreadFeedCache {
-  const key = `${threadRef.environmentId}:${threadRef.threadId}`;
-  const existing = threadFeedCaches.get(key);
-  if (existing !== undefined) {
-    threadFeedCaches.delete(key);
-    threadFeedCaches.set(key, existing);
-    return existing;
-  }
-  if (threadFeedCaches.size >= MAX_RETAINED_FEED_CACHES) {
-    threadFeedCaches.delete(threadFeedCaches.keys().next().value!);
-  }
-  const created = createThreadFeedCache();
-  threadFeedCaches.set(key, created);
-  return created;
-}
-
 const sameIds = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
   left === right ||
   (left.length === right.length && left.every((id, index) => id === right[index]));
 
 const NO_EXPANDED_ROWS: ReadonlyArray<string> = [];
-const NO_APPROVALS: ReadonlyArray<never> = [];
 
 /** A new thread's first message as its feed row, until the server lists the real one. */
-function pendingMessageEntry(pending: PendingThreadMessage): TimelineRow["entry"] {
-  const recordings = pending.attachments.filter((file) => voiceMessageDuration(file) !== null);
-  const media: string[] = [];
-  const files: string[] = [];
-  for (const file of pending.attachments) {
-    if (voiceMessageDuration(file) !== null) continue;
-    if (recordings.length > 0 && (imageMimeType(file) !== null || videoMimeType(file) !== null)) {
-      media.push(file.name);
-    } else {
-      files.push(file.name);
-    }
-  }
+function pendingMessageEntry(
+  pending: PendingThreadMessage,
+): Extract<ThreadFeedEntry, { type: "message" }> {
   return {
     type: "message",
-    id: pending.messageId,
+    id: `pending-message:${pending.messageId}`,
     createdAt: pending.createdAt,
-    pendingRecordings: recordings.filter((file) => "path" in file),
-    pendingMediaLabel: media.join(", "),
-    pendingFileLabel: recordings.length > 0 ? files.join(", ") : "",
     message: {
       id: pending.messageId,
       role: "user",
-      text: recordings.length > 0 || pending.text.trim() ? pending.text : files.join(", "),
-      attachments: recordings.filter((file) => "type" in file),
+      // Local files can't render as server attachments yet; an attachment-only chat names them.
+      text:
+        pending.text.trim().length > 0
+          ? pending.text
+          : pending.attachments.map((attachment) => attachment.name).join(", "),
+      attachments: [],
       runId: null,
       streaming: false,
       visibility: "local",
@@ -402,12 +242,7 @@ function expandedIdsForEntry(
   entry: ThreadFeedEntry,
   expandedRows: ReadonlySet<string>,
 ): ReadonlyArray<string> {
-  if (expandedRows.size === 0) return NO_EXPANDED_ROWS;
-  if (entry.type === "message") {
-    const rowId = automationRowId(entry.message.id);
-    return expandedRows.has(rowId) ? [rowId] : NO_EXPANDED_ROWS;
-  }
-  if (entry.type !== "activity-group") return NO_EXPANDED_ROWS;
+  if (entry.type !== "activity-group" || expandedRows.size === 0) return NO_EXPANDED_ROWS;
   let matchingIds: Array<string> | undefined;
   if (expandedRows.has(entry.id)) matchingIds = [entry.id];
   for (const activity of entry.activities) {
@@ -471,7 +306,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const theme = useTheme();
   const bottomInset = useBottomInset();
   const contentSides = useThreadContentInsets();
-  const posture = useIOSChromePosture();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const routeParams = useRoute().params as DetailRoutes["Thread"];
   const inspectorPreview = props?.inspectorPreview;
@@ -793,7 +627,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   // apps/mobile reaches these from its command palette and the thread row; Nitro has no palette.
   const threadMenuItems = [
-    ...activityMenuItems,
     ...(hasDevin && editorCwd !== null
       ? [
           {
@@ -891,10 +724,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         : previewTarget.type === "linkedThread"
           ? `linked:${previewTarget.viaEnvironmentId}:${previewTarget.environmentId}:${previewTarget.threadId}:${previewTarget.fromAgents ? "agents" : ""}`
           : `thread:${previewTarget.environmentId}:${previewTarget.threadId}:${previewTarget.fromAgents ? "agents" : ""}`;
-  const shouldMountInspector =
-    canUseInspector &&
-    (canUseInspectorColumn || chosenInspectorMode !== null || split?.isInspectorVisible === true);
-  const inspectorConfig: SplitInspectorConfig | null = !shouldMountInspector
+  const inspectorConfig: SplitInspectorConfig | null = !canUseInspector
     ? null
     : {
         active: activeInspectorMode,
@@ -980,10 +810,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               <ThreadInspectorPreviewContext.Provider
                 value={canUseInspectorColumn ? openInspectorPreview : null}
               >
-                <ThreadAgentsScreen
-                  key={`${environmentId}:${threadId}`}
-                  inspector={{ environmentId, threadId }}
-                />
+                <ThreadAgentsScreen inspector={{ environmentId, threadId }} />
               </ThreadInspectorPreviewContext.Provider>
             ),
           },
@@ -1136,6 +963,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             systemImage: "arrow.up.left.and.arrow.down.right",
           },
         ]),
+    ...(hasSubagents && inspectorPreview === undefined
+      ? [
+          {
+            id: "agents",
+            title: m(msg("Agents")),
+            systemImage: "person.2",
+          },
+        ]
+      : []),
     ...(hostPressure === null
       ? []
       : [
@@ -2009,28 +1845,38 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       })
     ) {
       if (rows.itemCount > 0 && isListScrolling()) {
+        let cancelled = false;
         void waitForScrollIdle().then(() => {
-          if (!cancelled) {
-            rows.replaceData(listed);
-            schedulePrewarm();
-          }
+          if (!cancelled) rows.replaceData(listed);
         });
         return () => {
           cancelled = true;
-          if (prewarmTimer !== undefined) clearTimeout(prewarmTimer);
         };
       }
       rows.replaceData(listed);
     }
-    schedulePrewarm();
-    return () => {
-      cancelled = true;
-      if (prewarmTimer !== undefined) clearTimeout(prewarmTimer);
-    };
+    // Pre-parse and warm-layout nearby assistant messages (newest first) off the scroll critical path.
+    if (embedWidth > 0) {
+      let prewarmed = 0;
+      for (let index = presented.length - 1; index >= 0 && prewarmed < 30; index -= 1) {
+        const entry = presented[index]!;
+        if (
+          entry.type === "message" &&
+          entry.message.role === "assistant" &&
+          !entry.message.streaming &&
+          entry.message.text.trim().length > 0
+        ) {
+          prewarmMarkdown(entry.message.text, theme, m, { splitImages: true, width: embedWidth });
+          prewarmed += 1;
+        } else if (entry.type === "sent-message" && entry.text.trim().length > 0) {
+          prewarmMarkdown(entry.text, theme, m, { splitImages: true, width: embedWidth });
+          prewarmed += 1;
+        }
+      }
+    }
   }, [
     activeWorkStartedAt,
     embedWidth,
-    environmentId,
     expandedGroups,
     expandedRows,
     expandedRuns,
@@ -2039,8 +1885,6 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     foldExpansion,
     guestShare?.guestName,
     hasMoreHistory,
-    childThreadInputs,
-    hasSubagents,
     historyError,
     historyLoading,
     items,
@@ -2065,7 +1909,6 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     threadId,
     threadKey,
     toolCallVisibility,
-    windowsDrivePaths,
     windowsHost,
     worktreeSetupProps,
   ]);
@@ -2118,7 +1961,6 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         if (groupId !== undefined) setExpandedGroups((current) => toggled(current, groupId));
       },
       toggleGroup: (groupId) => setExpandedGroups((current) => toggled(current, groupId)),
-      openAgents,
       toggleFold: (runId, deferredWorkItemIds) => foldExpansion.toggle(runId, deferredWorkItemIds),
       loadEarlier: () =>
         void runAtomCommand(appAtomRegistry, threadEnvironment.loadEarlierHistory, {

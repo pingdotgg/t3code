@@ -107,7 +107,7 @@ export class DesktopBrowserChannel extends Context.Service<
       transport: DesktopBrowserTransport,
     ) => Effect.Effect<DesktopBrowserHostSession, DesktopBrowserHostUnavailableError, Scope.Scope>;
   }
->()("@t2code/cli/preview/DesktopBrowserChannel") {}
+>()("t2/preview/DesktopBrowserChannel") {}
 
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;

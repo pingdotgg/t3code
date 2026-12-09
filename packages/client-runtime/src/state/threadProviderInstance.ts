@@ -1,13 +1,9 @@
-import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts/acpRegistry";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { resolveOfficialAcpRegistryIconUrl } from "@t2code/contracts/acpRegistry";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ProviderDriverKind } from "@t2code/contracts/providerInstance";
 
 import type { EnvironmentThreadShell } from "./models.ts";
-import {
-  normalizeProviderAccentColor,
-  resolveProviderInstanceDisplayName,
-  shouldShowInstanceBadge,
-} from "./providerInstanceDisplay.ts";
+import { normalizeProviderAccentColor, resolveProviderInstanceDisplayName, shouldShowInstanceBadge } from "./providerInstanceDisplay.ts";
 import type { ThreadListProvider } from "./threadListEnvironments.ts";
 
 /** The provider instance a thread row shows: its driver, custom name, accent and icon. */

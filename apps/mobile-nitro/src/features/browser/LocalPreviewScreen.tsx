@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { normalizePreviewUrl } from "@t3tools/shared/preview";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import { normalizePreviewUrl } from "@t2code/shared/preview";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
@@ -12,11 +12,7 @@ import { environmentPresentations } from "../../state/environments.ts";
 import { useEnvironmentPreviewTunnelOff } from "../../state/preview.ts";
 import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import {
-  type TunnelNavigation,
-  TunnelWebView,
-  type TunnelWebViewRef,
-} from "../../ui/TunnelWebView.tsx";
+import { type TunnelNavigation, TunnelWebView, type TunnelWebViewRef } from "../../ui/TunnelWebView.tsx";
 import { alert } from "../../ui/uikit.ts";
 import { BrowserChrome, browserInk, RoundButton } from "./BrowserChrome.tsx";
 import { localPreviewUrlForDevice } from "./browserTabs.ts";
@@ -97,13 +93,13 @@ export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewIn
       : failed
         ? {
             title: outdated
-              ? m(msg`Update T3 Code on ${{ environment: environmentLabel }}`)
+              ? m(msg`Update T2 Code on ${{ environment: environmentLabel }}`)
               : disconnected
                 ? m(msg`Not connected to ${{ environment: environmentLabel }}`)
                 : m(msg`Can't reach ${{ host: hostOf(current) }}`),
             detail: outdated
               ? m(
-                  msg`${{ environment: environmentLabel }} runs a version of T3 Code that can't open its localhost pages on this device. Update it there, then try again.`,
+                  msg`${{ environment: environmentLabel }} runs a version of T2 Code that can't open its localhost pages on this device. Update it there, then try again.`,
                 )
               : disconnected
                 ? m(

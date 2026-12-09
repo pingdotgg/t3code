@@ -352,7 +352,7 @@ class ThreadSettlementServiceV2 extends Context.Service<
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
     readonly drain: Effect.Effect<void>;
   }
->()("@t2code/cli/orchestration-v2/ThreadSettlementService/ThreadSettlementServiceV2") {}
+>()("t2/orchestration-v2/ThreadSettlementService/ThreadSettlementServiceV2") {}
 
 function autoSettlementConfigured(
   settings: import("@t2code/contracts/settings").ServerSettings,

@@ -1,12 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
-import { t3Platform } from "../../platform/native.ts";
+import { t2Platform } from "../../platform/native.ts";
 import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
 import { environmentCatalog } from "../../state/environments.ts";
 import {
@@ -30,20 +30,20 @@ import {
   requestNotificationPermission,
 } from "../notifications/pushRegistration.ts";
 import { ActionRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
-import { openAccount } from "./T3ConnectProfilePage.tsx";
+import { openAccount } from "./T2ConnectProfilePage.tsx";
 
 async function alertOpenSettings(title: string, message: string): Promise<void> {
   const buttons = [
     { title: mNow(msg("Cancel")), style: "cancel" as const },
     { title: mNow(msg("Open Settings")) },
   ];
-  if ((await showAlert(title, message, buttons)) === 1) t3Platform().openAppSettings();
+  if ((await showAlert(title, message, buttons)) === 1) t2Platform().openAppSettings();
 }
 
 function isAndroidLiveUpdateSettingsSupported(): boolean {
   if (Platform.OS !== "android") return false;
   try {
-    const version = t3Platform().getAppBuild().systemVersion;
+    const version = t2Platform().getAppBuild().systemVersion;
     const major = Number.parseInt(version.split(".")[0] ?? "", 10);
     return Number.isFinite(major) && major >= 36;
   } catch {
@@ -89,9 +89,9 @@ export function NotificationsScreen() {
 
   const promptSignInForLiveActivities = async () => {
     const choice = await showAlert(
-      mNow(msg`Sign in to ${{ product: "T3 Connect" }}`),
+      mNow(msg`Sign in to ${{ product: "T2 Connect" }}`),
       mNow(
-        msg`Live Activity updates require ${{ product: "T3 Connect" }} so relay can deliver updates to this device.`,
+        msg`Live Activity updates require ${{ product: "T2 Connect" }} so relay can deliver updates to this device.`,
       ),
       [{ title: mNow(msg("Cancel")), style: "cancel" }, { title: mNow(msg("Continue")) }],
     );
@@ -101,9 +101,9 @@ export function NotificationsScreen() {
   const enableNotifications = async () => {
     if (!isSignedIn) {
       const choice = await showAlert(
-        mNow(msg`Sign in to ${{ product: "T3 Connect" }}`),
+        mNow(msg`Sign in to ${{ product: "T2 Connect" }}`),
         mNow(
-          msg`Notifications require ${{ product: "T3 Connect" }} so the relay can deliver them to this device.`,
+          msg`Notifications require ${{ product: "T2 Connect" }} so the relay can deliver them to this device.`,
         ),
         [{ title: mNow(msg("Cancel")), style: "cancel" }, { title: mNow(msg("Continue")) }],
       );
@@ -140,7 +140,7 @@ export function NotificationsScreen() {
       void showAlert(
         mNow(msg("Couldn't finish enabling notifications")),
         mNow(
-          msg`Notification access was granted, but this device could not be registered with ${{ product: "T3 Connect" }}. Notifications will start once registration succeeds.`,
+          msg`Notification access was granted, but this device could not be registered with ${{ product: "T2 Connect" }}. Notifications will start once registration succeeds.`,
         ),
       );
     }
@@ -153,7 +153,7 @@ export function NotificationsScreen() {
     }
     void alertOpenSettings(
       mNow(msg("Disable notifications")),
-      mNow(msg`Open system Settings to disable notifications for ${{ product: "T3 Code" }}.`),
+      mNow(msg`Open system Settings to disable notifications for ${{ product: "T2 Code" }}.`),
     );
   };
 
@@ -243,7 +243,7 @@ export function NotificationsScreen() {
           void showAlert(
             mNow(msg("Couldn't finish enabling activity updates")),
             mNow(
-              msg`This device could not be registered with ${{ product: "T3 Connect" }}, so activity updates won't appear yet. They'll start once registration succeeds.`,
+              msg`This device could not be registered with ${{ product: "T2 Connect" }}, so activity updates won't appear yet. They'll start once registration succeeds.`,
             ),
           );
         }
@@ -332,11 +332,11 @@ export function NotificationsScreen() {
             icon="bolt.circle"
             title={m(msg("Live Update Settings"))}
             onPress={() => {
-              if (!t3Platform().openAndroidLiveUpdateSettings()) {
+              if (!t2Platform().openAndroidLiveUpdateSettings()) {
                 void showAlert(
                   mNow(msg("Couldn't open Settings")),
                   mNow(
-                    msg`Open Android Settings, select ${{ product: "T3 Code" }}, then enable Live Updates in Notifications.`,
+                    msg`Open Android Settings, select ${{ product: "T2 Code" }}, then enable Live Updates in Notifications.`,
                   ),
                 );
               }
@@ -346,7 +346,7 @@ export function NotificationsScreen() {
       </GroupedSection>
       {!isSignedIn && accountLoaded ? (
         <Note>
-          {m(msg`Sign in to ${{ product: "T3 Connect" }} to receive notifications on this device.`)}
+          {m(msg`Sign in to ${{ product: "T2 Connect" }} to receive notifications on this device.`)}
         </Note>
       ) : null}
     </SettingsPage>

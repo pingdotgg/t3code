@@ -1,7 +1,7 @@
 import {
   addProjectRemoteSourceLabel,
   parseAddProjectRemoteSource,
-} from "@t3tools/client-runtime/operations/projects";
+} from "@t2code/client-runtime/operations/projects";
 import { msg } from "gt-i18n";
 import { createStackNavigator } from "nitro-ui-navigation";
 

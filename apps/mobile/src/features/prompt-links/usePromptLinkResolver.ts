@@ -1,10 +1,14 @@
 import { useGT } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { StackActions, useNavigation } from "@react-navigation/native";
-import { availableScratchWorkspaceRoot } from "@t2code/client-runtime/operations/projects";
+import {
+  availableScratchWorkspaceRoot,
+  getCloneDirectoryName,
+} from "@t2code/client-runtime/operations/projects";
 import {
   findPromptLinkProjects,
   findPromptLinkPullRequestThread,
+  parseNewThreadLink,
   resolvePromptLinkModelSelection,
 } from "@t2code/client-runtime/prompt-links";
 import {
@@ -14,7 +18,6 @@ import {
 import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t2code/contracts";
 import {
-  parseNewThreadLink,
   type LinkedPrompt,
   type PromptLinkPullRequest,
   type PromptLinkRepository,
@@ -40,7 +43,6 @@ import { applyLinkedPromptToThreadDraft, showPromptLinkNotice } from "./prompt-l
 import {
   clearedPromptLinkParams,
   promptLinkNotice,
-  promptLinkRepositoryName,
   latestThreadEnvironmentIds,
   promptLinkScratchEnvironmentId,
   promptLinkSearchFromParams,
@@ -132,7 +134,7 @@ export function usePromptLinkResolver(params: Readonly<Record<string, unknown>> 
           environmentId: project.environmentId,
           input: {
             projectId: project.id,
-            repository: promptLinkRepositoryName(pullRequest),
+            repository: pullRequest.repository.path,
             number: pullRequest.number,
           },
         });
@@ -170,7 +172,7 @@ export function usePromptLinkResolver(params: Readonly<Record<string, unknown>> 
         environmentId: project.environmentId,
         input: {
           projectId: project.id,
-          repository: promptLinkRepositoryName(request.pullRequest),
+          repository: request.pullRequest.repository.path,
           number: request.pullRequest.number,
         },
       });
@@ -258,13 +260,13 @@ export function usePromptLinkResolver(params: Readonly<Record<string, unknown>> 
       serverConfigs.get(environmentId)?.environment.capabilities.projectCloneTracking === true
         ? request.prompt
         : null;
-    const name = promptLinkRepositoryName(repository);
+    const name = repository.path;
     navigation.dispatch(
       StackActions.push("AddProjectDestination", {
         environmentId,
-        remoteUrl: `https://github.com/${name}.git`,
+        remoteUrl: `${repository.url}.git`,
         repositoryTitle: name,
-        repositoryName: repository.name,
+        repositoryName: getCloneDirectoryName(name),
         ...(prompt ? { prompt: prompt.text } : {}),
       }),
     );
@@ -302,7 +304,7 @@ export function usePromptLinkResolver(params: Readonly<Record<string, unknown>> 
       }
     }
 
-    const repository = link.kind === "new" ? link.repository : link.pullRequest;
+    const repository = link.kind === "new" ? link.repository : link.pullRequest.repository;
     if (repository === null) {
       void openScratchDraft(request);
       return;
@@ -330,17 +332,13 @@ export function usePromptLinkResolver(params: Readonly<Record<string, unknown>> 
       })();
       return;
     }
-    Dialog.alert(
-      gt`You don't have ${{ value1: String(promptLinkRepositoryName(repository)) }}`,
-      undefined,
-      [
-        { text: gt`Cancel`, style: "cancel" },
-        ...(request.prompt
-          ? [{ text: gt`Use without project`, onPress: () => void openScratchDraft(request) }]
-          : []),
-        { text: gt`Clone`, onPress: () => cloneRepository(repository, request) },
-      ],
-    );
+    Dialog.alert(gt`You don't have ${{ value1: String(repository.path) }}`, undefined, [
+      { text: gt`Cancel`, style: "cancel" },
+      ...(request.prompt
+        ? [{ text: gt`Use without project`, onPress: () => void openScratchDraft(request) }]
+        : []),
+      { text: gt`Clone`, onPress: () => cloneRepository(repository, request) },
+    ]);
   });
 
   const handledSearchRef = useRef<string | null>(null);

@@ -333,7 +333,7 @@ export class WorkflowForge extends Context.Service<
       ) => Effect.Effect<void, WorkflowForgeError>;
     };
   }
->()("@t2code/cli/workflows/WorkflowForge") {}
+>()("t2/workflows/WorkflowForge") {}
 
 const missing = (what: string) => () =>
   Effect.fail(

@@ -48,6 +48,7 @@ const environments: EnvironmentPresentation[] = [
     label: "Desk",
     displayUrl: "http://localhost:12345",
     relayManaged: false,
+    pinned: false,
     entry: {
       target: new PrimaryConnectionTarget({
         environmentId,
@@ -113,7 +114,7 @@ const [group] = buildSidebarProjectSnapshots({
 it("shows Boring sidebar device preferences read-only while a project is selected", async () => {
   await ensureClientSettingsHydrated();
   await persistClientSettingsPatch(
-    { boringSidebarEnabled: true, boringSidebarMultilineRows: false },
+    { boringSidebarEnabled: true, boringSidebarMultilineRows: false, labsWarningAccepted: true },
     async () => {},
   );
   await using screen = await render(

@@ -13,7 +13,7 @@ struct AgentActivityTimelineProvider: TimelineProvider {
     AgentActivityEntry(
       date: Date(),
       payload: AgentActivityPayload(
-        title: "T3 Code",
+        title: "T2 Code",
         subtitle: "No active agents",
         activeCount: 0,
         updatedAt: nil,
@@ -139,7 +139,7 @@ private struct AgentActivityWidgetView: View {
 
     let emptyMessage = loaded
       ? (props?.subtitle ?? text?.noActiveAgents ?? "No active agents")
-      : "Open T3 Code to load agent activity"
+      : "Open T2 Code to load agent activity"
 
     let deepLinkURL = WidgetAppGroup.deepLinkURL(from: rows.first?.deepLink)
     let background: Color = accessory
@@ -149,9 +149,9 @@ private struct AgentActivityWidgetView: View {
     VStack(alignment: .leading, spacing: accessory ? 2 : 8) {
       HStack(spacing: 6) {
         if !accessory {
-          T3MarkLogo(height: 13, color: .primary)
+          T2MarkLogo(height: 13, color: .primary)
         }
-        Text(summary.isEmpty && accessory ? "T3 Code" : summary)
+        Text(summary.isEmpty && accessory ? "T2 Code" : summary)
           .font(.system(size: 12, weight: .semibold))
           .foregroundStyle(accessory ? .primary : summaryTint)
           .lineLimit(1)

@@ -2,7 +2,7 @@ import ActivityKit
 import Foundation
 import SwiftUI
 
-/// Matches the relay APNs `content-state: { name, props }` schema used by T3 Connect.
+/// Matches the relay APNs `content-state: { name, props }` schema used by T2 Connect.
 public struct LiveActivityAttributes: ActivityAttributes {
   public var url: String?
 
@@ -22,17 +22,17 @@ public struct LiveActivityAttributes: ActivityAttributes {
 }
 
 enum WidgetAppGroup {
-  static let suiteName = "group.com.t3tools.nitrotrial"
+  static let suiteName = "group.com.t2tools.nitrotrial"
 
   static var urlScheme: String {
     (Bundle.main.object(forInfoDictionaryKey: "APP_URL_SCHEME") as? String)?
       .trimmingCharacters(in: .whitespacesAndNewlines)
-      .nilIfEmpty ?? "t3nitro"
+      .nilIfEmpty ?? "t2nitro"
   }
 
   static func readJSON<T: Decodable>(_ type: T.Type, forKind kind: String) -> T? {
     guard let defaults = UserDefaults(suiteName: suiteName),
-      let raw = defaults.string(forKey: "t3.widget.\(kind)"),
+      let raw = defaults.string(forKey: "t2.widget.\(kind)"),
       let data = raw.data(using: .utf8)
     else { return nil }
     return try? JSONDecoder().decode(type, from: data)
@@ -236,12 +236,12 @@ extension Color {
   }
 }
 
-struct T3MarkLogo: View {
+struct T2MarkLogo: View {
   let height: CGFloat
   let color: Color
 
   var body: some View {
-    Image("T3Mark")
+    Image("T2Mark")
       .renderingMode(.template)
       .resizable()
       .aspectRatio(contentMode: .fit)

@@ -10,11 +10,11 @@
 	</array>
 	<key>com.apple.developer.associated-domains</key>
 	<array>
-		<string>applinks:app.t3.codes</string>
+		<string>applinks:app.t2.codes</string>
 	</array>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.com.t3tools.nitrotrial</string>
+		<string>group.com.t2tools.nitrotrial</string>
 	</array>
 	<key>keychain-access-groups</key>
 	<array>

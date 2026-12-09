@@ -1,33 +1,20 @@
 import { useAtomMount, useAtomSubscribe, useAtomValue } from "@effect/atom-react";
-import {
-  type AssetUrlState,
-  assetUrlStateFromResult,
-  createAssetEnvironmentAtoms,
-  createProjectFaviconUrlAtomFamily,
-  isAssetUrlRefused,
-  type OpenAssetUrl,
-  retainLoadedAssetUrl,
-  retainShownAssetUrl,
-  type ShownAssetUrl,
-} from "@t3tools/client-runtime/state/assets";
-import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
-import type { AssetResource } from "@t3tools/contracts/assets";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type AssetUrlState, assetUrlStateFromResult, createAssetEnvironmentAtoms, createProjectFaviconUrlAtomFamily, type OpenAssetUrl, retainLoadedAssetUrl } from "@t2code/client-runtime/state/assets";
+import { executeAtomQuery } from "@t2code/client-runtime/state/runtime";
+import type { AssetResource } from "@t2code/contracts/assets";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { useState } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
-import { environmentCatalog, environmentPresentations } from "./environments.ts";
+import { environmentCatalog } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession } from "./server.ts";
 
 export type { AssetUrlState };
 
 const IDLE_RESULT_ATOM = Atom.make(AsyncResult.initial());
-const NO_CONNECTION_PHASE_ATOM = Atom.make<EnvironmentConnectionPhase | undefined>(undefined);
 const NONE_CONNECTION_ATOM = Atom.make(Option.none<{ readonly httpBaseUrl: string }>());
 
 /** Signed URLs for a host's files and message attachments, as apps/mobile mints them. */
@@ -38,7 +25,11 @@ export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({
   runtime: connectionAtomRuntime,
 });
 
-function useAssetUrlQuery(environmentId: EnvironmentId | null, resource: AssetResource | null) {
+/** A signed URL for `resource` on the environment, with what the server knows of the file. */
+export function useAssetUrlState(
+  environmentId: EnvironmentId | null,
+  resource: AssetResource | null,
+): AssetUrlState {
   const result = useAtomValue(
     environmentId !== null && resource !== null
       ? assetEnvironment.createUrl({ environmentId, input: { resource } })

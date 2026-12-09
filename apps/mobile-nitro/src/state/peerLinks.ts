@@ -1,21 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  linkableMachines,
-  type LinkableMachine,
-  offersLinkedEnvironments,
-} from "@t3tools/client-runtime/link-request";
-import {
-  connectLinkedEnvironment,
-  type LinkedThreadTarget,
-} from "@t3tools/client-runtime/linked-thread";
-import {
-  createPeerLinkEnvironmentAtoms,
-  createThreadHandoffEnvironmentAtoms,
-} from "@t3tools/client-runtime/state/peerLinks";
-import { createPeerPairingCodeCommand } from "@t3tools/client-runtime/state/peerPairingCode";
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { AuthMcpClientAccess } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { linkableMachines, type LinkableMachine, offersLinkedEnvironments } from "@t2code/client-runtime/link-request";
+import { connectLinkedEnvironment, type LinkedThreadTarget } from "@t2code/client-runtime/linked-thread";
+import { createPeerLinkEnvironmentAtoms, createThreadHandoffEnvironmentAtoms } from "@t2code/client-runtime/state/peerLinks";
+import { createPeerPairingCodeCommand } from "@t2code/client-runtime/state/peerPairingCode";
+import { runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import type { AuthMcpClientAccess } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as Result from "effect/Result";
@@ -24,11 +14,7 @@ import { useState } from "react";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { buildPairingUrl } from "../features/settings/pairing.ts";
 import { relayEnvironmentDiscovery } from "./cloud.ts";
-import {
-  connectExpectedPairingUrl,
-  environmentPresentations,
-  reachesEnvironment,
-} from "./environments.ts";
+import { connectExpectedPairingUrl, environmentPresentations, reachesEnvironment } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentServerConfigsAtom } from "./threadList.ts";
 

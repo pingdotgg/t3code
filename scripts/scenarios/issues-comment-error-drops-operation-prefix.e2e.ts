@@ -1,14 +1,14 @@
 /// <reference lib="dom" />
-import type { IssueDetail, IssueRef } from "@t3tools/contracts/issue";
+import type { IssueDetail, IssueRef } from "@t2code/contracts/issue";
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./t2.ts";
 
 test(
   "A refused issue comment shows the tracker's reason without the operation prefix",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    await t3.project("demo");
+  async ({ t2, app, browser, screen }) => {
+    await t2.project("demo");
     await browser.addInitScript(() => {
       const send = WebSocket.prototype.send;
       WebSocket.prototype.send = function (data) {
@@ -94,7 +94,7 @@ test(
       };
     });
 
-    await t3.open("/issues?selectedProjectId=demo&tracker=github&scope=example/demo&key=42");
+    await t2.open("/issues?selectedProjectId=demo&tracker=github&scope=example/demo&key=42");
     await screen.getByRole("textbox", "Add a comment", { exact: true }).fill("Please reopen");
     await screen.getByRole("button", "Comment", { exact: true }).tap();
     await screen.getByText("The comment could not be posted", { exact: true }).waitFor();

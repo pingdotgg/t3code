@@ -356,11 +356,11 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = ReactNitro/ReactNitro.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = ARK85ZXQ4Z;
+				DEVELOPMENT_TEAM = "";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
-				APP_DISPLAY_NAME = "T3Nitro Dev";
-				APP_URL_SCHEME = "t3nitro-dev";
-				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.nitrotrial.dev;
+				APP_DISPLAY_NAME = "T2Nitro Dev";
+				APP_URL_SCHEME = "t2nitro-dev";
+				PRODUCT_BUNDLE_IDENTIFIER = com.t2tools.nitrotrial.dev;
 				MARKETING_VERSION = 1.0.0;
 				CURRENT_PROJECT_VERSION = 47;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -392,11 +392,11 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = ReactNitro/ReactNitro.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = ARK85ZXQ4Z;
+				DEVELOPMENT_TEAM = "";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
-				APP_DISPLAY_NAME = T3Nitro;
-				APP_URL_SCHEME = t3nitro;
-				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.nitrotrial;
+				APP_DISPLAY_NAME = T2Nitro;
+				APP_URL_SCHEME = t2nitro;
+				PRODUCT_BUNDLE_IDENTIFIER = com.t2tools.nitrotrial;
 				MARKETING_VERSION = 1.0.0;
 				CURRENT_PROJECT_VERSION = 47;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -425,12 +425,12 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
-				APP_DISPLAY_NAME = "T3Nitro Dev Widgets";
-				APP_URL_SCHEME = "t3nitro-dev";
+				APP_DISPLAY_NAME = "T2Nitro Dev Widgets";
+				APP_URL_SCHEME = "t2nitro-dev";
 				CODE_SIGN_ENTITLEMENTS = ReactNitroWidgets/ReactNitroWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 47;
-				DEVELOPMENT_TEAM = ARK85ZXQ4Z;
+				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = ReactNitroWidgets/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -440,7 +440,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 1.0.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.nitrotrial.dev.widget;
+				PRODUCT_BUNDLE_IDENTIFIER = com.t2tools.nitrotrial.dev.widget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -453,12 +453,12 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
-				APP_DISPLAY_NAME = "T3Nitro Widgets";
-				APP_URL_SCHEME = t3nitro;
+				APP_DISPLAY_NAME = "T2Nitro Widgets";
+				APP_URL_SCHEME = t2nitro;
 				CODE_SIGN_ENTITLEMENTS = ReactNitroWidgets/ReactNitroWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 47;
-				DEVELOPMENT_TEAM = ARK85ZXQ4Z;
+				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = ReactNitroWidgets/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -468,7 +468,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 1.0.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.nitrotrial.widget;
+				PRODUCT_BUNDLE_IDENTIFIER = com.t2tools.nitrotrial.widget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -481,12 +481,12 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
-				APP_DISPLAY_NAME = "T3Nitro Dev";
-				APP_URL_SCHEME = "t3nitro-dev";
+				APP_DISPLAY_NAME = "T2Nitro Dev";
+				APP_URL_SCHEME = "t2nitro-dev";
 				CODE_SIGN_ENTITLEMENTS = ReactNitroShare/ReactNitroShare.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 47;
-				DEVELOPMENT_TEAM = ARK85ZXQ4Z;
+				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = ReactNitroShare/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -496,7 +496,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 1.0.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.nitrotrial.dev.share;
+				PRODUCT_BUNDLE_IDENTIFIER = com.t2tools.nitrotrial.dev.share;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -509,12 +509,12 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
-				APP_DISPLAY_NAME = T3Nitro;
-				APP_URL_SCHEME = t3nitro;
+				APP_DISPLAY_NAME = T2Nitro;
+				APP_URL_SCHEME = t2nitro;
 				CODE_SIGN_ENTITLEMENTS = ReactNitroShare/ReactNitroShare.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 47;
-				DEVELOPMENT_TEAM = ARK85ZXQ4Z;
+				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = ReactNitroShare/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -524,7 +524,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 1.0.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.nitrotrial.share;
+				PRODUCT_BUNDLE_IDENTIFIER = com.t2tools.nitrotrial.share;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;

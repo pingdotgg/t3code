@@ -1,4 +1,4 @@
-import { fileBasename } from "@t3tools/shared/path";
+import { fileBasename } from "@t2code/shared/path";
 import { msg, part, plural } from "gt-i18n";
 import {
   createContext,

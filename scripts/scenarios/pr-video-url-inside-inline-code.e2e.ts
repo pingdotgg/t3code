@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
-import { ProjectSnapshot } from "@t3tools/contracts/project";
-import type { PullRequestDetail } from "@t3tools/contracts/pullRequest";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { ProjectSnapshot } from "@t2code/contracts/project";
+import type { PullRequestDetail } from "@t2code/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t2code/contracts/sourceControl";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -9,19 +9,19 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
-import { T3_HOME } from "../e2e.config.ts";
-import { environmentId, makeState, runPromise, test, WEB } from "./t3.ts";
+import { T2_HOME } from "../e2e.config.ts";
+import { environmentId, makeState, runPromise, test, WEB } from "./t2.ts";
 
 test(
   "A pull request description keeps a video URL literal inside inline code",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const workspace = await t3.project("Release");
+  async ({ t2, app, browser, screen }) => {
+    const workspace = await t2.project("Release");
     const origin = app.baseUrl!;
     const environment = await runPromise(environmentId(origin));
     const project = await runPromise(
       Effect.gen(function* () {
-        const issued = yield* makeState(T3_HOME).cli(["auth", "session", "issue", "--token-only"]);
+        const issued = yield* makeState(T2_HOME).cli(["auth", "session", "issue", "--token-only"]);
         const { projects } = yield* HttpClient.execute(
           HttpClientRequest.get(`${origin}/api/projects`).pipe(
             HttpClientRequest.bearerToken(issued.stdout.trim()),
@@ -80,7 +80,7 @@ test(
     };
     // Open a previously viewed PR from the saved detail so the scenario needs no forge access.
     const host = new URL(detail.url).host;
-    await t3.open();
+    await t2.open();
     await browser.evaluate(
       async ({ environment, host, detailJson }) => {
         const { writePullRequestDetailSnapshot } = await import(
@@ -99,7 +99,7 @@ test(
       selectedEnvironmentId: environment,
       selectedHost: host,
     });
-    await t3.open(`/pull-requests?${query}`);
+    await t2.open(`/pull-requests?${query}`);
 
     const end = screen.getByText("End of description.", { exact: true });
     await end.waitFor();

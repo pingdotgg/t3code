@@ -171,7 +171,7 @@ const fixture = Effect.fn("SpacesMcpTest.fixture")(function* <A, E>(
     NodeHttpPlatform.layer,
     // Non-Spaces signed-resource branches are outside this fixture.
     Layer.mock(Orchestrator.OrchestratorV2)({}),
-    Layer.succeed(BuiltInDrivers.SourceControlDrivers, []),
+    Layer.succeed(BuiltInDrivers.SourceControlDrivers, BuiltInDrivers.fromInstances([])),
     Layer.succeed(Clock.Clock, clock),
   ).pipe(Layer.provideMerge(NodeServices.layer), Layer.provideMerge(NodePlatformCrypto.layer));
   const context = yield* Layer.buildWithScope(

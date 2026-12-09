@@ -29,7 +29,7 @@ export interface ChangeCollector {
 
 /** The default collector is detached: records made outside a published transaction go nowhere. */
 export const CurrentChangeCollector = Context.Reference<ChangeCollector | undefined>(
-  "@t2code/cli/spaces/databases/CurrentChangeCollector",
+  "t2/spaces/databases/CurrentChangeCollector",
   { defaultValue: () => undefined },
 );
 

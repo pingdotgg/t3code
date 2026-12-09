@@ -5,7 +5,7 @@ import {
   includesIgnoringCase,
   toggledPullRequestLabels,
   type PullRequestListControls,
-} from "@t3tools/client-runtime/pull-request-list";
+} from "@t2code/client-runtime/pull-request-list";
 import { msg, part, plural, type Msg } from "gt-i18n";
 import type { ReactNode } from "react";
 import { Platform } from "nitro-ui-core";

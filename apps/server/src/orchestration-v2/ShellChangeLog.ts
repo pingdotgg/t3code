@@ -1,11 +1,7 @@
-import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ApplicationStoredEvent } from "@t2code/contracts/applicationEvent";
+import type { ThreadId } from "@t2code/contracts/baseSchemas";
 
-import {
-  isSubagentTranscriptEvent,
-  toShellApplicationEvent,
-  type ShellApplicationEvent,
-} from "./ShellStream.ts";
+import { isSubagentTranscriptEvent, toShellApplicationEvent, type ShellApplicationEvent } from "./ShellStream.ts";
 
 // A changed row costs what a snapshot row does, about 1.6 KB decoded. A busy host's trimmed
 // snapshot (the 25 newest settled threads plus every open one) is about 50 rows, so a cursor with

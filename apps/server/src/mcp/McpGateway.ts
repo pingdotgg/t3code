@@ -1,11 +1,11 @@
-// Agents reach the HTTP MCP servers T3 signed in to through T3's own endpoint,
-// /mcp/up/<name>. Provider config holds only that URL and the session's T3 bearer; T3 adds
+// Agents reach the HTTP MCP servers T2 signed in to through T2's own endpoint,
+// /mcp/up/<name>. Provider config holds only that URL and the session's T2 bearer; T2 adds
 // the upstream's token on the last hop (McpGatewayHttp).
-import type { McpHttpTransport, ResolvedMcpServer } from "@t3tools/contracts/agentTools";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerSettings } from "@t3tools/contracts/settings";
-import type { McpProviderSessionTools } from "@t3tools/provider-core/server/mcpSession";
+import type { McpHttpTransport, ResolvedMcpServer } from "@t2code/contracts/agentTools";
+import type { ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { ServerSettings } from "@t2code/contracts/settings";
+import type { McpProviderSessionTools } from "@t2code/provider-core/server/mcpSession";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -38,7 +38,7 @@ interface ThreadBinding {
   readonly routed: ReadonlySet<string>;
   /** Upstream MCP session ids each routed server issued to this credential. */
   readonly sessions: Map<string, Set<string>>;
-  /** Routed servers T3 holds no usable grant for, as the relay last found. */
+  /** Routed servers T2 holds no usable grant for, as the relay last found. */
   readonly signInRequired: Set<string>;
   /** Done once the binding is replaced or revoked; open relays end with it. */
   readonly revoked: Deferred.Deferred<void>;
@@ -49,7 +49,7 @@ export interface McpGatewayRouteInput {
   readonly providerInstanceId: ProviderInstanceId;
   readonly threadId: ThreadId;
   readonly credentialId: string;
-  /** T3's own MCP endpoint, `…/mcp`, as the session reaches it. */
+  /** T2's own MCP endpoint, `…/mcp`, as the session reaches it. */
   readonly endpoint: string;
   readonly authorizationHeader: string;
   readonly tools: McpProviderSessionTools;
@@ -63,7 +63,7 @@ export interface McpGatewayRoute {
   readonly active: Effect.Effect<boolean>;
   readonly ownsSession: (sessionId: string) => boolean;
   readonly claimSession: (sessionId: string) => void;
-  /** Records whether the upstream needs T3 to sign it in again. */
+  /** Records whether the upstream needs T2 to sign it in again. */
   readonly setSignInRequired: (required: boolean) => void;
   readonly dropSession: (sessionId: string) => void;
 }
@@ -72,7 +72,7 @@ export class McpGateway extends Context.Service<
   McpGateway,
   {
     /**
-     * Records the thread's upstreams and returns its tools with every server T3 holds a sign-in
+     * Records the thread's upstreams and returns its tools with every server T2 holds a sign-in
      * for pointed at the gateway. Off, or for another provider, the tools come back unchanged.
      */
     readonly route: (input: McpGatewayRouteInput) => Effect.Effect<McpProviderSessionTools>;
@@ -81,7 +81,7 @@ export class McpGateway extends Context.Service<
       threadId: ThreadId,
       credentialId: string,
     ) => Effect.Effect<StdioRoutes | undefined>;
-    /** A server T3 itself signs in to for this thread's gateway sessions on this provider. */
+    /** A server T2 itself signs in to for this thread's gateway sessions on this provider. */
     readonly signInTarget: (
       threadId: ThreadId,
       providerInstanceId: ProviderInstanceId,
@@ -92,7 +92,7 @@ export class McpGateway extends Context.Service<
       scope: McpThreadInvocationScope,
       name: string,
     ) => Effect.Effect<McpGatewayRoute | undefined>;
-    /** Whether the thread's routed server waits on a T3 sign-in. */
+    /** Whether the thread's routed server waits on a T2 sign-in. */
     readonly signInRequired: (threadId: ThreadId, name: string) => Effect.Effect<boolean>;
     /** Whether the thread's current route sends this server through the gateway. */
     readonly routes: (threadId: ThreadId, name: string) => Effect.Effect<boolean>;
@@ -102,12 +102,12 @@ export class McpGateway extends Context.Service<
     readonly policyChanged: (
       settings: ServerSettings,
     ) => Effect.Effect<void, never, ProjectionStore.ProjectionStoreV2>;
-    /** Ends open relays to one server, such as after T3 signs out of it; others keep running. */
+    /** Ends open relays to one server, such as after T2 signs out of it; others keep running. */
     readonly serverChanged: (name: string) => Effect.Effect<void>;
-    /** Threads whose current route offers this server, routed through T3 or not yet. */
+    /** Threads whose current route offers this server, routed through T2 or not yet. */
     readonly threadsOffering: (name: string) => Effect.Effect<ReadonlyArray<ThreadId>>;
   }
->()("t3/mcp/McpGateway") {}
+>()("t2/mcp/McpGateway") {}
 
 const asUpstream = (server: ResolvedMcpServer): McpGatewayUpstream | undefined =>
   server.transport.type === "http" && parseCredentialDestination(server.transport.url) !== undefined
@@ -116,7 +116,7 @@ const asUpstream = (server: ResolvedMcpServer): McpGatewayUpstream | undefined =
 
 /**
  * With the gateway on, every server the provider keeps for itself still loses a client secret
- * from settings: T3 alone decides where that may be sent, whatever the address or sign-in state.
+ * from settings: T2 alone decides where that may be sent, whatever the address or sign-in state.
  */
 const withoutConfiguredSecret = (server: ResolvedMcpServer): ResolvedMcpServer => {
   if (server.transport.type !== "http" || server.transport.oauth?.clientSecret === undefined) {

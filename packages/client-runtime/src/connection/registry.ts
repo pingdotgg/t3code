@@ -1,7 +1,7 @@
 import { routineSpan } from "@t2code/shared/routineSpan";
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { EnvironmentId } from "@t2code/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -28,7 +28,7 @@ import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionDriver from "./driver.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
 import { PullRequestRoutingPermissions, pullRequestRoutingConnectionKey } from "./pullRequestRoutingPermissions.ts";
-import { connectionRouteId, connectionRoutes, credentialConnectionId, entryWithLabel, entryWithRoutes, findRouteToSameAddress, hasSavedBearerRoute, isRelayLearnedRoute, mergeLearnedRoutes, routesAfterRemoving, routesAfterSignOut, routesWithLabel, upsertRoute, type ReportedEndpoint } from "./routes.ts";
+import { connectionRouteId, connectionRoutes, credentialConnectionId, entryWithLabel, entryWithRoutes, findRouteToSameAddress, hasRelayRoute, hasSavedBearerRoute, isRelayLearnedRoute, mergeLearnedRoutes, routesAfterRemoving, routesAfterSignOut, routesWithLabel, targetWithLabel, upsertRoute, type ReportedEndpoint } from "./routes.ts";
 
 const isSshConnectionProfile = Schema.is(SshConnectionProfile);
 
@@ -82,15 +82,15 @@ export class EnvironmentRegistry extends Context.Service<
     readonly start: Effect.Effect<void>;
     /**
      * Succeeds with `false` and changes nothing for a platform-managed environment. `adopt` is the
-     * `relayGeneration` of a T3 Connect listing: it skips an environment saved or removed here, or a
-     * listing a later sign-out ended. `knownAddressOnly` fails like `assertKnownAddress`. Every
-     * route takes the registration's label, the name its server reported.
+     * `relayGeneration` of a T2 Connect listing: it skips an environment saved or removed here, or a
+     * listing a later sign-out ended. `knownAddressOnly` fails like `assertKnownAddress`. A saved
+     * environment keeps its label unless `useRegistrationLabel`; T2 Connect always owns relay labels.
      */
     readonly register: (
       registration: ConnectionRegistration,
       options?: RegistrationOptions,
     ) => Effect.Effect<boolean, Persistence.ConnectionPersistenceError | ConnectionBlockedError>;
-    /** Counts sign-out cleanups, each of which ends the T3 Connect listings before it. */
+    /** Counts sign-out cleanups, each of which ends the T2 Connect listings before it. */
     readonly relayGeneration: Effect.Effect<number>;
     /**
      * Fails when the route would add a new address to a saved user environment. Pairing that does
@@ -128,6 +128,16 @@ export class EnvironmentRegistry extends Context.Service<
     readonly reorderRoutes: (
       environmentId: EnvironmentId,
       routeIds: ReadonlyArray<string>,
+    ) => Effect.Effect<
+      void,
+      | Persistence.ConnectionPersistenceError
+      | EnvironmentNotRegisteredError
+      | PlatformEnvironmentRemovalError
+      | ConnectionBlockedError
+    >;
+    readonly setLabel: (
+      environmentId: EnvironmentId,
+      label: string,
     ) => Effect.Effect<
       void,
       | Persistence.ConnectionPersistenceError
@@ -653,8 +663,6 @@ export const make = Effect.gen(function* () {
     const registered = connectionRegistrationCatalogEntry(registration);
     const environmentId = registered.target.environmentId;
     const incoming: ConnectionRoute = { target: registered.target, profile: registered.profile };
-    // A registration's label is the name the server reported.
-    const reported = registered.target.label;
     const save = withLeaseLock(
       environmentId,
       Effect.gen(function* () {
@@ -695,13 +703,13 @@ export const make = Effect.gen(function* () {
           const routes = existing.filter(
             (existing) =>
               existing !== sameAddress ||
-              connectionRouteId(existing.target) === connectionRouteId(incoming.target),
+              connectionRouteId(existing.target) === connectionRouteId(route.target),
           );
-          const next = withRoutes(previous, upsertRoute(routes, incoming));
+          const next = withRoutes(previous, upsertRoute(routes, route));
           if (next.addressesChanged) {
             yield* forgetRoutingTrust(environmentId, "register-connection");
           }
-          entry = entryWithLabel(next.entry, reported);
+          entry = next.entry;
         }
         yield* registrations.register(
           registration,
@@ -1180,6 +1188,36 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  const setLabel = Effect.fn("EnvironmentRegistry.setLabel")(function* (
+    environmentId: EnvironmentId,
+    label: string,
+  ) {
+    const trimmed = label.trim();
+    if (trimmed === "") {
+      return yield* new ConnectionBlockedError({
+        reason: "configuration",
+        ...translatableDetail(msg("Environment label cannot be empty.")),
+      });
+    }
+    yield* withLeaseLock(
+      environmentId,
+      Effect.gen(function* () {
+        const entry = yield* userEntry(environmentId);
+        // T2 Connect owns the label of relay environments and would overwrite a local rename.
+        if (hasRelayRoute(entry)) {
+          return yield* new ConnectionBlockedError({
+            reason: "unsupported",
+            ...translatableDetail(msg("T2 Connect environments cannot be renamed here.")),
+          });
+        }
+        const routes = routesWithLabel(connectionRoutes(entry), trimmed);
+        if (routes === null) return;
+        // Only targets' labels are read, so profiles keep what the SSH broker last saved.
+        yield* replaceRoutesLocked(entry, routes);
+      }),
+    );
+  });
+
   const followServerLabel = Effect.fn("EnvironmentRegistry.followServerLabel")(function* (
     environmentId: EnvironmentId,
     reported: string,
@@ -1432,6 +1470,7 @@ export const make = Effect.gen(function* () {
     remove,
     removeRoute,
     reorderRoutes,
+    setLabel,
     followServerLabel,
     removeRelayEnvironments,
     retryNow,

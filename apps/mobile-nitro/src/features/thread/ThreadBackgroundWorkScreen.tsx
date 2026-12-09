@@ -1,38 +1,19 @@
 import { useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import type {
-  EnvironmentThreadShell,
-  ThreadStructureTurnItem,
-} from "@t3tools/client-runtime/state/models";
-import {
-  isAtomCommandInterrupted,
-  runAtomCommand,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-display";
-import {
-  BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
-  type PendingBackgroundWorkItem,
-  presentPendingBackgroundWork,
-  splitPendingBackgroundWork,
-} from "@t3tools/client-runtime/state/thread-execution";
-import {
-  type SubagentThreadTarget,
-  subagentThreadTarget,
-} from "@t3tools/client-runtime/state/thread-subagents";
-import { pullRequestAuthorPriority } from "@t3tools/client-runtime/thread-pull-requests";
-import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
-import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
-import {
-  isPullRequestWatchTask,
-  type PendingBackgroundWorkTask,
-  pullRequestWatchTaskId,
-} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { formatDuration, formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
+import type { EnvironmentThreadShell, ThreadStructureTurnItem } from "@t2code/client-runtime/state/models";
+import { isAtomCommandInterrupted, runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { subagentCardDetail } from "@t2code/client-runtime/state/subagent-display";
+import { BACKGROUND_WORK_STOP_RETRY_AFTER_MS, type PendingBackgroundWorkItem, presentPendingBackgroundWork } from "@t2code/client-runtime/state/thread-execution";
+import { type SubagentThreadTarget, subagentThreadTarget } from "@t2code/client-runtime/state/thread-subagents";
+import { pullRequestAuthorPriority } from "@t2code/client-runtime/thread-pull-requests";
+import { commandDisplayText } from "@t2code/client-runtime/work-log/command-label";
+import type { EnvironmentId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import { isOrchestrationV2WorkActive } from "@t2code/contracts/orchestrationV2";
+import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
+import { isPullRequestWatchTask, type PendingBackgroundWorkTask, pullRequestWatchTaskId } from "@t2code/shared/orchestrationV2PendingBackgroundWork";
+import { formatDuration, formatLiveDuration } from "@t2code/shared/orchestrationTimingCopy";
+import { terminalOutputPlainText } from "@t2code/shared/terminalOutput";
 import * as DateTime from "effect/DateTime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural } from "gt-i18n";
@@ -40,23 +21,14 @@ import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
-import {
-  m as mNow,
-  type MessageResolver,
-  useFormattingLocale,
-  useMessages,
-} from "../../i18n/messages.ts";
+import { m as mNow, type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useElapsedClock } from "../../lib/useSecondClock.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { useReconciledThreadPullRequests } from "../../state/pullRequestObservations.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
-import {
-  environmentThreadDetails,
-  environmentThreadShells,
-  threadEnvironment,
-} from "../../state/threads.ts";
+import { environmentThreadDetails, environmentThreadShells, threadEnvironment } from "../../state/threads.ts";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -65,11 +37,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
-import {
-  pullRequestListChecks,
-  pullRequestStatus,
-  toneColor,
-} from "../pull-requests/pullRequestPresentation.ts";
+import { pullRequestListChecks, pullRequestStatus, toneColor } from "../pull-requests/pullRequestPresentation.ts";
 import { DiffStats } from "../pull-requests/PullRequestUI.tsx";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
@@ -685,20 +653,19 @@ export function ThreadBackgroundWorkScreen() {
 }
 
 /**
- * apps/mobile's background status lines above the composer: work only the user can finish, then
- * (while `showBackground`) what still runs, each opening the list. One Stop interrupts the whole
- * run, so both lines share its state and only one offers it. An accepted Stop stays pending
- * while those tasks are listed, for a while.
+ * apps/mobile's background status line above the composer: what still runs, opening the list,
+ * and Stop. An accepted Stop stays pending while those tasks are listed, for a while.
  */
-export function BackgroundWorkLines(props: {
+export function BackgroundWorkLine(props: {
   readonly threadRef: ScopedThreadRef;
   readonly canOperate: boolean;
-  readonly showBackground: boolean;
+  readonly visible: boolean;
   readonly onClose: (() => void) | null;
 }) {
+  const theme = useTheme();
   const m = useMessages();
-  const { tasks } = usePendingBackgroundWork(props.threadRef, m);
-  const { userAction, background } = splitPendingBackgroundWork(tasks, m);
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const { tasks, presentation } = usePendingBackgroundWork(props.threadRef, m);
   const [stop, setStop] = useState<{
     readonly taskIds: ReadonlyArray<string>;
     readonly accepted: boolean;
@@ -710,6 +677,7 @@ export function BackgroundWorkLines(props: {
     const timer = setTimeout(() => setStop(null), BACKGROUND_WORK_STOP_RETRY_AFTER_MS);
     return () => clearTimeout(timer);
   }, [accepted]);
+  if (!props.visible || presentation === null) return null;
   const pending =
     stop !== null && (!stop.accepted || tasks.some((task) => stop.taskIds.includes(task.taskId)));
 
@@ -738,48 +706,7 @@ export function BackgroundWorkLines(props: {
       );
     }
   };
-  const showBackground = props.showBackground && background !== null;
-  const stopControl = { pending, canOperate: props.canOperate, onStop: () => void runStop() };
 
-  return (
-    <>
-      {userAction === null ? null : (
-        <BackgroundWorkLine
-          threadRef={props.threadRef}
-          icon="user.exclamation"
-          title={userAction.title}
-          stop={showBackground ? null : stopControl}
-          onClose={null}
-        />
-      )}
-      {showBackground ? (
-        <BackgroundWorkLine
-          threadRef={props.threadRef}
-          icon={background.waiting ? "person.2" : "terminal"}
-          title={background.title}
-          stop={stopControl}
-          onClose={props.onClose}
-        />
-      ) : null}
-    </>
-  );
-}
-
-function BackgroundWorkLine(props: {
-  readonly threadRef: ScopedThreadRef;
-  readonly icon: string;
-  readonly title: string;
-  readonly stop: {
-    readonly pending: boolean;
-    readonly canOperate: boolean;
-    readonly onStop: () => void;
-  } | null;
-  readonly onClose: (() => void) | null;
-}) {
-  const theme = useTheme();
-  const m = useMessages();
-  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const { stop } = props;
   return (
     <GlassSurface
       cornerRadius={22}
@@ -808,7 +735,11 @@ function BackgroundWorkLine(props: {
         }}
         layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 }}
       >
-        <Icon name={props.icon} size={13} color={theme.foreground} />
+        <Icon
+          name={presentation.waiting ? "person.2" : "terminal"}
+          size={13}
+          color={theme.foreground}
+        />
         <Text
           fontSize={13}
           fontWeight="medium"
@@ -817,24 +748,22 @@ function BackgroundWorkLine(props: {
           iosRenderer="label"
           layout={{ flex: 1 }}
         >
-          {props.title}
+          {presentation.title}
         </Text>
       </Pressable>
-      {stop === null ? null : (
-        <Pressable
-          onPress={stop.onStop}
-          layout={{ height: 32, justifyContent: "center", paddingLeft: 12, paddingRight: 12 }}
-          style={{
-            background: theme.secondaryButton,
-            cornerRadius: 16,
-            opacity: !stop.canOperate || stop.pending ? 0.4 : 1,
-          }}
-        >
-          <Text fontSize={13} fontWeight="medium" color={theme.secondaryButtonForeground}>
-            {stop.pending ? m(msg("Stopping...")) : m(msg({ context: "verb, button" })`Stop`)}
-          </Text>
-        </Pressable>
-      )}
+      <Pressable
+        onPress={() => void runStop()}
+        layout={{ height: 32, justifyContent: "center", paddingLeft: 12, paddingRight: 12 }}
+        style={{
+          background: theme.secondaryButton,
+          cornerRadius: 16,
+          opacity: !props.canOperate || pending ? 0.4 : 1,
+        }}
+      >
+        <Text fontSize={13} fontWeight="medium" color={theme.secondaryButtonForeground}>
+          {pending ? m(msg("Stopping...")) : m(msg({ context: "verb, button" })`Stop`)}
+        </Text>
+      </Pressable>
     </GlassSurface>
   );
 }

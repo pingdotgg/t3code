@@ -1,21 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
-import { compactBranchLabel, resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import type { ThreadOutline } from "@t3tools/client-runtime/state/models";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
-import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
-import { resolveQuickAction } from "@t3tools/client-runtime/state/vcs";
-import {
-  linkedPullRequestMenuIcon,
-  linkedPullRequestMenuTitle,
-  MAX_LINKED_PR_SUBTITLE_LENGTH,
-  selectInlineLinkedPullRequests,
-  threadPullRequestKeyOf,
-  truncateEnd,
-} from "@t3tools/client-runtime/thread-pull-requests";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { VcsStatusResult } from "@t3tools/contracts/git";
+import { compactBranchLabel, resolveCheckoutBranch } from "@t2code/client-runtime/checkout-branch";
+import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
+import type { ThreadOutline } from "@t2code/client-runtime/state/models";
+import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
+import { resolveMergeBackTargetThreadId } from "@t2code/client-runtime/state/thread-relationships";
+import { resolveLatestMergeBackRun } from "@t2code/client-runtime/state/thread-workflows";
+import { resolveQuickAction } from "@t2code/client-runtime/state/vcs";
+import { linkedPullRequestMenuIcon, linkedPullRequestMenuTitle, MAX_LINKED_PR_SUBTITLE_LENGTH, selectInlineLinkedPullRequests, threadPullRequestKeyOf, truncateEnd } from "@t2code/client-runtime/thread-pull-requests";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { VcsStatusResult } from "@t2code/contracts/git";
 import { msg, plural, part, select } from "gt-i18n";
 import { useRef } from "react";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -26,24 +19,11 @@ import { commandError } from "../../../state/forge.ts";
 import { useReconciledThreadPullRequests } from "../../../state/pullRequestObservations.ts";
 import { appAtomRegistry } from "../../../state/registry.ts";
 import { environmentServerConfigsAtom } from "../../../state/threadList.ts";
-import {
-  environmentThreadShells,
-  projectAtomOrNone,
-  threadEnvironment,
-} from "../../../state/threads.ts";
+import { environmentThreadShells, projectAtomOrNone, threadEnvironment } from "../../../state/threads.ts";
 import type { MenuItem } from "../../../ui/NavigationBar.tsx";
 import { showAlert } from "../../../ui/uikit.ts";
-import {
-  changeRequestTermKind,
-  pullRequestStatus,
-} from "../../pull-requests/pullRequestPresentation.ts";
-import {
-  openExistingPullRequest,
-  pullThreadBranch,
-  runThreadGitActionWithPrompt,
-  termKind,
-  useThreadGit,
-} from "./threadGit.ts";
+import { changeRequestTermKind, pullRequestStatus } from "../../pull-requests/pullRequestPresentation.ts";
+import { openExistingPullRequest, pullThreadBranch, runThreadGitActionWithPrompt, termKind, useThreadGit } from "./threadGit.ts";
 
 export function compactStatus(status: VcsStatusResult | null, resolve: MessageResolver): string {
   if (status === null) return resolve(msg("Checking status"));

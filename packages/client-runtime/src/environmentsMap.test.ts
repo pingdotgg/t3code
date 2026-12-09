@@ -457,7 +457,7 @@ describe("fleetLinkOffer", () => {
     expect(offer("nucbox", "vm")).toMatchObject({
       path: "pairing-code",
       renews: false,
-      target: { kind: "address", address: "https://vm.example.ts.net" },
+      target: { kind: "address", addresses: ["https://vm.example.ts.net"], saved: false },
     });
     expect(offer("cups", "vm")).toMatchObject({ renews: true });
     expect(offer("cups", "old")).toMatchObject({ renews: false });
@@ -473,7 +473,9 @@ describe("fleetLinkOffer", () => {
       "through-link",
       {
         kind: "address",
-        address: "https://vm.example.ts.net",
+        addresses: ["https://vm.example.ts.net"],
+        saved: false,
+        expected: { environmentId: id("vm"), label: "vm" },
         through: { viaEnvironmentId: id("nucbox"), environmentId: id("vm"), label: "vm" },
       },
     ]);
@@ -487,8 +489,15 @@ describe("fleetLinkOffer", () => {
     }
     // Its own link is not a way to a new one.
     expect(through([environment("mbp", [full])])).toMatchObject(["pairing-code", {}]);
+    // A link it has gets its code through the other machine, and stays at its own address.
+    const own = link("vm", { urls: ["https://vm.lan"] });
+    expect(
+      through([
+        environment("nucbox", [{ ...full, urls: ["https://vm.other.example"] }]),
+        environment("mbp", [own]),
+      ]),
+    ).toMatchObject(["through-link", { addresses: ["https://vm.lan"], saved: true }]);
   });
-
   it("offers nothing from a machine that cannot link, or to itself or the client", () => {
     const reason = (source: string, target: string) => {
       const result = offer(source, target);

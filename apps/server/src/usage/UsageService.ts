@@ -1,8 +1,8 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure usage summary builder.
 import * as NodeCrypto from "node:crypto";
-import { defaultInstanceIdForDriver, ProviderInstanceId, type ProviderInstanceConfig } from "@t3tools/contracts/providerInstance";
-import { providerInstanceConfigEnabledFlag, resolveProviderInstanceEnabled, type ServerSettings as ServerSettingsValue } from "@t3tools/contracts/settings";
-import { type UsageAccessRequest, type UsageProviderKind, type UsageSource, type UsagePricing, type UsageSummaryInput, USAGE_CONTRACT_VERSION, UsageSummary, UsageReadError } from "@t3tools/contracts/usage";
+import { defaultInstanceIdForDriver, ProviderInstanceId, type ProviderInstanceConfig } from "@t2code/contracts/providerInstance";
+import { providerInstanceConfigEnabledFlag, resolveProviderInstanceEnabled, type ServerSettings as ServerSettingsValue } from "@t2code/contracts/settings";
+import { type UsageAccessRequest, type UsageProviderKind, type UsageSource, type UsagePricing, type UsageSummaryInput, USAGE_CONTRACT_VERSION, UsageSummary, UsageReadError } from "@t2code/contracts/usage";
 import { defaultInstanceIdForDriver, providerInstanceConfigEnabledFlag, type ProviderInstanceConfig, ProviderInstanceId, resolveProviderInstanceEnabled, type UsageAccessRequest, USAGE_CONTRACT_VERSION, type ServerSettings as ServerSettingsValue, type UsageProviderKind, type UsageSource, type UsagePricing, UsageSummary, type UsageSummaryInput, UsageReadError } from "@t2code/contracts";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Cause from "effect/Cause";
@@ -35,7 +35,7 @@ import type { ProviderUsageInstance, TranscriptUsageFormat, UsageRecord } from "
 import { grokUsageFormat } from "./grokTranscriptUsage.ts";
 import { canonicalModelFilter, makeUsageDayFormatter, preAggregateFileRecords, resolveModelAliases, usageTimestampFilter, UsageAggregator, type PreAggregatedFileRollup } from "./usageAggregation.ts";
 import { createOverrideRateTable, isUnlistedModel, parseRateTable, type RateTable, sameRateTable } from "./usagePricing.ts";
-import { piLaunchSessionDir } from "@t3tools/provider-pi/server/usage";
+import { piLaunchSessionDir } from "@t2code/provider-pi/server/usage";
 import { DESKTOP_HOST_SCOPE_ENV, hashCacheDiscriminator, listTranscriptFiles, readDirectoryVolumeId, readPhysicalSourceId, readTranscriptRecords } from "./usageTranscriptReader.ts";
 import { decodeScanCache, dedupeWithinFile, LEGACY_SCAN_CACHE_FILE_NAMES, LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES, makeScanCacheWriter, SCAN_CACHE_FILE_NAME, scanCacheBase, type CachedFile, type ScanCache } from "./usageScanCache.ts";
 
@@ -291,7 +291,7 @@ export class UsageService extends Context.Service<
     readonly readSummary: (input: UsageSummaryInput) => Effect.Effect<UsageSummary, UsageReadError>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
   }
->()("@t2code/cli/usage/UsageService") {}
+>()("t2/usage/UsageService") {}
 
 export const make = Effect.gen(function* () {
   const serviceScope = yield* Effect.scope;

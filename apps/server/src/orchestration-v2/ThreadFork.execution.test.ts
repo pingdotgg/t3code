@@ -2411,8 +2411,6 @@ it.effect("the first fork of an ungrouped thread puts both in a new group", () =
   ),
 );
 
-
-
 it.effect("a native fork that fails before its last attempt still forks natively", () =>
   Effect.gen(function* () {
     const { projection, forkCalls } = yield* runForkWithFailingNativeSource(1);

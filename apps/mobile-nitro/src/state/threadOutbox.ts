@@ -1,27 +1,17 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
-import { provideAtomRuntime, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import {
-  pendingThreadCreationShell,
-  resolveThreadOutboxDeliveryAction,
-  shouldRetryThreadOutboxDelivery,
-  threadOutboxRetryDelayMs,
-} from "@t3tools/client-runtime/state/thread-outbox";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import {
-  CommandId,
-  EnvironmentId,
-  MessageId,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
-import { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
-import { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
+import { scopedThreadKey } from "@t2code/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
+import { asLaunchingThread } from "@t2code/client-runtime/state/thread-inbox";
+import { provideAtomRuntime, runAtomCommand } from "@t2code/client-runtime/state/runtime";
+import { pendingThreadCreationShell, resolveThreadOutboxDeliveryAction, shouldRetryThreadOutboxDelivery, threadOutboxRetryDelayMs } from "@t2code/client-runtime/state/thread-outbox";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
+import { CommandId, EnvironmentId, MessageId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
+import { OrchestrationMessageContext } from "@t2code/contracts/composerContext";
+import { ModelSelection } from "@t2code/contracts/modelSelection";
+import { ProviderInteractionMode, RuntimeMode } from "@t2code/contracts/providerPolicy";
+import { restoreAttachmentOnlyBootstrapPrompt } from "@t2code/shared/composerContextReferences";
+import { buildTemporaryWorktreeBranchName } from "@t2code/shared/git";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -32,7 +22,7 @@ import { msg } from "gt-i18n";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { OutboxPairings } from "../connection/storage.ts";
 import { m as mNow } from "../i18n/messages.ts";
-import { t3Platform } from "../platform/native.ts";
+import { t2Platform } from "../platform/native.ts";
 import { discardAttachmentFiles, SavedDraftAttachment } from "./attachmentCache.ts";
 import { unsentAttachmentsAtom, uploadAttachmentsForSend } from "./composerAttachments.ts";
 import { environmentShell } from "./environments.ts";
@@ -40,12 +30,7 @@ import { alert } from "../ui/uikit.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession, sessionHasScope } from "./server.ts";
 import { workspaceConnections } from "./threadList.ts";
-import {
-  environmentThreadShells,
-  releaseSavedModelPick,
-  threadEnvironment,
-  undeliveredThreadKeysAtom,
-} from "./threads.ts";
+import { environmentThreadShells, threadEnvironment, undeliveredThreadKeysAtom } from "./threads.ts";
 import { gitEnvironment } from "./vcs.ts";
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
 
@@ -230,7 +215,7 @@ function publishOutbox(chats: ReadonlyArray<QueuedNewChat>) {
 }
 
 async function writeOutbox(chats: ReadonlyArray<QueuedNewChat>): Promise<void> {
-  await t3Platform().writeCacheFile(OUTBOX_FILE, encodeFile({ chats }));
+  await t2Platform().writeCacheFile(OUTBOX_FILE, encodeFile({ chats }));
   if (pendingDiskCleanup) {
     discardAttachmentFiles(pendingDiskCleanup);
     pendingDiskCleanup = undefined;
@@ -266,10 +251,8 @@ const inFlight = new Set<MessageId>();
  */
 type DeliveredChat = Pick<
   QueuedNewChat,
-  "environmentId" | "threadId" | "messageId" | "text" | "createdAt" | "failure"
-> & {
-  readonly attachments: QueuedNewChat["attachments"] | ReadonlyArray<ChatAttachment>;
-};
+  "environmentId" | "threadId" | "messageId" | "text" | "createdAt"
+> & { readonly attachments: ReadonlyArray<{ readonly name: string }> };
 const deliveredChatsAtom = Atom.make<ReadonlyArray<DeliveredChat>>([]).pipe(
   Atom.keepAlive,
   Atom.withLabel("nitro:thread-outbox:delivered"),
@@ -339,6 +322,11 @@ function fail(chat: QueuedNewChat, message: string) {
   return settleChats((current) => current.messageId === chat.messageId, message);
 }
 
+const randomHex = (byteLength: number) =>
+  Array.from(new Uint8Array(t2Platform().randomBytes(byteLength)), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+
 /**
  * One `startTurn` whose bootstrap creates the thread and, for a new worktree, prepares it first,
  * as apps/mobile's outbox delivers a new task. A thread the server already has was delivered.
@@ -357,8 +345,8 @@ async function deliver(chat: QueuedNewChat) {
     const uploaded = await uploadAttachmentsForSend(chat.environmentId, chat.attachments, signal);
     if (signal.aborted) return;
     if (uploaded._tag === "Failed") {
-      if (uploaded.temporary || !readEnvironmentReady(chat.environmentId)) scheduleRetry(chat);
-      else await fail(chat, uploaded.message);
+      if (readEnvironmentReady(chat.environmentId)) await fail(chat, uploaded.message);
+      else scheduleRetry(chat);
       return;
     }
     const workspace = await pullRequestWorkspace(chat, signal);
@@ -400,6 +388,7 @@ async function deliver(chat: QueuedNewChat) {
                   prepareWorktree: {
                     projectCwd: chat.projectCwd,
                     baseBranch: chat.branch ?? "HEAD",
+                    branch: buildTemporaryWorktreeBranchName(randomHex),
                     ...(chat.startFromOrigin ? { startFromOrigin: true } : {}),
                     ...(chat.repositories === undefined
                       ? {}
@@ -416,7 +405,7 @@ async function deliver(chat: QueuedNewChat) {
     );
     if (signal.aborted) return;
     if (result._tag === "Success") {
-      await finish(chat, uploaded.references);
+      await finish(chat);
       return;
     }
     await retryOrFail(chat, result.cause, mNow(msg("The thread could not be started.")));
@@ -489,7 +478,7 @@ function drain(sending: ReadonlyArray<QueuedNewChat>) {
   }
 }
 
-let started: Promise<boolean> | undefined;
+let started: Promise<void> | undefined;
 
 function readPairings() {
   return OutboxPairings.pipe(
@@ -504,7 +493,7 @@ function readPairings() {
  * resolves false and is retried by the next send, so the saved file is never overwritten unread.
  */
 export function startThreadOutbox(): Promise<boolean> {
-  started ??= t3Platform()
+  started ??= t2Platform()
     .readCacheFile(OUTBOX_FILE)
     .then(
       async (raw) => {

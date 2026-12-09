@@ -5,8 +5,6 @@ import { ModelSelection, type ModelSelection as ModelSelectionType } from "@t3to
 import { DEFAULT_PROVIDER_INTERACTION_MODE, ProviderInteractionMode, RuntimeMode, type ProviderInteractionMode as ProviderInteractionModeType, type RuntimeMode as RuntimeModeType } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 import { clampFileAttachmentUploadBytes, fileAttachmentTooLargeMessage } from "@t2code/client-runtime/state/attachments";
-import type { EnvironmentShellStatus } from "@t2code/client-runtime/state/shell";
-import type { ThreadFamilyRead } from "@t2code/client-runtime/state/threads";
 import { CommandId, DEFAULT_PROVIDER_INTERACTION_MODE, EnvironmentId, IsoDateTime, MessageId, ModelSelection, OrchestrationMessageContext, ProjectId, ProviderInteractionMode, RuntimeMode, ThreadId, type ModelSelection as ModelSelectionType, type ProjectId as ProjectIdType, type ProviderInteractionMode as ProviderInteractionModeType, type RuntimeMode as RuntimeModeType, type ServerProvider, type ServerProviderModel } from "@t2code/contracts";
 import { shouldRetryThreadOutboxDelivery, type ThreadOutboxDeliveryAction } from "@t2code/client-runtime/state/thread-outbox";
 import * as Schema from "effect/Schema";

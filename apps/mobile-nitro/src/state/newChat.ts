@@ -1,24 +1,15 @@
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
-import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
-import {
-  CommandId,
-  EnvironmentId,
-  MessageId,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import {
-  DEFAULT_PROVIDER_INTERACTION_MODE,
-  type RuntimeMode,
-} from "@t3tools/contracts/providerPolicy";
-import type { ServerConfig } from "@t3tools/contracts/server";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import type { EnvironmentProject } from "@t2code/client-runtime/state/shell";
+import { managedRuntimeModeDenial } from "@t2code/client-runtime/contract-labels";
+import { deriveThreadTitleSeed } from "@t2code/client-runtime/operations";
+import { CommandId, EnvironmentId, MessageId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationMessageContext } from "@t2code/contracts/composerContext";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import { DEFAULT_PROVIDER_INTERACTION_MODE, type RuntimeMode } from "@t2code/contracts/providerPolicy";
+import type { ServerConfig } from "@t2code/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
+import { resolveProjectSettings } from "@t2code/shared/projectSettings";
+import { resolveNewThreadModelSelection } from "@t2code/shared/usageLimits";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 
@@ -26,30 +17,15 @@ import { buildModelOptions, findModelOption } from "../features/modelPicker/mode
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
-import {
-  type DraftAttachment,
-  draftAttachmentsAtom,
-  readDraftAttachments,
-  restoreDraftAttachments,
-} from "./composerAttachments.ts";
-import {
-  type ComposerDraft,
-  composerDraftsAtom,
-  forgetNewChatTarget,
-  waitForComposerDraftsLoaded,
-} from "./composerDrafts.ts";
-import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { type DraftAttachment, draftAttachmentsAtom, readDraftAttachments, restoreDraftAttachments } from "./composerAttachments.ts";
+import { type ComposerDraft, composerDraftsAtom, forgetNewChatTarget, waitForComposerDraftsLoaded } from "./composerDrafts.ts";
+import { isScratchProject } from "@t2code/client-runtime/state/projects";
 import { readNewChatSeed } from "./newThreadProject.ts";
 import { readPreferences, savePreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
 import { takeReviewComments, waitForReviewCommentsLoaded } from "./reviewComments.ts";
-import {
-  enqueueNewChat,
-  pendingTasksAtom as queuedTasksAtom,
-  startThreadOutbox,
-  threadPendingMessageAtom,
-} from "./threadOutbox.ts";
+import { enqueueNewChat, pendingTasksAtom as queuedTasksAtom, startThreadOutbox, threadPendingMessageAtom } from "./threadOutbox.ts";
 import { composerSettingsAtom, environmentProjects, environmentThreadShells } from "./threads.ts";
 
 /**
@@ -280,7 +256,7 @@ export function projectSettingsOf(config: ServerConfig | null, project: Environm
 /**
  * The model a new thread starts on when the composer has no pick, as apps/mobile resolves it:
  * the project's default, else the provider default, swapped for the fallback while its limit is
- * spent. The t3.json project file's overrides are not read.
+ * spent. The t2.json project file's overrides are not read.
  */
 export function defaultNewThreadModel(
   config: ServerConfig | null,

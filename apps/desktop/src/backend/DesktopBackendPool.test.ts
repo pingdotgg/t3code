@@ -3,6 +3,7 @@ import * as NetService from "@t2code/shared/Net";
 import { assert, describe, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import { DESKTOP_UPDATE_IN_PROGRESS_TTL_MS } from "@t2code/contracts";
+import * as NetService from "@t2code/shared/Net";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -199,6 +200,7 @@ function layerPool(
           updateCancellations: Stream.empty,
         }),
         DesktopBrowserHost.layer,
+        Layer.mock(NetService.NetService, {}),
         Layer.succeed(DesktopBackendConfiguration.DesktopBackendConfiguration, {
           resolvePrimary:
             options.resolvePrimary ??

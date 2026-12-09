@@ -1,16 +1,12 @@
-import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
+import { MACHINE_SYMBOLS } from "@t2code/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import {
-  isAtomCommandInterrupted,
-  runAtomCommand,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
-import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
-import { truncate } from "@t3tools/shared/String";
+import { errorDisplayMessage } from "@t2code/client-runtime/errors";
+import { isAtomCommandInterrupted, runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
+import { sourceControlClients } from "@t2code/client-runtime/source-control-clients";
+import { AuthFilesystemReadScope } from "@t2code/contracts/auth";
+import type { OrchestrationMessageContext } from "@t2code/contracts/composerContext";
+import { resolveEnvironmentMachineKind } from "@t2code/contracts/server";
+import { truncate } from "@t2code/shared/String";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, part, select } from "gt-i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -22,26 +18,10 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import {
-  type DraftAttachment,
-  draftAttachmentsAtom,
-  useDraftImportsPending,
-} from "../../state/composerAttachments.ts";
-import {
-  composerDraftsAtom,
-  forgetNewChatTarget,
-  setNewChatTarget,
-} from "../../state/composerDrafts.ts";
+import { type DraftAttachment, draftAttachmentsAtom, useDraftImportsPending } from "../../state/composerAttachments.ts";
+import { composerDraftsAtom, forgetNewChatTarget, setNewChatTarget } from "../../state/composerDrafts.ts";
 import { readEnvironmentReady } from "../../state/threadOutbox.ts";
-import {
-  type NewChatDraft,
-  newChatDraftAtom,
-  newChatReadyAtom,
-  resetNewChat,
-  sendNewChat,
-  startNewChat,
-  updateNewChat,
-} from "../../state/newChat.ts";
+import { type NewChatDraft, newChatDraftAtom, newChatReadyAtom, resetNewChat, sendNewChat, startNewChat, updateNewChat } from "../../state/newChat.ts";
 import { projectCloneAtom } from "../../state/projectClones.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";

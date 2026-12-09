@@ -1,32 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  ForwardCompatibleArray,
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  type RunId,
-} from "@t3tools/contracts/baseSchemas";
-import {
-  COMPOSER_CONTEXT_MAX_RECORDS,
-  OrchestrationMessageContext,
-  type ComposerContextRecord,
-} from "@t3tools/contracts/composerContext";
-import { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import {
-  mergeSavedDraftAttachments,
-  readSavedDrafts,
-  UnreadableSavedDraft,
-} from "@t3tools/client-runtime/state/saved-drafts";
-import {
-  collectComposerContextReferences,
-  replaceComposerContextReferences,
-} from "@t3tools/shared/composerContextReferences";
+import { ForwardCompatibleArray, EnvironmentId, ProjectId, ThreadId, type RunId } from "@t2code/contracts/baseSchemas";
+import { COMPOSER_CONTEXT_MAX_RECORDS, OrchestrationMessageContext, type ComposerContextRecord } from "@t2code/contracts/composerContext";
+import { ModelSelection } from "@t2code/contracts/modelSelection";
+import { RuntimeMode } from "@t2code/contracts/providerPolicy";
+import { mergeSavedDraftAttachments, readSavedDrafts, UnreadableSavedDraft } from "@t2code/client-runtime/state/saved-drafts";
+import { collectComposerContextReferences, replaceComposerContextReferences } from "@t2code/shared/composerContextReferences";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 
-import { t3Platform } from "../platform/native.ts";
+import { t2Platform } from "../platform/native.ts";
 import { discardAttachmentFiles, SavedDraftAttachment } from "./attachmentCache.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
@@ -138,7 +121,7 @@ function mergeNewChatPicks(
 }
 
 function load() {
-  loading ??= t3Platform()
+  loading ??= t2Platform()
     .readCacheFile(DRAFTS_FILE)
     .catch(() => undefined)
     .then((raw) => {

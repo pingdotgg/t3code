@@ -1,35 +1,23 @@
-import { threadErrorText } from "@t3tools/client-runtime/state/threads";
+import { threadErrorText } from "@t2code/client-runtime/state/threads";
 import { useAtomValue } from "@effect/atom-react";
-import {
-  downloadError,
-  downloadWithRetry,
-  filePreviewResponseSize,
-} from "@t3tools/client-runtime/file-preview";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
-import { voiceMessageDuration } from "@t3tools/shared/speech";
-import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
-import {
-  decodeFilePreviewText,
-  FILE_TEXT_PREVIEW_MAX_BYTES,
-  isFilePreviewDecodeError,
-} from "@t3tools/shared/filePreview";
+import { downloadError, downloadWithRetry, filePreviewResponseSize } from "@t2code/client-runtime/file-preview";
+import { formatAttachmentSize } from "@t2code/client-runtime/state/attachments";
+import { filePreviewDelimiter, parseDelimitedPreview } from "@t2code/shared/delimitedPreview";
+import { decodeFilePreviewText, FILE_TEXT_PREVIEW_MAX_BYTES, isFilePreviewDecodeError } from "@t2code/shared/filePreview";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, View } from "nitro-ui-renderer";
 
 import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
-import { copyText, randomUUID, t3Platform } from "../../platform/native.ts";
+import { copyText } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useShownAssetUrl } from "../../state/assets.ts";
-import { threadPendingMessageAtom } from "../../state/threadOutbox.ts";
-import { environmentThreadDetails } from "../../state/threads.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
@@ -41,13 +29,7 @@ import { attachmentViewer } from "./attachmentViewer.ts";
 import { AudioFilePreview } from "./AudioFilePreview.tsx";
 import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
 import { EpubFilePreview } from "./EpubFilePreview.tsx";
-import {
-  ExternalFilePreview,
-  FittedImage,
-  SystemFilePreview,
-  urlMenuItems,
-} from "./FilePreviews.tsx";
-import { HtmlFilePreview } from "./HtmlFilePreview.tsx";
+import { ExternalFilePreview, FittedImage, SystemFilePreview, urlMenuItems } from "./FilePreviews.tsx";
 import { PdfFilePreview } from "./PdfFilePreview.tsx";
 import { SourceView } from "./SourceView.tsx";
 import { SvgFilePreview } from "./SvgFilePreview.tsx";
@@ -97,7 +79,7 @@ const attachmentTextAtom = Atom.family((key: { readonly url: string; readonly ra
 
 /**
  * apps/mobile's AttachmentFileScreen: full rich in-app previews for attachments
- * (text/source, Markdown, CSV/TSV, SVG, pinch-zoomable images, PDF, Video, Audio, EPUB, HTML, ZIP).
+ * (text/source, Markdown, CSV/TSV, SVG, pinch-zoomable images, PDF, Video, Audio, EPUB, ZIP).
  */
 export function ThreadAttachmentScreen() {
   const params = useRoute().params as DetailRoutes["ThreadAttachment"];
@@ -144,7 +126,7 @@ function PendingRecording(
     if (!path) return;
     let disposed = false;
     const copy = `composer-attachments/${randomUUID()}.${path.endsWith(".m4a") ? "m4a" : "wav"}`;
-    const preview = t3Platform()
+    const preview = t2Platform()
       .copyCacheFile(path, copy)
       .catch(() => null);
     void preview.then((url) => {
@@ -152,7 +134,7 @@ function PendingRecording(
     });
     return () => {
       disposed = true;
-      void preview.then(() => t3Platform().removeCacheFiles(copy)).catch(() => undefined);
+      void preview.then(() => t2Platform().removeCacheFiles(copy)).catch(() => undefined);
     };
   }, [path]);
   const [opened, setOpened] = useState<Extract<AttachmentParams["attachment"], { id: string }>>();
@@ -247,10 +229,7 @@ function AttachmentContent(props: {
       ) : (
         <>
           <NavigationBar
-            title={{
-              text: voiceMessageDuration(attachment) === null ? attachment.name : m(msg("Audio")),
-              subtitle,
-            }}
+            title={{ text: attachment.name, subtitle }}
             menu={{
               title: m(msg("File actions")),
               items: urlMenuItems(url, m, {
