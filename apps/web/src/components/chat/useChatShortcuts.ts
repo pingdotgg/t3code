@@ -145,7 +145,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       event.stopPropagation();
       return;
     }
-    if (!input.enabled || isCommandPaletteOpen()) return;
+    if (!input.enabled || isCommandPaletteOpen(view)) return;
     const inSideChatPane = sideChatOwnerFor(event.target) !== null;
     const terminalFocusOwner = getTerminalFocusOwner(doc);
     if (event.defaultPrevented && terminalFocusOwner === null) return;
@@ -224,7 +224,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       event.defaultPrevented ||
       event.isComposing ||
       event.keyCode === 229 ||
-      isCommandPaletteOpen() ||
+      isCommandPaletteOpen(view) ||
       (sideChatOwnerFor(event.target) !== null) !== embedded
     )
       return;
@@ -236,7 +236,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     input.closeThreadFind();
   });
   const handleSideChatShortcut = useEffectEvent((event: KeyboardEvent, pane: HTMLElement) => {
-    if (event.defaultPrevented || isCommandPaletteOpen()) return;
+    if (event.defaultPrevented || isCommandPaletteOpen(view)) return;
     if (sideChatOwnerFor(event.target) !== pane || !isSideChatCommandTarget(event.target)) return;
     const command = resolveChatShortcutCommand(event, input.keybindings, input.scriptKeybindings, {
       matchCommand: (candidate) =>

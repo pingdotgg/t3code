@@ -69,7 +69,9 @@ A pop-out shows one thread's whole workspace: header, thread details, terminal a
 pop-out's chat is pinned to its thread and draws the same workspace. A side chat leaves its panels
 to its parent. A pop-out's panel leaves out the tabs that hold another conversation; they stay
 stored for the thread's return. Code that opens such a tab checks `isThreadPoppedOut()` first and
-opens the conversation's own page instead, or the click shows nothing.
+opens the conversation's own page instead, or the click shows nothing. Code that sends a link or a
+quote to a side chat's tab on its parent checks the side chat too: a side chat in its own window
+is the destination, and a pop-out's router raises that window.
 
 The app has one router, and its location is what the main window shows. A pop-out gets a router
 whose `navigate` asks for a place to be shown: in the window of the thread it names, or else in
