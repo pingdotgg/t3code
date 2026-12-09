@@ -105,11 +105,20 @@ export function sumThreadTotals(turns: ReadonlyArray<TurnLike>, fallbackModel: s
   } satisfies ThreadTotals;
 }
 
+// First-party entries win when several providers list the same bare model name.
+const FIRST_PARTY_PREFIXES = ["anthropic/", "openai/", "gemini/", "xai/", "vertex_ai/"];
+
+function prefixRank(key: string): number {
+  const rank = FIRST_PARTY_PREFIXES.findIndex((prefix) => key.startsWith(prefix));
+  return rank === -1 ? FIRST_PARTY_PREFIXES.length : rank;
+}
+
 /** Reads LiteLLM's public price document, the same shape T3's server prices usage from. */
 export function parsePriceTable(document: unknown): PriceTable {
   const table = new Map<string, ModelPrice>();
+  const aliases = new Map<string, { readonly rank: number; readonly price: ModelPrice }>();
   if (typeof document !== "object" || document === null) return table;
-  for (const [key, raw] of Object.entries(document)) {
+  for (const [rawKey, raw] of Object.entries(document)) {
     if (typeof raw !== "object" || raw === null) continue;
     const entry = raw as Record<string, unknown>;
     const input = entry.input_cost_per_token;
@@ -117,26 +126,45 @@ export function parsePriceTable(document: unknown): PriceTable {
     if (typeof input !== "number" || typeof output !== "number") continue;
     const read = entry.cache_read_input_token_cost;
     const write = entry.cache_creation_input_token_cost;
-    table.set(key.toLowerCase(), {
+    const price: ModelPrice = {
       input,
       output,
       cacheRead: typeof read === "number" ? read : null,
       cacheWrite: typeof write === "number" ? write : null,
-    });
+    };
+    const key = rawKey.toLowerCase();
+    table.set(key, price);
+    // Many models are only listed under a provider prefix, so also index the bare name.
+    const slash = key.lastIndexOf("/");
+    if (slash === -1) continue;
+    const bare = key.slice(slash + 1);
+    const rank = prefixRank(key);
+    if ((aliases.get(bare)?.rank ?? Infinity) > rank) aliases.set(bare, { rank, price });
+  }
+  for (const [bare, { price }] of aliases) {
+    if (!table.has(bare)) table.set(bare, price);
   }
   return table;
 }
 
+// Cursor names carry thinking, effort and speed suffixes the price table does not list.
+const CURSOR_VARIANT_SUFFIX =
+  /(?:-thinking)?(?:-(?:none|minimal|low|medium|high|xhigh|max))?(?:-fast)?$/u;
+
 export function lookupPrice(table: PriceTable, model: string): ModelPrice | null {
-  const id = model.toLowerCase();
-  const bare = id.includes("/") ? id.slice(id.lastIndexOf("/") + 1) : id;
+  const id = model.toLowerCase().trim();
+  const bracket = id.indexOf("[");
+  const unbracketed = bracket === -1 ? id : id.slice(0, bracket);
+  const bare = unbracketed.includes("/")
+    ? unbracketed.slice(unbracketed.lastIndexOf("/") + 1)
+    : unbracketed;
   const withoutDate = bare.replace(/-\d{8}$/u, "");
+  const withoutVariant = withoutDate.replace(/^cursor-/u, "").replace(CURSOR_VARIANT_SUFFIX, "");
   return (
-    table.get(id) ??
+    table.get(unbracketed) ??
     table.get(bare) ??
     table.get(withoutDate) ??
-    table.get(`anthropic/${bare}`) ??
-    table.get(`openai/${bare}`) ??
+    table.get(withoutVariant) ??
     null
   );
 }
