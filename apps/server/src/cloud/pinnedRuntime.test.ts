@@ -250,19 +250,14 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
     }),
   );
 
-  it.effect("reconnects an archive that trickles below the minimum rate", () =>
+  it.effect("reconnects a trickling archive and resumes it past the retry budget", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pinned-trickle-" });
-      const archive = new Uint8Array(4 * 1024 * 1024);
-      const checksums = yield* archiveHex(archive).pipe(
-        Effect.map((hex) => `${hex}  ${archiveName}\n`),
-      );
+      const slice = 128 * 1024;
+      const archive = new Uint8Array(32 * slice);
       const total = archive.length;
-      const byte = archive.slice(0, 1);
-      // A connection that never stalls but delivers one byte every ten seconds.
-      const trickle = Stream.fromEffectRepeat(Effect.sleep("10 seconds").pipe(Effect.as(byte)));
       const ranges: Array<string | undefined> = [];
       const requested = yield* Deferred.make<void>();
       const install = yield* ensurePinnedRuntimeInstalled({
@@ -274,14 +269,18 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
         arch: "x64",
         httpClient: HttpClient.make((request) => {
           if (request.url.endsWith("/SHA256SUMS")) {
-            return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(checksums)));
+            return archiveHex(archive).pipe(
+              Effect.map((hex) =>
+                HttpClientResponse.fromWeb(request, new Response(`${hex}  ${archiveName}\n`)),
+              ),
+            );
           }
           ranges.push(request.headers["range"]);
           Deferred.doneUnsafe(requested, Effect.void);
           const start = Number(/^bytes=(\d+)-$/.exec(request.headers["range"] ?? "")?.[1] ?? 0);
           const response = HttpClientResponse.fromWeb(
             request,
-            new Response("", {
+            new Response(null, {
               status: start > 0 ? 206 : 200,
               headers:
                 start > 0
@@ -289,21 +288,29 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
                   : { "content-length": `${total}` },
             }),
           );
+          // Every connection is slow: one 128 KiB slice each 20 seconds, never stalling.
+          const slices = Array.from({ length: (total - start) / slice }, (_, index) =>
+            archive.slice(start + index * slice, start + (index + 1) * slice),
+          );
+          const trickle = Stream.fromIterable(slices).pipe(
+            Stream.mapEffect((bytes) => Effect.sleep("20 seconds").pipe(Effect.as(bytes))),
+          );
           return Effect.succeed(Object.create(response, { stream: { value: trickle } }));
         }),
         runner: extractingRunner(fs, path),
         validate: () => Effect.void,
       }).pipe(Effect.forkScoped);
       yield* Deferred.await(requested);
-      // Four attempts of one window each, plus the 2, 4, and 8 second backoffs.
-      yield* TestClock.adjust(Duration.minutes(10));
-      assert.isDefined(install.pollUnsafe(), "a trickling download must give up");
-      const error = yield* Fiber.join(install).pipe(Effect.flip);
-      assert.instanceOf(error, PinnedRuntimeInstallError);
-      assert.equal(error.step, "downloading the t3 release archive");
-      assert.equal(ranges.length, 4);
-      assert.isUndefined(ranges[0]);
-      assert.isTrue(ranges.slice(1).every((range) => range?.startsWith("bytes=") === true));
+      yield* TestClock.adjust(Duration.minutes(15));
+      const installed = yield* Fiber.join(install);
+      assert.equal(yield* fs.readFileString(installed.sentinelPath), `${version}\n`);
+      // Four slices per one-minute window, so eight connections, each resuming the last.
+      assert.deepEqual(
+        ranges,
+        Array.from({ length: 8 }, (_, index) =>
+          index === 0 ? undefined : `bytes=${index * 4 * slice}-`,
+        ),
+      );
     }),
   );
 
