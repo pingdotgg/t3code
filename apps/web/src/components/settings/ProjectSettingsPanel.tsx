@@ -14,10 +14,10 @@ import {
   useProjectGroupUpdate,
   type ProjectGroupUpdate,
 } from "../../hooks/useProjectGroupUpdate";
-import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
+import { Link, Navigate, useLocation, useNavigate } from "@tanstack/react-router";
 import { InfoIcon, Trash2Icon } from "lucide-react";
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
-import { T, useGT, useMessages, plural, part } from "gt-react";
+import { T, useGT, useMessages, plural, part, Var } from "gt-react";
 
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { releaseProjectDraftUploads } from "../../lib/composerDraftUploads";
@@ -280,6 +280,9 @@ function ProjectDetail({
   const editableIds = useEnvironmentsWithScope(allMembers, AuthOrchestrationOperateScope);
   const canEditGroup = group.memberProjects.every((member) =>
     editableIds.has(member.environmentId),
+  );
+  const offlineMember = group.memberProjects.find(
+    (member) => environmentById.get(member.environmentId)?.connection.phase !== "connected",
   );
   const filePickerProject =
     group.memberProjects.find(
@@ -554,9 +557,20 @@ function ProjectDetail({
         <SettingsSection id="project-overview" title={gt`Project`} hideTitle>
           {!canEditGroup ? (
             <p className="px-3 py-2 text-sm text-muted-foreground sm:px-4">
-              {group.memberProjects.length > 1
-                ? gt`Shared settings require permission to change every checkout in this group.`
-                : gt`This connection cannot change this project.`}
+              {offlineMember ? (
+                <T>
+                  <Var>{offlineMember.environmentLabel ?? gt`This environment`}</Var> is offline, so
+                  this project cannot be changed. Reconnect or remove it in{" "}
+                  <Link to="/settings/connections" className="underline underline-offset-2">
+                    Environments
+                  </Link>
+                  .
+                </T>
+              ) : group.memberProjects.length > 1 ? (
+                gt`Shared settings require permission to change every checkout in this group.`
+              ) : (
+                gt`This connection cannot change this project.`
+              )}
             </p>
           ) : null}
           <SettingsRow

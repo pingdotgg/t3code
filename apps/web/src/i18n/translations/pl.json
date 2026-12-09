@@ -19331,6 +19331,14 @@
   "8ae0bbf23e82945a": "Checkouty",
   "93b7ec1b229a1891": "Ustawienia współdzielone wymagają uprawnienia do zmiany każdego checkoutu w tej grupie.",
   "89d42b4f72b4fa15": "To połączenie nie może zmieniać tego projektu.",
+  "51193c00b6c7443c": "To środowisko",
+  "e540c4472dc7a82d": [
+    { "i": 1, "v": "v" },
+    " jest offline, więc tego projektu nie można zmienić. Połącz je ponownie lub usuń w sekcji",
+    " ",
+    { "t": "Link", "i": 2, "c": "Środowiska" },
+    "."
+  ],
   "1381f649a54865d2": "Nazwa",
   "82b10d50406f35b8": "Współdzielona nazwa tej grupy projektów w panelu bocznym i listach wątków.",
   "5c0bce378e4ca231": "Resetuj nazwę projektu do wartości domyślnej",

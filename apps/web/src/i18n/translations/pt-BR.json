@@ -17940,6 +17940,14 @@
   "8ae0bbf23e82945a": "Checkouts",
   "93b7ec1b229a1891": "As configurações compartilhadas exigem permissão para alterar todos os checkouts deste grupo.",
   "89d42b4f72b4fa15": "Esta conexão não pode alterar este projeto.",
+  "51193c00b6c7443c": "Este ambiente",
+  "e540c4472dc7a82d": [
+    { "i": 1, "v": "v" },
+    " está offline, então este projeto não pode ser alterado. Reconecte ou remova em",
+    " ",
+    { "t": "Link", "i": 2, "c": "Ambientes" },
+    "."
+  ],
   "1381f649a54865d2": "Nome",
   "82b10d50406f35b8": "O nome compartilhado deste grupo de projetos na barra lateral e nas listas de threads.",
   "5c0bce378e4ca231": "Redefinir o nome do projeto para o padrão",

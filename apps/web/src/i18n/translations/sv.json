@@ -17802,6 +17802,14 @@
   "8ae0bbf23e82945a": "Utcheckningar",
   "93b7ec1b229a1891": "Gemensamma inställningar kräver behörighet att ändra varje utcheckning i gruppen.",
   "89d42b4f72b4fa15": "Den här anslutningen kan inte ändra projektet.",
+  "51193c00b6c7443c": "Den här miljön",
+  "e540c4472dc7a82d": [
+    { "i": 1, "v": "v" },
+    " är offline, så projektet kan inte ändras. Återanslut eller ta bort den under",
+    " ",
+    { "t": "Link", "i": 2, "c": "Miljöer" },
+    "."
+  ],
   "1381f649a54865d2": "Namn",
   "82b10d50406f35b8": "Det gemensamma namnet för projektgruppen i sidofältet och trådlistorna.",
   "5c0bce378e4ca231": "Återställ projektnamn till standard",

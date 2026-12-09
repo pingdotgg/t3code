@@ -17985,6 +17985,14 @@
   "8ae0bbf23e82945a": "Checkouts",
   "93b7ec1b229a1891": "Gemeinsame Einstellungen erfordern die Berechtigung, jeden Checkout in dieser Gruppe zu ändern.",
   "89d42b4f72b4fa15": "Diese Verbindung kann dieses Projekt nicht ändern.",
+  "51193c00b6c7443c": "Diese Umgebung",
+  "e540c4472dc7a82d": [
+    { "i": 1, "v": "v" },
+    " ist offline, daher kann dieses Projekt nicht geändert werden. Verbinde sie erneut oder entferne sie unter",
+    " ",
+    { "t": "Link", "i": 2, "c": "Umgebungen" },
+    "."
+  ],
   "1381f649a54865d2": "Name",
   "82b10d50406f35b8": "Der gemeinsame Name dieser Projektgruppe in der Seitenleiste und in Thread-Listen.",
   "5c0bce378e4ca231": "Projektname auf Standard zurücksetzen",

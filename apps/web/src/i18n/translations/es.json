@@ -17902,6 +17902,14 @@
   "8ae0bbf23e82945a": "Checkouts",
   "93b7ec1b229a1891": "Los ajustes compartidos requieren permiso para cambiar todos los checkouts de este grupo.",
   "89d42b4f72b4fa15": "Esta conexión no puede cambiar este proyecto.",
+  "51193c00b6c7443c": "Este entorno",
+  "e540c4472dc7a82d": [
+    { "i": 1, "v": "v" },
+    " está sin conexión, así que este proyecto no se puede cambiar. Vuelve a conectarlo o quítalo en",
+    " ",
+    { "t": "Link", "i": 2, "c": "Entornos" },
+    "."
+  ],
   "1381f649a54865d2": "Nombre",
   "82b10d50406f35b8": "El nombre compartido de este grupo de proyectos en la barra lateral y en las listas de hilos.",
   "5c0bce378e4ca231": "Restablecer el nombre del proyecto al valor predeterminado",

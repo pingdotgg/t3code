@@ -109,6 +109,11 @@ export function DraftHeroHeadline({
         ] as const,
     ),
   );
+  const connectedEnvironmentIds = new Set(
+    environments
+      .filter((environment) => environment.connection.phase === "connected")
+      .map((environment) => environment.environmentId),
+  );
   const projectPickerEntries = buildSidebarProjectPickerEntries({
     groups: pickableProjectGroups(projectGroups),
     preferredProjectRef: activeProjectRef,
@@ -300,6 +305,11 @@ export function DraftHeroHeadline({
                 >
                   <DraftProjectName value={item.label} />
                 </SharedTooltipTrigger>
+                {entry && !connectedEnvironmentIds.has(entry.targetProject.environmentId) ? (
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    <T>Offline</T>
+                  </span>
+                ) : null}
                 {entry && canPinProjectGroup(entry.group) ? (
                   <ProjectPinButton
                     name={entry.group.displayName}

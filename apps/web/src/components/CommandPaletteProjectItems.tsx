@@ -20,6 +20,8 @@ export interface CommandPaletteProjectLocation {
   readonly kind: "local" | "remote";
   readonly label: string;
   readonly machine: EnvironmentMachineKind;
+  /** Not connected now, so its projects are the cached copy. */
+  readonly offline: boolean;
 }
 
 interface ProjectItemsInput {
@@ -127,6 +129,7 @@ function ProjectLocationDescription(props: {
     kind: "remote",
     label: gt({ context: "machine location" })`Remote`,
     machine: "server",
+    offline: true,
   };
   return (
     <span className="flex min-w-0 items-center gap-1">
@@ -149,6 +152,14 @@ function ProjectLocationDescription(props: {
         <span className="truncate">{location.label}</span>
       </span>
       <CommandPaletteMetaDot />
+      {location.offline ? (
+        <>
+          <span className="shrink-0">
+            <T>Offline</T>
+          </span>
+          <CommandPaletteMetaDot />
+        </>
+      ) : null}
       <span className="min-w-0 flex-1 truncate">{props.workspaceRoot}</span>
     </span>
   );

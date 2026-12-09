@@ -17992,6 +17992,14 @@
   "8ae0bbf23e82945a": "Checkouts",
   "93b7ec1b229a1891": "Les paramètres partagés nécessitent l’autorisation de modifier chaque checkout de ce groupe.",
   "89d42b4f72b4fa15": "Cette connexion ne peut pas modifier ce projet.",
+  "51193c00b6c7443c": "Cet environnement",
+  "e540c4472dc7a82d": [
+    { "i": 1, "v": "v" },
+    " est hors ligne, ce projet ne peut donc pas être modifié. Reconnectez-le ou supprimez-le dans",
+    " ",
+    { "t": "Link", "i": 2, "c": "Environnements" },
+    "."
+  ],
   "1381f649a54865d2": "Nom",
   "82b10d50406f35b8": "Le nom commun de ce groupe de projets dans la barre latérale et les listes de fils.",
   "5c0bce378e4ca231": "Réinitialiser le nom du projet à la valeur par défaut",

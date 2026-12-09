@@ -37,6 +37,7 @@ export function useEnvironmentLookups() {
               ? gt`${{ label: environment.label }} (Local)`
               : environment.label,
           machine: resolveEnvironmentMachineKind(environment.serverConfig),
+          offline: environment.connection.phase !== "connected",
         },
       ] as const;
     }),
