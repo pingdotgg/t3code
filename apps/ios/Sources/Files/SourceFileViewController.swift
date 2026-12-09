@@ -221,7 +221,9 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         if #available(iOS 26, *) { config = .prominentGlass() }
         else { config = .filled() }
         config.cornerStyle = .capsule
+        config.titleLineBreakMode = .byTruncatingTail
         button.configuration = config
+        button.setContentCompressionResistancePriority(.init(999), for: .horizontal)
         for dimension in [button.widthAnchor, button.heightAnchor] {
             let minimum = dimension.constraint(greaterThanOrEqualToConstant: 44)
             minimum.priority = .init(999)
@@ -438,6 +440,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }
 
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        if edit != nil, size.width != view.bounds.width { text.finishTypingGroup() }
         if needsRecovery || writing != nil { persist(immediate: true) }
         super.viewWillTransition(to: size, with: coordinator)
     }
@@ -1379,25 +1382,25 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     private func placeEditorAction(_ button: UIBarButtonItem) {
         // The Duo status area shares the bar on the cover and in the trailing pane.
-        let narrow = (navigationController as? ThreadTools)?.source?.workspace?.hasHinge == true
-            && view.bounds.width < 560
+        let compact = view.bounds.width < 560
+        let sharesBar = compact && (navigationController as? ThreadTools)?.source?.workspace?.hasHinge == true
         if button === saveButton, let control = button.customView as? UIButton {
             let title: String
             let symbol: String?
             var suffix: String?
             if operation == .sending {
                 title = String(localized: "Saving…")
-                symbol = narrow ? "hourglass" : nil
+                symbol = compact ? "hourglass" : nil
             } else if showsDone {
                 title = String(localized: "Done")
                 symbol = "checkmark"
             } else if agentWorking || (policy != .ask && policy != .replace) {
                 title = String(localized: "Save Copy…")
-                symbol = narrow ? "plus.square.on.square" : nil
+                symbol = compact ? "plus.square.on.square" : nil
             } else {
                 title = policy == .ask ? String(localized: "Save…") : String(localized: "Save")
-                symbol = narrow ? "square.and.arrow.down" : nil
-                if narrow, policy == .ask { suffix = "…" }
+                symbol = sharesBar ? "square.and.arrow.down" : nil
+                if sharesBar, policy == .ask { suffix = "…" }
             }
             // UIKit fades native bar item titles out before replacing them, even during a fast save.
             if control.accessibilityLabel != title || (control.configuration?.image != nil) != (symbol != nil) {
@@ -1411,6 +1414,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                     control.accessibilityLabel = title
                     control.accessibilityIdentifier = operation == .sending ? "file.saving" : showsDone ? "file.done" : "file.save"
                     control.accessibilityTraits = operation == .sending ? .staticText : .button
+                    // A pinned custom item can keep the checkmark's width when its title changes.
+                    control.sizeToFit()
                     control.layoutIfNeeded()
                 }
             }
@@ -1418,8 +1423,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         // UIKit ignores hidesSharedBackground in a group with multiple items.
         // Pin Save alone so it stays full size and Done can yield to the filename.
         var groups: [UIBarButtonItemGroup] = []
-        if canEditDraft, view.bounds.width >= 560, visibleKeys == nil { groups.append(historyGroup) }
-        if !narrow && ((button === saveButton && !showsDone) || button === copiesButton) { groups.append(doneGroup) }
+        if canEditDraft, !compact, visibleKeys == nil { groups.append(historyGroup) }
+        if !sharesBar && ((button === saveButton && !showsDone) || button === copiesButton) { groups.append(doneGroup) }
         let changed = navigationItem.trailingItemGroups != groups
         let pin = navigationItem.pinnedTrailingGroup?.barButtonItems.last !== button
         guard changed || pin else { return }
