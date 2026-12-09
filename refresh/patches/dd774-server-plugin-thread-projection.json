@@ -1,0 +1,7 @@
+{
+  "id": "dd774-server-plugin-thread-projection",
+  "upstreamPath": "apps/server/src/orchestration-v2/ProjectionStore.ts",
+  "summary": "Project plugin origin into native thread shells.",
+  "reason": "Snapshot and incremental shell readers need the same provenance.",
+  "exitCondition": "Remove when upstream native threads support server-stamped plugin provenance in the thread read model."
+}

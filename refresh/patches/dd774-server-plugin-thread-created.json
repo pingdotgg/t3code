@@ -1,0 +1,7 @@
+{
+  "id": "dd774-server-plugin-thread-created",
+  "upstreamPath": "apps/server/src/orchestration-v2/Orchestrator.ts",
+  "summary": "Carry plugin origin in the native thread creation event.",
+  "reason": "Native thread metadata is stored with its creation event.",
+  "exitCondition": "Remove when upstream native threads support server-stamped plugin provenance in the thread read model."
+}

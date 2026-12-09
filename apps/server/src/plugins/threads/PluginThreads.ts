@@ -3,6 +3,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -66,6 +67,15 @@ class PluginThreadResultUnavailable extends Schema.TaggedError<
   }
 }
 
+class PluginDeactivated extends Schema.TaggedError<
+  PluginDeactivated,
+  { readonly brand: unique symbol }
+>()("PluginDeactivated", { pluginId: Schema.String }) {
+  override get message() {
+    return "插件已停用";
+  }
+}
+
 const make = Effect.gen(function* () {
   const launches = yield* ThreadLaunch.ThreadLaunchService;
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -73,6 +83,17 @@ const make = Effect.gen(function* () {
   const providers = yield* ProviderRegistry.ProviderRegistry;
   const settings = yield* ServerSettings.ServerSettingsService;
   const digest = yield* Digest.Digest;
+  const pending = new Map<
+    string,
+    { readonly deactivated: Deferred.Deferred<never, PluginDeactivated>; waiters: number }
+  >();
+
+  const releasePlugin = Effect.fn("PluginThreads.releasePlugin")(function* (pluginId: string) {
+    const group = pending.get(pluginId);
+    if (group === undefined) return;
+    pending.delete(pluginId);
+    yield* Deferred.fail(group.deactivated, new PluginDeactivated({ pluginId }));
+  });
 
   const start: PluginThreads["Service"]["start"] = Effect.fn("PluginThreads.start")(
     function* (pluginId, input) {
@@ -117,6 +138,7 @@ const make = Effect.gen(function* () {
         initialMessage: { messageId, text: input.prompt, attachments: [], outputSchema },
         createdBy: "system",
         creationSource: "server",
+        pluginOrigin: { pluginId },
       });
       const run = launched.projection.runs.find(
         (candidate) => candidate.userMessageId === messageId,
@@ -208,9 +230,27 @@ const make = Effect.gen(function* () {
       });
       return Effect.raceFirst(abort, wait);
     },
+    (wait, pluginId) =>
+      Effect.acquireUseRelease(
+        Effect.sync(() => {
+          const group = pending.get(pluginId) ?? {
+            deactivated: Deferred.makeUnsafe<never, PluginDeactivated>(),
+            waiters: 0,
+          };
+          group.waiters += 1;
+          pending.set(pluginId, group);
+          return group;
+        }),
+        (group) => Effect.raceFirst(Deferred.await(group.deactivated), wait),
+        (group) =>
+          Effect.sync(() => {
+            group.waiters -= 1;
+            if (group.waiters === 0 && pending.get(pluginId) === group) pending.delete(pluginId);
+          }),
+      ),
   );
 
-  return PluginThreads.of({ ...threadStubs, start, result });
+  return PluginThreads.of({ ...threadStubs, start, result, releasePlugin });
 });
 
 export const layer = Layer.effect(PluginThreads, make);

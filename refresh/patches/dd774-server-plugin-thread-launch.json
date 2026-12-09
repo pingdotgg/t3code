@@ -1,0 +1,7 @@
+{
+  "id": "dd774-server-plugin-thread-launch",
+  "upstreamPath": "apps/server/src/orchestration-v2/ThreadLaunchService.ts",
+  "summary": "Forward the optional plugin origin on native thread creation.",
+  "reason": "The plugin host uses the same launch service and command receipts as other callers.",
+  "exitCondition": "Remove when upstream native threads support server-stamped plugin provenance in the thread read model."
+}

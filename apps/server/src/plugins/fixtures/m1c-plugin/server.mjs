@@ -8,6 +8,7 @@ const defaultRoutes = {
   "/abort-result": "abortResult",
   "/hold-replay": "holdReplay",
   "/release-replay": "releaseReplay",
+  "/wait-started": "waitStarted",
   "/generate": "generate",
   "/register": "register",
   "/dispose-tool": "disposeTool",
@@ -25,6 +26,8 @@ async function capture(call) {
 
 export async function activate(ctx) {
   const replayGate = Promise.withResolvers();
+  const replayStarted = Promise.withResolvers();
+  const resultStarted = Promise.withResolvers();
   const scenario = JSON.parse(
     await NodeFSP.readFile(new URL("./scenario.json", import.meta.url), "utf8"),
   );
@@ -58,7 +61,11 @@ export async function activate(ctx) {
   const handlers = {
     config: () => ctx.config,
     start: async (request) => ctx.threads.start(await request.json()),
-    result: async (request) => ctx.threads.result(await request.json()),
+    result: async (request) => {
+      const result = ctx.threads.result(await request.json());
+      resultStarted.resolve();
+      return result;
+    },
     abortResult: async (request) => {
       const turn = await request.json();
       const controller = new AbortController();
@@ -66,8 +73,15 @@ export async function activate(ctx) {
       queueMicrotask(() => controller.abort());
       return result;
     },
-    holdReplay: () => replayGate.promise,
+    holdReplay: () => {
+      replayStarted.resolve();
+      return replayGate.promise;
+    },
     releaseReplay: () => replayGate.resolve(),
+    waitStarted: async () => {
+      await Promise.all([replayStarted.promise, resultStarted.promise]);
+      return true;
+    },
     generate: async (request) => ctx.textGeneration.generate(await request.json()),
     register: async (request) => register(await request.json()),
     disposeTool: async (request) => {

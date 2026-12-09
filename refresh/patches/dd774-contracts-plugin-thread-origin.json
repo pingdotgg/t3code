@@ -1,0 +1,7 @@
+{
+  "id": "dd774-contracts-plugin-thread-origin",
+  "upstreamPath": "packages/contracts/src/orchestrationV2.ts",
+  "summary": "Describe optional plugin origin on native thread creation and read models.",
+  "reason": "Persist the plugin ID with the thread while preserving older records and clients.",
+  "exitCondition": "Remove when upstream native threads support server-stamped plugin provenance in the thread read model."
+}

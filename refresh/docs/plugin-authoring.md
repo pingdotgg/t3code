@@ -49,6 +49,8 @@ const result = await ctx.threads.result(turn, { signal: request.signal });
 
 `ctx.threads.result` waits for the turn to finish. A completed result contains the last assistant `reply`, the submitted `output` when available, and `usage` when the provider reported token counts. Aborting `signal` ends that call while the turn continues. Use the same turn IDs to wait again.
 
+A thread started by a plugin carries its plugin ID in the native thread read model. Deactivation, reactivation, and uninstall reject that plugin's outstanding result waits with `插件已停用`. The threads remain available in Refresh and any running turns continue.
+
 ## `ctx.textGeneration`
 
 Call `ctx.textGeneration.generate({ prompt, projectId?, model? })` for a one-off

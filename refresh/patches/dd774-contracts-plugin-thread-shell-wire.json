@@ -1,0 +1,7 @@
+{
+  "id": "dd774-contracts-plugin-thread-shell-wire",
+  "upstreamPath": "packages/contracts/src/orchestrationV2ShellWire.ts",
+  "summary": "Keep optional plugin origin on compact thread shells.",
+  "reason": "The native thread list uses the compact shell over HTTP and WebSocket.",
+  "exitCondition": "Remove when upstream native threads support server-stamped plugin provenance in the thread read model."
+}

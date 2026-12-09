@@ -40,6 +40,26 @@ const toolDefinition = {
   },
 };
 
+const replayAgent = new URL("../fixtures/m1c-plugin/thread-replay.mjs", import.meta.url);
+const createReplayProject = async ({
+  post,
+  stateDir,
+}: Pick<Parameters<Parameters<typeof withHost>[2]>[0], "post" | "stateDir">) => {
+  const project = await post("/api/projects/mutate", {
+    type: "project.create",
+    commandId: "create-m1c-fixture-project",
+    projectId: turnRequest.projectId,
+    title: "Fixture Project",
+    workspaceRoot: `${stateDir}/fixture-project`,
+    createWorkspaceRootIfMissing: true,
+    defaultModelSelection: {
+      instanceId: ProviderInstanceId.make("pluginReplay"),
+      model: "plugin-turn",
+    },
+  });
+  expect(project.status).toBe(200);
+};
+
 describe("M1c scenarios index", () => {
   it("exposes the capability facades during activation and passes exact route matches", () =>
     withHost(
@@ -161,16 +181,7 @@ describe("M1c scenarios index", () => {
       "0.1.0",
       [fixture],
       async ({ get, post, restart, stateDir }) => {
-        const project = await post("/api/projects/mutate", {
-          type: "project.create",
-          commandId: "create-m1c-fixture-project",
-          projectId: turnRequest.projectId,
-          title: "Fixture Project",
-          workspaceRoot: `${stateDir}/fixture-project`,
-          createWorkspaceRootIfMissing: true,
-          defaultModelSelection: { instanceId: "pluginReplay", model: "plugin-turn" },
-        });
-        expect(project.status).toBe(200);
+        await createReplayProject({ post, stateDir });
         const input = {
           ...turnRequest,
           outputSchema: {
@@ -220,17 +231,60 @@ describe("M1c scenarios index", () => {
 
         await restart();
         expect(await start()).toEqual(first);
-        const shell = decodeShellSnapshot(await (await get("/api/orchestration/shell")).json());
+        const shell = decodeShellSnapshot(
+          await (await get("/api/orchestration/shell?compactShell=1&compactIds=1")).json(),
+        );
         expect(
           shell.threads.filter((thread) => thread.projectId === turnRequest.projectId),
-        ).toMatchObject([{ id: turn.threadId, title: turnRequest.title }]);
+        ).toMatchObject([
+          {
+            id: turn.threadId,
+            title: turnRequest.title,
+            createdBy: "system",
+            pluginOrigin: { pluginId: fixture.id },
+          },
+        ]);
         const completed = await snapshot();
+        expect(completed.thread).toMatchObject({
+          createdBy: "system",
+          pluginOrigin: { pluginId: fixture.id },
+        });
         expect(completed.messages.filter((message) => message.role === "user")).toMatchObject([
           { text: turnRequest.prompt, id: completed.runs[0]?.userMessageId },
         ]);
         expect(completed.runs).toMatchObject([{ id: turn.turnId, status: "completed" }]);
       },
-      { replayAgent: new URL("../fixtures/m1c-plugin/thread-replay.mjs", import.meta.url) },
+      { replayAgent },
+    ));
+
+  it("S7: deactivating the plugin releases its result wait and leaves the native turn running", () =>
+    withHost(
+      "0.1.0",
+      [fixture],
+      async ({ get, post, stateDir }) => {
+        await createReplayProject({ post, stateDir });
+        const { result: turn } = decodeStarted(
+          await (await post(route("start"), turnRequest)).json(),
+        );
+        const pendingResult = post(route("result"), turn);
+        expect(await (await get(route("wait-started"))).json()).toEqual({ result: true });
+
+        expect((await post(pluginHostActionPath(fixture.id, "disable"))).status).toBe(204);
+        expect(await (await pendingResult).json()).toEqual({ error: "插件已停用" });
+
+        const path = `/api/orchestration/threads/${encodeURIComponent(turn.threadId)}`;
+        const { projection } = decodeSnapshot(await (await get(path)).json());
+        expect(projection.runs).toMatchObject([{ id: turn.turnId, status: "running" }]);
+        const shell = decodeShellSnapshot(await (await get("/api/orchestration/shell")).json());
+        expect(shell.threads).toContainEqual(
+          expect.objectContaining({
+            id: turn.threadId,
+            activeRunId: turn.turnId,
+            latestRunStopRequested: false,
+          }),
+        );
+      },
+      { replayAgent },
     ));
 
   it.fails("S7: start rejects a missing project with a project error", () =>
