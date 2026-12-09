@@ -93,6 +93,7 @@ import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
+import { windowsKillJob } from "../../process/windowsJob.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { applyClaudePromptEffortPrefix } from "@t3tools/shared/model";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
@@ -1978,6 +1979,14 @@ export const layerQueryRunner: Layer.Layer<
             signal: spawnOptions.signal,
             windowsHide: true,
           });
+          // No agent scope or process group here: the job holds what the CLI starts, including
+          // a `nohup … &` job whose shell has exited, and ends it when the CLI exits.
+          const holdInJob = (pid: number) => {
+            const endJob = windowsKillJob(pid);
+            if (endJob !== undefined) child.once("exit", endJob);
+          };
+          if (child.pid !== undefined) holdInJob(child.pid);
+          else child.once("spawn", () => child.pid !== undefined && holdInJob(child.pid));
           child.stderr.setEncoding("utf8").on("data", (chunk: string) => options.stderr?.(chunk));
           return child;
         });
