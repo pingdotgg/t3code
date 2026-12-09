@@ -93,6 +93,9 @@ export function buildPrContentPrompt(input: PrContentPromptInput) {
   const changeRequestTemplate = input.changeRequestTemplate?.trim();
   const threadContext = input.threadContext?.trim();
   const producedBy = input.producedBy ?? [];
+  // Presets carry instructions too, but only the user's own may replace the default body format.
+  const hasUserInstructions =
+    input.policy?.kind === "custom" && Boolean(input.policy.changeRequestInstructions?.trim());
   const bodyRules = changeRequestTemplate
     ? [
         "- body must be markdown and follow the repository change request template structure",
@@ -100,11 +103,16 @@ export function buildPrContentPrompt(input: PrContentPromptInput) {
         "- drop HTML comments from the template in the generated body",
         "- keep the template's markdown structure",
       ]
-    : [
-        "- body must be markdown and include headings '## Summary' and '## Testing'",
-        "- under Summary, provide short bullet points",
-        "- under Testing, include bullet points with concrete checks or 'Not run' where appropriate",
-      ];
+    : hasUserInstructions
+      ? [
+          "- by default, the body is markdown with headings '## Summary' (short bullet points) and '## Testing' (bullet points with concrete checks or 'Not run' where appropriate)",
+          "- follow the additional instructions below; where they conflict with this default body format, including asking for an empty body, they win",
+        ]
+      : [
+          "- body must be markdown and include headings '## Summary' and '## Testing'",
+          "- under Summary, provide short bullet points",
+          "- under Testing, include bullet points with concrete checks or 'Not run' where appropriate",
+        ];
   const prompt = [
     "You write source control change request content.",
     "This is a new writing task, not a continuation of the supplied conversation.",

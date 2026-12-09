@@ -80,12 +80,37 @@ export class LegacyDatabaseHasUnmigratedRecordsError extends Schema.TaggedError<
   }
 }
 
+// Pick the unit after rounding, so a size just under 1 GiB reads "1.00 GiB", not "1024.0 MiB".
+export const formatDatabaseBytes = (bytes: number) => {
+  const mebibytes = (bytes / 1024 ** 2).toFixed(1);
+  const kibibytes = Math.ceil(bytes / 1024);
+  return Number(mebibytes) >= 1024
+    ? `${(bytes / 1024 ** 3).toFixed(2)} GiB`
+    : kibibytes >= 1024
+      ? `${mebibytes} MiB`
+      : `${kibibytes} KiB`;
+};
+
 export class DiskSpaceCheckError extends Schema.TaggedError<DiskSpaceCheckError>()(
   "DiskSpaceCheckError",
   { path: Schema.String, cause: Schema.Defect() },
 ) {
   override get message() {
     return "Could not check free disk space.";
+  }
+}
+
+export class DatabaseInsufficientSpaceError extends Schema.TaggedError<DatabaseInsufficientSpaceError>()(
+  "DatabaseInsufficientSpaceError",
+  {
+    path: Schema.String,
+    directory: Schema.String,
+    neededBytes: Schema.Number,
+    freeBytes: Schema.Number,
+  },
+) {
+  override get message() {
+    return `Reclaiming needs ${formatDatabaseBytes(this.neededBytes)} of free disk space in ${this.directory}. ${formatDatabaseBytes(this.freeBytes)} is free.`;
   }
 }
 
@@ -401,7 +426,11 @@ export const reclaimSpaceShortfall = Effect.fn("DatabaseMaintenance.reclaimSpace
   function* (databasePath: string, liveBytes: number) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const databaseDirectory = path.dirname(databasePath);
+    // SQLite keeps the VACUUM copy and WAL beside the resolved file, not beside a symlink to it.
+    const resolvedPath = yield* fs
+      .realPath(databasePath)
+      .pipe(Effect.orElseSucceed(() => databasePath));
+    const databaseDirectory = path.dirname(resolvedPath);
     const tempDirectory = yield* sqliteTempDirectory;
     const copyBytes = Math.ceil(liveBytes * 1.1);
     const [databaseFree, tempFree, databaseDevice, tempDevice] = yield* Effect.all([
@@ -412,10 +441,14 @@ export const reclaimSpaceShortfall = Effect.fn("DatabaseMaintenance.reclaimSpace
     ]);
     if (databaseDevice === tempDevice) {
       return databaseFree < 2 * copyBytes
-        ? { neededBytes: 2 * copyBytes, freeBytes: databaseFree }
+        ? { neededBytes: 2 * copyBytes, freeBytes: databaseFree, directory: databaseDirectory }
         : null;
     }
-    if (databaseFree < copyBytes) return { neededBytes: copyBytes, freeBytes: databaseFree };
-    return tempFree < copyBytes ? { neededBytes: copyBytes, freeBytes: tempFree } : null;
+    if (databaseFree < copyBytes) {
+      return { neededBytes: copyBytes, freeBytes: databaseFree, directory: databaseDirectory };
+    }
+    return tempFree < copyBytes
+      ? { neededBytes: copyBytes, freeBytes: tempFree, directory: tempDirectory }
+      : null;
   },
 );

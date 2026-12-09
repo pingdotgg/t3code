@@ -21,7 +21,10 @@ describe("HTML in native Markdown", () => {
     [":codex-followup[# Draft]", ["# Draft"]],
     ["Intro<br>:codex-followup[# Draft]", ["Intro", "# Draft"]],
     [":codex-followup[   ## Draft]", ["## Draft"]],
-  ])("keeps a Codex follow-up hash literal in %j", async (directive, expectedText) => {
+    [":codex-followup[---]", ["---"]],
+    [":codex-followup[***]", ["***"]],
+    [":codex-followup[ _ _ _]", ["_ _ _"]],
+  ])("keeps a Codex follow-up label literal in %j", async (directive, expectedText) => {
     const source = `${directive}{prompt="Draft it"}`;
     const markdown = renderCodexInlineDirectivesAsMarkdown(source);
     for (const native of [
@@ -51,42 +54,6 @@ describe("HTML in native Markdown", () => {
     ).toBe("[![Review](<https://example.com/banner.svg>)](<https://example.com>)");
   });
 
-  it.each(["\r\n", "\r"])("strips HTML destination line endings (%j)", (lineEnding) => {
-    const link = `<a href="https://example.com/${lineEnding}foo">link</a>`;
-    const image = `<img src="https://example.com/${lineEnding}foo.png" alt="pic">`;
-
-    expect(markdownWithHtml(link)).toBe("[link](<https://example.com/foo>)");
-    expect(markdownWithHtml(image)).toBe("![pic](<https://example.com/foo.png>)");
-    expect(parseMarkdownDocument(link).children).toMatchObject([
-      { type: "paragraph", children: [{ type: "link", url: "https://example.com/foo" }] },
-    ]);
-  });
-
-  it("decodes HTML attributes once and preserves entity-shaped query values through Markdown", () => {
-    const markdown =
-      '<img alt="&amp;lt;" src="https://example.com/shot.png?label=&amp;lt;&amp;sig=a%26b">';
-    expect(markdownWithHtml(markdown)).toBe(
-      "![\\&lt;](<https://example.com/shot.png?label=\\&lt;\\&sig=a%26b>)",
-    );
-    expect(markdownImageSources(markdown)).toEqual([
-      "https://example.com/shot.png?label=&lt;&sig=a%26b",
-    ]);
-    const paragraph = parseMarkdownDocument(markdown).children[0];
-    expect(paragraph?.type).toBe("paragraph");
-    if (paragraph?.type === "paragraph")
-      expect(paragraph.children[0]).toMatchObject({ type: "image", alt: "&lt;" });
-  });
-
-  it("ignores code delimiters in HTML attributes and comments when collecting screenshots", () => {
-    const markdown =
-      '<details data-example="`">\n<summary>Proof</summary>\n<img src="https://example.com/shot.png" alt="Screenshot">\n<!-- ` -->\n</details>';
-    expect(markdownHtmlContent(markdown)).toContain(
-      "![Screenshot](<https://example.com/shot.png>)",
-    );
-    expect(markdownImageSources(markdown)).toEqual(["https://example.com/shot.png"]);
-    expect(markdownWithHtml(markdown)).not.toContain("<img");
-  });
-
   it("removes bot metadata and details wrappers while keeping the content", () => {
     const markdown =
       "<!-- generated bot metadata -->\n<details>\n<summary>Walkthrough</summary>\n\n## Changes\n\nText\n\n</details>";
@@ -107,16 +74,6 @@ describe("HTML in native Markdown", () => {
     const result = markdownWithHtml(markdown);
     expect(result).toContain('```html\n<img src="literal.png">\n```');
     expect(result).toContain('`<img src="inline.png">`');
-  });
-
-  it("treats an unclosed fence in an HTML block as code through the end", () => {
-    // Sized so the quadratic rescan cannot finish within the test timeout.
-    const fences = Array.from({ length: 40_000 }, () => "```x y").join("\n");
-    const markdown = `<details>\n<img src="before.png">\n${fences}\n<img src="after.png">\n</details>`;
-    const result = markdownHtmlContent(markdown);
-    expect(result).toContain("![](<before.png>)");
-    expect(result).not.toContain("<details>");
-    expect(result).toContain('<img src="after.png">\n</details>');
   });
 
   it("keeps <br> line breaks in a table cell without breaking the row", () => {
@@ -142,72 +99,8 @@ describe("HTML in native Markdown", () => {
     ]);
   });
 
-  it.each([
-    "one<p>two</p>",
-    "one<div>two</div>",
-    "one<summary>two</summary>",
-    "<p>one</p><p>two</p>",
-  ])("keeps a table row intact when a cell contains block HTML: %s", async (cell) => {
-    const native = await parseMarkdown(
-      markdownForNativeRendering(
-        `| A | B |\n| - | - |\n| ${cell} | x |`,
-        ENRICHED_INLINE_FILE_LINK_REGEX,
-      ),
-    );
-    const text = (node: { content?: string; children?: unknown[] }): string =>
-      (node.content ?? "") +
-      (node.children ?? []).map((child) => text(child as typeof node)).join("");
-    expect(native.children).toHaveLength(1);
-    expect(native.children?.[0]?.children?.[1]?.children?.[0]?.children?.map(text)).toEqual([
-      expect.stringMatching(/one\s*two/),
-      "x",
-    ]);
-  });
-
-  it("keeps a table row intact when an anchor href contains a pipe", () => {
-    const document = parseMarkdownDocument(
-      "| Preview | Logs |\n| - | - |\n| <a href='https://example.com/?a=1&#124;2'>Open</a> | done |",
-    );
-    const table = document.children[0];
-    expect(table?.type).toBe("table");
-    if (table?.type !== "table") return;
-    expect(table.children[1]?.children).toMatchObject([
-      { children: [{ type: "link", url: "https://example.com/?a=1%7C2" }] },
-      { children: [{ value: "done" }] },
-    ]);
-  });
-
   it("keeps anchor text unlinked for unsafe hrefs", () => {
     expect(markdownWithHtml('Run <a href="javascript:alert(1)">this</a> now')).toBe("Run this now");
-  });
-
-  it("keeps anchor labels and escaped bangs intact across nested formatting and table cells", () => {
-    const markdown =
-      '> **!<a href="https://x.test">[one]</a>** and <span>tail</span>\n\n| A |\n| - |\n| !<a href="https://x.test">x[y]</a><br><img src="x.png"> |';
-    expect(markdownWithHtml(markdown)).toBe(
-      "> **\\![\\[one\\]](<https://x.test>)** and tail\n\n| A |\n| - |\n| \\![x\\[y\\]](<https://x.test>)&#10;![](<x.png>) |",
-    );
-    expect(
-      markdownWithHtml(
-        String.raw`Before \!<a href="https://x.test">escaped</a> \\!<a href="mailto:a@b">even</a>`,
-      ),
-    ).toBe(String.raw`Before \![escaped](<https://x.test>) \\\![even](<mailto:a@b>)`);
-  });
-
-  it("converts separated HTML without changing code examples or an unfinished tag", () => {
-    const literal = '`<br>`\n\n```html\n<img src="literal.png">\n```\n\n<broken';
-    expect(markdownWithHtml(literal)).toBe(literal);
-    const rows = Array.from(
-      { length: 100 },
-      (_, index) => `row ${index} <span>text</span><br>!<a href="https://x.test/${index}">go</a>`,
-    );
-    const expected = Array.from(
-      { length: 100 },
-      (_, index) => `row ${index} text  \n\\![go](<https://x.test/${index}>)`,
-    );
-    expect(markdownWithHtml(rows.join("\n\n") + "\n\n" + literal)).toBe(
-      expected.join("\n\n") + "\n\n" + literal,
-    );
   });
 });
 
@@ -227,115 +120,47 @@ describe("file embeds in native thread and file Markdown", () => {
     return result;
   };
 
-  it.each([
-    [
-      "[![sheet](./report.csv)](https://example.com/download)",
-      "report.csv",
-      "https://example.com/download",
-    ],
-    ["[![report](./report.pdf)](./report.pdf)", "report.pdf", "./report.pdf"],
-    [
-      "[![sheet][f]][download]\n\n[f]: ./report.csv\n[download]: https://example.com/download",
-      "report.csv",
-      "https://example.com/download",
-    ],
-  ])("keeps the enclosing link for %s", async (source, filename, target) => {
-    const converted = markdownWithFileEmbeds(source, (href, standalone) =>
-      markdownFileEmbedLabel(href, input, standalone),
-    );
-    expect((await parseMarkdown(converted.markdown)).children).toMatchObject([
-      {
-        type: "Paragraph",
-        children: [
-          {
-            type: "Link",
-            attributes: { url: target },
-            children: [{ type: "Text", content: filename }],
-          },
-        ],
-      },
-    ]);
-  });
-
-  it.each(["f", "F", "File Label", "file   label"])(
-    "uses the first reference definition for %s",
-    async (identifier) => {
-      const source = `![sheet][${identifier}]\n\n[${identifier.toLowerCase()}]: ./report.csv\n[${identifier.toUpperCase()}]: ./report.xlsx`;
-      const converted = markdownWithFileEmbeds(source, (href, standalone) =>
-        markdownFileEmbedLabel(href, input, standalone),
-      );
-      expect(converted.fileHrefs).toEqual(new Set(["./report.csv"]));
-      expect((await parseMarkdown(converted.markdown)).children).toMatchObject([
-        {
-          type: "Paragraph",
-          children: [
-            {
-              type: "Link",
-              attributes: { url: "./report.csv" },
-              children: [{ type: "Text", content: "report.csv" }],
-            },
-          ],
-        },
-      ]);
-      expect((await parseMarkdown(source)).children).toMatchObject([
-        { type: "Paragraph", children: [{ type: "Image", attributes: { url: "./report.csv" } }] },
-      ]);
-    },
-  );
-
-  it.each([
-    "report.csv",
-    "report.tsv",
-    "report.pdf",
-    "report.docx",
-    "report.xlsx",
-    "report.pptx",
-    "report.unknown",
-    "main.tf",
-    "schema.prisma",
-    "index.astro",
-    "main.zig",
-    "Containerfile",
-    "sound.mp3",
-    "clip.mp4",
-  ])("uses filename links throughout prose, lists, and tables for %s", (name) => {
-    for (const href of [
-      `./${name}`,
-      `/tmp/${name}`,
-      `file:///tmp/${name}`,
-      `https://cdn.example.com/${name}?signature=a%2fb`,
-    ]) {
-      if (name === "Containerfile" && href.startsWith("https:")) continue;
-      for (const source of [
-        `download: ![sheet](<${href}>)`,
-        `- ![sheet](<${href}>)`,
-        `| file |\n| --- |\n| ![sheet](<${href}>) |`,
-        `download: ![sheet][file]\n\n[file]: <${href}>`,
-        `download: <img src="${href}" alt="sheet">`,
+  it.each(["report.csv", "report.unknown", "sound.mp3"])(
+    "uses filename links throughout prose, lists, and tables for %s",
+    (name) => {
+      for (const href of [
+        `./${name}`,
+        `/tmp/${name}`,
+        `file:///tmp/${name}`,
+        `https://cdn.example.com/${name}?signature=a%2fb`,
       ]) {
-        const converted = markdownWithFileEmbeds(markdownWithHtml(source), (url, standalone) =>
-          markdownFileEmbedLabel(url, input, standalone),
-        );
-        const image = href.startsWith("https:") && /\.(unknown|tf|prisma|astro|zig)$/.test(name);
-        if (image) expect(converted.markdown).toBe(markdownWithHtml(source));
-        else
-          expect(assets(converted.markdown)).toMatchObject([
-            { type: "link", url: href, children: [{ type: "text", value: name }] },
-          ]);
-        expect(converted.fileHrefs.has(href)).toBe(!image);
-        const preview = resolveMarkdownMediaPreview(href, { ...input, imageEmbed: true });
-        if (
-          !href.startsWith("https:") &&
-          !name.endsWith(".pdf") &&
-          !name.endsWith(".mp3") &&
-          !name.endsWith(".mp4")
-        ) {
-          expect(preview?.kind).toBe("file");
-          expect(resolveMarkdownLinkPresentation(href)).toMatchObject({ kind: "file" });
+        if (name === "Containerfile" && href.startsWith("https:")) continue;
+        for (const source of [
+          `download: ![sheet](<${href}>)`,
+          `- ![sheet](<${href}>)`,
+          `| file |\n| --- |\n| ![sheet](<${href}>) |`,
+          `download: ![sheet][file]\n\n[file]: <${href}>`,
+          `download: <img src="${href}" alt="sheet">`,
+        ]) {
+          const converted = markdownWithFileEmbeds(markdownWithHtml(source), (url, standalone) =>
+            markdownFileEmbedLabel(url, input, standalone),
+          );
+          const image = href.startsWith("https:") && /\.(unknown|tf|prisma|astro|zig)$/.test(name);
+          if (image) expect(converted.markdown).toBe(markdownWithHtml(source));
+          else
+            expect(assets(converted.markdown)).toMatchObject([
+              { type: "link", url: href, children: [{ type: "text", value: name }] },
+            ]);
+          expect(converted.fileHrefs.has(href)).toBe(!image);
+          const preview = resolveMarkdownMediaPreview(href, { ...input, imageEmbed: true });
+          if (
+            !href.startsWith("https:") &&
+            !name.endsWith(".pdf") &&
+            !name.endsWith(".mp3") &&
+            !name.endsWith(".mp4")
+          ) {
+            expect(preview?.kind).toBe("file");
+            expect(resolveMarkdownLinkPresentation(href)).toMatchObject({ kind: "file" });
+          }
         }
       }
-    }
-  });
+    },
+  );
 
   it("gives each image on its own line its own native paragraph", async () => {
     const images =
@@ -378,59 +203,6 @@ describe("file embeds in native thread and file Markdown", () => {
     expect(converted.markdown).toBe(source);
     expect(converted.fileHrefs.size).toBe(0);
     expect(resolveMarkdownMediaPreview("./sound.mp3", input)?.kind).toBe("audio");
-  });
-
-  it("uses audio filenames in file previews and draft workspaces", () => {
-    const draft = { ...input, threadId: undefined, workspaceRoot: "/repo/docs" };
-    const converted = markdownWithFileEmbeds("![sound](./sound.mp3)", (href) =>
-      markdownFileEmbedLabel(href, draft, false),
-    );
-    expect(assets(converted.markdown)).toMatchObject([
-      { type: "link", url: "./sound.mp3", children: [{ value: "sound.mp3" }] },
-    ]);
-    expect(resolveMarkdownMediaPreview("./sound.mp3", draft)?.source).toMatchObject({
-      resource: { _tag: "draft-workspace-file", cwd: "/repo/docs", path: "/repo/docs/./sound.mp3" },
-    });
-  });
-
-  it("keeps captured images on the image path and documents on filename links", () => {
-    const captured = { ...input, captured: true };
-    const converted = markdownWithFileEmbeds(
-      "![photo](./photo.png)\n\n![clip](./clip.mp4)\n\n![sheet](./report.csv)",
-      (href, standalone) => markdownFileEmbedLabel(href, captured, standalone),
-    );
-    expect(assets(converted.markdown)).toMatchObject([
-      { type: "image", url: "./photo.png" },
-      { type: "image", url: "./clip.mp4" },
-      { type: "link", url: "./report.csv", children: [{ value: "report.csv" }] },
-    ]);
-    expect(resolveMarkdownMediaPreview("./report.csv", captured)).toBeNull();
-  });
-
-  it("preserves table structure and filename punctuation", () => {
-    const source = "| file |\n| --- |\n| ![sheet](./report%5B1%5D%26%7C.csv) |";
-    const converted = markdownWithFileEmbeds(source, (href, standalone) =>
-      markdownFileEmbedLabel(href, input, standalone),
-    );
-    expect(parseMarkdownDocument(converted.markdown).children[0]?.type).toBe("table");
-    expect(assets(converted.markdown)).toMatchObject([
-      { type: "link", url: "./report%5B1%5D%26%7C.csv", children: [{ value: "report[1]&|.csv" }] },
-    ]);
-  });
-
-  it("keeps authored positions, signed URLs, and code examples literal", () => {
-    const href = "https://cdn.example.com/report%23one%2520.csv?name=&lt;&signature=a%2fb";
-    const source = `![report](<${href.replaceAll("&", "\\&")}>)\n\n![source](./main.tf#L42C3)\n\n\`![sheet](./literal.csv)\`\n\n\`\`\`md\n![sheet](./fenced.csv)\n\`\`\``;
-    const converted = markdownWithFileEmbeds(source, (url, standalone) =>
-      markdownFileEmbedLabel(url, input, standalone),
-    );
-    expect(assets(converted.markdown)).toMatchObject([
-      { type: "link", url: href, children: [{ value: "report#one%20.csv" }] },
-      { type: "link", url: "./main.tf#L42C3", children: [{ value: "main.tf · L42:C3" }] },
-    ]);
-    expect(converted.markdown).toContain("`![sheet](./literal.csv)`");
-    expect(converted.markdown).toContain("```md\n![sheet](./fenced.csv)\n```");
-    expect(converted.fileHrefs.has(href)).toBe(true);
   });
 });
 

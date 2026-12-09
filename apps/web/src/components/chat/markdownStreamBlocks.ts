@@ -98,7 +98,10 @@ export function splitMarkdownBlocks(text: string): string[] | null {
         blockStart = lineStart;
       }
       afterBlankLine = false;
-      if (insightIndent === null) insightIndent = INSIGHT_OPEN_PATTERN.exec(line)?.[1] ?? null;
+      const insightOpener = INSIGHT_OPEN_PATTERN.exec(line)?.[1];
+      if (insightIndent === null) insightIndent = insightOpener ?? null;
+      // The renderer skips an opener that isn't a quote's first line and may open this one instead.
+      else if (insightOpener !== undefined && insightOpener !== insightIndent) return null;
       fence = opener ?? null;
       if (opener) fenceIndent = line.indexOf(opener);
     }

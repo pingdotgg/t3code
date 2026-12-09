@@ -62,11 +62,8 @@ export function ComposerBannerStack({
 
 const SUBPIXEL_ROUNDING = 0.001;
 
-/**
- * Notice text that truncates, with one details button once the text or its description is
- * cut or hidden, so a title and its description never get a button each.
- */
-export function NoticeText({
+/** One details button for title and description together, so narrow layouts never get two. */
+function NoticeText({
   children,
   className,
   description,
