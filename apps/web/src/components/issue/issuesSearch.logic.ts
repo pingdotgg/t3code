@@ -138,6 +138,23 @@ export function filterIssuePage(
 }
 
 /**
+ * True when a source or host filter is on although the listing named trackers, so an empty list
+ * means the filters excluded every tracker, not that no tracker is connected.
+ */
+export function issuesFiltersExcludeEveryTracker(
+  held: ReadonlyMap<EnvironmentId, HeldIssuePage>,
+  chosen: {
+    readonly source?: IssueSource | undefined;
+    readonly host?: string | undefined;
+  },
+): boolean {
+  return (
+    (chosen.source !== undefined || chosen.host !== undefined) &&
+    [...held.values()].some((page) => page.answer.trackers.length > 0)
+  );
+}
+
+/**
  * Each environment leaves out its hidden projects, named from the saved pairs so a listing sent
  * before the project list loads still leaves them out. One with every project hidden is not read.
  * Rows past the request limit are hidden on the client.

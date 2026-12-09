@@ -23294,5 +23294,8 @@
     "Die ",
     ["tracker"],
     "-Verbindung konnte nicht geprüft werden. Öffne die Einstellungen, um sie zu prüfen."
-  ]
+  ],
+  "72fe791e59490737": "Kein Tracker entspricht diesen Filtern.",
+  "a565f30dad148bfa": "Die Filter für Quelle und Host schließen jeden Tracker aus.",
+  "3fe9728594a7340c": "Filter zurücksetzen"
 }

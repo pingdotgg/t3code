@@ -81,6 +81,7 @@ import { IssueFiltersMenu } from "./IssueListFilterPickers";
 import {
   filterIssuePage,
   issueFilterProjects,
+  issuesFiltersExcludeEveryTracker,
   issueListTargets,
   issueProjectKeys,
 } from "./issuesSearch.logic";
@@ -599,19 +600,43 @@ export function IssuesPage() {
     </Empty>
   ) : // A failed read keeps its error above the empty state, so a filter that empties the list cannot hide it.
   groups.length === 0 && list.error === null ? (
-    <Empty>
-      <EmptyMedia variant="icon">
-        <IssueGlyph.issue />
-      </EmptyMedia>
-      <EmptyHeader>
-        <EmptyTitle>
-          <T>No trackers to read</T>
-        </EmptyTitle>
-        <EmptyDescription>
-          <T>Add a project whose remote is on a supported tracker.</T>
-        </EmptyDescription>
-      </EmptyHeader>
-    </Empty>
+    issuesFiltersExcludeEveryTracker(held, { source: chosenSource, host: chosenHost }) ? (
+      <Empty>
+        <EmptyMedia variant="icon">
+          <IssueGlyph.issue />
+        </EmptyMedia>
+        <EmptyHeader>
+          <EmptyTitle>
+            <T>No trackers match these filters</T>
+          </EmptyTitle>
+          <EmptyDescription>
+            <T>The source and host filters exclude every tracker.</T>
+          </EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent>
+          <Button
+            variant="outline"
+            onClick={() => updateSearch({ source: undefined, host: undefined })}
+          >
+            <T>Clear filters</T>
+          </Button>
+        </EmptyContent>
+      </Empty>
+    ) : (
+      <Empty>
+        <EmptyMedia variant="icon">
+          <IssueGlyph.issue />
+        </EmptyMedia>
+        <EmptyHeader>
+          <EmptyTitle>
+            <T>No trackers to read</T>
+          </EmptyTitle>
+          <EmptyDescription>
+            <T>Add a project whose remote is on a supported tracker.</T>
+          </EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+    )
   ) : (
     <div className="flex flex-col gap-6">
       {list.error ? (

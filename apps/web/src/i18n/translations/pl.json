@@ -24853,5 +24853,8 @@
     "Nie udało się sprawdzić połączenia z ",
     ["tracker"],
     ". Otwórz Ustawienia, aby je sprawdzić."
-  ]
+  ],
+  "72fe791e59490737": "Żaden tracker nie pasuje do tych filtrów.",
+  "a565f30dad148bfa": "Filtry źródła i hosta wykluczają wszystkie trackery.",
+  "3fe9728594a7340c": "Wyczyść filtry"
 }

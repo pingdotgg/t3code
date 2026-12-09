@@ -22917,5 +22917,8 @@
     "Couldn't check the ",
     ["tracker"],
     " connection. Open Settings to check it."
-  ]
+  ],
+  "72fe791e59490737": "No trackers match these filters",
+  "a565f30dad148bfa": "The source and host filters exclude every tracker.",
+  "3fe9728594a7340c": "Clear filters"
 }

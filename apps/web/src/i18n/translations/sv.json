@@ -23061,5 +23061,8 @@
     "Kunde inte kontrollera ",
     ["tracker"],
     "-anslutningen. Öppna Inställningar för att kontrollera den."
-  ]
+  ],
+  "72fe791e59490737": "Ingen ärendehanterare matchar dessa filter.",
+  "a565f30dad148bfa": "Käll- och värdfiltren utesluter alla ärendehanterare.",
+  "3fe9728594a7340c": "Rensa filter"
 }

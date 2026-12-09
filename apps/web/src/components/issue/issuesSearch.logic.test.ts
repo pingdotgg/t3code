@@ -6,7 +6,12 @@ import {
   type IssueListProjectError,
 } from "@t3tools/contracts";
 
-import { filterIssuePage, issueListTargets, issuesSearchFromUrl } from "./issuesSearch.logic";
+import {
+  filterIssuePage,
+  issueListTargets,
+  issuesFiltersExcludeEveryTracker,
+  issuesSearchFromUrl,
+} from "./issuesSearch.logic";
 import { issueListPreferences } from "./issueListPreferences";
 import {
   issueSourcePresence,
@@ -287,5 +292,73 @@ describe("filterIssuePage error filtering", () => {
     };
     const held = page([unidentified], false);
     expect(filter(held, "linear")).toEqual([unidentified]);
+  });
+});
+
+describe("issuesFiltersExcludeEveryTracker", () => {
+  const environmentId = EnvironmentId.make("env-1");
+  const tracker = {
+    tracker: IssueTrackerKind.make("github"),
+    host: "github.com",
+    projectCount: 1,
+    capabilities: null,
+    configured: true,
+    detail: null,
+  };
+  const emptyPage: HeldIssuePage = {
+    list: "",
+    answer: { viewers: {}, trackers: [], entries: [], errors: [], nextCursors: {} },
+    entries: [],
+    errors: [],
+    moreErrors: [],
+    nextCursors: {},
+    moreFailure: null,
+    moreFailures: {},
+    moreFailed: false,
+    depth: {},
+    rereading: null,
+  };
+  const withTracker = {
+    ...emptyPage,
+    answer: { ...emptyPage.answer, trackers: [tracker] },
+  };
+  const noFilters = { source: undefined, host: undefined };
+
+  it("is false without a source or host filter, even when trackers are named", () => {
+    expect(
+      issuesFiltersExcludeEveryTracker(new Map([[environmentId, withTracker]]), noFilters),
+    ).toBe(false);
+  });
+
+  it("is false under a filter when the listing named no tracker", () => {
+    expect(
+      issuesFiltersExcludeEveryTracker(new Map([[environmentId, emptyPage]]), {
+        source: "linear",
+        host: undefined,
+      }),
+    ).toBe(false);
+  });
+
+  it("is true when a source or host filter is on and trackers are named", () => {
+    const held = new Map([[environmentId, withTracker]]);
+    expect(issuesFiltersExcludeEveryTracker(held, { source: "linear", host: undefined })).toBe(
+      true,
+    );
+    expect(issuesFiltersExcludeEveryTracker(held, { source: undefined, host: "github.com" })).toBe(
+      true,
+    );
+  });
+
+  it("reads any environment's trackers", () => {
+    const other = EnvironmentId.make("env-2");
+    expect(
+      issuesFiltersExcludeEveryTracker(
+        new Map([
+          [environmentId, emptyPage],
+          [other, withTracker],
+        ]),
+        { source: "github", host: undefined },
+      ),
+    ).toBe(true);
   });
 });

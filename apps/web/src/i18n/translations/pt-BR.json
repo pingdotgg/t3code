@@ -23231,5 +23231,8 @@
     "Não foi possível verificar a conexão do ",
     ["tracker"],
     ". Abra as Configurações para verificá-la."
-  ]
+  ],
+  "72fe791e59490737": "Nenhum rastreador corresponde a estes filtros.",
+  "a565f30dad148bfa": "Os filtros de origem e host excluem todos os rastreadores.",
+  "3fe9728594a7340c": "Limpar filtros"
 }

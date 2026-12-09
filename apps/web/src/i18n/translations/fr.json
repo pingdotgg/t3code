@@ -23330,5 +23330,8 @@
     "Impossible de vérifier la connexion à ",
     ["tracker"],
     ". Ouvrez les Paramètres pour la vérifier."
-  ]
+  ],
+  "72fe791e59490737": "Aucun gestionnaire de tickets ne correspond à ces filtres.",
+  "a565f30dad148bfa": "Les filtres par source et par hôte excluent tous les gestionnaires de tickets.",
+  "3fe9728594a7340c": "Effacer les filtres"
 }

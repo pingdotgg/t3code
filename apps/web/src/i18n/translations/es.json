@@ -23220,5 +23220,8 @@
     "No se pudo comprobar la conexión de ",
     ["tracker"],
     ". Abre Ajustes para comprobarla."
-  ]
+  ],
+  "72fe791e59490737": "Ningún gestor de issues coincide con estos filtros.",
+  "a565f30dad148bfa": "Los filtros de origen y host excluyen todos los gestores de issues.",
+  "3fe9728594a7340c": "Borrar filtros"
 }
