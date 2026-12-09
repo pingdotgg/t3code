@@ -4,6 +4,7 @@ import {
   formatDiffExcerpt,
   type DiffExcerptLine,
 } from "./diffExcerpt.ts";
+import { trimMessageText } from "./model.ts";
 
 /** One diff line a review comment can cover. */
 export type ReviewCommentLine = DiffExcerptLine;
@@ -134,7 +135,7 @@ export function formatReviewCommentContext<Line extends ReviewCommentLine>(
       ` rangeLabel="${escapeReviewCommentAttribute(rangeLabel)}"`,
       ">",
     ].join(""),
-    comment.trim(),
+    trimMessageText(comment),
     `${fence}diff`,
     diff,
     fence,

@@ -15,6 +15,7 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 
 import { expandAssistantCitationsForProvider } from "./assistantCitations.ts";
+import { trimMessageText } from "./model.ts";
 import { graphemeCutIndex, trimCutPrefix } from "./String.ts";
 import { replaceThreadLinks, threadLinkCandidates, threadLinkLabelText } from "./threadLinks.ts";
 
@@ -412,7 +413,7 @@ function formatComposerContextProviderPayload(record: KnownComposerContextRecord
         `range: ${record.rangeLabel} (${record.startIndex}-${record.endIndex})`,
         `section: ${record.sectionTitle}`,
       ];
-      if (record.text.trim()) lines.push("comment:", indent(record.text.trim()));
+      if (record.text.trim()) lines.push("comment:", indent(trimMessageText(record.text)));
       if (record.diff.trim()) {
         lines.push(`${record.fenceLanguage ?? "diff"}:`, indent(record.diff.replace(/\n+$/, "")));
       }

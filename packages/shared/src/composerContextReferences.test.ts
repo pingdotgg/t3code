@@ -248,6 +248,29 @@ describe("provider projection", () => {
     expect(envelope).toContain('"a":"<b>"');
   });
 
+  it("keeps the first line's indentation of a multi-line review comment", () => {
+    const projected = projectComposerContextForProvider({
+      text: "[user.ts L1](t3-context://v1/review-comment/ctx_r)",
+      records: [
+        {
+          version: 1,
+          contextId: ctx("ctx_r"),
+          kind: "review-comment",
+          label: "user.ts L1",
+          sectionId: "files",
+          sectionTitle: "Files",
+          filePath: "src/user.ts",
+          startIndex: 0,
+          endIndex: 0,
+          rangeLabel: "L1",
+          text: "  if (!user) return null;\n  return user.name;",
+          diff: "",
+        },
+      ],
+    });
+    expect(projected).toMatch(/\n(\s*)  if \(!user\) return null;\n\1  return user\.name;/);
+  });
+
   it("preserves authoritative paths and skill names when labels differ", () => {
     const projected = projectComposerContextForProvider({
       text: "[entry](t3-context://v1/mention/ctx_m) [friendly skill](t3-context://v1/skill/ctx_s)",

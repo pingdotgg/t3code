@@ -53,6 +53,19 @@ function makeTarget(): ReviewCommentTarget {
 }
 
 describe("review comment serialization", () => {
+  it("keeps the first line's indentation of a multi-line comment", () => {
+    const comment = "  if (!user) return null;\n  return user.name;";
+    const drafts = [
+      reviewCommentComposerDraft(makeTarget(), `${comment}\n`),
+      upgradeLegacyContextMessage(formatReviewCommentContext(makeTarget(), `${comment}\n`)),
+    ];
+
+    expect(drafts.map((draft) => draft.records[0])).toEqual([
+      expect.objectContaining({ text: comment }),
+      expect.objectContaining({ text: comment }),
+    ]);
+  });
+
   it("reads an added review comment after the composer upgrades it to a context chip", () => {
     const upgraded = reviewCommentComposerDraft(makeTarget(), "Please keep this configurable.");
     const comments = parseReviewInlineComments(upgraded.text, {

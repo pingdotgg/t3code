@@ -9,6 +9,7 @@ import {
 import * as Schema from "effect/Schema";
 
 import { formatComposerContextReference } from "./composerContextReferences.ts";
+import { trimMessageText } from "./model.ts";
 
 /** Converts in memory on read; never rewrites event history. */
 
@@ -251,7 +252,7 @@ function reviewRecord(
     startIndex: Math.min(Number(startIndex), Number(endIndex)),
     endIndex: Math.max(Number(startIndex), Number(endIndex)),
     rangeLabel,
-    text: rawBody.slice(0, fence?.index ?? rawBody.length).trim(),
+    text: trimMessageText(rawBody.slice(0, fence?.index ?? rawBody.length)),
     diff: fence?.[3] ?? "",
     fenceLanguage: fence?.[2]?.trim() || "diff",
   };
