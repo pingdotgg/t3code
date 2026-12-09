@@ -535,6 +535,18 @@ describe("evaluatePullRequestWatch", () => {
     const passed = evaluatePullRequestWatch(rerun.next, green, noRemarks);
     assert.deepEqual(passed.changes, [{ kind: "checks-passed", count: 1, required: true }]);
     assert.deepEqual(evaluatePullRequestWatch(passed.next, green, noRemarks).changes, []);
+
+    // Advisory checks finishing do not claim every check passed while a required one skipped.
+    const early = evaluatePullRequestWatch(
+      watch(),
+      detail({ checks: [build("success"), check("e2e", "pending")] }),
+      noRemarks,
+    );
+    assert.deepEqual(early.changes, [{ kind: "checks-passed", count: 1, required: true }]);
+    const skippedAfter = detail({ checks: [build("skipped"), check("e2e", "success")] });
+    const finished = evaluatePullRequestWatch(early.next, skippedAfter, noRemarks);
+    assert.deepEqual(finished.changes, [{ kind: "checks-not-passed", checks: [build("skipped")] }]);
+    assert.deepEqual(evaluatePullRequestWatch(finished.next, skippedAfter, noRemarks).changes, []);
   });
 
   // regression: #32276 a pending read on the same head forgot the pass already told
