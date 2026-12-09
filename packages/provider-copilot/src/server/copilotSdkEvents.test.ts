@@ -16,6 +16,7 @@ import {
   copilotSdkMcpAppDocument,
   copilotSdkMcpServers,
   copilotSdkProposedPlan,
+  copilotSkillCommandNames,
   copilotSkillCommandText,
   copilotSlashCommand,
   makeCopilotSdkEventTranslator,
@@ -187,6 +188,16 @@ it("turns a picked skill into the command Copilot runs, and nothing else", () =>
   const isSkill = (name: string) => name === "grilling" || name === "dotnet:csharp-expert";
   assert.equal(copilotSkillCommandText("$grilling this plan", isSkill), "/grilling this plan");
   assert.equal(copilotSkillCommandText("$dotnet:csharp-expert", isSkill), "/dotnet:csharp-expert");
+  assert.deepEqual(
+    [
+      ...copilotSkillCommandNames([
+        { name: "grilling", kind: "skill" },
+        { name: "review", kind: "builtin" },
+        { name: "legacy" },
+      ]),
+    ],
+    ["grilling"],
+  );
   for (const text of [
     "$session is undefined here",
     "$100 is too much",

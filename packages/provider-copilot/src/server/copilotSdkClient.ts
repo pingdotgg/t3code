@@ -72,6 +72,7 @@ export const ACP_MODES = [
 
 export interface CopilotSdkCommand {
   readonly name: string;
+  readonly kind?: "builtin" | "skill" | "client";
   readonly aliases?: ReadonlyArray<string>;
   readonly description: string;
   readonly input?: { readonly hint: string };
@@ -172,7 +173,8 @@ export interface CopilotSdkClient {
     readonly login?: string;
   }>;
   readonly getQuota: () => Promise<CopilotSdkQuotaResult>;
-  readonly serverCommands: () => Promise<ReadonlyArray<CopilotSdkCommand>>;
+  /** By default Copilot leaves out the commands that need a session; `all` lists those too. */
+  readonly serverCommands: (all?: boolean) => Promise<ReadonlyArray<CopilotSdkCommand>>;
   /** The skills a thread in `cwd` would load, read without opening a session. */
   readonly discoverSkills: (cwd: string) => Promise<ReadonlyArray<CopilotSdkSkill>>;
   readonly listModels: () => Promise<CopilotSdkModelCatalog>;
@@ -508,7 +510,9 @@ export function makeCopilotSdkClient(input: {
       );
       return { ...quota, quotaSnapshots };
     },
-    serverCommands: async () => (await client.rpc.commands.list()).commands,
+    serverCommands: async (all) =>
+      (await client.rpc.commands.list(all === true ? { includeUnavailable: true } : undefined))
+        .commands,
     discoverSkills: async (cwd) =>
       (await client.rpc.skills.discover({ projectPaths: [cwd] })).skills,
     listModels: () => client.rpc.models.list({}),

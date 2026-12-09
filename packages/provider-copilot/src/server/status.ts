@@ -230,19 +230,15 @@ const SKILL_SCOPES: Record<string, string> = {
   builtin: "system",
 };
 
-// A session adds these to the commands a client lists before one exists.
-const SESSION_ONLY_COMMANDS = ["compact", "context", "session", "share", "usage"];
-
 /** Skills a user can pick. Copilot runs its own command when a skill shares its name, so those go. */
 export function gitHubCopilotSkills(
   skills: ReadonlyArray<CopilotSdkSkill>,
   commands: ReadonlyArray<CopilotSdkCommand>,
 ): ReadonlyArray<ServerProviderSkill> {
   const reserved = new Set(
-    [
-      ...SESSION_ONLY_COMMANDS,
-      ...commands.flatMap((command) => [command.name, ...(command.aliases ?? [])]),
-    ].map((name) => name.toLowerCase()),
+    commands
+      .flatMap((command) => [command.name, ...(command.aliases ?? [])])
+      .map((name) => name.toLowerCase()),
   );
   return skills.flatMap((skill) => {
     // A thread runs a skill by its command name, which carries the plugin prefix.
@@ -541,7 +537,8 @@ export const checkGitHubCopilotSkills = Effect.fn("checkGitHubCopilotSkills")(fu
     makeClient({ command: launch, args: [], env: environment }),
     async (sdk) => {
       await sdk.start();
-      return Promise.all([sdk.discoverSkills(cwd), sdk.serverCommands()]);
+      // Every command, including the ones a client only sees inside a session.
+      return Promise.all([sdk.discoverSkills(cwd), sdk.serverCommands(true)]);
     },
   );
   if (Option.isNone(found)) {

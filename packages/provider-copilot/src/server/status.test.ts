@@ -136,6 +136,7 @@ it("lists skills under the name a thread runs them by, without those a Copilot c
       [
         { name: "review", description: "" },
         { name: "exit", description: "", aliases: ["quit"] },
+        { name: "session", description: "" },
       ],
     ),
     [

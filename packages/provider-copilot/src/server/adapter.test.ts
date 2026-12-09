@@ -146,8 +146,11 @@ function makeFakeSdkClient() {
       calls.push("compact");
       return { success: true };
     },
-    commands: async () => [],
-    invokeCommand: async () => ({ kind: "text", text: "" }),
+    commands: async () => [{ name: "grilling", kind: "skill", description: "" }],
+    invokeCommand: async (name, input) => {
+      calls.push(`invoke:${name}:${input ?? ""}`);
+      return { kind: "agent-prompt", prompt: "skill prompt", displayPrompt: `/${name}` };
+    },
     mcpAppTools: async (server) => [{ name: `${server}:weather`, inputSchema: { type: "object" } }],
     callMcpAppTool: async ({ server, tool, arguments: toolArguments }) => ({
       content: [{ type: "text", text: `${server}:${tool}:${JSON.stringify(toolArguments)}` }],
@@ -298,7 +301,9 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
           );
 
           const runId = RunId.make("run-1");
-          yield* session.startTurn(makeTurnInput(threadId, providerThread, runId, 1, "build it"));
+          yield* session.startTurn(
+            makeTurnInput(threadId, providerThread, runId, 1, "$grilling build it"),
+          );
 
           let providerTurnId: ProviderTurnId | undefined;
           while (providerTurnId === undefined) {
@@ -310,6 +315,8 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
 
           // Wait until the initial prompt has been dispatched to the fake SDK session.
           yield* Deferred.await(fake.firstSend);
+          // The session listed `grilling` as a skill, so the picked skill ran as its command.
+          assert.include(fake.calls, "invoke:grilling:build it");
           fake.emit(event("assistant.turn_start"));
 
           // Exercise approval feedback end-to-end (Deferred carries { decision, feedback } cleanly).

@@ -47,6 +47,7 @@ import {
   copilotSdkForkFromTurn,
   copilotSdkMcpAppDocument,
   copilotSdkProposedPlan,
+  copilotSkillCommandNames,
   copilotSkillCommandText,
 } from "./copilotSdkEvents.ts";
 import {
@@ -54,6 +55,7 @@ import {
   copilotSdkMcpAppControls,
   copilotSdkSteering,
   makeCopilotSdkRuntime,
+  type CopilotSdkRuntimeOptions,
   rollbackCopilotSdkSession,
   stopCopilotSdkTask,
 } from "./copilotSdkRuntime.ts";
@@ -129,13 +131,19 @@ export interface GitHubCopilotAdapterV2Options {
   readonly selfInvocation: SelfInvocation;
   readonly continuationRequests?: Parameters<typeof makeAcpAdapterV2>[0]["continuationRequests"];
   readonly nativeLogging?: Parameters<typeof makeAcpAdapterV2>[0]["nativeLogging"];
-  readonly makeRuntime?: AcpAdapterV2Flavor["makeRuntime"];
-  /** Whether the composer offered this name as a Copilot skill. */
-  readonly isSkill?: (name: string) => boolean;
+  readonly makeRuntime?: (
+    input: CopilotRuntimeInput,
+  ) => ReturnType<AcpAdapterV2Flavor["makeRuntime"]>;
 }
+
+type CopilotRuntimeInput = AcpAdapterV2RuntimeInput & Pick<CopilotSdkRuntimeOptions, "onCommands">;
 
 function makeFlavor(options: GitHubCopilotAdapterV2Options): AcpAdapterV2Flavor {
   const routing = makeCopilotSubagentRouting();
+  // The skills the newest session in each folder listed. Replaced on every listing, so a skill
+  // that is gone, disabled or from another project is never run as a command.
+  const sessionSkills = new Map<string, ReadonlySet<string>>();
+  const makeRuntime = options.makeRuntime ?? makeDefaultRuntime(options);
   return {
     driver: GITHUB_COPILOT_PROVIDER,
     runtimeHarness: "GitHub Copilot",
@@ -165,35 +173,44 @@ function makeFlavor(options: GitHubCopilotAdapterV2Options): AcpAdapterV2Flavor 
     rollbackSession: rollbackCopilotSdkSession,
     sessionCarriesPullRequestLinking: copilotSdkCarriesSystemInstructions,
     sessionCarriesT3Instructions: copilotSdkCarriesSystemInstructions,
-    rewriteUserText: (text) =>
-      Effect.succeed(
-        options.isSkill === undefined ? text : copilotSkillCommandText(text, options.isSkill),
-      ),
-    makeRuntime:
-      options.makeRuntime ??
-      Effect.fnUntraced(function* (input: AcpAdapterV2RuntimeInput) {
-        const { processEnvironment, ...runtimeInput } = input;
-        const env = { ...options.environment, ...processEnvironment };
-        const binary = options.settings.binaryPath || "copilot";
-        // The SDK only checks that the file exists, so it never searches PATH itself.
-        const command = yield* resolveCommandPath(binary, { env }).pipe(
-          Effect.provideService(FileSystem.FileSystem, options.fileSystem),
-          Effect.provideService(Path.Path, options.path),
-        );
-        if (command === null) {
-          return yield* new AcpErrors.AcpSpawnError({ command: binary, cause: undefined });
-        }
-        return yield* makeCopilotSdkRuntime({
-          ...runtimeInput,
-          deferMcpTools: options.settings.deferMcpTools,
-          client: makeCopilotSdkClient({
-            command: yield* copilotLaunchCommand(command),
-            args: [],
-            env,
-          }),
-        });
+    rewriteUserText: (text, turnInput) =>
+      Effect.sync(() => {
+        const skills = sessionSkills.get(turnInput.runtimePolicy.cwd ?? process.cwd());
+        return copilotSkillCommandText(text, (name) => skills?.has(name) === true);
+      }),
+    makeRuntime: (input) =>
+      makeRuntime({
+        ...input,
+        onCommands: (commands) => {
+          sessionSkills.set(input.cwd, copilotSkillCommandNames(commands));
+        },
       }),
   };
+}
+
+function makeDefaultRuntime(options: GitHubCopilotAdapterV2Options) {
+  return Effect.fnUntraced(function* (input: CopilotRuntimeInput) {
+    const { processEnvironment, ...runtimeInput } = input;
+    const env = { ...options.environment, ...processEnvironment };
+    const binary = options.settings.binaryPath || "copilot";
+    // The SDK only checks that the file exists, so it never searches PATH itself.
+    const command = yield* resolveCommandPath(binary, { env }).pipe(
+      Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+      Effect.provideService(Path.Path, options.path),
+    );
+    if (command === null) {
+      return yield* new AcpErrors.AcpSpawnError({ command: binary, cause: undefined });
+    }
+    return yield* makeCopilotSdkRuntime({
+      ...runtimeInput,
+      deferMcpTools: options.settings.deferMcpTools,
+      client: makeCopilotSdkClient({
+        command: yield* copilotLaunchCommand(command),
+        args: [],
+        env,
+      }),
+    });
+  });
 }
 
 export const makeGitHubCopilotAdapterV2 = Effect.fn("makeGitHubCopilotAdapterV2")(function* (
@@ -220,16 +237,15 @@ export type GitHubCopilotAdapterV2DriverEnv =
   | ProviderEventLoggers.ProviderEventLoggers
   | ProviderHost.ProviderHost;
 
-export const GitHubCopilotAdapterV2Driver = {
+export const GitHubCopilotAdapterV2Driver: ProviderAdapterDriver<
+  GitHubCopilotSettings,
+  GitHubCopilotAdapterV2DriverEnv
+> = {
   driverKind: GITHUB_COPILOT_PROVIDER,
   configSchema: GitHubCopilotSettings,
   defaultConfig: (): GitHubCopilotSettings => DEFAULT_SETTINGS,
   create: Effect.fn("GitHubCopilotAdapterV2Driver.create")(
-    function* (
-      input: ProviderAdapterDriverCreateInput<GitHubCopilotSettings> & {
-        readonly isSkill?: (name: string) => boolean;
-      },
-    ) {
+    function* (input: ProviderAdapterDriverCreateInput<GitHubCopilotSettings>) {
       const hostEnvironment = yield* HostProcess.Environment;
       const selfInvocation = yield* resolveSelfInvocation();
       const providerEventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
@@ -241,7 +257,6 @@ export const GitHubCopilotAdapterV2Driver = {
         fileSystem: yield* FileSystem.FileSystem,
         path: yield* Path.Path,
         selfInvocation,
-        ...(input.isSkill === undefined ? {} : { isSkill: input.isSkill }),
         continuationRequests: yield* ProviderContinuationRequests.ProviderContinuationRequests,
         nativeLogging: (threadId) =>
           makeNativeLogger({
@@ -264,4 +279,4 @@ export const GitHubCopilotAdapterV2Driver = {
         ),
       ),
   ),
-} satisfies ProviderAdapterDriver<GitHubCopilotSettings, GitHubCopilotAdapterV2DriverEnv>;
+};

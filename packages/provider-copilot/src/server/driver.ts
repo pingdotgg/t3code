@@ -167,8 +167,6 @@ export const GitHubCopilotDriver: ProviderDriver<
       ),
     );
 
-    // The composer offers these; a thread's folder can differ from the one scanned (worktrees).
-    const offeredSkills = new Set<string>();
     const orchestrationAdapter = yield* GitHubCopilotAdapterV2Driver.create({
       instanceId,
       displayName,
@@ -176,7 +174,6 @@ export const GitHubCopilotDriver: ProviderDriver<
       environment,
       enabled,
       config,
-      isSkill: (name) => offeredSkills.has(name),
     }).pipe(
       Effect.mapError(
         (cause) =>
@@ -205,11 +202,6 @@ export const GitHubCopilotDriver: ProviderDriver<
               checkGitHubCopilotSkills(effectiveConfig, processEnv, cwd).pipe(
                 Effect.provideService(FileSystem.FileSystem, fileSystem),
                 Effect.provideService(Path.Path, path),
-                Effect.tap((skills) =>
-                  Effect.sync(() => {
-                    for (const skill of skills) offeredSkills.add(skill.name);
-                  }),
-                ),
                 Effect.mapError(
                   (cause) =>
                     new ProviderDriverError({

@@ -209,6 +209,8 @@ export type CopilotSdkRuntimeOptions = Pick<
   readonly systemInstructions?: string;
   /** Copilot's tool search for the user's own MCP servers; T3's servers always stay loaded. */
   readonly deferMcpTools?: boolean;
+  /** Called with the session's own commands whenever Copilot lists them again. */
+  readonly onCommands?: (commands: ReadonlyArray<CopilotSdkCommand>) => void;
   readonly onTermination?: (error: AcpErrors.AcpError) => Effect.Effect<void>;
 };
 
@@ -308,6 +310,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     const active = session;
     if (active === undefined) return;
     commands = yield* sdk("session/commands", () => active.commands());
+    options.onCommands?.(commands);
     yield* emit(active.sessionId, {
       sessionUpdate: "available_commands_update",
       availableCommands: commands.map((command) => ({
