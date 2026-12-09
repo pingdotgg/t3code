@@ -76,8 +76,6 @@ theme CSS a user imports.
 Colored labels (`text-primary`, `text-destructive` and the status `text-*-foreground` colors) clamp
 their lightness where they are used: below `--text-ceiling` in light, above `--text-floor` in dark.
 A surface that lifts off the canvas raises the floor instead of re-declaring the colors.
-[`DesignSystemContrast.browser.test.tsx`](../../apps/web/src/components/DesignSystemContrast.browser.test.tsx)
-measures labels against painted pixels in every theme, surface style and appearance.
 
 ## Handlers in large components
 
