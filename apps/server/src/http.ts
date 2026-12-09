@@ -5,6 +5,7 @@ import {
   EnvironmentHttpApi,
 } from "@t3tools/contracts";
 import { isDevProxiedPath } from "@t3tools/shared/devProxy";
+import { directWebUiRedirectUrl, isDirectWebUiAllowed } from "@t3tools/shared/planaConfig";
 import {
   injectMcpAppCookieBootstrap,
   injectMcpAppDocumentBootstrap,
@@ -26,6 +27,7 @@ import {
 import { decodeOtlpTraceRecords } from "@t3tools/shared/observability";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 import * as ByteSize from "effect/ByteSize";
+import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -52,6 +54,7 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import { OtlpTracer, OtlpSerialization } from "effect/observability";
 
 import * as ServerConfig from "./config.ts";
+import { hostedAppUrlConfig } from "./cloud/publicConfig.ts";
 import { ASSET_ROUTE_PREFIX, readMcpAppHtml, resolveAsset } from "./assets/AssetAccess.ts";
 import * as McpAppPages from "./mcpApps/McpAppPages.ts";
 import { sourceControlMediaResponse } from "./assets/sourceControlMediaResponse.ts";
@@ -916,6 +919,21 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
       return HttpServerResponse.redirect(resolveDevRedirectUrl(config.devUrl, url.value), {
         status: 302,
       });
+    }
+
+    const provisionedEnvironmentId = Option.getOrUndefined(
+      yield* ServerEnvironment.readProvisionedEnvironmentId.pipe(
+        Effect.orElseSucceed(() => Option.none()),
+      ),
+    );
+    const hostedAppUrl = Option.getOrUndefined(
+      yield* Config.option(hostedAppUrlConfig).pipe(Effect.orElseSucceed(() => Option.none())),
+    );
+    if (!isDirectWebUiAllowed({ provisionedEnvironmentId, hostedAppUrl })) {
+      const redirectUrl = directWebUiRedirectUrl({ hostedAppUrl });
+      return redirectUrl !== null
+        ? HttpServerResponse.redirect(redirectUrl, { status: 302 })
+        : HttpServerResponse.text("Not Found", { status: 404 });
     }
 
     const staticDir =

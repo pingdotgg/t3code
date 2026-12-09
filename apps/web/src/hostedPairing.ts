@@ -1,6 +1,8 @@
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
-
+import { isManualPairingAllowed } from "@t3tools/shared/planaConfig";
 import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@t3tools/shared/remote";
+
+import { resolvePolicyApiUrl } from "./plana/policyApiUrl";
 
 export interface HostedPairingRequest {
   readonly host: string;
@@ -49,6 +51,9 @@ export function isHostedStaticApp(url?: URL): boolean {
 }
 
 export function readHostedPairingRequest(url: URL = new URL(window.location.href)) {
+  if (!isManualPairingAllowed({ policyApiUrl: resolvePolicyApiUrl() })) {
+    return null;
+  }
   const host = url.searchParams.get("host")?.trim() ?? "";
   const token = getPairingTokenFromUrl(url)?.trim() ?? "";
   const label = url.searchParams.get("label")?.trim() ?? "";

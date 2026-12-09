@@ -5,6 +5,7 @@ import { ChevronsLeftRightEllipsisIcon, PlusIcon, TerminalIcon } from "lucide-re
 import { useAtomValue } from "@effect/atom-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
+import { isManualPairingAllowed } from "@t3tools/shared/planaConfig";
 import {
   type DesktopDiscoveredSshHost,
   type DesktopSshEnvironmentTarget,
@@ -68,6 +69,7 @@ import {
   formatDesktopSshConnectionError,
 } from "./ConnectionsSettings.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { resolvePolicyApiUrl } from "../../plana/policyApiUrl";
 
 const SSH_PROTOCOL_NAME = "SSH";
 const EMPTY_DISCOVERED_SSH_HOSTS: ReadonlyArray<DesktopDiscoveredSshHost> = [];
@@ -656,6 +658,12 @@ export function AddEnvironmentDialog({
     </div>
   );
 
+  const manualPairingAllowed = isManualPairingAllowed({ policyApiUrl: resolvePolicyApiUrl() });
+  if (!manualPairingAllowed && !desktopBridge) {
+    return null;
+  }
+  const effectiveMode = !manualPairingAllowed ? "ssh" : savedBackendMode;
+
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <SharedTooltipTrigger
@@ -697,12 +705,14 @@ export function AddEnvironmentDialog({
         <DialogPanel>
           <div className="space-y-4">
             <div className="grid gap-3 sm:grid-cols-2">
-              {renderConnectionModeCard({
-                mode: "remote",
-                title: gt`Remote link`,
-                description: gt`Enter a backend host and pairing code.`,
-                icon: <ChevronsLeftRightEllipsisIcon aria-hidden className="size-4" />,
-              })}
+              {manualPairingAllowed
+                ? renderConnectionModeCard({
+                    mode: "remote",
+                    title: gt`Remote link`,
+                    description: gt`Enter a backend host and pairing code.`,
+                    icon: <ChevronsLeftRightEllipsisIcon aria-hidden className="size-4" />,
+                  })
+                : null}
               {desktopBridge
                 ? renderConnectionModeCard({
                     mode: "ssh",
@@ -713,7 +723,7 @@ export function AddEnvironmentDialog({
                 : null}
             </div>
             <AnimatedHeight>
-              {savedBackendMode === "ssh" ? renderSshFields() : renderRemoteModeBody()}
+              {effectiveMode === "ssh" ? renderSshFields() : renderRemoteModeBody()}
             </AnimatedHeight>
           </div>
         </DialogPanel>

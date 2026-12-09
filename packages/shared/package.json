@@ -763,6 +763,10 @@
     "./planaPolicyApi": {
       "types": "./src/planaPolicyApi.ts",
       "import": "./src/planaPolicyApi.ts"
+    },
+    "./planaConfig": {
+      "types": "./src/planaConfig.ts",
+      "import": "./src/planaConfig.ts"
     }
   },
   "scripts": {

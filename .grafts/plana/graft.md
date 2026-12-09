@@ -232,6 +232,11 @@ directory with `vp test run <file>`.
   recent backups, and a scheduled Cloudflare Worker (`ExecutorBackupMonitor`) alerts via
   `EXECUTOR_BACKUP_ALERT_WEBHOOK_URL` if the newest valid archive is missing, unreadable, or older
   than 26 hours. `infra/executor/src/backupMonitor.test.ts`.
+- **Plana product config gates pre-auth pairing and direct sandbox HTML.** `packages/shared/src/planaConfig.ts`
+  disables manual `/pair?host=...` and manual remote-link pairing in Plana hosted builds (`VITE_PLANA_POLICY_URL`
+  set) and disables direct web UI HTML serving on relay-provisioned sandboxes (`T3CODE_ENVIRONMENT_ID` +
+  `T3CODE_HOSTED_APP_URL` set, redirecting direct browser hits to the hosted app while keeping `/api/*`, `/ws`,
+  and relay endpoints intact). `packages/shared/src/planaConfig.test.ts`.
 - **Plana's own packages keep passing.** These packages don't exist upstream, so an upstream
   change can only break them through shared code. Run the tests in `infra/plana`, `infra/executor`,
   and `packages/sandbox-core`.
