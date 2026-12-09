@@ -34,7 +34,7 @@ it("searches scopes past the first page of the list", async () => {
   );
 
   await screen.getByRole("combobox", { name: "Jira project for demo" }).click();
-  await userEvent.type(screen.getByRole("combobox", { name: "Search projects" }), "google cloud");
+  await userEvent.type(page.getByRole("combobox", { name: "Search projects" }), "google cloud");
   const google = page.getByRole("option", { name: "Google Cloud Platform HCP (GCP)" });
   await expect.element(google).toBeVisible();
   await expect
