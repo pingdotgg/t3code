@@ -1,5 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, it } from "@effect/vitest";
 import {
   type ManagedPolicyDocument,
@@ -391,6 +392,61 @@ it.live("adopts the checkouts a project's own layout command makes, and runs its
   ),
 );
 
+it.live("adopts and restores symlinked layout worktrees with relative Git paths", (ctx) =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository } = yield* fixture;
+      const [, major = 0, minor = 0] = (
+        /(\d+)\.(\d+)/u.exec(yield* run(tmp, "--version")) ?? []
+      ).map(Number);
+      if (major < 2 || (major === 2 && minor < 48))
+        return ctx.skip("Needs Git 2.48 or later for relative worktree paths.");
+
+      const project = yield* repository("project");
+      yield* run(project, "config", "worktree.useRelativePaths", "true");
+      yield* run(project, "branch", "feature");
+      const checkout = path.join(tmp, "wt");
+      yield* fileSystem.writeFileString(
+        path.join(project, "layout.cjs"),
+        `const { execFileSync } = require("node:child_process");
+const { rmdirSync, symlinkSync } = require("node:fs");
+const { T3_WORKTREE_PROJECT_PATH: folder, T3_WORKTREE_BRANCH: branch } = process.env;
+const checkout = ${JSON.stringify(checkout)};
+execFileSync("git", ["worktree", "add", "-q", checkout, branch]);
+rmdirSync(folder);
+symlinkSync(checkout, folder, process.platform === "win32" ? "junction" : "dir");`,
+      );
+      yield* fileSystem.writeFileString(
+        path.join(project, "t3.json"),
+        JSON.stringify({ worktreeLayout: { create: "node layout.cjs" } }),
+      );
+      state.workspaceRoot = project;
+      yield* approveLayoutCommands;
+
+      const { taskFolder } = yield* create("feature");
+      assert.isTrue(taskFolder.projectIsWorktree);
+      const adminDir = yield* run(taskFolder.projectPath, "rev-parse", "--absolute-git-dir");
+      const backlink = (yield* fileSystem.readFileString(path.join(adminDir, "gitdir"))).trim();
+      assert.isFalse(path.isAbsolute(backlink));
+
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const { kept } = yield* taskFolders.remove({
+        root: taskFolder.root,
+        force: false,
+        forget: false,
+        projectCommands: "permitted",
+      });
+      assert.deepEqual(kept, []);
+      yield* taskFolders.restore({
+        taskFolder,
+        branch: "feature",
+        projectCommands: "permitted",
+        recreate: () => Effect.die("the layout command restores the worktree"),
+      });
+    }),
+  ),
+);
+
 it.live("keeps a checkout that gained work while its folder's remove command waited its turn", () =>
   withState((state) =>
     Effect.gen(function* () {
@@ -749,7 +805,8 @@ it.live("removes what it created when one repository fails", () =>
       state.trackedFolders = tracked(api, broken);
       const config = yield* ServerConfig.ServerConfig;
 
-      const error = yield* create("feature").pipe(Effect.flip);
+      // Named, so neither may be left out.
+      const error = yield* create("feature", [{ path: api }, { path: broken }]).pipe(Effect.flip);
 
       assert.include(String((error as { readonly detail?: string }).detail), "broken worktree");
       assert.equal(yield* worktreeCount(api), 1);
@@ -757,6 +814,77 @@ it.live("removes what it created when one repository fails", () =>
       assert.deepEqual(yield* fileSystem.readDirectory(path.join(config.worktreesDir, "shop")), []);
       assert.deepEqual(yield* (yield* TaskFolderStore.TaskFolderStore).list, []);
       assert.isTrue(yield* fileSystem.exists(path.join(tmp, "shop", "AGENTS.md")));
+    }),
+  ),
+);
+
+it.live("leaves out a repository found in the project when its worktree fails", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, run, repository, worktreeCount } = yield* fixture;
+      const project = yield* repository("p");
+      yield* fileSystem.writeFileString(path.join(project, ".gitignore"), "tmp/\n");
+      yield* run(project, "add", ".");
+      yield* run(project, "commit", "-m", "ignore tmp");
+      const lib = yield* repository("p/vendor/lib");
+      // A stray copy nobody added; Git keeps its worktrees in a folder of this name.
+      const copy = yield* repository("p/tmp/copy");
+      yield* fileSystem.writeFileString(path.join(copy, ".git", "worktrees"), "");
+      state.workspaceRoot = project;
+      state.trackedFolders = [];
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const plan = yield* taskFolders.plan({ projectId });
+      assert.deepEqual(plan?.optionalRepositories?.toSorted(), [copy, lib].toSorted());
+
+      const { taskFolder, skippedRepositories } = yield* create("feature");
+
+      assert.deepEqual(
+        taskFolder.repositories.map((checkout) => checkout.repositoryPath),
+        [lib],
+      );
+      assert.deepEqual(
+        skippedRepositories.map((skipped) => skipped.path),
+        [copy],
+      );
+      assert.include(skippedRepositories[0]!.detail, "copy worktree");
+      assert.include(
+        TaskFolders.leftOutRepositoriesDetail(skippedRepositories),
+        "Continued without it.",
+      );
+      assert.equal(yield* worktreeCount(copy), 1);
+      assert.equal(
+        yield* run(taskFolder.projectPath, "symbolic-ref", "--short", "HEAD"),
+        "feature",
+      );
+      assert.lengthOf(yield* (yield* TaskFolderStore.TaskFolderStore).list, 1);
+
+      // A worktree request with no way to show a warning leaves nothing out.
+      const error = yield* taskFolders
+        .createForProjectFolder(
+          { cwd: project, refName: "main", newRefName: "other", path: null },
+          { projectCommands: "permitted" },
+        )
+        .pipe(Effect.flip);
+      assert.include(error.detail, "copy worktree");
+      assert.lengthOf(yield* (yield* TaskFolderStore.TaskFolderStore).list, 1);
+    }),
+  ),
+);
+
+it.live("fails a plain folder whose every found repository fails", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, repository } = yield* fixture;
+      const broken = yield* repository("shop/broken");
+      yield* fileSystem.writeFileString(path.join(broken, ".git", "worktrees"), "");
+      state.workspaceRoot = path.join(tmp, "shop");
+      state.trackedFolders = [];
+
+      const error = yield* create("feature").pipe(Effect.flip);
+
+      assert.include(String((error as { readonly detail?: string }).detail), "broken worktree");
+      assert.isDefined((error as { readonly cause?: unknown }).cause);
+      assert.deepEqual(yield* (yield* TaskFolderStore.TaskFolderStore).list, []);
     }),
   ),
 );
@@ -1188,4 +1316,40 @@ it.live("leaves an approved layout command unrun when policy turns layout comman
       limits: { worktreeLayoutCommands: false },
     },
   ),
+);
+
+// macOS stores either Unicode form under one name, and Git writes the precomposed (NFC) one.
+it.live.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
+  "adopts and restores worktrees of a project whose path reaches it decomposed (NFD)",
+  () =>
+    withState((state) =>
+      Effect.gen(function* () {
+        const { path, run, repository } = yield* fixture;
+        const name = "Zażółć".normalize("NFD");
+        const project = yield* repository(name);
+        const nested = yield* repository(path.join(name, "sub", "repo"));
+        yield* run(project, "config", "core.precomposeunicode", "true");
+        yield* run(nested, "config", "core.precomposeunicode", "true");
+        state.workspaceRoot = project;
+        state.trackedFolders = tracked(nested);
+
+        const { taskFolder } = yield* create("feature", [{ path: nested }]);
+        const taskFolders = yield* TaskFolders.TaskFolders;
+        yield* taskFolders.restore({
+          taskFolder,
+          branch: "feature",
+          projectCommands: "permitted",
+          recreate: () => Effect.die("every checkout is present"),
+        });
+        assert.equal(
+          yield* run(
+            path.join(taskFolder.projectPath, "sub", "repo"),
+            "symbolic-ref",
+            "--short",
+            "HEAD",
+          ),
+          "feature",
+        );
+      }),
+    ),
 );

@@ -76,6 +76,8 @@ let markupBytes = 0;
 const odfNotes: string[] = [];
 // Impress saves a slide number field in a slide shape as the placeholder "<number>".
 let odfSlide = 0;
+// Impress marks a layer hidden on screen once in styles.xml; its objects only name the layer.
+let odfHiddenLayers = new Set<string>();
 function reserveMarkup(size: number) {
   markupBytes += size;
   if (markupBytes > 16 * 1024 * 1024) throw new PreviewError({ code: "rendered-too-large" });
@@ -109,12 +111,18 @@ function odfStyleHidden(
   return undefined;
 }
 // Writer saves bold, italic, underline and strikethrough as character or paragraph style properties, like RTF's \b, \i, \ul and \strike.
-function odfStyleMarks(styles: Map<string, XmlNode>, family: "text" | "paragraph", name = "") {
+// Impress keeps a shape's text formatting in its drawing (graphic) style, such as the bold Shapes style,
+// and a placeholder's in its presentation style, whose bullet list has text properties of its own.
+function odfStyleMarks(
+  styles: Map<string, XmlNode>,
+  family: "text" | "paragraph" | "graphic" | "presentation",
+  name = "",
+) {
   const found: Partial<Record<string, string>> = {};
   let style = styles.get(`auto\n${family}\n${name}`) ?? styles.get(`common\n${family}\n${name}`);
   for (const seen = new Set<XmlNode>(); style && !seen.has(style);) {
     seen.add(style);
-    const properties = find(style, "style:text-properties")[0]?.attrs ?? {};
+    const properties = find(style, "style:text-properties", "text:list-style")[0]?.attrs ?? {};
     for (const key of [
       "fo:font-weight",
       "fo:font-style",
@@ -146,6 +154,11 @@ function odfStyleMarks(styles: Map<string, XmlNode>, family: "text" | "paragraph
     script,
     normalWeight: /^(?:normal|400)$/.test(found["fo:font-weight"] ?? ""),
     normalStyle: found["fo:font-style"] === "normal",
+    off: (["u", "s"] as const).filter(
+      (mark) =>
+        found[mark === "u" ? "style:text-underline-style" : "style:text-line-through-style"] ===
+        "none",
+    ),
   };
 }
 // Writer recomputes hidden-text and hidden-paragraph fields from text:condition on load and ignores
@@ -171,7 +184,11 @@ async function odfHtml(
   hidden = false,
   // Wraps text rather than the span, so an explicit baseline inside raised text can reset it.
   script: "sup" | "sub" | null = null,
+  // CSS draws underline and strikethrough through every descendant, so they wrap text, letting a span turn them off.
+  decorations: readonly ("u" | "s")[] = [],
 ): Promise<string> {
+  const decorate = (value: string) =>
+    decorations.reduceRight((inner, mark) => `<${mark}>${inner}</${mark}>`, value);
   const slideNumber = node.name === "text:page-number" && odfSlide && text(node) === "<number>";
   if (
     hidden &&
@@ -185,12 +202,15 @@ async function odfHtml(
     return pipe(
       slideNumber ? String(odfSlide) : text(node),
       escape,
+      (value) => (value ? decorate(value) : value),
       (value) => (script && value ? `<${script}>${value}</${script}>` : value),
       boundedMarkup,
     );
   if (node.name === "text:s" || node.name === "text:tab")
     return boundedMarkup(
-      `<span data-odf-whitespace>${node.name === "text:tab" ? "&#9;" : " ".repeat(repeat(node.attrs["text:c"], 100))}</span>`,
+      decorate(
+        `<span data-odf-whitespace>${node.name === "text:tab" ? "&#9;" : " ".repeat(repeat(node.attrs["text:c"], 100))}</span>`,
+      ),
     );
   if (node.name === "text:line-break") return boundedMarkup("<br>");
   if (node.name === "text:hidden-text") {
@@ -198,7 +218,7 @@ async function odfHtml(
     const fieldHidden = odfFieldHidden(node);
     if (fieldHidden) return "";
     if (fieldHidden === false && value !== undefined)
-      return hidden ? "" : pipe(value, escape, boundedMarkup);
+      return hidden ? "" : pipe(value, escape, decorate, boundedMarkup);
   }
   if (node.name === "text:p" || node.name === "text:h") {
     // A frame or note anchored here holds its own paragraphs, whose fields do not hide this one.
@@ -223,7 +243,7 @@ async function odfHtml(
         ? `${open[0]}${boundedMarkup(mark)}${html.slice(open[0].length)}`
         : `${boundedMarkup(`<p>${mark}</p>`)}${html}`,
     );
-    return boundedMarkup(mark);
+    return boundedMarkup(decorate(mark));
   }
   if (node.name === "draw:image") {
     const src = await imageData(
@@ -253,7 +273,8 @@ async function odfHtml(
     ].includes(node.name) ||
     (node.name === "text:section" && node.attrs["text:display"]?.trim() === "none") ||
     // LibreOffice marks objects hidden on screen "none", or "printer" when they still print.
-    ["none", "printer"].includes(node.attrs["drawooo:display"]?.trim() ?? "")
+    ["none", "printer"].includes(node.attrs["drawooo:display"]?.trim() ?? "") ||
+    odfHiddenLayers.has(node.attrs["draw:layer"] ?? "")
   )
     return "";
   const childImageAlt =
@@ -265,6 +286,7 @@ async function odfHtml(
           .join(" ")
       : "";
   let children = "";
+  const runs: [string, boolean][] = [];
   const paragraph = node.name === "text:p" || node.name === "text:h";
   const childHidden =
     node.name === "text:span" || paragraph
@@ -299,11 +321,22 @@ async function odfHtml(
   const style =
     node.name === "text:span" || paragraph
       ? odfStyleMarks(listStyles, paragraph ? "paragraph" : "text", node.attrs["text:style-name"])
-      : undefined;
+      : node.name.startsWith("draw:") && node.attrs["draw:style-name"]
+        ? odfStyleMarks(listStyles, "graphic", node.attrs["draw:style-name"])
+        : node.name.startsWith("draw:") && node.attrs["presentation:style-name"]
+          ? odfStyleMarks(listStyles, "presentation", node.attrs["presentation:style-name"])
+          : undefined;
   // A paragraph in a frame inside raised text sits at its own style's position.
   const childScript = style?.script !== undefined ? style.script : paragraph ? null : script;
-  for (const child of node.children)
-    children += await odfHtml(
+  const childDecorations = style
+    ? (["u", "s"] as const).filter(
+        (mark) =>
+          !style.off.includes(mark) &&
+          (style.marks.includes(mark) || (!paragraph && decorations.includes(mark))),
+      )
+    : decorations;
+  for (const child of node.children) {
+    const html = await odfHtml(
       child,
       archive,
       listStyles,
@@ -314,7 +347,16 @@ async function odfHtml(
       listEnds,
       childHidden,
       childScript,
+      childDecorations,
     );
+    children += html;
+    // A frame's paragraphs keep their own style, as in Writer: inside <strong> the browser would rebuild
+    // it around them, so frames sit outside the marks of the paragraph or span they are anchored in.
+    const frame = (paragraph || node.name === "text:span") && child.name.startsWith("draw:");
+    const last = runs.at(-1);
+    if (last && last[1] === frame) last[0] += html;
+    else if (html) runs.push([html, frame]);
+  }
   if (paragraph && childHidden && !children) return "";
   const tags: Record<string, string> = {
     "text:p": "p",
@@ -331,16 +373,24 @@ async function odfHtml(
   const level = node.name === "text:h" ? Number(node.attrs["text:outline-level"]) : NaN;
   const tag =
     Number.isSafeInteger(level) && level >= 1 ? `h${Math.min(level, 6)}` : tags[node.name];
-  if (!tag || (tag === "span" && childHidden)) return children;
+  if (tag === "span" && childHidden) return children;
   const { marks, normalWeight, normalStyle } = style ?? {
     marks: [],
     normalWeight: false,
     normalStyle: false,
   };
   // Writer's heading styles are bold; a <strong> inside an already bold heading would render heavier.
-  const content = marks
-    .filter((mark) => mark !== "strong" || node.name !== "text:h")
-    .reduceRight((html, mark) => `<${mark}>${html}</${mark}>`, children);
+  const wrap = (inner: string) =>
+    marks
+      .filter((mark) => mark === "em" || (mark === "strong" && node.name !== "text:h"))
+      .reduceRight((value, mark) => `<${mark}>${value}</${mark}>`, inner);
+  const content = runs.length
+    ? runs.map(([html, frame]) => (frame ? html : wrap(html))).join("")
+    : wrap(children);
+  if (!tag) {
+    reserveMarkup(content.length - children.length);
+    return content;
+  }
   const count =
     tag === "tr"
       ? repeat(node.attrs["table:number-rows-repeated"], TABLE_PREVIEW_MAX_ROWS)
@@ -559,10 +609,20 @@ export async function openDocument(
   const listStyles = new Map<string, XmlNode>();
   // Named styles live in styles.xml; it only decides numbering, marks and hidden text, so a bad part loses them.
   let named: XmlNode[] = [];
+  odfHiddenLayers = new Set();
   const styles = await archive.file("styles.xml")?.async("uint8array");
   try {
-    if (styles?.length)
-      named = find(parseXml(officeXmlDecoder(styles).decode(styles)), "office:styles");
+    if (styles?.length) {
+      const stylesRoot = parseXml(officeXmlDecoder(styles).decode(styles));
+      named = find(stylesRoot, "office:styles");
+      if (kind === "odp")
+        for (const layer of find(stylesRoot, "draw:layer"))
+          if (
+            layer.attrs["draw:name"] &&
+            ["none", "printer"].includes(layer.attrs["draw:display"]?.trim() ?? "")
+          )
+            odfHiddenLayers.add(layer.attrs["draw:name"]);
+    }
   } catch (cause) {
     if (!isPreviewError(cause) && !(cause instanceof RangeError)) throw cause;
   }
@@ -576,7 +636,13 @@ export async function openDocument(
   ])
     for (const style of find(part, "style:style", "office:body")) {
       const family = style.attrs["style:family"];
-      if ((family === "text" || family === "paragraph") && style.attrs["style:name"])
+      if (
+        (family === "text" ||
+          family === "paragraph" ||
+          family === "graphic" ||
+          family === "presentation") &&
+        style.attrs["style:name"]
+      )
         listStyles.set(`${prefix}\n${family}\n${style.attrs["style:name"]}`, style);
     }
   const rendered = [];
