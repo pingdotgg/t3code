@@ -177,18 +177,21 @@ describe("GitHubCredentials", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("still hands over the token when gh cannot name its active login", () => {
-    const { layer } = harness({}, [], {}, null);
-    return Effect.gen(function* () {
-      const credentials = yield* GitHubCredentials.GitHubCredentials;
-      const credential = yield* credentials.get("github.com");
-      expect(Redacted.value(credential.token)).toBe("active-token");
-      expect(credential.account).toBeUndefined();
-      expect(GitHubCredentials.credentialAccessHint(credential)).toContain(
-        "the active gh account for github.com",
-      );
-    }).pipe(Effect.provide(layer));
-  });
+  it.effect.each([null, "active-token", "ghp_0123456789abcdefghijklmnopqrstuvwxyz"])(
+    "hands over the token without a name when gh answers %s for its active login",
+    (answer) => {
+      const { layer } = harness({}, [], {}, answer);
+      return Effect.gen(function* () {
+        const credentials = yield* GitHubCredentials.GitHubCredentials;
+        const credential = yield* credentials.get("github.com");
+        expect(Redacted.value(credential.token)).toBe("active-token");
+        expect(credential.account).toBeUndefined();
+        expect(GitHubCredentials.credentialAccessHint(credential)).toContain(
+          "the active gh account for github.com",
+        );
+      }).pipe(Effect.provide(layer));
+    },
+  );
 
   it.effect("uses a token saved in Settings before GH_TOKEN and gh", () => {
     vi.stubEnv("GH_TOKEN", "env-token");

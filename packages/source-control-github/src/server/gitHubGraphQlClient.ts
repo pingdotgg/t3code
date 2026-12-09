@@ -136,9 +136,22 @@ export class GitHubGraphQlAuth extends GraphQLMiddleware.Service<
                     headers: responseHeaders,
                     ...(answer.errors === undefined ? {} : { graphqlErrors: answer.errors }),
                   });
-                  const withheld = (answer.errors ?? []).some(
-                    (error) => error["type"] === "NOT_FOUND" || error["type"] === "FORBIDDEN",
-                  );
+                  const errors = answer.errors ?? [];
+                  // A missing PR or issue in a repository this credential read is missing for
+                  // every credential; asking again would blame whichever one cannot read it.
+                  const missingInRepository =
+                    errors.length > 0 &&
+                    errors.every(
+                      ({ type, path }) =>
+                        type === "NOT_FOUND" &&
+                        path?.length === 2 &&
+                        /^(?:_\d+_)?repository$/.test(String(path[0])),
+                    );
+                  const withheld =
+                    !missingInRepository &&
+                    errors.some(
+                      (error) => error["type"] === "NOT_FOUND" || error["type"] === "FORBIDDEN",
+                    );
                   return rateLimited
                     ? { _tag: "RateLimited" as const, status, headers: responseHeaders }
                     : {

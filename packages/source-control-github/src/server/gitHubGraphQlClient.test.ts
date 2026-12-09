@@ -114,6 +114,29 @@ describe("GitHubGraphQlAuth", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("keeps the app's answer when it read the repository and the PR is missing", () => {
+    const { layer, requests } = harness(
+      () =>
+        json({
+          data: { _0_repository: { pullRequest: null } },
+          errors: [
+            {
+              type: "NOT_FOUND",
+              path: ["_0_repository", "pullRequest"],
+              message: "Could not resolve to a PullRequest with the number of 7.",
+            },
+          ],
+        }),
+      { appToken: "app-token" },
+    );
+    return Effect.gen(function* () {
+      yield* Effect.exit(readStats("github.com"));
+      expect(requests.map((request) => request.headers["authorization"])).toEqual([
+        "Bearer app-token",
+      ]);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect(
     "sends each host's lookups to its own endpoint with its token, never in one batch",
     () => {

@@ -49,6 +49,16 @@ export interface GitHubCredential {
 const SETTINGS = "Settings → Source control & issues";
 
 /**
+ * Follows the access hint in errors an agent reads. Without it an agent that gets the work done
+ * through gh in a shell says nothing, and the repository stays unreachable from T3 Code.
+ */
+export const ACCESS_HINT_STAKES =
+  "Until then T3 Code's own features stay broken for this repository, even if gh in a shell works, so the user needs to know.";
+
+/** A GitHub login, with the underscore enterprise-managed ones carry. Tokens are longer. */
+const LOGIN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,38}$/;
+
+/**
  * Which credential a refused request carried and how to change it, for errors an agent or user
  * reads. Built from the source and login only, never from the token.
  */
@@ -247,16 +257,22 @@ export const make = Effect.gen(function* () {
         concurrency: GH_PROCESS_CONCURRENCY,
       })
       .pipe(
-        Effect.map((output) => output.stdout.trim() || undefined),
+        Effect.map((output) => output.stdout.trim()),
         // Only an error names it, so a gh that cannot say leaves the credential usable.
-        Effect.orElseSucceed(() => undefined),
+        Effect.orElseSucceed(() => ""),
       );
 
   /** The active login's token, then its name: the token is what requests need. */
   const fromActive = (host: string) =>
     fromGh(host, undefined).pipe(
       Effect.flatMap((token) =>
-        activeAccount(host).pipe(Effect.map((account) => ({ token, account }))),
+        activeAccount(host).pipe(
+          // The name ends up in errors: keep nothing that is the token or does not read as a login.
+          Effect.map((login) => ({
+            token,
+            account: login !== token && LOGIN.test(login) ? login : undefined,
+          })),
+        ),
       ),
     );
 

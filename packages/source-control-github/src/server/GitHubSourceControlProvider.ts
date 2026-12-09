@@ -33,7 +33,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 
-import { GH_PROCESS_CONCURRENCY } from "./GitHubCredentials.ts";
+import { ACCESS_HINT_STAKES, GH_PROCESS_CONCURRENCY } from "./GitHubCredentials.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
@@ -430,7 +430,9 @@ function fromGitHubApiError(
       );
     case "GitHubApiNotFoundError":
       return failure(
-        error.accessHint === undefined ? notFound : `${notFound} ${error.accessHint}`,
+        error.accessHint === undefined
+          ? notFound
+          : `${notFound} ${error.accessHint} ${ACCESS_HINT_STAKES}`,
         error,
         "not-found",
       );

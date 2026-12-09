@@ -105,7 +105,7 @@ export class GitHubApiNotFoundError extends Schema.TaggedError<GitHubApiNotFound
     const hint = this.accessHint;
     return hint === undefined
       ? this.withinRepository
-      : `GitHub could not find the requested resource, or the credential cannot see it.${this.said} ${hint}`;
+      : `GitHub could not find the requested resource, or the credential cannot see it.${this.said} ${hint} ${GitHubCredentials.ACCESS_HINT_STAKES}`;
   }
 }
 

@@ -562,7 +562,7 @@ describe("GitHubSourceControlProvider not-found answers", () => {
       const error = yield* Fiber.join(lookup);
       assert.strictEqual(
         error.detail,
-        "GitHub could not find the repository acme/web on github.com, or the credential cannot see it. T3 Code used the gh account work for github.com. If another account can see it, pick that account in Settings → Source control & issues.",
+        "GitHub could not find the repository acme/web on github.com, or the credential cannot see it. T3 Code used the gh account work for github.com. If another account can see it, pick that account in Settings → Source control & issues. Until then T3 Code's own features stay broken for this repository, even if gh in a shell works, so the user needs to know.",
       );
       // The caller of a head lookup, such as PR creation, passed no number or URL to check.
       assert.notInclude(error.message, "Pull request not found");
@@ -577,7 +577,7 @@ describe("GitHubSourceControlProvider not-found answers", () => {
       const error = yield* gh.getChangeRequest({ cwd: "/repo", reference: "42" }).pipe(Effect.flip);
       assert.strictEqual(
         error.detail,
-        "Pull request not found. Check the PR number or URL and try again. T3 Code used the gh account work for github.com. If another account can see it, pick that account in Settings → Source control & issues.",
+        "Pull request not found. Check the PR number or URL and try again. T3 Code used the gh account work for github.com. If another account can see it, pick that account in Settings → Source control & issues. Until then T3 Code's own features stay broken for this repository, even if gh in a shell works, so the user needs to know.",
       );
       assert.notInclude(error.message, "secret");
     }).pipe(Effect.provide(layer));
