@@ -72,6 +72,7 @@ export const ACP_MODES = [
 
 export interface CopilotSdkCommand {
   readonly name: string;
+  readonly aliases?: ReadonlyArray<string>;
   readonly description: string;
   readonly input?: { readonly hint: string };
 }

@@ -16,6 +16,7 @@ import {
   copilotSdkMcpAppDocument,
   copilotSdkMcpServers,
   copilotSdkProposedPlan,
+  copilotSkillCommandText,
   copilotSlashCommand,
   makeCopilotSdkEventTranslator,
 } from "./copilotSdkEvents.ts";
@@ -174,12 +175,26 @@ it("reads a slash command from behind T3's instruction prefix", () => {
       input: undefined,
     },
   );
-  assert.deepEqual(copilotSlashCommand("$dotnet:csharp-expert tidy this file"), {
+  assert.deepEqual(copilotSlashCommand("/dotnet:csharp-expert tidy this file"), {
     name: "dotnet:csharp-expert",
     input: "tidy this file",
   });
   assert.isUndefined(copilotSlashCommand("use /usage please"));
   assert.isUndefined(copilotSlashCommand("/etc/hosts is a file"));
+});
+
+it("turns a picked skill into the command Copilot runs, and nothing else", () => {
+  const isSkill = (name: string) => name === "grilling" || name === "dotnet:csharp-expert";
+  assert.equal(copilotSkillCommandText("$grilling this plan", isSkill), "/grilling this plan");
+  assert.equal(copilotSkillCommandText("$dotnet:csharp-expert", isSkill), "/dotnet:csharp-expert");
+  for (const text of [
+    "$session is undefined here",
+    "$100 is too much",
+    "try $grilling",
+    "$grillings",
+  ]) {
+    assert.equal(copilotSkillCommandText(text, isSkill), text);
+  }
 });
 
 // `toEventId` is exclusive: stopping at the turn's own message would drop the turn from the fork.

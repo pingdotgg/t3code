@@ -47,6 +47,7 @@ import {
   copilotSdkForkFromTurn,
   copilotSdkMcpAppDocument,
   copilotSdkProposedPlan,
+  copilotSkillCommandText,
 } from "./copilotSdkEvents.ts";
 import {
   compactCopilotSdkSession,
@@ -129,6 +130,8 @@ export interface GitHubCopilotAdapterV2Options {
   readonly continuationRequests?: Parameters<typeof makeAcpAdapterV2>[0]["continuationRequests"];
   readonly nativeLogging?: Parameters<typeof makeAcpAdapterV2>[0]["nativeLogging"];
   readonly makeRuntime?: AcpAdapterV2Flavor["makeRuntime"];
+  /** Whether the composer offered this name as a Copilot skill. */
+  readonly isSkill?: (name: string) => boolean;
 }
 
 function makeFlavor(options: GitHubCopilotAdapterV2Options): AcpAdapterV2Flavor {
@@ -162,6 +165,10 @@ function makeFlavor(options: GitHubCopilotAdapterV2Options): AcpAdapterV2Flavor 
     rollbackSession: rollbackCopilotSdkSession,
     sessionCarriesPullRequestLinking: copilotSdkCarriesSystemInstructions,
     sessionCarriesT3Instructions: copilotSdkCarriesSystemInstructions,
+    rewriteUserText: (text) =>
+      Effect.succeed(
+        options.isSkill === undefined ? text : copilotSkillCommandText(text, options.isSkill),
+      ),
     makeRuntime:
       options.makeRuntime ??
       Effect.fnUntraced(function* (input: AcpAdapterV2RuntimeInput) {
@@ -213,15 +220,16 @@ export type GitHubCopilotAdapterV2DriverEnv =
   | ProviderEventLoggers.ProviderEventLoggers
   | ProviderHost.ProviderHost;
 
-export const GitHubCopilotAdapterV2Driver: ProviderAdapterDriver<
-  GitHubCopilotSettings,
-  GitHubCopilotAdapterV2DriverEnv
-> = {
+export const GitHubCopilotAdapterV2Driver = {
   driverKind: GITHUB_COPILOT_PROVIDER,
   configSchema: GitHubCopilotSettings,
   defaultConfig: (): GitHubCopilotSettings => DEFAULT_SETTINGS,
   create: Effect.fn("GitHubCopilotAdapterV2Driver.create")(
-    function* (input: ProviderAdapterDriverCreateInput<GitHubCopilotSettings>) {
+    function* (
+      input: ProviderAdapterDriverCreateInput<GitHubCopilotSettings> & {
+        readonly isSkill?: (name: string) => boolean;
+      },
+    ) {
       const hostEnvironment = yield* HostProcess.Environment;
       const selfInvocation = yield* resolveSelfInvocation();
       const providerEventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
@@ -233,6 +241,7 @@ export const GitHubCopilotAdapterV2Driver: ProviderAdapterDriver<
         fileSystem: yield* FileSystem.FileSystem,
         path: yield* Path.Path,
         selfInvocation,
+        ...(input.isSkill === undefined ? {} : { isSkill: input.isSkill }),
         continuationRequests: yield* ProviderContinuationRequests.ProviderContinuationRequests,
         nativeLogging: (threadId) =>
           makeNativeLogger({
@@ -255,4 +264,4 @@ export const GitHubCopilotAdapterV2Driver: ProviderAdapterDriver<
         ),
       ),
   ),
-};
+} satisfies ProviderAdapterDriver<GitHubCopilotSettings, GitHubCopilotAdapterV2DriverEnv>;

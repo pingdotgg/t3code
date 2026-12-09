@@ -108,7 +108,7 @@ it("says what the long context window costs only when it costs more than Default
   assert.isUndefined(longOption({ longContext: { maxPromptTokens: 1_000_000 } }));
 });
 
-it("lists skills under the name a thread runs them by", () => {
+it("lists skills under the name a thread runs them by, without those a Copilot command shadows", () => {
   const skill = (overrides: Partial<CopilotSdkSkill>) =>
     ({
       name: "s",
@@ -119,11 +119,25 @@ it("lists skills under the name a thread runs them by", () => {
       ...overrides,
     }) as CopilotSdkSkill;
   assert.deepEqual(
-    gitHubCopilotSkills([
-      skill({ name: "grilling", source: "personal-copilot", path: "/home/me/grilling/SKILL.md" }),
-      skill({ name: "csharp-expert", commandName: "dotnet:csharp-expert", source: "plugin" }),
-      skill({ name: "pr-stack", source: "builtin", userInvocable: false, description: " " }),
-    ]),
+    gitHubCopilotSkills(
+      [
+        skill({ name: "grilling", source: "personal-copilot", path: "/home/me/grilling/SKILL.md" }),
+        skill({
+          name: "csharp-expert",
+          commandName: "dotnet:csharp-expert",
+          source: "plugin",
+          path: "/plugins/dotnet/csharp-expert/SKILL.md",
+        }),
+        skill({ name: "Review", path: "/repo/.github/skills/review/SKILL.md" }),
+        skill({ name: "quit", path: "/repo/.github/skills/quit/SKILL.md" }),
+        skill({ name: "session", path: "/repo/.github/skills/session/SKILL.md" }),
+        skill({ name: "nowhere" }),
+      ],
+      [
+        { name: "review", description: "" },
+        { name: "exit", description: "", aliases: ["quit"] },
+      ],
+    ),
     [
       {
         name: "grilling",
@@ -136,12 +150,11 @@ it("lists skills under the name a thread runs them by", () => {
       {
         name: "dotnet:csharp-expert",
         description: "Does a thing.",
-        path: "dotnet:csharp-expert",
+        path: "/plugins/dotnet/csharp-expert/SKILL.md",
         scope: "plugin",
         enabled: true,
         userInvocable: true,
       },
-      { name: "pr-stack", path: "pr-stack", scope: "system", enabled: true, userInvocable: false },
     ],
   );
 });

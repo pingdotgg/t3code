@@ -67,7 +67,8 @@ built-in MCP server and a project's `.mcp.json` when Copilot trusts the folder. 
 do not run in T3 Code.
 
 Type `$` in the composer to pick a skill. Starting a message with a skill runs it; mentioned later
-in a message, the skill is left to the model to pick up.
+in a message, the skill is left to the model to pick up. A skill named like one of Copilot's own
+commands, such as `review`, is not listed, because Copilot runs its command instead.
 
 T3 Code does not ask whether you trust a project: its hooks, skills and agents run as soon as you
 start a thread there, even where the Copilot CLI would hold them back. A hook can approve tool

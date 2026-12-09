@@ -223,25 +223,37 @@ export function gitHubCopilotSlashCommands(
 }
 
 const SKILL_SCOPES: Record<string, string> = {
+  inherited: "project",
   "personal-copilot": "personal",
   "personal-agents": "personal",
-  "personal-claude": "personal",
   builtin: "system",
 };
 
+// A session adds these to the commands a client lists before one exists.
+const SESSION_ONLY_COMMANDS = ["compact", "context", "session", "share", "usage"];
+
+/** Skills a user can pick. Copilot runs its own command when a skill shares its name, so those go. */
 export function gitHubCopilotSkills(
   skills: ReadonlyArray<CopilotSdkSkill>,
+  commands: ReadonlyArray<CopilotSdkCommand>,
 ): ReadonlyArray<ServerProviderSkill> {
+  const reserved = new Set(
+    [
+      ...SESSION_ONLY_COMMANDS,
+      ...commands.flatMap((command) => [command.name, ...(command.aliases ?? [])]),
+    ].map((name) => name.toLowerCase()),
+  );
   return skills.flatMap((skill) => {
     // A thread runs a skill by its command name, which carries the plugin prefix.
     const name = (skill.commandName ?? skill.name).trim();
+    const path = skill.path?.trim() ?? "";
     const description = skill.description.trim();
-    if (name === "") return [];
+    if (name === "" || path === "" || reserved.has(name.toLowerCase())) return [];
     return [
       {
         name,
         ...(description === "" ? {} : { description }),
-        path: skill.path?.trim() || name,
+        path,
         scope: SKILL_SCOPES[skill.source] ?? skill.source,
         enabled: skill.enabled,
         userInvocable: skill.userInvocable,
@@ -512,24 +524,29 @@ export const checkGitHubCopilotUsageLimits = Effect.fn("checkGitHubCopilotUsageL
   return gitHubCopilotUsageLimits(quota, checkedAt);
 });
 
-/** The skills for a project's composer. A failed read lists none, so the composer still opens. */
+/** The skills for a project's composer. A failed read fails, so the list found before stays. */
 export const checkGitHubCopilotSkills = Effect.fn("checkGitHubCopilotSkills")(function* (
   settings: GitHubCopilotSettings,
   environment: NodeJS.ProcessEnv,
   cwd: string,
   makeClient: typeof makeCopilotSdkClient = makeCopilotSdkClient,
-): Effect.fn.Return<ReadonlyArray<ServerProviderSkill>, never, FileSystem.FileSystem | Path.Path> {
+): Effect.fn.Return<
+  ReadonlyArray<ServerProviderSkill>,
+  GitHubCopilotProbeError,
+  FileSystem.FileSystem | Path.Path
+> {
   const launch = yield* resolveCopilotLaunch(settings, environment);
-  const skills = yield* withCopilotSdkProbe(
+  const found = yield* withCopilotSdkProbe(
     makeClient({ command: launch, args: [], env: environment }),
     async (sdk) => {
       await sdk.start();
-      return sdk.discoverSkills(cwd);
+      return Promise.all([sdk.discoverSkills(cwd), sdk.serverCommands()]);
     },
-  ).pipe(Effect.result);
-  return Result.isFailure(skills) || Option.isNone(skills.success)
-    ? []
-    : gitHubCopilotSkills(skills.success.value);
+  );
+  if (Option.isNone(found)) {
+    return yield* new GitHubCopilotProbeError({ cause: "Copilot skill discovery timed out." });
+  }
+  return gitHubCopilotSkills(...found.value);
 });
 
 /** Adds the newest published version and how to update to it, as other CLI providers do. */

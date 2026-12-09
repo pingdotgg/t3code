@@ -612,6 +612,7 @@ it.effect("appends T3 system instructions and exposes Fusion tier on auto/fusion
       user: false,
       project: false,
       plugins: false,
+      session: false,
     });
     const options = yield* runtime.getConfigOptions;
     const tierOption = options.find((option) => option.id === "auto_tier");

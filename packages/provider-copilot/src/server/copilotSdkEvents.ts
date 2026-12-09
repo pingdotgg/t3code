@@ -709,12 +709,19 @@ export function copilotSdkPrompt(prompt: ReadonlyArray<AcpSchema.ContentBlock>) 
 }
 
 /** T3 prepends its instructions to a session's first prompt; a command is what follows them. */
-/** A leading `/name`, or the `$name` the composer writes for a picked skill. */
 export function copilotSlashCommand(prompt: string) {
   const text = withoutT3Instructions(prompt);
   // Plugin skills are named `plugin:skill`.
-  const match = /^(?:\/|\p{Sc})([\w:-]+)(?:\s+([\s\S]*\S))?\s*$/u.exec(text);
+  const match = /^\/([\w:-]+)(?:\s+([\s\S]*\S))?\s*$/.exec(text);
   return match === null ? undefined : { name: match[1]!, input: match[2] };
+}
+
+/** The composer writes a picked skill as `$name`; Copilot runs one as `/name`. */
+export function copilotSkillCommandText(text: string, isSkill: (name: string) => boolean) {
+  const match = /^(\s*)\p{Sc}([\w:-]+)(?=\s|$)/u.exec(text);
+  return match !== null && isSkill(match[2]!)
+    ? `${match[1]}/${match[2]}${text.slice(match[0].length)}`
+    : text;
 }
 
 export function copilotCommandResultText(result: CopilotSdkCommandResult): string | undefined {
