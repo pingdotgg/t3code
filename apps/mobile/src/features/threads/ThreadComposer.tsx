@@ -45,6 +45,7 @@ import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
+  composerDraftsLoadedAtom,
   getComposerDraftSnapshot,
   setComposerDraftText,
   composerContextImportsAtom,
@@ -497,10 +498,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       // Older servers decode the missing setting as false, so true also proves the method exists.
       props.serverConfig?.settings.promptSuggestionsEnabled === true,
   );
+  const draftsLoaded = useAtomValue(composerDraftsLoadedAtom);
   const composerWorking =
     props.activeThreadBusy || showStopAction || showResumeAction || isSubmissionLocked;
   const offersPromptSuggestion = composerOffersPromptSuggestion({
-    empty: draftMessage.length === 0 && !hasContent,
+    // Until the saved drafts are read, an empty composer can still have a saved draft, and an
+    // edit made before the read replaces it.
+    empty: draftsLoaded && draftMessage.length === 0 && !hasContent,
     working: composerWorking,
     requestOpen: props.promptSuggestion?.requestOpen === true,
     editingQueuedMessage: queuedEdit !== null,
