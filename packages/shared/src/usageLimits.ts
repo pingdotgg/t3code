@@ -582,20 +582,25 @@ export function displayLimitWindows(pool: LimitPool) {
     .sort((left, right) => cursorUsageWindowRank(left.id) - cursorUsageWindowRank(right.id));
 }
 
-// Named non-Gemini Antigravity families are opt-in, unless they are all the pool has.
+// Named non-Gemini Antigravity families are opt-in when Gemini windows are also present.
 export function shownLimitWindows(pool: LimitPool, shownGroups: ReadonlySet<string>) {
-  const grouped = displayLimitWindows(pool).map((window) => {
-    const group = pool.driver === "antigravity" ? antigravityWindowGroup(window) : null;
+  const windows = displayLimitWindows(pool);
+  if (pool.driver !== "antigravity") {
+    return { windows, optionalGroups: [] };
+  }
+  const grouped = windows.map((window) => {
+    const group = antigravityWindowGroup(window);
     return {
       window,
+      isGemini: group.rank === 0,
       group:
-        group && group.rank > 0 && group.name !== null
+        group.rank > 0 && group.name !== null
           ? { id: `${pool.driver}:${group.id}`, label: group.name }
           : null,
     };
   });
-  if (grouped.every(({ group }) => group !== null)) {
-    return { windows: grouped.map(({ window }) => window), optionalGroups: [] };
+  if (!grouped.some(({ isGemini }) => isGemini)) {
+    return { windows, optionalGroups: [] };
   }
   const optionalGroups = new Map(
     grouped.flatMap(({ group }) =>

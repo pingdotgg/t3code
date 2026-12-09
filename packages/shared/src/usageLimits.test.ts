@@ -1061,6 +1061,14 @@ describe("pooled account columns", () => {
         windows: ["3p-5h", "3p-weekly"],
         optionalGroups: [],
       });
+      const mixedNonGemini = {
+        ...pool,
+        windows: [pool.windows[2]!, { ...pool.windows[3]!, label: "Antigravity · Weekly" }],
+      };
+      expect(ids(shownLimitWindows(mixedNonGemini, new Set()))).toEqual({
+        windows: ["3p-5h", "3p-weekly"],
+        optionalGroups: [],
+      });
     }
 
     const agyInstance = provider({
