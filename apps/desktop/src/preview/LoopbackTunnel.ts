@@ -177,7 +177,7 @@ class LoopbackTunnelExternalDialError extends Schema.TaggedError<LoopbackTunnelE
 type SystemProxyDirective =
   | { readonly kind: "direct" }
   | { readonly kind: "http" | "https"; readonly host: string; readonly port: number }
-  | { readonly kind: "socks5" | "socks4" | "socks"; readonly host: string; readonly port: number };
+  | { readonly kind: "socks5" | "socks4"; readonly host: string; readonly port: number };
 
 const parseHostPort = (raw: string): { readonly host: string; readonly port: number } | null => {
   const bracketed = /^\[([^\]]+)\]:(\d+)$/.exec(raw);
@@ -202,7 +202,10 @@ const parseHostPort = (raw: string): { readonly host: string; readonly port: num
   return { host, port };
 };
 
-/** Parses Chromium's semicolon-separated `resolveProxy` response into ordered upstream hops. */
+/**
+ * Parses Chromium's semicolon-separated `resolveProxy` response into ordered upstream hops, with
+ * Chromium's own PAC meanings: `PROXY` is HTTP and a bare `SOCKS` is SOCKS4.
+ */
 const parseSystemProxyChain = (proxyList: string): ReadonlyArray<SystemProxyDirective> => {
   const tokens = proxyList
     .split(";")
@@ -220,16 +223,14 @@ const parseSystemProxyChain = (proxyList: string): ReadonlyArray<SystemProxyDire
     if (rest.length > 0 || targetRaw.length === 0) continue;
     const endpoint = parseHostPort(targetRaw);
     if (endpoint === null) continue;
-    if (scheme === "PROXY" || scheme === "HTTP") {
+    if (scheme === "PROXY") {
       directives.push({ kind: "http", ...endpoint });
     } else if (scheme === "HTTPS") {
       directives.push({ kind: "https", ...endpoint });
     } else if (scheme === "SOCKS5") {
       directives.push({ kind: "socks5", ...endpoint });
-    } else if (scheme === "SOCKS4") {
+    } else if (scheme === "SOCKS4" || scheme === "SOCKS") {
       directives.push({ kind: "socks4", ...endpoint });
-    } else if (scheme === "SOCKS") {
-      directives.push({ kind: "socks", ...endpoint });
     }
   }
   return directives;
@@ -800,7 +801,7 @@ const make = Effect.gen(function* () {
   };
 
   const dialDirective = Effect.fn("LoopbackTunnel.dialDirective")(function* (
-    directive: Exclude<SystemProxyDirective, { readonly kind: "socks" }>,
+    directive: SystemProxyDirective,
     target: ExternalTarget,
   ) {
     if (directive.kind === "direct") {
@@ -829,15 +830,7 @@ const make = Effect.gen(function* () {
   const dialExternal = Effect.fn("LoopbackTunnel.dialExternal")(function* (target: ExternalTarget) {
     const scope = yield* Effect.scope;
     const proxyList = yield* browserSession.resolveSystemProxy(resolveProxyUrl(target));
-    const directives = parseSystemProxyChain(proxyList).flatMap((directive) =>
-      directive.kind === "socks"
-        ? ([
-            { kind: "socks5", host: directive.host, port: directive.port },
-            { kind: "socks4", host: directive.host, port: directive.port },
-          ] as const)
-        : ([directive] as const),
-    );
-    for (const directive of directives) {
+    for (const directive of parseSystemProxyChain(proxyList)) {
       const attemptScope = yield* Scope.fork(scope);
       const outcome = yield* dialDirective(directive, target).pipe(
         Effect.timeout(CONNECT_TIMEOUT),

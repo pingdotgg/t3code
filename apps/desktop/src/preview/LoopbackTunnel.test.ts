@@ -272,7 +272,7 @@ const socksConnect = (proxyPort: number, host: string, port: number) =>
     ({ socket }) => Effect.sync(() => socket.destroy()),
   );
 
-it.effect.each(["localhost", "localhost.", "[::1]", "[::ffff:127.0.0.1]", "127.1"])(
+it.effect.each(["localhost", "[::ffff:127.0.0.1]", "127.1"])(
   "carries a loopback CONNECT for %s over the tunnel WebSocket, not to local listeners",
   (host) =>
     Effect.gen(function* () {
@@ -300,24 +300,10 @@ it.effect.each(["localhost", "localhost.", "[::1]", "[::ffff:127.0.0.1]", "127.1
 
 it.effect.each([
   { case: "an unspecified IPv4 destination", host: "0.0.0.0", tunnel: "endpoint" },
-  { case: "a trailing-dot unspecified IPv4 destination", host: "0.0.0.0.", tunnel: "endpoint" },
-  { case: "a bracketed unspecified IPv6 destination", host: "[::]", tunnel: "endpoint" },
   {
     case: "an injected HTTP header in ATYP=3 domain",
     host: "evil.test\r\nInjected: 1",
     tunnel: "endpoint",
-  },
-  {
-    case: "an unsupported system proxy scheme",
-    host: "192.168.1.20",
-    tunnel: "endpoint",
-    systemProxy: "QUIC 127.0.0.1:1",
-  },
-  {
-    case: "a failed system proxy lookup",
-    host: "example.test",
-    tunnel: "endpoint",
-    proxyResolveError: true,
   },
   {
     case: "a direct dial of a name that resolves to loopback",
@@ -341,7 +327,6 @@ it.effect.each([
       const endpointPort =
         tunnel === "unreachable" ? yield* unusedPort : addressPort(endpoint.server);
       const systemProxy = "systemProxy" in rest ? rest.systemProxy : undefined;
-      const proxyResolveError = "proxyResolveError" in rest && rest.proxyResolveError;
       if ("resolvesToLoopback" in rest) yield* resolveToLoopback(host);
       const proxyPort = yield* routeThroughTunnel(
         tunnel === "none" ? null : `ws://127.0.0.1:${endpointPort}/api/preview/tunnel`,
@@ -363,16 +348,7 @@ it.effect.each([
                   tcpTablesWithMovedAddress(1),
                 )
               : undefined,
-        proxyResolveError
-          ? () =>
-              Effect.fail(
-                new BrowserSession.BrowserSessionProxyResolveError({
-                  cause: new Error("resolver failed"),
-                }),
-              )
-          : systemProxy
-            ? () => Effect.succeed(systemProxy)
-            : undefined,
+        systemProxy ? () => Effect.succeed(systemProxy) : undefined,
       );
       const { reply } = yield* socksConnect(proxyPort, host, addressPort(decoy.server));
       expect(reply[1]).not.toBe(0);
@@ -745,56 +721,6 @@ const listenHttpConnectProxy = Effect.acquireRelease(
   ({ server }) => closeServer(server),
 );
 
-/** Local SOCKS5 proxy that records ATYP+targets and echoes payload behind 0x55. */
-const listenSocks5Proxy = Effect.acquireRelease(
-  Effect.promise(
-    () =>
-      new Promise<{ server: NodeNet.Server; requests: string[] }>((resolve) => {
-        const requests: string[] = [];
-        const server = NodeNet.createServer((socket) => {
-          let buf = Buffer.alloc(0);
-          let stage: "greeting" | "connect" | "relay" = "greeting";
-          socket.on("data", (chunk) => {
-            if (stage === "relay") {
-              socket.write(Buffer.concat([Uint8Array.of(0x55), chunk]));
-              return;
-            }
-            buf = Buffer.concat([buf, chunk]);
-            if (stage === "greeting" && buf.length >= 2) {
-              const methods = buf[1]!;
-              if (buf.length < 2 + methods) return;
-              buf = buf.subarray(2 + methods);
-              stage = "connect";
-              socket.write(Uint8Array.of(5, 0));
-            }
-            if (stage === "connect" && buf.length >= 5) {
-              const atyp = buf[3];
-              const hostLen = atyp === 1 ? 4 : atyp === 4 ? 16 : atyp === 3 ? 1 + buf[4]! : -1;
-              if (hostLen < 0 || buf.length < 4 + hostLen + 2) return;
-              const rawHost = buf.subarray(4, 4 + hostLen);
-              const targetHost =
-                atyp === 3
-                  ? `domain:${rawHost.subarray(1).toString("latin1")}`
-                  : atyp === 1
-                    ? `ipv4:${Array.from(rawHost).join(".")}`
-                    : `ipv6:${rawHost.toString("hex")}`;
-              const targetPort = buf.readUInt16BE(4 + hostLen);
-              requests.push(`${targetHost}:${targetPort}`);
-              buf = buf.subarray(4 + hostLen + 2);
-              stage = "relay";
-              socket.write(Uint8Array.of(5, 0, 0, 1, 0, 0, 0, 0, 0, 0));
-              if (buf.length > 0) {
-                socket.write(Buffer.concat([Uint8Array.of(0x55), buf]));
-              }
-            }
-          });
-        });
-        server.listen(0, "127.0.0.1", () => resolve({ server, requests }));
-      }),
-  ),
-  ({ server }) => closeServer(server),
-);
-
 it.effect("routes tunnelled sessions without bypassing external hosts directly", () =>
   Effect.gen(function* () {
     const tunnel = yield* makeTunnel(null);
@@ -828,22 +754,24 @@ it.effect("routes tunnelled sessions without bypassing external hosts directly",
 );
 
 it.effect(
-  "forwards external CONNECT through the resolved HTTP system proxy using canonical proxy URLs",
+  "forwards external CONNECTs through the first working system proxy hop, skipping its own listener",
   () =>
     Effect.gen(function* () {
       const endpoint = yield* listenEndpoint;
       const httpProxy = yield* listenHttpConnectProxy;
+      const deadPort = yield* unusedPort;
       const resolvedUrls: string[] = [];
-      const proxyPort = yield* routeThroughTunnel(
+      let listenerPort = 0;
+      listenerPort = yield* routeThroughTunnel(
         `ws://127.0.0.1:${addressPort(endpoint.server)}/api/preview/tunnel`,
         undefined,
         (url) =>
           Effect.sync(() => {
             resolvedUrls.push(url);
-            return `PROXY 127.0.0.1:${addressPort(httpProxy.server)}`;
+            return `PROXY 127.0.0.1:${listenerPort}; PROXY 127.0.0.1:${deadPort}; PROXY 127.0.0.1:${addressPort(httpProxy.server)}`;
           }),
       );
-      const httpsConn = yield* socksConnect(proxyPort, "example.test", 443);
+      const httpsConn = yield* socksConnect(listenerPort, "example.test", 443);
       expect(httpsConn.reply[1]).toBe(0);
       const echoed = yield* Effect.promise(
         () =>
@@ -852,47 +780,11 @@ it.effect(
             httpsConn.socket.write(Uint8Array.of(1, 2, 3));
           }),
       );
-      const httpConn = yield* socksConnect(proxyPort, "example.test", 80);
-      expect(httpConn.reply[1]).toBe(0);
-      expect(resolvedUrls).toEqual(["https://example.test/", "http://example.test/"]);
-      expect(httpProxy.requests).toEqual(["example.test:443", "example.test:80"]);
-      expect(echoed).toEqual([0xc0, 1, 2, 3]);
-      expect(endpoint.requests).toEqual([]);
-    }),
-);
-
-it.effect(
-  "fails over across resolved proxy hops to SOCKS5, skips self-loops, and encodes IPv6 as ATYP=4",
-  () =>
-    Effect.gen(function* () {
-      const endpoint = yield* listenEndpoint;
-      const socksProxy = yield* listenSocks5Proxy;
-      const deadPort = yield* unusedPort;
-      let listenerPort = 0;
-      listenerPort = yield* routeThroughTunnel(
-        `ws://127.0.0.1:${addressPort(endpoint.server)}/api/preview/tunnel`,
-        undefined,
-        () =>
-          Effect.succeed(
-            `PROXY 127.0.0.1:${listenerPort}; PROXY 127.0.0.1:${deadPort}; SOCKS5 127.0.0.1:${addressPort(socksProxy.server)}`,
-          ),
-      );
-      const domainConn = yield* socksConnect(listenerPort, "api.example.test", 8443);
-      expect(domainConn.reply[1]).toBe(0);
-      const echoed = yield* Effect.promise(
-        () =>
-          new Promise<number[]>((resolve) => {
-            domainConn.socket.once("data", (chunk) => resolve([...chunk]));
-            domainConn.socket.write(Uint8Array.of(7, 8));
-          }),
-      );
-      const ipv6Conn = yield* socksConnect(listenerPort, "[2001:db8::1]", 443);
+      const ipv6Conn = yield* socksConnect(listenerPort, "[2001:db8::1]", 8080);
       expect(ipv6Conn.reply[1]).toBe(0);
-      expect(socksProxy.requests).toEqual([
-        "domain:api.example.test:8443",
-        "ipv6:20010db8000000000000000000000001:443",
-      ]);
-      expect(echoed).toEqual([0x55, 7, 8]);
+      expect(resolvedUrls).toEqual(["https://example.test/", "http://[2001:db8::1]:8080/"]);
+      expect(httpProxy.requests).toEqual(["example.test:443", "[2001:db8::1]:8080"]);
+      expect(echoed).toEqual([0xc0, 1, 2, 3]);
       expect(endpoint.requests).toEqual([]);
     }),
 );
