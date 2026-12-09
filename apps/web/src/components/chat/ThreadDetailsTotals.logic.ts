@@ -239,7 +239,13 @@ export function priceThread(totals: ThreadTotals, table: PriceTable): ThreadCost
   for (const [model, tokens] of totals.byModel) {
     const price = lookupPrice(table, model);
     if (price === null) {
+      // Unpriced models still list with their tokens, at $0.
       unpriced.push(model);
+      models.push({
+        model,
+        usd: 0,
+        tokens: tokens.inputTokens + tokens.outputTokens,
+      });
       continue;
     }
     const freshTokens = Math.max(

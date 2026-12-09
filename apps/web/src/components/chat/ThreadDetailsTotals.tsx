@@ -601,7 +601,7 @@ export function ThreadDetailsTotals({
   const notes = [
     combined.partial ? gt`Some turns reported no usage, so totals may undercount.` : null,
     combinedCost && combinedCost.unpriced.length > 0
-      ? gt`No list price for ${{ models: combinedCost.unpriced.join(", ") }}.`
+      ? gt`No list price for ${{ models: combinedCost.unpriced.join(", ") }}, counted as $0.`
       : null,
     loaded.length < subagents.length
       ? gt`${{ loaded: loaded.length }} of ${{ total: subagents.length }} subagent threads have loaded.`
