@@ -19,6 +19,12 @@ import {
 } from "./methods/vault.ts";
 import { getClientState, setClientState } from "./methods/clientState.ts";
 import {
+  applyForkUpdate,
+  cancelForkUpdate,
+  checkForkUpdates,
+  prepareForkUpdate,
+} from "./methods/forkUpdates.ts";
+import {
   getHostEnvironmentId,
   getLocalEnvironmentEnabled,
   setLocalEnvironmentEnabled,
@@ -144,6 +150,10 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(removeVaultSecret);
   yield* ipc.handle(getClientState);
   yield* ipc.handle(setClientState);
+  yield* ipc.handle(checkForkUpdates);
+  yield* ipc.handle(prepareForkUpdate);
+  yield* ipc.handle(applyForkUpdate);
+  yield* ipc.handle(cancelForkUpdate);
   yield* ipc.handle(getSnapShotState);
   yield* ipc.handle(setupSnapShot);
   yield* ipc.handle(previewSnapShotConfig);

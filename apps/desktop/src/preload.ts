@@ -210,6 +210,13 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     get: (key) => ipcRenderer.invoke(IpcChannels.GET_CLIENT_STATE_CHANNEL, key),
     set: (key, value) => ipcRenderer.invoke(IpcChannels.SET_CLIENT_STATE_CHANNEL, { key, value }),
   },
+  forkUpdates: {
+    check: (repo) => ipcRenderer.invoke(IpcChannels.CHECK_FORK_UPDATES_CHANNEL, { repo }),
+    prepare: (repo) => ipcRenderer.invoke(IpcChannels.PREPARE_FORK_UPDATE_CHANNEL, { repo }),
+    apply: (repo, branch) =>
+      ipcRenderer.invoke(IpcChannels.APPLY_FORK_UPDATE_CHANNEL, { repo, branch }),
+    cancel: (input) => ipcRenderer.invoke(IpcChannels.CANCEL_FORK_UPDATE_CHANNEL, input),
+  },
   setConnectionCatalog: (catalog, sshTunnelClaim) =>
     ipcRenderer.invoke(
       IpcChannels.SET_CONNECTION_CATALOG_CHANNEL,

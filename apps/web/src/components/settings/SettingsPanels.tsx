@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { ForkUpdatesSection } from "./ForkUpdatesSettings";
 import { m as resolveMessage } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import { NotificationSettings } from "./NotificationSettings";
@@ -2550,6 +2551,8 @@ export function AboutSettingsPanel() {
           />
         )}
       </SettingsSection>
+
+      <ForkUpdatesSection />
 
       <SettingsSection id="legal" title={gt`Legal`}>
         <SettingsRow

@@ -140,6 +140,11 @@ interface KanbanStoreState {
   readonly mergeRequestFeedback: Readonly<Record<string, KanbanMergeRequestFeedback>>;
   addMergeRequestFeedback: (url: string, feedback: KanbanMergeRequestFeedback) => void;
   clearMergeRequestFeedback: (urls: ReadonlyArray<string>) => void;
+  /** NoeHarness's own source checkout, as a project, and an upstream update being prepared in it. */
+  readonly forkSource: KanbanProjectRef | null;
+  readonly forkUpdate: KanbanForkUpdate | null;
+  setForkSource: (source: KanbanProjectRef | null) => void;
+  setForkUpdate: (update: KanbanForkUpdate | null) => void;
   /** Steps the user set by hand on cards, by card key; the rest follow the card's state. */
   readonly cardSteps: Readonly<Record<string, KanbanStep>>;
   setCardStep: (key: KanbanCardKey, step: KanbanStep | null) => void;
@@ -238,6 +243,32 @@ function decodeCoordinator(value: unknown): KanbanCoordinatorRef | null {
   const { environmentId, threadId, draftId } = value as Record<string, unknown>;
   if (typeof environmentId !== "string" || typeof threadId !== "string") return null;
   return { environmentId, threadId, draftId: typeof draftId === "string" ? draftId : null };
+}
+
+export interface KanbanProjectRef {
+  readonly environmentId: string;
+  readonly projectId: string;
+}
+
+export interface KanbanForkUpdate {
+  readonly branch: string;
+  readonly worktreePath: string;
+  readonly backupPath: string;
+}
+
+function decodeStrings<K extends string>(
+  value: unknown,
+  keys: ReadonlyArray<K>,
+): Record<K, string> | null {
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as Record<string, unknown>;
+  const result = {} as Record<K, string>;
+  for (const key of keys) {
+    const field = record[key];
+    if (typeof field !== "string") return null;
+    result[key] = field;
+  }
+  return result;
 }
 
 function decodeCardSteps(value: unknown): Record<string, KanbanStep> {
@@ -478,6 +509,8 @@ export const useKanbanStore = create<KanbanStoreState>()(
       activity: [],
       activitySeenAt: null,
       cardSteps: {},
+      forkSource: null,
+      forkUpdate: null,
       assistantModel: null,
       assistantThreads: {},
       setCoordinator: (coordinator) => set({ coordinator }),
@@ -486,6 +519,8 @@ export const useKanbanStore = create<KanbanStoreState>()(
       setReviewPromptTemplate: (template) =>
         set({ reviewPromptTemplate: decodeTemplate(template) }),
       setAuthoredSnapshots: (authoredSnapshots) => set({ authoredSnapshots }),
+      setForkSource: (forkSource) => set({ forkSource }),
+      setForkUpdate: (forkUpdate) => set({ forkUpdate }),
       setCardStep: (key, step) =>
         set((state) => {
           const { [key]: _previous, ...rest } = state.cardSteps;
@@ -667,6 +702,8 @@ export const useKanbanStore = create<KanbanStoreState>()(
           activity: decodeActivity(value.activity),
           activitySeenAt: typeof value.activitySeenAt === "string" ? value.activitySeenAt : null,
           cardSteps: decodeCardSteps(value.cardSteps),
+          forkSource: decodeStrings(value.forkSource, ["environmentId", "projectId"]),
+          forkUpdate: decodeStrings(value.forkUpdate, ["branch", "worktreePath", "backupPath"]),
           assistantModel: decodeAssistantModel(value.assistantModel),
           assistantThreads: decodeAssistantThreads(value.assistantThreads),
         };
@@ -688,6 +725,8 @@ export const useKanbanStore = create<KanbanStoreState>()(
           activity: decodeActivity(value.activity),
           activitySeenAt: typeof value.activitySeenAt === "string" ? value.activitySeenAt : null,
           cardSteps: decodeCardSteps(value.cardSteps),
+          forkSource: decodeStrings(value.forkSource, ["environmentId", "projectId"]),
+          forkUpdate: decodeStrings(value.forkUpdate, ["branch", "worktreePath", "backupPath"]),
           assistantModel: decodeAssistantModel(value.assistantModel),
           assistantThreads: decodeAssistantThreads(value.assistantThreads),
         };
@@ -706,6 +745,8 @@ export const useKanbanStore = create<KanbanStoreState>()(
         activity,
         activitySeenAt,
         cardSteps,
+        forkSource,
+        forkUpdate,
         assistantModel,
         assistantThreads,
       }) => ({
@@ -722,6 +763,8 @@ export const useKanbanStore = create<KanbanStoreState>()(
         activity,
         activitySeenAt,
         cardSteps,
+        forkSource,
+        forkUpdate,
         assistantModel,
         assistantThreads,
       }),

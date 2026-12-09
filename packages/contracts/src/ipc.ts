@@ -1139,6 +1139,36 @@ export interface DesktopClientStateBridge {
   set: (key: "noeharness:kanban:v1", value: string) => Promise<void>;
 }
 
+type ForkUpdateResult<A> =
+  | ({ readonly ok: true } & A)
+  | { readonly ok: false; readonly error: string };
+
+/** NoeHarness: brings upstream T3 Code into the user's source checkout of the fork. */
+export interface DesktopForkUpdatesBridge {
+  check: (repo: string) => Promise<
+    ForkUpdateResult<{
+      readonly behind: number;
+      readonly ahead: number;
+      readonly titles: ReadonlyArray<string>;
+      readonly conflicts: ReadonlyArray<string>;
+    }>
+  >;
+  prepare: (repo: string) => Promise<
+    ForkUpdateResult<{
+      readonly branch: string;
+      readonly worktreePath: string;
+      readonly backupPath: string;
+      readonly conflicts: ReadonlyArray<string>;
+    }>
+  >;
+  apply: (repo: string, branch: string) => Promise<ForkUpdateResult<{}>>;
+  cancel: (input: {
+    readonly repo: string;
+    readonly branch: string;
+    readonly worktreePath: string;
+  }) => Promise<ForkUpdateResult<{}>>;
+}
+
 export interface DesktopBridge {
   isCustomFrontend?: () => boolean;
   restoreBundledFrontend?: () => Promise<void>;
@@ -1193,6 +1223,7 @@ export interface DesktopBridge {
   /** Secrets kept on this computer, each encrypted by the OS keychain through Electron safe storage. */
   vault?: DesktopVaultBridge;
   clientState?: DesktopClientStateBridge;
+  forkUpdates?: DesktopForkUpdatesBridge;
   discoverSshHosts: () => Promise<readonly DesktopDiscoveredSshHost[]>;
   resolveSshHost: (alias: string) => Promise<DesktopSshEnvironmentTarget>;
   requestSnapShotPermissions: (includeAccessibility: boolean) => Promise<void>;
