@@ -477,6 +477,18 @@ describe("rightPanelStore", () => {
     });
   });
 
+  it("returns to the file explorer when the last file opened from it closes", () => {
+    useRightPanelStore.getState().open(refA, "files");
+    useRightPanelStore.getState().openFile(refA, "README.md", null, "preview");
+    useRightPanelStore.getState().closeSurface(refA, "file:README.md");
+
+    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
+      isOpen: true,
+      activeSurfaceId: "files",
+      surfaces: [{ id: "files", kind: "files" }],
+    });
+  });
+
   it("reuses a file preview while preserving files opened permanently", () => {
     const store = useRightPanelStore.getState();
     const state = () =>
