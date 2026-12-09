@@ -10121,6 +10121,8 @@
     " kann nicht geladen werden"
   ],
   "247271111f0b1553": ["Bei ", ["server"], " anmelden"],
+  "44217ed844aab32e": ["Nicht mehr nach der Anmeldung bei ", ["server"], " fragen"],
+  "7833bb766b06f6d4": "Nicht mehr fragen",
   "03266c0790a8be16": ["Bei ", ["server"], " angemeldet"],
   "f52e87345a345e4a": [["server"], " braucht eine Anmeldung in T3 Code"],
   "40444c5493b45927": "Der Agent braucht diese Anmeldung, um den Server zu nutzen. Du schließt sie in deinem Browser ab.",
@@ -19060,7 +19062,6 @@
   "5b0e2687bc15a535": "Thread-Zeilen der Seitenleiste",
   "7ab7e47220db2448": "Standardzustand von Diff-Dateien",
   "705185649eb930eb": "Leerzeichenänderungen im Diff",
-  "462923364881e9ec": "Pull-Request- und Änderungs-Panels proaktiv öffnen",
   "086390aaf8ac8864": "Skills im Slash-Menü anzeigen",
   "a8b9148b7c375981": "Rich-Text-Eingabefeld",
   "707775b217e0ff0b": "Tastenkürzel zum Senden",
@@ -19172,7 +19173,6 @@
   "ff16061e72d7207b": "Standardzustand von Diff-Dateien auf Standard zurücksetzen",
   "2af9803f8d97f2e2": "Eingeklappt",
   "0f2f621b14cb9594": "Ausgeklappt",
-  "ac6e0ccffc526b89": "Verknüpfte Pull Requests zuerst öffnen. Andernfalls „Änderungen“ bei Bearbeitungen an mindestens 3 Dateien oder 50 Zeilen öffnen.",
   "04f0afcb696860e0": "Proaktive Panels auf Standard zurücksetzen",
   "d0f59e3bd18a620a": "Wann ein inaktiver Claude-Thread über 200.000 Tokens komprimiert wird: nach deiner Rückkehr, kurz bevor sein Prompt-Cache abläuft, oder nie. Jeder Claude-Anbieter kann das überschreiben.",
   "c4187917b1a58a7f": "Inaktive Threads komprimieren auf Standard zurücksetzen",
@@ -21171,7 +21171,6 @@
   "70b8c36ffa9244b8": "diff leerzeichen ignorieren bearbeitungen standard",
   "3d6868c98d7d9bc1": "eingeklappt ausgeklappt einklappen ausklappen dateien pull request pr code tab",
   "569646fa8c570d95": "untereinander nebeneinander geteilt vereinheitlicht inline ansicht",
-  "3e887183b5762f70": "proaktiv automatisch öffnen diff pull request pr rechter bereich agent abschluss",
   "4a474a930795b92a": "befehlsmenü dollar $ slash /",
   "6f260bda07e34519": "eingabefeld rich text tiptap fett kursiv markdown formatiert wysiwyg",
   "6aa85bf2d9d5f5e1": "enter return befehl strg ctrl mehrzeilig prompt neue zeile eingabefeld",
@@ -22962,6 +22961,77 @@
   "f505b62311ba6476": "Andere Umgebungen",
   "36fe056f9e13d36f": [["label"], " loslösen"],
   "b71568956ab7ff02": [["label"], " anheften"],
+  "4b3c32488aeb6888": ["Die Sitzung dieses Geräts auf ", ["host"], " ist abgelaufen"],
+  "4f999b756625e3c9": ["Der Zugriff dieses Geräts auf ", ["host"], " wurde widerrufen"],
+  "2c0262f6931c8c4d": ["T3 Code auf ", ["host"], " hat die Anmeldung dieses Geräts nicht erhalten"],
+  "96b19540d3b0d48b": "T3 Connect hat den Anmeldenachweis dieses Geräts abgelehnt",
+  "133b5b6c6db541b9": [
+    "T3 Code auf ",
+    ["host"],
+    " hat den Anmeldenachweis dieses Geräts abgelehnt"
+  ],
+  "99764ff16fb386f2": ["Dieses Gerät hat keine Berechtigung für den Zugriff auf ", ["host"]],
+  "f121312ffb55e385": [
+    "Die Sitzung dieses Geräts auf ",
+    ["host"],
+    " ist abgelaufen. Versuche es erneut oder melde dich bei T3 Connect ab und wieder an."
+  ],
+  "296de0abdaad2844": [
+    "Die Sitzung dieses Geräts auf ",
+    ["host"],
+    " ist abgelaufen. Kopple es erneut mit einem neuen Kopplungslink von ",
+    ["host"],
+    "."
+  ],
+  "055014fc8f5555d6": [
+    "Der Zugriff dieses Geräts auf ",
+    ["host"],
+    " wurde widerrufen. Versuche es erneut oder genehmige dieses Gerät auf ",
+    ["host"],
+    " erneut."
+  ],
+  "f74bda2f439dc17e": [
+    "Der Zugriff dieses Geräts auf ",
+    ["host"],
+    " wurde widerrufen. Kopple es erneut mit einem neuen Kopplungslink von ",
+    ["host"],
+    "."
+  ],
+  "16c7db717f07a9cc": [
+    "Prüfe, ob ein Reverse-Proxy vor ",
+    ["host"],
+    " den Authorization-Header entfernt, oder kopple dieses Gerät erneut mit einem neuen Kopplungslink von ",
+    ["host"],
+    "."
+  ],
+  "2e7dc4607c528a79": "Versuche es erneut. Wenn es weiterhin fehlschlägt, melde dich bei T3 Connect ab und wieder an.",
+  "f6b8265f592c9ff9": [
+    "Versuche es erneut. Wenn es weiterhin fehlschlägt, prüfe eventuelle Proxys zwischen diesem Gerät und ",
+    ["host"],
+    " oder kopple dieses Gerät erneut."
+  ],
+  "cfce15ec99663778": [
+    "Die Anmeldung dieses Geräts bei ",
+    ["host"],
+    " gewährt nicht den erforderlichen Zugriff. Versuche es erneut oder melde dich bei T3 Connect ab und wieder an."
+  ],
+  "be9c037310085460": [
+    "Die Anmeldung dieses Geräts bei ",
+    ["host"],
+    " gewährt nicht den erforderlichen Zugriff. Kopple es erneut mit einem Kopplungslink von ",
+    ["host"],
+    ", der die benötigten Berechtigungen enthält."
+  ],
+  "a424fe10a4cfed9d": [
+    "T3 Code auf ",
+    ["host"],
+    " hat die Anmeldung dieses Geräts nicht akzeptiert. Versuche es erneut oder melde dich bei T3 Connect ab und wieder an."
+  ],
+  "57b997ea239b01eb": "Die Umgebung hat keine Zugangsdaten für diese Anfrage erhalten.",
+  "4e35f20768655e8d": "Die Umgebungssitzung ist abgelaufen.",
+  "3db2fe8775c0c11c": "Die Umgebungssitzung wurde widerrufen.",
+  "dfed99393c514126": "Diese Umgebungssitzung ist abgelaufen. Lade die Seite neu oder kopple dieses Gerät erneut.",
+  "e86e515f1ecc08b7": "Diese Umgebungssitzung wurde widerrufen. Kopple dieses Gerät erneut, um den Zugriff wiederherzustellen.",
   "34bb5bc6948a02bf": [
     "Aktivität für ",
     [
@@ -23161,5 +23231,20 @@
   "fdce7a834dd0dc4e": "In eigenem Fenster öffnen",
   "3c308ae0ad70a2b1": "Klicke mit der rechten Maustaste auf einen Thread, um ihn in einem eigenen Fenster zu öffnen.",
   "d5955ff43dc976f4": "Thread-Pop-out-Fenster",
-  "0419a86dcbff1088": "beta popout ablösen schwebend eigenständig thread fenster"
+  "0419a86dcbff1088": "beta popout ablösen schwebend eigenständig thread fenster",
+  "1157f537c401b4c1": "Subagenten anzeigen",
+  "812a2837be6f89a7": "Dieser Thread hat noch keine Subagenten.",
+  "af78759c2937cec5": "In diesem Thread gibt es noch keine Subagenten.",
+  "9a471246c0b75e69": "Subagenten",
+  "87c43dba480dd8e0": "Subagenten beobachten und öffnen, die für diesen Thread laufen.",
+  "37369a29116b293b": "Zurück zu Subagenten",
+  "8d085c9ed0273724": "Gesamten Workflow stoppen",
+  "e7f34f4a3a1ad8ad": "Subagent stoppen",
+  "06dea1c0b1c820eb": "Subagenten im Panel öffnen",
+  "ab3eb29c2afd79f9": "Eingabe erforderlich",
+  "bb587c71ad619254": "Subagenten konnten nicht geladen werden",
+  "56a3cb02e961194c": "Noch keine Subagenten",
+  "1108860eb12b1a2c": "Subagenten-, Pull-Request- und Änderungs-Panels proaktiv öffnen",
+  "5343a6d5a58c9fee": "Aktive Subagenten und verknüpfte Pull Requests zuerst öffnen. Andernfalls „Änderungen“ bei Bearbeitungen an mindestens 3 Dateien oder 50 Zeilen öffnen.",
+  "03f05e395eb0ecad": "proaktiv automatisch öffnen subagenten agenten diff pull request pr rechter bereich agent abschluss"
 }

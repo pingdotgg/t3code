@@ -10065,6 +10065,8 @@
     }
   ],
   "247271111f0b1553": ["Entrar em ", ["server"]],
+  "44217ed844aab32e": ["Não pedir novamente para entrar em ", ["server"]],
+  "7833bb766b06f6d4": "Não perguntar novamente",
   "03266c0790a8be16": ["Você entrou em ", ["server"]],
   "f52e87345a345e4a": [["server"], " precisa de login no T3 Code"],
   "40444c5493b45927": "O agente precisa deste login para usar o servidor. Você vai concluí-lo no seu navegador.",
@@ -19025,7 +19027,6 @@
   "5b0e2687bc15a535": "Linhas de thread da barra lateral",
   "7ab7e47220db2448": "Estado padrão dos arquivos no diff",
   "705185649eb930eb": "Alterações de espaço em branco no diff",
-  "462923364881e9ec": "Abrir os painéis de pull requests e alterações proativamente",
   "086390aaf8ac8864": "Mostrar skills no menu de barra",
   "a8b9148b7c375981": "Editor de texto formatado",
   "707775b217e0ff0b": "Atalho de envio",
@@ -19137,7 +19138,6 @@
   "ff16061e72d7207b": "Redefinir o estado padrão dos arquivos no diff para o padrão",
   "2af9803f8d97f2e2": "Recolhido",
   "0f2f621b14cb9594": "Expandido",
-  "ac6e0ccffc526b89": "Abre primeiro os pull requests vinculados. Caso contrário, abre Alterações para edições em pelo menos 3 arquivos ou 50 linhas.",
   "04f0afcb696860e0": "Redefinir os painéis proativos para o padrão",
   "d0f59e3bd18a620a": "Quando compactar uma thread do Claude ociosa com mais de 200.000 tokens: depois que você voltar, logo antes de o cache do prompt expirar ou nunca. Cada provedor Claude pode substituir isso.",
   "c4187917b1a58a7f": "Redefinir a compactação de threads ociosas para o padrão",
@@ -21121,7 +21121,6 @@
   "70b8c36ffa9244b8": "diff ignorar espaços edições padrão",
   "3d6868c98d7d9bc1": "recolhido expandido recolher expandir arquivos pull request pr aba código",
   "569646fa8c570d95": "empilhado dividido lado a lado unificado inline visualização",
-  "3e887183b5762f70": "proativo abrir automaticamente diff pull request pr painel direito agente conclusão",
   "4a474a930795b92a": "menu de comandos cifrão $ barra /",
   "6f260bda07e34519": "editor de mensagens rich text tiptap negrito itálico markdown estilizado wysiwyg",
   "6aa85bf2d9d5f5e1": "enter return command ctrl várias linhas prompt nova linha editor de mensagens",
@@ -22904,6 +22903,73 @@
   "f505b62311ba6476": "Outros ambientes",
   "36fe056f9e13d36f": ["Desafixar ", ["label"]],
   "b71568956ab7ff02": ["Fixar ", ["label"]],
+  "4b3c32488aeb6888": ["A sessão deste dispositivo em ", ["host"], " expirou"],
+  "4f999b756625e3c9": ["O acesso deste dispositivo a ", ["host"], " foi revogado"],
+  "2c0262f6931c8c4d": ["O T3 Code em ", ["host"], " não recebeu o login deste dispositivo"],
+  "96b19540d3b0d48b": "O T3 Connect rejeitou a prova de login deste dispositivo",
+  "133b5b6c6db541b9": ["O T3 Code em ", ["host"], " rejeitou a prova de login deste dispositivo"],
+  "99764ff16fb386f2": ["Este dispositivo não tem permissão para acessar ", ["host"]],
+  "f121312ffb55e385": [
+    "A sessão deste dispositivo em ",
+    ["host"],
+    " expirou. Tente novamente ou saia do T3 Connect e faça login novamente."
+  ],
+  "296de0abdaad2844": [
+    "A sessão deste dispositivo em ",
+    ["host"],
+    " expirou. Pareie-o novamente com um novo link de pareamento de ",
+    ["host"],
+    "."
+  ],
+  "055014fc8f5555d6": [
+    "O acesso deste dispositivo a ",
+    ["host"],
+    " foi revogado. Tente novamente ou aprove este dispositivo novamente em ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "O acesso deste dispositivo a ",
+    ["host"],
+    " foi revogado. Pareie-o novamente com um novo link de pareamento de ",
+    ["host"],
+    "."
+  ],
+  "16c7db717f07a9cc": [
+    "Verifique se um proxy reverso na frente de ",
+    ["host"],
+    " está removendo o cabeçalho Authorization ou pareie este dispositivo novamente com um novo link de pareamento de ",
+    ["host"],
+    "."
+  ],
+  "2e7dc4607c528a79": "Tente novamente. Se continuar falhando, saia do T3 Connect e faça login novamente.",
+  "f6b8265f592c9ff9": [
+    "Tente novamente. Se continuar falhando, verifique qualquer proxy entre este dispositivo e ",
+    ["host"],
+    " ou pareie este dispositivo novamente."
+  ],
+  "cfce15ec99663778": [
+    "O login deste dispositivo em ",
+    ["host"],
+    " não concede o acesso necessário. Tente novamente ou saia do T3 Connect e faça login novamente."
+  ],
+  "be9c037310085460": [
+    "O login deste dispositivo em ",
+    ["host"],
+    " não concede o acesso necessário. Pareie-o novamente com um link de pareamento de ",
+    ["host"],
+    " que conceda as permissões necessárias."
+  ],
+  "a424fe10a4cfed9d": [
+    "O T3 Code em ",
+    ["host"],
+    " não aceitou o login deste dispositivo. Tente novamente ou saia do T3 Connect e faça login novamente."
+  ],
+  "57b997ea239b01eb": "O ambiente não recebeu credenciais para esta solicitação.",
+  "4e35f20768655e8d": "A sessão do ambiente expirou.",
+  "3db2fe8775c0c11c": "A sessão do ambiente foi revogada.",
+  "dfed99393c514126": "Esta sessão do ambiente expirou. Atualize a página ou pareie este dispositivo novamente.",
+  "e86e515f1ecc08b7": "Esta sessão do ambiente foi revogada. Pareie este dispositivo novamente para restaurar o acesso.",
   "34bb5bc6948a02bf": [
     "Não foi possível carregar a atividade ",
     [
@@ -23102,5 +23168,20 @@
   "fdce7a834dd0dc4e": "Abrir em janela separada",
   "3c308ae0ad70a2b1": "Clique com o botão direito em uma thread para abri-la em sua própria janela.",
   "d5955ff43dc976f4": "Janelas destacadas de thread",
-  "0419a86dcbff1088": "beta popout destacar flutuante independente thread janela"
+  "0419a86dcbff1088": "beta popout destacar flutuante independente thread janela",
+  "1157f537c401b4c1": "Mostrar subagentes",
+  "812a2837be6f89a7": "Esta conversa ainda não tem subagentes.",
+  "af78759c2937cec5": "Ainda não há subagentes nesta conversa.",
+  "9a471246c0b75e69": "Subagentes",
+  "87c43dba480dd8e0": "Acompanhe e abra os subagentes em execução nesta conversa.",
+  "37369a29116b293b": "Voltar para subagentes",
+  "8d085c9ed0273724": "Parar todo o fluxo de trabalho",
+  "e7f34f4a3a1ad8ad": "Parar subagente",
+  "06dea1c0b1c820eb": "Abrir subagentes no painel",
+  "ab3eb29c2afd79f9": "Precisa de resposta",
+  "bb587c71ad619254": "Não foi possível carregar os subagentes",
+  "56a3cb02e961194c": "Nenhum subagente ainda",
+  "1108860eb12b1a2c": "Abrir os painéis de subagentes, pull requests e alterações proativamente",
+  "5343a6d5a58c9fee": "Abre primeiro os subagentes ativos e os pull requests vinculados. Caso contrário, abre Alterações para edições em pelo menos 3 arquivos ou 50 linhas.",
+  "03f05e395eb0ecad": "proativo abrir automaticamente subagentes agentes diff pull request pr painel direito agente conclusão"
 }
