@@ -26,6 +26,7 @@ import {
   DesktopPreviewTunnelAccessResolutionInputSchema,
   DesktopPortForwardInputSchema,
   DesktopPortForwardSchema,
+  DesktopLoopbackBeaconInputSchema,
   DesktopSharesLoopbackInputSchema,
   DesktopPreviewWebviewConfigSchema,
   PreviewAnnotationSubmissionResultSchema,
@@ -429,6 +430,26 @@ const sharesLoopback = DesktopIpc.makeIpcMethod({
   }),
 });
 
+const openLoopbackBeacon = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LOOPBACK_BEACON_OPEN_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.String,
+  handler: Effect.fn("desktop.ipc.preview.openLoopbackBeacon")(function* () {
+    const tunnel = yield* LoopbackTunnel.LoopbackTunnel;
+    return yield* tunnel.openBeacon;
+  }),
+});
+
+const loopbackBeaconReached = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LOOPBACK_BEACON_REACHED_CHANNEL,
+  payload: DesktopLoopbackBeaconInputSchema,
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.preview.loopbackBeaconReached")(function* ({ url }) {
+    const tunnel = yield* LoopbackTunnel.LoopbackTunnel;
+    return yield* tunnel.beaconReached(url);
+  }),
+});
+
 export const listBrowserImportSources = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PREVIEW_IMPORT_SOURCES_CHANNEL,
   payload: Schema.Void,
@@ -587,6 +608,8 @@ export const methods = [
   stopPortForward,
   listPortForwards,
   sharesLoopback,
+  openLoopbackBeacon,
+  loopbackBeaconReached,
   setAnnotationTheme,
   setAnnotationSendEnabled,
   pickElement,
