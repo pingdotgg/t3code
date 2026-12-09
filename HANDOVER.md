@@ -61,8 +61,9 @@ test MCP server, in a one-file repository, so discovery finds nothing there. Tha
 rounds on CLI 1.0.120; why those differ is not known. To measure it, compare one real turn on the
 base with one on this branch in a Copilot home that has skills.
 
-Not seen: the `/model` change in a running app (unit test only), and anything on a phone. The
-owner does not care about mobile for this work.
+The `/model` change has only a unit test; the `app` check in
+[VERIFY.md](.agents/skills/fork-update/VERIFY.md) covers it. Nothing was looked at on a phone, and
+the owner does not care about mobile for this work.
 
 What a newcomer would get wrong:
 
@@ -127,11 +128,8 @@ installed CLI 1.0.122:
   setting on, 41k with it off, and the deferred tool is still found.
 - A thread title is generated.
 
-Not seen yet, by anyone:
-
-- **An installed build of this branch.** The last build the owner installed was the old branch
-  with the shipped runtime. See "Windows check for the next build".
-- The on-demand switch in Settings. It needs that build.
+No build of this branch has been installed. The last build the owner installed was the old
+branch with the shipped runtime.
 
 ### Read-only commands still ask for approval
 
@@ -178,8 +176,10 @@ from the old branch; `live` rechecks all rows but auto-accept edits.
 
 ## Open work
 
-1. **Not seen in a running app:** the Free thread titles switch and its time limit, and whether
-   changing the reasoning level keeps a chosen Long context window.
+1. **Four checks are owed** in [VERIFY.md](.agents/skills/fork-update/VERIFY.md). `verify` is
+   free and has not run since `015f571971`. `skill`, `request` and `app` have never passed: the
+   first two cost Copilot requests and the third needs the owner at the installed app, so ask
+   before running those.
 
 ### Declined or parked
 
@@ -218,7 +218,8 @@ from the old branch; `live` rechecks all rows but auto-accept edits.
 
 ## Windows check for the next build
 
-Step 7 of "Verifying an update" in `FORK.md` lists the checks. Before building, back up
+The `app` check in [VERIFY.md](.agents/skills/fork-update/VERIFY.md) lists what to look at.
+Before building, back up
 `~/.t3/userdata` by copying it, and set `$env:T3CODE_DESKTOP_VERSION` to the release version, or
 the build reports the previous one. Installing replaces the official app. With Binary path empty
 the app now needs `copilot` on `PATH`; Settings > Providers says so when it is missing.

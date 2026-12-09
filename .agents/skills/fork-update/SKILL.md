@@ -50,21 +50,17 @@ If the SDK is also newer, bump it as one more commit on top.
 
 ## 4. Verify
 
-Install in the worktree, then run these from it, in order. Act only on what they report.
+Install in the worktree, then follow [VERIFY.md](VERIFY.md) from it. It lists each check, what it
+costs, how to read its result and when it may be skipped. After a rebuild every check is owed.
+Act only on what the checks report, and record each pass in its row.
 
-```sh
-node scripts/fork-check.ts verify --old origin/feat/github-copilot-provider-stable
-node scripts/fork-check.ts dry
-node scripts/fork-check.ts live   # only where Copilot is signed in
-```
-
-`FORK.md`, "Verifying an update", says how to read each result. `SKIP` and `INFO` are not
-failures. A cloud session cannot run `live`; say so and leave it for the owner's machine.
+A cloud session cannot run `live`, `skill`, `request` or `app`; report them as OWED and leave
+them for the owner's machine.
 
 ## 5. Hand over
 
 The rebuild replaces the working branch, so it needs a force-push. **Ask the owner first**, and
-show them what `verify`, `dry` and `live` printed. Once they agree:
+show them one line per check. Once they agree:
 
 ```sh
 git push --force-with-lease origin rebuild/<tag>:feat/github-copilot-provider-stable
