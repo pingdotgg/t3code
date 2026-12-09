@@ -253,7 +253,7 @@ function placeSurfaceTabs(
   if (
     pending?.kind === "pane" &&
     pending.replaceTabId !== undefined &&
-    findLayoutTab(layout, (tab) => tab.id === pending.replaceTabId)
+    findLayoutTab(layout, (tab) => tab.id === pending.replaceTabId)?.tab.content.kind === "launcher"
   ) {
     placement = { kind: "after", tabId: pending.replaceTabId! };
     replaceTabId = pending.replaceTabId!;

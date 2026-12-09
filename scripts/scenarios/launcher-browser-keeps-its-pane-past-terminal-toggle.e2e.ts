@@ -43,8 +43,8 @@ test(
         }
         override send(data: Parameters<WebSocket["send"]>[0]) {
           if (typeof data === "string" && this.previewOpenId === undefined) {
-            const request = JSON.parse(data);
-            if (request.tag === "preview.open") this.previewOpenId = String(request.id);
+            const request = [JSON.parse(data)].flat().find((frame) => frame.tag === "preview.open");
+            if (request) this.previewOpenId = String(request.id);
           }
           super.send(data);
         }
