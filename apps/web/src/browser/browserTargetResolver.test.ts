@@ -95,4 +95,23 @@ describe("browser target resolver", () => {
       env.isElectron = false;
     }
   });
+
+  it("treats a bearer route to a loopback address as this machine, but not an SSH forward", async () => {
+    const { connectsOverLoopback } = await import("./browserTargetResolver");
+    const bearer = { _tag: "BearerConnectionTarget" } as never;
+    expect(connectsOverLoopback({ target: bearer, httpBaseUrl: "http://127.0.0.1:47731" })).toBe(
+      true,
+    );
+    expect(connectsOverLoopback({ target: bearer, httpBaseUrl: "http://[::1]:47731" })).toBe(true);
+    expect(connectsOverLoopback({ target: bearer, httpBaseUrl: "http://192.168.1.25:3773" })).toBe(
+      false,
+    );
+    expect(
+      connectsOverLoopback({
+        target: { _tag: "SshConnectionTarget" } as never,
+        httpBaseUrl: "http://127.0.0.1:43123",
+      }),
+    ).toBe(false);
+    expect(connectsOverLoopback(null)).toBe(false);
+  });
 });

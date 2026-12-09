@@ -1,5 +1,6 @@
 import { AuthTerminalOperateScope, type EnvironmentId } from "@t3tools/contracts";
 import { isLoopbackHost } from "@t3tools/shared/preview";
+import * as Option from "effect/Option";
 import { msg } from "gt-react";
 
 import { isElectron } from "~/env";
@@ -12,9 +13,10 @@ import {
   forwardPort,
   useForwardLocality,
 } from "~/state/portForwards";
-import { useEnvironmentScope } from "~/state/session";
+import { useEnvironmentScope, usePreparedConnection } from "~/state/session";
 
 import {
+  connectsOverLoopback,
   resolveReachableExternalServerUrl,
   tunnelsEnvironmentLoopback,
 } from "./browserTargetResolver";
@@ -45,6 +47,7 @@ export function useOpenInSystemBrowser(
     environment?.connection.phase === "connected" &&
     canForwardPorts(environment);
   const locality = useForwardLocality(forwardable ? environmentId : null);
+  const connection = usePreparedConnection(environmentId);
   return async (url) => {
     const api = readLocalApi();
     if (!api) throw new Error(m(msg("Link opening is unavailable.")));
@@ -70,7 +73,11 @@ export function useOpenInSystemBrowser(
       await api.shell.openExternal(reachable);
       return;
     }
-    if (locality === "local" || !tunnelsEnvironmentLoopback(environment?.entry.target)) {
+    if (
+      locality === "local" ||
+      connectsOverLoopback(Option.getOrNull(connection)) ||
+      !tunnelsEnvironmentLoopback(environment?.entry.target)
+    ) {
       await api.shell.openExternal(url);
       return;
     }
