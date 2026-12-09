@@ -5,6 +5,7 @@ import {
   isEmptyIssuePropertyValue,
   isIssuePropertyObject,
   issuePropertyObjectLabel,
+  keyIssuePropertyValues,
   visibleIssueProperties,
 } from "@t3tools/client-runtime/issue-properties";
 import type { IssueProperty } from "@t3tools/contracts";
@@ -38,9 +39,8 @@ function IssuePropertyValue({ value }: { readonly value: IssueProperty["value"] 
   if (!isIssuePropertyObject(value)) {
     return (
       <View className="gap-1">
-        {value.map((entry, index) => (
-          // oxlint-disable-next-line react/no-array-index-key -- Values have no ids; the content keeps an expanded entry from passing to the next.
-          <IssuePropertyValue key={`${index}:${JSON.stringify(entry)}`} value={entry} />
+        {keyIssuePropertyValues(value).map(({ key, value: entry }) => (
+          <IssuePropertyValue key={key} value={entry} />
         ))}
       </View>
     );

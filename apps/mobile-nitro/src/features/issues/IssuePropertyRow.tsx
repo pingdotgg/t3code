@@ -3,6 +3,7 @@ import {
   isEmptyIssuePropertyValue,
   isIssuePropertyObject,
   issuePropertyObjectLabel,
+  keyIssuePropertyValues,
 } from "@t3tools/client-runtime/issue-properties";
 import type { IssueProperty } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
@@ -39,9 +40,8 @@ function PropertyValue({ value }: { readonly value: IssueProperty["value"] }) {
   if (!isIssuePropertyObject(value)) {
     return (
       <View layout={{ gap: 4 }}>
-        {value.map((entry, index) => (
-          // oxlint-disable-next-line react/no-array-index-key -- tracker array values have no IDs.
-          <PropertyValue key={`${index}:${JSON.stringify(entry)}`} value={entry} />
+        {keyIssuePropertyValues(value).map(({ key, value: entry }) => (
+          <PropertyValue key={key} value={entry} />
         ))}
       </View>
     );

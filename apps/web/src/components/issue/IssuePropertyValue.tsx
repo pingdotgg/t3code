@@ -3,6 +3,7 @@ import {
   isEmptyIssuePropertyValue,
   isIssuePropertyObject,
   issuePropertyObjectLabel,
+  keyIssuePropertyValues,
 } from "@t3tools/client-runtime/issue-properties";
 import type { IssueProperty } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
@@ -38,10 +39,8 @@ export function IssuePropertyValue({ value }: { value: IssueProperty["value"] })
     if (names.every((name) => name !== null)) {
       return (
         <span className="flex min-w-0 flex-wrap gap-1">
-          {names.map((name, index) => (
-            // Trackers allow repeated names, and position keeps the keys unique.
-            // oxlint-disable-next-line react/no-array-index-key
-            <Badge key={`${index}:${name}`} variant="secondary" className="max-w-full">
+          {keyIssuePropertyValues(names).map(({ key, value: name }) => (
+            <Badge key={key} variant="secondary" className="max-w-full">
               <span className="truncate">{name}</span>
             </Badge>
           ))}
@@ -50,11 +49,8 @@ export function IssuePropertyValue({ value }: { value: IssueProperty["value"] })
     }
     return (
       <ul className="space-y-1">
-        {value.map((entry, index) => (
-          // Values have no ids; with the content in the key, an open disclosure is not handed
-          // to the entry that takes its place.
-          // oxlint-disable-next-line react/no-array-index-key
-          <li key={`${index}:${JSON.stringify(entry)}`}>
+        {keyIssuePropertyValues(value).map(({ key, value: entry }) => (
+          <li key={key}>
             <IssuePropertyValue value={entry} />
           </li>
         ))}

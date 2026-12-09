@@ -7,6 +7,7 @@ import {
   isEmptyIssuePropertyValue,
   issuePropertyObjectLabel,
   issuePropertyPinKey,
+  keyIssuePropertyValues,
   pinnedIssueProperties,
   toggleIssuePropertyPin,
   visibleIssueProperties,
@@ -56,6 +57,19 @@ describe("issue property pins", () => {
 });
 
 describe("issue property values", () => {
+  it("keeps keys stable across reordering while distinguishing repeated values", () => {
+    const first = { status: "New" };
+    const second = { status: "Waiting" };
+    const original = keyIssuePropertyValues([first, second, first]);
+    const reordered = keyIssuePropertyValues([second, { status: "Done" }, first, first]);
+    expect(new Set(original.map(({ key }) => key)).size).toBe(3);
+    expect([reordered[0], reordered[2], reordered[3]]).toEqual([
+      original[1],
+      original[0],
+      original[2],
+    ]);
+  });
+
   it("treats false and zero as values and only blanks as unset", () => {
     for (const value of [null, "", [], [null, ""], {}]) {
       expect(isEmptyIssuePropertyValue(value)).toBe(true);
