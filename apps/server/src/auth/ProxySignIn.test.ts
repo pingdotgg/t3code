@@ -576,22 +576,40 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("proxy sign-in", 
       const unused = yield* before.issuePairingCredential();
       const alice = yield* signIn(before, gateway, key, "alice");
 
-      // A device waiting to be let in over T3 Connect, which required sign-in turns off.
+      // Two devices on their way in over T3 Connect, which required sign-in turns off: one
+      // waiting, and one already approved that has only to come back and spend its code.
       yield* before.issueConnectCredential({
         proofKeyThumbprint: makeDpopKey().thumbprint,
         requireApproval: false,
       });
+      const approvedKey = makeDpopKey();
+      const approved = yield* before.issueConnectCredential({
+        proofKeyThumbprint: approvedKey.thumbprint,
+        requireApproval: true,
+      });
+      const [waiting] = (yield* pairingLinks.listActive()).filter(
+        (link) => link.connectDeviceRequest !== undefined,
+      );
+      assert.isTrue(yield* pairingLinks.approveConnectRequest(waiting!.id));
 
       // A `t3` command from a shell that names the required settings ends nothing. The
       // server that starts with them does.
       yield* runCommand(gateway, required);
       assert.lengthOf(yield* sessions.listActive(), 3);
+      // The approved request is no longer listed, and is still there.
       assert.lengthOf(yield* pairingLinks.listActive(), 2);
 
       const auth = yield* restart(gateway, required);
       const live = (yield* sessions.listActive()).map((session) => session.sessionId);
       assert.deepStrictEqual(live, [alice.sessionId]);
       assert.lengthOf(yield* pairingLinks.listActive(), 0);
+      // Nor can the approved device's code be spent, now or after a return to optional.
+      assert.strictEqual(
+        (yield* pairingLinks
+          .consume(approved.credential, { proofKeyThumbprint: approvedKey.thumbprint })
+          .pipe(Effect.flip))._tag,
+        "UnavailableBootstrapCredentialError",
+      );
 
       // The proxy session carries on; every other credential and way in is refused.
       assert.strictEqual(

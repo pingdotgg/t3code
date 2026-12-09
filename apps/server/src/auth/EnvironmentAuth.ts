@@ -2362,15 +2362,17 @@ export const makeServing = Effect.gen(function* () {
     const others = (yield* sessions.listActive()).filter(
       (session) => session.proxySignIn === undefined,
     );
-    const links = yield* pairingLinks.listActive();
     yield* Effect.forEach(others, (session) => sessions.revoke(session.sessionId), {
       discard: true,
     });
-    yield* Effect.forEach(links, (link) => pairingLinks.revoke(link.id), { discard: true });
-    if (others.length > 0 || links.length > 0) {
+    // Every unspent link and every trusted T3 Connect device. A link whose device was already
+    // approved is not listed and cannot be revoked while the device is trusted, and a later
+    // return to optional sign-in must not find one waiting.
+    const devices = yield* pairingLinks.revokeConnectDevicesExcept(null);
+    if (others.length > 0 || devices > 0) {
       yield* Effect.logInfo("Revoked what did not come through the required sign-in.", {
         sessions: others.length,
-        pairingLinks: links.length,
+        connectDevices: devices,
       });
     }
   }
