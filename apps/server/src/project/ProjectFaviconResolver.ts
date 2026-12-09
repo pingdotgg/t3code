@@ -85,11 +85,9 @@ const ICON_SOURCE_FILES = [
 // A comment (to `-->`, `--!>` or the end) hides the links inside it, as in a browser.
 const HTML_LINK_RE =
   /<!--(?:-?>|[\s\S]*?--!?>|[\s\S]*)|<link\b(?:[^<>=]|=(?=([\t\n\f\r ]*(?:"[^"]*"|'[^']*')|))\1)*>/gi;
-// Only `//` lines, one-line `/* */` lines and JSX `{/* */}`, each ending at its first `*/`.
-// Elsewhere `/*` can sit in a regex literal or JSX text, and a match running to a later `*/`
-// would hide live metadata.
-const JS_COMMENT_RE =
-  /^[\t ]*(?:\/\/.*|\/\*(?:[^*\n]|\*(?!\/))*\*\/)|\{\s*\/\*(?:[^*]|\*(?!\/))*\*\/\s*\}/gm;
+// Strings and escapes are consumed too, so a `//` or `/*` inside them does not start a comment.
+const JS_COMMENT_OR_STRING_RE =
+  /\\[^\r\n]|"(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*'|`(?:\\[\s\S]|[^`\\])*`|\/\*[\s\S]*?\*\/|\/\/.*/g;
 // `rel` is an unordered, whitespace-separated token list; any `icon` token marks an icon link.
 const ICON_REL_VALUE = String.raw`(?:"(?:[^"]*[\t\n\f\r ])?icon(?=[\t\n\f\r "])|'(?:[^']*[\t\n\f\r ])?icon(?=[\t\n\f\r ']))`;
 // HTML attribute syntax: a name, then an optional double-quoted, single-quoted, or unquoted value.
@@ -191,8 +189,17 @@ export function decodeHtmlAttribute(value: string, html: boolean): string {
 }
 
 function* extractIconHrefs(source: string, html: boolean): Generator<string> {
-  const scannable = html ? source : source.replace(JS_COMMENT_RE, " ");
-  for (const [tag] of scannable.matchAll(HTML_LINK_RE)) {
+  if (html) return yield* scanIconHrefs(source, true);
+  // Without a JSX-aware lexer a `/*` in a regex literal or JSX text can pass for a comment and
+  // hide live metadata, so the unstripped hrefs follow as a fallback: stripping only reorders.
+  const stripped = source.replace(JS_COMMENT_OR_STRING_RE, (token) =>
+    token.startsWith("/") ? " " : token,
+  );
+  yield* new Set([...scanIconHrefs(stripped, false), ...scanIconHrefs(source, false)]);
+}
+
+function* scanIconHrefs(source: string, html: boolean): Generator<string> {
+  for (const [tag] of source.matchAll(HTML_LINK_RE)) {
     if (tag.startsWith("<!--")) continue;
     const attributes = new Map<string, { value: string; quoted: boolean }>();
     for (const [, name, doubleQuoted, singleQuoted, unquoted] of tag
@@ -218,7 +225,7 @@ function* extractIconHrefs(source: string, html: boolean): Generator<string> {
     const path = decodeHtmlAttribute(href.value, html).split(/[?#]/, 1)[0];
     if (path) yield path;
   }
-  for (const run of scannable.split("}")) {
+  for (const run of source.split("}")) {
     if (!ICON_REL_RE.test(run)) continue;
     const [, quote, href] = run.match(ICON_HREF_RE) ?? [];
     if (href) {

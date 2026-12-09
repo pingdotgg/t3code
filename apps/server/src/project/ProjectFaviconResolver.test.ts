@@ -274,7 +274,9 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
           commentedCwd,
           "app/root.tsx",
           `// { rel: "icon", href: "/old.svg" },
-/* { rel: "icon", href: "/old.svg" }, */
+/*
+{ rel: "icon", href: "/old.svg" },
+*/
 {/* <link rel="icon" href="/old.svg" /> */}
 const links = [{ rel: "icon",
   // href: "/old.svg",
