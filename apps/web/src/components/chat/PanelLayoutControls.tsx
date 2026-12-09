@@ -283,7 +283,7 @@ export function WorkspaceTitlebarControls(props: {
           />
         </span>
       ) : null}
-      <div className="pointer-events-auto flex h-full items-center">{props.children}</div>
+      <div className="pointer-events-auto flex h-full items-center gap-1">{props.children}</div>
     </div>
   );
 }

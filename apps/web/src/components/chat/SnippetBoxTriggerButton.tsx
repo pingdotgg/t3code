@@ -49,7 +49,14 @@ export const SnippetBoxTriggerButton = memo(function SnippetBoxTriggerButton({
       label={count > 0 ? gt`Session snippets (${{ count }})` : gt`Session snippets`}
     >
       <BookmarkIcon className="size-4" aria-hidden />
-      {count > 0 ? <span className="font-mono text-xs leading-none">{count}</span> : null}
+      {count > 0 ? (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute -right-1 -bottom-1 flex h-3 min-w-3 items-center justify-center rounded-full bg-foreground px-0.5 font-mono text-5xs leading-none text-background"
+        >
+          {count > 99 ? "99+" : count}
+        </span>
+      ) : null}
     </SharedTooltipTrigger>
   );
 });
