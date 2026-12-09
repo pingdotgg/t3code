@@ -99,6 +99,8 @@ import {
   restartCancelledBackgroundWorkNote,
   stoppedDelegatedTasksNote,
 } from "./RestartBackgroundNote.ts";
+import { withPassiveTimerLine } from "../threadTimer/ThreadTimerLogic.ts";
+import * as ThreadTimerStore from "../threadTimer/ThreadTimerStore.ts";
 
 export class ProviderTurnStartError extends Schema.TaggedError<ProviderTurnStartError>()(
   "ProviderTurnStartError",
@@ -424,6 +426,7 @@ export const layer: Layer.Layer<
   ProviderTurnStartServiceV2,
   Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;
+    const threadTimerStoreOpt = yield* Effect.serviceOption(ThreadTimerStore.ThreadTimerStore);
     const turnAnalytics = yield* ProviderUsageAnalytics.ProviderTurnAnalytics;
     const contextHandoffService = yield* ContextHandoffService.ContextHandoffServiceV2;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -1470,16 +1473,20 @@ export const layer: Layer.Layer<
         }),
       );
       const slashCommand = isSlashCommandMessage(providerMessage);
+      const timerLine = slashCommand
+        ? null
+        : yield* ThreadTimerStore.passiveLineFromOption(threadTimerStoreOpt, projection.thread.id);
       const goalDriver =
         session.driver === "codex" ||
         session.driver === "claudeAgent" ||
         session.providerSession.capabilities.turns.supportsNativeGoals === true;
       const goalCommand = goalDriver && parseGoalCommand(providerMessage) !== null;
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
-      const userText =
+      const baseUserText =
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
           ? messageText
           : `${messageText}\n\n${outputInstructions(run.outputSchema)}`;
+      const userText = withPassiveTimerLine(baseUserText, timerLine);
       // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.
       const noteContinuation = isRestartNoteContinuation(
         run,

@@ -70,6 +70,8 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
+import * as ThreadTimerService from "../threadTimer/ThreadTimerService.ts";
+import * as ThreadTimerStore from "../threadTimer/ThreadTimerStore.ts";
 
 export const layerEventInfrastructure = Layer.mergeAll(
   OrchestrationEventStore.layer,
@@ -199,6 +201,7 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
       layerRuntimePolicyProvided,
       TurnItemPositionStore.layer,
       layerThreadWorktreeRestore,
+      ThreadTimerStore.layer,
     ),
   ),
 );
@@ -210,6 +213,7 @@ const layerProviderTurnControlServiceProvided = ProviderTurnControlService.layer
       McpAppModelContext.layer,
       ProjectionStore.layer,
       layerProviderSessionManagerProvided,
+      ThreadTimerStore.layer,
     ),
   ),
 );
@@ -464,6 +468,17 @@ export const layerProduction = Layer.mergeAll(
   layerFeedbackStoreProvided,
   GuestShareService.layer.pipe(
     Layer.provide(Layer.merge(layerOrchestratorProvided, layerCommandOutputHubProvided)),
+  ),
+  ThreadTimerService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        ThreadTimerStore.layer,
+        layerThreadManagementProvided,
+        layerEventSink,
+        IdAllocator.layer,
+        ProjectionStore.layer,
+      ),
+    ),
   ),
   UsageLimitRecoveryWorker.layer.pipe(
     Layer.provide(

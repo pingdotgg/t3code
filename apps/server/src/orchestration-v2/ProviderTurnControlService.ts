@@ -23,6 +23,9 @@ import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
+import { withPassiveTimerLine } from "../threadTimer/ThreadTimerLogic.ts";
+import * as ThreadTimerStore from "../threadTimer/ThreadTimerStore.ts";
 
 const yieldToRuntime = Effect.yieldNow.pipe(
   Effect.andThen(
@@ -125,6 +128,7 @@ export const layer: Layer.Layer<
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
+    const threadTimerStoreOpt = yield* Effect.serviceOption(ThreadTimerStore.ThreadTimerStore);
 
     const load = Effect.fn("ProviderTurnControlService.load")(function* (input: {
       readonly threadId: ThreadId;
@@ -452,6 +456,9 @@ export const layer: Layer.Layer<
             mcpAppModelContext,
             input.threadId,
           );
+          const timerLine = isSlashCommandMessage(message)
+            ? null
+            : yield* ThreadTimerStore.passiveLineFromOption(threadTimerStoreOpt, input.threadId);
           yield* loaded.session.value
             .steerTurn({
               threadId: input.threadId,
@@ -464,12 +471,15 @@ export const layer: Layer.Layer<
               ...(appContext.length === 0 ? {} : { appContext }),
               message: {
                 messageId: message.id,
-                text: withMessageSenderNote(
-                  message,
-                  projectComposerContextForProvider({
-                    text: message.text,
-                    records: message.context?.records ?? [],
-                  }),
+                text: withPassiveTimerLine(
+                  withMessageSenderNote(
+                    message,
+                    projectComposerContextForProvider({
+                      text: message.text,
+                      records: message.context?.records ?? [],
+                    }),
+                  ),
+                  timerLine,
                 ),
                 attachments: message.attachments,
                 createdBy: message.createdBy,
