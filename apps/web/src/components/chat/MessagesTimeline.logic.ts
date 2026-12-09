@@ -30,6 +30,7 @@ import {
   commandlessCommandLabel,
   formatSystemNoticeDisplayText,
   genericCommandStatusLabel,
+  isDuplicateFailureMessage,
   liveActivityToolStatus,
   normalizeCompactToolLabel,
   resolveWorkEntryToolPresentation,
@@ -2665,10 +2666,72 @@ function timelineRowEntries(input: RowEntriesInput) {
   return entries;
 }
 
+/**
+ * Hides synthetic assistant error replies that repeat a failed turn's root error item
+ * so the timeline renders the failure once. Real partial answers stay untouched.
+ */
+function withoutDuplicateFailureReplies(
+  timelineEntries: ReadonlyArray<TimelineEntry>,
+): ReadonlyArray<TimelineEntry> {
+  const failuresByRunId = new Map<RunId, string[]>();
+  const failuresByRunlessTurn = new Map<number, string[]>();
+  let runlessTurn = 0;
+  let hasFailures = false;
+  for (const entry of timelineEntries) {
+    if (timelineEntryStartsResponse(entry)) {
+      runlessTurn += 1;
+      continue;
+    }
+    const failedItem = timelineEntryFailedItem(entry);
+    if (failedItem === null) continue;
+    hasFailures = true;
+    if (failedItem.runId !== null) {
+      const list = failuresByRunId.get(failedItem.runId) ?? [];
+      list.push(failedItem.failure.message);
+      failuresByRunId.set(failedItem.runId, list);
+    } else {
+      const list = failuresByRunlessTurn.get(runlessTurn) ?? [];
+      list.push(failedItem.failure.message);
+      failuresByRunlessTurn.set(runlessTurn, list);
+    }
+  }
+  if (!hasFailures) return timelineEntries;
+  runlessTurn = 0;
+  let droppedAny = false;
+  const kept: TimelineEntry[] = [];
+  for (const entry of timelineEntries) {
+    if (timelineEntryStartsResponse(entry)) {
+      runlessTurn += 1;
+    } else if (
+      entry.kind === "message" &&
+      entry.message.role === "assistant" &&
+      !entry.message.streaming &&
+      (entry.message.attachments?.length ?? 0) === 0
+    ) {
+      const failures =
+        entry.message.runId != null
+          ? failuresByRunId.get(entry.message.runId)
+          : failuresByRunlessTurn.get(runlessTurn);
+      if (
+        failures?.some((failureMessage) =>
+          isDuplicateFailureMessage(failureMessage, entry.message.text),
+        )
+      ) {
+        droppedAny = true;
+        continue;
+      }
+    }
+    kept.push(entry);
+  }
+  return droppedAny ? kept : timelineEntries;
+}
+
 function filterRowEntries(input: RowEntriesInput) {
   const visibility = input.toolCallVisibility ?? "showAll";
   const entries = deduplicateSystemNotices(
-    withoutSupersededBlankReplies(withoutRetriedPrompts(input.timelineEntries)),
+    withoutDuplicateFailureReplies(
+      withoutSupersededBlankReplies(withoutRetriedPrompts(input.timelineEntries)),
+    ),
   );
   let shown = entries;
   if (visibility === "zen") {

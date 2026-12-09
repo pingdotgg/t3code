@@ -23,6 +23,7 @@ import {
   commandlessCommandLabel,
   contextCompactionLabel,
   formatSystemNoticeDisplayText,
+  isDuplicateFailureMessage,
   liveThoughtLine,
   toolItemForDisplay,
   workEntryDisplayIndicatesToolFailure,
@@ -2184,6 +2185,72 @@ function deduplicateFeedSystemNotices(
   return { entries: outEntries, indices: outIndices };
 }
 
+function withoutDuplicateFailureFeedReplies(
+  entries: ReadonlyArray<PresentableFeedEntry>,
+  indices: ReadonlyArray<number>,
+): {
+  readonly entries: ReadonlyArray<PresentableFeedEntry>;
+  readonly indices: ReadonlyArray<number>;
+} {
+  const failuresByRunId = new Map<RunId, string[]>();
+  const failuresByRunlessTurn = new Map<number, string[]>();
+  let runlessTurn = 0;
+  let hasFailures = false;
+  for (const entry of entries) {
+    if (startsResponse(entry)) {
+      runlessTurn += 1;
+      continue;
+    }
+    if (entry.type !== "activity-group") continue;
+    for (const activity of entry.activities) {
+      const item = activity.projectedItem.item;
+      if (item.type !== "error" || item.status !== "failed" || item.parentItemId !== null) continue;
+      hasFailures = true;
+      if (item.runId !== null) {
+        const list = failuresByRunId.get(item.runId) ?? [];
+        list.push(item.failure.message);
+        failuresByRunId.set(item.runId, list);
+      } else {
+        const list = failuresByRunlessTurn.get(runlessTurn) ?? [];
+        list.push(item.failure.message);
+        failuresByRunlessTurn.set(runlessTurn, list);
+      }
+    }
+  }
+  if (!hasFailures) return { entries, indices };
+  const outEntries: PresentableFeedEntry[] = [];
+  const outIndices: number[] = [];
+  let droppedAny = false;
+  runlessTurn = 0;
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index]!;
+    if (startsResponse(entry)) {
+      runlessTurn += 1;
+    } else if (
+      entry.type === "message" &&
+      entry.message.role === "assistant" &&
+      !entry.message.streaming &&
+      entry.message.attachments.length === 0
+    ) {
+      const failures =
+        entry.message.runId !== null
+          ? failuresByRunId.get(entry.message.runId)
+          : failuresByRunlessTurn.get(runlessTurn);
+      if (
+        failures?.some((failureMessage) =>
+          isDuplicateFailureMessage(failureMessage, entry.message.text),
+        )
+      ) {
+        droppedAny = true;
+        continue;
+      }
+    }
+    outEntries.push(entry);
+    outIndices.push(indices[index]!);
+  }
+  return droppedAny ? { entries: outEntries, indices: outIndices } : { entries, indices };
+}
+
 export interface ThreadFeedDisplay {
   readonly toolCallVisibility: ToolCallVisibility;
   readonly revealedMessageId: MessageId | null;
@@ -2330,9 +2397,10 @@ export function deriveThreadFeedPresentation(
       expandedFeedIndices.push(feedIndex);
     }
   }
-  const { entries: sourceFeed, indices: sourceFeedIndices } = deduplicateFeedSystemNotices(
-    expandedFeed,
-    expandedFeedIndices,
+  const dedupedNotices = deduplicateFeedSystemNotices(expandedFeed, expandedFeedIndices);
+  const { entries: sourceFeed, indices: sourceFeedIndices } = withoutDuplicateFailureFeedReplies(
+    dedupedNotices.entries,
+    dedupedNotices.indices,
   );
   const activeTailGroup = sourceFeed.at(-1);
   // A bare `/compact` turn is the compaction itself: its compaction row stands in for the prompt

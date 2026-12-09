@@ -222,7 +222,15 @@ function NoticeContent({ item }: { readonly item: ComposerBannerStackItem }) {
               {detailsBody ? (
                 <div className="space-y-1">
                   <div className="text-label text-foreground">{item.title}</div>
-                  <div className="text-muted-foreground">{detailsBody}</div>
+                  <div
+                    className={
+                      item.variant === "error" || item.variant === "warning"
+                        ? "text-foreground"
+                        : "text-muted-foreground"
+                    }
+                  >
+                    {detailsBody}
+                  </div>
                 </div>
               ) : (
                 item.title

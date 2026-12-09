@@ -12,17 +12,19 @@ export type ComposerBannerVariant = "default" | "error" | "info" | "success" | "
 // The muted text token, not raw --muted-foreground: surface styles lift the detail's dim token.
 const variantColors: Record<ComposerBannerVariant, string> = {
   default: "[--composer-banner-tint:var(--contrast-muted-foreground)]",
-  error: "[--composer-banner-tint:var(--error-foreground)]",
+  error:
+    "[--composer-banner-tint:var(--error-foreground)] [--composer-banner-detail:var(--foreground)]",
   info: "[--composer-banner-tint:var(--update-foreground)]",
   success: "[--composer-banner-tint:var(--success-foreground)]",
-  warning: "[--composer-banner-tint:var(--warning-foreground)]",
+  warning:
+    "[--composer-banner-tint:var(--warning-foreground)] [--composer-banner-detail:var(--foreground)]",
 };
 
 /** A row's title: the row's tint tells it apart from the detail, never size or weight. */
 export const composerBannerTitleClassName =
   "min-w-0 truncate text-(--composer-banner-tint) [&_:is([data-slot=inline-button],[data-slot=popover-trigger])]:inline-block [&_:is([data-slot=inline-button],[data-slot=popover-trigger])]:max-w-full [&_:is([data-slot=inline-button],[data-slot=popover-trigger])]:truncate [&_:is([data-slot=inline-button],[data-slot=popover-trigger])]:align-bottom";
 export const composerBannerDetailClassName =
-  "w-0 min-w-0 grow truncate text-dim-foreground [&_:is([data-slot=inline-button],[data-slot=popover-trigger])]:inline-block [&_:is([data-slot=inline-button],[data-slot=popover-trigger])]:max-w-full [&_:is([data-slot=inline-button],[data-slot=popover-trigger])]:truncate [&_:is([data-slot=inline-button],[data-slot=popover-trigger])]:align-bottom [&_:is([data-slot=inline-button],[data-slot=popover-trigger]):not(:hover)]:text-inherit";
+  "w-0 min-w-0 grow truncate text-(--composer-banner-detail,var(--contrast-dim-foreground)) [&_:is([data-slot=inline-button],[data-slot=popover-trigger])]:inline-block [&_:is([data-slot=inline-button],[data-slot=popover-trigger])]:max-w-full [&_:is([data-slot=inline-button],[data-slot=popover-trigger])]:truncate [&_:is([data-slot=inline-button],[data-slot=popover-trigger])]:align-bottom [&_:is([data-slot=inline-button],[data-slot=popover-trigger]):not(:hover)]:text-inherit";
 
 /** One section of the tray's status region. */
 function Attachment({ className, ...props }: ComponentProps<"div">) {

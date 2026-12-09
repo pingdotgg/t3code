@@ -68,6 +68,7 @@ import { workGroupImageGallery } from "./markdownImageGallery";
 import { McpSignInAction } from "./McpSignInAction";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 import { McpSignInCard } from "./McpSignInCard";
+import { ReadableErrorBody } from "./ReadableErrorBody";
 import * as DateTime from "effect/DateTime";
 import { CircleAlertIcon, ExternalLinkIcon, XIcon, RotateCcwIcon } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
@@ -563,9 +564,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         }
       >
         {!warning ? (
-          <p className="ms-7.5 whitespace-pre-wrap break-words py-1 text-sm leading-relaxed text-foreground">
-            {item.failure.message}
-          </p>
+          <ReadableErrorBody message={item.failure.message} className="ms-7.5 py-1" />
         ) : null}
         {verificationUrl !== undefined ? (
           <div className="ms-7.5 pb-1">
@@ -696,7 +695,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const iconWrapperClass = cn(
     "flex size-3.5 items-center justify-center",
     showWarningIndicator
-      ? "text-warning-foreground/80"
+      ? "text-warning-foreground"
       : showDestructiveRowStyle
         ? "text-error-foreground"
         : showFailedIndicator
@@ -706,7 +705,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             : "text-dim-foreground",
   );
   const headingClass = showWarningIndicator
-    ? "text-muted-foreground"
+    ? "text-foreground"
     : showDestructiveRowStyle
       ? "font-medium text-destructive"
       : workLogEntryIsToolLike(workEntry)

@@ -6533,4 +6533,113 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
       expect(legacyCollapsed.some((row) => row.kind === "turn-fold")).toBe(false);
     },
   );
+
+  it("deduplicates synthetic assistant error replies that repeat a failed turn error while keeping real partial replies", () => {
+    const at = (seconds: number) => DateTime.makeUnsafe(1_760_000_000_000 + seconds * 1_000);
+    const makeItem = (
+      runId: RunId,
+      id: string,
+      ordinal: number,
+      item: Record<string, unknown>,
+    ): OrchestrationV2ProjectedTurnItem => ({
+      position: ordinal,
+      sourceThreadId: ThreadId.make("thread-dedupe"),
+      sourceItemId: TurnItemId.make(id),
+      visibility: "local",
+      item: {
+        id: TurnItemId.make(id),
+        threadId: ThreadId.make("thread-dedupe"),
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        parentItemId: null,
+        ordinal,
+        status: "completed",
+        startedAt: at(ordinal),
+        completedAt: at(ordinal + 1),
+        updatedAt: at(ordinal + 1),
+        ...item,
+      } as OrchestrationV2ProjectedTurnItem["item"],
+    });
+    const dupRun = RunId.make("run-dup-error");
+    const partialRun = RunId.make("run-real-partial");
+    const failureText =
+      'API Error: 503 auth_unavailable: no auth available (providers=claude, model=claude-fable-5-2; last upstream error: token: [REDACTED] "error_description": "Refresh token: [REDACTED]; check Claude auth/key session and cooldown state via /v0/management/auth-files. This is a server-side issue, usually temporary — try again in a moment. If it persists, check your inference gateway (100.126.231.125:8317).';
+    const syntheticReplyText =
+      'API Error: 503 auth_unavailable: no auth available (providers=claude, model=claude-fable-5-2; last upstream error: token: [REDACTED] "error_description": "Refresh token: [REDACTED]); check Claude auth/key session and cooldown state via /v0/management/auth-files. This is a server-side issue, usually temporary — try again in a moment. If it persists, check your inference gateway (100.126.231.125:8317).';
+
+    const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        makeItem(dupRun, "u1", 0, {
+          type: "user_message",
+          messageId: MessageId.make("u1"),
+          createdBy: "user",
+          creationSource: "web",
+          inputIntent: "turn_start",
+          text: "Ship it",
+          attachments: [],
+        }),
+        makeItem(dupRun, "a1-synthetic", 1, {
+          type: "assistant_message",
+          messageId: MessageId.make("a1-synthetic"),
+          text: syntheticReplyText,
+          streaming: false,
+        }),
+        makeItem(dupRun, "e1", 2, {
+          type: "error",
+          status: "failed",
+          failure: { class: "provider_error", message: failureText, code: "api_error_503" },
+        }),
+        makeItem(partialRun, "u2", 3, {
+          type: "user_message",
+          messageId: MessageId.make("u2"),
+          createdBy: "user",
+          creationSource: "web",
+          inputIntent: "turn_start",
+          text: "Try again",
+          attachments: [],
+        }),
+        makeItem(partialRun, "a2-real", 4, {
+          type: "assistant_message",
+          messageId: MessageId.make("a2-real"),
+          text: "I updated the parser and started running checks.",
+          streaming: false,
+        }),
+        makeItem(partialRun, "e2", 5, {
+          type: "error",
+          status: "failed",
+          failure: { class: "provider_error", message: "Connection closed.", code: null },
+        }),
+      ],
+      optimisticMessages: [],
+    });
+
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries,
+      latestRun: {
+        runId: partialRun,
+        status: "failed",
+        startedAt: DateTime.formatIso(at(3)),
+        completedAt: DateTime.formatIso(at(5)),
+      },
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      turnWorkFold: true,
+    });
+
+    expect(
+      rows.some(
+        (row) => row.kind === "message" && row.message.id === MessageId.make("a1-synthetic"),
+      ),
+    ).toBe(false);
+    expect(rows.find((row) => row.kind === "turn-fold" && row.runId === dupRun)).toMatchObject({
+      ending: "failed",
+      failureMessage: failureText,
+    });
+    expect(
+      rows.some((row) => row.kind === "message" && row.message.id === MessageId.make("a2-real")),
+    ).toBe(true);
+  });
 });
