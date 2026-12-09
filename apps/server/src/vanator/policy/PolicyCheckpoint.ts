@@ -109,6 +109,14 @@ function buildApprovalSummary(
     }
     return `${reason} (${count} ${count === 1 ? "character" : "characters"})`;
   }
+  if (toolName === "files_trash" && Array.isArray(args.paths)) {
+    const paths = args.paths.filter((entry): entry is string => typeof entry === "string");
+    if (paths.length > 0) {
+      const shown = paths.slice(0, 3).join(", ");
+      const extra = paths.length > 3 ? ` (+${paths.length - 3} more)` : "";
+      return `${reason} Paths: ${shown}${extra}`;
+    }
+  }
   const executable = toolName === "app" ? nonEmptyString(args.executable) : undefined;
   return executable === undefined ? reason : `${reason} (${executable})`;
 }
