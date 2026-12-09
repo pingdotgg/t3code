@@ -48,6 +48,28 @@ it.each([3, SERVICE_LAUNCHER_PROTOCOL])(
   },
 );
 
+// regression: #38526 a launcher that allows 2 minutes rolled back every update that had to migrate
+it.each([
+  ["0.0.46-nightly.20261014.3093", "blocked"],
+  ["0.0.46-nightly.20261014.3105", "ready"],
+] as const)(
+  "an update that migrates under the protocol 3 launcher of t3@%s is %s",
+  (launcherVersion, status) => {
+    const result = runServicePreflight({
+      databasePath: "/missing/state.sqlite",
+      launcherProtocol: 3,
+      launcherVersion,
+      version: "9.8.7",
+    });
+
+    expect(result.status).toBe(status);
+    if (result.status === "blocked") {
+      expect(result.reason).toContain(`t3@${launcherVersion}`);
+      expect(result.reason).toContain("`t3 update --yes`");
+    }
+  },
+);
+
 it.layer(NodeServices.layer)("service preflight database", (it) => {
   it.effect("blocks a database that a newer build migrated", () =>
     Effect.gen(function* () {
@@ -66,6 +88,11 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
 
       expect(preflight().status).toBe("ready");
       expect(databaseMigrationHead(databasePath)).toBe(BUILD_MIGRATION_HEAD);
+      // Nothing to migrate, so the old launcher's deadline is no risk.
+      expect(
+        runServicePreflight({ databasePath, launcherProtocol: 3, launcherVersion: "0.0.45" })
+          .status,
+      ).toBe("ready");
 
       db.prepare("UPDATE effect_sql_migrations SET name = ? WHERE migration_id = ?").run(
         "ForkMigration",
