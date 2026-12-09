@@ -106,7 +106,7 @@ describe("createTerminalInputWriter", () => {
     await after;
   });
 
-  it.each(["\x03"])("sends %j past a split write and cancels the rest of it", async (control) => {
+  it.each(["\x03", "\x1b[99;5u"])("sends %j past a split write and cancels the rest of it", async (control) => {
     const write = createTerminalInputWriter();
     const { sent, chunks, sends, send } = heldSend();
     const large = "p".repeat(140_000);
