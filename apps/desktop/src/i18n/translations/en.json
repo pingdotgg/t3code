@@ -213,5 +213,9 @@
   "0b5b18ce5695dd0c": "The frontend server identity has changed",
   "15966797423d9820": "Trust this frontend server?",
   "b98a6454af6f04d4": "Plain HTTP can expose your code and hot reload traffic. Use HTTPS or Tailscale on shared networks.",
-  "4a406815f8830c75": "Compare this fingerprint with the one printed in the server terminal. Only continue if they match and you trust the network."
+  "4a406815f8830c75": "Compare this fingerprint with the one printed in the server terminal. Only continue if they match and you trust the network.",
+  "3dc72d36f773ee32": "Leave",
+  "21da1557b49dac2b": "Stay",
+  "91e43e48467582a4": "Leave this page?",
+  "024cc23f99870bbd": "Changes you made may not be saved."
 }

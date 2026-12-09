@@ -213,5 +213,9 @@
   "0b5b18ce5695dd0c": "Zmieniła się tożsamość serwera interfejsu",
   "15966797423d9820": "Ufać temu serwerowi interfejsu?",
   "b98a6454af6f04d4": "Nieszyfrowany protokół HTTP może ujawnić Twój kod i ruch związany z przeładowywaniem na żywo. W sieciach współdzielonych korzystaj z HTTPS lub Tailscale.",
-  "4a406815f8830c75": "Porównaj ten odcisk klucza z widocznym w terminalu serwera. Kontynuuj tylko wtedy, gdy są zgodne i ufasz sieci."
+  "4a406815f8830c75": "Porównaj ten odcisk klucza z widocznym w terminalu serwera. Kontynuuj tylko wtedy, gdy są zgodne i ufasz sieci.",
+  "3dc72d36f773ee32": "Opuść",
+  "21da1557b49dac2b": "Zostań",
+  "91e43e48467582a4": "Opuścić tę stronę?",
+  "024cc23f99870bbd": "Wprowadzone zmiany mogą nie zostać zapisane."
 }

@@ -522,7 +522,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     // other thread, only in its place.
     if (
       (intent !== undefined || sideThreadKindOf(shell) !== null) &&
-      activeThread?.lineage.parentThreadId !== threadId
+      activeThread?.lineage?.parentThreadId !== threadId
     ) {
       openSideThread({
         threadRef,

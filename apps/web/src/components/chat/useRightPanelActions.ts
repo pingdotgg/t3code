@@ -77,6 +77,7 @@ interface RightPanelActionsInput {
   readonly previewPanelOpen: boolean;
   readonly supportsPullRequests: boolean;
   readonly pullRequestsSurfaceAvailable: boolean;
+  readonly subagentsSurfaceAvailable: boolean;
   readonly onDiffPanelOpen: (() => void) | undefined;
 }
 
@@ -112,6 +113,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     previewPanelOpen,
     supportsPullRequests,
     pullRequestsSurfaceAvailable,
+    subagentsSurfaceAvailable,
     onDiffPanelOpen,
   } = input;
 
@@ -184,6 +186,10 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const addPullRequestsSurface = () => {
     if (!activeThreadRef || !pullRequestsSurfaceAvailable) return;
     useRightPanelStore.getState().open(activeThreadRef, "pull-requests");
+  };
+  const addSubagentsSurface = () => {
+    if (!activeThreadRef || !subagentsSurfaceAvailable) return;
+    useRightPanelStore.getState().open(activeThreadRef, "subagents");
   };
   const addDeviceSurface = () => {
     if (!activeThreadRef) return;
@@ -287,6 +293,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     if (browserBesideAvailable) available.add("browser");
     if (pullRequestSurfaceAvailable) available.add("pull-request");
     if (pullRequestsSurfaceAvailable) available.add("pull-requests");
+    if (subagentsSurfaceAvailable) available.add("subagents");
     if (activeThreadRef !== null) available.add("device");
     return available;
   })();
@@ -306,6 +313,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     else if (kind === "browser") createBrowserSurface(browserProfileId);
     else if (kind === "pull-request") addPullRequestSurface();
     else if (kind === "pull-requests") addPullRequestsSurface();
+    else if (kind === "subagents") addSubagentsSurface();
     else if (kind === "device") addDeviceSurface();
     else
       startTerminal((threadRef, terminalId) =>
