@@ -69,14 +69,16 @@ export const checkRequestDpopProof = Effect.fn("dpop.checkRequestDpopProof")(fun
     });
   }
   const now = yield* DateTime.now;
-  const result = verifyDpopProof({
-    proof,
-    method: input.request.method,
-    url: url.value.href,
-    nowEpochSeconds: Math.floor(now.epochMilliseconds / 1_000),
-    ...(input.expectedThumbprint ? { expectedThumbprint: input.expectedThumbprint } : {}),
-    ...(input.expectedAccessToken ? { expectedAccessToken: input.expectedAccessToken } : {}),
-  });
+  const result = yield* Effect.promise(() =>
+    verifyDpopProof({
+      proof,
+      method: input.request.method,
+      url: url.value.href,
+      nowEpochSeconds: Math.floor(now.epochMilliseconds / 1_000),
+      ...(input.expectedThumbprint ? { expectedThumbprint: input.expectedThumbprint } : {}),
+      ...(input.expectedAccessToken ? { expectedAccessToken: input.expectedAccessToken } : {}),
+    }),
+  );
   if (!result.ok) {
     yield* Effect.annotateCurrentSpan({
       "environment.dpop.failure_code": result.code,

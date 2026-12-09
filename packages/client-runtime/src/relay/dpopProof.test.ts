@@ -53,7 +53,7 @@ describe("DpopProof", () => {
         key,
       });
 
-      expect(
+      const result = yield* Effect.promise(() =>
         verifyDpopProof({
           proof,
           method: "POST",
@@ -62,7 +62,8 @@ describe("DpopProof", () => {
           expectedAccessToken: "relay-access-token",
           nowEpochSeconds: 1_700_000_000,
         }),
-      ).toMatchObject({ ok: true, thumbprint });
+      );
+      expect(result).toMatchObject({ ok: true, thumbprint });
     }).pipe(Effect.provide(layer)),
   );
 });

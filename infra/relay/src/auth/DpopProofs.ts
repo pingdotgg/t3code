@@ -108,14 +108,16 @@ const make = Effect.gen(function* () {
       "relay.dpop.expected_thumbprint_present": input.expectedThumbprint !== undefined,
       "relay.dpop.expected_access_token_present": input.expectedAccessToken !== undefined,
     });
-    const result = verifyDpopProof({
-      proof: input.proof,
-      method: input.method,
-      url: input.url,
-      nowEpochSeconds: Math.floor(input.now.epochMilliseconds / 1_000),
-      ...(input.expectedThumbprint ? { expectedThumbprint: input.expectedThumbprint } : {}),
-      ...(input.expectedAccessToken ? { expectedAccessToken: input.expectedAccessToken } : {}),
-    });
+    const result = yield* Effect.promise(() =>
+      verifyDpopProof({
+        proof: input.proof,
+        method: input.method,
+        url: input.url,
+        nowEpochSeconds: Math.floor(input.now.epochMilliseconds / 1_000),
+        ...(input.expectedThumbprint ? { expectedThumbprint: input.expectedThumbprint } : {}),
+        ...(input.expectedAccessToken ? { expectedAccessToken: input.expectedAccessToken } : {}),
+      }),
+    );
     if (!result.ok) {
       yield* Effect.logWarning("relay dpop proof rejected", {
         code: result.code,

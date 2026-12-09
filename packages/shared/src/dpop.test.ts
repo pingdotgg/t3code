@@ -56,7 +56,7 @@ describe("verifyDpopProof", () => {
     publicJwk,
   });
 
-  it("computes the RFC 7638 thumbprint whatever the host locale", () => {
+  it("computes the RFC 7638 thumbprint whatever the host locale", async () => {
     // Latvian collation sorts "y" before "kty", which broke every remote client.
     const latvian = new Intl.Collator("lv");
     const localeCompare = vi.spyOn(String.prototype, "localeCompare").mockImplementation(function (
@@ -81,9 +81,9 @@ describe("verifyDpopProof", () => {
     }
   });
 
-  it("verifies an ES256 DPoP proof and returns the RFC 7638 thumbprint", () => {
+  it("verifies an ES256 DPoP proof and returns the RFC 7638 thumbprint", async () => {
     const thumbprint = computeDpopJwkThumbprint(publicJwk);
-    const result = verifyDpopProof({
+    const result = await verifyDpopProof({
       proof,
       method: "POST",
       url: "https://example.com/oauth/token",
@@ -98,53 +98,61 @@ describe("verifyDpopProof", () => {
     assert.equal(result.jti, "proof-1");
   });
 
-  it("rejects method, URL, thumbprint, and time-window mismatches", () => {
+  it("rejects method, URL, thumbprint, and time-window mismatches", async () => {
     const thumbprint = computeDpopJwkThumbprint(publicJwk);
     assert.equal(
-      verifyDpopProof({
-        proof,
-        method: "GET",
-        url: "https://example.com/oauth/token",
-        nowEpochSeconds: 101,
-        expectedThumbprint: thumbprint,
-      }).ok,
+      (
+        await verifyDpopProof({
+          proof,
+          method: "GET",
+          url: "https://example.com/oauth/token",
+          nowEpochSeconds: 101,
+          expectedThumbprint: thumbprint,
+        })
+      ).ok,
       false,
     );
     assert.equal(
-      verifyDpopProof({
-        proof,
-        method: "POST",
-        url: "https://example.com/other",
-        nowEpochSeconds: 101,
-        expectedThumbprint: thumbprint,
-      }).ok,
+      (
+        await verifyDpopProof({
+          proof,
+          method: "POST",
+          url: "https://example.com/other",
+          nowEpochSeconds: 101,
+          expectedThumbprint: thumbprint,
+        })
+      ).ok,
       false,
     );
     assert.equal(
-      verifyDpopProof({
-        proof,
-        method: "POST",
-        url: "https://example.com/oauth/token",
-        nowEpochSeconds: 101,
-        expectedThumbprint: "other-thumbprint",
-      }).ok,
+      (
+        await verifyDpopProof({
+          proof,
+          method: "POST",
+          url: "https://example.com/oauth/token",
+          nowEpochSeconds: 101,
+          expectedThumbprint: "other-thumbprint",
+        })
+      ).ok,
       false,
     );
     assert.equal(
-      verifyDpopProof({
-        proof,
-        method: "POST",
-        url: "https://example.com/oauth/token",
-        nowEpochSeconds: 1_000,
-        expectedThumbprint: thumbprint,
-      }).ok,
+      (
+        await verifyDpopProof({
+          proof,
+          method: "POST",
+          url: "https://example.com/oauth/token",
+          nowEpochSeconds: 1_000,
+          expectedThumbprint: thumbprint,
+        })
+      ).ok,
       false,
     );
   });
 
-  it("reports a time-window failure only after the proof signature is valid", () => {
+  it("reports a time-window failure only after the proof signature is valid", async () => {
     const thumbprint = computeDpopJwkThumbprint(publicJwk);
-    const outsideWindow = verifyDpopProof({
+    const outsideWindow = await verifyDpopProof({
       proof,
       method: "POST",
       url: "https://example.com/oauth/token",
@@ -166,7 +174,7 @@ describe("verifyDpopProof", () => {
       privateKey: otherPrivateKey,
       publicJwk,
     });
-    const invalidSignature = verifyDpopProof({
+    const invalidSignature = await verifyDpopProof({
       proof: invalidSignatureProof,
       method: "POST",
       url: "https://example.com/oauth/token",
@@ -179,14 +187,14 @@ describe("verifyDpopProof", () => {
     assert.equal(invalidSignature.code, "invalid_signature");
   });
 
-  it("accepts clock offsets through 300 seconds in either direction", () => {
+  it("accepts clock offsets through 300 seconds in either direction", async () => {
     for (const { offset, accepted } of [
       { offset: -300, accepted: true },
       { offset: 300, accepted: true },
       { offset: -301, accepted: false },
       { offset: 301, accepted: false },
     ]) {
-      const result = verifyDpopProof({
+      const result = await verifyDpopProof({
         proof,
         method: "POST",
         url: "https://example.com/oauth/token",
@@ -200,7 +208,7 @@ describe("verifyDpopProof", () => {
     }
   });
 
-  it("requires the RFC 9449 access token hash when an access token is expected", () => {
+  it("requires the RFC 9449 access token hash when an access token is expected", async () => {
     const thumbprint = computeDpopJwkThumbprint(publicJwk);
     const accessTokenProof = signDpopProof({
       method: "POST",
@@ -212,18 +220,20 @@ describe("verifyDpopProof", () => {
     });
 
     assert.equal(
-      verifyDpopProof({
-        proof: accessTokenProof,
-        method: "POST",
-        url: "https://example.com/v1/environments/env/connect",
-        nowEpochSeconds: 101,
-        expectedThumbprint: thumbprint,
-        expectedAccessToken: "clerk-access-token",
-      }).ok,
+      (
+        await verifyDpopProof({
+          proof: accessTokenProof,
+          method: "POST",
+          url: "https://example.com/v1/environments/env/connect",
+          nowEpochSeconds: 101,
+          expectedThumbprint: thumbprint,
+          expectedAccessToken: "clerk-access-token",
+        })
+      ).ok,
       true,
     );
 
-    const missingHash = verifyDpopProof({
+    const missingHash = await verifyDpopProof({
       proof,
       method: "POST",
       url: "https://example.com/oauth/token",
@@ -236,7 +246,7 @@ describe("verifyDpopProof", () => {
     }
     assert.equal(missingHash.reason, "DPoP access token hash mismatch.");
 
-    const mismatchedHash = verifyDpopProof({
+    const mismatchedHash = await verifyDpopProof({
       proof: accessTokenProof,
       method: "POST",
       url: "https://example.com/v1/environments/env/connect",
@@ -250,7 +260,7 @@ describe("verifyDpopProof", () => {
     assert.equal(mismatchedHash.reason, "DPoP access token hash mismatch.");
   });
 
-  it("normalizes htu by excluding query and fragment components per RFC 9449", () => {
+  it("normalizes htu by excluding query and fragment components per RFC 9449", async () => {
     assert.equal(
       normalizeDpopHtu("https://example.com/v1/environments/env/connect?foo=bar#frag"),
       "https://example.com/v1/environments/env/connect",
@@ -266,13 +276,15 @@ describe("verifyDpopProof", () => {
     });
 
     assert.equal(
-      verifyDpopProof({
-        proof: queryProof,
-        method: "POST",
-        url: "https://example.com/v1/environments/env/connect?foo=bar#frag",
-        nowEpochSeconds: 101,
-        expectedThumbprint: thumbprint,
-      }).ok,
+      (
+        await verifyDpopProof({
+          proof: queryProof,
+          method: "POST",
+          url: "https://example.com/v1/environments/env/connect?foo=bar#frag",
+          nowEpochSeconds: 101,
+          expectedThumbprint: thumbprint,
+        })
+      ).ok,
       true,
     );
   });

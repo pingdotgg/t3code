@@ -2385,9 +2385,6 @@ importers:
 
   packages/shared:
     dependencies:
-      '@noble/curves':
-        specifier: 'catalog:'
-        version: 1.9.1
       '@noble/hashes':
         specifier: 'catalog:'
         version: 1.8.0
