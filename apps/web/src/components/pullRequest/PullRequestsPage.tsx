@@ -213,6 +213,7 @@ export function PullRequestsPage() {
   );
   const {
     capableEnvironments,
+    turnedOffEnvironmentIds,
     scopedEnvironmentId,
     environmentKey,
     capabilityKnown,
@@ -267,6 +268,8 @@ export function PullRequestsPage() {
   )
     ? surfaceEnvironmentId
     : null;
+  const panelShown =
+    rightPanelPresent && renderedPullRequestSurface !== null && surfaceEnvironmentId !== null;
   const panelSummary = useSharedPullRequestSummary(
     panelEnvironmentId,
     renderedPullRequestSurface === null
@@ -1291,7 +1294,7 @@ export function PullRequestsPage() {
       )}
       data-workspace-titlebar-controls
     >
-      {rightPanelState.isOpen ? (
+      {rightPanelState.isOpen && panelShown ? (
         <RightPanelMaximizeControl
           maximized={rightPanelMaximized}
           onToggle={toggleRightPanelMaximized}
@@ -1514,7 +1517,7 @@ export function PullRequestsPage() {
       // descendant beats the header's desktop drag-region, where a floating
       // sibling loses (app-region hit-testing ignores z-index).
       pullRequestsSupported ? (
-        rightPanelPresent ? (
+        panelShown ? (
           <span
             aria-hidden
             className="pointer-events-none absolute inset-y-0 left-full w-7 [-webkit-app-region:no-drag]"
@@ -1524,7 +1527,7 @@ export function PullRequestsPage() {
         )
       ) : null,
     rightPanelOpen: rightPanelState.isOpen,
-    maximizedAway: rightPanelMaximized,
+    maximizedAway: rightPanelMaximized && panelShown,
     listBody,
     scrollRef,
   };
@@ -1653,10 +1656,10 @@ export function PullRequestsPage() {
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="relative flex min-h-0 flex-1">
-        {pullRequestsSupported && rightPanelPresent ? openPanelControls : null}
+        {pullRequestsSupported && panelShown ? openPanelControls : null}
         <PullRequestsColumn {...columnProps} />
 
-        {rightPanelPresent && renderedPullRequestSurface && panelEnvironmentId !== null ? (
+        {panelShown ? (
           <RightPanelTabs
             ref={rightPanelTabsRef}
             mode="inline"
@@ -1667,7 +1670,7 @@ export function PullRequestsPage() {
             widthStorageKey="t3code:pull-request-panel-width"
             defaultWidth={typeof window === "undefined" ? 640 : Math.floor(window.innerWidth / 2)}
             surfaces={renderedRightPanelSurfaces}
-            environmentId={panelEnvironmentId}
+            environmentId={surfaceEnvironmentId}
             activeSurfaceId={renderedPullRequestSurface.id}
             pendingSurfaceIds={EMPTY_PENDING_SURFACES}
             previewSessions={EMPTY_PREVIEW_SESSIONS}
@@ -1707,82 +1710,93 @@ export function PullRequestsPage() {
             deviceAvailable={false}
             pullRequestStatusSeeds={listedPullRequestTabStatuses}
           >
-            <PullRequestDetailPanel
-              getShortcutContext={getShortcutContext}
-              shortcutsEnabled={activePullRequestSurface?.id === renderedPullRequestSurface.id}
-              key={renderedPullRequestSurface.id}
-              revealUrl={renderedPullRequestSurface.revealUrl}
-              onRevealSettled={(revealUrl) => {
-                if (rightPanelRef === null) return;
-                useRightPanelStore
-                  .getState()
-                  .settlePullRequestReveal(rightPanelRef, renderedPullRequestSurface.id, revealUrl);
-              }}
-              environmentId={panelEnvironmentId}
-              onGuideShown={onGuideShown}
-              onSelectPullRequest={(reference) => {
-                if (rightPanelRef === null) return;
-                useRightPanelStore.getState().openPullRequest(rightPanelRef, {
-                  projectId: reference.projectId,
-                  repository: reference.repository,
-                  number: reference.number,
-                  ...(reference.host ? { host: reference.host } : {}),
-                  environmentId: panelEnvironmentId,
-                });
-                updateSearch({
-                  repository: reference.repository,
-                  number: reference.number,
-                  selectedHost: reference.host,
-                  selectedProjectId: reference.projectId,
-                  selectedEnvironmentId: panelEnvironmentId,
-                });
-              }}
-              reference={pullRequestPanelReference({
-                ...renderedPullRequestSurface,
-                projectId: renderedPullRequestSurface.projectId as ProjectId,
-              })}
-              listEntry={
-                listedPullRequestsBySurface.get(
-                  pullRequestListEntryId(renderedPullRequestSurface),
-                ) ?? null
-              }
-              refreshToken={detailRefreshToken}
-              tabOnPage
-              onActed={(action, phase = "done", reply) => {
-                // From every row held, not the ones on screen: a pull request closed from an open
-                // list has left the screen, and reopening it has to find it anyway.
-                const acted = heldPullRequestsBySurface.get(
-                  pullRequestListEntryId(renderedPullRequestSurface),
-                );
-                if (reply !== undefined) {
-                  if (acted !== undefined) {
-                    if (action !== undefined) overrideEntry(acted, action, reply);
-                    detailOverrideTokens.current.delete(pullRequestEntryKey(acted));
-                  }
-                  return;
+            {turnedOffEnvironmentIds.has(surfaceEnvironmentId) ? (
+              <PullRequestsUnavailableState
+                title={gt`Pull requests unavailable`}
+                error={gt`Turned off in settings.`}
+              />
+            ) : (
+              <PullRequestDetailPanel
+                getShortcutContext={getShortcutContext}
+                shortcutsEnabled={activePullRequestSurface?.id === renderedPullRequestSurface.id}
+                key={renderedPullRequestSurface.id}
+                revealUrl={renderedPullRequestSurface.revealUrl}
+                onRevealSettled={(revealUrl) => {
+                  if (rightPanelRef === null) return;
+                  useRightPanelStore
+                    .getState()
+                    .settlePullRequestReveal(
+                      rightPanelRef,
+                      renderedPullRequestSurface.id,
+                      revealUrl,
+                    );
+                }}
+                environmentId={surfaceEnvironmentId}
+                onGuideShown={onGuideShown}
+                onSelectPullRequest={(reference) => {
+                  if (rightPanelRef === null) return;
+                  useRightPanelStore.getState().openPullRequest(rightPanelRef, {
+                    projectId: reference.projectId,
+                    repository: reference.repository,
+                    number: reference.number,
+                    ...(reference.host ? { host: reference.host } : {}),
+                    environmentId: surfaceEnvironmentId,
+                  });
+                  updateSearch({
+                    repository: reference.repository,
+                    number: reference.number,
+                    selectedHost: reference.host,
+                    selectedProjectId: reference.projectId,
+                    selectedEnvironmentId: surfaceEnvironmentId,
+                  });
+                }}
+                reference={pullRequestPanelReference({
+                  ...renderedPullRequestSurface,
+                  projectId: renderedPullRequestSurface.projectId as ProjectId,
+                })}
+                listEntry={
+                  listedPullRequestsBySurface.get(
+                    pullRequestListEntryId(renderedPullRequestSurface),
+                  ) ?? null
                 }
-                const stateOnly =
-                  action !== undefined &&
-                  acted !== undefined &&
-                  pullRequestOverrideAfterAction(acted, action, new Date(), 0) !== null;
-                if (stateOnly) {
-                  const key = pullRequestEntryKey(acted);
-                  if (phase === "sent" && action !== "merge") {
-                    detailOverrideTokens.current.set(key, overrideEntry(acted, action));
+                refreshToken={detailRefreshToken}
+                tabOnPage
+                onActed={(action, phase = "done", reply) => {
+                  // From every row held, not the ones on screen: a pull request closed from an open
+                  // list has left the screen, and reopening it has to find it anyway.
+                  const acted = heldPullRequestsBySurface.get(
+                    pullRequestListEntryId(renderedPullRequestSurface),
+                  );
+                  if (reply !== undefined) {
+                    if (acted !== undefined) {
+                      if (action !== undefined) overrideEntry(acted, action, reply);
+                      detailOverrideTokens.current.delete(pullRequestEntryKey(acted));
+                    }
+                    return;
                   }
-                  if (phase === "failed" && action !== "merge") {
-                    revertOverride(key, detailOverrideTokens.current.get(key) ?? null);
+                  const stateOnly =
+                    action !== undefined &&
+                    acted !== undefined &&
+                    pullRequestOverrideAfterAction(acted, action, new Date(), 0) !== null;
+                  if (stateOnly) {
+                    const key = pullRequestEntryKey(acted);
+                    if (phase === "sent" && action !== "merge") {
+                      detailOverrideTokens.current.set(key, overrideEntry(acted, action));
+                    }
+                    if (phase === "failed" && action !== "merge") {
+                      revertOverride(key, detailOverrideTokens.current.get(key) ?? null);
+                    }
+                    if (phase !== "sent") detailOverrideTokens.current.delete(key);
+                    if (phase === "done" && action === "merge") {
+                      overrideEntry(acted, action);
+                      refreshListAndStats(undefined, surfaceEnvironmentId);
+                    }
+                    return;
                   }
-                  if (phase !== "sent") detailOverrideTokens.current.delete(key);
-                  if (phase === "done" && action === "merge") {
-                    overrideEntry(acted, action);
-                    refreshListAndStats(undefined, panelEnvironmentId);
-                  }
-                  return;
-                }
-                if (phase === "done") refreshListAndStats(undefined, panelEnvironmentId);
-              }}
-            />
+                  if (phase === "done") refreshListAndStats(undefined, surfaceEnvironmentId);
+                }}
+              />
+            )}
           </RightPanelTabs>
         ) : null}
       </div>

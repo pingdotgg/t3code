@@ -844,9 +844,6 @@ export function IssuesPage() {
         {presence.present &&
         renderedSurface &&
         panelEnvironmentId !== null &&
-        capableEnvironments.some(
-          (environment) => environment.environmentId === panelEnvironmentId,
-        ) &&
         rightPanelRef !== null ? (
           <RightPanelTabs
             ref={rightPanelTabsRef}
@@ -907,7 +904,19 @@ export function IssuesPage() {
             deviceAvailable={false}
           >
             <PullRequestMarkdownPanelContext value={rightPanelRef}>
-              {renderedSurface.kind === "issue" ? (
+              {environments.some(
+                (environment) =>
+                  environment.environmentId === panelEnvironmentId && !environment.entry.enabled,
+              ) ? (
+                <PullRequestsUnavailableState
+                  title={
+                    renderedSurface.kind === "issue"
+                      ? gt`Issues unavailable`
+                      : gt`Pull requests unavailable`
+                  }
+                  error={gt`Turned off in settings.`}
+                />
+              ) : renderedSurface.kind === "issue" ? (
                 <IssueDetailPanel
                   key={`${panelEnvironmentId}:${renderedSurface.id}`}
                   environmentId={panelEnvironmentId}

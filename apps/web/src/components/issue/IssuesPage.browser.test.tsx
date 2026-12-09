@@ -191,6 +191,13 @@ function issuePage(key: string, title: string, next: string): IssueListResult {
 describe("IssuesPage targets", () => {
   it("does not read an environment switched off in Settings", async () => {
     using setupState = setup();
+    useRightPanelStore.getState().openIssue(ISSUES_PANEL_REF, {
+      environmentId,
+      projectId: ProjectId.make("project-1"),
+      tracker: "github",
+      scope: "owner/repo",
+      key: "8",
+    });
     state.search = { ...selectedIssue, selectedEnvironmentId: "env-2" };
     const ui = () => (
       <RegistryContext value={setupState.registry}>
@@ -199,6 +206,13 @@ describe("IssuesPage targets", () => {
     );
     await using screen = await render(ui());
     expect(state.listTargets.map((target) => target.environmentId)).toEqual(["env-1"]);
+    await expect.element(screen.getByText("Turned off in settings.")).toBeVisible();
+    await act(() => (screen.getByRole("button", { name: /^#8/ }).element() as HTMLElement).click());
+    await vi.waitFor(() => {
+      expect(state.detailReads.some((target) => target.includes('"key":"8"'))).toBe(true);
+    });
+    await act(() => (screen.getByRole("button", { name: /^#7/ }).element() as HTMLElement).click());
+    await expect.element(screen.getByText("Turned off in settings.")).toBeVisible();
     expect(state.detailReads.filter((target) => target.includes('"env-2"'))).toEqual([]);
     state.remoteEnabled = true;
     await screen.rerender(ui());

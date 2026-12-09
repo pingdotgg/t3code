@@ -845,8 +845,10 @@ function IssueSurfaceIcon({
 }) {
   const resolvedEnvironmentId =
     (surface.environmentId as EnvironmentId | undefined) ?? environmentId;
+  // Like the pull request mark: only environments switched on have a config here.
+  const configs = useServerConfigs();
   const detail = useEnvironmentQuery(
-    resolvedEnvironmentId === null
+    resolvedEnvironmentId === null || !configs.has(resolvedEnvironmentId)
       ? null
       : issueEnvironment.detail({
           environmentId: resolvedEnvironmentId,

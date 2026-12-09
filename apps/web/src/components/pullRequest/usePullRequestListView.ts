@@ -88,6 +88,11 @@ export function usePullRequestScope(
   const scopedEnvironmentId =
     namedEnvironment === undefined || namedTurnedOff ? null : namedEnvironment.environmentId;
   const knownEnvironmentIds = new Set(environments.map((environment) => environment.environmentId));
+  const turnedOffEnvironmentIds = new Set(
+    environments.flatMap((environment) =>
+      environment.entry.enabled ? [] : [environment.environmentId],
+    ),
+  );
   const environmentIds = capableEnvironments
     .filter(
       (environment) =>
@@ -131,7 +136,7 @@ export function usePullRequestScope(
   const linkedProjectId = resolveProjectScope(search.selectedProjectId, projects, projectsKnown);
   // With no server named, a server switched off could be the one that held the project.
   const selectedProject =
-    selectedEnvironmentId === null && environments.some((environment) => !environment.entry.enabled)
+    selectedEnvironmentId === null && turnedOffEnvironmentIds.size > 0
       ? undefined
       : linkedProjectId === undefined && search.repository !== undefined
         ? projectForRepository
@@ -200,6 +205,7 @@ export function usePullRequestScope(
 
   return {
     capableEnvironments,
+    turnedOffEnvironmentIds,
     scopedEnvironmentId,
     environmentKey,
     capabilityKnown,
