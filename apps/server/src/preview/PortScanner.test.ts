@@ -812,10 +812,10 @@ effectIt.effect.each([
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
 
-effectIt.effect.each(["linux-proc", "linux-lsof", "darwin"] as const)(
+effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
   "detects per-PID agent servers on %s even across shared ports and refreshes reused PIDs while retained",
   (mode) => {
-    const platform = mode === "darwin" ? "darwin" : "linux";
+    const platform = mode === "darwin" || mode === "win32" ? mode : "linux";
     const missing = FileSystem.makeNoop({});
     const threadA = ThreadId.make("thread-agent-a");
     const threadB = ThreadId.make("thread-agent-b");
@@ -902,6 +902,34 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin"] as const)(
               if (mode === "linux-proc") {
                 return processProbeFailure(input);
               }
+              if (input.command === "netstat.exe") {
+                return Effect.succeed(
+                  processOutput(
+                    input.args.includes("tcpv6")
+                      ? "  TCP    [::1]:43130            [::]:0                 LISTENING       4243\r\n"
+                      : "  TCP    127.0.0.1:43130        0.0.0.0:0              LISTENING       4242\r\n" +
+                          "  TCP    0.0.0.0:43130          0.0.0.0:0              LISTENING       4500\r\n" +
+                          "  TCP    127.0.0.1:43131        0.0.0.0:0              LISTENING       4300\r\n" +
+                          "  TCP    127.0.0.1:43132        0.0.0.0:0              LISTENING       4400\r\n",
+                  ),
+                );
+              }
+              if (input.command.endsWith("powershell.exe")) {
+                const rows: Record<string, string> = {
+                  "4242": reused
+                    ? "4242\t1\t0\t\tnode dev-a.js"
+                    : `4242\t1\t1\t${threadA}\tnode dev-a.js`,
+                  "4243": `4243\t1\t1\t${threadB}\tnode dev-b.js`,
+                  "4500": "4500\t1\t0\t\tnginx",
+                  "4300": `4300\t${process.pid}\t1\t${cliThread}\tclaude`,
+                };
+                const requested = (input.stdin ?? "").split(",");
+                return Effect.succeed(
+                  processOutput(
+                    requested.flatMap((pid) => (rows[pid] ? [rows[pid]] : [])).join("\r\n"),
+                  ),
+                );
+              }
               if (input.command === "lsof") {
                 return Effect.succeed(
                   processOutput(
@@ -925,6 +953,7 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin"] as const)(
             },
           }),
           Layer.succeed(HostProcess.Platform, platform),
+          Layer.succeed(HostProcess.Environment, {}),
           FetchHttpClient.layer,
         ),
       ),
