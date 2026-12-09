@@ -3409,7 +3409,6 @@ it.effect(
                 checks: [
                   {
                     name: "Test",
-                    url: "https://github.com/acme/web/runs/1",
                     rerun: true,
                     detail: null,
                   },
@@ -3554,5 +3553,61 @@ it.effect.each([
         Effect.provideService(RpcPermissionGuard, { authorize: () => Effect.void }),
       );
       expect(calls).toEqual([`${expectedTarget}:logs`, `${expectedTarget}:rerun`]);
+    }),
+);
+
+it.effect(
+  "invalidates origin readers when a routed check rerun fails after a partial restart",
+  () =>
+    Effect.gen(function* () {
+      let originInvalidations = 0;
+      const clientFor = (local: boolean) =>
+        ({
+          [WS_METHODS.serverGetConfig]: () =>
+            Effect.succeed({
+              environment: {
+                capabilities: { pullRequestRerunChecks: true },
+              },
+            }),
+          [local ? WS_METHODS.pullRequestsRoutingIdentity : WS_METHODS.pullRequestsRouting]: () =>
+            Effect.succeed({
+              host: "github.com",
+              provider: "github",
+              viewer: "maria-rcks",
+              accountId: "123",
+            }),
+          [WS_METHODS.pullRequestsRerunChecks]: () =>
+            Effect.fail(
+              new PullRequestOperationError({
+                operation: "rerunChecks",
+                detail: "rate limited after first run restarted",
+              }),
+            ),
+          [WS_METHODS.pullRequestsInvalidate]: () =>
+            Effect.sync(() => {
+              if (!local) originInvalidations += 1;
+            }),
+        }) as unknown as WsRpcProtocolClient;
+      const { environmentRegistry, supervisor } = yield* makeTestRuntime(
+        clientFor(false),
+        clientFor(true),
+      );
+      const ref = {
+        projectId: ProjectId.make("project-1"),
+        host: "github.com",
+        repository: "acme/web",
+        number: 7,
+      };
+      const route = createPullRequestRouter();
+      const exit = yield* Effect.exit(
+        route(WS_METHODS.pullRequestsRerunChecks, { ...ref }).pipe(
+          Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.provideService(PullRequestRoutingPermissions, trustedRouting),
+          Effect.provideService(RpcPermissionGuard, { authorize: () => Effect.void }),
+        ),
+      );
+      expect(exit._tag).toBe("Failure");
+      expect(originInvalidations).toBeGreaterThan(0);
     }),
 );

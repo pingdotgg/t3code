@@ -12909,30 +12909,31 @@
   "c0e81fa527a62d47": ["堆叠在 ", ["baseBranch"], " 上"],
   "8af62738f800a882": "可以无冲突地合并。",
   "ef8d60e92c2f08a2": "正在加载明细",
-  "510c717265cb216b": "Could not copy check logs",
+  "510c717265cb216b": "无法复制检查日志",
   "8e9aeee24d96f240": "无法打开检查详情",
-  "0dc5827ef171d2e3": "Check logs",
-  "b8c4c73097de6dac": "Copy",
-  "4f4c99a4f40d5593": "Re-running…",
-  "43ffde1fd4cee801": "Re-run",
+  "0dc5827ef171d2e3": "检查日志",
+  "b8c4c73097de6dac": "复制",
+  "4f4c99a4f40d5593": "正在重新运行…",
+  "43ffde1fd4cee801": "重新运行",
   "fa7305d81d40046f": "刷新",
-  "b4e0c42e13dfb5d7": "Loading check logs…",
-  "924c1a4f08bfcde0": "No log output was returned for this check.",
-  "3e7f1d824fa02dc3": "Logs are not available yet while this job is still running. Open the check on the provider to follow live output.",
+  "529136f8b103fba2": "此检查已不在最新一次运行中。",
+  "b4e0c42e13dfb5d7": "正在加载检查日志…",
+  "924c1a4f08bfcde0": "此检查未返回任何日志输出。",
+  "3e7f1d824fa02dc3": "此任务仍在运行中，日志暂不可用。请在提供方上打开此检查以查看实时输出。",
   "7be82595c2715cd4": [
-    "Showing the last ",
+    "显示最后 ",
     {
       "i": 1,
       "v": "v"
     },
-    " lines of output."
+    " 行输出。"
   ],
   "0b74a6dd72e244e7": "正在加载检查…",
   "2e27dde274c005b2": "未报告任何检查",
   "3f0916d8b927f5ff": ["打开检查：", ["summary"]],
   "fa82bf44ddb6ac2b": ["检查：", ["summary"]],
   "cb116c139cdace98": "未报告任何检查",
-  "f94f44bd26367c5a": "Logs",
+  "f94f44bd26367c5a": "日志",
   "60b56e201607c7ec": "检查详情已过期。刷新 pull request 以更新。",
   "bdcf2d9ad92a7764": "包含截断行的文件中无法查看未更改的行。",
   "9d7869aadd7bd073": "无法加载更多评论",
@@ -14063,8 +14064,8 @@
       }
     ]
   ],
-  "2d70a2a0004e8d5b": "Re-run failed",
-  "e010ab0f3c66ad7d": "Details",
+  "2d70a2a0004e8d5b": "重新运行失败项",
+  "e010ab0f3c66ad7d": "详情",
   "f7551c16659295e4": ["评论（", ["count"], "）"],
   "d2c79b84220983ed": "筛选评论",
   "3ce1cc488235b668": [
@@ -14571,16 +14572,15 @@
       }
     ]
   ],
-  "4e213f02577fa6db": "Could not re-run checks",
-  "646b7c249c53cfd8": "No failing checks to re-run",
-  "6fa529504b4e4233": ["Re-running ", ["name"]],
+  "4e213f02577fa6db": "无法重新运行检查",
+  "646b7c249c53cfd8": "没有可重新运行的失败检查",
+  "6fa529504b4e4233": ["正在重新运行 ", ["name"]],
   "e1ff17909b279d9a": [
     [
       "count",
       "plural",
       {
-        "one": ["Re-running ", ["count"], " check"],
-        "other": ["Re-running ", ["count"], " checks"]
+        "other": ["正在重新运行 ", ["count"], " 项检查"]
       }
     ]
   ],
@@ -14589,8 +14589,7 @@
       "count",
       "plural",
       {
-        "one": ["Re-ran ", ["count"], " check; some could not be re-run"],
-        "other": ["Re-ran ", ["count"], " checks; some could not be re-run"]
+        "other": ["已重新运行 ", ["count"], " 项检查；部分检查无法重新运行"]
       }
     ]
   ],

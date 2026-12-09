@@ -1,4 +1,5 @@
 import type * as React from "react";
+import { pullRequestCheckCapabilities } from "@t3tools/client-runtime/pull-request-checks";
 import type {
   EnvironmentId,
   PullRequestCheck,
@@ -12,6 +13,7 @@ import { useState } from "react";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
+import { useServerConfigs } from "~/state/entities";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
 
@@ -42,6 +44,7 @@ function LazyChecksBody({
   onViewLogs?: ((check: PullRequestCheck) => void) | undefined;
 }) {
   const gt = useGT();
+  const serverCapabilities = useServerConfigs().get(environmentId)?.environment.capabilities;
   const detailQuery = useEnvironmentQuery(
     pullRequestEnvironment.detail({ environmentId, input: reference }),
     useMessages(),
@@ -56,11 +59,16 @@ function LazyChecksBody({
       </p>
     );
   }
+  const { canReadCheckLogs } = pullRequestCheckCapabilities({
+    detail: detailQuery.data,
+    serverCapabilities,
+    canRerunScope: false,
+  });
   return (
     <ChecksBody
       checks={detailQuery.data.checks}
       threadRef={threadRef}
-      onViewLogs={detailQuery.data.capabilities.checkLogs === true ? onViewLogs : undefined}
+      onViewLogs={canReadCheckLogs ? onViewLogs : undefined}
     />
   );
 }

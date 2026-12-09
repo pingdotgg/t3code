@@ -349,9 +349,11 @@ export function createPullRequestRouter(options?: PullRequestRouterOptions) {
         { concurrency: 4, discard: true },
       );
     });
-    // A failed viewed-files batch may have applied some paths. Other writes invalidate on success.
+    const mayPartlyApply =
+      tag === WS_METHODS.pullRequestsSetFilesViewed || tag === WS_METHODS.pullRequestsRerunChecks;
+    // Writes that can partly apply (viewed-file batches and check reruns) invalidate on failure too. Other writes invalidate on success.
     const finish = (operation: ReturnType<typeof request<T>>) =>
-      tag === WS_METHODS.pullRequestsSetFilesViewed
+      mayPartlyApply
         ? operation.pipe(Effect.ensuring(invalidateReaders))
         : operation.pipe(Effect.tap(() => invalidateReaders));
     const alternatives = [];
@@ -422,6 +424,20 @@ export function createPullRequestRouter(options?: PullRequestRouterOptions) {
       ...remote.map((entry) => entry.id),
       ...(reads.has(tag) ? [origin.target.environmentId] : []),
     ];
+    const recordUsed = (id: EnvironmentId) =>
+      Effect.sync(() => {
+        const entry = used.get(refKey) ?? {
+          origin: origin.target.environmentId,
+          reference: { ...ref, host: identity.host },
+          targets: new Set<EnvironmentId>(),
+        };
+        entry.targets.add(id);
+        if (used.size >= 256 && !used.has(refKey)) {
+          const oldest = used.keys().next().value;
+          if (oldest !== undefined) used.delete(oldest);
+        }
+        used.set(refKey, entry);
+      });
     const run = (id: EnvironmentId): ReturnType<typeof request<T>> =>
       (id === origin.target.environmentId
         ? guardedSource
@@ -432,20 +448,11 @@ export function createPullRequestRouter(options?: PullRequestRouterOptions) {
             ? reportState(ref, result)
             : Effect.void,
         ),
-        Effect.tap(() =>
-          Effect.sync(() => {
-            const entry = used.get(refKey) ?? {
-              origin: origin.target.environmentId,
-              reference: { ...ref, host: identity.host },
-              targets: new Set<EnvironmentId>(),
-            };
-            entry.targets.add(id);
-            if (used.size >= 256 && !used.has(refKey)) {
-              const oldest = used.keys().next().value;
-              if (oldest !== undefined) used.delete(oldest);
-            }
-            used.set(refKey, entry);
-          }),
+        Effect.tap(() => recordUsed(id)),
+        Effect.tapError((error) =>
+          mayPartlyApply && id !== origin.target.environmentId && !rejectedBeforeDispatch(error)
+            ? recordUsed(id)
+            : Effect.void,
         ),
         Effect.mapError((error) =>
           isUnregistered(error)

@@ -189,7 +189,6 @@ export const make = Effect.gen(function* () {
       requestReviewers: open,
       labels: true,
       editChangeRequest: true,
-      rerunChecks: open,
       updateMethods: open ? ["merge", "rebase"] : [],
     };
   };

@@ -13926,30 +13926,31 @@
   "c0e81fa527a62d47": ["Apilada sobre ", ["baseBranch"]],
   "8af62738f800a882": "Los cambios se pueden fusionar sin conflictos.",
   "ef8d60e92c2f08a2": "Cargando el desglose",
-  "510c717265cb216b": "Could not copy check logs",
+  "510c717265cb216b": "No se pudieron copiar los registros de la comprobación",
   "8e9aeee24d96f240": "No se pueden abrir los detalles de la comprobación",
-  "0dc5827ef171d2e3": "Check logs",
-  "b8c4c73097de6dac": "Copy",
-  "4f4c99a4f40d5593": "Re-running…",
-  "43ffde1fd4cee801": "Re-run",
+  "0dc5827ef171d2e3": "Registros de la comprobación",
+  "b8c4c73097de6dac": "Copiar",
+  "4f4c99a4f40d5593": "Volviendo a ejecutar…",
+  "43ffde1fd4cee801": "Volver a ejecutar",
   "fa7305d81d40046f": "Actualizar",
-  "b4e0c42e13dfb5d7": "Loading check logs…",
-  "924c1a4f08bfcde0": "No log output was returned for this check.",
-  "3e7f1d824fa02dc3": "Logs are not available yet while this job is still running. Open the check on the provider to follow live output.",
+  "529136f8b103fba2": "Esta comprobación ya no está en la última ejecución.",
+  "b4e0c42e13dfb5d7": "Cargando registros de la comprobación…",
+  "924c1a4f08bfcde0": "No se devolvió ninguna salida de registro para esta comprobación.",
+  "3e7f1d824fa02dc3": "Los registros aún no están disponibles mientras este trabajo siga en ejecución. Abre la comprobación en el proveedor para seguir la salida en directo.",
   "7be82595c2715cd4": [
-    "Showing the last ",
+    "Mostrando las últimas ",
     {
       "i": 1,
       "v": "v"
     },
-    " lines of output."
+    " líneas de salida."
   ],
   "0b74a6dd72e244e7": "Cargando comprobaciones…",
   "2e27dde274c005b2": "No se informó de ninguna comprobación",
   "3f0916d8b927f5ff": ["Abrir comprobaciones: ", ["summary"]],
   "fa82bf44ddb6ac2b": ["Comprobaciones: ", ["summary"]],
   "cb116c139cdace98": "No se informó de ninguna comprobación",
-  "f94f44bd26367c5a": "Logs",
+  "f94f44bd26367c5a": "Registros",
   "60b56e201607c7ec": "Los detalles de las comprobaciones están desactualizados. Actualiza la pull request para ponerlos al día.",
   "bdcf2d9ad92a7764": "Las líneas sin cambios no están disponibles en un archivo con líneas cortadas.",
   "9d7869aadd7bd073": "No se pudieron cargar más comentarios",
@@ -15178,8 +15179,8 @@
       }
     ]
   ],
-  "2d70a2a0004e8d5b": "Re-run failed",
-  "e010ab0f3c66ad7d": "Details",
+  "2d70a2a0004e8d5b": "Volver a ejecutar fallidas",
+  "e010ab0f3c66ad7d": "Detalles",
   "f7551c16659295e4": ["Comentarios (", ["count"], ")"],
   "d2c79b84220983ed": "Filtrar comentarios",
   "3ce1cc488235b668": [
@@ -15712,16 +15713,16 @@
       }
     ]
   ],
-  "4e213f02577fa6db": "Could not re-run checks",
-  "646b7c249c53cfd8": "No failing checks to re-run",
-  "6fa529504b4e4233": ["Re-running ", ["name"]],
+  "4e213f02577fa6db": "No se pudieron volver a ejecutar las comprobaciones",
+  "646b7c249c53cfd8": "No hay comprobaciones fallidas para volver a ejecutar",
+  "6fa529504b4e4233": ["Volviendo a ejecutar ", ["name"]],
   "e1ff17909b279d9a": [
     [
       "count",
       "plural",
       {
-        "one": ["Re-running ", ["count"], " check"],
-        "other": ["Re-running ", ["count"], " checks"]
+        "one": ["Volviendo a ejecutar ", ["count"], " comprobación"],
+        "other": ["Volviendo a ejecutar ", ["count"], " comprobaciones"]
       }
     ]
   ],
@@ -15730,8 +15731,16 @@
       "count",
       "plural",
       {
-        "one": ["Re-ran ", ["count"], " check; some could not be re-run"],
-        "other": ["Re-ran ", ["count"], " checks; some could not be re-run"]
+        "one": [
+          "Se volvió a ejecutar ",
+          ["count"],
+          " comprobación; algunas no se pudieron volver a ejecutar"
+        ],
+        "other": [
+          "Se volvieron a ejecutar ",
+          ["count"],
+          " comprobaciones; algunas no se pudieron volver a ejecutar"
+        ]
       }
     ]
   ],

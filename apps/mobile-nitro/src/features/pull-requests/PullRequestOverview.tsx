@@ -287,9 +287,11 @@ function ChecksRow(props: { readonly pr: PullRequestDetail }) {
   const shown = pr.checks.filter((check) => check.placeholder !== true);
   const hasFailingChecks = shown.some(isFailingCheck);
   const [rerunningFailed, setRerunningFailed] = useState(false);
+  const rerunningFailedRef = useRef(false);
 
   const rerunFailed = async () => {
-    if (rerunningFailed) return;
+    if (rerunningFailedRef.current) return;
+    rerunningFailedRef.current = true;
     setRerunningFailed(true);
     const target = pullRequestTarget(params);
     const result = await runAtomCommand(
@@ -297,16 +299,26 @@ function ChecksRow(props: { readonly pr: PullRequestDetail }) {
       pullRequests.rerunChecks,
       { ...target, input: target.input },
       { reportFailure: false },
-    );
-    setRerunningFailed(false);
+    ).finally(() => {
+      rerunningFailedRef.current = false;
+      setRerunningFailed(false);
+    });
     const failure = commandError(result);
     if (failure !== null) {
       showAlert(mNow(msg("Couldn't re-run checks")), failure);
       return;
     }
     if (result._tag !== "Success") return;
-    const failures = result.value.checks.filter((entry) => !entry.rerun);
-    const rerunCount = result.value.checks.length - failures.length;
+    const outcomes = result.value.checks;
+    if (outcomes.length === 0) {
+      showAlert(
+        mNow(msg("No failing checks to re-run")),
+        mNow(msg("No matching failing checks were found to re-run.")),
+      );
+      return;
+    }
+    const failures = outcomes.filter((entry) => !entry.rerun);
+    const rerunCount = outcomes.length - failures.length;
     if (failures.length > 0) {
       showAlert(
         rerunCount > 0

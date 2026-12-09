@@ -13858,30 +13858,31 @@
   "c0e81fa527a62d47": ["Stackad på ", ["baseBranch"]],
   "8af62738f800a882": "Ändringarna kan mergas utan konflikter.",
   "ef8d60e92c2f08a2": "Läser in fördelning",
-  "510c717265cb216b": "Could not copy check logs",
+  "510c717265cb216b": "Kunde inte kopiera kontrolloggar",
   "8e9aeee24d96f240": "Det gick inte att öppna kontrolldetaljer",
-  "0dc5827ef171d2e3": "Check logs",
-  "b8c4c73097de6dac": "Copy",
-  "4f4c99a4f40d5593": "Re-running…",
-  "43ffde1fd4cee801": "Re-run",
+  "0dc5827ef171d2e3": "Kontrolloggar",
+  "b8c4c73097de6dac": "Kopiera",
+  "4f4c99a4f40d5593": "Kör om…",
+  "43ffde1fd4cee801": "Kör om",
   "fa7305d81d40046f": "Uppdatera",
-  "b4e0c42e13dfb5d7": "Loading check logs…",
-  "924c1a4f08bfcde0": "No log output was returned for this check.",
-  "3e7f1d824fa02dc3": "Logs are not available yet while this job is still running. Open the check on the provider to follow live output.",
+  "529136f8b103fba2": "Den här kontrollen ingår inte längre i den senaste körningen.",
+  "b4e0c42e13dfb5d7": "Läser in kontrolloggar…",
+  "924c1a4f08bfcde0": "Ingen loggutdata returnerades för den här kontrollen.",
+  "3e7f1d824fa02dc3": "Loggar är inte tillgängliga ännu medan det här jobbet fortfarande körs. Öppna kontrollen hos leverantören för att följa utdata i realtid.",
   "7be82595c2715cd4": [
-    "Showing the last ",
+    "Visar de senaste ",
     {
       "i": 1,
       "v": "v"
     },
-    " lines of output."
+    " raderna av utdata."
   ],
   "0b74a6dd72e244e7": "Läser in kontroller…",
   "2e27dde274c005b2": "Inga kontroller rapporterade",
   "3f0916d8b927f5ff": ["Öppna kontroller: ", ["summary"]],
   "fa82bf44ddb6ac2b": ["Kontroller: ", ["summary"]],
   "cb116c139cdace98": "Inga kontroller rapporterade",
-  "f94f44bd26367c5a": "Logs",
+  "f94f44bd26367c5a": "Loggar",
   "60b56e201607c7ec": "Kontrolldetaljerna är inaktuella. Uppdatera pull requesten för att uppdatera dem.",
   "bdcf2d9ad92a7764": "Oförändrade rader är inte tillgängliga i en fil med bortklippta rader.",
   "9d7869aadd7bd073": "Fler kommentarer kunde inte läsas in",
@@ -15107,8 +15108,8 @@
       }
     ]
   ],
-  "2d70a2a0004e8d5b": "Re-run failed",
-  "e010ab0f3c66ad7d": "Details",
+  "2d70a2a0004e8d5b": "Kör om misslyckade",
+  "e010ab0f3c66ad7d": "Detaljer",
   "f7551c16659295e4": ["Kommentarer (", ["count"], ")"],
   "d2c79b84220983ed": "Filtrera kommentarer",
   "3ce1cc488235b668": [
@@ -15640,16 +15641,16 @@
       }
     ]
   ],
-  "4e213f02577fa6db": "Could not re-run checks",
-  "646b7c249c53cfd8": "No failing checks to re-run",
-  "6fa529504b4e4233": ["Re-running ", ["name"]],
+  "4e213f02577fa6db": "Kunde inte köra om kontroller",
+  "646b7c249c53cfd8": "Inga misslyckade kontroller att köra om",
+  "6fa529504b4e4233": ["Kör om ", ["name"]],
   "e1ff17909b279d9a": [
     [
       "count",
       "plural",
       {
-        "one": ["Re-running ", ["count"], " check"],
-        "other": ["Re-running ", ["count"], " checks"]
+        "one": ["Kör om ", ["count"], " kontroll"],
+        "other": ["Kör om ", ["count"], " kontroller"]
       }
     ]
   ],
@@ -15658,8 +15659,8 @@
       "count",
       "plural",
       {
-        "one": ["Re-ran ", ["count"], " check; some could not be re-run"],
-        "other": ["Re-ran ", ["count"], " checks; some could not be re-run"]
+        "one": ["Körde om ", ["count"], " kontroll; vissa kunde inte köras om"],
+        "other": ["Körde om ", ["count"], " kontroller; vissa kunde inte köras om"]
       }
     ]
   ],

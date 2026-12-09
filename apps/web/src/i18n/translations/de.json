@@ -14058,30 +14058,31 @@
   "c0e81fa527a62d47": ["Gestapelt auf ", ["baseBranch"]],
   "8af62738f800a882": "Die Änderungen können sauber gemergt werden.",
   "ef8d60e92c2f08a2": "Aufschlüsselung wird geladen",
-  "510c717265cb216b": "Could not copy check logs",
+  "510c717265cb216b": "Check-Protokolle konnten nicht kopiert werden",
   "8e9aeee24d96f240": "Check-Details können nicht geöffnet werden",
-  "0dc5827ef171d2e3": "Check logs",
-  "b8c4c73097de6dac": "Copy",
-  "4f4c99a4f40d5593": "Re-running…",
-  "43ffde1fd4cee801": "Re-run",
+  "0dc5827ef171d2e3": "Check-Protokolle",
+  "b8c4c73097de6dac": "Kopieren",
+  "4f4c99a4f40d5593": "Wird erneut ausgeführt…",
+  "43ffde1fd4cee801": "Erneut ausführen",
   "fa7305d81d40046f": "Aktualisieren",
-  "b4e0c42e13dfb5d7": "Loading check logs…",
-  "924c1a4f08bfcde0": "No log output was returned for this check.",
-  "3e7f1d824fa02dc3": "Logs are not available yet while this job is still running. Open the check on the provider to follow live output.",
+  "529136f8b103fba2": "Dieser Check ist im neuesten Lauf nicht mehr enthalten.",
+  "b4e0c42e13dfb5d7": "Check-Protokolle werden geladen…",
+  "924c1a4f08bfcde0": "Für diesen Check wurde keine Protokollausgabe zurückgegeben.",
+  "3e7f1d824fa02dc3": "Protokolle sind noch nicht verfügbar, solange dieser Job noch läuft. Öffne den Check beim Anbieter, um die Live-Ausgabe zu verfolgen.",
   "7be82595c2715cd4": [
-    "Showing the last ",
+    "Es werden die letzten ",
     {
       "i": 1,
       "v": "v"
     },
-    " lines of output."
+    " Zeilen der Ausgabe angezeigt."
   ],
   "0b74a6dd72e244e7": "Checks werden geladen…",
   "2e27dde274c005b2": "Keine Checks gemeldet",
   "3f0916d8b927f5ff": ["Checks öffnen: ", ["summary"]],
   "fa82bf44ddb6ac2b": ["Checks: ", ["summary"]],
   "cb116c139cdace98": "Keine Checks gemeldet",
-  "f94f44bd26367c5a": "Logs",
+  "f94f44bd26367c5a": "Protokolle",
   "60b56e201607c7ec": "Die Check-Details sind veraltet. Aktualisiere den Pull Request, um sie zu aktualisieren.",
   "bdcf2d9ad92a7764": "Unveränderte Zeilen sind in einer Datei mit gekürzten Zeilen nicht verfügbar.",
   "9d7869aadd7bd073": "Weitere Kommentare konnten nicht geladen werden",
@@ -15253,7 +15254,7 @@
       }
     ]
   ],
-  "2d70a2a0004e8d5b": "Re-run failed",
+  "2d70a2a0004e8d5b": "Fehlgeschlagene erneut ausführen",
   "e010ab0f3c66ad7d": "Details",
   "f7551c16659295e4": ["Kommentare (", ["count"], ")"],
   "d2c79b84220983ed": "Kommentare filtern",
@@ -15775,16 +15776,16 @@
       }
     ]
   ],
-  "4e213f02577fa6db": "Could not re-run checks",
-  "646b7c249c53cfd8": "No failing checks to re-run",
-  "6fa529504b4e4233": ["Re-running ", ["name"]],
+  "4e213f02577fa6db": "Checks konnten nicht erneut ausgeführt werden",
+  "646b7c249c53cfd8": "Keine fehlgeschlagenen Checks zum erneuten Ausführen",
+  "6fa529504b4e4233": [["name"], " wird erneut ausgeführt"],
   "e1ff17909b279d9a": [
     [
       "count",
       "plural",
       {
-        "one": ["Re-running ", ["count"], " check"],
-        "other": ["Re-running ", ["count"], " checks"]
+        "one": [["count"], " Check wird erneut ausgeführt"],
+        "other": [["count"], " Checks werden erneut ausgeführt"]
       }
     ]
   ],
@@ -15793,8 +15794,14 @@
       "count",
       "plural",
       {
-        "one": ["Re-ran ", ["count"], " check; some could not be re-run"],
-        "other": ["Re-ran ", ["count"], " checks; some could not be re-run"]
+        "one": [
+          ["count"],
+          " Check erneut ausgeführt; einige konnten nicht erneut ausgeführt werden"
+        ],
+        "other": [
+          ["count"],
+          " Checks erneut ausgeführt; einige konnten nicht erneut ausgeführt werden"
+        ]
       }
     ]
   ],

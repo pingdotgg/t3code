@@ -1,3 +1,4 @@
+import { isFailingPullRequestCheck } from "@t3tools/client-runtime/pull-request-checks";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   PULL_REQUEST_CHECK_LOG_DEFAULT_TAIL_LINES,
@@ -26,10 +27,6 @@ import { toastManager } from "../ui/toast";
 import { openOnHostLabel } from "./pullRequestLinkContextMenu";
 import { PullRequestCheckStatusIcon, pullRequestCheckStatusLabel } from "./pullRequestPresentation";
 
-function isFailingCheck(check: PullRequestCheck): boolean {
-  return check.placeholder !== true && (check.status === "failure" || check.status === "cancelled");
-}
-
 export function PullRequestCheckLogsSheet({
   open,
   onOpenChange,
@@ -38,9 +35,11 @@ export function PullRequestCheckLogsSheet({
   provider,
   check,
   threadRef,
+  superseded = false,
   canRerun = false,
   rerunning = false,
   onRerun,
+  onRefreshChecks,
 }: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
@@ -49,9 +48,11 @@ export function PullRequestCheckLogsSheet({
   readonly provider: SourceControlProviderKind;
   readonly check: PullRequestCheck | null;
   readonly threadRef: ScopedThreadRef | null;
+  readonly superseded?: boolean;
   readonly canRerun?: boolean;
   readonly rerunning?: boolean;
   readonly onRerun?: (check: PullRequestCheck) => void;
+  readonly onRefreshChecks?: () => void;
 }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -92,14 +93,27 @@ export function PullRequestCheckLogsSheet({
   const openOnHostText = openOnHostLabel(sourceControlClients.get(provider), resolve);
   const logRef = useRef<HTMLPreElement>(null);
   const scrolledLogRef = useRef<string | null>(null);
+  const scrollKey =
+    open && check !== null && logText.length > 0
+      ? `${check.name}\0${check.url ?? ""}\0${logText}`
+      : null;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls newly loaded check logs to the tail once per payload
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls newly loaded or reopened check logs to the tail once per payload
   useLayoutEffect(() => {
+    if (scrollKey === null) {
+      scrolledLogRef.current = null;
+      return;
+    }
     const element = logRef.current;
-    if (!element || logText.length === 0 || scrolledLogRef.current === logText) return;
-    scrolledLogRef.current = logText;
+    if (!element || scrolledLogRef.current === scrollKey) return;
+    scrolledLogRef.current = scrollKey;
     element.scrollTop = element.scrollHeight;
-  }, [logText]);
+  }, [scrollKey]);
+
+  const handleRefresh = () => {
+    logsQuery.refresh();
+    onRefreshChecks?.();
+  };
 
   const openExternal = () => {
     if (!externalUrl) return;
@@ -112,7 +126,12 @@ export function PullRequestCheckLogsSheet({
   // Parse after all hooks to preserve the text/theme compiler cache.
   const spans =
     logText.length > 0 ? terminalOutputSpans(logText, TERMINAL_PALETTES[resolvedTheme]) : [];
-  const showRerun = canRerun && onRerun !== undefined && check !== null && isFailingCheck(check);
+  const showRerun =
+    !superseded &&
+    canRerun &&
+    onRerun !== undefined &&
+    check !== null &&
+    isFailingPullRequestCheck(check);
 
   return (
     <Dialog open={open && check !== null} onOpenChange={onOpenChange}>
@@ -138,7 +157,7 @@ export function PullRequestCheckLogsSheet({
                 size="xs"
                 variant="outline"
                 disabled={logsQuery.isPending}
-                onClick={logsQuery.refresh}
+                onClick={handleRefresh}
               >
                 <RefreshCwIcon aria-hidden className="size-3" />
                 <T context="verb, button">Refresh</T>
@@ -175,6 +194,24 @@ export function PullRequestCheckLogsSheet({
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col gap-2 px-6 py-4">
+          {superseded ? (
+            <p className="rounded-md border border-border/60 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+              <T>This check is no longer in the latest run.</T>
+            </p>
+          ) : null}
+          {logsQuery.error !== null && logsQuery.data !== null ? (
+            <div className="flex items-center justify-between gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+              <span className="min-w-0 flex-1">{logsQuery.error}</span>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={logsQuery.isPending}
+                onClick={handleRefresh}
+              >
+                <T>Retry</T>
+              </Button>
+            </div>
+          ) : null}
           {logsQuery.isPending && logsQuery.data === null ? (
             <div className="flex items-center gap-2 py-8 text-xs text-muted-foreground">
               <Spinner size="sm" />
@@ -186,7 +223,7 @@ export function PullRequestCheckLogsSheet({
             <div className="space-y-3 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-xs">
               <p className="text-destructive">{logsQuery.error}</p>
               <div className="flex items-center gap-2">
-                <Button size="xs" variant="outline" onClick={logsQuery.refresh}>
+                <Button size="xs" variant="outline" onClick={handleRefresh}>
                   <T>Retry</T>
                 </Button>
                 {externalUrl ? (

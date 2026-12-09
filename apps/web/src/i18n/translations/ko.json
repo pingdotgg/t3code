@@ -13185,30 +13185,31 @@
   "c0e81fa527a62d47": [["baseBranch"], " 위에 스택됨"],
   "8af62738f800a882": "변경 사항을 충돌 없이 병합할 수 있습니다.",
   "ef8d60e92c2f08a2": "분석 불러오는 중",
-  "510c717265cb216b": "Could not copy check logs",
+  "510c717265cb216b": "검사 로그를 복사할 수 없습니다",
   "8e9aeee24d96f240": "검사 세부 정보를 열 수 없습니다",
-  "0dc5827ef171d2e3": "Check logs",
-  "b8c4c73097de6dac": "Copy",
-  "4f4c99a4f40d5593": "Re-running…",
-  "43ffde1fd4cee801": "Re-run",
+  "0dc5827ef171d2e3": "검사 로그",
+  "b8c4c73097de6dac": "복사",
+  "4f4c99a4f40d5593": "다시 실행 중…",
+  "43ffde1fd4cee801": "다시 실행",
   "fa7305d81d40046f": "새로 고침",
-  "b4e0c42e13dfb5d7": "Loading check logs…",
-  "924c1a4f08bfcde0": "No log output was returned for this check.",
-  "3e7f1d824fa02dc3": "Logs are not available yet while this job is still running. Open the check on the provider to follow live output.",
+  "529136f8b103fba2": "이 검사는 최신 실행에 더 이상 포함되지 않습니다.",
+  "b4e0c42e13dfb5d7": "검사 로그를 불러오는 중…",
+  "924c1a4f08bfcde0": "이 검사에 대해 반환된 로그 출력이 없습니다.",
+  "3e7f1d824fa02dc3": "이 작업이 아직 실행 중이므로 로그를 아직 사용할 수 없습니다. 실시간 출력을 보려면 제공자에서 검사를 여세요.",
   "7be82595c2715cd4": [
-    "Showing the last ",
+    "출력의 마지막 ",
     {
       "i": 1,
       "v": "v"
     },
-    " lines of output."
+    "줄을 표시합니다."
   ],
   "0b74a6dd72e244e7": "검사를 불러오는 중…",
   "2e27dde274c005b2": "보고된 검사 없음",
   "3f0916d8b927f5ff": ["검사 열기: ", ["summary"]],
   "fa82bf44ddb6ac2b": ["검사: ", ["summary"]],
   "cb116c139cdace98": "보고된 검사 없음",
-  "f94f44bd26367c5a": "Logs",
+  "f94f44bd26367c5a": "로그",
   "60b56e201607c7ec": "검사 세부 정보가 오래되었습니다. 업데이트하려면 풀 리퀘스트를 새로 고치세요.",
   "bdcf2d9ad92a7764": "잘린 줄이 있는 파일에서는 변경되지 않은 줄을 사용할 수 없습니다.",
   "9d7869aadd7bd073": "댓글을 더 불러올 수 없습니다",
@@ -14334,8 +14335,8 @@
     ],
     " 설명 작성"
   ],
-  "2d70a2a0004e8d5b": "Re-run failed",
-  "e010ab0f3c66ad7d": "Details",
+  "2d70a2a0004e8d5b": "실패 항목 다시 실행",
+  "e010ab0f3c66ad7d": "세부 정보",
   "f7551c16659295e4": ["댓글(", ["count"], ")"],
   "d2c79b84220983ed": "댓글 필터",
   "3ce1cc488235b668": [
@@ -14845,16 +14846,15 @@
       }
     ]
   ],
-  "4e213f02577fa6db": "Could not re-run checks",
-  "646b7c249c53cfd8": "No failing checks to re-run",
-  "6fa529504b4e4233": ["Re-running ", ["name"]],
+  "4e213f02577fa6db": "검사를 다시 실행할 수 없습니다",
+  "646b7c249c53cfd8": "다시 실행할 실패한 검사가 없습니다",
+  "6fa529504b4e4233": [["name"], " 다시 실행 중"],
   "e1ff17909b279d9a": [
     [
       "count",
       "plural",
       {
-        "one": ["Re-running ", ["count"], " check"],
-        "other": ["Re-running ", ["count"], " checks"]
+        "other": ["검사 ", ["count"], "개 다시 실행 중"]
       }
     ]
   ],
@@ -14863,8 +14863,7 @@
       "count",
       "plural",
       {
-        "one": ["Re-ran ", ["count"], " check; some could not be re-run"],
-        "other": ["Re-ran ", ["count"], " checks; some could not be re-run"]
+        "other": ["검사 ", ["count"], "개를 다시 실행했습니다. 일부는 다시 실행할 수 없었습니다"]
       }
     ]
   ],

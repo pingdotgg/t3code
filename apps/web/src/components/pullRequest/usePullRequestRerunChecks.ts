@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { pullRequestCheckCapabilities } from "@t3tools/client-runtime/pull-request-checks";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
@@ -8,7 +9,7 @@ import type {
   PullRequestRef,
 } from "@t3tools/contracts";
 import { msg, part, plural } from "gt-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { m } from "~/i18n/messages";
 import { useServerConfigs } from "~/state/entities";
@@ -16,6 +17,38 @@ import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { toastManager } from "../ui/toast";
+
+type RerunPhase =
+  | { readonly kind: "idle" }
+  | { readonly kind: "running"; readonly attemptId: number; readonly key: string };
+
+type RerunByTarget = ReadonlyMap<string, RerunPhase>;
+
+const IDLE_PHASE: RerunPhase = { kind: "idle" };
+
+function startRerun(
+  current: RerunByTarget,
+  targetKey: string,
+  key: string,
+  attemptId: number,
+): { readonly started: boolean; readonly state: RerunByTarget } {
+  if (current.get(targetKey)?.kind === "running") {
+    return { started: false, state: current };
+  }
+  const next = new Map(current);
+  next.set(targetKey, { kind: "running", attemptId, key });
+  return { started: true, state: next };
+}
+
+function settleRerun(current: RerunByTarget, targetKey: string, attemptId: number): RerunByTarget {
+  const phase = current.get(targetKey);
+  if (phase?.kind !== "running" || phase.attemptId !== attemptId) {
+    return current;
+  }
+  const next = new Map(current);
+  next.delete(targetKey);
+  return next;
+}
 
 export function usePullRequestCheckCapabilities(
   environmentId: EnvironmentId,
@@ -25,33 +58,46 @@ export function usePullRequestCheckCapabilities(
   const canRerunScope = useAtomValue(
     pullRequestEnvironment.rerunChecks.permissionAtom(environmentId),
   );
-  const canReadCheckLogs =
-    detail?.capabilities.checkLogs === true &&
-    (serverCapabilities === undefined || serverCapabilities.pullRequestCheckLogs === true);
-  const canRerunChecks =
-    canRerunScope &&
-    detail?.state === "open" &&
-    detail.capabilities.rerunChecks === true &&
-    detail.viewerPermissions.rerunChecks !== false &&
-    (serverCapabilities === undefined || serverCapabilities.pullRequestRerunChecks === true);
-  return { canReadCheckLogs, canRerunChecks };
+  return pullRequestCheckCapabilities({ detail, serverCapabilities, canRerunScope });
 }
 
 export function usePullRequestRerunChecks({
   environmentId,
   reference,
-  onRerunStarted,
 }: {
   readonly environmentId: EnvironmentId;
   readonly reference: PullRequestRef;
-  readonly onRerunStarted: () => void;
 }) {
   const rerunChecks = useAtomCommand(pullRequestEnvironment.rerunChecks, { reportFailure: false });
-  const [rerunningKey, setRerunningKey] = useState<string | null>(null);
+  const targetKey = JSON.stringify([
+    environmentId,
+    reference.projectId,
+    reference.host ?? null,
+    reference.repository,
+    reference.number,
+  ]);
+  const [byTarget, setByTarget] = useState<RerunByTarget>(() => new Map());
+  const stateRef = useRef<RerunByTarget>(byTarget);
+  const attemptCounterRef = useRef(0);
+  const phase = byTarget.get(targetKey) ?? IDLE_PHASE;
+  const rerunningKey = phase.kind === "running" ? phase.key : null;
 
   const rerun = async (check: PullRequestCheck | null, key?: string) => {
-    if (rerunningKey !== null) return;
-    setRerunningKey(key ?? (check ? `${check.name}:${check.url ?? ""}` : "__all__"));
+    const runTargetKey = targetKey;
+    const runKey = key ?? (check ? `${check.name}:${check.url ?? ""}` : "__all__");
+    const attemptId = attemptCounterRef.current + 1;
+    const transition = startRerun(stateRef.current, runTargetKey, runKey, attemptId);
+    if (!transition.started) return;
+    attemptCounterRef.current = attemptId;
+    stateRef.current = transition.state;
+    setByTarget(transition.state);
+    const settle = () => {
+      const settled = settleRerun(stateRef.current, runTargetKey, attemptId);
+      if (settled !== stateRef.current) {
+        stateRef.current = settled;
+        setByTarget(settled);
+      }
+    };
     const result = await rerunChecks({
       environmentId,
       input: {
@@ -66,8 +112,7 @@ export function usePullRequestRerunChecks({
               ...(check.url ? { url: check.url } : {}),
             }),
       },
-    });
-    setRerunningKey(null);
+    }).finally(settle);
     if (result._tag === "Failure") {
       const failure = squashAtomCommandFailure(result);
       const description =
@@ -89,7 +134,6 @@ export function usePullRequestRerunChecks({
       });
       return;
     }
-    if (rerunCount > 0) onRerunStarted();
     if (failures.length === 0) {
       toastManager.add({
         type: "success",

@@ -93,6 +93,8 @@ import * as SourceControlProviderRegistry from "../sourceControl/SourceControlPr
 import type { SourceControlProviderContext } from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import {
+  boundCheckLogsWireBytes,
+  CHECK_LOGS_MAX_WIRE_BYTES,
   type ProviderChangeRequest,
   type ProviderChangeRequestDetail,
   type ProviderCheckLog,
@@ -4729,11 +4731,8 @@ export const make = Effect.gen(function* () {
     }
     const checks = yield* selectChecks(project, input, "checkLogs");
     if (checks.length === 0) return [];
-    // Many failing checks would flood the agent's context; the rest stay a name away.
-    const [shown, rest] =
-      input.check === undefined && input.url === undefined
-        ? [checks.slice(0, DEFAULT_CHECK_LOGS), checks.slice(DEFAULT_CHECK_LOGS)]
-        : [checks, []];
+    // Cap matched checks even when `check` is given without `url` (e.g. duplicate matrix names).
+    const [shown, rest] = [checks.slice(0, DEFAULT_CHECK_LOGS), checks.slice(DEFAULT_CHECK_LOGS)];
     const logs = yield* read({
       cwd: project.project.workspaceRoot,
       repository: project.repository,
@@ -4741,16 +4740,23 @@ export const make = Effect.gen(function* () {
       checks: shown,
       tailLines: input.tailLines,
     }).pipe(Effect.mapError(toPullRequestError("checkLogs")));
-    return [
-      ...logs,
-      ...rest.map(({ name, url }) => ({
-        name,
-        url,
-        log: null,
-        truncated: false,
-        detail: "Not read, to keep the reply short. Ask for this check by name.",
-      })),
-    ];
+    const unreadDetail =
+      input.check === undefined
+        ? "Not read, to keep the reply short. Ask for this check by name."
+        : "Not read, to keep the reply short. Specify the check url.";
+    return boundCheckLogsWireBytes(
+      [
+        ...logs,
+        ...rest.map(({ name, url }) => ({
+          name,
+          url,
+          log: null,
+          truncated: false,
+          detail: unreadDetail,
+        })),
+      ],
+      CHECK_LOGS_MAX_WIRE_BYTES,
+    );
   });
 
   const rerunChecks: PullRequestService["Service"]["rerunChecks"] = Effect.fn(

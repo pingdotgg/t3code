@@ -15071,30 +15071,31 @@
   "c0e81fa527a62d47": ["W stacku na ", ["baseBranch"]],
   "8af62738f800a882": "Zmiany można scalić bez konfliktów.",
   "ef8d60e92c2f08a2": "Wczytywanie analizy",
-  "510c717265cb216b": "Could not copy check logs",
+  "510c717265cb216b": "Nie udało się skopiować dzienników kontroli",
   "8e9aeee24d96f240": "Nie udało się otworzyć szczegółów sprawdzeń",
-  "0dc5827ef171d2e3": "Check logs",
-  "b8c4c73097de6dac": "Copy",
-  "4f4c99a4f40d5593": "Re-running…",
-  "43ffde1fd4cee801": "Re-run",
+  "0dc5827ef171d2e3": "Dzienniki kontroli",
+  "b8c4c73097de6dac": "Kopiuj",
+  "4f4c99a4f40d5593": "Ponowne uruchamianie…",
+  "43ffde1fd4cee801": "Uruchom ponownie",
   "fa7305d81d40046f": "Odśwież",
-  "b4e0c42e13dfb5d7": "Loading check logs…",
-  "924c1a4f08bfcde0": "No log output was returned for this check.",
-  "3e7f1d824fa02dc3": "Logs are not available yet while this job is still running. Open the check on the provider to follow live output.",
+  "529136f8b103fba2": "Ta kontrola nie występuje już w najnowszym uruchomieniu.",
+  "b4e0c42e13dfb5d7": "Ładowanie dzienników kontroli…",
+  "924c1a4f08bfcde0": "Dla tej kontroli nie zwrócono żadnych dzienników.",
+  "3e7f1d824fa02dc3": "Dzienniki nie są jeszcze dostępne, ponieważ to zadanie wciąż trwa. Otwórz kontrolę u dostawcy, aby śledzić bieżące wyjście.",
   "7be82595c2715cd4": [
-    "Showing the last ",
+    "Wyświetlanie ostatnich ",
     {
       "i": 1,
       "v": "v"
     },
-    " lines of output."
+    " wierszy wyjścia."
   ],
   "0b74a6dd72e244e7": "Wczytywanie sprawdzeń…",
   "2e27dde274c005b2": "Brak zgłoszonych sprawdzeń",
   "3f0916d8b927f5ff": ["Otwórz sprawdzenia: ", ["summary"]],
   "fa82bf44ddb6ac2b": ["Sprawdzenia: ", ["summary"]],
   "cb116c139cdace98": "Brak zgłoszonych sprawdzeń",
-  "f94f44bd26367c5a": "Logs",
+  "f94f44bd26367c5a": "Dzienniki",
   "60b56e201607c7ec": "Szczegóły sprawdzeń są nieaktualne. Odśwież pull requesta, aby je zaktualizować.",
   "bdcf2d9ad92a7764": "Niezmienione wiersze są niedostępne w pliku z uciętymi wierszami.",
   "9d7869aadd7bd073": "Nie udało się wczytać kolejnych komentarzy",
@@ -16472,8 +16473,8 @@
       }
     ]
   ],
-  "2d70a2a0004e8d5b": "Re-run failed",
-  "e010ab0f3c66ad7d": "Details",
+  "2d70a2a0004e8d5b": "Uruchom ponownie nieudane",
+  "e010ab0f3c66ad7d": "Szczegóły",
   "f7551c16659295e4": ["Komentarze (", ["count"], ")"],
   "d2c79b84220983ed": "Filtruj komentarze",
   "3ce1cc488235b668": [
@@ -17041,16 +17042,18 @@
       }
     ]
   ],
-  "4e213f02577fa6db": "Could not re-run checks",
-  "646b7c249c53cfd8": "No failing checks to re-run",
-  "6fa529504b4e4233": ["Re-running ", ["name"]],
+  "4e213f02577fa6db": "Nie udało się ponownie uruchomić kontroli",
+  "646b7c249c53cfd8": "Brak nieudanych kontroli do ponownego uruchomienia",
+  "6fa529504b4e4233": ["Ponowne uruchamianie ", ["name"]],
   "e1ff17909b279d9a": [
     [
       "count",
       "plural",
       {
-        "one": ["Re-running ", ["count"], " check"],
-        "other": ["Re-running ", ["count"], " checks"]
+        "one": ["Ponowne uruchamianie ", ["count"], " kontroli"],
+        "few": ["Ponowne uruchamianie ", ["count"], " kontroli"],
+        "many": ["Ponowne uruchamianie ", ["count"], " kontroli"],
+        "other": ["Ponowne uruchamianie ", ["count"], " kontroli"]
       }
     ]
   ],
@@ -17059,8 +17062,26 @@
       "count",
       "plural",
       {
-        "one": ["Re-ran ", ["count"], " check; some could not be re-run"],
-        "other": ["Re-ran ", ["count"], " checks; some could not be re-run"]
+        "one": [
+          "Uruchomiono ponownie ",
+          ["count"],
+          " kontrolę; części nie udało się uruchomić ponownie"
+        ],
+        "few": [
+          "Uruchomiono ponownie ",
+          ["count"],
+          " kontrole; części nie udało się uruchomić ponownie"
+        ],
+        "many": [
+          "Uruchomiono ponownie ",
+          ["count"],
+          " kontroli; części nie udało się uruchomić ponownie"
+        ],
+        "other": [
+          "Uruchomiono ponownie ",
+          ["count"],
+          " kontroli; części nie udało się uruchomić ponownie"
+        ]
       }
     ]
   ],

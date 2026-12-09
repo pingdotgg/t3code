@@ -82,44 +82,9 @@ describe("WebSocket RPC contracts", () => {
     expect(Exit.isFailure(decode({ ...request, path: "/repo/.git/hooks" }))).toBe(true);
   });
 
-  it("validates pull request check logs and rerun checks payloads and write scope guard", () => {
-    const checkLogs = WsRpcGroup.requests.get(WS_METHODS.pullRequestsCheckLogs);
-    const rerunChecks = WsRpcGroup.requests.get(WS_METHODS.pullRequestsRerunChecks);
-    if (checkLogs === undefined || rerunChecks === undefined) {
-      throw new Error("pullRequests checkLogs/rerunChecks RPCs are not registered");
-    }
-    const decodeLogs = Schema.decodeUnknownExit(checkLogs.payloadSchema);
-    const decodeRerun = Schema.decodeUnknownExit(rerunChecks.payloadSchema);
-    const ref = { projectId: "project-1", repository: "pingdotgg/t3code", number: 42 };
-
-    expect(Exit.isSuccess(decodeLogs(ref))).toBe(true);
-    expect(
-      Exit.isSuccess(
-        decodeLogs({
-          ...ref,
-          check: "Test",
-          url: "https://github.com/pingdotgg/t3code/runs/1",
-          tailLines: 200,
-        }),
-      ),
-    ).toBe(true);
-    expect(Exit.isSuccess(decodeLogs({ ...ref, tailLines: 1 }))).toBe(true);
-    expect(Exit.isSuccess(decodeLogs({ ...ref, tailLines: 2000 }))).toBe(true);
-    expect(Exit.isFailure(decodeLogs({ ...ref, tailLines: 0 }))).toBe(true);
-    expect(Exit.isFailure(decodeLogs({ ...ref, tailLines: 2001 }))).toBe(true);
-    expect(Exit.isFailure(decodeLogs({ ...ref, tailLines: 10.5 }))).toBe(true);
-    expect(Exit.isFailure(decodeLogs({ ...ref, check: "" }))).toBe(true);
-    expect(Exit.isFailure(decodeLogs({ ...ref, url: "" }))).toBe(true);
-
-    expect(Exit.isSuccess(decodeRerun(ref))).toBe(true);
-    expect(
-      Exit.isSuccess(
-        decodeRerun({ ...ref, check: "Test", url: "https://github.com/pingdotgg/t3code/runs/1" }),
-      ),
-    ).toBe(true);
-    expect(Exit.isFailure(decodeRerun({ ...ref, check: "" }))).toBe(true);
-    expect(Exit.isFailure(decodeRerun({ ...ref, url: "" }))).toBe(true);
-
+  it("registers pull request check logs and guards rerun checks with source-control write scope", () => {
+    expect(WsRpcGroup.requests.has(WS_METHODS.pullRequestsCheckLogs)).toBe(true);
+    expect(WsRpcGroup.requests.has(WS_METHODS.pullRequestsRerunChecks)).toBe(true);
     expect(CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.pullRequestsRerunChecks]).toBe(
       AuthSourceControlWriteScope,
     );

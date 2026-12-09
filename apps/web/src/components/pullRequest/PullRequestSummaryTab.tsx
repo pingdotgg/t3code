@@ -115,12 +115,8 @@ import { PullRequestResolveThreadButton } from "./PullRequestResolveThreadButton
 import { PullRequestConversationGhost } from "./PullRequestGhosts";
 import { sectionCollapseAnchorScrollTop } from "./pullRequestSummaryScroll.logic";
 
-import { PullRequestCheckLogsSheet } from "./PullRequestCheckLogsSheet";
+import { isFailingPullRequestCheck } from "@t3tools/client-runtime/pull-request-checks";
 import { openOnHostLabel } from "./pullRequestLinkContextMenu";
-import {
-  usePullRequestCheckCapabilities,
-  usePullRequestRerunChecks,
-} from "./usePullRequestRerunChecks";
 import { changeRequestTermKind } from "./changeRequestTerm";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
 
@@ -454,25 +450,19 @@ export function PullRequestSection({
   actions?: ReactNode;
   children: ReactNode;
 }) {
-  const [userToggled, setUserToggled] = useState(
-    () => openKey !== undefined && openSections.get(openKey) !== undefined,
-  );
   // A reveal opens at once: the opening animation would move what was just scrolled to.
-  const [open, setOpen] = useState<boolean | "revealed">(() =>
-    openKey === undefined ? defaultOpen : (openSections.get(openKey) ?? defaultOpen),
+  const [override, setOverride] = useState<boolean | "revealed" | null>(() =>
+    openKey === undefined ? null : (openSections.get(openKey) ?? null),
   );
-  if (!userToggled && defaultOpen && open === false) {
-    setOpen(true);
-  }
   const [seenRevealCount, setSeenRevealCount] = useState(0);
   if (revealCount !== seenRevealCount) {
     setSeenRevealCount(revealCount);
     if (revealCount > seenRevealCount) {
       if (openKey !== undefined) openSections.set(openKey, true, 8 + openKey.length * 2);
-      setUserToggled(true);
-      setOpen("revealed");
+      setOverride("revealed");
     }
   }
+  const open = override ?? defaultOpen;
   const headingRef = useRef<HTMLDivElement>(null);
   const setOpenWithScrollAnchor = (nextOpen: boolean) => {
     if (!nextOpen) {
@@ -491,8 +481,7 @@ export function PullRequestSection({
       }
     }
     if (openKey !== undefined) openSections.set(openKey, nextOpen, 8 + openKey.length * 2);
-    setUserToggled(true);
-    setOpen(nextOpen);
+    setOverride(nextOpen);
   };
   return (
     <Collapsible
@@ -556,6 +545,11 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   fixCheckLabel: requestedFixCheckLabel,
   onFixFinding,
   onAddToChat,
+  canReadCheckLogs = false,
+  canRerunChecks = false,
+  rerunningCheckKey = null,
+  onViewCheckLogs,
+  onRerunChecks,
   onRefresh,
   onRefreshChecks = onRefresh,
 }: {
@@ -578,6 +572,11 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   onFixFinding?: (finding: PullRequestFinding) => void;
   /** Absent where there is no composer beside the panel to add a remark to. */
   onAddToChat?: (subject: PullRequestChatSubject) => void;
+  canReadCheckLogs?: boolean;
+  canRerunChecks?: boolean;
+  rerunningCheckKey?: string | null;
+  onViewCheckLogs?: (check: PullRequestCheck) => void;
+  onRerunChecks?: (check: PullRequestCheck | null, key?: string) => void;
   onRefresh: () => void;
   onRefreshChecks?: () => void;
 }) {
@@ -695,19 +694,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     reportFailure: false,
   });
   const canUpdate = useAtomValue(pullRequestEnvironment.update.permissionAtom(environmentId));
-  const { canReadCheckLogs, canRerunChecks } = usePullRequestCheckCapabilities(
-    environmentId,
-    detail,
-  );
-  const { rerunningKey, rerun: handleRerunChecks } = usePullRequestRerunChecks({
-    environmentId,
-    reference,
-    onRerunStarted: onRefreshChecks,
-  });
-  const failingChecks = detail.checks.filter(
-    (check) =>
-      check.placeholder !== true && (check.status === "failure" || check.status === "cancelled"),
-  );
+  const failingChecks = detail.checks.filter(isFailingPullRequestCheck);
   const hasAttentionOrRunningChecks = detail.checks.some(
     (check) =>
       check.placeholder !== true &&
@@ -716,11 +703,6 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         check.status === "action-required" ||
         check.status === "pending"),
   );
-  const [selectedCheckScope, setSelectedCheckScope] = useState<{
-    readonly url: string;
-    readonly check: PullRequestCheck;
-  } | null>(null);
-  const selectedCheck = selectedCheckScope?.url === detail.url ? selectedCheckScope.check : null;
   const openOnHostText = openOnHostLabel(sourceControlClients.get(detail.provider), resolve);
   const canEditDescription = canUpdate && canEditPullRequestChangeRequest(detail);
   // The editor keeps the body it opened from, so a failed save cannot reset what was typed.
@@ -1218,15 +1200,15 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         defaultOpen={hasAttentionOrRunningChecks}
         revealCount={checksReveals}
         actions={
-          canRerunChecks && failingChecks.length > 0 ? (
+          canRerunChecks && onRerunChecks !== undefined && failingChecks.length > 0 ? (
             <Button
               size="xs"
               variant="ghost-muted"
-              disabled={rerunningKey !== null}
-              onClick={() => void handleRerunChecks(null, "__all__")}
+              disabled={rerunningCheckKey !== null}
+              onClick={() => onRerunChecks(null, "__all__")}
             >
               <RotateCwIcon aria-hidden className="size-3" />
-              {rerunningKey === "__all__" ? gt`Re-running…` : gt`Re-run failed`}
+              {rerunningCheckKey === "__all__" ? gt`Re-running…` : gt`Re-run failed`}
             </Button>
           ) : undefined
         }
@@ -1247,12 +1229,11 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         ) : (
           detail.checks.map((check, index) => {
             const finding = { kind: "check", check } as const;
-            const failing =
-              check.placeholder !== true &&
-              (check.status === "failure" || check.status === "cancelled");
-            const canInspect = canReadCheckLogs && check.placeholder !== true;
+            const failing = isFailingPullRequestCheck(check);
+            const canInspect =
+              canReadCheckLogs && onViewCheckLogs !== undefined && check.placeholder !== true;
             const rowKey = `${index}:${check.name}:${check.url ?? ""}`;
-            const isRerunningRow = rerunningKey === rowKey || rerunningKey === "__all__";
+            const isRerunningRow = rerunningCheckKey === rowKey || rerunningCheckKey === "__all__";
             return (
               <div
                 key={rowKey}
@@ -1263,7 +1244,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
                   disabled={!canInspect && !check.url}
                   onClick={() => {
                     if (canInspect) {
-                      setSelectedCheckScope({ url: detail.url, check });
+                      onViewCheckLogs(check);
                     } else if (check.url) {
                       openCheck(check.url);
                     }
@@ -1286,23 +1267,19 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
                       !failing && "hidden group-hover:inline-flex group-focus-within:inline-flex",
                     )}
                   >
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      onClick={() => setSelectedCheckScope({ url: detail.url, check })}
-                    >
+                    <Button size="xs" variant="ghost" onClick={() => onViewCheckLogs(check)}>
                       <TerminalSquareIcon aria-hidden className="size-3" />
                       <T context="noun, CI check logs button">Logs</T>
                     </Button>
                   </span>
                 ) : null}
-                {canRerunChecks && failing ? (
+                {canRerunChecks && onRerunChecks !== undefined && failing ? (
                   <Button
                     size="xs"
                     variant="ghost"
                     className="shrink-0"
-                    disabled={rerunningKey !== null}
-                    onClick={() => void handleRerunChecks(check, rowKey)}
+                    disabled={rerunningCheckKey !== null}
+                    onClick={() => onRerunChecks(check, rowKey)}
                   >
                     <RotateCwIcon aria-hidden className="size-3" />
                     {isRerunningRow
@@ -1344,23 +1321,6 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
           })
         )}
       </PullRequestSection>
-
-      {canReadCheckLogs ? (
-        <PullRequestCheckLogsSheet
-          open={selectedCheck !== null}
-          onOpenChange={(nextOpen) => {
-            if (!nextOpen) setSelectedCheckScope(null);
-          }}
-          environmentId={environmentId}
-          reference={reference}
-          provider={detail.provider}
-          check={selectedCheck}
-          threadRef={threadRef}
-          canRerun={canRerunChecks}
-          rerunning={rerunningKey !== null}
-          onRerun={(check) => void handleRerunChecks(check)}
-        />
-      ) : null}
 
       <PullRequestSection
         key={`comments:${detail.url}`}

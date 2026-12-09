@@ -13335,30 +13335,31 @@
   "c0e81fa527a62d47": [["baseBranch"], " の上にスタック"],
   "8af62738f800a882": "変更は問題なくマージできます。",
   "ef8d60e92c2f08a2": "内訳を読み込んでいます",
-  "510c717265cb216b": "Could not copy check logs",
+  "510c717265cb216b": "チェックログをコピーできませんでした",
   "8e9aeee24d96f240": "チェックの詳細を開けません",
-  "0dc5827ef171d2e3": "Check logs",
-  "b8c4c73097de6dac": "Copy",
-  "4f4c99a4f40d5593": "Re-running…",
-  "43ffde1fd4cee801": "Re-run",
+  "0dc5827ef171d2e3": "チェックログ",
+  "b8c4c73097de6dac": "コピー",
+  "4f4c99a4f40d5593": "再実行中…",
+  "43ffde1fd4cee801": "再実行",
   "fa7305d81d40046f": "更新",
-  "b4e0c42e13dfb5d7": "Loading check logs…",
-  "924c1a4f08bfcde0": "No log output was returned for this check.",
-  "3e7f1d824fa02dc3": "Logs are not available yet while this job is still running. Open the check on the provider to follow live output.",
+  "529136f8b103fba2": "このチェックは最新の実行に含まれていません。",
+  "b4e0c42e13dfb5d7": "チェックログを読み込んでいます…",
+  "924c1a4f08bfcde0": "このチェックのログ出力は返されませんでした。",
+  "3e7f1d824fa02dc3": "このジョブの実行中はまだログを取得できません。リアルタイム出力を確認するには、プロバイダーでチェックを開いてください。",
   "7be82595c2715cd4": [
-    "Showing the last ",
+    "出力の末尾 ",
     {
       "i": 1,
       "v": "v"
     },
-    " lines of output."
+    " 行を表示しています。"
   ],
   "0b74a6dd72e244e7": "チェックを読み込んでいます…",
   "2e27dde274c005b2": "報告されたチェックはありません",
   "3f0916d8b927f5ff": ["チェックを開く: ", ["summary"]],
   "fa82bf44ddb6ac2b": ["チェック: ", ["summary"]],
   "cb116c139cdace98": "報告されたチェックはありません",
-  "f94f44bd26367c5a": "Logs",
+  "f94f44bd26367c5a": "ログ",
   "60b56e201607c7ec": "チェックの詳細が古くなっています。更新するにはプルリクエストを更新してください。",
   "bdcf2d9ad92a7764": "行が省略されたファイルでは、変更されていない行を表示できません。",
   "9d7869aadd7bd073": "これ以上コメントを読み込めませんでした",
@@ -14418,8 +14419,8 @@
       }
     ]
   ],
-  "2d70a2a0004e8d5b": "Re-run failed",
-  "e010ab0f3c66ad7d": "Details",
+  "2d70a2a0004e8d5b": "失敗を再実行",
+  "e010ab0f3c66ad7d": "詳細",
   "f7551c16659295e4": ["コメント (", ["count"], ")"],
   "d2c79b84220983ed": "コメントを絞り込み",
   "3ce1cc488235b668": [
@@ -14923,16 +14924,15 @@
       }
     ]
   ],
-  "4e213f02577fa6db": "Could not re-run checks",
-  "646b7c249c53cfd8": "No failing checks to re-run",
-  "6fa529504b4e4233": ["Re-running ", ["name"]],
+  "4e213f02577fa6db": "チェックを再実行できませんでした",
+  "646b7c249c53cfd8": "再実行する失敗したチェックがありません",
+  "6fa529504b4e4233": [["name"], " を再実行中"],
   "e1ff17909b279d9a": [
     [
       "count",
       "plural",
       {
-        "one": ["Re-running ", ["count"], " check"],
-        "other": ["Re-running ", ["count"], " checks"]
+        "other": [["count"], " 件のチェックを再実行中"]
       }
     ]
   ],
@@ -14941,8 +14941,10 @@
       "count",
       "plural",
       {
-        "one": ["Re-ran ", ["count"], " check; some could not be re-run"],
-        "other": ["Re-ran ", ["count"], " checks; some could not be re-run"]
+        "other": [
+          ["count"],
+          " 件のチェックを再実行しました。一部のチェックは再実行できませんでした"
+        ]
       }
     ]
   ],

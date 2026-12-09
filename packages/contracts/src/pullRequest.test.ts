@@ -118,8 +118,16 @@ describe("PullRequestCapabilities", () => {
         mergeMethods: ["squash", "semi-linear", "merge"],
         updateMethods: options.updateMethods,
         review: { ...base.review, verdicts: options.verdicts },
+        checkLogs: true,
+        rerunChecks: true,
       },
-      viewerPermissions: { ...options, comment: true, resolve: true, requestReviewers: true },
+      viewerPermissions: {
+        ...options,
+        comment: true,
+        resolve: true,
+        requestReviewers: true,
+        rerunChecks: false,
+      },
     };
     const decoded = decodeDetail(detail);
 
@@ -129,6 +137,8 @@ describe("PullRequestCapabilities", () => {
       mergeMethods: ["squash", "merge"],
       updateMethods: ["rebase", "merge"],
       review: { ...base.review, verdicts: ["request-changes", "approve"] },
+      checkLogs: true,
+      rerunChecks: true,
     });
     expect(decoded.viewerPermissions).toEqual({
       actions: ["close", "merge"],
@@ -137,40 +147,9 @@ describe("PullRequestCapabilities", () => {
       comment: true,
       resolve: true,
       requestReviewers: true,
+      rerunChecks: false,
     });
     expect(decoded.title).toBe(detail.title);
-  });
-
-  it("decodes optional check log and rerun capability and permission fields", () => {
-    const detail = {
-      ...LIST_RESULT.entries[0],
-      workspaceRoot: "/workspace/t3code",
-      body: "",
-      changedFiles: 1,
-      mergedAt: null,
-      closedAt: null,
-      reviewers: [],
-      checks: [],
-      mergeCapabilities: { merge: true, squash: true, rebase: true },
-      capabilities: {
-        ...base,
-        checkLogs: true,
-        rerunChecks: true,
-      },
-      viewerPermissions: {
-        actions: [],
-        comment: true,
-        resolve: true,
-        verdicts: [],
-        requestReviewers: true,
-        rerunChecks: false,
-      },
-    };
-    const decoded = decodeDetail(detail);
-
-    expect(decoded.capabilities.checkLogs).toBe(true);
-    expect(decoded.capabilities.rerunChecks).toBe(true);
-    expect(decoded.viewerPermissions.rerunChecks).toBe(false);
   });
 });
 

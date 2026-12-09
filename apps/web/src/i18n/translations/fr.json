@@ -13998,30 +13998,31 @@
   "c0e81fa527a62d47": ["Empilée sur ", ["baseBranch"]],
   "8af62738f800a882": "Les modifications peuvent être fusionnées sans conflit.",
   "ef8d60e92c2f08a2": "Chargement de la répartition",
-  "510c717265cb216b": "Could not copy check logs",
+  "510c717265cb216b": "Impossible de copier les journaux de vérification",
   "8e9aeee24d96f240": "Impossible d’ouvrir les détails du check",
-  "0dc5827ef171d2e3": "Check logs",
-  "b8c4c73097de6dac": "Copy",
-  "4f4c99a4f40d5593": "Re-running…",
-  "43ffde1fd4cee801": "Re-run",
+  "0dc5827ef171d2e3": "Journaux de vérification",
+  "b8c4c73097de6dac": "Copier",
+  "4f4c99a4f40d5593": "Relance…",
+  "43ffde1fd4cee801": "Relancer",
   "fa7305d81d40046f": "Actualiser",
-  "b4e0c42e13dfb5d7": "Loading check logs…",
-  "924c1a4f08bfcde0": "No log output was returned for this check.",
-  "3e7f1d824fa02dc3": "Logs are not available yet while this job is still running. Open the check on the provider to follow live output.",
+  "529136f8b103fba2": "Cette vérification ne figure plus dans la dernière exécution.",
+  "b4e0c42e13dfb5d7": "Chargement des journaux de vérification…",
+  "924c1a4f08bfcde0": "Aucune sortie de journal n'a été renvoyée pour cette vérification.",
+  "3e7f1d824fa02dc3": "Les journaux ne sont pas encore disponibles tant que cette tâche est en cours d'exécution. Ouvrez la vérification chez le fournisseur pour suivre la sortie en direct.",
   "7be82595c2715cd4": [
-    "Showing the last ",
+    "Affichage des ",
     {
       "i": 1,
       "v": "v"
     },
-    " lines of output."
+    " dernières lignes de sortie."
   ],
   "0b74a6dd72e244e7": "Chargement des checks…",
   "2e27dde274c005b2": "Aucun check signalé",
   "3f0916d8b927f5ff": ["Ouvrir les checks : ", ["summary"]],
   "fa82bf44ddb6ac2b": ["Checks : ", ["summary"]],
   "cb116c139cdace98": "Aucun check signalé",
-  "f94f44bd26367c5a": "Logs",
+  "f94f44bd26367c5a": "Journaux",
   "60b56e201607c7ec": "Les détails des checks ne sont plus à jour. Actualisez la pull request pour les mettre à jour.",
   "bdcf2d9ad92a7764": "Les lignes inchangées ne sont pas disponibles dans un fichier aux lignes tronquées.",
   "9d7869aadd7bd073": "Impossible de charger plus de commentaires",
@@ -15254,8 +15255,8 @@
       }
     ]
   ],
-  "2d70a2a0004e8d5b": "Re-run failed",
-  "e010ab0f3c66ad7d": "Details",
+  "2d70a2a0004e8d5b": "Relancer les échecs",
+  "e010ab0f3c66ad7d": "Détails",
   "f7551c16659295e4": ["Commentaires (", ["count"], ")"],
   "d2c79b84220983ed": "Filtrer les commentaires",
   "3ce1cc488235b668": [
@@ -15784,16 +15785,16 @@
       }
     ]
   ],
-  "4e213f02577fa6db": "Could not re-run checks",
-  "646b7c249c53cfd8": "No failing checks to re-run",
-  "6fa529504b4e4233": ["Re-running ", ["name"]],
+  "4e213f02577fa6db": "Impossible de relancer les vérifications",
+  "646b7c249c53cfd8": "Aucune vérification en échec à relancer",
+  "6fa529504b4e4233": ["Relance de ", ["name"]],
   "e1ff17909b279d9a": [
     [
       "count",
       "plural",
       {
-        "one": ["Re-running ", ["count"], " check"],
-        "other": ["Re-running ", ["count"], " checks"]
+        "one": ["Relance de ", ["count"], " vérification"],
+        "other": ["Relance de ", ["count"], " vérifications"]
       }
     ]
   ],
@@ -15802,8 +15803,8 @@
       "count",
       "plural",
       {
-        "one": ["Re-ran ", ["count"], " check; some could not be re-run"],
-        "other": ["Re-ran ", ["count"], " checks; some could not be re-run"]
+        "one": [["count"], " vérification relancée ; certaines n'ont pas pu être relancées"],
+        "other": [["count"], " vérifications relancées ; certaines n'ont pas pu être relancées"]
       }
     ]
   ],

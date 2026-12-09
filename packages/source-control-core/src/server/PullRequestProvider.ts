@@ -242,8 +242,85 @@ export function gitHubActionsJobId(url: string | null): string | null {
   );
 }
 
-/** Keeps one minified or progress-bar line from filling the agent's context. */
-const LOG_TAIL_MAX_CHARS = 32_000;
+/** Maximum serialized UTF-8 JSON bytes for a `pullRequests.checkLogs` response (`{ checks }`). */
+export const CHECK_LOGS_MAX_WIRE_BYTES = 32_768;
+
+/** Keeps one minified or progress-bar line from filling the agent's context or wire budget. */
+const LOG_TAIL_MAX_JSON_BYTES = 32_000;
+
+function jsonCodePointByteLength(codePoint: number): number {
+  if (
+    codePoint === 0x22 ||
+    codePoint === 0x5c ||
+    codePoint === 0x08 ||
+    codePoint === 0x09 ||
+    codePoint === 0x0a ||
+    codePoint === 0x0c ||
+    codePoint === 0x0d
+  ) {
+    return 2;
+  }
+  if (codePoint < 0x20) return 6;
+  if (codePoint <= 0x7f) return 1;
+  if (codePoint <= 0x7ff) return 2;
+  // Well-formed JSON.stringify escapes lone surrogates as \udxxx (6 ASCII bytes).
+  if (codePoint >= 0xd800 && codePoint <= 0xdfff) return 6;
+  if (codePoint <= 0xffff) return 3;
+  return 4;
+}
+
+function jsonStringContentBytes(text: string): number {
+  return Buffer.byteLength(JSON.stringify(text), "utf8") - 2;
+}
+
+/** Keeps the longest suffix of `text` fitting within `maxJsonBytes` JSON UTF-8 bytes without splitting surrogate pairs. */
+function sliceTailByJsonBytes(
+  text: string,
+  maxJsonBytes: number,
+): { readonly text: string; readonly truncated: boolean } {
+  if (text.length === 0) return { text: "", truncated: false };
+  if (maxJsonBytes <= 0) return { text: "", truncated: true };
+  if (jsonStringContentBytes(text) <= maxJsonBytes) return { text, truncated: false };
+  let index = text.length;
+  let used = 0;
+  while (index > 0) {
+    let step = 1;
+    let codePoint = text.charCodeAt(index - 1);
+    if (codePoint >= 0xdc00 && codePoint <= 0xdfff && index >= 2) {
+      const high = text.charCodeAt(index - 2);
+      if (high >= 0xd800 && high <= 0xdbff) {
+        codePoint = ((high - 0xd800) << 10) + (codePoint - 0xdc00) + 0x10000;
+        step = 2;
+      }
+    }
+    const cost = jsonCodePointByteLength(codePoint);
+    if (used + cost > maxJsonBytes) break;
+    used += cost;
+    index -= step;
+  }
+  return { text: text.slice(index), truncated: index > 0 };
+}
+
+/** Keeps the longest prefix of `text` fitting within `maxJsonBytes` JSON UTF-8 bytes without splitting surrogate pairs. */
+export function sliceHeadByJsonBytes(
+  text: string,
+  maxJsonBytes: number,
+): { readonly text: string; readonly truncated: boolean } {
+  if (text.length === 0) return { text: "", truncated: false };
+  if (maxJsonBytes <= 0) return { text: "", truncated: true };
+  if (jsonStringContentBytes(text) <= maxJsonBytes) return { text, truncated: false };
+  let index = 0;
+  let used = 0;
+  while (index < text.length) {
+    const codePoint = text.codePointAt(index)!;
+    const step = codePoint > 0xffff ? 2 : 1;
+    const cost = jsonCodePointByteLength(codePoint);
+    if (used + cost > maxJsonBytes) break;
+    used += cost;
+    index += step;
+  }
+  return { text: text.slice(0, index), truncated: index < text.length };
+}
 
 /** The last `lines` lines of a log, where a failure usually is. */
 export function tailLogLines(
@@ -251,11 +328,114 @@ export function tailLogLines(
   lines: number,
 ): { readonly log: string; readonly truncated: boolean } {
   const all = text.replace(/\n$/, "").split("\n");
-  const log = all.slice(-lines).join("\n");
-  if (log.length <= LOG_TAIL_MAX_CHARS) return { log, truncated: all.length > lines };
-  const start = log.length - LOG_TAIL_MAX_CHARS;
-  const splitsPair = /[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(log.slice(start - 1, start + 1));
-  return { log: log.slice(splitsPair ? start + 1 : start), truncated: true };
+  const tailed = all.slice(-lines).join("\n");
+  const bounded = sliceTailByJsonBytes(tailed, LOG_TAIL_MAX_JSON_BYTES);
+  return { log: bounded.text, truncated: all.length > lines || bounded.truncated };
+}
+
+/** Enforces a strict total serialized UTF-8 JSON byte cap on `{ checks }`. */
+export function boundCheckLogsWireBytes(
+  checks: ReadonlyArray<ProviderCheckLog>,
+  maxWireBytes = CHECK_LOGS_MAX_WIRE_BYTES,
+): ReadonlyArray<ProviderCheckLog> {
+  const projected = checks.map(({ name, url, log, truncated, detail }): ProviderCheckLog => ({
+    name,
+    url,
+    log,
+    truncated,
+    detail,
+  }));
+  if (Buffer.byteLength(JSON.stringify({ checks: projected }), "utf8") <= maxWireBytes) {
+    return projected;
+  }
+  const skeletonBytes = (items: ReadonlyArray<ProviderCheckLog>) =>
+    Buffer.byteLength(
+      JSON.stringify({
+        checks: items.map((item) => ({
+          name: item.name,
+          url: item.url,
+          log: item.log === null ? null : "",
+          truncated: item.truncated,
+          detail: item.detail === null ? null : "",
+        })),
+      }),
+      "utf8",
+    );
+  const kept = [...projected];
+  const hasLogs = kept.some((entry) => entry.log !== null);
+  const stubReserve = hasLogs ? Math.min(1024, Math.floor(maxWireBytes / 4)) : 0;
+  while (
+    kept.length > 1 &&
+    kept[kept.length - 1]!.log === null &&
+    skeletonBytes(kept) > maxWireBytes - stubReserve
+  ) {
+    kept.pop();
+  }
+  while (kept.length > 1 && skeletonBytes(kept) > maxWireBytes) {
+    kept.pop();
+  }
+  if (kept.length === 1 && skeletonBytes(kept) > maxWireBytes) {
+    kept[0] = { ...kept[0]!, url: null };
+  }
+  if (kept.length === 1 && skeletonBytes(kept) > maxWireBytes) {
+    const overhead = Buffer.byteLength(
+      JSON.stringify({
+        checks: [{ name: "", url: null, log: null, truncated: true, detail: null }],
+      }),
+      "utf8",
+    );
+    const name = sliceHeadByJsonBytes(kept[0]!.name, Math.max(1, maxWireBytes - overhead)).text;
+    return [{ name: name || "check", url: null, log: null, truncated: true, detail: null }];
+  }
+  const remainingBytes = Math.max(0, maxWireBytes - skeletonBytes(kept));
+  const metrics = kept.map((entry, index) => {
+    const logBytes = entry.log === null ? 0 : jsonStringContentBytes(entry.log);
+    const detailBytes = entry.detail === null ? 0 : jsonStringContentBytes(entry.detail);
+    return { index, logBytes, detailBytes, total: logBytes + detailBytes };
+  });
+  const sorted = [...metrics].sort((a, b) => a.total - b.total);
+  const allocations = new Array<number>(kept.length).fill(0);
+  let budgetLeft = remainingBytes;
+  for (let i = 0; i < sorted.length; i += 1) {
+    const item = sorted[i]!;
+    const remainingCount = sorted.length - i;
+    const fairShare = Math.floor(budgetLeft / remainingCount);
+    const granted = Math.min(item.total, fairShare);
+    allocations[item.index] = granted;
+    budgetLeft -= granted;
+  }
+  return kept.map((entry, index) => {
+    const metric = metrics[index]!;
+    const budget = allocations[index]!;
+    if (budget >= metric.total) return entry;
+    if (entry.log === null) {
+      const boundedDetail =
+        entry.detail === null ? null : sliceHeadByJsonBytes(entry.detail, budget);
+      return {
+        ...entry,
+        detail: boundedDetail?.text ?? null,
+        truncated: entry.truncated || boundedDetail?.truncated === true,
+      };
+    }
+    if (entry.detail === null) {
+      const boundedLog = sliceTailByJsonBytes(entry.log, budget);
+      return {
+        ...entry,
+        log: boundedLog.text,
+        truncated: entry.truncated || boundedLog.truncated,
+      };
+    }
+    const detailBudget = Math.min(metric.detailBytes, Math.floor(budget / 4));
+    const boundedDetail = sliceHeadByJsonBytes(entry.detail, detailBudget);
+    const usedDetail = jsonStringContentBytes(boundedDetail.text);
+    const boundedLog = sliceTailByJsonBytes(entry.log, Math.max(0, budget - usedDetail));
+    return {
+      ...entry,
+      detail: boundedDetail.text,
+      log: boundedLog.text,
+      truncated: entry.truncated || boundedDetail.truncated || boundedLog.truncated,
+    };
+  });
 }
 
 export interface ProviderChangeRequestStat {

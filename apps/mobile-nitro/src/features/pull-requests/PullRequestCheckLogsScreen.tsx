@@ -1,17 +1,27 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  isFailingPullRequestCheck,
+  resolveLivePullRequestCheck,
+  resolvePullRequestDetailChecks,
+} from "@t3tools/client-runtime/pull-request-checks";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { PULL_REQUEST_CHECK_LOG_DEFAULT_TAIL_LINES } from "@t3tools/contracts";
 import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/terminalOutput";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { commandError, formatQueryError, pullRequests } from "../../state/forge.ts";
+import {
+  commandError,
+  forgeEnvironmentsAtom,
+  formatQueryError,
+  pullRequests,
+} from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Button } from "../../ui/Button.tsx";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
@@ -24,7 +34,9 @@ import { copyText, showAlert } from "../../ui/uikit.ts";
 import { ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { pullRequestTarget } from "./pullRequestDiff.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
-import { checkStatus, isFailingCheck, toneColor } from "./pullRequestPresentation.ts";
+import { checkStatus, toneColor } from "./pullRequestPresentation.ts";
+
+const NO_CHECKS = Atom.make(AsyncResult.initial<null, never>(false));
 
 /** apps/mobile's PullRequestCheckLogsScreen: tailed check logs, annotations, and re-runs. */
 export function PullRequestCheckLogsScreen() {
@@ -33,35 +45,64 @@ export function PullRequestCheckLogsScreen() {
   const insets = useSafeArea("bottom", "left", "right");
   const m = useMessages();
   const params = useRoute().params as DetailRoutes["PullRequestCheckLogs"];
-  const target = pullRequestTarget(params);
-  const pr = AsyncResult.getOrElse(useAtomValue(pullRequests.detail(target)), () => null);
+  const target = useMemo(() => pullRequestTarget(params), [params]);
+  const baseDetail = AsyncResult.getOrElse(useAtomValue(pullRequests.detail(target)), () => null);
+  const pullRequestChecksSupported = useAtomValue(
+    forgeEnvironmentsAtom,
+    useCallback(
+      (environments) =>
+        environments.find((candidate) => candidate.environmentId === params.environmentId)
+          ?.pullRequestChecks === true,
+      [params.environmentId],
+    ),
+  );
+  const liveChecksSupported = pullRequestChecksSupported && baseDetail !== null;
+  const checks = AsyncResult.getOrElse(
+    useAtomValue(liveChecksSupported ? pullRequests.checks(target) : NO_CHECKS),
+    () => null,
+  );
+  const pr = useMemo(
+    () => resolvePullRequestDetailChecks(baseDetail, checks, true),
+    [baseDetail, checks],
+  );
   const permissions = usePullRequestPermissions(params.environmentId, pr);
-  const check = {
+  const routeFallbackCheck = {
     name: params.checkName,
     status: params.checkStatus,
     description: params.checkDescription ?? null,
     url: params.checkUrl ?? null,
   };
-  const canRerun = permissions.canRerunChecks && isFailingCheck(check);
+  const resolvedCheck = resolveLivePullRequestCheck(
+    pr?.checks ?? null,
+    { name: params.checkName, url: params.checkUrl ?? null },
+    routeFallbackCheck,
+  );
+  const currentCheck = resolvedCheck.check;
+  const superseded = resolvedCheck.kind === "superseded";
+  const canRerun =
+    permissions.canRerunChecks &&
+    resolvedCheck.kind === "live" &&
+    isFailingPullRequestCheck(currentCheck);
 
   const logsTarget = {
     ...target,
     input: {
       ...target.input,
-      check: params.checkName,
-      ...(params.checkUrl ? { url: params.checkUrl } : {}),
+      check: currentCheck.name,
+      ...(currentCheck.url ? { url: currentCheck.url } : {}),
       tailLines: PULL_REQUEST_CHECK_LOG_DEFAULT_TAIL_LINES,
     },
   };
   const result = useAtomValue(pullRequests.checkLogs(logsTarget));
   const data = AsyncResult.getOrElse(result, () => null);
-  const loadError =
-    result._tag === "Failure" && data === null ? formatQueryError(result.cause) : null;
+  const queryError = result._tag === "Failure" ? formatQueryError(result.cause, m) : null;
+  const loadError = data === null ? queryError : null;
+  const refreshError = data !== null ? queryError : null;
   const entry =
-    data?.checks.find((item) => params.checkUrl !== undefined && item.url === params.checkUrl) ??
+    data?.checks.find((item) => currentCheck.url !== null && item.url === currentCheck.url) ??
     data?.checks[0] ??
     null;
-  const externalUrl = entry?.url ?? params.checkUrl ?? null;
+  const externalUrl = entry?.url ?? currentCheck.url ?? null;
   const plainLog =
     entry?.log && entry.log.length > 0
       ? terminalOutputSpans(entry.log, TERMINAL_PALETTES.light)
@@ -69,11 +110,22 @@ export function PullRequestCheckLogsScreen() {
           .join("")
       : "";
   const copyableText = entry?.log ?? entry?.detail ?? "";
-  const status = checkStatus(check, m);
+  const status = checkStatus(currentCheck, m);
   const [rerunning, setRerunning] = useState(false);
+  const rerunningRef = useRef(false);
+
+  const handleRefresh = () => {
+    appAtomRegistry.refresh(pullRequests.checkLogs(logsTarget));
+    if (liveChecksSupported) {
+      appAtomRegistry.refresh(pullRequests.checks(target));
+    } else {
+      appAtomRegistry.refresh(pullRequests.detail(target));
+    }
+  };
 
   const handleRerun = async () => {
-    if (rerunning) return;
+    if (rerunningRef.current) return;
+    rerunningRef.current = true;
     setRerunning(true);
     const response = await runAtomCommand(
       appAtomRegistry,
@@ -82,30 +134,54 @@ export function PullRequestCheckLogsScreen() {
         ...target,
         input: {
           ...target.input,
-          check: params.checkName,
-          ...(params.checkUrl ? { url: params.checkUrl } : {}),
+          check: currentCheck.name,
+          ...(currentCheck.url ? { url: currentCheck.url } : {}),
         },
       },
       { reportFailure: false },
-    );
-    setRerunning(false);
+    ).finally(() => {
+      rerunningRef.current = false;
+      setRerunning(false);
+    });
     const failure = commandError(response);
     if (failure !== null) {
       showAlert(mNow(msg("Couldn't re-run check")), failure);
       return;
     }
     if (response._tag !== "Success") return;
-    const outcome = response.value.checks[0];
-    if (outcome && !outcome.rerun) {
+    const outcomes = response.value.checks;
+    if (outcomes.length === 0) {
       showAlert(
-        mNow(msg("Couldn't re-run check")),
-        outcome.detail ?? mNow(msg("This check cannot be re-run from here.")),
+        mNow(msg("No failing checks to re-run")),
+        mNow(msg("No matching failing checks were found to re-run.")),
+      );
+      return;
+    }
+    const failures = outcomes.filter((item) => !item.rerun);
+    const rerunCount = outcomes.length - failures.length;
+    if (failures.length > 0) {
+      const single = outcomes.length === 1;
+      showAlert(
+        rerunCount > 0
+          ? mNow(msg("Some checks could not be re-run"))
+          : mNow(msg("Couldn't re-run check")),
+        failures
+          .map((item) =>
+            item.detail
+              ? single
+                ? item.detail
+                : `${item.name}: ${item.detail}`
+              : single
+                ? mNow(msg("This check cannot be re-run from here."))
+                : item.name,
+          )
+          .join("\n"),
       );
       return;
     }
     showAlert(
       mNow(msg("Re-running check")),
-      mNow(msg`${{ name: params.checkName }} was queued to re-run.`),
+      mNow(msg`${{ name: currentCheck.name }} was queued to re-run.`),
     );
   };
 
@@ -113,7 +189,7 @@ export function PullRequestCheckLogsScreen() {
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{
-          text: params.checkName,
+          text: currentCheck.name,
           subtitle: `#${params.number} · ${params.repository}`,
         }}
         actions={{
@@ -135,7 +211,7 @@ export function PullRequestCheckLogsScreen() {
           ],
           onSelect: (id) => {
             if (id === "copy" && copyableText.length > 0) copyText(copyableText);
-            if (id === "refresh") appAtomRegistry.refresh(pullRequests.checkLogs(logsTarget));
+            if (id === "refresh") handleRefresh();
           },
         }}
       />
@@ -145,12 +221,39 @@ export function PullRequestCheckLogsScreen() {
           <Text fontSize={13} fontWeight="medium" color={theme.foreground}>
             {status.label}
           </Text>
-          {params.checkDescription ? (
+          {currentCheck.description ? (
             <Text fontSize={12} color={theme.secondary} numberOfLines={2} layout={{ flex: 1 }}>
-              {params.checkDescription}
+              {currentCheck.description}
             </Text>
           ) : null}
         </View>
+
+        {superseded ? (
+          <View
+            key="superseded"
+            layout={{ padding: 12 }}
+            style={{ background: theme.groupedCard, cornerRadius: 12 }}
+          >
+            <Text fontSize={13} color={theme.secondary} numberOfLines={0}>
+              {m(msg("This check is no longer in the latest run."))}
+            </Text>
+          </View>
+        ) : null}
+
+        {refreshError !== null ? (
+          <View
+            key="refresh-error"
+            layout={{ padding: 12, gap: 4 }}
+            style={{ background: theme.groupedCard, cornerRadius: 12 }}
+          >
+            <Text fontSize={13} fontWeight="medium" color={theme.danger} numberOfLines={0}>
+              {m(msg("Couldn't refresh check logs"))}
+            </Text>
+            <Text fontSize={12} color={theme.danger} numberOfLines={0}>
+              {refreshError}
+            </Text>
+          </View>
+        ) : null}
 
         {data === null && loadError === null ? (
           <ListMessage key="loading" icon="ellipsis" title={m(msg("Loading check logs…"))} />
@@ -161,10 +264,7 @@ export function PullRequestCheckLogsScreen() {
               title={m(msg("Couldn't load check logs"))}
               detail={loadError}
             />
-            <TextButton
-              label={m(msg("Retry"))}
-              onPress={() => appAtomRegistry.refresh(pullRequests.checkLogs(logsTarget))}
-            />
+            <TextButton label={m(msg("Retry"))} onPress={handleRefresh} />
           </View>
         ) : entry === null ? (
           <ListMessage
@@ -175,7 +275,7 @@ export function PullRequestCheckLogsScreen() {
           />
         ) : entry.log === null ? (
           <View key="no-log" layout={{ gap: 12 }}>
-            {params.checkStatus === "pending" ? (
+            {currentCheck.status === "pending" ? (
               <View
                 layout={{ padding: 12 }}
                 style={{ background: theme.groupedCard, cornerRadius: 12 }}
@@ -203,7 +303,7 @@ export function PullRequestCheckLogsScreen() {
                   {entry.detail}
                 </Text>
               </View>
-            ) : params.checkStatus !== "pending" ? (
+            ) : currentCheck.status !== "pending" ? (
               <Text fontSize={13} color={theme.secondary} numberOfLines={0}>
                 {m(msg("No log output was returned for this check."))}
               </Text>

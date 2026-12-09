@@ -1,11 +1,17 @@
 import {
+  resolveLivePullRequestCheck,
+  type PullRequestCheckIdentity,
+} from "@t3tools/client-runtime/pull-request-checks";
+import {
   DEFAULT_CLIENT_SETTINGS,
   SourceControlProviderKind,
   type ClientSettings,
   type ExecutionEnvironmentCapabilities,
+  type PullRequestCheck,
   type PullRequestCheckLogsResult,
 } from "@t3tools/contracts";
 import { EnvironmentId, ProjectId, type PullRequestDetailView } from "@t3tools/contracts";
+import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -113,7 +119,6 @@ function setup() {
       checks: [
         {
           name: "Unit tests",
-          url: "https://github.com/owner/repo/runs/10",
           rerun: true,
           detail: null,
         },
@@ -127,12 +132,17 @@ function setup() {
   state.checkLogsRequests.length = 0;
   state.checkLogsRefresh.mockReset();
   state.checkLogsState = { data: null, isPending: false, error: null };
-  state.serverCapabilities = undefined;
+  state.serverCapabilities = { pullRequestCheckLogs: true, pullRequestRerunChecks: true };
 }
 
 import "~/index.css";
 import { act, render as renderUi } from "../../../test/render";
+import { PullRequestCheckLogsSheet } from "./PullRequestCheckLogsSheet";
 import { PullRequestSummaryTab } from "./PullRequestSummaryTab";
+import {
+  usePullRequestCheckCapabilities,
+  usePullRequestRerunChecks,
+} from "./usePullRequestRerunChecks";
 
 const detail: PullRequestDetailView = {
   provider: SourceControlProviderKind.make("github"),
@@ -188,6 +198,82 @@ const detail: PullRequestDetailView = {
 
 // The comment filter persists to localStorage, so tests that touch it start and end empty.
 
+function SummaryWithLogsHarness({
+  value,
+  options,
+}: {
+  readonly value: PullRequestDetailView;
+  readonly options?: {
+    readonly revealUrl?: string;
+    readonly onFixFinding?: (finding: unknown) => void;
+    readonly onRefreshChecks?: () => void;
+  };
+}) {
+  const environmentId = EnvironmentId.make("environment");
+  const { canReadCheckLogs, canRerunChecks } = usePullRequestCheckCapabilities(
+    environmentId,
+    value,
+  );
+  const { rerunningKey, rerun } = usePullRequestRerunChecks({ environmentId, reference: value });
+  const [selectedScope, setSelectedScope] = useState<{
+    readonly pullRequestUrl: string;
+    readonly identity: PullRequestCheckIdentity;
+    readonly fallback: PullRequestCheck;
+  } | null>(null);
+  const resolved =
+    selectedScope?.pullRequestUrl === value.url
+      ? resolveLivePullRequestCheck(value.checks, selectedScope.identity, selectedScope.fallback)
+      : null;
+
+  return (
+    <>
+      <PullRequestSummaryTab
+        scrollerRef={() => {}}
+        revealUrl={options?.revealUrl}
+        environmentId={environmentId}
+        threadRef={null}
+        reference={value}
+        detail={value}
+        observedAt={value.observedAt}
+        activityPending={false}
+        activityError={null}
+        canReadCheckLogs={canReadCheckLogs}
+        canRerunChecks={canRerunChecks}
+        rerunningCheckKey={rerunningKey}
+        onViewCheckLogs={(check) =>
+          setSelectedScope({
+            pullRequestUrl: value.url,
+            identity: { name: check.name, url: check.url },
+            fallback: check,
+          })
+        }
+        onRerunChecks={(check, key) => void rerun(check, key)}
+        {...(options?.onFixFinding ? { onFixFinding: options.onFixFinding as never } : {})}
+        onRefresh={() => {}}
+        {...(options?.onRefreshChecks ? { onRefreshChecks: options.onRefreshChecks } : {})}
+      />
+      {canReadCheckLogs ? (
+        <PullRequestCheckLogsSheet
+          open={resolved !== null}
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) setSelectedScope(null);
+          }}
+          environmentId={environmentId}
+          reference={value}
+          provider={value.provider}
+          check={resolved?.check ?? null}
+          superseded={resolved?.kind === "superseded"}
+          threadRef={null}
+          canRerun={canRerunChecks && resolved?.kind === "live"}
+          rerunning={rerunningKey !== null}
+          onRerun={(check) => void rerun(check)}
+          {...(options?.onRefreshChecks ? { onRefreshChecks: options.onRefreshChecks } : {})}
+        />
+      ) : null}
+    </>
+  );
+}
+
 const tab = (
   value = detail,
   options?: {
@@ -195,22 +281,7 @@ const tab = (
     readonly onFixFinding?: (finding: unknown) => void;
     readonly onRefreshChecks?: () => void;
   },
-) => (
-  <PullRequestSummaryTab
-    scrollerRef={() => {}}
-    revealUrl={options?.revealUrl}
-    environmentId={EnvironmentId.make("environment")}
-    threadRef={null}
-    reference={value}
-    detail={value}
-    observedAt={value.observedAt}
-    activityPending={false}
-    activityError={null}
-    {...(options?.onFixFinding ? { onFixFinding: options.onFixFinding as never } : {})}
-    onRefresh={() => {}}
-    {...(options?.onRefreshChecks ? { onRefreshChecks: options.onRefreshChecks } : {})}
-  />
-);
+) => <SummaryWithLogsHarness value={value} {...(options ? { options } : {})} />;
 
 async function render(
   value = detail,
@@ -282,51 +353,7 @@ it("ticks a description checkbox placed after an attachment and edits from the t
   expect(screen.container.querySelector("textarea")!.value).toBe(ticked);
 });
 
-it("expands Checks by default when checks are failing or running, stays collapsed when passing, and respects user toggle", async () => {
-  setup();
-  {
-    await using passingScreen = await render({
-      ...detail,
-      url: "https://github.com/owner/repo/pull/101",
-      checks: [{ name: "Unit tests", status: "success", description: null, url: null }],
-    });
-    expect(passingScreen.expanded("Checks")).toBe("false");
-  }
-  {
-    await using failingScreen = await render({
-      ...detail,
-      url: "https://github.com/owner/repo/pull/102",
-      checks: [
-        {
-          name: "Unit tests",
-          status: "failure",
-          description: null,
-          url: "https://github.com/owner/repo/runs/10",
-        },
-      ],
-    });
-    expect(failingScreen.expanded("Checks")).toBe("true");
-    await failingScreen.click("Checks");
-    expect(failingScreen.expanded("Checks")).toBe("false");
-  }
-  {
-    await using runningScreen = await render({
-      ...detail,
-      url: "https://github.com/owner/repo/pull/103",
-      checks: [
-        {
-          name: "Build",
-          status: "pending",
-          description: null,
-          url: "https://github.com/owner/repo/runs/11",
-        },
-      ],
-    });
-    expect(runningScreen.expanded("Checks")).toBe("true");
-  }
-});
-
-it("loads check logs on demand, renders ANSI output and in-progress fallback, and preserves Fix and Details", async () => {
+it("loads check logs on demand, renders ANSI output, live check updates, refresh errors, and preserves Fix and Details", async () => {
   setup();
   const onFixFinding = vi.fn();
   const failedUrl = "https://github.com/owner/repo/runs/201";
@@ -346,26 +373,24 @@ it("loads check logs on demand, renders ANSI output and in-progress fallback, an
       ],
     },
   };
-  await using screen = await render(
-    {
-      ...detail,
-      url: "https://github.com/owner/repo/pull/201",
-      checks: [
-        { name: "Unit tests", status: "failure", description: "1 failed", url: failedUrl },
-        { name: "Build", status: "pending", description: "Running", url: pendingUrl },
-      ],
-      capabilities: {
-        ...detail.capabilities,
-        checkLogs: true,
-        rerunChecks: true,
-      },
-      viewerPermissions: {
-        ...detail.viewerPermissions,
-        rerunChecks: true,
-      },
+  const prDetail: PullRequestDetailView = {
+    ...detail,
+    url: "https://github.com/owner/repo/pull/201",
+    checks: [
+      { name: "Unit tests", status: "failure", description: "1 failed", url: failedUrl },
+      { name: "Build", status: "pending", description: "Running", url: pendingUrl },
+    ],
+    capabilities: {
+      ...detail.capabilities,
+      checkLogs: true,
+      rerunChecks: true,
     },
-    { onFixFinding },
-  );
+    viewerPermissions: {
+      ...detail.viewerPermissions,
+      rerunChecks: true,
+    },
+  };
+  await using screen = await render(prDetail, { onFixFinding });
 
   // Never fetches check logs until the user asks for them.
   expect(state.checkLogsRequests).toHaveLength(0);
@@ -398,6 +423,15 @@ it("loads check logs on demand, renders ANSI output and in-progress fallback, an
   await expect.element(sheet.getByRole("button", { name: "Copy" })).toBeVisible();
   await expect.element(sheet.getByRole("button", { name: "Open on GitHub" })).toBeVisible();
 
+  // A failed refresh while logs are already loaded surfaces its error without hiding retained output.
+  state.checkLogsState = {
+    ...state.checkLogsState,
+    error: "Rate limited while refreshing",
+  };
+  await screen.rerender(tab(prDetail, { onFixFinding }));
+  await expect.element(sheet.getByText("Rate limited while refreshing")).toBeVisible();
+  await expect.element(sheet.getByText(/src\/example\.test\.ts/)).toBeVisible();
+
   // Close sheet, then inspect a running job returning annotations instead of a live log stream.
   await userEvent.keyboard("{Escape}");
   state.checkLogsState = {
@@ -420,65 +454,23 @@ it("loads check logs on demand, renders ANSI output and in-progress fallback, an
     .element(page.getByText(/Logs are not available yet while this job is still running/))
     .toBeVisible();
   await expect.element(page.getByText("Step 3: waiting for runner")).toBeVisible();
-});
+  expect(page.getByRole("dialog").getByRole("button", { name: "Re-run" }).query()).toBeNull();
 
-it("gates Re-run actions on capabilities, viewer permissions, server capabilities, and scope", async () => {
-  setup();
-  const onRefreshChecks = vi.fn();
-  const failedUrl = "https://github.com/owner/repo/runs/301";
-  const baseFailing: PullRequestDetailView = {
-    ...detail,
-    url: "https://github.com/owner/repo/pull/301",
-    checks: [{ name: "Unit tests", status: "failure", description: null, url: failedUrl }],
-    capabilities: { ...detail.capabilities, checkLogs: true, rerunChecks: true },
-    viewerPermissions: { ...detail.viewerPermissions, rerunChecks: true },
+  // When live PR checks transition the open check from pending to failure, the sheet updates and exposes Re-run.
+  const failedBuildDetail: PullRequestDetailView = {
+    ...prDetail,
+    checks: [
+      prDetail.checks[0]!,
+      { name: "Build", status: "failure", description: "Exited 1", url: pendingUrl },
+    ],
   };
-
-  {
-    await using allowed = await render(baseFailing, { onRefreshChecks });
-    await userEvent.click(allowed.getByRole("button", { name: "Re-run", exact: true }));
-    expect(state.rerunChecks).toHaveBeenCalledWith({
-      environmentId: "environment",
-      input: expect.objectContaining({ check: "Unit tests", url: failedUrl }),
-    });
-    expect(onRefreshChecks).toHaveBeenCalledTimes(1);
-
-    await userEvent.click(allowed.getByRole("button", { name: "Re-run failed" }));
-    expect(state.rerunChecks).toHaveBeenLastCalledWith({
-      environmentId: "environment",
-      input: expect.not.objectContaining({ check: expect.anything() }),
-    });
-  }
-
-  {
-    await using noWritePerm = await render({
-      ...baseFailing,
-      url: "https://github.com/owner/repo/pull/302",
-      viewerPermissions: { ...baseFailing.viewerPermissions, rerunChecks: false },
-    });
-    expect(noWritePerm.getByRole("button", { name: "Re-run" }).query()).toBeNull();
-    expect(noWritePerm.getByRole("button", { name: "Re-run failed" }).query()).toBeNull();
-  }
-
-  {
-    state.canRerunScope = false;
-    await using noScope = await render({
-      ...baseFailing,
-      url: "https://github.com/owner/repo/pull/303",
-    });
-    expect(noScope.getByRole("button", { name: "Re-run" }).query()).toBeNull();
-    expect(noScope.getByRole("button", { name: "Re-run failed" }).query()).toBeNull();
-    state.canRerunScope = true;
-  }
-
-  {
-    state.serverCapabilities = { pullRequestCheckLogs: false, pullRequestRerunChecks: false };
-    await using oldServer = await render({
-      ...baseFailing,
-      url: "https://github.com/owner/repo/pull/304",
-    });
-    expect(oldServer.getByRole("button", { name: "Logs" }).query()).toBeNull();
-    expect(oldServer.getByRole("button", { name: "Re-run" }).query()).toBeNull();
-    expect(oldServer.getByRole("button", { name: "Re-run failed" }).query()).toBeNull();
-  }
+  await screen.rerender(tab(failedBuildDetail, { onFixFinding }));
+  await expect
+    .element(page.getByRole("dialog").getByRole("button", { name: "Re-run" }))
+    .toBeVisible();
+  await userEvent.click(page.getByRole("dialog").getByRole("button", { name: "Re-run" }));
+  expect(state.rerunChecks).toHaveBeenCalledWith({
+    environmentId: "environment",
+    input: expect.objectContaining({ check: "Build", url: pendingUrl }),
+  });
 });

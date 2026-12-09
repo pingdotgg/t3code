@@ -1,4 +1,8 @@
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
+import {
+  isFailingPullRequestCheck,
+  pullRequestCheckCapabilities,
+} from "@t3tools/client-runtime/pull-request-checks";
 import { usePullRequestConnected } from "./usePullRequestConnected";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
@@ -11,7 +15,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT, useMessages, select, plural, part } from "gt-react-native";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -34,7 +38,6 @@ import {
 } from "./pullRequestActions";
 import {
   checkStatus,
-  isFailingCheck,
   pullRequestBranchSummary,
   pullRequestChecksSummary,
   pullRequestReviewSummary,
@@ -148,32 +151,30 @@ export function PullRequestChecksRow(props: RowProps) {
   const connected = usePullRequestConnected(props.params.environmentId);
   const serverCapabilities = useEnvironmentServerConfig(target.environmentId)?.environment
     .capabilities;
-  const canViewLogs =
-    (serverCapabilities === undefined || serverCapabilities.pullRequestCheckLogs === true) &&
-    props.pr.capabilities.checkLogs === true;
   const canRerunScope = useAtomValue(
     composerPullRequests.rerunChecks.permissionAtom(target.environmentId),
   );
-  const canRerunChecks =
-    connected &&
-    canRerunScope &&
-    (serverCapabilities === undefined || serverCapabilities.pullRequestRerunChecks === true) &&
-    props.pr.state === "open" &&
-    props.pr.capabilities.rerunChecks === true &&
-    props.pr.viewerPermissions.rerunChecks !== false;
+  const { canReadCheckLogs: canViewLogs, canRerunChecks } = pullRequestCheckCapabilities({
+    detail: props.pr,
+    serverCapabilities,
+    canRerunScope,
+    connected,
+  });
   const rerunChecks = useAtomCommand(composerPullRequests.rerunChecks, { reportFailure: false });
   const [rerunningFailed, setRerunningFailed] = useState(false);
+  const rerunningFailedRef = useRef(false);
   const checks = pullRequestChecksSummary(props.pr, m);
   const action = usePullRequestAction(props.params, props.pr);
   const definition = sourceControlClients.get(props.pr.provider);
-  const hasFailingChecks = props.pr.checks.some(
-    (check) => check.placeholder !== true && isFailingCheck(check),
-  );
+  const hasFailingChecks = props.pr.checks.some(isFailingPullRequestCheck);
   const handleRerunFailed = async () => {
-    if (rerunningFailed) return;
+    if (rerunningFailedRef.current) return;
+    rerunningFailedRef.current = true;
     setRerunningFailed(true);
-    const result = await rerunChecks({ ...target, input: target.input });
-    setRerunningFailed(false);
+    const result = await rerunChecks({ ...target, input: target.input }).finally(() => {
+      rerunningFailedRef.current = false;
+      setRerunningFailed(false);
+    });
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
       Dialog.alert(
@@ -184,8 +185,13 @@ export function PullRequestChecksRow(props: RowProps) {
       );
       return;
     }
-    const failures = result.value.checks.filter((entry) => !entry.rerun);
-    const rerunCount = result.value.checks.length - failures.length;
+    const outcomes = result.value.checks;
+    if (outcomes.length === 0) {
+      Dialog.alert(gt`No failing checks to re-run`);
+      return;
+    }
+    const failures = outcomes.filter((entry) => !entry.rerun);
+    const rerunCount = outcomes.length - failures.length;
     if (failures.length > 0) {
       Dialog.alert(
         rerunCount > 0 ? gt`Some checks could not be re-run` : gt`Couldn't re-run checks`,
