@@ -45,11 +45,13 @@ const press = (repeat = false) =>
 
 function actions(available: boolean, mode: typeof settings.mode = "hold") {
   settings.mode = mode;
+  const stop = vi.fn(async () => {});
   return {
     available,
     state: { phase: "idle" as const, error: null, errorAction: null },
     start: vi.fn(async () => {}),
-    stop: vi.fn(async () => {}),
+    stop,
+    bindStop: () => stop,
     cancel: vi.fn(),
   };
 }

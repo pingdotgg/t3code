@@ -18,6 +18,7 @@ type SpeechActions = {
   state: VoiceInputState;
   start(): Promise<void>;
   stop(): Promise<void>;
+  bindStop(): () => Promise<void>;
   cancel(): void;
 };
 
@@ -106,6 +107,7 @@ export function useDictationShortcut(input: ShortcutInput) {
     startedAt: number;
     mode: typeof mode;
     starting: Promise<void>;
+    stop: () => Promise<void>;
   } | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the window keyboard listeners and dictation target registry entry
@@ -122,8 +124,7 @@ export function useDictationShortcut(input: ShortcutInput) {
       pressed.current = null;
       if (shouldFinishDictationOnRelease(press.mode, performance.now() - press.startedAt)) {
         void press.starting.then(() => {
-          if (!disposed && generation.current === press.generation)
-            return current.current.speech.stop();
+          if (!disposed && generation.current === press.generation) return press.stop();
         });
       }
     };
@@ -184,6 +185,7 @@ export function useDictationShortcut(input: ShortcutInput) {
         startedAt: performance.now(),
         mode,
         starting: speech.start(),
+        stop: speech.bindStop(),
       };
     };
     const onBlur = () => finish(null);

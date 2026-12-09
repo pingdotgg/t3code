@@ -560,6 +560,11 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     start,
     submitAfterDictation,
     stop: useStableCallback(() => (owns && session ? session.stop() : Promise.resolve())),
+    /** Stops this draft's recording later, even once the editor shows another draft. */
+    bindStop: useStableCallback(() => {
+      const owner = latestRef.current.input.ownerKey;
+      return () => (session?.ownerKey === owner ? session.stop() : Promise.resolve());
+    }),
     cancel: useStableCallback(() => {
       startRequestRef.current += 1;
       setSetup(INITIAL_SETUP);
