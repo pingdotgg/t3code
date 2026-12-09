@@ -1,14 +1,20 @@
 package expo.modules.t3voicetranscription
 
+import com.google.mlkit.genai.common.GenAiException
+import com.google.mlkit.genai.speechrecognition.SpeechRecognizerOptions
 import com.google.mlkit.genai.speechrecognition.SpeechRecognizerResponse
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -60,9 +66,25 @@ class LivePcmCaptureTest {
     val file = File.createTempFile("live-capture-test-", ".pcm")
     val first = ByteArray(3200) { (it % 251).toByte() }
     val tail = byteArrayOf(1, 2, 3, 4, 5, 6)
-    val capture = LivePcmCapture(source, file, output, testScheduler.timeSource)
+    val capture = LivePcmCapture(source, file)
     try {
       capture.start(this, 300.0) {}
+      val transcript = async {
+        collectGoogleVoiceTranscript(
+          livePcmResponses(capture, output, testScheduler.timeSource) {
+            flow {
+              output.ended.await()
+              emit(
+                SpeechRecognizerResponse.FinalTextResponse("Opening. Repeat. Repeat.", emptyList())
+              )
+              emit(SpeechRecognizerResponse.FinalTextResponse(" 中間。", emptyList()))
+              emit(SpeechRecognizerResponse.PartialTextResponse(" An unfinished ending"))
+              emit(SpeechRecognizerResponse.PartialTextResponse(" End."))
+              emit(SpeechRecognizerResponse.CompletedResponse)
+            }
+          }
+        )
+      }
       source.chunks.send(first)
       output.first.await()
       assertTrue(capture.isRecording)
@@ -76,21 +98,7 @@ class LivePcmCaptureTest {
       stopped.await()
       assertTrue(source.released)
       assertFalse(capture.isRecording)
-      val text = collectGoogleVoiceTranscript(
-        livePcmResponses(capture, output) {
-          flow {
-            output.ended.await()
-            emit(
-              SpeechRecognizerResponse.FinalTextResponse("Opening. Repeat. Repeat.", emptyList())
-            )
-            emit(SpeechRecognizerResponse.FinalTextResponse(" 中間。", emptyList()))
-            emit(SpeechRecognizerResponse.PartialTextResponse(" An unfinished ending"))
-            emit(SpeechRecognizerResponse.PartialTextResponse(" End."))
-            emit(SpeechRecognizerResponse.CompletedResponse)
-          }
-        }
-      )
-      assertEquals("Opening. Repeat. Repeat. 中間。 End.", text)
+      assertEquals("Opening. Repeat. Repeat. 中間。 End.", transcript.await())
       assertArrayEquals(first + tail, output.bytes.toByteArray())
       assertArrayEquals(first + tail, file.readBytes())
     } finally {
@@ -105,13 +113,13 @@ class LivePcmCaptureTest {
       val source = Source()
       val output = Output().apply { unread = failure == "unread" }
       val file = File.createTempFile("live-capture-test-", ".pcm")
-      val capture = LivePcmCapture(source, file, output, testScheduler.timeSource)
+      val capture = LivePcmCapture(source, file)
       try {
         capture.start(this, if (early) 300.0 else 0.1) {}
         source.chunks.send(ByteArray(3200))
         val result = runCatching {
           collectGoogleVoiceTranscript(
-            livePcmResponses(capture, output) {
+            livePcmResponses(capture, output, testScheduler.timeSource) {
               flow {
                 if (!early) output.ended.await()
                 if (failure == "timeout") awaitCancellation()
@@ -125,7 +133,7 @@ class LivePcmCaptureTest {
           "incomplete-audio",
           (result.exceptionOrNull() as VoiceTranscriptionException).code
         )
-        assertTrue(source.released)
+        if (!early) assertTrue(source.released)
       } finally {
         capture.cancel()
         file.delete()
@@ -138,7 +146,7 @@ class LivePcmCaptureTest {
     val output = Output()
     val file = File.createTempFile("live-capture-test-", ".pcm")
     val expected = ByteArray(6400) { (it % 251).toByte() } + byteArrayOf(42, 0)
-    val capture = LivePcmCapture(source, file, output, testScheduler.timeSource)
+    val capture = LivePcmCapture(source, file)
     val stopped = CompletableDeferred<Unit>()
     try {
       source.chunks.send(expected.copyOfRange(0, 3200))
@@ -149,6 +157,16 @@ class LivePcmCaptureTest {
       assertTrue(source.released)
       assertEquals(expected.size.toLong(), file.length())
       capture.awaitFinished()
+      val text = collectGoogleVoiceTranscript(
+        livePcmResponses(capture, output, testScheduler.timeSource) {
+          flow {
+            output.ended.await()
+            emit(SpeechRecognizerResponse.FinalTextResponse("Complete.", emptyList()))
+            emit(SpeechRecognizerResponse.CompletedResponse)
+          }
+        }
+      )
+      assertEquals("Complete.", text)
       assertArrayEquals(expected, output.bytes.toByteArray())
     } finally {
       capture.cancel()
@@ -161,8 +179,19 @@ class LivePcmCaptureTest {
       val source = Source()
       val output = Output(if (phase == "writing") CompletableDeferred() else null)
       val file = File.createTempFile("live-capture-test-", ".pcm")
-      val capture = LivePcmCapture(source, file, output, testScheduler.timeSource)
+      val capture = LivePcmCapture(source, file)
       try {
+        val recognition = if (phase == "writing") {
+          async {
+            collectGoogleVoiceTranscript(
+              livePcmResponses(capture, output, testScheduler.timeSource) {
+                flow { awaitCancellation() }
+              }
+            )
+          }
+        } else {
+          null
+        }
         if (phase != "prepared") {
           capture.start(this, 300.0) {}
           source.reading.receive()
@@ -171,14 +200,147 @@ class LivePcmCaptureTest {
             output.writing.await()
           }
         }
+        recognition?.cancel()
         capture.cancel()
+        recognition?.join()
         assertTrue(source.released)
-        assertTrue(output.ended.isCompleted)
+        if (phase == "writing") assertTrue(output.ended.isCompleted)
         assertTrue(capture.isFinished)
         assertTrue(runCatching { capture.awaitFinished() }.isFailure)
       } finally {
         file.delete()
       }
+    }
+  }
+
+  @Test fun abortDuringBlockingReadDoesNotReportMicrophoneError() = runBlocking(
+    Dispatchers.IO
+  ) {
+    val enteredRead = CountDownLatch(1)
+    val unblocked = CountDownLatch(1)
+    val source = object : PcmCaptureSource {
+      override val capacityBytes = 32000
+      override fun start() = Unit
+      override suspend fun read(buffer: ByteArray, blocking: Boolean): Int {
+        enteredRead.countDown()
+        // Models AOSP AudioRecord.read(READ_BLOCKING) returning 0 when interrupted by stop().
+        assertTrue(unblocked.await(5, TimeUnit.SECONDS))
+        return 0
+      }
+      override fun stop() {
+        unblocked.countDown()
+      }
+      override fun release() = Unit
+    }
+    val output = Output()
+    val file = File.createTempFile("live-capture-abort-test-", ".pcm")
+    val capture = LivePcmCapture(source, file)
+    val callbacks = mutableListOf<Throwable?>()
+    val recognizerError = GenAiException(
+      "Speech recognition engine is closed due to internal error: ERROR_TYPE_AICORE_NOT_ENABLED_RUNTIME_LIMITS",
+      null,
+      GenAiException.ErrorCode.UNKNOWN
+    )
+    try {
+      capture.start(this, 300.0) { callbacks.add(it) }
+      assertTrue(enteredRead.await(5, TimeUnit.SECONDS))
+      val result = runCatching {
+        try {
+          collectGoogleVoiceTranscript(
+            livePcmResponses(capture, output) {
+              flow { emit(SpeechRecognizerResponse.ErrorResponse(recognizerError)) }
+            }
+          )
+        } finally {
+          capture.cancel()
+        }
+      }
+      assertEquals(recognizerError, result.exceptionOrNull())
+      assertEquals(emptyList<Throwable?>(), callbacks)
+    } finally {
+      capture.cancel()
+      file.delete()
+    }
+  }
+
+  @Test fun basicFallbackReplaysAllLiveAudio() = runTest {
+    val source = Source()
+    val outputs = mapOf(
+      SpeechRecognizerOptions.Mode.MODE_ADVANCED to Output(),
+      SpeechRecognizerOptions.Mode.MODE_BASIC to Output()
+    )
+    val file = File.createTempFile("live-capture-fallback-test-", ".pcm")
+    val first = ByteArray(3200) { (it % 251).toByte() }
+    val second = ByteArray(3200) { ((it + 17) % 251).toByte() }
+    val tail = byteArrayOf(7, 8, 9, 10)
+    val capture = LivePcmCapture(source, file)
+    val callbacks = mutableListOf<Throwable?>()
+    val attemptedModes = mutableListOf<Int>()
+    val aiCoreError = GenAiException(
+      "Speech recognition engine is closed due to internal error: ERROR_TYPE_AICORE_NOT_ENABLED_RUNTIME_LIMITS",
+      null,
+      GenAiException.ErrorCode.UNKNOWN
+    )
+    try {
+      capture.start(this, 300.0) { callbacks.add(it) }
+      val transcript = async {
+        try {
+          transcribeWithModeFallback(
+            mode = SpeechRecognizerOptions.Mode.MODE_ADVANCED,
+            runMode = { activeMode ->
+              attemptedModes.add(activeMode)
+              val output = requireNotNull(outputs[activeMode])
+              collectGoogleVoiceTranscript(
+                livePcmResponses(capture, output, testScheduler.timeSource) {
+                  flow {
+                    if (activeMode == SpeechRecognizerOptions.Mode.MODE_ADVANCED) {
+                      output.first.await()
+                      emit(SpeechRecognizerResponse.ErrorResponse(aiCoreError))
+                    } else {
+                      output.ended.await()
+                      emit(
+                        SpeechRecognizerResponse.FinalTextResponse(
+                          "Recovered on basic.",
+                          emptyList()
+                        )
+                      )
+                      emit(SpeechRecognizerResponse.CompletedResponse)
+                    }
+                  }
+                }
+              )
+            },
+            prepareFallback = { true }
+          )
+        } finally {
+          capture.cancel()
+        }
+      }
+
+      source.chunks.send(first)
+      requireNotNull(outputs[SpeechRecognizerOptions.Mode.MODE_BASIC]).first.await()
+      assertTrue(capture.isRecording)
+      assertFalse(source.released)
+      source.chunks.send(second)
+      repeat(3) { source.reading.receive() }
+
+      val stopped = async(start = CoroutineStart.UNDISPATCHED) { capture.stop() }
+      source.chunks.send(tail)
+      stopped.await()
+
+      assertEquals("Recovered on basic.", transcript.await())
+      assertEquals(
+        listOf(SpeechRecognizerOptions.Mode.MODE_ADVANCED, SpeechRecognizerOptions.Mode.MODE_BASIC),
+        attemptedModes
+      )
+      assertArrayEquals(
+        first + second + tail,
+        requireNotNull(outputs[SpeechRecognizerOptions.Mode.MODE_BASIC]).bytes.toByteArray()
+      )
+      assertEquals(listOf<Throwable?>(null), callbacks)
+    } finally {
+      capture.cancel()
+      file.delete()
     }
   }
 }

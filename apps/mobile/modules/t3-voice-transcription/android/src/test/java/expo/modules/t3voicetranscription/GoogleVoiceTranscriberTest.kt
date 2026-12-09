@@ -224,4 +224,88 @@ class GoogleVoiceTranscriberTest {
     assertTrue(client.closed)
     assertEquals(FeatureStatus.DOWNLOADABLE, client.status)
   }
+
+  @Test
+  fun fallsBackFromAdvancedToBasicOnAiCoreRecognitionErrors() = runBlocking {
+    val fallbackErrors = listOf(
+      GenAiException(
+        "Speech recognition engine is closed due to internal error: ERROR_TYPE_AICORE_NOT_ENABLED_RUNTIME_LIMITS",
+        null,
+        GenAiException.ErrorCode.UNKNOWN
+      ),
+      GenAiException(
+        "Speech recognition engine is closed due to internal error: ERROR_TYPE_AICORE",
+        null,
+        GenAiException.ErrorCode.UNKNOWN
+      ),
+      GenAiException(
+        "Speech recognition engine is closed due to internal error: ERROR_TYPE_SODA",
+        null,
+        GenAiException.ErrorCode.UNKNOWN
+      ),
+      GenAiException(
+        "Speech recognition engine is closed due to internal error: ERROR_TYPE_AICORE_APP_QUOTA",
+        null,
+        GenAiException.ErrorCode.PER_APP_BATTERY_USE_QUOTA_EXCEEDED
+      ),
+      GenAiException(Exception("Unavailable"), GenAiException.ErrorCode.NOT_AVAILABLE)
+    )
+    for (error in fallbackErrors) {
+      val modes = mutableListOf<Int>()
+      val text = transcribeWithModeFallback(
+        mode = SpeechRecognizerOptions.Mode.MODE_ADVANCED,
+        runMode = { activeMode ->
+          modes.add(activeMode)
+          if (activeMode == SpeechRecognizerOptions.Mode.MODE_ADVANCED) throw error
+          "Transcribed on basic."
+        },
+        prepareFallback = { true }
+      )
+      assertEquals("Transcribed on basic.", text)
+      assertEquals(
+        listOf(SpeechRecognizerOptions.Mode.MODE_ADVANCED, SpeechRecognizerOptions.Mode.MODE_BASIC),
+        modes
+      )
+    }
+
+    // Preserves the original error when MODE_BASIC is unavailable or fails to prepare.
+    val runtimeLimit = fallbackErrors.first()
+    val unavailable = runCatching {
+      transcribeWithModeFallback(
+        mode = SpeechRecognizerOptions.Mode.MODE_ADVANCED,
+        runMode = { throw runtimeLimit },
+        prepareFallback = { false }
+      )
+    }
+    assertEquals(runtimeLimit, unavailable.exceptionOrNull())
+
+    // Does not retry non-AICore errors or failures already in MODE_BASIC.
+    for ((mode, error) in listOf(
+      SpeechRecognizerOptions.Mode.MODE_ADVANCED to GenAiException(
+        "Speech recognition engine is closed due to internal error: ERROR_TYPE_NO_SPEECH_DETECTED",
+        null,
+        GenAiException.ErrorCode.UNKNOWN
+      ),
+      SpeechRecognizerOptions.Mode.MODE_ADVANCED to GenAiException(
+        "Speech recognition engine is busy, please retry later",
+        null,
+        GenAiException.ErrorCode.BUSY
+      ),
+      SpeechRecognizerOptions.Mode.MODE_BASIC to runtimeLimit
+    )) {
+      var prepared = 0
+      val result = runCatching {
+        transcribeWithModeFallback(
+          mode = mode,
+          runMode = { throw error },
+          prepareFallback = {
+            prepared += 1
+            true
+          }
+        )
+      }
+      assertEquals(error, result.exceptionOrNull())
+      assertEquals(0, prepared)
+    }
+  }
 }

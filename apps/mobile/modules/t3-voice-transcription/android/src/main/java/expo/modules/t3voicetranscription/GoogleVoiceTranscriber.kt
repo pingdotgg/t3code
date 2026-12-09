@@ -10,6 +10,7 @@ import com.google.mlkit.genai.speechrecognition.SpeechRecognizerResponse
 import com.google.mlkit.genai.speechrecognition.speechRecognizerOptions
 import com.google.mlkit.genai.speechrecognition.speechRecognizerRequest
 import java.io.Closeable
+import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
@@ -105,6 +106,58 @@ private fun isModelUnavailable(error: GenAiException): Boolean = when (error.err
   else -> false
 }
 
+// MODE_ADVANCED can report AVAILABLE at prepare time yet be rejected by AICore runtime limits,
+// quota, or SODA AICore-processor init when recognition starts; fall back to MODE_BASIC.
+internal fun shouldFallbackToBasicMode(mode: Int, error: GenAiException): Boolean =
+  mode == SpeechRecognizerOptions.Mode.MODE_ADVANCED && (
+    isModelUnavailable(error) ||
+      error.errorCode == GenAiException.ErrorCode.PER_APP_BATTERY_USE_QUOTA_EXCEEDED ||
+      error.errorCode == GenAiException.ErrorCode.BACKGROUND_USE_BLOCKED ||
+      error.message.orEmpty().contains("ERROR_TYPE_AICORE") ||
+      error.message.orEmpty().contains("ERROR_TYPE_SODA")
+    )
+
+private suspend fun prepareFallbackFor(
+  primary: GenAiException,
+  prepareFallback: suspend () -> Boolean
+): Boolean = try {
+  prepareFallback()
+} catch (fallbackError: GenAiException) {
+  primary.addSuppressed(fallbackError)
+  false
+} catch (fallbackError: VoiceTranscriptionException) {
+  primary.addSuppressed(fallbackError)
+  false
+}
+
+internal suspend fun transcribeWithModeFallback(
+  mode: Int,
+  runMode: suspend (Int) -> String,
+  prepareFallback: suspend () -> Boolean
+): String = try {
+  runMode(mode)
+} catch (error: GenAiException) {
+  if (!shouldFallbackToBasicMode(mode, error) || !prepareFallbackFor(error, prepareFallback)) {
+    throw error
+  }
+  runMode(SpeechRecognizerOptions.Mode.MODE_BASIC)
+}
+
+internal suspend fun transcribeWithBasicFallback(
+  context: Context,
+  locale: Locale,
+  mode: Int,
+  run: suspend (MlKitSpeechClient) -> String
+): String = transcribeWithModeFallback(
+  mode = mode,
+  runMode = { activeMode -> MlKitSpeechClient(context, locale, activeMode).use { run(it) } },
+  prepareFallback = {
+    MlKitSpeechClient(context, locale, SpeechRecognizerOptions.Mode.MODE_BASIC).use {
+      prepareModel(it)
+    }
+  }
+)
+
 internal suspend fun collectGoogleVoiceTranscript(
   responses: Flow<SpeechRecognizerResponse>
 ): String {
@@ -152,23 +205,21 @@ internal class MlKitSpeechClient(context: Context, locale: Locale, mode: Int) : 
     if (result is DownloadStatus.DownloadFailed) throw result.e
   }
 
-  suspend fun transcribe(uri: String): String = withRecordedPcm(context, uri) { pcm ->
-    PcmPipe.open().use { pipe ->
-      val request = speechRecognizerRequest { audioSource = pipe.source }
-      try {
-        collectGoogleVoiceTranscript(
-          pacedRecordedResponses(pcm, pipe) {
-            recognizer.startRecognition(request)
-          }
-        )
-      } finally {
-        // Stop inference before closing the SDK-owned descriptor, including cancellation.
-        withContext(NonCancellable) { runCatching { recognizer.stopRecognition() } }
-      }
+  suspend fun transcribePcm(pcm: File): String = PcmPipe.open().use { pipe ->
+    val request = speechRecognizerRequest { audioSource = pipe.source }
+    try {
+      collectGoogleVoiceTranscript(
+        pacedRecordedResponses(pcm, pipe) {
+          recognizer.startRecognition(request)
+        }
+      )
+    } finally {
+      // Stop inference before closing the SDK-owned descriptor, including cancellation.
+      withContext(NonCancellable) { runCatching { recognizer.stopRecognition() } }
     }
   }
 
-  suspend fun transcribeLive(capture: LivePcmCapture, pipe: PcmPipe): String = pipe.use {
+  suspend fun transcribeLive(capture: LivePcmCapture): String = PcmPipe.open().use { pipe ->
     val request = speechRecognizerRequest { audioSource = pipe.source }
     try {
       collectGoogleVoiceTranscript(

@@ -1,14 +1,19 @@
 package expo.modules.t3voicetranscription
 
+import com.google.mlkit.genai.common.GenAiException
+import com.google.mlkit.genai.speechrecognition.SpeechRecognizerOptions
 import com.google.mlkit.genai.speechrecognition.SpeechRecognizerResponse
 import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -119,6 +124,70 @@ class PcmReplayTest {
       job.cancelAndJoin()
       assertTrue(output.ended.isCompleted)
       assertTrue(output.closed)
+    } finally {
+      file.delete()
+    }
+  }
+
+  @Test fun preservesRecognizerErrorWhenCleaningUpActiveWrite() = runTest {
+    val file = File.createTempFile("dictation-replay-", ".pcm").apply {
+      writeBytes(ByteArray(6400))
+    }
+    val writing = CompletableDeferred<Unit>()
+    val aiCoreError = GenAiException(
+      "Speech recognition engine is closed due to internal error: " +
+        "ERROR_TYPE_AICORE_NOT_ENABLED_RUNTIME_LIMITS",
+      null,
+      GenAiException.ErrorCode.UNKNOWN
+    )
+    val firstOutput = object : PcmOutput {
+      val ended = CompletableDeferred<Unit>()
+
+      override suspend fun write(buffer: ByteArray, count: Int) {
+        writing.complete(Unit)
+        withContext(NonCancellable) {
+          yield()
+          if (ended.isCompleted) {
+            throw VoiceTranscriptionException("incomplete-audio", "Writer closed during write.")
+          }
+        }
+      }
+      override fun finish() {
+        ended.complete(Unit)
+      }
+      override fun verifyConsumed() = Unit
+      override fun close() = Unit
+    }
+    try {
+      val text = transcribeWithModeFallback(
+        mode = SpeechRecognizerOptions.Mode.MODE_ADVANCED,
+        runMode = { activeMode ->
+          if (activeMode == SpeechRecognizerOptions.Mode.MODE_ADVANCED) {
+            collectGoogleVoiceTranscript(
+              pacedRecordedResponses(file, firstOutput) {
+                flow {
+                  writing.await()
+                  emit(SpeechRecognizerResponse.ErrorResponse(aiCoreError))
+                }
+              }
+            )
+          } else {
+            val basicOutput = Output()
+            collectGoogleVoiceTranscript(
+              pacedRecordedResponses(file, basicOutput) {
+                flow {
+                  basicOutput.ended.await()
+                  emit(SpeechRecognizerResponse.FinalTextResponse("Recovered.", emptyList()))
+                  emit(SpeechRecognizerResponse.CompletedResponse)
+                }
+              }
+            )
+          }
+        },
+        prepareFallback = { true }
+      )
+      assertEquals("Recovered.", text)
+      assertTrue(firstOutput.ended.isCompleted)
     } finally {
       file.delete()
     }

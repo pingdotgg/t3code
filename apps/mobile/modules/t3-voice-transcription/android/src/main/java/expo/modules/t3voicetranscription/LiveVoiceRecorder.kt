@@ -31,7 +31,6 @@ internal class LiveVoiceRecorder(
   private val manager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
   private val route = RecordingInputRoute(manager)
   private var audio: AudioRecord? = null
-  private var pipe: PcmPipe? = null
   private var capture: LivePcmCapture? = null
   private var inputSelection: Job? = null
   private var inputCanceled = false
@@ -42,7 +41,6 @@ internal class LiveVoiceRecorder(
   fun prepare() {
     check(capture?.isRecording != true) { "Another voice recording is active." }
     capture?.abort()
-    pipe?.close()
     inputCanceled = false
     inferenceStarted = false
     val capacity = maxOf(
@@ -64,44 +62,36 @@ internal class LiveVoiceRecorder(
       .build()
     try {
       check(recorder.state == AudioRecord.STATE_INITIALIZED) { "The microphone could not prepare." }
-      val output = PcmPipe.open()
-      try {
-        val file = File.createTempFile("dictation-live-", ".pcm", context.cacheDir)
-        capture = LivePcmCapture(
-          object : PcmCaptureSource {
-            override val capacityBytes = capacity
-            override fun start() {
-              recorder.startRecording()
-              check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-                "The microphone could not start."
-              }
+      val file = File.createTempFile("dictation-live-", ".pcm", context.cacheDir)
+      capture = LivePcmCapture(
+        object : PcmCaptureSource {
+          override val capacityBytes = capacity
+          override fun start() {
+            recorder.startRecording()
+            check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+              "The microphone could not start."
             }
-            override suspend fun read(buffer: ByteArray, blocking: Boolean) = recorder.read(
-              buffer,
-              0,
-              buffer.size,
-              if (blocking) AudioRecord.READ_BLOCKING else AudioRecord.READ_NON_BLOCKING
-            )
-            override fun stop() {
-              if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop()
+          }
+          override suspend fun read(buffer: ByteArray, blocking: Boolean) = recorder.read(
+            buffer,
+            0,
+            buffer.size,
+            if (blocking) AudioRecord.READ_BLOCKING else AudioRecord.READ_NON_BLOCKING
+          )
+          override fun stop() {
+            if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop()
+          }
+          override fun release() {
+            try {
+              recorder.release()
+            } finally {
+              route.close()
             }
-            override fun release() {
-              try {
-                recorder.release()
-              } finally {
-                route.close()
-              }
-            }
-          },
-          file,
-          output
-        )
-        audio = recorder
-        pipe = output
-      } catch (error: Throwable) {
-        output.close()
-        throw error
-      }
+          }
+        },
+        file
+      )
+      audio = recorder
     } catch (error: Throwable) {
       recorder.release()
       throw error
@@ -125,17 +115,10 @@ internal class LiveVoiceRecorder(
   }
 
   suspend fun stop() {
-    val recording = capture
-    val output = pipe
-    try {
-      val selection = synchronized(this) { inputSelection }
-      selection?.cancel()
-      selection?.join()
-      recording?.stop()
-    } finally {
-      // Recognition can start after Stop and still needs the captured PCM pipe.
-      if (recording?.hasStarted != true) output?.close()
-    }
+    val selection = synchronized(this) { inputSelection }
+    selection?.cancel()
+    selection?.join()
+    capture?.stop()
   }
 
   fun status() = mapOf(
@@ -182,17 +165,16 @@ internal class LiveVoiceRecorder(
     inputSelection?.cancel()
   }
 
-  suspend fun transcribe(uri: String, client: MlKitSpeechClient): String {
+  suspend fun transcribe(uri: String, run: suspend (LivePcmCapture) -> String): String {
     check(this.uri == uri && !inferenceStarted) { "The voice recording is no longer available." }
     inferenceStarted = true
-    return client.transcribeLive(requireNotNull(capture), requireNotNull(pipe))
+    return run(requireNotNull(capture))
   }
 
   override fun sharedObjectDidRelease() {
     super.sharedObjectDidRelease()
     cancelInputSelection()
     capture?.abort()
-    pipe?.close()
     onRelease(id)
   }
 }
