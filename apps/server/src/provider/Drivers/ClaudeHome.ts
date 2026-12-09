@@ -175,16 +175,26 @@ export const makeClaudeCapabilitiesCacheKey = Effect.fn("makeClaudeCapabilitiesC
   },
 );
 
-// Single quotes keep the path literal in both shells; only the quote itself needs escaping.
-const claudeLoginCommand = (configDir: string | undefined, platform: NodeJS.Platform): string => {
-  if (configDir === undefined) return "claude auth login";
-  return platform === "win32"
-    ? `$env:CLAUDE_CONFIG_DIR='${configDir.replaceAll("'", "''")}'; claude auth login`
-    : `CLAUDE_CONFIG_DIR='${configDir.replaceAll("'", "'\\''")}' claude auth login`;
+const posixLoginCommand = (configDir: string) =>
+  `CLAUDE_CONFIG_DIR='${configDir.replaceAll("'", "'\\''")}' claude auth login`;
+
+// Callers pass an absolute configDir: a relative one would resolve against the user's shell cwd.
+// Windows users may be in any of three shells, so the message gives one labeled command per shell.
+const claudeLoginInstructions = (
+  configDir: string | undefined,
+  platform: NodeJS.Platform,
+): string => {
+  if (configDir === undefined) return "run `claude auth login`";
+  if (platform !== "win32") return `run \`${posixLoginCommand(configDir)}\``;
+  return [
+    `run the command for your shell: PowerShell \`$env:CLAUDE_CONFIG_DIR='${configDir.replaceAll("'", "''")}'; claude auth login\``,
+    `Command Prompt \`set "CLAUDE_CONFIG_DIR=${configDir}" && claude auth login\``,
+    `Git Bash \`${posixLoginCommand(configDir)}\``,
+  ].join(", ");
 };
 
 export const claudeSignedOutMessage = (input: {
   readonly configDir: string | undefined;
   readonly platform: NodeJS.Platform;
 }): string =>
-  `Claude could not authenticate. Sign in to Claude Code in this provider's settings, or run \`${claudeLoginCommand(input.configDir, input.platform)}\` on this environment's machine, then start a new thread. For API-key authentication, check this instance's configured credentials.`;
+  `Claude could not authenticate. Sign in to Claude Code in this provider's settings, or ${claudeLoginInstructions(input.configDir, input.platform)} on this environment's machine, then start a new thread. For API-key authentication, check this instance's configured credentials.`;

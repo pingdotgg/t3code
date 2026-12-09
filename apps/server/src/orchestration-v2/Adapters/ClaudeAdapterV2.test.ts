@@ -8008,8 +8008,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
 
   it.effect("names an expired Claude login instead of the terminal API error", () =>
     Effect.gen(function* () {
-      const configDir = "/synthetic/Claude config";
-      const cwd = "/synthetic/project";
+      // A relative CLAUDE_CONFIG_DIR resolves against the thread cwd, as the Claude process does.
+      const configDir = "Claude config";
+      const cwd = NodePath.resolve("/synthetic/project");
       const harness = yield* makeWakeHarnessWithOptions({
         environment: { CLAUDE_CONFIG_DIR: configDir },
       });
@@ -8045,8 +8046,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       assert.equal(terminal.status, "failed");
       if (terminal.status !== "failed") return;
       assert.include(terminal.failure.message, "claude auth login`");
-      assert.include(terminal.failure.message, `CLAUDE_CONFIG_DIR='${configDir}'`);
-      assert.notInclude(terminal.failure.message, cwd);
+      assert.include(terminal.failure.message, NodePath.join(cwd, configDir));
       assert.notInclude(terminal.failure.message, "repeated API errors");
     }).pipe(
       Effect.provide(

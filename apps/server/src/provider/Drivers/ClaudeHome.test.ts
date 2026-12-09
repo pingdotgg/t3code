@@ -112,6 +112,23 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
       expect(message).not.toContain("\\\\");
     });
 
+    it("gives a labeled command for each Windows shell", () => {
+      const message = claudeSignedOutMessage({
+        configDir: "C:\\Users\\me\\.claude-second",
+        platform: "win32",
+      });
+
+      expect(message).toContain(
+        "PowerShell `$env:CLAUDE_CONFIG_DIR='C:\\Users\\me\\.claude-second'; claude auth login`",
+      );
+      expect(message).toContain(
+        'Command Prompt `set "CLAUDE_CONFIG_DIR=C:\\Users\\me\\.claude-second" && claude auth login`',
+      );
+      expect(message).toContain(
+        "Git Bash `CLAUDE_CONFIG_DIR='C:\\Users\\me\\.claude-second' claude auth login`",
+      );
+    });
+
     it("gives one copyable command that sets CLAUDE_CONFIG_DIR and runs claude auth login", () => {
       const message = claudeSignedOutMessage({
         configDir: "/home/me/.claude-second",
