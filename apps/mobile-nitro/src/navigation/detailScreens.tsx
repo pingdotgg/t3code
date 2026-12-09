@@ -11,6 +11,7 @@ import { ThreadFileScreen } from "../features/files/FileScreen.tsx";
 import { ThreadFilesScreen } from "../features/files/FilesScreen.tsx";
 import { IssueEditScreen } from "../features/issues/IssueEditScreen.tsx";
 import { IssueFilterSearchScreen } from "../features/issues/IssueFilterSearchScreen.tsx";
+import { IssueTransitionScreen } from "../features/issues/IssueTransitionScreen.tsx";
 import { IssueAssigneesScreen, IssueLabelsScreen } from "../features/issues/IssuePickerScreens.tsx";
 import { IssueScreen } from "../features/issues/IssueScreen.tsx";
 import { NewChatBranchScreen } from "../features/newChat/NewChatBranchScreen.tsx";
@@ -350,6 +351,11 @@ export function detailScreens(m: MessageResolver) {
         options={({ route }) => ({
           title: route.params.field === "title" ? m(msg("Edit title")) : m(msg("Edit description")),
         })}
+      />
+      <DetailStack.Screen
+        name="IssueTransition"
+        component={IssueTransitionScreen}
+        options={({ route }) => ({ title: route.params.transition.name })}
       />
       <DetailStack.Screen
         name="IssueLabels"

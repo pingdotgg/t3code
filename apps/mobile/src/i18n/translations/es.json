@@ -14118,5 +14118,9 @@
   "d9fe6b8a2f660e7b": "Un campo obligatorio requiere el editor de Jira. Completa esta transición en Jira.",
   "553b6ca4dea977db": "Aplicando…",
   "99b0242c710a400a": "Aplicar transición",
-  "70c19b23c2161635": "Abrir en Jira"
+  "70c19b23c2161635": "Abrir en Jira",
+  "77953b9f73d1dbbf": [["label"], " (obligatorio)"],
+  "280f5129804c69ed": [["label"], " (opcional)"],
+  "691b14e185d7e9c7": "Este campo requiere el editor de Jira.",
+  "870b09abd7c4e827": "Un campo obligatorio requiere el editor de Jira. Completa esta transición en Jira."
 }
