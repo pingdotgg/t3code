@@ -20,7 +20,6 @@ import { v2Projection } from "./orchestrationV2TestFixtures.ts";
 import {
   canResumeThread,
   deriveLatestThreadRun,
-  deriveProviderSubagentStatus,
   deriveProviderExtensionStatuses,
   deriveProviderExtensionWidgets,
   deriveResumableRunId,
