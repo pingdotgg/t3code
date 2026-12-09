@@ -733,32 +733,49 @@ describe("HostResources pressure on Linux", () => {
     ` 259       0 nvme0n1 81726 2 4612038 9201 70127 48 3015592 38291 0 ${busyMs} 47492 0 0 0 0 1288 0\n`;
   const nfsQueue = (length: number) =>
     `num_xprts=1\nnum_active=1\nnum_unique_destaddr=1\nqueue_len=${length}\n`;
+  const filesystems =
+    "nodev\tsysfs\nnodev\tproc\nnodev\ttmpfs\n\text4\nnodev\tnfs4\nnodev\tfuse\nnodev\t9p\n";
+  const mountinfo = (extra = "") =>
+    "24 1 259:2 / / rw,relatime shared:1 - ext4 /dev/nvme0n1p2 rw\n" +
+    "25 24 0:23 / /proc rw,nosuid shared:12 - proc proc rw\n" +
+    "36 24 0:52 / /mnt/projects rw,relatime shared:30 - nfs4 server:/export rw\n" +
+    "41 24 0:58 / /mnt/remote rw,nosuid,nodev shared:44 - fuse.sshfs user@server: rw,user_id=1000\n" +
+    extra;
+  const readable = { nfs: 0, fuse: ["0\n"], mounts: mountinfo() };
   // IO PSI as an idle io_uring waiter leaves it, read twice a second apart at first.
   it.effect.each([
+    { ...readable, name: "an idle disk and idle NFS and FUSE shares", busyMs: 1, expected: "none" },
+    { ...readable, name: "a busy disk", busyMs: 750, expected: "severe" },
     {
-      name: "an idle disk and an idle NFS share",
-      busyMs: 1,
-      nfs: 0,
-      fuse: ["0\n"],
-      expected: "none",
-    },
-    { name: "a busy disk", busyMs: 750, nfs: 0, fuse: ["0\n"], expected: "severe" },
-    {
+      ...readable,
       name: "an idle disk and an NFS server that stopped answering",
       busyMs: 1,
       nfs: 3,
-      fuse: ["0\n"],
       expected: "severe",
     },
     {
       // Another user's FUSE mount: its daemon may be the one stalled, and only its owner can tell.
+      ...readable,
       name: "an idle disk and a FUSE mount whose counter cannot be read",
       busyMs: 1,
-      nfs: 0,
       fuse: [],
       expected: "severe",
     },
-  ] as const)("grades stalled IO beside $name", ({ busyMs, nfs, fuse, expected }) =>
+    {
+      ...readable,
+      name: "an idle disk and a FUSE mount where fusectl is not mounted",
+      busyMs: 1,
+      fuse: undefined,
+      expected: "severe",
+    },
+    {
+      ...readable,
+      name: "an idle disk and a mount that counts its requests nowhere",
+      busyMs: 1,
+      mounts: mountinfo("52 24 0:61 / /mnt/host rw,relatime - 9p host rw,trans=virtio\n"),
+      expected: "severe",
+    },
+  ] as const)("grades stalled IO beside $name", ({ busyMs, nfs, fuse, mounts, expected }) =>
     Effect.gen(function* () {
       setup();
       const fiber = yield* Effect.forkChild((yield* HostResources.HostResources).readPressure);
@@ -770,8 +787,10 @@ describe("HostResources pressure on Linux", () => {
           "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
           "/proc/pressure/io": ["some avg10=78.00 avg60=80.00\nfull avg10=76.00 avg60=77.00\n"],
           "/proc/diskstats": [diskstats(20_000), diskstats(20_000 + busyMs)],
+          "/proc/filesystems": [filesystems],
+          "/proc/self/mountinfo": [mounts],
           "/sys/kernel/sunrpc/xprt-switches/switch-1/xprt_switch_info": [nfsQueue(nfs)],
-          "/sys/fs/fuse/connections/58/waiting": fuse,
+          ...(fuse ? { "/sys/fs/fuse/connections/58/waiting": fuse } : {}),
         }),
       ),
     ),

@@ -154,13 +154,75 @@ interface IoReading {
   readonly busyMs: ReadonlyMap<string, number>;
   /**
    * Requests a block device, an NFS or SMB server, or a FUSE daemon has yet to answer; null when
-   * one of those counters exists and cannot be read, so idle disks say nothing about the rest.
+   * a mounted filesystem's count cannot be read, so idle disks say nothing about the rest.
    */
   readonly inFlight: number | null;
 }
 
 const FUSE_CONNECTIONS = "/sys/fs/fuse/connections";
 const SUNRPC_TRANSPORTS = "/sys/kernel/sunrpc/xprt-switches";
+
+// Filesystems without a block device whose work is in memory or lands on other filesystems.
+const DEVICELESS_LOCAL_FS_TYPES = new Set([
+  "autofs",
+  "binder",
+  "binfmt_misc",
+  "bpf",
+  "cgroup",
+  "cgroup2",
+  "configfs",
+  "debugfs",
+  "devpts",
+  "devtmpfs",
+  "ecryptfs",
+  "efivarfs",
+  "fusectl",
+  "hugetlbfs",
+  "mqueue",
+  "nfsd",
+  "nsfs",
+  "overlay",
+  "proc",
+  "pstore",
+  "ramfs",
+  "rpc_pipefs",
+  "securityfs",
+  "selinuxfs",
+  "sysfs",
+  "tmpfs",
+  "tracefs",
+  "zfs",
+]);
+
+/**
+ * Where the mounted filesystems keep their unanswered requests, or null when one of them keeps
+ * them nowhere this can read (Ceph, 9p, a type not known here): then idle disks prove nothing.
+ */
+function parseStorageMounts(mountinfo: string, filesystems: string) {
+  const blockTypes = new Set(
+    filesystems.split("\n").flatMap((line) => {
+      const [nodev, type] = line.split("\t");
+      return nodev === "" && type ? [type] : [];
+    }),
+  );
+  const fuse = new Set<string>();
+  let nfs = false;
+  let smb = false;
+  let mounts = 0;
+  for (const line of mountinfo.split("\n")) {
+    const fields = line.split(" ");
+    const type = fields[fields.indexOf("-", 6) + 1];
+    if (fields.length < 9 || type === undefined) continue;
+    mounts++;
+    if (type === "fuse" || type === "fuseblk" || type.startsWith("fuse.")) {
+      // A FUSE connection is named by its device's minor number.
+      fuse.add(fields[2]?.split(":")[1] ?? "");
+    } else if (type === "nfs" || type === "nfs4") nfs = true;
+    else if (type === "cifs" || type === "smb3") smb = true;
+    else if (!blockTypes.has(type) && !DEVICELESS_LOCAL_FS_TYPES.has(type)) return null;
+  }
+  return mounts === 0 ? null : { fuse, nfs, smb };
+}
 
 function parseDiskstats(text: string) {
   const busyMs = new Map<string, number>();
@@ -701,37 +763,53 @@ const make = Effect.fn("makeHostResources")(function* () {
 
   const readFile = (path: string) => fs.readFileString(path).pipe(Effect.orElseSucceed(() => ""));
 
-  // A counter that does not exist (the module is not loaded, the mount just went away) counts
-  // none; one that cannot be read, as a FUSE connection another user mounted, is unknown.
-  const readCounter = (path: string, pattern: RegExp) =>
+  const readCounter = (path: string, pattern: RegExp, missing: 0 | null) =>
     fs.readFileString(path).pipe(
       Effect.map((text) => cgroupNumber(text, pattern)),
-      Effect.catch((error) => Effect.succeed(error.reason._tag === "NotFound" ? 0 : null)),
+      Effect.catch((error) => Effect.succeed(error.reason._tag === "NotFound" ? missing : null)),
     );
 
-  const readCounters = (directory: string, file: string, pattern: RegExp) =>
-    fs.readDirectory(directory).pipe(
-      Effect.flatMap(
-        Effect.forEach((entry) => readCounter(`${directory}/${entry}/${file}`, pattern), {
-          concurrency: MAX_IN_FLIGHT_PRIMARY_PROBES,
-        }),
-      ),
-      Effect.catch((error) => Effect.succeed(error.reason._tag === "NotFound" ? [] : [null])),
-    );
+  const listCounters = (directory: string) =>
+    fs
+      .readDirectory(directory)
+      .pipe(Effect.catch((error) => Effect.succeed(error.reason._tag === "NotFound" ? [] : null)));
 
   // Network and FUSE filesystems have no block device, so their unanswered requests are counted
-  // where each keeps them.
+  // where each keeps them. A mounted one whose counter is missing or unreadable (fusectl not
+  // mounted, a FUSE connection another user owns) makes the count unknown, not zero.
   const readIo = Effect.gen(function* () {
     const disks = parseDiskstats(yield* readFile("/proc/diskstats"));
     if (disks.busyMs.size === 0) return null;
+    const at = yield* Clock.currentTimeMillis;
+    const mounts = parseStorageMounts(
+      yield* readFile("/proc/self/mountinfo"),
+      yield* readFile("/proc/filesystems"),
+    );
+    const transports = mounts?.nfs ? yield* listCounters(SUNRPC_TRANSPORTS) : [];
+    // Listed too, so a connection mounted in another mount namespace is counted.
+    const connections = yield* listCounters(FUSE_CONNECTIONS);
+    if (mounts === null || transports === null || connections === null) {
+      return { at, busyMs: disks.busyMs, inFlight: null } satisfies IoReading;
+    }
     const counts = [
       disks.inFlight,
-      ...(yield* readCounters(SUNRPC_TRANSPORTS, "xprt_switch_info", /^queue_len=(\d+)$/m)),
-      ...(yield* readCounters(FUSE_CONNECTIONS, "waiting", /^(\d+)$/m)),
-      yield* readCounter("/proc/fs/cifs/Stats", /^Operations \(MIDs\): (\d+)$/m),
+      mounts.nfs && transports.length === 0 ? null : 0,
+      ...(yield* Effect.forEach(transports, (transport) =>
+        readCounter(`${SUNRPC_TRANSPORTS}/${transport}/xprt_switch_info`, /^queue_len=(\d+)$/m, 0),
+      )),
+      ...(yield* Effect.forEach(new Set([...connections, ...mounts.fuse]), (connection) =>
+        readCounter(
+          `${FUSE_CONNECTIONS}/${connection}/waiting`,
+          /^(\d+)$/m,
+          mounts.fuse.has(connection) ? null : 0,
+        ),
+      )),
+      mounts.smb
+        ? yield* readCounter("/proc/fs/cifs/Stats", /^Operations \(MIDs\): (\d+)$/m, null)
+        : 0,
     ];
     return {
-      at: yield* Clock.currentTimeMillis,
+      at,
       busyMs: disks.busyMs,
       inFlight: counts.reduce<number | null>(
         (sum, count) => (sum === null || count === null ? null : sum + count),
