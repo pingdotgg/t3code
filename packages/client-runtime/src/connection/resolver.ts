@@ -26,7 +26,7 @@ import {
   SshConnectionProfile,
 } from "./catalog.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
-import { GatewayAccess, pinGatewayProfile } from "./gateway.ts";
+import { GatewayAccess, pinGatewayProfile, probeGateway } from "./gateway.ts";
 import {
   credentialMissingError,
   environmentMismatchError,
@@ -128,6 +128,7 @@ const makePrimaryBroker = Effect.fn("clientRuntime.connection.broker.makePrimary
 const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")(function* () {
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
   const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+  const httpClient = yield* HttpClient.HttpClient;
 
   return Effect.fn("clientRuntime.connection.broker.bearer")(function* (
     entry: ConnectionCatalogEntry & { readonly target: BearerConnectionTarget },
@@ -160,6 +161,25 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
       }
       // Before the first request, so every one of them to this host rides the profile.
       pinGatewayProfile(profile.httpBaseUrl, profile.gateway.profileId);
+      // Asked with no T3 credential, the gateway shows its hand: a redirect, a login page or
+      // its own refusal all mean its sign-in ended, whatever the T3 credential is worth.
+      const probe = yield* probeGateway(profile.httpBaseUrl).pipe(
+        Effect.provideService(HttpClient.HttpClient, httpClient),
+      );
+      if (probe._tag === "SignInRequired") {
+        return yield* new ConnectionBlockedError({
+          reason: "authentication",
+          ...translatableDetail(msg("Your organization's sign-in is needed again.")),
+          hop: "server",
+          via: "direct",
+          failureCause: "gateway_sign_in_required",
+        });
+      }
+      yield* remote.rememberCheckedDescriptor(
+        profile.httpBaseUrl,
+        Option.some(probe.descriptor),
+        true,
+      );
     }
     if (profile.authorization === "t3-connect") {
       const authorized = yield* remote.authorizeDpop({
