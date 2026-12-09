@@ -605,6 +605,74 @@ it.effect("waitForThread can wait past an ended run for the thread's delegated w
   }),
 );
 
+it.effect("includes a restarted run that handled an owned delegated completion", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("thread:delegated-wait");
+    const projectId = ProjectId.make("project:delegated-wait");
+    const parent = RunId.make("parent");
+    const interrupted = RunId.make("interrupted");
+    const continuation = RunId.make("continuation");
+    const run = (id: RunId, ordinal: number, status: OrchestrationV2Run["status"]) => ({
+      id,
+      ordinal,
+      status,
+      userMessageId: MessageId.make(`start:${id}`),
+      startedAt: DateTime.makeUnsafe(ordinal * 1_000),
+      completedAt: DateTime.makeUnsafe(ordinal * 1_000 + 500),
+    });
+    const runs = [
+      run(parent, 1, "completed"),
+      run(interrupted, 2, "interrupted"),
+      { ...run(continuation, 3, "completed"), restartContinuationOfRunId: interrupted },
+    ];
+    const startMessage = {
+      id: MessageId.make("start:interrupted"),
+      runId: interrupted,
+      role: "user",
+      createdBy: "user",
+    };
+    const completionSteer = {
+      id: MessageId.make("completion-steer"),
+      runId: continuation,
+      role: "user",
+      delegatedCompletion: { parentRunId: parent, generation: 1, taskIds: [] },
+    };
+    const service = yield* ThreadManagementService.ThreadManagementService.pipe(
+      Effect.provide(
+        ThreadManagementService.layer.pipe(
+          Layer.provide(
+            Layer.mock(Orchestrator.OrchestratorV2)({
+              getThreadEventSequence: () => Effect.succeed(0),
+              restartContinuationPending: () => Effect.succeed(false),
+              delegatedTaskResultPending: () => Effect.succeed(false),
+              getThreadRecords: (_threadId, _fields, filter) =>
+                Effect.succeed({
+                  thread: { id: threadId, projectId, deletedAt: null },
+                  runs,
+                  messages: filter?.messageRunIds ? [startMessage, completionSteer] : [],
+                  subagents: [],
+                  providerThreads: [],
+                } as unknown as OrchestrationV2ThreadProjection),
+            }),
+          ),
+          Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+          Layer.provide(ServerSettings.layerTest()),
+          Layer.provide(layerReceiptsTest),
+        ),
+      ),
+    );
+    const result = yield* service.waitForThread({
+      projectId,
+      threadId,
+      runId: parent,
+      timeoutMs: 1_000,
+      untilDelegatedWorkSettled: true,
+    });
+    expect(result.timedOut).toBe(false);
+    expect(result.resultRun?.id).toBe(continuation);
+  }),
+);
+
 it.effect("a run's delegated work does not include a message queued behind it", () =>
   Effect.gen(function* () {
     const projectId = ProjectId.make("project:thread-management:wait-queued");
