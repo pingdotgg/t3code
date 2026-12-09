@@ -195,6 +195,7 @@ import {
   composerCloudDraftsAtom,
   createNewTaskDraft,
   createComposerDraftContextHistory,
+  findLocalComposerClipboardAttachment,
   setComposerDraftContext,
   decodePersistedComposerState,
   ensureComposerDraftsLoaded,
@@ -305,6 +306,7 @@ function modelReconciliationHarness(
     connectionPhaseAtom: () => Atom.make("connected" as const),
     snapshotAtom: () => snapshotAtom,
     hiddenThreadTagsAtom: () => Atom.make(null),
+    threadGroupsEnabledAtom: () => Atom.make(true),
   });
   const selectedShell = shells.threadShellAtom({ environmentId, threadId: selectedThreadId });
   onTestFinished(registry.mount(selectedShell));
@@ -425,6 +427,11 @@ describe("mobile composer drafts", () => {
           { ...file, uploadedAttachmentId: undefined, uploadEnvironmentId: undefined },
         ]);
         changeText("");
+        const environmentId = EnvironmentId.make("environment");
+        expect(
+          findLocalComposerClipboardAttachment([environmentId], environmentId, "pending-upload")
+            ?.id,
+        ).toBe(file.id);
       } finally {
         history.dispose();
       }
