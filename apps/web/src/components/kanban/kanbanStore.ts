@@ -139,6 +139,13 @@ interface KanbanStoreState {
   readonly mergeRequestFeedback: Readonly<Record<string, KanbanMergeRequestFeedback>>;
   addMergeRequestFeedback: (url: string, feedback: KanbanMergeRequestFeedback) => void;
   clearMergeRequestFeedback: (urls: ReadonlyArray<string>) => void;
+  /** What happened to the user's work, newest first, for the board's Activity tab. */
+  readonly activity: ReadonlyArray<KanbanActivityEntry>;
+  /** When the user last opened the Activity tab. */
+  readonly activitySeenAt: string | null;
+  recordActivity: (entry: Omit<KanbanActivityEntry, "id" | "at">) => void;
+  markActivitySeen: () => void;
+  clearActivity: () => void;
   /** Groups the user made in the sidebar; a thread sits in one group at most. */
   readonly sidebarGroups: ReadonlyArray<SidebarThreadGroup>;
   createSidebarGroup: (name: string, threadKeys: ReadonlyArray<string>) => void;
@@ -236,6 +243,51 @@ function decodeCoordinator(value: unknown): KanbanCoordinatorRef | null {
   const { environmentId, threadId, draftId } = value as Record<string, unknown>;
   if (typeof environmentId !== "string" || typeof threadId !== "string") return null;
   return { environmentId, threadId, draftId: typeof draftId === "string" ? draftId : null };
+}
+
+export type KanbanActivityKind = "feedback" | "done" | "needs-you" | "failed" | "moved";
+
+export interface KanbanActivityEntry {
+  readonly id: string;
+  readonly at: string;
+  readonly kind: KanbanActivityKind;
+  /** The thread, card or request the entry is about. */
+  readonly title: string;
+  readonly text: string;
+  readonly threadKey?: string;
+  readonly url?: string;
+}
+
+const MAX_ACTIVITY = 200;
+const ACTIVITY_KINDS: ReadonlyArray<string> = ["feedback", "done", "needs-you", "failed", "moved"];
+
+function decodeActivity(value: unknown): KanbanActivityEntry[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((raw: unknown) => {
+    if (typeof raw !== "object" || raw === null) return [];
+    const { id, at, kind, title, text, threadKey, url } = raw as Record<string, unknown>;
+    if (
+      typeof id !== "string" ||
+      typeof at !== "string" ||
+      typeof kind !== "string" ||
+      !ACTIVITY_KINDS.includes(kind) ||
+      typeof title !== "string" ||
+      typeof text !== "string"
+    ) {
+      return [];
+    }
+    return [
+      {
+        id,
+        at,
+        kind: kind as KanbanActivityKind,
+        title,
+        text,
+        ...(typeof threadKey === "string" ? { threadKey } : {}),
+        ...(typeof url === "string" ? { url } : {}),
+      },
+    ];
+  });
 }
 
 export interface SidebarThreadGroup {
@@ -456,6 +508,8 @@ export const useKanbanStore = create<KanbanStoreState>()(
       authoredSnapshots: {},
       mergeRequestFeedback: {},
       sidebarGroups: [],
+      activity: [],
+      activitySeenAt: null,
       assistantModel: null,
       assistantThreads: {},
       setCoordinator: (coordinator) => set({ coordinator }),
@@ -464,6 +518,15 @@ export const useKanbanStore = create<KanbanStoreState>()(
       setReviewPromptTemplate: (template) =>
         set({ reviewPromptTemplate: decodeTemplate(template) }),
       setAuthoredSnapshots: (authoredSnapshots) => set({ authoredSnapshots }),
+      recordActivity: (entry) =>
+        set((state) => ({
+          activity: [
+            { ...entry, id: randomUUID(), at: new Date().toISOString() },
+            ...state.activity,
+          ].slice(0, MAX_ACTIVITY),
+        })),
+      markActivitySeen: () => set({ activitySeenAt: new Date().toISOString() }),
+      clearActivity: () => set({ activity: [] }),
       createSidebarGroup: (name, threadKeys) =>
         set((state) => ({
           sidebarGroups: [
@@ -658,6 +721,8 @@ export const useKanbanStore = create<KanbanStoreState>()(
           authoredSnapshots: decodeAuthoredSnapshots(value.authoredSnapshots),
           mergeRequestFeedback: decodeFeedback(value.mergeRequestFeedback),
           sidebarGroups: decodeSidebarGroups(value.sidebarGroups),
+          activity: decodeActivity(value.activity),
+          activitySeenAt: typeof value.activitySeenAt === "string" ? value.activitySeenAt : null,
           assistantModel: decodeAssistantModel(value.assistantModel),
           assistantThreads: decodeAssistantThreads(value.assistantThreads),
         };
@@ -677,6 +742,8 @@ export const useKanbanStore = create<KanbanStoreState>()(
           authoredSnapshots: decodeAuthoredSnapshots(value.authoredSnapshots),
           mergeRequestFeedback: decodeFeedback(value.mergeRequestFeedback),
           sidebarGroups: decodeSidebarGroups(value.sidebarGroups),
+          activity: decodeActivity(value.activity),
+          activitySeenAt: typeof value.activitySeenAt === "string" ? value.activitySeenAt : null,
           assistantModel: decodeAssistantModel(value.assistantModel),
           assistantThreads: decodeAssistantThreads(value.assistantThreads),
         };
@@ -693,6 +760,8 @@ export const useKanbanStore = create<KanbanStoreState>()(
         authoredSnapshots,
         mergeRequestFeedback,
         sidebarGroups,
+        activity,
+        activitySeenAt,
         assistantModel,
         assistantThreads,
       }) => ({
@@ -707,6 +776,8 @@ export const useKanbanStore = create<KanbanStoreState>()(
         authoredSnapshots,
         mergeRequestFeedback,
         sidebarGroups,
+        activity,
+        activitySeenAt,
         assistantModel,
         assistantThreads,
       }),

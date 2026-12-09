@@ -45,7 +45,7 @@ import {
   type ThreadNotificationObservation,
 } from "./ThreadNotificationCoordinator.logic";
 import { toastManager } from "./ui/toast";
-import { isKanbanAssistantThread } from "./kanban/kanbanStore";
+import { isKanbanAssistantThread, useKanbanStore } from "./kanban/kanbanStore";
 
 interface NotificationState extends ThreadNotificationObservation {
   readonly raw: OrchestrationV2ThreadShell;
@@ -184,6 +184,12 @@ export function startThreadNotifications(
               : status === "request"
                 ? m(msg("Guest request"))
                 : m(msg("Input needed"));
+    useKanbanStore.getState().recordActivity({
+      kind: kind === "completion" ? "done" : status === "failed" ? "failed" : "needs-you",
+      title: thread.title,
+      text: title,
+      threadKey: `${environmentId}:${thread.id}`,
+    });
     if (hasNotificationSound(mode)) {
       void playNotificationSound(kind, () =>
         hasNotificationSound(getClientSettings().notificationMode),

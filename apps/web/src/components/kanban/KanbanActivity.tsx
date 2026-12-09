@@ -1,0 +1,103 @@
+import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
+import { useNavigate } from "@tanstack/react-router";
+import { T, useGT } from "gt-react";
+import {
+  ArrowRightLeftIcon,
+  CircleAlertIcon,
+  CircleCheckIcon,
+  MessageCircleQuestionIcon,
+  MessageSquareIcon,
+} from "lucide-react";
+
+import { cn } from "~/lib/utils";
+import { RelativeTime } from "../RelativeTime";
+import { Button } from "../ui/button";
+import { type KanbanActivityKind, useKanbanStore } from "./kanbanStore";
+
+const KIND_ICON = {
+  feedback: MessageSquareIcon,
+  done: CircleCheckIcon,
+  "needs-you": MessageCircleQuestionIcon,
+  failed: CircleAlertIcon,
+  moved: ArrowRightLeftIcon,
+} satisfies Record<KanbanActivityKind, unknown>;
+
+const KIND_TONE: Record<KanbanActivityKind, string> = {
+  feedback: "text-info-foreground",
+  done: "text-success-foreground",
+  "needs-you": "text-warning-foreground",
+  failed: "text-destructive-foreground",
+  moved: "text-muted-foreground",
+};
+
+/** Count of entries the user has not seen on the Activity tab. */
+export function useUnseenActivityCount(): number {
+  return useKanbanStore((state) => {
+    const seenAt = state.activitySeenAt;
+    if (seenAt === null) return state.activity.length;
+    return state.activity.filter((entry) => entry.at > seenAt).length;
+  });
+}
+
+/** Everything that happened to the user's work, newest first; each entry opens what it is about. */
+export function KanbanActivity() {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const activity = useKanbanStore((state) => state.activity);
+  const clearActivity = useKanbanStore((state) => state.clearActivity);
+  const open = (entry: (typeof activity)[number]) => {
+    const threadRef = entry.threadKey === undefined ? null : parseScopedThreadKey(entry.threadKey);
+    if (threadRef !== null) {
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId: threadRef.environmentId, threadId: threadRef.threadId },
+      });
+      return;
+    }
+    if (entry.url !== undefined) window.open(entry.url, "_blank", "noopener,noreferrer");
+  };
+  if (activity.length === 0) {
+    return (
+      <p className="p-6 text-sm text-muted-foreground">
+        <T>
+          Nothing yet. Feedback on your merge requests, finished runs, threads waiting for you and
+          cards you move show up here.
+        </T>
+      </p>
+    );
+  }
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex justify-end px-3 pt-2">
+        <Button size="xs" variant="ghost" onClick={clearActivity}>
+          <T>Clear</T>
+        </Button>
+      </div>
+      <ol className="min-h-0 flex-1 overflow-y-auto px-3 pb-3" aria-label={gt`Activity`}>
+        {activity.map((entry) => {
+          const Icon = KIND_ICON[entry.kind];
+          const clickable = entry.threadKey !== undefined || entry.url !== undefined;
+          return (
+            <li key={entry.id} className="border-b last:border-b-0">
+              <button
+                type="button"
+                disabled={!clickable}
+                onClick={() => open(entry)}
+                className="flex w-full items-start gap-3 px-1 py-2.5 text-left enabled:hover:bg-accent/50"
+              >
+                <Icon aria-hidden className={cn("mt-0.5 size-4 shrink-0", KIND_TONE[entry.kind])} />
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate text-sm text-foreground">{entry.title}</span>
+                  <span className="text-xs text-muted-foreground">{entry.text}</span>
+                </span>
+                <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                  <RelativeTime timestamp={entry.at} />
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}

@@ -57,6 +57,16 @@ export function MergeRequestFeedbackCoordinator() {
     useKanbanStore
       .getState()
       .addMergeRequestFeedback(entry.url, { at: new Date().toISOString(), text });
+    const linked = threads.find((candidate) =>
+      candidate.pullRequests.some((link) => link.url === entry.url),
+    );
+    useKanbanStore.getState().recordActivity({
+      kind: text.includes(gt`Pipeline failed`) ? "failed" : "feedback",
+      title: entry.title,
+      text,
+      url: entry.url,
+      ...(linked === undefined ? {} : { threadKey: `${linked.environmentId}:${linked.id}` }),
+    });
     if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
     try {
       const notification = new Notification(entry.title, { body: text, silent: false });

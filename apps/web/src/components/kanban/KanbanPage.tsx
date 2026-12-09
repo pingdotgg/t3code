@@ -57,6 +57,7 @@ import {
   ThreadFacts,
   WatchButton,
 } from "./KanbanCardDetails";
+import { KanbanActivity, useUnseenActivityCount } from "./KanbanActivity";
 import { KanbanBoardAssistant } from "./KanbanBoardAssistant";
 import { startKanbanHistory } from "./kanbanHistory";
 import { KanbanHistoryControls } from "./KanbanHistoryControls";
@@ -153,6 +154,10 @@ export function KanbanPage() {
   const labels = useColumnLabels();
   const [dropTarget, setDropTarget] = useState<KanbanColumnId | null>(null);
   const [showArchived, setShowArchived] = useState(false);
+  const [view, setView] = useState<"board" | "activity">("board");
+  const unseenActivity = useUnseenActivityCount();
+  const markActivitySeen = useKanbanStore((state) => state.markActivitySeen);
+  const recordActivity = useKanbanStore((state) => state.recordActivity);
   const [composing, setComposing] = useState<{
     readonly column: KanbanColumnId;
     readonly kind: KanbanCardKind | null;
@@ -162,8 +167,21 @@ export function KanbanPage() {
     event.preventDefault();
     setDropTarget(null);
     const key = event.dataTransfer.getData(DRAG_MIME);
-    if (key.startsWith("card:") || key.startsWith("thread:") || key.startsWith("review:"))
-      moveCard(key as KanbanCardKey, column);
+    if (!key.startsWith("card:") && !key.startsWith("thread:") && !key.startsWith("review:"))
+      return;
+    const card = KANBAN_COLUMNS.flatMap((id) => board.columns[id]).find(
+      (candidate) => candidate.key === key,
+    );
+    moveCard(key as KanbanCardKey, column);
+    if (card !== undefined && card.column !== column) {
+      recordActivity({
+        kind: "moved",
+        title: card.manual?.title ?? card.thread?.title ?? card.review?.title ?? "",
+        text: gt`Moved to ${{ column: labels[column] }}`,
+        ...(card.thread === null ? {} : { threadKey: threadKeyOf(card.thread) }),
+        ...(card.review === null ? {} : { url: card.review.url }),
+      });
+    }
   };
 
   return (
@@ -173,37 +191,74 @@ export function KanbanPage() {
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
       <WorkspacePageHeader electron={isElectron} className="border-b">
-        <h1 className="flex-1 truncate text-sm font-medium">
-          <T>Board</T>
-        </h1>
-        <KanbanHistoryControls />
-        <Button size="sm" variant="ghost" onClick={() => setShowArchived((value) => !value)}>
-          <ArchiveIcon />
-          {showArchived ? (
-            <T>Hide archived</T>
-          ) : (
-            <T>
-              Archived (
-              <Var>
-                {board.archived.length + archivedThreadCards(overrides, board.archived).length}
-              </Var>
-              )
-            </T>
-          )}
-        </Button>
-        <NewCardMenu
-          trigger={<Button size="sm" />}
-          onPick={(kind) => {
-            setShowArchived(false);
-            setComposing({ column: "backlog", kind });
-          }}
-        >
-          <PlusIcon />
-          <T>New card</T>
-        </NewCardMenu>
+        <nav className="flex flex-1 items-center gap-4 text-sm" aria-label={gt`Home views`}>
+          <button
+            type="button"
+            aria-current={view === "board" ? "page" : undefined}
+            onClick={() => setView("board")}
+            className={cn(
+              "font-medium",
+              view === "board" ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <T>Board</T>
+          </button>
+          <button
+            type="button"
+            aria-current={view === "activity" ? "page" : undefined}
+            onClick={() => {
+              setView("activity");
+              markActivitySeen();
+            }}
+            className={cn(
+              "flex items-center gap-1.5 font-medium",
+              view === "activity"
+                ? "text-foreground"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <T>Activity</T>
+            {unseenActivity > 0 && view !== "activity" ? (
+              <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                {unseenActivity}
+              </span>
+            ) : null}
+          </button>
+        </nav>
+        {view === "board" ? (
+          <>
+            <KanbanHistoryControls />
+            <Button size="sm" variant="ghost" onClick={() => setShowArchived((value) => !value)}>
+              <ArchiveIcon />
+              {showArchived ? (
+                <T>Hide archived</T>
+              ) : (
+                <T>
+                  Archived (
+                  <Var>
+                    {board.archived.length + archivedThreadCards(overrides, board.archived).length}
+                  </Var>
+                  )
+                </T>
+              )}
+            </Button>
+            <NewCardMenu
+              trigger={<Button size="sm" />}
+              onPick={(kind) => {
+                setShowArchived(false);
+                setComposing({ column: "backlog", kind });
+              }}
+            >
+              <PlusIcon />
+              <T>New card</T>
+            </NewCardMenu>
+          </>
+        ) : null}
       </WorkspacePageHeader>
       <div className="flex min-h-0 flex-1 flex-col">
-        {showArchived ? (
+        {view === "activity" ? (
+          <KanbanActivity />
+        ) : showArchived ? (
           <ArchivedList cards={board.archived} />
         ) : (
           <div
