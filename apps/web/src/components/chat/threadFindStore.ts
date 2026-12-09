@@ -5,7 +5,6 @@ import type {
 } from "@t3tools/contracts";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { messageFindRange, messageFindWord } from "@t3tools/shared/paletteSearch";
-import { findThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 import { create } from "zustand";
 import type { ThemeAppearance } from "~/themePalette";
 import { rightPanelHostRef } from "../../rightPanelStore";
@@ -187,22 +186,12 @@ export function useThreadFindOpen(thread: ScopedThreadRef | null, enabled: boole
  * matches accents).
  */
 export function findForMessageMatch(
-  match: Pick<OrchestrationThreadSearchMatch, "snippet" | "messageId" | "occurrencesBefore">,
+  match: Pick<OrchestrationThreadSearchMatch, "snippet" | "messageId" | "occurrence">,
   query: string,
 ): PendingThreadFind {
   const { snippet, messageId } = match;
   const range = messageFindRange(snippet, query);
-  if (!range) {
-    const word = messageFindWord(query);
-    return messageId
-      ? { query: word, start: { entryId: messageId, occurrence: 0 } }
-      : { query: word };
-  }
-  const shown = snippet.slice(range.start, range.end);
-  if (!messageId) return { query: shown };
-  // Find counts every hit, inside words too: "café" after "décafé" is the second.
-  const occurrence =
-    (match.occurrencesBefore ?? 0) +
-    findThreadSearchOccurrences(snippet, shown).filter((offset) => offset < range.start).length;
-  return { query: shown, start: { entryId: messageId, occurrence } };
+  const find = range ? snippet.slice(range.start, range.end) : messageFindWord(query);
+  if (!messageId) return { query: find };
+  return { query: find, start: { entryId: messageId, occurrence: match.occurrence ?? 0 } };
 }

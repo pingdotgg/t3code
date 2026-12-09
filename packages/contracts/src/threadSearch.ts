@@ -45,10 +45,10 @@ export const OrchestrationThreadSearchMatch = Schema.Struct({
   /** The message the snippet is from. Older servers omit it. */
   messageId: Schema.optionalKey(MessageId),
   /**
-   * How often the text find opens on in the snippet appears in the message
-   * before the snippet starts, so find opens on the snippet's hit. Omitted when none.
+   * Which hit in the message, as find counts them, is the one the snippet
+   * shows, so find opens on it. Omitted for the first hit or when unknown.
    */
-  occurrencesBefore: Schema.optionalKey(PositiveInt),
+  occurrence: Schema.optionalKey(PositiveInt),
 });
 export type OrchestrationThreadSearchMatch = typeof OrchestrationThreadSearchMatch.Type;
 

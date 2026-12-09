@@ -36,7 +36,11 @@ import {
   type ThreadSearchSubject,
 } from "@t3tools/shared/paletteSearch";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
-import { findThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
+import { searchableMessageSegments } from "@t3tools/shared/threadFindText";
+import {
+  countThreadSearchOccurrences,
+  findThreadSearchOccurrences,
+} from "@t3tools/shared/threadSearch";
 import {
   unaccentedMessageSearchText,
   indexedMessageCondition,
@@ -372,19 +376,39 @@ export function buildSearchSnippet(
   return `${start > 0 ? "…" : ""}${shown.slice(0, end)}${cut ? "…" : ""}`;
 }
 
-/** Hits of the text find opens on in `snippet` that the snippet cut off before it. */
-function occurrencesBeforeSnippet(
+/**
+ * Which of the message's find hits the snippet shows, counted the way find
+ * counts them. Find counts the rendered message, which hides some markdown
+ * (fence info, file paths shown as labels), so the index is 0 (main's start)
+ * unless the raw text and the render agree on how many hits there are.
+ */
+function snippetFindOccurrence(
+  message: { readonly source: OrchestrationThreadSearchSource; readonly text: string },
   text: string,
   snippetStart: number,
   snippet: string,
   query: string,
 ): number {
   const range = messageFindRange(snippet, query);
-  if (range === null || snippetStart === 0) return 0;
-  // Scan the whole message: a hit that starts before the snippet and runs into it is cut off too.
-  return findThreadSearchOccurrences(text, snippet.slice(range.start, range.end)).filter(
-    (offset) => offset < snippetStart,
-  ).length;
+  if (range === null) return 0;
+  const shown = snippet.slice(range.start, range.end);
+  const offsets = findThreadSearchOccurrences(text, shown);
+  // A hit that starts before the snippet and runs into it is cut off too.
+  const occurrence =
+    offsets.filter((offset) => offset < snippetStart).length +
+    findThreadSearchOccurrences(snippet, shown).filter((offset) => offset < range.start).length;
+  if (occurrence === 0) return 0;
+  // Find resolves relative file paths against the thread's folder; any folder gives the same labels.
+  const rendered =
+    searchableMessageSegments(
+      { role: message.source, text: message.text, streaming: false },
+      "/",
+    ) ?? [];
+  const renderedHits = rendered.reduce(
+    (sum, segment) => sum + countThreadSearchOccurrences(segment, shown),
+    0,
+  );
+  return renderedHits === offsets.length ? occurrence : 0;
 }
 
 // Filter hidden subagents and side chats before the hit limit; JS checks word starts and ranking.
@@ -812,12 +836,7 @@ export const make = Effect.gen(function* () {
       matches: ranked.slice(0, limit).map(({ row, text, quality, offset }) => {
         const snippetStart = searchSnippetStart(text, offset);
         const snippet = buildSearchSnippet(text, offset, snippetStart);
-        const occurrencesBefore = occurrencesBeforeSnippet(
-          text,
-          snippetStart,
-          snippet,
-          input.query,
-        );
+        const occurrence = snippetFindOccurrence(row, text, snippetStart, snippet, input.query);
         return {
           hits: hitCount(row.threadId),
           threadId: row.threadId,
@@ -827,7 +846,7 @@ export const make = Effect.gen(function* () {
           snippet,
           messageCreatedAt: row.messageCreatedAt,
           quality,
-          ...(occurrencesBefore > 0 ? { occurrencesBefore } : {}),
+          ...(occurrence > 0 ? { occurrence } : {}),
         };
       }),
     };

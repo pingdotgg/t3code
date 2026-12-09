@@ -102,11 +102,9 @@ describe("findForMessageMatch", () => {
     }
   });
 
-  it("opens on the snippet's hit, counting the hits before it", () => {
-    const find = findForMessageMatch(
-      { snippet: "…the authentication flow, then the auth flow.", messageId, occurrencesBefore: 2 },
-      "auth",
-    );
+  it("opens on the hit the server found the snippet's at", () => {
+    const snippet = "…the authentication flow, then the auth flow.";
+    const find = findForMessageMatch({ snippet, messageId, occurrence: 3 }, "auth");
     expect(find).toEqual({ query: "auth", start: { entryId: messageId, occurrence: 3 } });
   });
 });

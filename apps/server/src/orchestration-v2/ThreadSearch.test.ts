@@ -326,6 +326,12 @@ it.layer(layerTest)("ThreadSearch", (it) => {
           message(parent, "queue", "assistant", "prebuild queue, and then the build queue."),
           message(
             parent,
+            "path",
+            "assistant",
+            "I changed `apps/web/src/usersession/login.ts` and the tests around it, nothing else. Then fix the session flow.",
+          ),
+          message(
+            parent,
             "webhook",
             "assistant",
             "Run it with https://relay.test/v1/hooks/0123456789abcdef/scheduled-task:7f3a9c1e/whk_secretvalue",
@@ -354,7 +360,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       assert.deepEqual(
         (yield* search.search({ query: "auth" })).matches.map((match) => [
           match.snippet,
-          match.occurrencesBefore,
+          match.occurrence,
         ]),
         [["…anything else in the auth flow.", 1]],
       );
@@ -362,9 +368,17 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       assert.deepEqual(
         (yield* search.search({ query: "build queue" })).matches.map((match) => [
           match.snippet,
-          match.occurrencesBefore,
+          match.occurrence,
         ]),
         [["…queue, and then the build queue.", 1]],
+      );
+      // Find shows the path as "login.ts", so it sees one "session", not two.
+      assert.deepEqual(
+        (yield* search.search({ query: "session" })).matches.map((match) => [
+          match.snippet,
+          match.occurrence,
+        ]),
+        [["…else. Then fix the session flow.", undefined]],
       );
       // "ab" alone cannot use the index; with a longer token it narrows the hits.
       assert.deepEqual((yield* search.search({ query: "ab" })).matches, []);
