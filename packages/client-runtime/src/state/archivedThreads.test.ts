@@ -78,4 +78,40 @@ describe("archived delegated tasks follow their parent on another machine", () =
     expect(taskSnapshot?.snapshot.threads.length).toBe(tasks);
     registry.dispose();
   });
+
+  it("uses local archived snapshots without consulting remote RPC snapshot atoms when provided", () => {
+    const deletedEnvId = EnvironmentId.make("env-deleted-sandbox");
+    const archivedThread = {
+      ...v2ThreadShell,
+      id: ThreadId.make("thread-archived-local"),
+      archivedAt: v2ThreadShell.createdAt,
+    };
+    const localSnapshot: OrchestrationV2ArchivedShellSnapshot = {
+      schemaVersion: 1,
+      snapshotSequence: 9,
+      projects: [v2Project],
+      threads: [archivedThread],
+    };
+
+    const snapshotsAtom = createArchivedThreadSnapshotsAtomFamily<Error>({
+      getSnapshotAtom: () =>
+        Atom.make(
+          AsyncResult.fail<Error, OrchestrationV2ArchivedShellSnapshot>(new Error("offline")),
+        ),
+      getLocalSnapshotAtom: (environmentId) =>
+        Atom.make(environmentId === deletedEnvId ? localSnapshot : null),
+      hiddenThreadTagsAtom: () => Atom.make(null),
+      hiddenThreadKeysAtom: Atom.make((): ReadonlySet<string> => new Set()),
+      liveThreadRefsAtom: Atom.make((): ReadonlyArray<ScopedThreadRef> => []),
+      anyEnvironmentHidingAtom: Atom.make(false),
+      labelPrefix: "test:local-archived-snapshots",
+    });
+
+    const registry = AtomRegistry.make();
+    const state = registry.get(snapshotsAtom(makeArchivedThreadsEnvironmentKey([deletedEnvId])));
+    expect(state.error).toBeNull();
+    expect(state.isLoading).toBe(false);
+    expect(state.snapshots).toEqual([{ environmentId: deletedEnvId, snapshot: localSnapshot }]);
+    registry.dispose();
+  });
 });

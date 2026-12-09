@@ -1697,13 +1697,23 @@ export function createEnvironmentThreadStateAtoms<R, E>(
     E
   >,
 ) {
+  const activeResumeCaches = new Map<string, ThreadResumeCache>();
   // Cache definitions must outlive collectible live-atom definitions. The
   // registry retains these nodes without retaining environment or RPC scopes.
   const resumeFamily = Atom.family((key: string) =>
-    Atom.make((): ThreadResumeCache => ({
-      snapshot: undefined,
-      owner: undefined,
-    })).pipe(
+    Atom.make((get): ThreadResumeCache => {
+      const cache: ThreadResumeCache = {
+        snapshot: undefined,
+        owner: undefined,
+      };
+      activeResumeCaches.set(key, cache);
+      get.addFinalizer(() => {
+        if (activeResumeCaches.get(key) === cache) {
+          activeResumeCaches.delete(key);
+        }
+      });
+      return cache;
+    }).pipe(
       Atom.setIdleTTL(THREAD_SNAPSHOT_IDLE_TTL_MS),
       Atom.withLabel(`environment-thread-resume:${key}`),
     ),
@@ -1731,6 +1741,12 @@ export function createEnvironmentThreadStateAtoms<R, E>(
   return {
     stateAtom: (environmentId: EnvironmentIdType, threadId: ThreadIdType) =>
       family(threadKey({ environmentId, threadId })),
+    evictThread: (environmentId: EnvironmentIdType, threadId: ThreadIdType) => {
+      const entry = activeResumeCaches.get(threadKey({ environmentId, threadId }));
+      if (entry === undefined) return;
+      entry.snapshot = undefined;
+      entry.owner = undefined;
+    },
   };
 }
 

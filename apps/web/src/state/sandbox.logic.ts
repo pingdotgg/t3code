@@ -65,6 +65,8 @@ export {
 };
 
 export const SANDBOX_ENVIRONMENT_IDS_STORAGE_KEY = "t3code:sandbox-environment-ids:v1";
+export const DELETED_SANDBOX_ENVIRONMENT_IDS_STORAGE_KEY =
+  "t3code:deleted-sandbox-environment-ids:v1";
 export const LAST_USED_NON_SANDBOX_ENVIRONMENT_STORAGE_KEY =
   "t3code:last-used-non-sandbox-environment:v1";
 
@@ -93,19 +95,33 @@ function projectRepoIdentifier(project: EnvironmentProject): string | null {
 
 export function findDeletedSandboxEnvironmentIds(input: {
   readonly catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
-  readonly liveSandboxes: ReadonlyArray<Pick<SandboxEntry, "name" | "sshHost">>;
+  readonly liveSandboxes: ReadonlyArray<Pick<SandboxEntry, "name" | "sshHost" | "s3EnvironmentId">>;
   readonly hostEnvironmentId?: EnvironmentId | null;
+  readonly persistedSandboxIds?: ReadonlySet<EnvironmentId>;
 }): EnvironmentId[] {
   const liveNames = new Set(input.liveSandboxes.map((sandbox) => sandbox.name));
   const liveSshHosts = new Set(
     input.liveSandboxes.flatMap((sandbox) => (sandbox.sshHost ? [sandbox.sshHost] : [])),
   );
+  const liveEnvironmentIds = new Set(
+    input.liveSandboxes.flatMap((sandbox) =>
+      sandbox.s3EnvironmentId ? [sandbox.s3EnvironmentId as EnvironmentId] : [],
+    ),
+  );
   const deleted: EnvironmentId[] = [];
   for (const [environmentId, entry] of input.catalogEntries) {
     if (environmentId === input.hostEnvironmentId) continue;
-    const sandboxName = extractSandboxNameFromCatalogEntry(entry);
-    if (!sandboxName) continue;
-    if (!liveNames.has(sandboxName) && !liveSshHosts.has(`sbx-${sandboxName}`)) {
+    if (entry.target._tag === "PrimaryConnectionTarget") continue;
+    const extractedName = extractSandboxNameFromCatalogEntry(entry);
+    const isPersistedSandbox = input.persistedSandboxIds?.has(environmentId) === true;
+    if (extractedName === null && !isPersistedSandbox) continue;
+    const sandboxName =
+      extractedName ?? (isPersistedSandbox ? formatSandboxDisplayLabel(entry.target.label) : null);
+    const isLive =
+      liveEnvironmentIds.has(environmentId) ||
+      (sandboxName !== null &&
+        (liveNames.has(sandboxName) || liveSshHosts.has(`sbx-${sandboxName}`)));
+    if (!isLive) {
       deleted.push(environmentId);
     }
   }

@@ -139,6 +139,8 @@ export interface ThreadActionMenuState {
   readonly canMoveWorkspace?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
+  /** A thread on a deleted sandbox whose local cache can still be archived or deleted. */
+  readonly canLocalArchiveOrDelete?: boolean;
 }
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
@@ -175,6 +177,10 @@ export function isThreadTriageAction(action: string): boolean {
     action === "unsnooze" ||
     action.startsWith("snooze:")
   );
+}
+
+export function isThreadArchiveOrDeleteAction(action: string): boolean {
+  return action === "archive" || action === "delete";
 }
 
 /** Lists the groups to join. With none to join, the entry opens the dialog for a new group. */
@@ -406,7 +412,7 @@ export function buildThreadActionMenuItems(
       id: "archive",
       label: resolve(msg("Archive thread")),
       icon: "archive",
-      disabled: state.isRunning,
+      disabled: state.isRunning && state.canLocalArchiveOrDelete !== true,
       separatorBefore: true,
     },
     {
@@ -420,7 +426,8 @@ export function buildThreadActionMenuItems(
     ? items
     : items.map((item) =>
         threadActionRequiresOperate(item.id) &&
-        !(state.canTriage === true && isThreadTriageAction(item.id))
+        !(state.canTriage === true && isThreadTriageAction(item.id)) &&
+        !(state.canLocalArchiveOrDelete === true && isThreadArchiveOrDeleteAction(item.id))
           ? {
               ...item,
               disabled: true,

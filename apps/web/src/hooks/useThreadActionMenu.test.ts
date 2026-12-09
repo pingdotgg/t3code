@@ -24,6 +24,8 @@ const state = vi.hoisted(() => ({
   configLoaded: true,
   settledOverride: null as "settled" | "active" | null,
   canWakeSandbox: false,
+  isDeletedSandbox: false,
+  confirmResult: false,
   completed: deferred<void>(),
   show: vi.fn<
     (
@@ -76,6 +78,7 @@ vi.mock("../state/entities", () => ({
 }));
 vi.mock("../state/sandbox", () => ({
   canWakeSandboxEnvironment: () => state.canWakeSandbox,
+  isDeletedSandboxEnvironment: () => state.isDeletedSandbox,
 }));
 vi.mock("../state/threadWorkspace", () => ({
   openThreadWorkspaceDialog: () => recordEffect("move-workspace"),
@@ -99,7 +102,7 @@ vi.mock("../localApi", () => ({
     dialogs: {
       confirm: async () => {
         recordEffect("confirm");
-        return false;
+        return state.confirmResult;
       },
     },
   }),
@@ -189,6 +192,8 @@ beforeEach(() => {
   state.configLoaded = true;
   state.settledOverride = null;
   state.canWakeSandbox = false;
+  state.isDeletedSandbox = false;
+  state.confirmResult = false;
   state.completed = deferred<void>();
   state.show.mockReset().mockResolvedValue(null);
 });
@@ -212,5 +217,27 @@ describe("thread menu permissions", () => {
     createMenu().openMenu(position);
     const items = state.show.mock.calls[0]![0];
     expect(items.some((item) => item.id === "unsettle")).toBe(true);
+  });
+
+  it("enables and runs archive and delete on deleted sandboxes without operate scope", async () => {
+    state.configLoaded = false;
+    state.isDeletedSandbox = true;
+    state.confirmResult = true;
+    state.show.mockResolvedValueOnce("archive").mockResolvedValueOnce("delete");
+    createMenu().openMenu(position);
+    const items = state.show.mock.calls[0]![0];
+    expect(items.find((item) => item.id === "archive")?.disabled).toBe(false);
+    expect(items.find((item) => item.id === "delete")?.disabled).toBeFalsy();
+    expect(items.find((item) => item.id === "rename")?.disabled).toBe(true);
+    await state.completed.promise;
+    await Promise.resolve();
+    await Promise.resolve();
+
+    state.completed = deferred<void>();
+    createMenu().openMenu(position);
+    await state.completed.promise;
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(state.effects).toEqual(["confirm", "archiveThread", "confirm", "deleteThread"]);
   });
 });

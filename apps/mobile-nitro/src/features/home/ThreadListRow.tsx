@@ -301,6 +301,7 @@ export interface ThreadRowContext {
   readonly projectIconFallbacks: ReadonlyArray<EnvironmentProject> | undefined;
   readonly canOperate: boolean;
   readonly operateDenied: boolean;
+  readonly canLocalArchiveOrDelete: boolean;
   readonly environmentLabel: string | null;
   readonly machine: EnvironmentMachineKind | undefined;
   readonly providers: ReadonlyArray<ThreadListProvider> | undefined;
@@ -1147,8 +1148,9 @@ function ThreadListRowView(props: ThreadRowData) {
   const project = context.project;
   const canOperate = context.canOperate;
   const denied = context.operateDenied;
+  const canLocalArchiveOrDelete = context.canLocalArchiveOrDelete && !canOperate;
   // Until the host answers, only settle, snooze and their undo are offered: they can queue.
-  const triageOnly = !denied && !canOperate;
+  const triageOnly = !denied && !canOperate && !canLocalArchiveOrDelete;
 
   const regenerating = thread.titleRegeneration != null;
 
@@ -1163,8 +1165,8 @@ function ThreadListRowView(props: ThreadRowData) {
       snoozeGateNow,
       actions: resolveThreadListV2SwipeActions({
         variant,
-        settlementSupported: context.settlementSupported,
-        snoozeSupported: context.snoozeSupported,
+        settlementSupported: canLocalArchiveOrDelete ? false : context.settlementSupported,
+        snoozeSupported: canLocalArchiveOrDelete ? false : context.snoozeSupported,
         snoozable: canSnooze(thread, { now: snoozeGateNow }),
         snoozed: snoozedRow,
       }),
@@ -1296,6 +1298,28 @@ function ThreadListRowView(props: ThreadRowData) {
   };
 
   const menuItems = () => {
+    if (canLocalArchiveOrDelete) {
+      return [
+        {
+          id: "select",
+          title: m(msg({ context: "verb, enters multi-select mode for threads" })`Select`),
+          systemImage: "checkmark.circle",
+        },
+        { id: "copy-thread", title: m(msg("Copy thread")), systemImage: "text.bubble" },
+        { id: "copy-thread-id", title: m(msg("Copy thread ID")), systemImage: "doc.on.doc" },
+        {
+          id: "archive",
+          title: m(msg({ context: "verb, thread action" })`Archive`),
+          systemImage: "archivebox",
+        },
+        {
+          id: "delete",
+          title: m(msg({ context: "verb, thread action" })`Delete`),
+          systemImage: "trash",
+          destructive: true,
+        },
+      ];
+    }
     const { actions: swipeActions, snoozeGateNow } = resolveSwipeActions();
     const config = appAtomRegistry.get(environmentServerConfigsAtom).get(thread.environmentId);
     const sharePermitted = appAtomRegistry.get(
@@ -1342,7 +1366,9 @@ function ThreadListRowView(props: ThreadRowData) {
   };
 
   const canSwipe =
-    canOperate || (triageOnly && TRIAGE_ACTION_IDS.has(resolveSwipeActions().actions.primary));
+    canOperate ||
+    canLocalArchiveOrDelete ||
+    (triageOnly && TRIAGE_ACTION_IDS.has(resolveSwipeActions().actions.primary));
   const swipeActionSpecs = (): SwipeActionSpec[] => {
     if (!canSwipe) return [];
     const { actions: swipeActions, snoozeGateNow } = resolveSwipeActions();

@@ -16,6 +16,7 @@ import {
   type DeferredShellSnapshot,
 } from "./shellPullRequests.ts";
 import {
+  applyLocalShellThreadMutation,
   applyShellStreamEvent,
   applyShellStreamEvents,
   applyShellStreamEventsWithStatus,
@@ -466,4 +467,136 @@ describe("decodeShellSnapshotDeferringPullRequests with compact wire", () => {
         expect(replacedWithEmpty.threads[0]?.pullRequests).toEqual([]);
       }),
   );
+});
+
+describe("applyLocalShellThreadMutation", () => {
+  const later = DateTime.makeUnsafe(DateTime.toEpochMillis(v2Now) + 10_000);
+  const rootId = ThreadId.make("thread-root");
+  const sideChatId = ThreadId.make("thread-side");
+  const subagentId = ThreadId.make("thread-subagent");
+  const nestedSubagentId = ThreadId.make("thread-subagent-nested");
+  const forkId = ThreadId.make("thread-fork");
+  const siblingId = ThreadId.make("thread-sibling");
+
+  const makeRow = (
+    id: ThreadId,
+    overrides: Partial<typeof v2ThreadShell> = {},
+  ): typeof v2ThreadShell => ({
+    ...v2ThreadShell,
+    id,
+    lineage: { rootThreadId: id, parentThreadId: null, relationshipToParent: null },
+    ...overrides,
+  });
+
+  it("archives and unarchives a thread locally while clearing placement metadata on archive", () => {
+    const pinnedAt = v2Now;
+    const snoozedUntil = DateTime.makeUnsafe(DateTime.toEpochMillis(v2Now) + 60_000);
+    const active = makeRow(rootId, {
+      pinnedAt,
+      pinOrderKey: "a0",
+      snoozedAt: v2Now,
+      snoozedUntil,
+      activeOrderKey: "b0",
+      activeOrderAt: v2Now,
+      pendingRuntimeRequest: {
+        id: "req-1" as never,
+        kind: "permission",
+        createdAt: v2Now,
+      },
+    });
+    const other = makeRow(siblingId);
+    const seed = { ...v2ShellSnapshot, threads: [active, other], archivedThreads: [] };
+
+    const archived = applyLocalShellThreadMutation(seed, {
+      kind: "archive",
+      threadId: rootId,
+      at: later,
+    });
+    expect(archived.changed).toBe(true);
+    expect(archived.removedThreadIds).toEqual([rootId]);
+    expect(archived.snapshot.threads).toEqual([other]);
+    expect(archived.snapshot.archivedThreads).toHaveLength(1);
+    expect(archived.snapshot.archivedThreads[0]).toMatchObject({
+      id: rootId,
+      archivedAt: later,
+      updatedAt: later,
+      pinnedAt: null,
+      pinOrderKey: null,
+      snoozedAt: null,
+      snoozedUntil: null,
+      activeOrderKey: null,
+      activeOrderAt: null,
+      pendingRuntimeRequest: null,
+    });
+
+    const noopArchive = applyLocalShellThreadMutation(archived.snapshot, {
+      kind: "archive",
+      threadId: rootId,
+      at: later,
+    });
+    expect(noopArchive.changed).toBe(false);
+    expect(noopArchive.snapshot).toBe(archived.snapshot);
+
+    const restoredAt = DateTime.makeUnsafe(DateTime.toEpochMillis(later) + 5_000);
+    const unarchived = applyLocalShellThreadMutation(archived.snapshot, {
+      kind: "unarchive",
+      threadId: rootId,
+      at: restoredAt,
+    });
+    expect(unarchived.changed).toBe(true);
+    expect(unarchived.removedThreadIds).toEqual([]);
+    expect(unarchived.snapshot.archivedThreads).toEqual([]);
+    expect(unarchived.snapshot.threads.map((thread) => thread.id)).toEqual([siblingId, rootId]);
+    expect(unarchived.snapshot.threads[1]?.archivedAt).toBeNull();
+    expect(unarchived.snapshot.threads[1]?.updatedAt).toEqual(restoredAt);
+  });
+
+  it("cascades local deletion to side chats and subagents without deleting sibling forks", () => {
+    const root = makeRow(rootId);
+    const sideChat = makeRow(sideChatId, {
+      lineage: {
+        rootThreadId: rootId,
+        parentThreadId: rootId,
+        relationshipToParent: "fork",
+        sideChat: true,
+      },
+    });
+    const subagent = makeRow(subagentId, {
+      lineage: {
+        rootThreadId: rootId,
+        parentThreadId: rootId,
+        relationshipToParent: "subagent",
+      },
+    });
+    const nestedSubagent = makeRow(nestedSubagentId, {
+      lineage: {
+        rootThreadId: rootId,
+        parentThreadId: subagentId,
+        relationshipToParent: "subagent",
+      },
+    });
+    const fork = makeRow(forkId, {
+      lineage: {
+        rootThreadId: rootId,
+        parentThreadId: rootId,
+        relationshipToParent: "fork",
+      },
+    });
+    const seed = {
+      ...v2ShellSnapshot,
+      threads: [root, subagent, fork],
+      archivedThreads: [sideChat, nestedSubagent],
+    };
+
+    const deleted = applyLocalShellThreadMutation(seed, {
+      kind: "delete",
+      threadId: rootId,
+    });
+    expect(deleted.changed).toBe(true);
+    expect(new Set(deleted.removedThreadIds)).toEqual(
+      new Set([rootId, sideChatId, subagentId, nestedSubagentId]),
+    );
+    expect(deleted.snapshot.threads.map((thread) => thread.id)).toEqual([forkId]);
+    expect(deleted.snapshot.archivedThreads).toEqual([]);
+  });
 });

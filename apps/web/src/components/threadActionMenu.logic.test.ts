@@ -77,4 +77,18 @@ describe("buildThreadActionMenuItems", () => {
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
   });
+
+  it("keeps archive (even while running) and delete enabled for deleted sandboxes without operate scope", () => {
+    const items = buildThreadActionMenuItems({
+      ...baseState,
+      canOperate: false,
+      canTriage: false,
+      isRunning: true,
+      canLocalArchiveOrDelete: true,
+    });
+    expect(items.find((item) => item.id === "archive")?.disabled).toBe(false);
+    expect(items.find((item) => item.id === "delete")?.disabled).toBeFalsy();
+    expect(items.find((item) => item.id === "pin")?.disabled).toBe(true);
+    expect(items.find((item) => item.id === "rename")?.disabled).toBe(true);
+  });
 });

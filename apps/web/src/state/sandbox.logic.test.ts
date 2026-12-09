@@ -235,6 +235,48 @@ describe("sandbox.logic", () => {
         hostEnvironmentId: macEnv,
       }),
     ).toEqual([deletedSshSandboxEnv, pairedDeletedEnv]);
+
+    // Relay / persisted sandbox entries without an `sbx ` prefix or SSH alias are detected too.
+    const liveRelayEnv = EnvironmentId.make("env-live-relay");
+    const deletedRelayEnv = EnvironmentId.make("env-deleted-relay");
+    const relayCatalog = new Map<EnvironmentId, ConnectionCatalogEntry>([
+      ...catalog,
+      [
+        liveRelayEnv,
+        {
+          target: new BearerConnectionTarget({
+            environmentId: liveRelayEnv,
+            label: "alive-relay",
+            connectionId: "conn-live-relay",
+          }),
+          profile: Option.none(),
+          enabled: true,
+        },
+      ],
+      [
+        deletedRelayEnv,
+        {
+          target: new BearerConnectionTarget({
+            environmentId: deletedRelayEnv,
+            label: "gone-relay",
+            connectionId: "conn-gone-relay",
+          }),
+          profile: Option.none(),
+          enabled: true,
+        },
+      ],
+    ]);
+    expect(
+      findDeletedSandboxEnvironmentIds({
+        catalogEntries: relayCatalog,
+        liveSandboxes: [
+          { name: "alive-box", sshHost: "sbx-alive-box" },
+          { name: "alive-relay", sshHost: null, s3EnvironmentId: liveRelayEnv },
+        ],
+        hostEnvironmentId: macEnv,
+        persistedSandboxIds: new Set([liveRelayEnv, deletedRelayEnv]),
+      }),
+    ).toEqual([deletedSshSandboxEnv, pairedDeletedEnv, deletedRelayEnv]);
   });
 
   it("selects disconnected connectable sandboxes while excluding connected, disabled, and unconnectable ones", () => {

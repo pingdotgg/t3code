@@ -42,6 +42,7 @@ export const threadEnvironment = createThreadEnvironmentAtoms(
   environmentShell.commandHistoryAtom,
 );
 export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
+export const evictEnvironmentThreadCache = environmentThreads.evictThread;
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
 );

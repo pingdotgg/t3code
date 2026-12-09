@@ -1123,6 +1123,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly titleRegenerationSupported: boolean;
   readonly canOperateThread: boolean;
   readonly triageOnly: boolean;
+  readonly canLocalArchiveOrDelete?: boolean;
   readonly canShareWithGuest: boolean;
   readonly canMoveThreads: boolean;
   readonly reorderSupported?: boolean;
@@ -1316,6 +1317,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const handleDelete = useCallback(() => onDeleteThread(thread), [onDeleteThread, thread]);
   const handleRename = useCallback(() => onRenameThread(thread), [onRenameThread, thread]);
   const { canOperateThread, triageOnly, canShareWithGuest } = props;
+  const canLocalArchiveOrDelete = props.canLocalArchiveOrDelete === true && !canOperateThread;
   const canContinueElsewhere = props.canMoveThreads && threadCanStartHandoff(thread.handoff);
   const canMoveWorkspace =
     useCanMoveThreadWorkspace(thread.environmentId) &&
@@ -1380,8 +1382,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const snoozeGateNow = new Date(snoozeGateNowMs).toISOString();
   const swipeActions = resolveThreadListV2SwipeActions({
     variant,
-    settlementSupported: props.settlementSupported,
-    snoozeSupported: props.snoozeSupported,
+    settlementSupported: canLocalArchiveOrDelete ? false : props.settlementSupported,
+    snoozeSupported: canLocalArchiveOrDelete ? false : props.snoozeSupported,
     snoozable: canSnooze(thread, { now: snoozeGateNow }),
     snoozed: snoozedRow,
   });
@@ -1515,6 +1517,23 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ...action,
       title: m(action.title),
     });
+    if (canLocalArchiveOrDelete) {
+      return [
+        ...(onStartMultiSelect
+          ? [
+              {
+                id: "select",
+                title: gt({ context: "verb, enters multi-select mode for threads" })`Select`,
+                image: "checkmark.circle",
+              },
+            ]
+          : []),
+        { id: "copy-thread", title: gt`Copy thread`, image: "text.bubble" },
+        { id: "copy-thread-id", title: gt`Copy thread ID`, image: "doc.on.doc" },
+        localized(LEGACY_MENU_ACTIONS[0]!),
+        localized(LEGACY_MENU_ACTIONS[1]!),
+      ];
+    }
     const direct: MenuAction[] = [
       ...(onStartMultiSelect
         ? [
@@ -1639,6 +1658,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     );
   }, [
     autoSettleMenuItems,
+    canLocalArchiveOrDelete,
     canShareWithGuest,
     canContinueElsewhere,
     canMoveWorkspace,
@@ -1827,7 +1847,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     [gt, handleMenuAction, snoozePresetActions, swipeActions.secondary, thread.title],
   );
   const canSwipe =
-    canOperateThread || (triageOnly && TRIAGE_MENU_ACTION_IDS.has(swipeActions.primary));
+    canOperateThread ||
+    canLocalArchiveOrDelete ||
+    (triageOnly && TRIAGE_MENU_ACTION_IDS.has(swipeActions.primary));
   const swipeAccessibilityHint = !canSwipe
     ? gt`Opens the thread`
     : secondaryAction === null
@@ -2329,7 +2351,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           <Menu
             accessibilityLabel={rowAccessibilityLabel}
             actions={
-              triageOnly
+              triageOnly && !canLocalArchiveOrDelete
                 ? menuActions.filter((action) => TRIAGE_MENU_ACTION_IDS.has(action.id ?? ""))
                 : menuActions
             }

@@ -12,6 +12,7 @@ import {
   type SandboxSetProfileSettingInput,
   type SandboxSleepInput,
   type SandboxStatusInput,
+  type SandboxStatusResult,
   type SandboxTeamInput,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -43,6 +44,7 @@ export function createSandboxEnvironmentAtoms<R, ER>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, ER>,
   options: {
     readonly controlPlane: () => Promise<SandboxControlPlane | undefined>;
+    readonly onStatus?: (result: SandboxStatusResult) => void;
   },
 ) {
   const statusRevisionAtom = Atom.family((_environmentId: EnvironmentId) =>
@@ -91,6 +93,7 @@ export function createSandboxEnvironmentAtoms<R, ER>(
             ),
           ),
           Effect.flatMap((payload) => request(WS_METHODS.sandboxStatus, payload)),
+          Effect.tap((result) => Effect.sync(() => options.onStatus?.(result))),
         ),
     }),
     sleep: createEnvironmentRpcCommand(runtime, {

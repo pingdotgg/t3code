@@ -175,6 +175,7 @@ import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import {
   canWakeSandboxEnvironment,
+  isDeletedSandboxEnvironment,
   useSandboxEnvironmentIds,
   useSandboxSleepStates,
 } from "../state/sandbox";
@@ -209,6 +210,7 @@ import {
   buildGroupMenuItems,
   buildThreadActionMenuItems,
   canMarkLatestRunUnread,
+  isThreadArchiveOrDeleteAction,
   isThreadTriageAction,
   threadActionRequiresOperate,
 } from "./threadActionMenu.logic";
@@ -933,22 +935,28 @@ function ProjectScopeRowIcon(props: { isSelected: boolean; children: ReactNode }
   );
 }
 
+type ThreadPermissionMode = "operate" | "triage" | "delete";
+
 function canOperateThreads(
   threads: ReadonlyArray<Pick<SidebarThreadSummary, "environmentId">>,
-  triage = false,
+  mode: ThreadPermissionMode | boolean = "operate",
 ): boolean {
-  return threads.every((thread) =>
-    triage
+  const permissionMode = mode === true ? "triage" : mode === false ? "operate" : mode;
+  return threads.every((thread) => {
+    if (permissionMode === "delete" && isDeletedSandboxEnvironment(thread.environmentId)) {
+      return true;
+    }
+    return permissionMode === "triage"
       ? threadTriagePermitted(thread.environmentId)
-      : readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope),
-  );
+      : readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
+  });
 }
 
 function checkThreadOperations(
   threads: ReadonlyArray<Pick<SidebarThreadSummary, "environmentId">>,
-  triage = false,
+  mode: ThreadPermissionMode | boolean = "operate",
 ): boolean {
-  if (canOperateThreads(threads, triage)) return true;
+  if (canOperateThreads(threads, mode)) return true;
   toastManager.add({
     type: "error",
     title: m(msg("Thread action unavailable")),
@@ -2875,7 +2883,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               id: "delete",
               label: gt`Delete (${{ count }})`,
               destructive: true,
-              disabled: !canOperateThreads(selectedThreads),
+              disabled: !canOperateThreads(selectedThreads, "delete"),
             },
           ],
           position,
@@ -2899,7 +2907,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (clicked.value === "settle" && actionTargets.length === 0) return;
       if (
         clicked.value !== "mark-unread" &&
-        !checkThreadOperations(actionTargets, isThreadTriageAction(clicked.value))
+        !checkThreadOperations(
+          actionTargets,
+          clicked.value === "delete" ? "delete" : isThreadTriageAction(clicked.value),
+        )
       )
         return;
       // Read again: a group can be renamed or removed while the menu is open.
@@ -2993,6 +3004,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             const thread = threadByKeyRef.current.get(threadKey);
             return thread ? [thread] : [];
           }),
+          "delete",
         )
       )
         return;
@@ -3166,6 +3178,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 threadCanStartHandoff(thread.handoff) &&
                 readCanMoveThreads(threadRef.environmentId),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+              canLocalArchiveOrDelete: isDeletedSandboxEnvironment(threadRef.environmentId),
               canRename: !fromSearch,
               supports: {
                 settlement:
@@ -3184,7 +3197,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         if (clicked._tag === "Failure" || clicked.value === null) return;
         if (
           threadActionRequiresOperate(clicked.value) &&
-          !checkThreadOperations([thread], isThreadTriageAction(clicked.value))
+          !checkThreadOperations(
+            [thread],
+            isThreadArchiveOrDeleteAction(clicked.value)
+              ? "delete"
+              : isThreadTriageAction(clicked.value),
+          )
         )
           return;
         if (clicked.value?.startsWith("snooze:")) {

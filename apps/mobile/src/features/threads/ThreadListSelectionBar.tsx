@@ -143,6 +143,9 @@ export function useThreadListSelection(input: {
         input.rowPermissionsByEnvironmentId.get(environmentId) ?? DEFAULT_THREAD_ROW_PERMISSIONS;
       return permissions.canOperateThread || permissions.triageOnly;
     },
+    canLocalArchiveOrDeleteEnvironment: (environmentId) =>
+      (input.rowPermissionsByEnvironmentId.get(environmentId) ?? DEFAULT_THREAD_ROW_PERMISSIONS)
+        .canLocalArchiveOrDelete,
     queuedThreadKeys: input.queuedThreadKeys,
   });
 

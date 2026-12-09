@@ -152,6 +152,7 @@ export function resolveBulkThreadActions(input: {
   readonly titleRegenerationEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly canOperateEnvironment: (environmentId: EnvironmentId) => boolean;
   readonly isTriageAllowed: (environmentId: EnvironmentId) => boolean;
+  readonly canLocalArchiveOrDeleteEnvironment?: (environmentId: EnvironmentId) => boolean;
   readonly queuedThreadKeys?: ReadonlySet<string>;
 }): BulkThreadActionsPlan {
   const settle: EnvironmentThreadShell[] = [];
@@ -170,6 +171,7 @@ export function resolveBulkThreadActions(input: {
     const key = threadSelectionKey(thread);
     const canOperate = input.canOperateEnvironment(envId);
     const canTriage = canOperate || input.isTriageAllowed(envId);
+    const canLocalArchiveOrDelete = input.canLocalArchiveOrDeleteEnvironment?.(envId) === true;
     const settlementSupported = input.settlementEnvironmentIds.has(envId);
     const snoozeSupported = input.snoozeEnvironmentIds.has(envId);
     const pinningSupported = input.pinningEnvironmentIds.has(envId);
@@ -201,10 +203,10 @@ export function resolveBulkThreadActions(input: {
     ) {
       markUnread.push(thread);
     }
-    if (canOperate && threadRuntimeCanArchive(thread.runtime)) {
+    if ((canOperate && threadRuntimeCanArchive(thread.runtime)) || canLocalArchiveOrDelete) {
       archive.push(thread);
     }
-    if (canOperate) {
+    if (canOperate || canLocalArchiveOrDelete) {
       deleteTargets.push(thread);
     }
   }

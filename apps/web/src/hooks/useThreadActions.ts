@@ -29,17 +29,25 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import {
   armSandboxAutoSleepForThread,
   cancelSandboxAutoSleepForThread,
+  forgetDeletedSandboxEnvironment,
+  isDeletedSandboxEnvironment,
   maybeSleepSandboxAfterSettlingThread,
+  readLastUsedNonSandboxEnvironmentId,
+  readSandboxEnvironmentIds,
   resolveWakeableSandboxForEnvironment,
   wakeExistingSandboxEnvironment,
 } from "../state/sandbox";
+import { resolvePreferredNewThreadProjectRef } from "../state/sandbox.logic";
 import { environmentSession, readEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { environmentServerConfigsAtom } from "../state/server";
+import { environmentShell } from "../state/shell";
+import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { orchestrationEnvironment } from "../state/orchestration";
 import { projectEnvironment } from "../state/projects";
-import { threadEnvironment } from "../state/threads";
+import { evictEnvironmentThreadCache, threadEnvironment } from "../state/threads";
 import { vcsEnvironment } from "../state/vcs";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { refreshArchivedThreadsForEnvironment } from "../lib/archivedThreadsState";
@@ -53,6 +61,7 @@ import {
   readEnvironmentSupportsAutoSettleOptOut,
   readEnvironmentThreadRefs,
   readProject,
+  readProjects,
   readThreadShell,
   readThreadShells,
   waitForThreadShell,
@@ -67,7 +76,7 @@ import { removeThreadDetailsExpanded } from "../threadDetailsExpandedStore";
 import { buildThreadRouteParams, resolveThreadRouteRef } from "../threadRoutes";
 import { formatWorktreePathForDisplay, getOrphanedWorktreePathForThread } from "../worktreeCleanup";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
-import { useClientSettings } from "./useSettings";
+import { getClientSettings, useClientSettings } from "./useSettings";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./showThreadUndoNotice";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -314,6 +323,15 @@ export function useThreadActions() {
   const deleteThreadMutation = useOrchestrationCommand(threadEnvironment.delete, {
     reportFailure: false,
   });
+  const archiveLocalThreadMutation = useAtomCommand(environmentShell.archiveLocalThread, {
+    reportFailure: false,
+  });
+  const unarchiveLocalThreadMutation = useAtomCommand(environmentShell.unarchiveLocalThread, {
+    reportFailure: false,
+  });
+  const deleteLocalThreadMutation = useAtomCommand(environmentShell.deleteLocalThread, {
+    reportFailure: false,
+  });
   const settleThreadMutation = useOrchestrationCommand(
     threadEnvironment.settle,
     { reportFailure: false },
@@ -401,18 +419,28 @@ export function useThreadActions() {
   const unarchiveThread = async (target: ScopedThreadRef, opts: { navigate?: boolean } = {}) => {
     ThreadUndo.invalidate("archive", scopedThreadKey(target));
     const requestingRouteHref = router.state.location.href;
-    const result = await unarchiveThreadMutation({
-      environmentId: target.environmentId,
-      input: { threadId: target.threadId },
-    });
+    const deletedSandbox = isDeletedSandboxEnvironment(target.environmentId);
+    const result = deletedSandbox
+      ? await unarchiveLocalThreadMutation({
+          environmentId: target.environmentId,
+          threadId: target.threadId,
+        })
+      : await unarchiveThreadMutation({
+          environmentId: target.environmentId,
+          input: { threadId: target.threadId },
+        });
     if (result._tag === "Failure") {
       return result;
     }
     refreshArchivedThreadsForEnvironment(target.environmentId);
     if (opts.navigate) {
       // The reply arrives before the shell stream, and the route sends an unlisted thread home.
-      await waitForThreadShell(target);
-      if (router.state.location.href !== requestingRouteHref) return result;
+      if (!deletedSandbox) {
+        await waitForThreadShell(target);
+      }
+      if (router.state.location.href !== requestingRouteHref) {
+        return deletedSandbox ? AsyncResult.success(undefined) : result;
+      }
       return settlePromise(() =>
         router.navigate({
           to: "/$environmentId/$threadId",
@@ -420,14 +448,15 @@ export function useThreadActions() {
         }),
       );
     }
-    return result;
+    return deletedSandbox ? AsyncResult.success(undefined) : result;
   };
 
   const archiveThread = async (target: ScopedThreadRef, opts: { onArchived?: () => void } = {}) => {
     const resolved = resolveThreadTarget(target);
     if (!resolved) return AsyncResult.success(undefined);
     const { thread, threadRef } = resolved;
-    if (!threadRuntimeCanArchive(thread.runtime)) {
+    const deletedSandbox = isDeletedSandboxEnvironment(threadRef.environmentId);
+    if (!deletedSandbox && !threadRuntimeCanArchive(thread.runtime)) {
       return AsyncResult.failure(
         Cause.fail(
           new ThreadArchiveBlockedError({
@@ -449,13 +478,21 @@ export function useThreadActions() {
       if (action.type !== "REPLACE") navigatedDuringArchive = true;
     });
     const action = ThreadUndo.begin("archive", scopedThreadKey(threadRef));
-    const archiveResult = await archiveThreadMutation({
-      environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId },
-    }).finally(stopWatchingHistory);
-    if (archiveResult._tag === "Failure") {
+    const archiveResult = (
+      deletedSandbox
+        ? archiveLocalThreadMutation({
+            environmentId: threadRef.environmentId,
+            threadId: threadRef.threadId,
+          })
+        : archiveThreadMutation({
+            environmentId: threadRef.environmentId,
+            input: { threadId: threadRef.threadId },
+          })
+    ).finally(stopWatchingHistory);
+    const settledArchive = await archiveResult;
+    if (settledArchive._tag === "Failure") {
       action.finish();
-      return archiveResult;
+      return settledArchive;
     }
     expireThreadUndos(threadRef, LIST_PLACEMENT_UNDO_KINDS);
     const wokeAt = threadWokeAt(thread, { now: new Date().toISOString() });
@@ -472,25 +509,122 @@ export function useThreadActions() {
     });
 
     if (shouldNavigateToDraft && !navigatedDuringArchive) {
+      if (deletedSandbox) {
+        const preferred = resolvePreferredNewThreadProjectRef({
+          projectRef: scopeProjectRef(thread.environmentId, thread.projectId),
+          projects: readProjects(),
+          localEnvironmentId: appAtomRegistry.get(localEnvironmentIdAtom),
+          sandboxEnvironmentIds: readSandboxEnvironmentIds(),
+          lastUsedNonSandboxEnvironmentId: readLastUsedNonSandboxEnvironmentId(),
+          groupingSettings: selectProjectGroupingSettings(getClientSettings()),
+        });
+        const navigationResult =
+          preferred.environmentId !== threadRef.environmentId
+            ? await settlePromise(() => handleNewThread(preferred))
+            : await settlePromise(() => router.navigate({ to: "/", replace: true }));
+        if (navigationResult._tag === "Failure") {
+          return navigationResult;
+        }
+        return AsyncResult.success(undefined);
+      }
       const navigationResult = await settlePromise(() =>
         handleNewThread(scopeProjectRef(thread.environmentId, thread.projectId)),
       );
       if (navigationResult._tag === "Failure") {
         return navigationResult;
       }
-      return archiveResult;
+      return settledArchive;
     }
 
-    return archiveResult;
+    return deletedSandbox ? AsyncResult.success(undefined) : settledArchive;
   };
 
   const deleteThread = async (
     target: ScopedThreadRef,
     opts: { deletedThreadKeys?: ReadonlySet<string> } = {},
   ) => {
-    const permissionFailure = threadOperationFailure(target);
+    const deletedSandbox = isDeletedSandboxEnvironment(target.environmentId);
+    const permissionFailure = deletedSandbox ? null : threadOperationFailure(target);
     if (permissionFailure) return permissionFailure;
     const resolved = resolveThreadTarget(target);
+    if (deletedSandbox) {
+      const threads = readEnvironmentThreadRefs(target.environmentId).flatMap((ref) => {
+        const shell = readThreadShell(ref);
+        return shell === null ? [] : [shell];
+      });
+      const deletedIds =
+        opts.deletedThreadKeys && opts.deletedThreadKeys.size > 0
+          ? new Set<ThreadId>(
+              [...opts.deletedThreadKeys].flatMap((threadKey) => {
+                const ref = parseScopedThreadKey(threadKey);
+                return ref && ref.environmentId === target.environmentId ? [ref.threadId] : [];
+              }),
+            )
+          : undefined;
+      const deletedThreadIds = deletedIds ?? new Set<ThreadId>();
+      const currentRouteThreadRef = getCurrentRouteThreadRef();
+      const shouldNavigateToFallback =
+        currentRouteThreadRef?.threadId === target.threadId &&
+        currentRouteThreadRef.environmentId === target.environmentId;
+      const fallbackThreadId = getFallbackThreadIdAfterDelete({
+        threads,
+        deletedThreadId: target.threadId,
+        deletedThreadIds,
+        sortOrder: sidebarThreadSortOrder,
+        now: new Date().toISOString(),
+        delegatedUnderParent: readDelegatedUnderParent(),
+      });
+      let navigatedDuringDelete = false;
+      // The missing-thread redirect and the index draft replace this entry; any other history
+      // action while the delete is pending is the user's own choice, which must win.
+      const stopWatchingHistory = router.history.subscribe(({ action }) => {
+        if (action.type !== "REPLACE") navigatedDuringDelete = true;
+      });
+      const deleteResult = await deleteLocalThreadMutation({
+        environmentId: target.environmentId,
+        threadId: target.threadId,
+      }).finally(stopWatchingHistory);
+      if (deleteResult._tag === "Failure") {
+        return deleteResult;
+      }
+      for (const deletedId of new Set([target.threadId, ...deleteResult.value.removedThreadIds])) {
+        const deletedRef = scopeThreadRef(target.environmentId, deletedId);
+        evictEnvironmentThreadCache(target.environmentId, deletedId);
+        releaseComposerDraftUploads(deletedRef);
+        clearComposerDraftForThread(deletedRef);
+        removeThreadDetailsExpanded(deletedRef);
+      }
+      expireThreadUndos(target, [...LIST_PLACEMENT_UNDO_KINDS, "archive"]);
+      refreshArchivedThreadsForEnvironment(target.environmentId);
+      if (resolved) {
+        clearProjectDraftThreadById(
+          scopeProjectRef(target.environmentId, resolved.thread.projectId),
+          target,
+        );
+      }
+      clearTerminalUiState(target);
+      clearDeletedThreadPanelState(target);
+      if (deleteResult.value.remainingThreadCount === 0) {
+        forgetDeletedSandboxEnvironment(target.environmentId);
+      }
+      if (shouldNavigateToFallback && !navigatedDuringDelete) {
+        const fallbackThread = fallbackThreadId
+          ? readThreadShell(scopeThreadRef(target.environmentId, fallbackThreadId))
+          : null;
+        await navigateAfterThreadDeletion(() =>
+          fallbackThread
+            ? router.navigate({
+                to: "/$environmentId/$threadId",
+                params: buildThreadRouteParams(
+                  scopeThreadRef(fallbackThread.environmentId, fallbackThread.id),
+                ),
+                replace: true,
+              })
+            : router.navigate({ to: "/", replace: true }),
+        );
+      }
+      return AsyncResult.success(undefined);
+    }
     if (!resolved) {
       let threads = readEnvironmentThreadRefs(target.environmentId).flatMap((ref) => {
         const shell = readThreadShell(ref);
@@ -1129,7 +1263,9 @@ export function useThreadActions() {
   };
 
   const confirmAndDeleteThread = async (target: ScopedThreadRef, knownTitle?: string) => {
-    const permissionFailure = threadOperationFailure(target);
+    const permissionFailure = isDeletedSandboxEnvironment(target.environmentId)
+      ? null
+      : threadOperationFailure(target);
     if (permissionFailure) return permissionFailure;
     const localApi = readLocalApi();
     const resolved = resolveThreadTarget(target);

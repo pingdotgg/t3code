@@ -18,6 +18,8 @@ import {
 } from "@t3tools/client-runtime/state/sandbox";
 import {
   findCatalogEnvironmentForSandboxConnection,
+  isSandboxCatalogEntry,
+  isSandboxDeletedErrorMessage,
   matchSandboxConnectedEnvironment,
 } from "@t3tools/client-runtime/state/sandbox-logic";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -54,6 +56,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import { useAtomValue } from "@effect/atom-react";
 import { fetch as expoFetch, type FetchRequestInit } from "expo/fetch";
 import { msg } from "gt-react-native";
 
@@ -70,6 +73,7 @@ import { createSandboxOperations, sandboxOperationAtom } from "./sandbox-operati
 import { controlPlaneSignIns } from "./sandboxControlPlaneSignIn";
 import { environmentProjects, projectEnvironment } from "./projects";
 import { relayEnvironmentDiscovery } from "./relay";
+import { environmentPresentations } from "./presentation";
 import { isControlPlaneSandboxHost } from "./sandbox-host";
 import { serverEnvironment } from "./server";
 import { environmentSession, sessionHasScope } from "./session";
@@ -179,6 +183,106 @@ export async function signOutOfControlPlane(): Promise<void> {
  * What a sandbox request to a host's server carries to use the control plane set in Settings:
  * this device's sign-in, or (without one) only the address, for the server's own sign-in.
  */
+const deletedSandboxOverridesAtom = Atom.make<ReadonlyMap<EnvironmentId, boolean>>(new Map()).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("sandbox:deleted-overrides"),
+);
+
+function setDeletedSandboxOverrides(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+  deleted: boolean,
+): void {
+  if (environmentIds.length === 0) return;
+  appAtomRegistry.update(deletedSandboxOverridesAtom, (current) => {
+    let next: Map<EnvironmentId, boolean> | null = null;
+    for (const id of environmentIds) {
+      if (current.get(id) === deleted) continue;
+      next ??= new Map(current);
+      next.set(id, deleted);
+    }
+    return next ?? current;
+  });
+}
+
+async function recordDeletedSandboxEnvironmentIds(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+): Promise<void> {
+  const unique = [...new Set(environmentIds)];
+  if (unique.length === 0) return;
+  setDeletedSandboxOverrides(unique, true);
+  const saved = savedPreferences().deletedSandboxEnvironmentIds ?? [];
+  const savedSet = new Set(saved);
+  if (unique.every((id) => savedSet.has(id))) return;
+  await runAtomCommand(
+    appAtomRegistry,
+    saveMobilePreferences,
+    {
+      transform: (current) => ({
+        deletedSandboxEnvironmentIds: [
+          ...new Set([...(current.deletedSandboxEnvironmentIds ?? []), ...unique]),
+        ],
+      }),
+    },
+    { label: "sandbox:record-deleted-environments", reportFailure: false, reportDefect: false },
+  );
+}
+
+async function pruneDeletedSandboxEnvironmentIds(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+): Promise<void> {
+  const unique = [...new Set(environmentIds)];
+  if (unique.length === 0) return;
+  setDeletedSandboxOverrides(unique, false);
+  const removeSet = new Set<string>(unique);
+  const saved = savedPreferences().deletedSandboxEnvironmentIds ?? [];
+  if (!saved.some((id) => removeSet.has(id))) return;
+  await runAtomCommand(
+    appAtomRegistry,
+    saveMobilePreferences,
+    {
+      transform: (current) => ({
+        deletedSandboxEnvironmentIds: (current.deletedSandboxEnvironmentIds ?? []).filter(
+          (id) => !removeSet.has(id),
+        ),
+      }),
+    },
+    { label: "sandbox:prune-deleted-environments", reportFailure: false, reportDefect: false },
+  );
+}
+
+function reconcileSandboxStatus(status: SandboxStatusResult): void {
+  if (!status.available || status.error !== null) return;
+  if (!environmentCatalog.catalogValueAtom) return;
+  const entries = appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries;
+  const sandboxEnvironments = savedPreferences().sandboxEnvironments ?? {};
+  const liveIds = new Set<EnvironmentId>();
+  for (const sandbox of status.sandboxes) {
+    const id = findSandboxEnvironmentId({ sandbox, entries, sandboxEnvironments });
+    if (id !== null) liveIds.add(id);
+  }
+  const pruneIds: EnvironmentId[] = [];
+  const recordIds: EnvironmentId[] = [];
+  for (const [environmentId, entry] of entries) {
+    if (entry.target._tag === "PrimaryConnectionTarget") continue;
+    if (!isSandboxCatalogEntry(entry) && !(environmentId in sandboxEnvironments)) continue;
+    if (liveIds.has(environmentId)) {
+      pruneIds.push(environmentId);
+      continue;
+    }
+    const presentation = environmentPresentations.presentationAtom
+      ? appAtomRegistry.get(environmentPresentations.presentationAtom(environmentId))
+      : null;
+    if (
+      presentation?.connection.phase !== "connected" &&
+      presentation?.connection.phase !== "connecting"
+    ) {
+      recordIds.push(environmentId);
+    }
+  }
+  void pruneDeletedSandboxEnvironmentIds(pruneIds);
+  void recordDeletedSandboxEnvironmentIds(recordIds);
+}
+
 async function controlPlaneForRequest(): Promise<SandboxControlPlane | undefined> {
   const url = normalizeSandboxControlPlaneUrl(savedPreferences().sandboxControlPlaneUrl);
   if (url === null) return undefined;
@@ -187,6 +291,7 @@ async function controlPlaneForRequest(): Promise<SandboxControlPlane | undefined
 
 export const sandboxEnvironment = createSandboxEnvironmentAtoms(connectionAtomRuntime, {
   controlPlane: controlPlaneForRequest,
+  onStatus: reconcileSandboxStatus,
 });
 
 // Direct mode: with a control plane set, this device asks it itself (the same requests an S3
@@ -246,7 +351,7 @@ const directSandboxStatusAtom = Atom.make((get) => {
   get(controlPlaneUrlAtom);
   return viaControlPlane((controlPlane) =>
     ControlPlaneSandboxes.status(controlPlane, { fetch: controlPlaneFetch }),
-  );
+  ).pipe(Effect.tap((result) => Effect.sync(() => reconcileSandboxStatus(result))));
 }).pipe(Atom.setIdleTTL(2 * 60_000), Atom.withLabel("sandbox:direct-status"));
 
 const directProfileSettingsAtom = Atom.family((profile: string) =>
@@ -947,19 +1052,43 @@ export async function buildSandboxBaseImage(input: {
   }
 }
 
-/**
- * After a sandbox is removed: drops its saved environment when no chats would be lost with it,
- * and stops tracking it. One that still holds chats stays, so they remain readable.
- */
-export async function forgetRemovedSandbox(
-  sandbox: Pick<SandboxEntry, "name" | "sshHost">,
-): Promise<void> {
-  const environmentId = sandboxConnectedEnvironmentId(sandbox);
-  if (environmentId === null) return;
-  const threadCount = appAtomRegistry.get(
-    environmentThreadShells.environmentThreadIndexAtom(environmentId),
-  ).size;
-  if (threadCount > 0) return;
+export const isDeletedSandboxEnvironmentAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): boolean => {
+    const entry = get(environmentCatalog.catalogValueAtom).entries.get(environmentId);
+    if (!entry || entry.target._tag === "PrimaryConnectionTarget") return false;
+    const presentation = get(environmentPresentations.presentationAtom(environmentId));
+    if (presentation?.connection.phase === "connected") return false;
+    const prefsResult = get(mobilePreferencesAtom);
+    const prefs = AsyncResult.isSuccess(prefsResult) ? prefsResult.value : {};
+    if (!isSandboxCatalogEntry(entry) && !(environmentId in (prefs.sandboxEnvironments ?? {}))) {
+      return false;
+    }
+    if (isSandboxDeletedErrorMessage(presentation?.connection.error)) {
+      return true;
+    }
+    const override = get(deletedSandboxOverridesAtom).get(environmentId);
+    if (override !== undefined) return override;
+    return (prefs.deletedSandboxEnvironmentIds ?? []).includes(environmentId);
+  }).pipe(Atom.withLabel(`sandbox:is-deleted:${environmentId}`)),
+);
+
+const NOT_DELETED_SANDBOX_ATOM = Atom.make(false).pipe(Atom.withLabel("sandbox:is-deleted:none"));
+
+export function isDeletedSandboxEnvironment(environmentId: EnvironmentId): boolean {
+  return appAtomRegistry.get(isDeletedSandboxEnvironmentAtom(environmentId));
+}
+
+export function useIsDeletedSandboxEnvironment(environmentId: EnvironmentId | null): boolean {
+  return useAtomValue(
+    environmentId === null
+      ? NOT_DELETED_SANDBOX_ATOM
+      : isDeletedSandboxEnvironmentAtom(environmentId),
+  );
+}
+
+/** Drops a deleted sandbox environment from the saved catalog and preferences. */
+export async function forgetDeletedSandboxEnvironment(environmentId: EnvironmentId): Promise<void> {
+  setDeletedSandboxOverrides([environmentId], false);
   await runAtomCommand(appAtomRegistry, environmentCatalog.remove, environmentId, {
     label: "sandbox:forget-environment",
     reportFailure: false,
@@ -973,8 +1102,36 @@ export async function forgetRemovedSandbox(
         sandboxEnvironments: Object.fromEntries(
           Object.entries(current.sandboxEnvironments ?? {}).filter(([id]) => id !== environmentId),
         ),
+        deletedSandboxEnvironmentIds: (current.deletedSandboxEnvironmentIds ?? []).filter(
+          (id) => id !== environmentId,
+        ),
       }),
     },
     { label: "sandbox:forget-environment", reportFailure: false, reportDefect: false },
   );
+}
+
+/**
+ * After a sandbox is removed: drops its saved environment when no chats would be lost with it,
+ * and tracks deleted ones that still hold chats so their cached chats remain removable.
+ */
+export async function forgetRemovedSandbox(
+  sandbox: Pick<SandboxEntry, "name" | "sshHost"> & {
+    readonly s3EnvironmentId?: SandboxEntry["s3EnvironmentId"];
+  },
+): Promise<void> {
+  const environmentId = sandboxConnectedEnvironmentId(sandbox);
+  if (environmentId === null) return;
+  const shellSnapshot = Option.getOrNull(
+    appAtomRegistry.get(environmentShell.stateValueAtom(environmentId)).snapshot,
+  );
+  const threadCount =
+    shellSnapshot !== null
+      ? shellSnapshot.threads.length + shellSnapshot.archivedThreads.length
+      : appAtomRegistry.get(environmentThreadShells.environmentThreadIndexAtom(environmentId)).size;
+  if (threadCount > 0) {
+    await recordDeletedSandboxEnvironmentIds([environmentId]);
+    return;
+  }
+  await forgetDeletedSandboxEnvironment(environmentId);
 }

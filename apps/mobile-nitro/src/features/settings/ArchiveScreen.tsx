@@ -13,9 +13,14 @@ import {
   createArchivedThreadSnapshotsAtomFamily,
   makeArchivedThreadsEnvironmentKey,
 } from "@t3tools/client-runtime/state/threads";
-import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type OrchestrationV2ArchivedShellSnapshot,
+} from "@t3tools/contracts";
 import { projectSearchPathTerm } from "@t3tools/shared/paletteSearch";
 import * as Arr from "effect/Array";
+import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import { Atom } from "effect/reactivity";
 import { useEffect, useState } from "react";
@@ -24,10 +29,21 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
-import { environmentCatalog, environmentShell } from "../../state/environments.ts";
+import {
+  environmentCatalog,
+  environmentShell,
+  forgetDeletedSandboxEnvironment,
+  isDeletedSandboxEnvironment,
+  isDeletedSandboxEnvironmentAtom,
+} from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope } from "../../state/server.ts";
-import { environmentThreadShells, threadEnvironment } from "../../state/threads.ts";
+import { environmentOperateScopesAtom } from "../../state/threadList.ts";
+import {
+  environmentThreadShells,
+  evictEnvironmentThreadCache,
+  threadEnvironment,
+} from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { type SwipeActionSpec, SwipeActions } from "../../ui/SwipeActions.tsx";
 import { filterGroup, filterMenu, NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -47,8 +63,32 @@ const archivedSnapshotAtom = (environmentId: EnvironmentId) =>
 // The trial has no thread-tag filter setting, so no tag hides a thread.
 const NO_HIDDEN_TAGS = Atom.make<ReadonlyArray<string> | null>(null);
 
+const localArchivedSnapshotAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): OrchestrationV2ArchivedShellSnapshot | null => {
+    if (!get(isDeletedSandboxEnvironmentAtom(environmentId))) {
+      return null;
+    }
+    const snapshot = Option.getOrNull(get(environmentShell.stateValueAtom(environmentId)).snapshot);
+    if (snapshot === null) {
+      return {
+        schemaVersion: 1,
+        snapshotSequence: 0,
+        projects: [],
+        threads: [],
+      };
+    }
+    return {
+      schemaVersion: snapshot.schemaVersion,
+      snapshotSequence: snapshot.snapshotSequence,
+      projects: snapshot.projects,
+      threads: snapshot.archivedThreads,
+    };
+  }),
+);
+
 const archivedSnapshotsAtom = createArchivedThreadSnapshotsAtomFamily({
   getSnapshotAtom: archivedSnapshotAtom,
+  getLocalSnapshotAtom: localArchivedSnapshotAtom,
   hiddenThreadTagsAtom: () => NO_HIDDEN_TAGS,
   hiddenThreadKeysAtom: environmentThreadShells.hiddenThreadKeysAtom,
   liveThreadRefsAtom: environmentThreadShells.threadRefsAtom,
@@ -137,7 +177,48 @@ async function runThreadAction(
   action: "unarchive" | "delete",
   thread: EnvironmentThreadShell,
 ): Promise<boolean> {
-  if (!readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)) return false;
+  const deletedSandbox = isDeletedSandboxEnvironment(thread.environmentId);
+  if (
+    !deletedSandbox &&
+    !readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)
+  ) {
+    return false;
+  }
+  if (deletedSandbox) {
+    const localCommand =
+      action === "unarchive"
+        ? environmentShell.unarchiveLocalThread
+        : environmentShell.deleteLocalThread;
+    const localResult = await runAtomCommand(appAtomRegistry, localCommand, {
+      environmentId: thread.environmentId,
+      threadId: thread.id,
+    });
+    if (localResult._tag === "Success") {
+      if (action === "delete") {
+        for (const deletedId of new Set([thread.id, ...localResult.value.removedThreadIds])) {
+          evictEnvironmentThreadCache(thread.environmentId, deletedId);
+        }
+        if (localResult.value.remainingThreadCount === 0) {
+          void forgetDeletedSandboxEnvironment(thread.environmentId);
+        }
+      }
+      return true;
+    }
+    const failure = squashAtomCommandFailure(localResult);
+    const message =
+      failure instanceof Error && failure.message.trim() !== ""
+        ? failure.message
+        : action === "unarchive"
+          ? mNow(msg("The thread could not be unarchived."))
+          : mNow(msg("The thread could not be deleted."));
+    void showAlert(
+      action === "unarchive"
+        ? mNow(msg("Could not unarchive thread"))
+        : mNow(msg("Could not delete thread")),
+      message,
+    );
+    return false;
+  }
   const command = action === "unarchive" ? threadEnvironment.unarchive : threadEnvironment.delete;
   const result = await runAtomCommand(appAtomRegistry, command, {
     environmentId: thread.environmentId,
@@ -211,6 +292,7 @@ export function ArchiveScreen() {
   const theme = useTheme();
   const m = useMessages();
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
+  const operateScopes = useAtomValue(environmentOperateScopesAtom);
   const [query, setQuery] = useState("");
   const [environmentId, setEnvironmentId] = useState<EnvironmentId | null>(null);
   const [sortOrder, setSortOrder] = useState<SortOrder>("newest");
@@ -241,12 +323,20 @@ export function ArchiveScreen() {
   const filtered = query.trim() !== "" || environmentId !== null;
 
   const refresh = () => {
-    for (const id of environmentIds) appAtomRegistry.refresh(archivedSnapshotAtom(id));
+    for (const id of environmentIds) {
+      if (!isDeletedSandboxEnvironment(id)) {
+        appAtomRegistry.refresh(archivedSnapshotAtom(id));
+      }
+    }
   };
   const [openedWith] = useState(environmentIds);
   // Refetches each archive when the page opens, as apps/mobile does on focus.
   useEffect(() => {
-    for (const id of openedWith) appAtomRegistry.refresh(archivedSnapshotAtom(id));
+    for (const id of openedWith) {
+      if (!isDeletedSandboxEnvironment(id)) {
+        appAtomRegistry.refresh(archivedSnapshotAtom(id));
+      }
+    }
   }, [openedWith]);
 
   const menu = filterMenu([
@@ -324,10 +414,11 @@ export function ArchiveScreen() {
                     (part): part is string => Boolean(part),
                   );
                   const key = `${thread.environmentId}:${thread.id}`;
-                  const canOperate = readEnvironmentScope(
-                    thread.environmentId,
-                    AuthOrchestrationOperateScope,
-                  );
+                  const scope = operateScopes.get(thread.environmentId);
+                  const canOperate =
+                    scope?.canOperate ??
+                    readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
+                  const canAct = canOperate || (scope?.canLocalArchiveOrDelete ?? false);
                   const row = (
                     <GroupedRow
                       key={key}
@@ -339,7 +430,7 @@ export function ArchiveScreen() {
                       onPress={() => void openThreadActions(thread)}
                     />
                   );
-                  if (!canOperate) return row;
+                  if (!canAct) return row;
                   return (
                     <SwipeActions
                       key={key}

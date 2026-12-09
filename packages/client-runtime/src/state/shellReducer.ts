@@ -4,7 +4,9 @@ import type {
   OrchestrationV2ShellStreamItem,
   OrchestrationV2ThreadShell,
   OrchestrationV2ThreadShellPatch,
+  ThreadId,
 } from "@t3tools/contracts";
+import type * as DateTime from "effect/DateTime";
 import { sameData } from "./sameData.ts";
 
 export function sameThreadPullRequests(
@@ -348,4 +350,103 @@ export function applyShellStreamEvents(
   events: ReadonlyArray<ShellStreamEvent>,
 ): OrchestrationV2ShellSnapshot {
   return applyShellStreamEventsWithStatus(snapshot, events).snapshot;
+}
+
+export type LocalShellThreadMutation =
+  | { readonly kind: "archive"; readonly threadId: ThreadId; readonly at: DateTime.Utc }
+  | { readonly kind: "unarchive"; readonly threadId: ThreadId; readonly at: DateTime.Utc }
+  | { readonly kind: "delete"; readonly threadId: ThreadId };
+
+export interface LocalShellThreadMutationApplication {
+  readonly snapshot: OrchestrationV2ShellSnapshot;
+  readonly removedThreadIds: ReadonlyArray<ThreadId>;
+  readonly changed: boolean;
+}
+
+/** Applies a local archive, unarchive, or cascade delete directly to a cached shell snapshot. */
+export function applyLocalShellThreadMutation(
+  snapshot: OrchestrationV2ShellSnapshot,
+  mutation: LocalShellThreadMutation,
+): LocalShellThreadMutationApplication {
+  switch (mutation.kind) {
+    case "archive": {
+      const target = snapshot.threads.find((thread) => thread.id === mutation.threadId);
+      if (target === undefined) {
+        return { snapshot, removedThreadIds: [], changed: false };
+      }
+      const archived: OrchestrationV2ThreadShell = {
+        ...target,
+        archivedAt: mutation.at,
+        updatedAt: mutation.at,
+        pinnedAt: null,
+        pinOrderKey: null,
+        snoozedAt: null,
+        snoozedUntil: null,
+        activeOrderKey: null,
+        activeOrderAt: null,
+        pendingRuntimeRequest: null,
+      };
+      return {
+        snapshot: {
+          ...snapshot,
+          threads: snapshot.threads.filter((thread) => thread.id !== mutation.threadId),
+          archivedThreads: upsertById(snapshot.archivedThreads, archived),
+        },
+        removedThreadIds: [mutation.threadId],
+        changed: true,
+      };
+    }
+    case "unarchive": {
+      const target = snapshot.archivedThreads.find((thread) => thread.id === mutation.threadId);
+      if (target === undefined) {
+        return { snapshot, removedThreadIds: [], changed: false };
+      }
+      const restored: OrchestrationV2ThreadShell = {
+        ...target,
+        archivedAt: null,
+        updatedAt: mutation.at,
+      };
+      return {
+        snapshot: {
+          ...snapshot,
+          threads: upsertById(snapshot.threads, restored),
+          archivedThreads: snapshot.archivedThreads.filter(
+            (thread) => thread.id !== mutation.threadId,
+          ),
+        },
+        removedThreadIds: [],
+        changed: true,
+      };
+    }
+    case "delete": {
+      const removed = new Set<ThreadId>([mutation.threadId]);
+      const allThreads = [...snapshot.threads, ...snapshot.archivedThreads];
+      let added = true;
+      while (added) {
+        added = false;
+        for (const thread of allThreads) {
+          if (removed.has(thread.id)) continue;
+          const parentId = thread.lineage.parentThreadId;
+          if (
+            parentId !== null &&
+            removed.has(parentId) &&
+            (thread.lineage.sideChat === true || thread.lineage.relationshipToParent === "subagent")
+          ) {
+            removed.add(thread.id);
+            added = true;
+          }
+        }
+      }
+      const threads = snapshot.threads.filter((thread) => !removed.has(thread.id));
+      const archivedThreads = snapshot.archivedThreads.filter((thread) => !removed.has(thread.id));
+      const changed =
+        threads.length !== snapshot.threads.length ||
+        archivedThreads.length !== snapshot.archivedThreads.length;
+      return {
+        snapshot: changed ? { ...snapshot, threads, archivedThreads } : snapshot,
+        removedThreadIds: [...removed],
+        changed,
+      };
+    }
+  }
 }

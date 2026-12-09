@@ -19,10 +19,13 @@ import { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
+import { forgetDeletedSandboxEnvironment, isDeletedSandboxEnvironment } from "../../state/sandbox";
 import { readEnvironmentScope, readEnvironmentScopeDenied } from "../../state/session";
+import { environmentShell } from "../../state/shell";
 import { clearComposerDraft } from "../../state/use-composer-drafts";
 import {
   environmentThreadShells,
+  evictEnvironmentThreadCache,
   showLatestThreadRows,
   steadyNavigationThreadShellsAtom,
   steadyShellsHoldingAtom,
@@ -88,12 +91,27 @@ function actionFailureTitle(action: ThreadListAction): string {
   return m(msg("Could not delete thread"));
 }
 
+type ThreadOperationPermissionMode = "operate" | "triage" | "archiveOrDelete";
+
+function resolvePermissionMode(
+  mode: ThreadOperationPermissionMode | boolean,
+): ThreadOperationPermissionMode {
+  return mode === true ? "triage" : mode === false ? "operate" : mode;
+}
+
 /**
  * Settle, snooze and their undo queue while the environment is offline, so `triage` allows them
- * until the host has answered without the scope.
+ * until the host has answered without the scope. Deleted sandboxes allow local archive/delete.
  */
-function hasThreadOperationPermission(thread: EnvironmentThreadShell, triage = false): boolean {
-  return triage
+function hasThreadOperationPermission(
+  thread: EnvironmentThreadShell,
+  mode: ThreadOperationPermissionMode | boolean = "operate",
+): boolean {
+  const permissionMode = resolvePermissionMode(mode);
+  if (permissionMode === "archiveOrDelete" && isDeletedSandboxEnvironment(thread.environmentId)) {
+    return true;
+  }
+  return permissionMode === "triage"
     ? !readEnvironmentScopeDenied(thread.environmentId, AuthOrchestrationOperateScope)
     : readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
 }
@@ -101,9 +119,9 @@ function hasThreadOperationPermission(thread: EnvironmentThreadShell, triage = f
 function checkThreadOperationPermission(
   thread: EnvironmentThreadShell,
   title: string,
-  triage = false,
+  mode: ThreadOperationPermissionMode | boolean = "operate",
 ): boolean {
-  if (hasThreadOperationPermission(thread, triage)) {
+  if (hasThreadOperationPermission(thread, mode)) {
     return true;
   }
   Dialog.alert(title, m(msg("This connection cannot change threads.")));
@@ -151,6 +169,15 @@ function useThreadActionExecutor(
   const archiveMutation = useAtomCommand(threadEnvironment.archive, { reportFailure: false });
   const unarchiveMutation = useAtomCommand(threadEnvironment.unarchive, { reportFailure: false });
   const deleteMutation = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
+  const archiveLocalMutation = useAtomCommand(environmentShell.archiveLocalThread, {
+    reportFailure: false,
+  });
+  const unarchiveLocalMutation = useAtomCommand(environmentShell.unarchiveLocalThread, {
+    reportFailure: false,
+  });
+  const deleteLocalMutation = useAtomCommand(environmentShell.deleteLocalThread, {
+    reportFailure: false,
+  });
   const settleMutation = useAtomCommand(threadEnvironment.settle, { reportFailure: false });
   const unsettleMutation = useAtomCommand(threadEnvironment.unsettle, { reportFailure: false });
   const latestPendingActions = useRef(new Map<string, { readonly action: ThreadListAction }>());
@@ -162,8 +189,17 @@ function useThreadActionExecutor(
     restoreUnsettledAt?: string | null,
     onSucceeded?: (value: unknown) => void,
   ) => {
-    const triage = action === "settle" || action === "unsettle";
-    if (!checkThreadOperationPermission(thread, actionFailureTitle(action), triage)) return false;
+    const isLocalArchiveOrDelete =
+      action === "archive" || action === "unarchive" || action === "delete";
+    const permissionMode: ThreadOperationPermissionMode =
+      action === "settle" || action === "unsettle"
+        ? "triage"
+        : isLocalArchiveOrDelete
+          ? "archiveOrDelete"
+          : "operate";
+    if (!checkThreadOperationPermission(thread, actionFailureTitle(action), permissionMode)) {
+      return false;
+    }
     const key = scopedThreadKey(thread.environmentId, thread.id);
     // Drop only a repeat of the latest pending action; Settle → Un-settle → Settle must all send.
     if (latestPendingActions.current.get(key)?.action === action) {
@@ -188,7 +224,9 @@ function useThreadActionExecutor(
         );
         return false;
       }
-      if (action === "archive" && !threadCanArchive(thread.runtime)) {
+      const deletedSandbox =
+        isLocalArchiveOrDelete && isDeletedSandboxEnvironment(thread.environmentId);
+      if (action === "archive" && !deletedSandbox && !threadCanArchive(thread.runtime)) {
         Dialog.alert(
           actionFailureTitle(action),
           m(msg("This thread is working. Interrupt it first, then try again.")),
@@ -197,32 +235,56 @@ function useThreadActionExecutor(
       }
       if (action === "unsettle") ThreadUndo.invalidate("settle", key);
       onStarted?.();
+      const localDeleteResult: {
+        current: {
+          readonly remainingThreadCount: number;
+          readonly removedThreadIds: ReadonlyArray<EnvironmentThreadShell["id"]>;
+        } | null;
+      } = { current: null };
       const result = await withThreadDismissal(
         key,
-        async () =>
-          action === "unsettle"
-            ? // reason "user" pins the thread active: auto-settle stays
-              // suppressed until real activity clears the pin server-side.
-              await unsettleMutation({
-                environmentId: thread.environmentId,
-                input: {
-                  threadId: thread.id,
-                  reason: "user",
-                  ...(restoreUnsettledAt === undefined ? {} : { restoreUnsettledAt }),
-                },
-              })
-            : await (
-                action === "settle"
-                  ? settleMutation
-                  : action === "archive"
-                    ? archiveMutation
-                    : action === "unarchive"
-                      ? unarchiveMutation
-                      : deleteMutation
-              )({
-                environmentId: thread.environmentId,
-                input: { threadId: thread.id },
-              }),
+        async () => {
+          if (action === "unsettle") {
+            // reason "user" pins the thread active: auto-settle stays
+            // suppressed until real activity clears the pin server-side.
+            return unsettleMutation({
+              environmentId: thread.environmentId,
+              input: {
+                threadId: thread.id,
+                reason: "user",
+                ...(restoreUnsettledAt === undefined ? {} : { restoreUnsettledAt }),
+              },
+            });
+          }
+          if (deletedSandbox) {
+            const localMutation =
+              action === "archive"
+                ? archiveLocalMutation
+                : action === "unarchive"
+                  ? unarchiveLocalMutation
+                  : deleteLocalMutation;
+            const localResult = await localMutation({
+              environmentId: thread.environmentId,
+              threadId: thread.id,
+            });
+            if (localResult._tag === "Success" && action === "delete") {
+              localDeleteResult.current = localResult.value;
+            }
+            return localResult;
+          }
+          return (
+            action === "settle"
+              ? settleMutation
+              : action === "archive"
+                ? archiveMutation
+                : action === "unarchive"
+                  ? unarchiveMutation
+                  : deleteMutation
+          )({
+            environmentId: thread.environmentId,
+            input: { threadId: thread.id },
+          });
+        },
         (result) => result._tag === "Success",
       );
       if (result._tag === "Failure") {
@@ -233,10 +295,27 @@ function useThreadActionExecutor(
       if (action === "archive" || action === "delete") {
         for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
       }
-      if (action === "archive" || action === "unarchive" || action === "delete") {
+      if (isLocalArchiveOrDelete) {
         refreshArchivedThreadsForEnvironment(thread.environmentId);
       }
-      if (action === "delete") clearComposerDraft(key);
+      if (action === "delete") {
+        if (localDeleteResult.current) {
+          for (const deletedId of new Set([
+            thread.id,
+            ...localDeleteResult.current.removedThreadIds,
+          ])) {
+            const deletedKey = scopedThreadKey(thread.environmentId, deletedId);
+            for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, deletedKey);
+            evictEnvironmentThreadCache(thread.environmentId, deletedId);
+            clearComposerDraft(deletedKey);
+          }
+          if (localDeleteResult.current.remainingThreadCount === 0) {
+            void forgetDeletedSandboxEnvironment(thread.environmentId);
+          }
+        } else {
+          clearComposerDraft(key);
+        }
+      }
       onCompleted?.(action, thread);
       return true;
     })();
@@ -252,7 +331,9 @@ function confirmThreadDeletion(
   executeAction: (action: ThreadListAction, thread: EnvironmentThreadShell) => Promise<boolean>,
   thread: EnvironmentThreadShell,
 ) {
-  if (!checkThreadOperationPermission(thread, actionFailureTitle("delete"))) return;
+  if (!checkThreadOperationPermission(thread, actionFailureTitle("delete"), "archiveOrDelete")) {
+    return;
+  }
   const title = m(msg("Delete thread?"));
   const message = m(
     msg`“${{ title: thread.title }}” will be permanently deleted, including its terminal history.`,
@@ -311,6 +392,12 @@ export function useThreadListActions(): {
   const executeAction = useThreadActionExecutor();
   const archiveMutation = useAtomCommand(threadEnvironment.archive, { reportFailure: false });
   const deleteMutation = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
+  const archiveLocalMutation = useAtomCommand(environmentShell.archiveLocalThread, {
+    reportFailure: false,
+  });
+  const deleteLocalMutation = useAtomCommand(environmentShell.deleteLocalThread, {
+    reportFailure: false,
+  });
   const settleMutation = useAtomCommand(threadEnvironment.settle, { reportFailure: false });
   const unsettleMutation = useAtomCommand(threadEnvironment.unsettle, { reportFailure: false });
   const snoozeMutation = useAtomCommand(threadEnvironment.snooze, { reportFailure: false });
@@ -1554,11 +1641,12 @@ export function useThreadListActions(): {
     const failures: string[] = [];
     const eligible: EnvironmentThreadShell[] = [];
     for (const thread of threads) {
-      if (!hasThreadOperationPermission(thread)) {
+      if (!hasThreadOperationPermission(thread, "archiveOrDelete")) {
         failures.push(m(msg("This connection cannot change threads.")));
         continue;
       }
-      if (!threadCanArchive(thread.runtime)) {
+      const deletedSandbox = isDeletedSandboxEnvironment(thread.environmentId);
+      if (!deletedSandbox && !threadCanArchive(thread.runtime)) {
         failures.push(m(msg("This thread is working. Interrupt it first, then try again.")));
         continue;
       }
@@ -1570,10 +1658,15 @@ export function useThreadListActions(): {
     await Promise.all(
       eligible.map(async (thread) => {
         const key = scopedThreadKey(thread.environmentId, thread.id);
-        const result = await archiveMutation({
-          environmentId: thread.environmentId,
-          input: { threadId: thread.id },
-        });
+        const result = isDeletedSandboxEnvironment(thread.environmentId)
+          ? await archiveLocalMutation({
+              environmentId: thread.environmentId,
+              threadId: thread.id,
+            })
+          : await archiveMutation({
+              environmentId: thread.environmentId,
+              input: { threadId: thread.id },
+            });
         if (result._tag === "Failure") {
           failures.push(causeErrorText(result.cause, m(ACTION_FAILURES.archive)));
           return;
@@ -1620,7 +1713,7 @@ export function useThreadListActions(): {
       onSettled?.(new Set());
       return;
     }
-    if (!targets.every((thread) => hasThreadOperationPermission(thread))) {
+    if (!targets.every((thread) => hasThreadOperationPermission(thread, "archiveOrDelete"))) {
       Dialog.alert(actionFailureTitle("delete"), m(msg("This connection cannot change threads.")));
       onSettled?.(new Set());
       return;
@@ -1672,7 +1765,7 @@ export function useThreadListActions(): {
           const failures: string[] = [];
           const permitted: EnvironmentThreadShell[] = [];
           for (const thread of liveTargets) {
-            if (!hasThreadOperationPermission(thread)) {
+            if (!hasThreadOperationPermission(thread, "archiveOrDelete")) {
               failures.push(m(msg("This connection cannot change threads.")));
               continue;
             }
@@ -1680,10 +1773,38 @@ export function useThreadListActions(): {
           }
           if (permitted.length > 0) selectionHaptic();
           const refreshedEnvironments = new Set<EnvironmentThreadShell["environmentId"]>();
+          const emptyDeletedEnvironments = new Set<EnvironmentThreadShell["environmentId"]>();
           if (permitted.length > 0) {
             await Promise.all(
               permitted.map(async (thread) => {
                 const key = scopedThreadKey(thread.environmentId, thread.id);
+                if (isDeletedSandboxEnvironment(thread.environmentId)) {
+                  const localResult = await deleteLocalMutation({
+                    environmentId: thread.environmentId,
+                    threadId: thread.id,
+                  });
+                  if (localResult._tag === "Failure") {
+                    failures.push(causeErrorText(localResult.cause, m(ACTION_FAILURES.delete)));
+                    return;
+                  }
+                  for (const deletedId of new Set([
+                    thread.id,
+                    ...localResult.value.removedThreadIds,
+                  ])) {
+                    const deletedKey = scopedThreadKey(thread.environmentId, deletedId);
+                    for (const kind of ["settle", "snooze", "pin"]) {
+                      ThreadUndo.invalidate(kind, deletedKey);
+                    }
+                    evictEnvironmentThreadCache(thread.environmentId, deletedId);
+                    clearComposerDraft(deletedKey);
+                    deletedKeys.add(deletedKey);
+                  }
+                  if (localResult.value.remainingThreadCount === 0) {
+                    emptyDeletedEnvironments.add(thread.environmentId);
+                  }
+                  refreshedEnvironments.add(thread.environmentId);
+                  return;
+                }
                 const result = await deleteMutation({
                   environmentId: thread.environmentId,
                   input: { threadId: thread.id },
@@ -1698,6 +1819,9 @@ export function useThreadListActions(): {
                 deletedKeys.add(key);
               }),
             );
+          }
+          for (const environmentId of emptyDeletedEnvironments) {
+            void forgetDeletedSandboxEnvironment(environmentId);
           }
           for (const environmentId of refreshedEnvironments) {
             refreshArchivedThreadsForEnvironment(environmentId);

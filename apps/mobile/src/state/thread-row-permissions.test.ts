@@ -90,6 +90,7 @@ describe("createThreadRowPermissionsAtom", () => {
     expect(granted.get(ENV_A)).toEqual({
       canOperateThread: true,
       triageOnly: false,
+      canLocalArchiveOrDelete: false,
       canShareWithGuest: true,
       canMoveThreads: true,
     });
@@ -101,9 +102,37 @@ describe("createThreadRowPermissionsAtom", () => {
     expect(deniedB.get(ENV_B)).toEqual({
       canOperateThread: false,
       triageOnly: false,
+      canLocalArchiveOrDelete: false,
       canShareWithGuest: false,
       canMoveThreads: false,
     });
     expect(deniedB.get(ENV_A)).toBe(granted.get(ENV_A));
+  });
+
+  it("enables local archive/delete without triageOnly on deleted sandboxes", () => {
+    const registry = AtomRegistry.make();
+    const environmentIds = Atom.make<ReadonlyArray<EnvironmentId>>([ENV_A]);
+    const configs = Atom.make<ReadonlyMap<EnvironmentId, ServerConfig>>(new Map());
+    const session = Atom.make<AsyncResult.AsyncResult<AuthSessionState, unknown>>(
+      AsyncResult.initial(),
+    );
+    const deletedA = Atom.make(true);
+
+    const permissionsAtom = createThreadRowPermissionsAtom({
+      environmentIdsAtom: environmentIds,
+      configsAtom: configs,
+      sessionStateAtom: () => session,
+      guestSharePermissionAtom: () => Atom.make(false),
+      moveThreadPermissionAtom: () => Atom.make(false),
+      isDeletedSandboxAtom: () => deletedA,
+    });
+
+    expect(registry.get(permissionsAtom).get(ENV_A)).toEqual({
+      canOperateThread: false,
+      triageOnly: false,
+      canLocalArchiveOrDelete: true,
+      canShareWithGuest: false,
+      canMoveThreads: false,
+    });
   });
 });

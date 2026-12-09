@@ -47,6 +47,9 @@ export function createArchivedThreadSnapshotsAtomFamily<E>(options: {
   readonly getSnapshotAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<AsyncResult.AsyncResult<OrchestrationV2ArchivedShellSnapshot, E>>;
+  readonly getLocalSnapshotAtom?: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<OrchestrationV2ArchivedShellSnapshot | null>;
   readonly hiddenThreadTagsAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<ReadonlyArray<string> | null>;
@@ -66,6 +69,19 @@ export function createArchivedThreadSnapshotsAtomFamily<E>(options: {
       let isLoading = false;
 
       for (const environmentId of parseArchivedThreadsEnvironmentKey(environmentKey)) {
+        const localSnapshot = options.getLocalSnapshotAtom
+          ? get(options.getLocalSnapshotAtom(environmentId))
+          : null;
+        if (localSnapshot !== null) {
+          snapshots.push({ environmentId, snapshot: localSnapshot });
+          environments.push({
+            environmentId,
+            threads: localSnapshot.threads,
+            hiddenTags: get(options.hiddenThreadTagsAtom(environmentId)),
+          });
+          continue;
+        }
+
         const result = get(options.getSnapshotAtom(environmentId));
         isLoading ||= result.waiting;
 

@@ -2,6 +2,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { useThreadActions } from "./useThreadActions";
+import { environmentShell } from "../state/shell";
 import { threadEnvironment } from "../state/threads";
 import { toastManager } from "../components/ui/toast";
 import { useThreadUndoNotice } from "./showThreadUndoNotice";
@@ -18,6 +19,9 @@ const commands = vi.hoisted(() => ({
   snooze: vi.fn(),
   unsnooze: vi.fn(),
   reorderActive: vi.fn(),
+  archiveLocal: vi.fn(),
+  unarchiveLocal: vi.fn(),
+  deleteLocal: vi.fn(),
 }));
 const router = vi.hoisted(() => {
   const listeners = new Set<(event: { action: { type: string } }) => void>();
@@ -45,7 +49,10 @@ vi.mock("react", async (original) => ({
   useRef: (value: unknown) => ({ current: value }),
 }));
 vi.mock("@tanstack/react-router", () => ({ useRouter: () => router }));
-vi.mock("./useSettings", () => ({ useClientSettings: () => false }));
+vi.mock("./useSettings", () => ({
+  getClientSettings: () => ({}),
+  useClientSettings: () => false,
+}));
 vi.mock("./useHandleNewThread", () => ({
   useNewThreadHandler: () => async () => {
     router.state.location.href = "/draft/project";
@@ -72,6 +79,9 @@ const threadShell = vi.hoisted(() => ({
 const shellLoaded = vi.hoisted(() => ({ current: true }));
 const serverConfigLoaded = vi.hoisted(() => ({ current: true }));
 const sandboxMocks = vi.hoisted(() => ({
+  deleted: false,
+  forgetDeletedSandboxEnvironment: vi.fn(),
+  evictEnvironmentThreadCache: vi.fn(),
   wakeable: null as {
     readonly hostEnvironmentId: EnvironmentId;
     readonly sandboxEnvironmentId: EnvironmentId;
@@ -88,13 +98,22 @@ const waitForThreadShell = vi.hoisted(() => vi.fn(async (_ref: unknown) => true)
 vi.mock("../state/sandbox", () => ({
   armSandboxAutoSleepForThread: sandboxMocks.armSandboxAutoSleepForThread,
   cancelSandboxAutoSleepForThread: sandboxMocks.cancelSandboxAutoSleepForThread,
+  forgetDeletedSandboxEnvironment: sandboxMocks.forgetDeletedSandboxEnvironment,
+  isDeletedSandboxEnvironment: () => sandboxMocks.deleted,
   maybeSleepSandboxAfterSettlingThread: sandboxMocks.maybeSleepSandboxAfterSettlingThread,
+  readLastUsedNonSandboxEnvironmentId: () => null,
+  readSandboxEnvironmentIds: () => new Set(),
   resolveWakeableSandboxForEnvironment: () => sandboxMocks.wakeable,
   wakeExistingSandboxEnvironment: sandboxMocks.wakeExistingSandboxEnvironment,
+}));
+vi.mock("../state/threads", async (original) => ({
+  ...(await original<typeof import("../state/threads")>()),
+  evictEnvironmentThreadCache: sandboxMocks.evictEnvironmentThreadCache,
 }));
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   readEnvironmentServerConfigLoaded: () => serverConfigLoaded.current,
+  readProjects: () => [],
   readThreadShell: () => (shellLoaded.current ? threadShell : null),
   waitForThreadShell,
 }));
@@ -111,6 +130,12 @@ vi.mock("../state/use-atom-command", () => ({
         return commands.unarchive;
       case threadEnvironment.delete:
         return commands.delete;
+      case environmentShell.archiveLocalThread:
+        return commands.archiveLocal;
+      case environmentShell.unarchiveLocalThread:
+        return commands.unarchiveLocal;
+      case environmentShell.deleteLocalThread:
+        return commands.deleteLocal;
       case threadEnvironment.settle:
         return commands.settle;
       case threadEnvironment.unsettle:
@@ -142,6 +167,16 @@ beforeEach(() => {
   for (const command of Object.values(commands)) {
     command.mockReset().mockResolvedValue({ _tag: "Success", value: undefined });
   }
+  for (const localCommand of [
+    commands.archiveLocal,
+    commands.unarchiveLocal,
+    commands.deleteLocal,
+  ]) {
+    localCommand.mockResolvedValue({
+      _tag: "Success",
+      value: { remainingThreadCount: 1, removedThreadIds: [target.threadId], changed: true },
+    });
+  }
   router.navigate.mockClear();
   router.state.location.href = "/";
   router.state.matches[0]!.params = {};
@@ -152,6 +187,9 @@ beforeEach(() => {
   threadShell.snoozedUntil = null;
   shellLoaded.current = true;
   serverConfigLoaded.current = true;
+  sandboxMocks.deleted = false;
+  sandboxMocks.forgetDeletedSandboxEnvironment.mockReset();
+  sandboxMocks.evictEnvironmentThreadCache.mockReset();
   sandboxMocks.wakeable = null;
   sandboxMocks.wakeExistingSandboxEnvironment.mockReset().mockResolvedValue(undefined);
   sandboxMocks.armSandboxAutoSleepForThread.mockReset();
@@ -351,4 +389,57 @@ it("does not unsettle if waking the sleeping sandbox fails", async () => {
 
   expect(result._tag).toBe("Failure");
   expect(commands.unsettle).not.toHaveBeenCalled();
+});
+
+it("archives and undoes locally for a deleted sandbox without waiting for live sync", async () => {
+  sandboxMocks.deleted = true;
+  router.state.location.href = `/${target.environmentId}/${target.threadId}`;
+  router.state.matches[0]!.params = {
+    environmentId: target.environmentId,
+    threadId: target.threadId,
+  };
+  const actions = useThreadActions();
+  const archived = await actions.archiveThread(target);
+  expect(archived._tag).toBe("Success");
+  expect(commands.archiveLocal).toHaveBeenCalledExactlyOnceWith({
+    environmentId: target.environmentId,
+    threadId: target.threadId,
+  });
+  expect(commands.archive).not.toHaveBeenCalled();
+
+  await currentUndo()();
+  expect(commands.unarchiveLocal).toHaveBeenCalledExactlyOnceWith({
+    environmentId: target.environmentId,
+    threadId: target.threadId,
+  });
+  expect(commands.unarchive).not.toHaveBeenCalled();
+  expect(waitForThreadShell).not.toHaveBeenCalled();
+});
+
+it("deletes locally on a deleted sandbox and forgets the environment only when empty", async () => {
+  sandboxMocks.deleted = true;
+  const actions = useThreadActions();
+  commands.deleteLocal.mockResolvedValueOnce({
+    _tag: "Success",
+    value: { remainingThreadCount: 1, removedThreadIds: [target.threadId], changed: true },
+  });
+  expect((await actions.deleteThread(target))._tag).toBe("Success");
+  expect(commands.deleteLocal).toHaveBeenCalledWith({
+    environmentId: target.environmentId,
+    threadId: target.threadId,
+  });
+  expect(sandboxMocks.evictEnvironmentThreadCache).toHaveBeenCalledWith(
+    target.environmentId,
+    target.threadId,
+  );
+  expect(sandboxMocks.forgetDeletedSandboxEnvironment).not.toHaveBeenCalled();
+
+  commands.deleteLocal.mockResolvedValueOnce({
+    _tag: "Success",
+    value: { remainingThreadCount: 0, removedThreadIds: [target.threadId], changed: true },
+  });
+  expect((await actions.deleteThread(target))._tag).toBe("Success");
+  expect(sandboxMocks.forgetDeletedSandboxEnvironment).toHaveBeenCalledExactlyOnceWith(
+    target.environmentId,
+  );
 });

@@ -26,9 +26,18 @@ import {
   useRightPanelStore,
 } from "../../rightPanelStore";
 import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
+import {
+  forgetDeletedSandboxEnvironment,
+  isDeletedSandboxEnvironment,
+  useIsDeletedSandboxEnvironment,
+} from "../../state/sandbox";
 import { useEnvironmentScope } from "../../state/session";
-import { useEnvironmentShellStatus } from "../../state/shell";
-import { threadEnvironment, useEnvironmentThread } from "../../state/threads";
+import { environmentShell, useEnvironmentShellStatus } from "../../state/shell";
+import {
+  evictEnvironmentThreadCache,
+  threadEnvironment,
+  useEnvironmentThread,
+} from "../../state/threads";
 import {
   isThreadRouteSnapshotAuthoritative,
   resolveThreadRouteRenderState,
@@ -98,7 +107,12 @@ export default function SideThreadPane(props: {
   const kind = sideThreadKindOf(thread) ?? "subagent";
   const isSideChat = kind === "side-chat";
   const canOperate = useEnvironmentScope(parentRef.environmentId, AuthOrchestrationOperateScope);
+  const isDeletedSandbox = useIsDeletedSandboxEnvironment(parentRef.environmentId);
+  const canDelete = canOperate || isDeletedSandbox;
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
+  const deleteLocalThread = useAtomCommand(environmentShell.deleteLocalThread, {
+    reportFailure: false,
+  });
   const confirmThreadDelete = useClientSettings((settings) => settings.confirmThreadDelete);
   const [deleting, setDeleting] = useState(false);
   // Closing an unused side chat deletes it, which would leave the link unreadable.
@@ -113,7 +127,7 @@ export default function SideThreadPane(props: {
   };
 
   const deleteSideChat = async () => {
-    if (!canOperate || shell === null || deleting) return;
+    if (!canDelete || shell === null || deleting) return;
     if (confirmThreadDelete) {
       const api = readLocalApi();
       if (!api) return;
@@ -129,6 +143,34 @@ export default function SideThreadPane(props: {
       if (confirmed._tag === "Failure" || !confirmed.value) return;
     }
     setDeleting(true);
+    if (isDeletedSandboxEnvironment(parentRef.environmentId)) {
+      const localResult = await deleteLocalThread({
+        environmentId: parentRef.environmentId,
+        threadId,
+      });
+      setDeleting(false);
+      if (localResult._tag === "Success") {
+        for (const deletedId of new Set([threadId, ...localResult.value.removedThreadIds])) {
+          const deletedRef = scopeThreadRef(parentRef.environmentId, deletedId);
+          evictEnvironmentThreadCache(parentRef.environmentId, deletedId);
+          releaseComposerDraftUploads(deletedRef);
+          useComposerDraftStore.getState().clearDraftThread(deletedRef);
+        }
+        useRightPanelStore.getState().closeSurface(parentRef, surface.id);
+        useClosedViewStore.getState().forget({ kind: "panel-tab", threadRef: parentRef, surface });
+        if (localResult.value.remainingThreadCount === 0) {
+          forgetDeletedSandboxEnvironment(parentRef.environmentId);
+        }
+      } else if (!isAtomCommandInterrupted(localResult)) {
+        const error = squashAtomCommandFailure(localResult);
+        toastManager.add({
+          type: "error",
+          title: gt`Could not delete the side chat`,
+          ...(error instanceof Error ? { description: error.message } : {}),
+        });
+      }
+      return;
+    }
     const result = await deleteThread({
       environmentId: parentRef.environmentId,
       input: { threadId },
@@ -189,7 +231,7 @@ export default function SideThreadPane(props: {
             variant="ghost"
             size="icon-xs"
             aria-label={gt`Delete side chat`}
-            disabled={!canOperate || shell === null || deleting}
+            disabled={!canDelete || shell === null || deleting}
             onClick={() => void deleteSideChat()}
           >
             <Trash2Icon />

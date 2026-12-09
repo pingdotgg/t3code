@@ -45,13 +45,19 @@ import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
 import type { DeferredShellSnapshot } from "./shellPullRequests.ts";
 import {
   applyShellStreamEventsWithStatus,
+  applyLocalShellThreadMutation,
+  type LocalShellThreadMutation,
   type ShellStreamEvent,
   mergeShellSnapshotProjects,
   reuseUnchangedThreadShells,
   sameThreadPullRequests,
 } from "./shellReducer.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
-import { followStreamInEnvironment } from "./runtime.ts";
+import {
+  createAtomCommandScheduler,
+  createRuntimeCommand,
+  followStreamInEnvironment,
+} from "./runtime.ts";
 
 export type EnvironmentShellStatus = "empty" | "cached" | "synchronizing" | "live";
 
@@ -244,7 +250,21 @@ interface LiveShell {
   readonly origin: Persistence.ShellCacheOrigin | undefined;
 }
 
-export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")(function* () {
+export interface LocalShellThreadMutationResult {
+  readonly remainingThreadCount: number;
+  readonly removedThreadIds: ReadonlyArray<ThreadId>;
+  readonly changed: boolean;
+}
+
+export interface MakeEnvironmentShellStateOptions {
+  readonly registerLocalMutator?: (
+    mutator: (mutation: LocalShellThreadMutation) => Effect.Effect<LocalShellThreadMutationResult>,
+  ) => () => void;
+}
+
+export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")(function* (
+  options?: MakeEnvironmentShellStateOptions,
+) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const cache = yield* Persistence.EnvironmentCacheStore;
   const snapshotLoader = yield* ShellSnapshotLoader.ShellSnapshotLoader;
@@ -1286,13 +1306,104 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     Effect.forkScoped,
   );
 
+  const applyLocalMutation = (
+    mutation: LocalShellThreadMutation,
+  ): Effect.Effect<LocalShellThreadMutationResult> =>
+    snapshotWriteLock.withPermit(
+      Effect.gen(function* () {
+        const current = yield* SubscriptionRef.get(state);
+        if (Option.isNone(current.snapshot)) {
+          const removedThreadIds = mutation.kind === "delete" ? [mutation.threadId] : [];
+          if (mutation.kind === "delete") {
+            yield* cache.removeThread(environmentId, mutation.threadId).pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("Could not remove cached thread.").pipe(
+                  Effect.annotateLogs({
+                    environmentId,
+                    threadId: mutation.threadId,
+                    ...safeErrorLogAttributes(error),
+                  }),
+                ),
+              ),
+            );
+          }
+          return { remainingThreadCount: 0, removedThreadIds, changed: false };
+        }
+        const applied = applyLocalShellThreadMutation(current.snapshot.value, mutation);
+        if (applied.changed) {
+          // Locally mutated shells no longer track deferred PR links or server resume cursors.
+          pendingLinkRows = new Set();
+          let nextRemovedAt = current.removedAt;
+          if (mutation.kind === "unarchive") {
+            if (current.removedAt.has(mutation.threadId)) {
+              const updated = new Map(current.removedAt);
+              updated.delete(mutation.threadId);
+              nextRemovedAt = updated;
+            }
+          } else if (applied.removedThreadIds.length > 0) {
+            const nextSequence =
+              Math.max(applied.snapshot.snapshotSequence, ...current.removedAt.values(), 0) + 1;
+            const updated = new Map(current.removedAt);
+            for (const removedId of applied.removedThreadIds) {
+              updated.set(removedId, nextSequence);
+            }
+            nextRemovedAt = updated;
+          }
+          yield* Ref.set(origin, undefined);
+          yield* Ref.set(
+            latestLive,
+            Option.some({ snapshot: applied.snapshot, origin: undefined }),
+          );
+          yield* SubscriptionRef.set(state, {
+            ...current,
+            snapshot: Option.some(applied.snapshot),
+            removedAt: nextRemovedAt,
+          });
+          yield* flushLiveShellSnapshot;
+        }
+        if (mutation.kind === "delete") {
+          for (const removedId of applied.removedThreadIds) {
+            yield* cache.removeThread(environmentId, removedId).pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("Could not remove cached thread.").pipe(
+                  Effect.annotateLogs({
+                    environmentId,
+                    threadId: removedId,
+                    ...safeErrorLogAttributes(error),
+                  }),
+                ),
+              ),
+            );
+          }
+        }
+        return {
+          remainingThreadCount:
+            applied.snapshot.threads.length + applied.snapshot.archivedThreads.length,
+          removedThreadIds: applied.removedThreadIds,
+          changed: applied.changed,
+        };
+      }),
+    );
+
+  if (options?.registerLocalMutator !== undefined) {
+    const unregister = options.registerLocalMutator(applyLocalMutation);
+    yield* Effect.addFinalizer(() => Effect.sync(unregister));
+  }
+
   return state;
 });
 
-function shellStateChanges(environmentId: EnvironmentId) {
+function shellStateChanges(
+  environmentId: EnvironmentId,
+  registerLocalMutator?: MakeEnvironmentShellStateOptions["registerLocalMutator"],
+) {
   return followStreamInEnvironment(
     environmentId,
-    Stream.unwrap(makeEnvironmentShellState().pipe(Effect.map(SubscriptionRef.changes))),
+    Stream.unwrap(
+      makeEnvironmentShellState(
+        registerLocalMutator === undefined ? undefined : { registerLocalMutator },
+      ).pipe(Effect.map(SubscriptionRef.changes)),
+    ),
   );
 }
 
@@ -1425,8 +1536,25 @@ export function createEnvironmentShellAtoms<R, E>(
     E
   >,
 ) {
+  const localMutators = new Map<
+    EnvironmentId,
+    (mutation: LocalShellThreadMutation) => Effect.Effect<LocalShellThreadMutationResult>
+  >();
+  const registerLocalMutator =
+    (
+      environmentId: EnvironmentId,
+    ): NonNullable<MakeEnvironmentShellStateOptions["registerLocalMutator"]> =>
+    (mutator) => {
+      localMutators.set(environmentId, mutator);
+      return () => {
+        if (localMutators.get(environmentId) === mutator) {
+          localMutators.delete(environmentId);
+        }
+      };
+    };
+
   const stateAtom = Atom.family((environmentId: EnvironmentId) =>
-    runtime.atom(shellStateChanges(environmentId), {
+    runtime.atom(shellStateChanges(environmentId, registerLocalMutator(environmentId)), {
       initialValue: EMPTY_SHELL_STATE,
     }),
   );
@@ -1439,6 +1567,114 @@ export function createEnvironmentShellAtoms<R, E>(
 
   const { statusAtom, hasSnapshotAtom } = createEnvironmentShellProgressAtoms(stateValueAtom);
 
+  const localMutationScheduler = createAtomCommandScheduler();
+  const makeLocalThreadCommand = (
+    label: string,
+    buildMutation: (threadId: ThreadId, now: DateTime.Utc) => LocalShellThreadMutation,
+  ) =>
+    createRuntimeCommand(runtime, {
+      label,
+      scheduler: localMutationScheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId }: { readonly environmentId: EnvironmentId }) => environmentId,
+      },
+      execute: Effect.fn("EnvironmentShell.localMutation")(function* (target: {
+        readonly environmentId: EnvironmentId;
+        readonly threadId: ThreadId;
+      }) {
+        const mutation = buildMutation(target.threadId, yield* DateTime.now);
+        const activeMutator = localMutators.get(target.environmentId);
+        if (activeMutator !== undefined) {
+          return yield* activeMutator(mutation);
+        }
+        const cache = yield* Persistence.EnvironmentCacheStore;
+        const cached = yield* cache.loadShell(target.environmentId).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not load cached environment shell for local mutation.").pipe(
+              Effect.annotateLogs({
+                environmentId: target.environmentId,
+                ...safeErrorLogAttributes(error),
+              }),
+              Effect.as(Option.none<Persistence.CachedShellSnapshot>()),
+            ),
+          ),
+        );
+        if (Option.isNone(cached)) {
+          const removedThreadIds = mutation.kind === "delete" ? [target.threadId] : [];
+          if (mutation.kind === "delete") {
+            yield* cache.removeThread(target.environmentId, target.threadId).pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("Could not remove cached thread.").pipe(
+                  Effect.annotateLogs({
+                    environmentId: target.environmentId,
+                    threadId: target.threadId,
+                    ...safeErrorLogAttributes(error),
+                  }),
+                ),
+              ),
+            );
+          }
+          return {
+            remainingThreadCount: 0,
+            removedThreadIds,
+            changed: false,
+          } satisfies LocalShellThreadMutationResult;
+        }
+        const snapshot = withoutDeferredPullRequests(cached.value);
+        const applied = applyLocalShellThreadMutation(snapshot, mutation);
+        if (applied.changed) {
+          yield* cache.saveShell(target.environmentId, applied.snapshot).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("Could not persist locally mutated environment shell.").pipe(
+                Effect.annotateLogs({
+                  environmentId: target.environmentId,
+                  ...safeErrorLogAttributes(error),
+                }),
+              ),
+            ),
+          );
+        }
+        if (mutation.kind === "delete") {
+          for (const removedId of applied.removedThreadIds) {
+            yield* cache.removeThread(target.environmentId, removedId).pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("Could not remove cached thread.").pipe(
+                  Effect.annotateLogs({
+                    environmentId: target.environmentId,
+                    threadId: removedId,
+                    ...safeErrorLogAttributes(error),
+                  }),
+                ),
+              ),
+            );
+          }
+        }
+        return {
+          remainingThreadCount:
+            applied.snapshot.threads.length + applied.snapshot.archivedThreads.length,
+          removedThreadIds: applied.removedThreadIds,
+          changed: applied.changed,
+        } satisfies LocalShellThreadMutationResult;
+      }),
+    });
+
+  const archiveLocalThread = makeLocalThreadCommand(
+    "environment-shell:local-archive",
+    (threadId, at) => ({ kind: "archive", threadId, at }),
+  );
+  const unarchiveLocalThread = makeLocalThreadCommand(
+    "environment-shell:local-unarchive",
+    (threadId, at) => ({ kind: "unarchive", threadId, at }),
+  );
+  const deleteLocalThread = makeLocalThreadCommand(
+    "environment-shell:local-delete",
+    (threadId) => ({
+      kind: "delete",
+      threadId,
+    }),
+  );
+
   return {
     stateAtom,
     stateValueAtom,
@@ -1447,6 +1683,9 @@ export function createEnvironmentShellAtoms<R, E>(
     ),
     statusAtom,
     hasSnapshotAtom,
+    archiveLocalThread,
+    unarchiveLocalThread,
+    deleteLocalThread,
   };
 }
 

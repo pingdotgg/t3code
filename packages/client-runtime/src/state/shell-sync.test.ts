@@ -11,6 +11,7 @@ import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -18,19 +19,28 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
+import { Atom, AtomRegistry } from "effect/reactivity";
 
+import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import {
   AVAILABLE_CONNECTION_STATE,
   PrimaryConnectionTarget,
+  type NetworkStatus,
   type PreparedConnection,
   type SupervisorConnectionState,
 } from "../connection/model.ts";
+import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import * as Persistence from "../platform/persistence.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
-import { type EnvironmentShellState, makeEnvironmentShellState } from "./shell.ts";
+import { runAtomCommand } from "./runtime.ts";
+import {
+  createEnvironmentShellAtoms,
+  type EnvironmentShellState,
+  makeEnvironmentShellState,
+} from "./shell.ts";
 import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
 import { v2Project, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 
@@ -2322,6 +2332,273 @@ describe("environment shell cold start", () => {
         expect(reloaded.input).not.toHaveProperty("httpSnapshotFallback");
         yield* Queue.offer(reloaded.events, { kind: "synchronized" });
         yield* h.liveAt(12_000);
+      }),
+  );
+
+  it.effect(
+    "applies local archive, unarchive, and delete mutations to mounted and unmounted cached shells",
+    () =>
+      Effect.gen(function* () {
+        const secondaryId = EnvironmentId.make("env-deleted-sandbox");
+        const secondaryTarget = new PrimaryConnectionTarget({
+          environmentId: secondaryId,
+          label: "sbx deleted-box",
+          httpBaseUrl: "https://deleted.example.test",
+          wsBaseUrl: "wss://deleted.example.test",
+        });
+        const sideChatId = ThreadId.make("thread-side");
+        const secondId = ThreadId.make("thread-second");
+        const savedSnapshots: Array<{
+          readonly environmentId: EnvironmentId;
+          readonly snapshot: OrchestrationV2ShellSnapshot;
+          readonly origin: Persistence.ShellCacheOrigin | undefined;
+        }> = [];
+        const removedThreads: Array<{
+          readonly environmentId: EnvironmentId;
+          readonly threadId: ThreadId;
+        }> = [];
+
+        const initialSnapshot: OrchestrationV2ShellSnapshot = {
+          ...v2ShellSnapshot,
+          snapshotSequence: 5,
+          threads: [
+            v2ThreadShell,
+            {
+              ...v2ThreadShell,
+              id: sideChatId,
+              lineage: {
+                rootThreadId: v2ThreadShell.id,
+                parentThreadId: v2ThreadShell.id,
+                relationshipToParent: "fork",
+                sideChat: true,
+              },
+            },
+            {
+              ...v2ThreadShell,
+              id: secondId,
+              lineage: {
+                rootThreadId: secondId,
+                parentThreadId: null,
+                relationshipToParent: null,
+              },
+            },
+          ],
+          archivedThreads: [],
+        };
+        const storedByEnv = new Map<EnvironmentId, Persistence.CachedShellSnapshot>([
+          [
+            TARGET.environmentId,
+            { ...initialSnapshot, origin: { ...RECENT_ORIGIN, snapshotAt: 1_000 } },
+          ],
+          [secondaryId, { ...initialSnapshot, origin: { ...RECENT_ORIGIN, snapshotAt: 1_000 } }],
+        ]);
+        const makeOfflineSupervisor = Effect.fnUntraced(function* (
+          target: PrimaryConnectionTarget,
+        ) {
+          return EnvironmentSupervisor.EnvironmentSupervisor.of({
+            target,
+            state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
+            session: yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
+              Option.none(),
+            ),
+            prepared: yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(Option.none()),
+            connect: Effect.void,
+            disconnect: Effect.void,
+            retryNow: Effect.void,
+          });
+        });
+        const supervisors = new Map<
+          EnvironmentId,
+          EnvironmentSupervisor.EnvironmentSupervisor["Service"]
+        >([
+          [TARGET.environmentId, yield* makeOfflineSupervisor(TARGET)],
+          [secondaryId, yield* makeOfflineSupervisor(secondaryTarget)],
+        ]);
+        const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
+          entries: yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(
+            new Map<EnvironmentId, ConnectionCatalogEntry>([
+              [TARGET.environmentId, { target: TARGET, profile: Option.none(), enabled: true }],
+              [secondaryId, { target: secondaryTarget, profile: Option.none(), enabled: true }],
+            ]),
+          ),
+          networkStatus: yield* SubscriptionRef.make<NetworkStatus>("online"),
+          start: Effect.void,
+          register: () => Effect.die("unused"),
+          relayGeneration: Effect.succeed(0),
+          assertKnownAddress: () => Effect.die("unused"),
+          reconcilePlatform: () => Effect.die("unused"),
+          remove: () => Effect.die("unused"),
+          removeRoute: () => Effect.die("unused"),
+          reorderRoutes: () => Effect.die("unused"),
+          followServerLabel: () => Effect.succeedNone,
+          removeRelayEnvironments: () => Effect.die("unused"),
+          retryNow: () => Effect.void,
+          setEnabled: () => Effect.die("unused"),
+          setPinned: () => Effect.die("unused"),
+          setCompatibility: () => Effect.die("unused"),
+          state: () => Effect.succeed(AVAILABLE_CONNECTION_STATE),
+          stateChanges: () => Stream.empty,
+          run: (environmentId, effect) =>
+            Effect.provideService(
+              effect,
+              EnvironmentSupervisor.EnvironmentSupervisor,
+              supervisors.get(environmentId)!,
+            ),
+          runStream: (environmentId, stream) =>
+            Stream.provideService(
+              stream,
+              EnvironmentSupervisor.EnvironmentSupervisor,
+              supervisors.get(environmentId)!,
+            ),
+          followStream: (environmentId, stream) =>
+            Stream.provideService(
+              stream,
+              EnvironmentSupervisor.EnvironmentSupervisor,
+              supervisors.get(environmentId)!,
+            ),
+        });
+        const cache = Persistence.EnvironmentCacheStore.of({
+          loadShell: (environmentId) =>
+            Effect.succeed(Option.fromUndefinedOr(storedByEnv.get(environmentId))),
+          saveShell: (environmentId, snapshot, origin) =>
+            Effect.sync(() => {
+              savedSnapshots.push({ environmentId, snapshot, origin });
+              storedByEnv.set(environmentId, origin ? { ...snapshot, origin } : snapshot);
+            }),
+          loadThread: () => Effect.succeedNone,
+          saveThread: () => Effect.void,
+          removeThread: (environmentId, threadId) =>
+            Effect.sync(() => {
+              removedThreads.push({ environmentId, threadId });
+            }),
+          loadServerConfig: () => Effect.succeedNone,
+          saveServerConfig: () => Effect.void,
+          loadVcsRefs: () => Effect.succeedNone,
+          saveVcsRefs: () => Effect.void,
+          removeVcsRefs: () => Effect.void,
+          clearVcsRefs: () => Effect.void,
+          clear: () => Effect.void,
+        });
+        const runtime = Atom.runtime(
+          Layer.mergeAll(
+            Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+            Layer.succeed(Persistence.EnvironmentCacheStore, cache),
+            Layer.succeed(
+              ShellSnapshotLoader.ShellSnapshotLoader,
+              ShellSnapshotLoader.ShellSnapshotLoader.of({ load: () => Effect.succeedNone }),
+            ),
+          ),
+        );
+        const shellAtoms = createEnvironmentShellAtoms(runtime);
+        const registry = yield* Effect.acquireRelease(
+          Effect.sync(() => AtomRegistry.make({ defaultIdleTTL: 60_000, timeoutResolution: 1 })),
+          (r) => Effect.sync(() => r.dispose()),
+        );
+        const unmount = registry.mount(shellAtoms.stateAtom(TARGET.environmentId));
+        yield* Effect.addFinalizer(() => Effect.sync(unmount));
+
+        // Wait until the mounted shell loads its cached snapshot.
+        yield* Effect.promise(
+          () =>
+            new Promise<void>((resolve) => {
+              if (
+                Option.isSome(
+                  registry.get(shellAtoms.stateValueAtom(TARGET.environmentId)).snapshot,
+                )
+              ) {
+                resolve();
+                return;
+              }
+              const stop = registry.subscribe(
+                shellAtoms.stateValueAtom(TARGET.environmentId),
+                (val) => {
+                  if (Option.isSome(val.snapshot)) {
+                    stop();
+                    resolve();
+                  }
+                },
+              );
+            }),
+        );
+
+        // 1. Mounted archive moves thread to archivedThreads, sets removedAt, and flushes saveShell.
+        const archiveRes = yield* Effect.promise(() =>
+          runAtomCommand(registry, shellAtoms.archiveLocalThread, {
+            environmentId: TARGET.environmentId,
+            threadId: secondId,
+          }),
+        );
+        expect(archiveRes._tag).toBe("Success");
+        if (archiveRes._tag !== "Success") return;
+        expect(archiveRes.value).toEqual({
+          remainingThreadCount: 3,
+          removedThreadIds: [secondId],
+          changed: true,
+        });
+        const afterArchive = registry.get(shellAtoms.stateValueAtom(TARGET.environmentId));
+        expect(Option.getOrThrow(afterArchive.snapshot).threads.map((t) => t.id)).toEqual([
+          v2ThreadShell.id,
+          sideChatId,
+        ]);
+        expect(Option.getOrThrow(afterArchive.snapshot).archivedThreads.map((t) => t.id)).toEqual([
+          secondId,
+        ]);
+        expect(afterArchive.removedAt.has(secondId)).toBe(true);
+        expect(savedSnapshots.at(-1)?.origin).toBeUndefined();
+
+        // 2. Mounted unarchive restores thread and clears removedAt.
+        const unarchiveRes = yield* Effect.promise(() =>
+          runAtomCommand(registry, shellAtoms.unarchiveLocalThread, {
+            environmentId: TARGET.environmentId,
+            threadId: secondId,
+          }),
+        );
+        expect(unarchiveRes._tag).toBe("Success");
+        const afterUnarchive = registry.get(shellAtoms.stateValueAtom(TARGET.environmentId));
+        expect(Option.getOrThrow(afterUnarchive.snapshot).archivedThreads).toEqual([]);
+        expect(afterUnarchive.removedAt.has(secondId)).toBe(false);
+
+        // 3. Mounted cascade delete removes parent + side chat and calls removeThread for each.
+        const deleteRes = yield* Effect.promise(() =>
+          runAtomCommand(registry, shellAtoms.deleteLocalThread, {
+            environmentId: TARGET.environmentId,
+            threadId: v2ThreadShell.id,
+          }),
+        );
+        expect(deleteRes._tag).toBe("Success");
+        if (deleteRes._tag !== "Success") return;
+        expect(deleteRes.value.remainingThreadCount).toBe(1);
+        expect(new Set(deleteRes.value.removedThreadIds)).toEqual(
+          new Set([v2ThreadShell.id, sideChatId]),
+        );
+        expect(
+          removedThreads
+            .filter((entry) => entry.environmentId === TARGET.environmentId)
+            .map((e) => e.threadId),
+        ).toEqual([v2ThreadShell.id, sideChatId]);
+
+        // 4. Unmounted fallback mutates cached shell directly in EnvironmentCacheStore.
+        const unmountedArchive = yield* Effect.promise(() =>
+          runAtomCommand(registry, shellAtoms.archiveLocalThread, {
+            environmentId: secondaryId,
+            threadId: secondId,
+          }),
+        );
+        expect(unmountedArchive._tag).toBe("Success");
+        expect(storedByEnv.get(secondaryId)?.archivedThreads.map((t) => t.id)).toEqual([secondId]);
+
+        const unmountedDelete = yield* Effect.promise(() =>
+          runAtomCommand(registry, shellAtoms.deleteLocalThread, {
+            environmentId: secondaryId,
+            threadId: secondId,
+          }),
+        );
+        expect(unmountedDelete._tag).toBe("Success");
+        if (unmountedDelete._tag !== "Success") return;
+        expect(unmountedDelete.value.remainingThreadCount).toBe(2);
+        expect(
+          removedThreads.some((e) => e.environmentId === secondaryId && e.threadId === secondId),
+        ).toBe(true);
       }),
   );
 });

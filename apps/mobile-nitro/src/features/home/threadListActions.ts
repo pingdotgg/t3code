@@ -18,6 +18,11 @@ import { AsyncResult } from "effect/reactivity";
 import { msg, part, plural } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
+import {
+  environmentShell,
+  forgetDeletedSandboxEnvironment,
+  isDeletedSandboxEnvironment,
+} from "../../state/environments.ts";
 import { readPreferences } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -33,6 +38,7 @@ import {
 } from "../../state/threadOrder.ts";
 import {
   environmentThreadShells,
+  evictEnvironmentThreadCache,
   showLatestThreadRows,
   steadyNavigationThreadShellsAtom,
   steadyShellsHoldingAtom,
@@ -83,15 +89,26 @@ function scopeDenied(thread: Thread) {
   );
 }
 
-function hasPermission(thread: Thread, triage = false): boolean {
-  return triage
+type PermissionMode = "operate" | "triage" | "archiveOrDelete";
+
+function hasPermission(thread: Thread, mode: PermissionMode | boolean = "operate"): boolean {
+  const permissionMode: PermissionMode =
+    mode === true ? "triage" : mode === false ? "operate" : mode;
+  if (permissionMode === "archiveOrDelete" && isDeletedSandboxEnvironment(thread.environmentId)) {
+    return true;
+  }
+  return permissionMode === "triage"
     ? !scopeDenied(thread)
     : readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
 }
 
 /** Settle, snooze and their undo queue offline, so `triage` allows them until the host refuses. */
-function checkPermission(thread: Thread, title: string, triage = false): boolean {
-  if (hasPermission(thread, triage)) {
+function checkPermission(
+  thread: Thread,
+  title: string,
+  mode: PermissionMode | boolean = "operate",
+): boolean {
+  if (hasPermission(thread, mode)) {
     return true;
   }
   alert(title, m(msg("This connection cannot change threads.")));
@@ -132,7 +149,10 @@ async function executeAction(
   } = {},
 ): Promise<boolean> {
   const title = m(ACTION_FAILURE_TITLES[action]);
-  if (!checkPermission(thread, title, action === "settle" || action === "unsettle")) return false;
+  const isArchiveOrDelete = action === "archive" || action === "delete";
+  const permissionMode: PermissionMode =
+    action === "settle" || action === "unsettle" ? "triage" : "archiveOrDelete";
+  if (!checkPermission(thread, title, permissionMode)) return false;
   const key = threadKey(thread);
   // Drop only a repeat of the latest pending action; Settle → Un-settle → Settle must all send.
   if (pendingActions.get(key) === action) return false;
@@ -150,12 +170,42 @@ async function executeAction(
       );
       return false;
     }
-    if (action === "archive" && !threadRuntimeCanArchive(thread.runtime)) {
+    const deletedSandbox = isArchiveOrDelete && isDeletedSandboxEnvironment(thread.environmentId);
+    if (action === "archive" && !deletedSandbox && !threadRuntimeCanArchive(thread.runtime)) {
       alert(title, m(msg("This thread is working. Interrupt it first, then try again.")));
       return false;
     }
     if (action === "unsettle") ThreadUndo.invalidate("settle", key);
     options.onStarted?.();
+    if (deletedSandbox) {
+      const localCommand =
+        action === "archive"
+          ? environmentShell.archiveLocalThread
+          : environmentShell.deleteLocalThread;
+      const localResult = await runAtomCommand(
+        appAtomRegistry,
+        localCommand,
+        { environmentId: thread.environmentId, threadId: thread.id },
+        { reportFailure: false },
+      );
+      if (localResult._tag === "Failure") {
+        alert(title, failureText(localResult.cause, m(ACTION_FAILURES[action])));
+        return false;
+      }
+      options.onSucceeded?.(localResult.value);
+      for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
+      if (action === "delete") {
+        for (const deletedId of new Set([thread.id, ...localResult.value.removedThreadIds])) {
+          const deletedKey = `${thread.environmentId}:${deletedId}`;
+          for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, deletedKey);
+          evictEnvironmentThreadCache(thread.environmentId, deletedId);
+        }
+        if (localResult.value.remainingThreadCount === 0) {
+          void forgetDeletedSandboxEnvironment(thread.environmentId);
+        }
+      }
+      return true;
+    }
     const target = { environmentId: thread.environmentId, input: { threadId: thread.id } };
     const result =
       action === "unsettle"
@@ -348,7 +398,7 @@ export function archiveThread(thread: Thread) {
 
 export async function confirmDeleteThread(thread: Thread) {
   const live = liveThread(thread);
-  if (!checkPermission(live, m(ACTION_FAILURE_TITLES.delete))) return false;
+  if (!checkPermission(live, m(ACTION_FAILURE_TITLES.delete), "archiveOrDelete")) return false;
   const confirmed = await confirm({
     title: m(msg("Delete thread?")),
     message: m(
@@ -1489,11 +1539,14 @@ export async function archiveThreads(inputThreads: ReadonlyArray<Thread>): Promi
   const failures: string[] = [];
   const eligible: Thread[] = [];
   for (const thread of threads) {
-    if (!hasPermission(thread)) {
+    if (!hasPermission(thread, "archiveOrDelete")) {
       failures.push(m(msg("This connection cannot change threads.")));
       continue;
     }
-    if (!threadRuntimeCanArchive(thread.runtime)) {
+    if (
+      !isDeletedSandboxEnvironment(thread.environmentId) &&
+      !threadRuntimeCanArchive(thread.runtime)
+    ) {
       failures.push(m(msg("This thread is working. Interrupt it first, then try again.")));
       continue;
     }
@@ -1504,12 +1557,19 @@ export async function archiveThreads(inputThreads: ReadonlyArray<Thread>): Promi
   await Promise.all(
     eligible.map(async (thread) => {
       const key = threadKey(thread);
-      const result = await runAtomCommand(
-        appAtomRegistry,
-        threadEnvironment.archive,
-        { environmentId: thread.environmentId, input: { threadId: thread.id } },
-        { reportFailure: false },
-      );
+      const result = isDeletedSandboxEnvironment(thread.environmentId)
+        ? await runAtomCommand(
+            appAtomRegistry,
+            environmentShell.archiveLocalThread,
+            { environmentId: thread.environmentId, threadId: thread.id },
+            { reportFailure: false },
+          )
+        : await runAtomCommand(
+            appAtomRegistry,
+            threadEnvironment.archive,
+            { environmentId: thread.environmentId, input: { threadId: thread.id } },
+            { reportFailure: false },
+          );
       if (result._tag === "Failure") {
         failures.push(failureText(result.cause, m(ACTION_FAILURES.archive)));
         return;
@@ -1546,7 +1606,7 @@ export async function confirmDeleteThreads(
   if (bulkDeleteInFlight) return new Set();
   const targets = deduplicateLiveThreads(inputThreads);
   if (targets.length === 0) return new Set();
-  if (!targets.every((thread) => hasPermission(thread))) {
+  if (!targets.every((thread) => hasPermission(thread, "archiveOrDelete"))) {
     alert(m(ACTION_FAILURE_TITLES.delete), m(msg("This connection cannot change threads.")));
     return new Set();
   }
@@ -1589,7 +1649,7 @@ export async function confirmDeleteThreads(
     const failures: string[] = [];
     const permitted: Thread[] = [];
     for (const thread of liveTargets) {
-      if (!hasPermission(thread)) {
+      if (!hasPermission(thread, "archiveOrDelete")) {
         failures.push(m(msg("This connection cannot change threads.")));
         continue;
       }
@@ -1597,9 +1657,32 @@ export async function confirmDeleteThreads(
     }
     if (permitted.length > 0) impactHaptic();
     const deletedKeys = new Set<string>();
+    const emptyDeletedEnvironments = new Set<Thread["environmentId"]>();
     await Promise.all(
       permitted.map(async (thread) => {
         const key = threadKey(thread);
+        if (isDeletedSandboxEnvironment(thread.environmentId)) {
+          const localResult = await runAtomCommand(
+            appAtomRegistry,
+            environmentShell.deleteLocalThread,
+            { environmentId: thread.environmentId, threadId: thread.id },
+            { reportFailure: false },
+          );
+          if (localResult._tag === "Failure") {
+            failures.push(failureText(localResult.cause, m(ACTION_FAILURES.delete)));
+            return;
+          }
+          for (const deletedId of new Set([thread.id, ...localResult.value.removedThreadIds])) {
+            const deletedKey = `${thread.environmentId}:${deletedId}`;
+            for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, deletedKey);
+            evictEnvironmentThreadCache(thread.environmentId, deletedId);
+            deletedKeys.add(deletedKey);
+          }
+          if (localResult.value.remainingThreadCount === 0) {
+            emptyDeletedEnvironments.add(thread.environmentId);
+          }
+          return;
+        }
         const result = await runAtomCommand(
           appAtomRegistry,
           threadEnvironment.delete,
@@ -1614,6 +1697,9 @@ export async function confirmDeleteThreads(
         deletedKeys.add(key);
       }),
     );
+    for (const environmentId of emptyDeletedEnvironments) {
+      void forgetDeletedSandboxEnvironment(environmentId);
+    }
     if (failures.length > 0) {
       const failureCount = failures.length;
       alert(

@@ -34,12 +34,18 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
-import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
+import {
+  environmentCatalog,
+  environmentPresentations,
+  environmentShell,
+  isDeletedSandboxEnvironmentAtom,
+} from "./environments.ts";
 import { environmentSession, serverEnvironment, sessionHasScope } from "./server.ts";
 
 export interface OperateScopeState {
   readonly canOperate: boolean;
   readonly denied: boolean;
+  readonly canLocalArchiveOrDelete: boolean;
 }
 
 export const environmentOperateScopesAtom = Atom.make((get) => {
@@ -48,9 +54,12 @@ export const environmentOperateScopesAtom = Atom.make((get) => {
   for (const environmentId of enabledEnvironmentIds(catalog)) {
     const session = get(environmentSession.sessionStateAtom(environmentId));
     const canOperate = sessionHasScope(session, AuthOrchestrationOperateScope);
+    const canLocalArchiveOrDelete =
+      !canOperate && get(isDeletedSandboxEnvironmentAtom(environmentId));
     scopes.set(environmentId, {
       canOperate,
       denied: AsyncResult.isSuccess(session) && !canOperate,
+      canLocalArchiveOrDelete,
     });
   }
   return scopes;

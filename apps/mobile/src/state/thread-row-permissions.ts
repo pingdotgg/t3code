@@ -14,6 +14,7 @@ import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 export interface ThreadRowPermissions {
   readonly canOperateThread: boolean;
   readonly triageOnly: boolean;
+  readonly canLocalArchiveOrDelete: boolean;
   readonly canShareWithGuest: boolean;
   readonly canMoveThreads: boolean;
 }
@@ -21,6 +22,7 @@ export interface ThreadRowPermissions {
 export const DEFAULT_THREAD_ROW_PERMISSIONS: ThreadRowPermissions = {
   canOperateThread: false,
   triageOnly: true,
+  canLocalArchiveOrDelete: false,
   canShareWithGuest: false,
   canMoveThreads: false,
 };
@@ -29,6 +31,7 @@ function samePermissions(left: ThreadRowPermissions, right: ThreadRowPermissions
   return (
     left.canOperateThread === right.canOperateThread &&
     left.triageOnly === right.triageOnly &&
+    left.canLocalArchiveOrDelete === right.canLocalArchiveOrDelete &&
     left.canShareWithGuest === right.canShareWithGuest &&
     left.canMoveThreads === right.canMoveThreads
   );
@@ -51,6 +54,7 @@ export function createThreadRowPermissionsAtom(input: {
   ) => Atom.Atom<AsyncResult.AsyncResult<AuthSessionState, unknown>>;
   readonly guestSharePermissionAtom: (environmentId: EnvironmentId) => Atom.Atom<boolean>;
   readonly moveThreadPermissionAtom: (environmentId: EnvironmentId) => Atom.Atom<boolean>;
+  readonly isDeletedSandboxAtom?: (environmentId: EnvironmentId) => Atom.Atom<boolean>;
 }): Atom.Atom<ReadonlyMap<EnvironmentId, ThreadRowPermissions>> {
   let previous = new Map<EnvironmentId, ThreadRowPermissions>();
   return Atom.make((get) => {
@@ -61,12 +65,18 @@ export function createThreadRowPermissionsAtom(input: {
       const session = get(input.sessionStateAtom(environmentId));
       const config = configs.get(environmentId);
       const canOperateThread = sessionHasOperateScope(session);
+      const canLocalArchiveOrDelete =
+        !canOperateThread &&
+        (input.isDeletedSandboxAtom ? get(input.isDeletedSandboxAtom(environmentId)) : false);
       // Until the host answers, only settle, snooze and their undo are offered: they can queue.
       const triageOnly =
-        !sessionDeniesScope(session, AuthOrchestrationOperateScope) && !canOperateThread;
+        !canLocalArchiveOrDelete &&
+        !sessionDeniesScope(session, AuthOrchestrationOperateScope) &&
+        !canOperateThread;
       const computed: ThreadRowPermissions = {
         canOperateThread,
         triageOnly,
+        canLocalArchiveOrDelete,
         canShareWithGuest: canShareWithGuest(
           get(input.guestSharePermissionAtom(environmentId)),
           config,

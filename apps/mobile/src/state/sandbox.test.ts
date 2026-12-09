@@ -1,5 +1,6 @@
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { EnvironmentId, type SandboxEnsureEvent } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, type SandboxEnsureEvent, ThreadId } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -10,6 +11,18 @@ const mocks = vi.hoisted(() => ({
   hostRemove: vi.fn(),
   hostStatusAtom: { host: "status" },
   registry: null as unknown,
+  preferences: { sandboxControlPlaneUrl: "https://sbx.example.com/" } as Record<string, unknown>,
+  preferencesAtom: null as unknown as Atom.Writable<
+    AsyncResult.AsyncResult<Record<string, unknown>, unknown>
+  >,
+  catalogEntries: new Map<EnvironmentId, unknown>(),
+  catalogAtom: null as unknown as Atom.Writable<{
+    readonly entries: ReadonlyMap<EnvironmentId, unknown>;
+  }>,
+  removedEnvironments: [] as EnvironmentId[],
+  presentations: new Map<EnvironmentId, unknown>(),
+  shellSnapshots: new Map<EnvironmentId, { threads: unknown[]; archivedThreads: unknown[] }>(),
+  threadIndices: new Map<EnvironmentId, Set<unknown>>(),
 }));
 
 vi.mock("expo/fetch", () => ({ fetch: mocks.fetch }));
@@ -38,11 +51,23 @@ vi.mock("./atom-registry", async () => {
 });
 vi.mock("./preferences", async () => {
   const { Atom: A, AsyncResult: R } = await import("effect/reactivity");
+  const { Effect: E } = await import("effect");
+  mocks.preferencesAtom = A.make<AsyncResult.AsyncResult<Record<string, unknown>, unknown>>(
+    R.success(mocks.preferences),
+  );
   return {
-    mobilePreferencesAtom: A.make(
-      R.success({ sandboxControlPlaneUrl: "https://sbx.example.com/" }),
-    ),
-    saveMobilePreferences: { label: "save", run: () => null },
+    mobilePreferencesAtom: mocks.preferencesAtom,
+    saveMobilePreferences: {
+      label: "save",
+      run: (
+        _registry: unknown,
+        input: { transform: (current: Record<string, unknown>) => Record<string, unknown> },
+      ) =>
+        E.sync(() => {
+          mocks.preferences = { ...mocks.preferences, ...input.transform(mocks.preferences) };
+          registry().set(mocks.preferencesAtom, R.success(mocks.preferences));
+        }),
+    },
   };
 });
 vi.mock("@t3tools/client-runtime/state/sandbox", async (importOriginal) => {
@@ -72,7 +97,36 @@ vi.mock("@t3tools/client-runtime/state/sandbox", async (importOriginal) => {
     }),
   };
 });
-vi.mock("../connection/catalog", () => ({ environmentCatalog: {} }));
+vi.mock("../connection/catalog", async () => {
+  const { Atom: A } = await import("effect/reactivity");
+  const { Effect: E } = await import("effect");
+  mocks.catalogAtom = A.make<{ readonly entries: ReadonlyMap<EnvironmentId, unknown> }>({
+    entries: mocks.catalogEntries,
+  });
+  return {
+    environmentCatalog: {
+      catalogValueAtom: mocks.catalogAtom,
+      remove: {
+        label: "remove",
+        run: (_registry: unknown, environmentId: EnvironmentId) =>
+          E.sync(() => {
+            mocks.removedEnvironments.push(environmentId);
+            mocks.catalogEntries.delete(environmentId);
+            registry().set(mocks.catalogAtom, { entries: new Map(mocks.catalogEntries) });
+          }),
+      },
+    },
+  };
+});
+vi.mock("./presentation", async () => {
+  const { Atom: A } = await import("effect/reactivity");
+  return {
+    environmentPresentations: {
+      presentationAtom: (environmentId: EnvironmentId) =>
+        A.make(() => mocks.presentations.get(environmentId) ?? null),
+    },
+  };
+});
 vi.mock("../connection/onboarding", () => ({ connectPairingUrl: {} }));
 vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
 vi.mock("../lib/uuid", () => ({ uuidv4: () => "c0ffee00-0000-4000-8000-000000000000" }));
@@ -81,11 +135,33 @@ vi.mock("./projects", () => ({ environmentProjects: {}, projectEnvironment: {} }
 vi.mock("./relay", () => ({ relayEnvironmentDiscovery: {} }));
 vi.mock("./server", () => ({ serverEnvironment: {} }));
 vi.mock("./session", () => ({ environmentSession: {}, sessionHasScope: () => true }));
-vi.mock("./shell", () => ({ environmentShell: {} }));
-vi.mock("./threads", () => ({ environmentThreadShells: {} }));
+vi.mock("./shell", async () => {
+  const { Atom: A } = await import("effect/reactivity");
+  return {
+    environmentShell: {
+      stateValueAtom: (environmentId: EnvironmentId) =>
+        A.make(() => ({
+          snapshot: mocks.shellSnapshots.has(environmentId)
+            ? Option.some(mocks.shellSnapshots.get(environmentId))
+            : Option.none(),
+        })),
+    },
+  };
+});
+vi.mock("./threads", async () => {
+  const { Atom: A } = await import("effect/reactivity");
+  return {
+    environmentThreadShells: {
+      environmentThreadIndexAtom: (environmentId: EnvironmentId) =>
+        A.make(() => mocks.threadIndices.get(environmentId) ?? new Set()),
+    },
+  };
+});
 
 import {
   controlPlaneSignedInAtom,
+  forgetRemovedSandbox,
+  isDeletedSandboxEnvironment,
   sandboxHostCommands,
   sandboxStatusAtom,
   signOutOfControlPlane,
@@ -120,11 +196,20 @@ const settle = async <A>(atom: Atom.Atom<AsyncResult.AsyncResult<A, unknown>>) =
 };
 
 describe("sandboxes in direct mode", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    const { AsyncResult: R } = await import("effect/reactivity");
     mocks.fetch.mockReset();
     mocks.hostSleep.mockReset();
     mocks.hostRemove.mockReset();
     mocks.session = { token: "id-token", accessToken: "access-token" };
+    mocks.preferences = { sandboxControlPlaneUrl: "https://sbx.example.com/" };
+    registry().set(mocks.preferencesAtom, R.success(mocks.preferences));
+    mocks.catalogEntries.clear();
+    registry().set(mocks.catalogAtom, { entries: new Map() });
+    mocks.removedEnvironments = [];
+    mocks.presentations.clear();
+    mocks.shellSnapshots.clear();
+    mocks.threadIndices.clear();
   });
 
   it("lists sandboxes by asking the control plane itself, with the person's token", async () => {
@@ -267,5 +352,50 @@ describe("sandboxes in direct mode", () => {
       "Bearer id-token",
       ["up", "api", "--no-open", "--json"],
     ]);
+  });
+
+  it("records deleted sandboxes when only archived threads remain and forgets them when empty", async () => {
+    const envWithArchived = EnvironmentId.make("sbx-archived-only");
+    const envEmpty = EnvironmentId.make("sbx-empty");
+    const makeEntry = (environmentId: EnvironmentId, name: string) => ({
+      profile: Option.none(),
+      alternateRoutes: [],
+      target: {
+        _tag: "RelayConnectionTarget",
+        environmentId,
+        label: `sbx ${name}`,
+      },
+    });
+    const { AsyncResult: R } = await import("effect/reactivity");
+    mocks.catalogEntries.set(envWithArchived, makeEntry(envWithArchived, "archived-box"));
+    mocks.catalogEntries.set(envEmpty, makeEntry(envEmpty, "empty-box"));
+    mocks.preferences = {
+      sandboxControlPlaneUrl: "https://sbx.example.com/",
+      sandboxEnvironments: {
+        [envWithArchived]: "archived-box",
+        [envEmpty]: "empty-box",
+      },
+    };
+    registry().set(mocks.preferencesAtom, R.success(mocks.preferences));
+    registry().set(mocks.catalogAtom, { entries: new Map(mocks.catalogEntries) });
+
+    mocks.shellSnapshots.set(envWithArchived, {
+      threads: [],
+      archivedThreads: [{ id: ThreadId.make("arch-1"), projectId: ProjectId.make("p1") }],
+    });
+    await forgetRemovedSandbox({
+      name: "archived-box",
+      sshHost: null,
+      s3EnvironmentId: envWithArchived,
+    });
+    expect(mocks.removedEnvironments).toEqual([]);
+    expect(isDeletedSandboxEnvironment(envWithArchived)).toBe(true);
+    expect(mocks.preferences.deletedSandboxEnvironmentIds).toEqual([envWithArchived]);
+
+    mocks.shellSnapshots.set(envEmpty, { threads: [], archivedThreads: [] });
+    await forgetRemovedSandbox({ name: "empty-box", sshHost: null, s3EnvironmentId: envEmpty });
+    expect(mocks.removedEnvironments).toEqual([envEmpty]);
+    expect(isDeletedSandboxEnvironment(envEmpty)).toBe(false);
+    expect(mocks.preferences.sandboxEnvironments).toEqual({ [envWithArchived]: "archived-box" });
   });
 });

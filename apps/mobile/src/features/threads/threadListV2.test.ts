@@ -1427,5 +1427,26 @@ describe("thread multi-select state and bulk action planning", () => {
       "queued",
       "legacy",
     ]);
+
+    const deletedSandboxEnv = EnvironmentId.make("deleted-sandbox");
+    const deletedSandboxRunning = makeThread({
+      id: ThreadId.make("deleted-sandbox-running"),
+      environmentId: deletedSandboxEnv,
+      title: "Deleted sandbox running",
+      runtime: pinnedWorking.runtime,
+    });
+    const deletedPlan = resolveBulkThreadActions({
+      threads: [deletedSandboxRunning, readOnly],
+      now: NOW,
+      settlementEnvironmentIds: supported,
+      snoozeEnvironmentIds: supported,
+      pinningEnvironmentIds: supported,
+      titleRegenerationEnvironmentIds: supported,
+      canOperateEnvironment: () => false,
+      isTriageAllowed: () => false,
+      canLocalArchiveOrDeleteEnvironment: (id) => id === deletedSandboxEnv,
+    });
+    expect(deletedPlan.archive.map((thread) => thread.id)).toEqual(["deleted-sandbox-running"]);
+    expect(deletedPlan.delete.map((thread) => thread.id)).toEqual(["deleted-sandbox-running"]);
   });
 });

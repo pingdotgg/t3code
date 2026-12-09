@@ -904,6 +904,8 @@ function ChatsContent() {
           const scope = operateScopes.get(environmentId);
           return scope === undefined ? true : !scope.denied;
         },
+        canLocalArchiveOrDeleteEnvironment: (environmentId) =>
+          operateScopes.get(environmentId)?.canLocalArchiveOrDelete ?? false,
       }),
     [
       selectedThreads,
@@ -1014,6 +1016,7 @@ function ChatsContent() {
         projectIconFallbacks: projectIconFallbacksByKey.get(projectKey),
         canOperate: operate?.canOperate ?? false,
         operateDenied: operate?.denied ?? false,
+        canLocalArchiveOrDelete: operate?.canLocalArchiveOrDelete ?? false,
         // Only rows from several environments name theirs.
         environmentLabel:
           environmentCount > 1 ? (labelByEnvironmentId.get(environmentId) ?? null) : null,

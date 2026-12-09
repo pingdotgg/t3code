@@ -28,6 +28,7 @@ import { pickSnoozePreset, resolveSnoozePresets } from "../components/Sidebar.sn
 import {
   buildThreadActionMenuItems,
   canMarkLatestRunUnread,
+  isThreadArchiveOrDeleteAction,
   isThreadTriageAction,
   threadActionRequiresOperate,
   type ThreadActionMenuId,
@@ -50,7 +51,7 @@ import {
   useProjects,
 } from "../state/entities";
 import { usePrimaryEnvironmentId } from "../state/environments";
-import { canWakeSandboxEnvironment } from "../state/sandbox";
+import { canWakeSandboxEnvironment, isDeletedSandboxEnvironment } from "../state/sandbox";
 import { readLocalApi } from "../localApi";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import {
@@ -176,12 +177,17 @@ export function useThreadActionMenu(input: {
       canContinueElsewhere:
         threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+      canLocalArchiveOrDelete: isDeletedSandboxEnvironment(threadRef.environmentId),
     });
     const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();
       if (!api) return;
       if (
         threadActionRequiresOperate(action) &&
+        !(
+          isThreadArchiveOrDeleteAction(action) &&
+          isDeletedSandboxEnvironment(threadRef.environmentId)
+        ) &&
         !(isThreadTriageAction(action)
           ? threadTriagePermitted(threadRef.environmentId)
           : readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope))

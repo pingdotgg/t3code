@@ -1,15 +1,21 @@
 import { ConnectionOnboarding } from "@t3tools/client-runtime/connection";
 import { createEnvironmentPresentationAtoms } from "@t3tools/client-runtime/state/presentation";
-import { createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
+import { createRuntimeCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  isSandboxCatalogEntry,
+  isSandboxDeletedErrorMessage,
+} from "@t3tools/client-runtime/state/sandbox-logic";
 import {
   createEnvironmentShellAtoms,
   createEnvironmentSnapshotAtom,
 } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { environmentCatalog } from "./environmentCatalog.ts";
+import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
 
 export { environmentCatalog };
@@ -22,6 +28,39 @@ export const environmentPresentations = createEnvironmentPresentationAtoms({
 
 export const environmentShell = createEnvironmentShellAtoms(connectionAtomRuntime);
 export const environmentSnapshotAtom = createEnvironmentSnapshotAtom(environmentShell.stateAtom);
+
+export const isDeletedSandboxEnvironmentAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): boolean => {
+    const entry = get(environmentCatalog.catalogValueAtom).entries.get(environmentId);
+    if (
+      !entry ||
+      entry.target._tag === "PrimaryConnectionTarget" ||
+      !isSandboxCatalogEntry(entry)
+    ) {
+      return false;
+    }
+    const presentation = get(environmentPresentations.presentationAtom(environmentId));
+    if (presentation?.connection.phase === "connected") return false;
+    if (isSandboxDeletedErrorMessage(presentation?.connection.error)) return true;
+    const connectionState = get(environmentCatalog.stateAtom(environmentId));
+    return (
+      AsyncResult.isSuccess(connectionState) &&
+      isSandboxDeletedErrorMessage(connectionState.value.lastFailure?.message)
+    );
+  }).pipe(Atom.withLabel(`nitro:sandbox:is-deleted:${environmentId}`)),
+);
+
+export function isDeletedSandboxEnvironment(environmentId: EnvironmentId): boolean {
+  return appAtomRegistry.get(isDeletedSandboxEnvironmentAtom(environmentId));
+}
+
+export async function forgetDeletedSandboxEnvironment(environmentId: EnvironmentId): Promise<void> {
+  await runAtomCommand(appAtomRegistry, environmentCatalog.remove, environmentId, {
+    label: "nitro:sandbox:forget-environment",
+    reportFailure: false,
+    reportDefect: false,
+  });
+}
 
 /** Changes the address of a paired environment; its server sets its name. */
 export const updateBearerConnection = createRuntimeCommand(connectionAtomRuntime, {

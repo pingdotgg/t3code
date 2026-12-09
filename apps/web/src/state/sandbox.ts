@@ -80,11 +80,13 @@ import { projectEnvironment } from "./projects";
 import { useEnvironmentQuerySelector } from "./query";
 import {
   collectSandboxEnvironmentIds,
+  DELETED_SANDBOX_ENVIRONMENT_IDS_STORAGE_KEY,
   extractSandboxNameFromCatalogEntry,
   findDeletedSandboxEnvironmentIds,
   findMatchingSandboxEnvironmentIds,
   formatSandboxDisplayLabel,
   isSandboxCatalogEntry,
+  isSandboxDeletedErrorMessage,
   LAST_USED_NON_SANDBOX_ENVIRONMENT_STORAGE_KEY,
   resolveSandboxSleepState,
   SANDBOX_ENVIRONMENT_IDS_STORAGE_KEY,
@@ -156,11 +158,11 @@ function readStorageObject(): Storage | null {
   return null;
 }
 
-function readPersistedSandboxIdsFromStorage(): ReadonlySet<EnvironmentId> {
+function readPersistedEnvironmentIdsFromStorage(storageKey: string): ReadonlySet<EnvironmentId> {
   const storage = readStorageObject();
   if (!storage) return new Set();
   try {
-    const raw = storage.getItem(SANDBOX_ENVIRONMENT_IDS_STORAGE_KEY);
+    const raw = storage.getItem(storageKey);
     if (!raw) return new Set();
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return new Set();
@@ -174,19 +176,26 @@ function readPersistedSandboxIdsFromStorage(): ReadonlySet<EnvironmentId> {
   }
 }
 
-function writePersistedSandboxIdsToStorage(ids: ReadonlySet<EnvironmentId>): void {
+function writePersistedEnvironmentIdsToStorage(
+  storageKey: string,
+  ids: ReadonlySet<EnvironmentId>,
+): void {
   const storage = readStorageObject();
   if (!storage) return;
   try {
-    storage.setItem(SANDBOX_ENVIRONMENT_IDS_STORAGE_KEY, JSON.stringify([...ids]));
+    storage.setItem(storageKey, JSON.stringify([...ids]));
   } catch {
     // Ignore storage quota or security errors in restricted environments.
   }
 }
 
 const persistedSandboxIdsAtom = Atom.make<ReadonlySet<EnvironmentId>>(
-  readPersistedSandboxIdsFromStorage(),
+  readPersistedEnvironmentIdsFromStorage(SANDBOX_ENVIRONMENT_IDS_STORAGE_KEY),
 ).pipe(Atom.keepAlive, Atom.withLabel("sandbox:persisted-environment-ids"));
+
+const persistedDeletedSandboxIdsAtom = Atom.make<ReadonlySet<EnvironmentId>>(
+  readPersistedEnvironmentIdsFromStorage(DELETED_SANDBOX_ENVIRONMENT_IDS_STORAGE_KEY),
+).pipe(Atom.keepAlive, Atom.withLabel("sandbox:persisted-deleted-environment-ids"));
 
 function readLocalEnvironmentIdSafe(override?: EnvironmentId | null): EnvironmentId | null {
   if (override !== undefined) return override;
@@ -240,12 +249,14 @@ export async function syncControlPlaneS3ConnectAccount(): Promise<void> {
 
 const removingDeletedSandboxIds = new Set<EnvironmentId>();
 
-function prunePersistedSandboxIds(
+function prunePersistedEnvironmentIds(
+  atom: Atom.Writable<ReadonlySet<EnvironmentId>>,
+  storageKey: string,
   removeIds: Iterable<EnvironmentId>,
   validCatalogIds?: ReadonlySet<EnvironmentId>,
 ): void {
   const removeSet = new Set(removeIds);
-  const current = appAtomRegistry.get(persistedSandboxIdsAtom);
+  const current = appAtomRegistry.get(atom);
   let next: Set<EnvironmentId> | null = null;
   for (const id of current) {
     const shouldDrop =
@@ -255,8 +266,58 @@ function prunePersistedSandboxIds(
     next.delete(id);
   }
   if (!next) return;
-  appAtomRegistry.set(persistedSandboxIdsAtom, next);
-  writePersistedSandboxIdsToStorage(next);
+  appAtomRegistry.set(atom, next);
+  writePersistedEnvironmentIdsToStorage(storageKey, next);
+}
+
+function recordPersistedEnvironmentIds(
+  atom: Atom.Writable<ReadonlySet<EnvironmentId>>,
+  storageKey: string,
+  environmentIds: Iterable<EnvironmentId>,
+): void {
+  const localEnvId = readLocalEnvironmentIdSafe();
+  const current = appAtomRegistry.get(atom);
+  let next: Set<EnvironmentId> | null = null;
+  for (const id of environmentIds) {
+    if (!id || id === localEnvId || current.has(id)) continue;
+    next ??= new Set(current);
+    next.add(id);
+  }
+  if (!next) return;
+  appAtomRegistry.set(atom, next);
+  writePersistedEnvironmentIdsToStorage(storageKey, next);
+}
+
+function prunePersistedSandboxIds(
+  removeIds: Iterable<EnvironmentId>,
+  validCatalogIds?: ReadonlySet<EnvironmentId>,
+): void {
+  prunePersistedEnvironmentIds(
+    persistedSandboxIdsAtom,
+    SANDBOX_ENVIRONMENT_IDS_STORAGE_KEY,
+    removeIds,
+    validCatalogIds,
+  );
+}
+
+function pruneDeletedSandboxIds(
+  removeIds: Iterable<EnvironmentId>,
+  validCatalogIds?: ReadonlySet<EnvironmentId>,
+): void {
+  prunePersistedEnvironmentIds(
+    persistedDeletedSandboxIdsAtom,
+    DELETED_SANDBOX_ENVIRONMENT_IDS_STORAGE_KEY,
+    removeIds,
+    validCatalogIds,
+  );
+}
+
+function recordDeletedSandboxEnvironmentIds(environmentIds: Iterable<EnvironmentId>): void {
+  recordPersistedEnvironmentIds(
+    persistedDeletedSandboxIdsAtom,
+    DELETED_SANDBOX_ENVIRONMENT_IDS_STORAGE_KEY,
+    environmentIds,
+  );
 }
 
 function filterForgettableDeletedSandboxIds(
@@ -272,7 +333,7 @@ function filterForgettableDeletedSandboxIds(
     const threadCount = shellLoaded
       ? Option.match(shellResult.value.snapshot, {
           onNone: () => 0,
-          onSome: (snapshot) => snapshot.threads.length,
+          onSome: (snapshot) => snapshot.threads.length + snapshot.archivedThreads.length,
         })
       : 0;
     if (
@@ -291,6 +352,7 @@ function filterForgettableDeletedSandboxIds(
 function forgetDeletedSandboxEnvironments(environmentIds: ReadonlyArray<EnvironmentId>): void {
   if (environmentIds.length === 0) return;
   prunePersistedSandboxIds(environmentIds);
+  pruneDeletedSandboxIds(environmentIds);
   const entries = appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries;
   for (const environmentId of environmentIds) {
     const entry = entries.get(environmentId);
@@ -307,18 +369,16 @@ function forgetDeletedSandboxEnvironments(environmentIds: ReadonlyArray<Environm
   }
 }
 
+export function forgetDeletedSandboxEnvironment(environmentId: EnvironmentId): void {
+  forgetDeletedSandboxEnvironments([environmentId]);
+}
+
 function recordSandboxEnvironmentIds(environmentIds: Iterable<EnvironmentId>): void {
-  const localEnvId = readLocalEnvironmentIdSafe();
-  const current = appAtomRegistry.get(persistedSandboxIdsAtom);
-  let next: Set<EnvironmentId> | null = null;
-  for (const id of environmentIds) {
-    if (!id || id === localEnvId || current.has(id)) continue;
-    next ??= new Set(current);
-    next.add(id);
-  }
-  if (!next) return;
-  appAtomRegistry.set(persistedSandboxIdsAtom, next);
-  writePersistedSandboxIdsToStorage(next);
+  recordPersistedEnvironmentIds(
+    persistedSandboxIdsAtom,
+    SANDBOX_ENVIRONMENT_IDS_STORAGE_KEY,
+    environmentIds,
+  );
 }
 
 export function recordSandboxEnvironmentId(environmentId: EnvironmentId): void {
@@ -478,6 +538,7 @@ export const sandboxEnvironment = {
             }
             if (matchedIds.length > 0) {
               recordSandboxEnvironmentIds(matchedIds);
+              pruneDeletedSandboxIds(matchedIds);
             }
             if (result.available && result.error === null) {
               const hostEnvironmentId = readLocalEnvironmentIdSafe();
@@ -485,11 +546,19 @@ export const sandboxEnvironment = {
                 catalogEntries: entries,
                 liveSandboxes: result.sandboxes,
                 hostEnvironmentId,
+                persistedSandboxIds: appAtomRegistry.get(persistedSandboxIdsAtom),
               });
               const forgettableIds = filterForgettableDeletedSandboxIds(deletedIds, entries);
+              const forgettableSet = new Set(forgettableIds);
+              const retainedDeletedIds = deletedIds.filter((id) => !forgettableSet.has(id));
+              if (retainedDeletedIds.length > 0) {
+                recordDeletedSandboxEnvironmentIds(retainedDeletedIds);
+              }
               forgetDeletedSandboxEnvironments(forgettableIds);
               if (entries.size > 0) {
-                prunePersistedSandboxIds(forgettableIds, new Set(entries.keys()));
+                const validCatalogIds = new Set(entries.keys());
+                prunePersistedSandboxIds(forgettableIds, validCatalogIds);
+                pruneDeletedSandboxIds([...matchedIds, ...forgettableIds], validCatalogIds);
               }
             }
           }),
@@ -518,12 +587,30 @@ export const sandboxEnvironment = {
     onSuccess: (target, registry) =>
       Effect.sync(() => {
         const entries = registry.get(environmentCatalog.catalogValueAtom).entries;
+        const statusData = selectEnvironmentQueryData(
+          registry.get(
+            sandboxEnvironment.status({
+              environmentId: target.environmentId,
+              input: EMPTY_SANDBOX_STATUS_INPUT,
+            }),
+          ),
+        );
+        const removedSandbox = statusData?.sandboxes.find(
+          (candidate) => candidate.name === target.input.name,
+        );
         const matchedIds = findMatchingSandboxEnvironmentIds({
           sandboxName: target.input.name,
+          sshHost: removedSandbox?.sshHost ?? null,
+          s3EnvironmentId: removedSandbox?.s3EnvironmentId ?? null,
           catalogEntries: entries,
           hostEnvironmentId: target.environmentId,
         });
         const forgettableIds = filterForgettableDeletedSandboxIds(matchedIds, entries);
+        const forgettableSet = new Set(forgettableIds);
+        const retainedDeletedIds = matchedIds.filter((id) => !forgettableSet.has(id));
+        if (retainedDeletedIds.length > 0) {
+          recordDeletedSandboxEnvironmentIds(retainedDeletedIds);
+        }
         forgetDeletedSandboxEnvironments(forgettableIds);
         if (appAtomRegistry.get(lastCreatedSandboxNameAtom) === target.input.name) {
           recordCreatedSandboxName(null);
@@ -1091,6 +1178,8 @@ export function useSandboxSleepStates(
   const catalogEntries = useAtomValue(environmentCatalog.catalogValueAtom).entries;
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const wakingNames = useWakingSandboxNames();
+  const persistedSandboxIds = useAtomValue(persistedSandboxIdsAtom);
+  const persistedDeletedSandboxIds = useAtomValue(persistedDeletedSandboxIdsAtom);
   const statusData: SandboxStatusResult | null = useEnvironmentQuerySelector(
     hostEnvironmentId === null
       ? null
@@ -1103,14 +1192,23 @@ export function useSandboxSleepStates(
   const statusAuthoritative = statusData?.available === true && statusData.error === null;
 
   const sandboxEntryByName = new Map<string, SandboxEntry>();
+  const sandboxEntryByEnvironmentId = new Map<EnvironmentId, SandboxEntry>();
   for (const sandbox of statusData?.sandboxes ?? []) {
     sandboxEntryByName.set(sandbox.name, sandbox);
+    if (sandbox.s3EnvironmentId) {
+      sandboxEntryByEnvironmentId.set(sandbox.s3EnvironmentId as EnvironmentId, sandbox);
+    }
   }
 
   const sandboxNameByEnvironmentId = new Map<EnvironmentId, string>();
   const bestPresentationByName = new Map<
     string,
-    ReturnType<typeof presentations.get> extends infer V ? NonNullable<V> : never
+    {
+      readonly environmentId: EnvironmentId;
+      readonly presentation: ReturnType<typeof presentations.get> extends infer V
+        ? NonNullable<V>
+        : never;
+    }
   >();
   const recordPresentation = (name: string, envId: EnvironmentId) => {
     const presentation = presentations.get(envId);
@@ -1118,14 +1216,16 @@ export function useSandboxSleepStates(
     const existing = bestPresentationByName.get(name);
     if (
       !existing ||
-      (existing.connection.phase !== "connected" && presentation.connection.phase === "connected")
+      (existing.presentation.connection.phase !== "connected" &&
+        presentation.connection.phase === "connected")
     ) {
-      bestPresentationByName.set(name, presentation);
+      bestPresentationByName.set(name, { environmentId: envId, presentation });
     }
   };
 
   for (const [envId, entry] of catalogEntries) {
-    if (!isSandboxCatalogEntry(entry)) continue;
+    if (envId === hostEnvironmentId || entry.target._tag === "PrimaryConnectionTarget") continue;
+    if (!isSandboxCatalogEntry(entry) && !persistedSandboxIds.has(envId)) continue;
     const name =
       extractSandboxNameFromCatalogEntry(entry) ?? formatSandboxDisplayLabel(entry.target.label);
     if (!name) continue;
@@ -1137,9 +1237,30 @@ export function useSandboxSleepStates(
     const matchedEnvId = matchSandboxConnectedEnvironment(sandbox, catalogEntries);
     if (matchedEnvId !== null) {
       sandboxNameByEnvironmentId.set(matchedEnvId, sandbox.name);
+      sandboxEntryByEnvironmentId.set(matchedEnvId, sandbox);
       recordPresentation(sandbox.name, matchedEnvId);
     }
   }
+
+  const resolveSleepStateFor = (
+    name: string,
+    envId: EnvironmentId | null,
+    sandboxStatus: SandboxEntry["status"] | null,
+    presentation: ReturnType<typeof presentations.get> | undefined,
+  ) =>
+    !wakingNames.has(name) &&
+    presentation?.connection.phase !== "connected" &&
+    sandboxStatus === null &&
+    envId !== null &&
+    persistedDeletedSandboxIds.has(envId)
+      ? "deleted"
+      : resolveSandboxSleepState({
+          sandboxStatus,
+          connectionPhase: presentation?.connection.phase ?? null,
+          connectionError: presentation?.connection.error ?? null,
+          isWaking: wakingNames.has(name),
+          isDeleted: statusAuthoritative && sandboxStatus === null,
+        });
 
   const knownSandboxNames = new Set<string>([
     ...sandboxEntryByName.keys(),
@@ -1148,15 +1269,17 @@ export function useSandboxSleepStates(
   ]);
   const bySandboxName = new Map<string, SandboxSleepState>();
   for (const name of knownSandboxNames) {
-    const presentation = bestPresentationByName.get(name);
-    const sandboxStatus = sandboxEntryByName.get(name)?.status ?? null;
-    const sleepState = resolveSandboxSleepState({
+    const best = bestPresentationByName.get(name);
+    const sandboxStatus =
+      (best ? sandboxEntryByEnvironmentId.get(best.environmentId) : undefined)?.status ??
+      sandboxEntryByName.get(name)?.status ??
+      null;
+    const sleepState = resolveSleepStateFor(
+      name,
+      best?.environmentId ?? null,
       sandboxStatus,
-      connectionPhase: presentation?.connection.phase ?? null,
-      connectionError: presentation?.connection.error ?? null,
-      isWaking: wakingNames.has(name),
-      isDeleted: statusAuthoritative && sandboxStatus === null,
-    });
+      best?.presentation,
+    );
     if (sleepState !== null) {
       bySandboxName.set(name, sleepState);
     }
@@ -1166,14 +1289,9 @@ export function useSandboxSleepStates(
   let statusRefreshTarget: string | null = null;
   for (const [envId, name] of sandboxNameByEnvironmentId) {
     const presentation = presentations.get(envId);
-    const sandboxStatus = sandboxEntryByName.get(name)?.status ?? null;
-    const sleepState = resolveSandboxSleepState({
-      sandboxStatus,
-      connectionPhase: presentation?.connection.phase ?? null,
-      connectionError: presentation?.connection.error ?? null,
-      isWaking: wakingNames.has(name),
-      isDeleted: statusAuthoritative && sandboxStatus === null,
-    });
+    const sandboxStatus =
+      (sandboxEntryByEnvironmentId.get(envId) ?? sandboxEntryByName.get(name))?.status ?? null;
+    const sleepState = resolveSleepStateFor(name, envId, sandboxStatus, presentation);
     if (sleepState !== null) {
       byEnvironmentId.set(envId, sleepState);
     }
@@ -1284,6 +1402,71 @@ export function resolveWakeableSandboxForEnvironment(
     sleepState,
     connectionPhase: presentation?.connection.phase ?? null,
   };
+}
+
+export const isDeletedSandboxEnvironmentAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): boolean => {
+    const entry = get(environmentCatalog.catalogValueAtom).entries.get(environmentId);
+    if (!entry || entry.target._tag === "PrimaryConnectionTarget") return false;
+    const localEnvId = get(localEnvironmentIdAtom);
+    const primaryEnvId = get(primaryEnvironmentIdAtom);
+    const hostEnvironmentId =
+      (typeof localEnvId === "string" ? (localEnvId as EnvironmentId) : null) ??
+      (typeof primaryEnvId === "string" ? (primaryEnvId as EnvironmentId) : null);
+    if (hostEnvironmentId === environmentId) return false;
+
+    const presentation = get(environmentPresentations.presentationsAtom).get(environmentId);
+    if (presentation?.connection.phase === "connected") return false;
+
+    const persistedSandboxIds = get(persistedSandboxIdsAtom);
+    if (!isSandboxCatalogEntry(entry) && !persistedSandboxIds.has(environmentId)) return false;
+
+    const sandboxName =
+      extractSandboxNameFromCatalogEntry(entry) ?? formatSandboxDisplayLabel(entry.target.label);
+    if (sandboxName !== null && get(wakingSandboxNamesAtom).has(sandboxName)) return false;
+
+    const statusData =
+      hostEnvironmentId === null
+        ? null
+        : selectEnvironmentQueryData(
+            get(
+              sandboxEnvironment.status({
+                environmentId: hostEnvironmentId,
+                input: EMPTY_SANDBOX_STATUS_INPUT,
+              }),
+            ),
+          );
+    const statusAuthoritative = statusData?.available === true && statusData.error === null;
+    const matchedLive =
+      statusData?.sandboxes.find(
+        (candidate) =>
+          candidate.s3EnvironmentId === environmentId ||
+          matchSandboxConnectedEnvironment(candidate, new Map([[environmentId, entry]])) ===
+            environmentId ||
+          (sandboxName !== null && candidate.name === sandboxName),
+      ) ?? null;
+    if (statusAuthoritative && matchedLive !== null) return false;
+
+    if (isSandboxDeletedErrorMessage(presentation?.connection.error)) return true;
+    if (get(persistedDeletedSandboxIdsAtom).has(environmentId)) return true;
+    return (
+      statusAuthoritative && matchedLive === null && presentation?.connection.phase !== "connecting"
+    );
+  }).pipe(Atom.withLabel(`sandbox:is-deleted:${environmentId}`)),
+);
+
+const NOT_DELETED_SANDBOX_ATOM = Atom.make(false).pipe(Atom.withLabel("sandbox:is-deleted:none"));
+
+export function isDeletedSandboxEnvironment(environmentId: EnvironmentId): boolean {
+  return appAtomRegistry.get(isDeletedSandboxEnvironmentAtom(environmentId));
+}
+
+export function useIsDeletedSandboxEnvironment(environmentId: EnvironmentId | null): boolean {
+  return useAtomValue(
+    environmentId === null
+      ? NOT_DELETED_SANDBOX_ATOM
+      : isDeletedSandboxEnvironmentAtom(environmentId),
+  );
 }
 
 export function canWakeSandboxEnvironment(environmentId: EnvironmentId): boolean {

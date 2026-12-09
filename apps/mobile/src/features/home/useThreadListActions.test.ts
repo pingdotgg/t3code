@@ -40,6 +40,15 @@ const state = vi.hoisted(() => ({
   afterRequest: undefined as (() => void) | undefined,
   unsettleValue: undefined as unknown,
   heldActions: new Map<string, Promise<void>>(),
+  deletedSandboxes: new Set<string>(),
+  forgottenSandboxes: [] as string[],
+  evictedThreads: [] as { readonly environmentId: string; readonly threadId: string }[],
+  localRequests: [] as {
+    readonly action: string;
+    readonly environmentId: string;
+    readonly threadId: string;
+  }[],
+  localRemainingByEnv: new Map<string, number>(),
 }));
 
 vi.mock("react", () => ({
@@ -150,7 +159,33 @@ vi.mock("../../state/thread-order", () => ({
     };
   },
 }));
+vi.mock("../../state/sandbox", () => ({
+  isDeletedSandboxEnvironment: (environmentId: string) => state.deletedSandboxes.has(environmentId),
+  forgetDeletedSandboxEnvironment: (environmentId: string) => {
+    state.forgottenSandboxes.push(environmentId);
+    return Promise.resolve();
+  },
+}));
+vi.mock("../../state/shell", () => ({
+  environmentShell: Object.fromEntries(
+    ["archiveLocalThread", "unarchiveLocalThread", "deleteLocalThread"].map((action) => [
+      action,
+      async (request: { readonly environmentId: string; readonly threadId: string }) => {
+        state.localRequests.push({ action, ...request });
+        const remainingThreadCount = state.localRemainingByEnv.get(request.environmentId) ?? 1;
+        return AsyncResult.success({
+          remainingThreadCount,
+          removedThreadIds: [request.threadId],
+          changed: true,
+        });
+      },
+    ]),
+  ),
+}));
 vi.mock("../../state/threads", () => ({
+  evictEnvironmentThreadCache: (environmentId: string, threadId: string) => {
+    state.evictedThreads.push({ environmentId, threadId });
+  },
   environmentThreadShells: { threadShellsAtom: "thread-shells" },
   showLatestThreadRows: () => {
     state.holdingRows = state.heldReplay;
@@ -206,7 +241,7 @@ vi.mock("../../state/threads", () => ({
 import { appAtomRegistry } from "../../state/atom-registry";
 import { composerDraftsAtom } from "../../state/use-composer-drafts";
 import { dismissThreadUndoNotice, readThreadUndoNotice } from "./thread-undo-notice";
-import { useThreadListActions } from "./useThreadListActions";
+import { useArchivedThreadListActions, useThreadListActions } from "./useThreadListActions";
 
 const primaryEnvironmentId = EnvironmentId.make("primary");
 const otherEnvironmentId = EnvironmentId.make("other");
@@ -255,6 +290,11 @@ beforeEach(() => {
   state.afterRequest = undefined;
   state.unsettleValue = undefined;
   state.heldActions = new Map();
+  state.deletedSandboxes = new Set();
+  state.forgottenSandboxes = [];
+  state.evictedThreads = [];
+  state.localRequests = [];
+  state.localRemainingByEnv = new Map();
 });
 
 afterEach(() => {
@@ -851,5 +891,77 @@ describe("bulk thread actions", () => {
 
     actions.confirmDeleteThreads([first]);
     expect(state.dialogs).toHaveLength(2);
+  });
+
+  it("archives, unarchives, and deletes locally on deleted sandboxes without operate scope", async () => {
+    state.deletedSandboxes.add(otherEnvironmentId);
+    const activeRunning = makeThread({
+      id: ThreadId.make("del-active"),
+      environmentId: otherEnvironmentId,
+      runtime: { status: "running" } as EnvironmentThreadShell["runtime"],
+    });
+    const second = makeThread({
+      id: ThreadId.make("del-second"),
+      environmentId: otherEnvironmentId,
+    });
+    state.shells = [activeRunning, second];
+    appAtomRegistry.set(composerDraftsAtom, {
+      [`${otherEnvironmentId}:${activeRunning.id}`]: { text: "draft", attachments: [] },
+      [`${otherEnvironmentId}:${second.id}`]: { text: "draft2", attachments: [] },
+    });
+
+    const actions = useThreadListActions();
+    expect(await actions.archiveThread(activeRunning)).toBe(true);
+    expect(state.localRequests).toEqual([
+      {
+        action: "archiveLocalThread",
+        environmentId: otherEnvironmentId,
+        threadId: activeRunning.id,
+      },
+    ]);
+    expect(await actions.archiveThreads([activeRunning])).toBe(1);
+
+    let resolveArchiveCompleted: (() => void) | undefined;
+    const archivedActions = useArchivedThreadListActions(() => {
+      resolveArchiveCompleted?.();
+    });
+    const unarchived = new Promise<void>((resolve) => {
+      resolveArchiveCompleted = resolve;
+    });
+    archivedActions.unarchiveThread(activeRunning);
+    await unarchived;
+    expect(state.localRequests.at(-1)).toEqual({
+      action: "unarchiveLocalThread",
+      environmentId: otherEnvironmentId,
+      threadId: activeRunning.id,
+    });
+
+    // Delete leaving 1 thread remaining: evicts cache & draft, keeps environment in catalog.
+    state.localRemainingByEnv.set(otherEnvironmentId, 1);
+    const singleDeleted = new Promise<void>((resolve) => {
+      resolveArchiveCompleted = resolve;
+    });
+    archivedActions.confirmDeleteThread(activeRunning);
+    state.dialogs.at(-1)?.onConfirm();
+    await singleDeleted;
+    expect(state.evictedThreads).toEqual([
+      { environmentId: otherEnvironmentId, threadId: activeRunning.id },
+    ]);
+    expect(state.forgottenSandboxes).toEqual([]);
+
+    // Bulk delete draining the last thread: evicts cache & forgets the deleted sandbox.
+    state.localRemainingByEnv.set(otherEnvironmentId, 0);
+    let resolveBulkSettled: ((keys: ReadonlySet<string>) => void) | undefined;
+    const bulkSettled = new Promise<ReadonlySet<string>>((resolve) => {
+      resolveBulkSettled = resolve;
+    });
+    actions.confirmDeleteThreads([second], undefined, (keys) => {
+      resolveBulkSettled?.(keys);
+    });
+    state.dialogs.at(-1)?.onConfirm();
+    const settledKeys = await bulkSettled;
+    expect(settledKeys.has(`${otherEnvironmentId}:${second.id}`)).toBe(true);
+    expect(state.forgottenSandboxes).toEqual([otherEnvironmentId]);
+    expect(state.requests).toEqual([]);
   });
 });

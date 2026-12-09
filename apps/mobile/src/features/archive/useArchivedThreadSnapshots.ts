@@ -4,12 +4,16 @@ import {
   createArchivedThreadSnapshotsAtomFamily,
   makeArchivedThreadsEnvironmentKey,
 } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, OrchestrationV2ArchivedShellSnapshot } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import { Atom } from "effect/reactivity";
 import { useMemo } from "react";
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { orchestrationEnvironment } from "../../state/orchestration";
+import { isDeletedSandboxEnvironment, isDeletedSandboxEnvironmentAtom } from "../../state/sandbox";
 import { serverEnvironment } from "../../state/server";
+import { environmentShell } from "../../state/shell";
 import { environmentThreadShells } from "../../state/threads";
 
 function archivedSnapshotAtom(environmentId: EnvironmentId) {
@@ -19,8 +23,32 @@ function archivedSnapshotAtom(environmentId: EnvironmentId) {
   });
 }
 
+const localArchivedSnapshotAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): OrchestrationV2ArchivedShellSnapshot | null => {
+    if (!get(isDeletedSandboxEnvironmentAtom(environmentId))) {
+      return null;
+    }
+    const snapshot = Option.getOrNull(get(environmentShell.stateValueAtom(environmentId)).snapshot);
+    if (snapshot === null) {
+      return {
+        schemaVersion: 1,
+        snapshotSequence: 0,
+        projects: [],
+        threads: [],
+      };
+    }
+    return {
+      schemaVersion: snapshot.schemaVersion,
+      snapshotSequence: snapshot.snapshotSequence,
+      projects: snapshot.projects,
+      threads: snapshot.archivedThreads,
+    };
+  }),
+);
+
 const archivedSnapshotsAtom = createArchivedThreadSnapshotsAtomFamily({
   getSnapshotAtom: archivedSnapshotAtom,
+  getLocalSnapshotAtom: localArchivedSnapshotAtom,
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
   hiddenThreadKeysAtom: environmentThreadShells.hiddenThreadKeysAtom,
   liveThreadRefsAtom: environmentThreadShells.threadRefsAtom,
@@ -29,7 +57,9 @@ const archivedSnapshotsAtom = createArchivedThreadSnapshotsAtomFamily({
 });
 
 export function refreshArchivedThreadsForEnvironment(environmentId: EnvironmentId): void {
-  appAtomRegistry.refresh(archivedSnapshotAtom(environmentId));
+  if (!isDeletedSandboxEnvironment(environmentId)) {
+    appAtomRegistry.refresh(archivedSnapshotAtom(environmentId));
+  }
 }
 
 export function useArchivedThreadSnapshots(environmentIds: ReadonlyArray<EnvironmentId>): {
@@ -45,7 +75,9 @@ export function useArchivedThreadSnapshots(environmentIds: ReadonlyArray<Environ
   const result = useAtomValue(archivedSnapshotsAtom(environmentKey));
   const refresh = () => {
     for (const environmentId of environmentIds) {
-      appAtomRegistry.refresh(archivedSnapshotAtom(environmentId));
+      if (!isDeletedSandboxEnvironment(environmentId)) {
+        appAtomRegistry.refresh(archivedSnapshotAtom(environmentId));
+      }
     }
   };
 
