@@ -397,7 +397,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           rootSessionId: ROOT,
           toolCallIds: ["call_alive", "call_killed"],
         }),
-      ).toEqual(["call_alive"]);
+      ).toEqual({ atWork: ["call_alive"], parked: [] });
     }),
   );
 
@@ -447,7 +447,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           rootSessionId: ROOT,
           toolCallIds: ["call_idle"],
         }),
-      ).toEqual([]);
+      ).toEqual({ atWork: [], parked: [] });
     }),
   );
 
@@ -543,7 +543,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             rootSessionId: ROOT,
             toolCallIds: ["call_alive"],
           }),
-        ).toEqual(["call_alive"]);
+        ).toEqual({ atWork: ["call_alive"], parked: [] });
         expect(
           yield* readAntigravityDetachedChildrenAtWork({
             profileDirectory: profile,
@@ -595,7 +595,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             rootSessionId: ROOT,
             toolCallIds: ["call_alive"],
           }),
-        ).toEqual([]);
+        ).toEqual({ atWork: [], parked: [] });
         expect(
           yield* readAntigravityDetachedChildrenAtWork({
             profileDirectory: profile,
