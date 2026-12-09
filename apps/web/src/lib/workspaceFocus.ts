@@ -10,6 +10,7 @@ const FOCUS_BOUNDARY_SELECTOR =
   '[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open], [data-slot$="-popup"]:not([data-slot="tooltip-popup"]):not([role="tooltip"])';
 const FOCUSABLE_SELECTOR =
   'button:not(:disabled), a[href], input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [contenteditable="true"], [tabindex]';
+const FOCUS_NO_RESTORE_ATTR = "data-workspace-focus-no-restore";
 
 /** Props that make an element one stop in the F6 cycle; `order` sets its place in the cycle. */
 export function workspaceAreaProps(name: string, order: number, label?: string) {
@@ -133,9 +134,12 @@ export function createWorkspaceFocusController(doc: Document) {
     lastFocused.delete(key);
     // Custom file trees retarget focusin to their nonfocusable shadow host.
     const target = event.composedPath().find((element) => element instanceof HTMLElement);
-    lastFocused.set(key, target instanceof HTMLElement ? target : event.target);
-    // Surface history must not retain an unbounded number of detached panel trees.
-    if (lastFocused.size > 64) lastFocused.delete(lastFocused.keys().next().value!);
+    const remembered = target instanceof HTMLElement ? target : event.target;
+    if (!remembered.hasAttribute(FOCUS_NO_RESTORE_ATTR)) {
+      lastFocused.set(key, remembered);
+      // Surface history must not retain an unbounded number of detached panel trees.
+      if (lastFocused.size > 64) lastFocused.delete(lastFocused.keys().next().value!);
+    }
   };
   doc.addEventListener("focusin", remember);
 
@@ -314,14 +318,16 @@ export function createWorkspaceFocusController(doc: Document) {
         (isWorkspaceElementVisible(lost) && !lost.matches(":disabled"))
       )
         return;
-      const remounted = Array.from(doc.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
-        (element) =>
-          element.tagName === lost.tagName &&
-          ((lost.id && element.id === lost.id) ||
-            (label && element.getAttribute("aria-label") === label)) &&
-          isWorkspaceElementVisible(element) &&
-          !element.matches(":disabled"),
-      );
+      const remounted = lost.hasAttribute(FOCUS_NO_RESTORE_ATTR)
+        ? undefined
+        : Array.from(doc.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
+            (element) =>
+              element.tagName === lost.tagName &&
+              ((lost.id && element.id === lost.id) ||
+                (label && element.getAttribute("aria-label") === label)) &&
+              isWorkspaceElementVisible(element) &&
+              !element.matches(":disabled"),
+          );
       const distance = (element: HTMLElement) =>
         Math.abs(element.getBoundingClientRect().top - lostTop);
       const neighbour =
