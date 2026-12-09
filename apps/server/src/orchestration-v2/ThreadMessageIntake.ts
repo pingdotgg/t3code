@@ -3,14 +3,24 @@ import { appendUserInputAttachmentPaths } from "../provider/userInputAttachments
 import {
   AuthProvidersManageScope,
   type ChatAttachment,
+  CommandId,
+  IDLE_COMPACTION_TEXT,
+  isCompactionCommandMessage,
+  MessageId,
   type ModelSelection,
   type OrchestrationV2Command,
+  type OrchestrationV2Run,
   type ProjectId,
+  type ProviderThreadId,
+  resolveIdleCompaction,
 } from "@t3tools/contracts";
+import { COMPACTION_ACCOUNT_SWITCH_MIN_TOKENS } from "@t3tools/shared/claudeCompaction";
+import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   placementAdmission,
   placementProfileOfTags,
   placementReturnTarget,
+  placementSelectionOutOfUsage,
   sameEntry,
   sameSelection,
 } from "@t3tools/shared/placement";
@@ -22,7 +32,11 @@ import * as Schema from "effect/Schema";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import { rpcAuthorizationError } from "../auth/RpcAuthorization.ts";
 import * as ServerConfig from "../config.ts";
-import { decideProfile, PlacementBookRef } from "../placement/PlacementBook.ts";
+import {
+  decideProfile,
+  PlacementBookRef,
+  placementLimitedUntil,
+} from "../placement/PlacementBook.ts";
 import {
   noPlacementCapacity,
   placementTagCommands,
@@ -187,6 +201,107 @@ const placementSelection = Effect.fn("ThreadMessageIntake.placementSelection")(f
   } as const;
 });
 
+const BUSY_RUN_STATUSES: ReadonlyArray<OrchestrationV2Run["status"]> = [
+  "preparing",
+  "queued",
+  "starting",
+  "running",
+  "waiting",
+];
+
+/**
+ * Whether a send that placement moves off `from` should compact there first. The new account
+ * cannot read `from`'s prompt cache, so an idle thread with a large context compacts while that
+ * cache is warm, as a live run does at its handover (PlacementWorker).
+ */
+const compactsBeforePlacementSwitch = Effect.fn(
+  "ThreadMessageIntake.compactsBeforePlacementSwitch",
+)(function* (input: {
+  readonly command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>;
+  readonly from: ModelSelection;
+  readonly providerThreadId: ProviderThreadId | null;
+}) {
+  const { command, from } = input;
+  if (input.providerThreadId === null || isCompactionCommandMessage({ role: "user", ...command })) {
+    return false;
+  }
+  const settings = yield* ServerSettings.ServerSettingsService.pipe(
+    Effect.flatMap((service) => service.getSettings),
+  );
+  if (resolveIdleCompaction(settings, from.instanceId) === "off") return false;
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  // A retried send replays its receipt and must not compact again.
+  if (yield* threads.hasReceipt(command.commandId)) return false;
+  const providers = yield* ProviderRegistry.ProviderRegistry.pipe(
+    Effect.flatMap((registry) => registry.getProviders),
+  );
+  const provider = providers.find((entry) => entry.instanceId === from.instanceId);
+  if (!provider?.slashCommands.some((slash) => slash.name === "compact")) return false;
+  const book = yield* PlacementBookRef;
+  const now = DateTime.toEpochMillis(yield* DateTime.now);
+  if (
+    placementLimitedUntil(book, from, now) !== null ||
+    placementSelectionOutOfUsage(from, providers, book.sources, now)
+  ) {
+    return false;
+  }
+  const { runs, providerTurns } = yield* threads.getThreadRecords(
+    command.threadId,
+    ["runs", "providerTurns"],
+    {
+      runStatuses: BUSY_RUN_STATUSES,
+      includeLatestExecutedRun: true,
+      providerTurnThreadIds: [input.providerThreadId],
+      latestProviderTurnUsageOnly: true,
+    },
+  );
+  // A busy thread moves at the worker's handover, which compacts behind the live run.
+  if (runs.some((run) => BUSY_RUN_STATUSES.includes(run.status))) return false;
+  const latest = latestExecutedRun(runs);
+  if (latest?.status !== "completed" || latest.providerThreadId !== input.providerThreadId) {
+    return false;
+  }
+  const usedTokens = providerTurns.find((turn) => turn.tokenUsage !== undefined)?.tokenUsage
+    ?.usedTokens;
+  if ((usedTokens ?? 0) < COMPACTION_ACCOUNT_SWITCH_MIN_TOKENS) return false;
+  const latestMessage = (yield* threads.getMessagesById(command.threadId, [
+    latest.userMessageId,
+  ])).get(latest.userMessageId);
+  return latestMessage !== undefined && !isCompactionCommandMessage(latestMessage);
+});
+
+const dispatchPlacementSwitchCompaction = Effect.fn(
+  "ThreadMessageIntake.dispatchPlacementSwitchCompaction",
+)(function* (
+  command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+  from: ModelSelection,
+) {
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  return yield* threads
+    .dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`${command.commandId}:placement-switch-compact`),
+      messageId: MessageId.make(`placement-switch-compact:${command.commandId}`),
+      threadId: command.threadId,
+      modelSelection: from,
+      text: IDLE_COMPACTION_TEXT,
+      attachments: [],
+      idleCompaction: "onReturn",
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "server",
+    })
+    .pipe(
+      Effect.as(true),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("placement.switch-compaction-failed", {
+          threadId: command.threadId,
+          cause,
+        }).pipe(Effect.as(false)),
+      ),
+    );
+});
+
 /** Null unless the user lets sends move off an account that is out of usage. */
 const readAccountChoice = Effect.fn("ThreadMessageIntake.readAccountChoice")(function* () {
   const settings = yield* ServerSettings.ServerSettingsService.pipe(
@@ -269,7 +384,25 @@ const withAvailableAccount = Effect.fn("ThreadMessageIntake.withAvailableAccount
     const { modelSelection: _ownAccount, ...followsThread } = command;
     return { command: followsThread, fallback: undefined };
   }
+  const compactOn =
+    placed.inProfile &&
+    !sameEntry(next, thread.modelSelection) &&
+    (yield* compactsBeforePlacementSwitch({
+      command,
+      from: thread.modelSelection,
+      providerThreadId: thread.activeProviderThreadId,
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("placement.switch-compaction-check-failed", {
+          threadId: command.threadId,
+          cause,
+        }).pipe(Effect.as(false)),
+      ),
+    ))
+      ? thread.modelSelection
+      : undefined;
   return {
+    compactOn,
     command: next === selection ? command : { ...command, modelSelection: next },
     fallback:
       next === selection
@@ -382,6 +515,7 @@ const dispatchPrepared = Effect.fn("ThreadMessageIntake.dispatchPrepared")(funct
               ? yield* withQueuedAttachmentsOnSignOutText(incoming)
               : incoming,
           fallback: undefined,
+          compactOn: undefined,
         };
   const { command } = prepared;
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -495,9 +629,15 @@ const dispatchPrepared = Effect.fn("ThreadMessageIntake.dispatchPrepared")(funct
     threadId: command.threadId,
     attachments: command.attachments ?? [],
   });
+  // The message waits behind the compaction, since steering into it is rejected.
+  const queuesBehindCompaction =
+    command.type === "message.dispatch" &&
+    prepared.compactOn !== undefined &&
+    (yield* dispatchPlacementSwitchCompaction(command, prepared.compactOn));
   return yield* threads
     .dispatch({
       ...command,
+      ...(queuesBehindCompaction ? { dispatchMode: { type: "queue_after_active" as const } } : {}),
       attachments: claimed.attachments,
       ...(command.context
         ? {
