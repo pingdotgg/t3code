@@ -1329,13 +1329,15 @@ const layerMakeServer = Layer.unwrap(
               yield* recoverManagedTunnel(null);
             }
             if (startupAction.action === "spend_request") {
-              yield* endpointRuntime.withLinkStateLock(CloudCliState.consumeCliLinkRequest).pipe(
-                Effect.catch((cause) =>
-                  Effect.logWarning("Failed to clear the satisfied T3 Connect link request", {
-                    cause,
-                  }),
-                ),
-              );
+              yield* endpointRuntime
+                .withLinkStateLock(CloudCliState.spendCliLinkRequest("managed"))
+                .pipe(
+                  Effect.catch((cause) =>
+                    Effect.logWarning("Failed to clear the satisfied T3 Connect link request", {
+                      cause,
+                    }),
+                  ),
+                );
             }
             if (startupAction.action === "reconcile_link") {
               const reconciledMode = yield* cloudLink

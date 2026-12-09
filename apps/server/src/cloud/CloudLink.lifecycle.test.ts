@@ -30,11 +30,11 @@ import * as AgentAwarenessRelay from "../relay/AgentAwarenessRelay.ts";
 import {
   CLOUD_CLI_DESIRED_LINK_SECRET,
   CLOUD_CLI_LINK_REQUEST_SECRET,
-  consumeCliLinkRequest,
   dropRevokedCloudLink,
   readCliDesiredLinkMode,
   readCliLinkRequest,
   setCliDesiredCloudLink,
+  spendCliLinkRequest,
 } from "./CliState.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
 import {
@@ -1045,7 +1045,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
         yield* link.recoverManagedTunnel(origin, null).pipe(Effect.ignore);
       }
       if (startup.action === "spend_request") {
-        yield* consumeCliLinkRequest;
+        yield* spendCliLinkRequest("managed");
       }
       if (startup.action === "reconcile_link") {
         yield* link.reconcileDesiredLinkIfStillDesired(origin);
@@ -1290,6 +1290,48 @@ describe("releaseManagedTunnelOnShutdown", () => {
           applyConfigCalls: [],
           requests,
           respond: (request) => (removed ? unauthorized() : enrollingRelay(relay, true)(request)),
+        }),
+      );
+    });
+
+    it.effect("keeps a request the CLI wrote while startup waited to spend the old one", () => {
+      const { store } = makeMemorySecretStore([
+        ...releasedManagedLink,
+        [CLOUD_ENDPOINT_RUNTIME_CONFIG, JSON.stringify(tunnelRuntime)],
+        [CLOUD_CLI_LINK_REQUEST_SECRET, "managed"],
+      ]);
+      const requests: Array<HttpClientRequest.HttpClientRequest> = [];
+      const relay = { challenge: "" };
+
+      return Effect.gen(function* () {
+        const link = yield* CloudLink.CloudLink;
+        relay.challenge = yield* signChallenge("user_test_a");
+        const registration = yield* link.registerManagedTunnelRecovery(origin);
+        expect(
+          managedTunnelStartupAction({ linkRequest: yield* readCliLinkRequest, registration }),
+        ).toEqual({ action: "spend_request" });
+
+        // `t3 connect link --publish-only` lands before the spend runs.
+        yield* setCliDesiredCloudLink(true, "publish_only");
+        expect(yield* spendCliLinkRequest("managed")).toBe(false);
+        expect(yield* readCliLinkRequest).toBe("publish_only");
+
+        expect(yield* restart).toBe("reconcile_link");
+        const linkCalls = enrollmentCalls(requests).filter((request) =>
+          request.url.endsWith("/v1/client/environment-links"),
+        );
+        expect(linkCalls).toHaveLength(1);
+        const linkBody = linkCalls[0]?.body;
+        if (linkBody?._tag !== "Uint8Array") throw new Error("Expected a JSON link request");
+        expect(JSON.parse(new TextDecoder().decode(linkBody.body))).toMatchObject({
+          managedTunnelsEnabled: false,
+        });
+      }).pipe(
+        provideReleaseHarness({
+          store,
+          applyConfigCalls: [],
+          requests,
+          respond: enrollingRelay(relay, false),
         }),
       );
     });

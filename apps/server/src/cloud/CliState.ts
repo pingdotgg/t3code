@@ -70,6 +70,18 @@ export const consumeCliLinkRequest = Effect.gen(function* () {
   yield* secrets.set(CLOUD_CLI_LINK_REQUEST_SECRET, NO_REQUEST_BYTES);
 });
 
+/**
+ * Spends the request only if it is still `expected`. Startup decides long before it spends,
+ * so a request the CLI wrote meanwhile stays pending for the next start. Run under the link lock.
+ */
+export const spendCliLinkRequest = Effect.fn("cloud.cli_state.spend_request")(function* (
+  expected: CliDesiredLinkMode,
+) {
+  if ((yield* readCliLinkRequest) !== expected) return false;
+  yield* consumeCliLinkRequest;
+  return true;
+});
+
 /** Turning the link on is a fresh request; turning it off also drops any pending request. */
 export const setCliDesiredCloudLink = Effect.fn("cloud.cli_state.set_desired")(function* (
   desired: boolean,
