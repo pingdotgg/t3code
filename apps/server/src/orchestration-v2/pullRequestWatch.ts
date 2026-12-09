@@ -29,6 +29,7 @@ const SNIPPET_LENGTH = 200;
 export type PullRequestWatchChange =
   | { readonly kind: "checks-failed"; readonly failed: ReadonlyArray<PullRequestCheck> }
   | { readonly kind: "checks-passed"; readonly count: number; readonly required: boolean }
+  | { readonly kind: "checks-not-passed"; readonly checks: ReadonlyArray<PullRequestCheck> }
   | {
       readonly kind: "checks-finished";
       readonly passed: number;
@@ -159,6 +160,7 @@ export function evaluatePullRequestWatch(
   let failedChecks = headMoved ? [] : watch.failedChecks;
   let passed = headMoved ? false : watch.passed;
   let passedChecks = headMoved ? [] : watch.passedChecks;
+  let notPassedChecks = headMoved ? [] : (watch.notPassedChecks ?? []);
   let owedChecks = headMoved ? [] : (watch.owedChecks ?? []);
   const owedBefore = owedChecks;
   let awaitingApproval = headMoved ? [] : (watch.awaitingApproval ?? []);
@@ -241,10 +243,13 @@ export function evaluatePullRequestWatch(
   const apart = checks
     .filter((check) => required.length === 0 || (check.required !== true && isRunJob(check)))
     .map(approvalKey);
+  // A required check passes only on a success run; a skipped or neutral run proves nothing.
   const passedNow =
     gate.length > 0 &&
     awaitingApproval.every((key) => apart.includes(key)) &&
-    gate.every((check) => check.status !== "pending" && !isFailedCheck(check));
+    (required.length > 0
+      ? gate.every((check) => check.status === "success")
+      : gate.every((check) => check.status !== "pending" && !isFailedCheck(check)));
   if (checks.length > 0 && !(unread && passedNow)) {
     const gateNames = gate.map((check) => check.name);
     // A pass told on this head stays told through reruns until a gate check fails.
@@ -303,15 +308,34 @@ export function evaluatePullRequestWatch(
         });
       }
     }
+    // A gate check that skipped or finished neutral never becomes a pass, so say once that the
+    // required checks have not passed rather than leaving the watch silent on a blocking state.
+    const notPassed = required.filter(
+      (check) => check.status === "skipped" || check.status === "neutral",
+    );
+    const announcing =
+      !checksBaseline &&
+      awaitingApproval.length === 0 &&
+      !gateFailed &&
+      gate.every((check) => check.status !== "pending");
+    if (announcing) {
+      const newlyNotPassed = notPassed.filter((check) => !notPassedChecks.includes(check.name));
+      if (newlyNotPassed.length > 0) {
+        changes.push({ kind: "checks-not-passed", checks: newlyNotPassed });
+      }
+    }
+    // A run that starts over is news again if it skips again.
+    notPassedChecks = announcing ? notPassed.map((check) => check.name) : [];
     passed = passedNow;
     // Without required checks, told names add up, so a varying check list cannot wake twice.
-    passedChecks = gateFailed
-      ? []
-      : !passedNow
-        ? told
-        : required.length > 0
-          ? gateNames
-          : [...new Set([...told, ...gateNames])];
+    passedChecks =
+      gateFailed || notPassed.length > 0
+        ? []
+        : !passedNow
+          ? told
+          : required.length > 0
+            ? gateNames
+            : [...new Set([...told, ...gateNames])];
   }
   const awaiting = changes.some((change) => change.kind === "checks-passed") ? held : newlyAwaiting;
   if (awaiting.length > 0) changes.push({ kind: "checks-awaiting-approval", checks: awaiting });
@@ -407,6 +431,7 @@ export function evaluatePullRequestWatch(
       failedChecks,
       passed,
       passedChecks,
+      notPassedChecks,
       owedChecks,
       awaitingApproval,
       remarksThrough,
@@ -557,6 +582,11 @@ function changeLines(
       return [
         `- All ${change.count} ${change.required ? "required " : ""}${change.count === 1 ? "check" : "checks"} passed${context.commit}.`,
       ];
+    case "checks-not-passed":
+      return [
+        `- Required checks have not passed${context.commit}:`,
+        ...listed(change.checks, failedCheckLine),
+      ];
     case "remarks":
       return [
         `- ${change.remarks.length} new ${change.remarks.length === 1 ? "comment" : "comments"}:`,
@@ -591,6 +621,7 @@ function changeLines(
 const SUMMARY: Record<PullRequestWatchChange["kind"], string> = {
   "checks-failed": "checks failed",
   "checks-passed": "checks passed",
+  "checks-not-passed": "required checks not passed",
   "checks-finished": "checks finished",
   "checks-awaiting-approval": "checks await approval",
   remarks: "new comments",
