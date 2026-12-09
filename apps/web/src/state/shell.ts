@@ -90,12 +90,13 @@ export const allEnvironmentShellsBootstrappedAtom = Atom.make((get) => {
   return true;
 }).pipe(Atom.withLabel("web-all-environment-shells-bootstrapped"));
 
-// Catalog can precede primary discovery; an empty or incomplete catalog cannot prove absence.
+// Catalog can precede primary discovery, so it proves absence only once the primary is in it.
+// Without a primary to discover, a ready catalog is complete even when empty.
 function catalogIsComplete(
   catalog: EnvironmentCatalogState,
   requiresPrimaryEnvironment: boolean,
 ): boolean {
-  if (!catalog.isReady || catalog.entries.size === 0) return false;
+  if (!catalog.isReady) return false;
   return (
     !requiresPrimaryEnvironment ||
     Array.from(catalog.entries.values()).some(
