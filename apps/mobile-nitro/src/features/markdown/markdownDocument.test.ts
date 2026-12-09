@@ -59,6 +59,10 @@ describe("markdownParts", () => {
   });
 
   it("keeps HTML-contained fenced examples literal across blank lines", () => {
+    for (const ending of ["\n", "\r\n", "\r"]) {
+      const code = ["    <details>", "", "~~~md", "example", "~~~"].join(ending);
+      expect(markdownForNativeRendering(code)).toContain("    <details>");
+    }
     {
       const source = "Example \\<details>\n\n```md\nexample\n```";
       expect(markdownForNativeRendering(source)).toBe(source);
@@ -549,7 +553,7 @@ describe("markdownParts", () => {
       ["![p][]", "p"],
       ["![p]", "p"],
     ]) {
-      const source = `- Results\n  Plot\n  | --- |\n  ${reference}\n  Following row\n\n![Outside](./outside.png)\n\n[p]: <./plot.png> \"Plot title\"`;
+      const source = `- Results\n  Plot\n  | --- |\n  ${reference}\n  Following row\n\n![Outside](./outside.png)\n\n[p]: <./plot.png> "Plot title"`;
       const parts = markdownParts(source);
       expect(parts.filter((part) => part.kind === "image")).toEqual([
         { kind: "image", line: 6, image: { alt: "Outside", url: "./outside.png" } },
@@ -640,6 +644,14 @@ describe("markdownParts", () => {
       { kind: "image", line: 2, image: { alt: "HTML Shot", url: "/Users/julius/html.png" } },
     ]);
 
+    const bare = `<span data-by=it's> It's an image <img src="https://example.com/plot.png">`;
+    expect(extractInlineMarkdownImageUrls(bare)).toEqual(["https://example.com/plot.png"]);
+    expect(
+      rewriteInlineMarkdownImageUrls(
+        bare,
+        new Map([["https://example.com/plot.png", "https://signed/plot.png"]]),
+      ),
+    ).toContain("https://signed/plot.png");
     // A `>` inside a quoted attribute does not end the tag, in a list item either.
     const listed = `- <img title='a > b' src="/tmp/a.png" data-by=it's alt="Shot"> after`;
     expect(extractInlineMarkdownImageUrls(listed)).toEqual(["/tmp/a.png"]);

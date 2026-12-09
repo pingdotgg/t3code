@@ -196,8 +196,17 @@ function nativeHtmlFenceSource(markdown: string): string {
   if (!/<(?:details|summary)\b/i.test(markdown) || !/`{3}|~{3}/.test(markdown)) return markdown;
   let result = "";
   let cursor = 0;
+  const literalRanges = markdownCodeRanges(markdown);
+  let rangeIndex = 0;
+  let literalEnd = 0;
   // Raw HTML blocks swallow fence openers through the first blank line in native.
   for (const tag of markdownHtmlTags(markdown)) {
+    // A tag's own exclusion starts at the tag; enclosing code starts before it.
+    while (literalRanges[rangeIndex] && literalRanges[rangeIndex]![0] < tag.index) {
+      literalEnd = Math.max(literalEnd, literalRanges[rangeIndex]![1]);
+      rangeIndex += 1;
+    }
+    if (literalEnd >= tag.index + tag[0].length) continue;
     if (isEscapedAt(markdown, tag.index) || !/^<\/?(?:details|summary)\b/i.test(tag[0])) continue;
     result += markdown.slice(cursor, tag.index) + tag[0].replace(/[^\r\n]/g, "");
     cursor = tag.index + tag[0].length;

@@ -107,7 +107,46 @@ export function decodeHtmlEntities(value: string): string {
   );
 }
 
-const HTML_TAG = /<!--[\s\S]*?-->|<\/?[a-z](?:[^>"']|"[^"]*"|'[^']*')*>/gi;
+const HTML_TAG_OPEN = /<!--|<\/?[a-z][a-z0-9-]*/gi;
+
+function htmlTags(content: string): RegExpExecArray[] {
+  const tags: RegExpExecArray[] = [];
+  HTML_TAG_OPEN.lastIndex = 0;
+  let tag: RegExpExecArray | null;
+  while ((tag = HTML_TAG_OPEN.exec(content)) !== null) {
+    let end = -1;
+    if (tag[0] === "<!--") {
+      const close = content.indexOf("-->", HTML_TAG_OPEN.lastIndex);
+      if (close < 0) continue;
+      end = close + 3;
+    } else {
+      let quote: string | null = null;
+      let afterEquals = false;
+      let bareValue = false;
+      for (let index = HTML_TAG_OPEN.lastIndex; index < content.length; index += 1) {
+        const char = content[index]!;
+        if (quote !== null) {
+          if (char === quote) quote = null;
+        } else if (char === ">") {
+          end = index + 1;
+          break;
+        } else if (bareValue) {
+          if (/\s/.test(char)) bareValue = false;
+        } else if (afterEquals) {
+          if (/\s/.test(char)) continue;
+          afterEquals = false;
+          if (char === '"' || char === "'") quote = char;
+          else bareValue = true;
+        } else if (char === "=") afterEquals = true;
+      }
+    }
+    if (end < 0) break;
+    tag[0] = content.slice(tag.index, end);
+    tags.push(tag);
+    HTML_TAG_OPEN.lastIndex = end;
+  }
+  return tags;
+}
 
 function attribute(tag: string, name: string): string | null {
   const attributes = /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g;
@@ -358,7 +397,7 @@ function htmlCodeRanges(content: string, tags: RegExpExecArray[]) {
 }
 
 export function markdownHtmlTags(content: string): RegExpExecArray[] {
-  const tags = [...content.matchAll(HTML_TAG)];
+  const tags = htmlTags(content);
   const codeRanges = htmlCodeRanges(content, tags);
   let rangeIndex = 0;
   return tags.filter((tag) => {
@@ -811,7 +850,7 @@ export function markdownCodeRanges(markdown: string): ReadonlyArray<readonly [nu
     } else if (node.type === "html" && node.position) {
       const offset = node.position.start.offset!;
       const content = source.slice(offset, node.position.end.offset);
-      const tags = [...content.matchAll(HTML_TAG)];
+      const tags = htmlTags(content);
       // Raw HTML hides Markdown examples from the outer AST; use the HTML pass's code exclusions.
       for (const range of htmlCodeRanges(content, tags))
         ranges.push([bom.length + offset + range.start, bom.length + offset + range.end]);

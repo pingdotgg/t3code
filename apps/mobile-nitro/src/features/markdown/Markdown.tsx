@@ -10,6 +10,7 @@ import {
 } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { openUrl } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { appearanceTypographyAtom, useAppearanceTypography } from "../../ui/fonts.ts";
 import { type Theme, useTheme } from "../../ui/theme.ts";
@@ -226,8 +227,8 @@ const MarkdownText = memo(function MarkdownText(props: {
       if (view === null) return;
       // An image loading changes the height outside a commit, so the view asks for a layout pass.
       if (requestLayout !== undefined) view.setOnLayoutInvalidated(requestLayout);
-      if (onLinkPress !== undefined) {
-        view.setOnLinkPress((url) => onLinkPress(videoCallbacks.get(url)?.url ?? url));
+      if (onLinkPress !== undefined || (Platform.OS === "android" && videoCallbacks.size > 0)) {
+        view.setOnLinkPress((url) => (onLinkPress ?? openUrl)(videoCallbacks.get(url)?.url ?? url));
       }
       if (onLinkMenuAction !== undefined) {
         view.setOnLinkMenuAction((url, id) =>

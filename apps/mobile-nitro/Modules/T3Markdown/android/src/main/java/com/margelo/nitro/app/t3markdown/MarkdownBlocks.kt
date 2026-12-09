@@ -7,20 +7,28 @@ import android.graphics.Canvas
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.os.Bundle
 import android.text.Layout
+import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.text.TextUtils
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
+import android.view.accessibility.AccessibilityEvent
 import android.widget.HorizontalScrollView
+import androidx.core.view.ViewCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
+import androidx.customview.widget.ExploreByTouchHelper
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
@@ -441,11 +449,20 @@ internal class CodeBlockView(context: Context) : ViewGroup(context) {
   }
 }
 
+private const val CELL_ACTION_START = 0x01000000
+
 /** Draws a table's shared grid and handles image and link taps in its cells. */
+
 private class TableGridView(context: Context) : View(context) {
   private data class CellTarget(val url: String, val image: Boolean)
+  private data class CellAction(val label: String, val target: CellTarget)
 
   var grid: TableGrid? = null
+    set(value) {
+      if (field === value) return
+      field = value
+      accessibility.invalidateRoot()
+    }
   var tableStyle: MarkdownStyle? = null
   var callbacks: MarkdownCallbacks? = null
   private val radius = BLOCK_RADIUS_DP * resources.displayMetrics.density
@@ -457,7 +474,127 @@ private class TableGridView(context: Context) : View(context) {
   private var downY = 0f
   private var activeTarget: CellTarget? = null
 
+  private val accessibility = object : ExploreByTouchHelper(this) {
+    override fun getVirtualViewAt(x: Float, y: Float): Int {
+      val shown = grid ?: return INVALID_ID
+      if (x < 0 || y < 0 || x >= shown.width || y >= shown.height) return INVALID_ID
+      var top = 0
+      for (row in shown.rowHeights.indices) {
+        top += shown.rowHeights[row]
+        if (y >= top) continue
+        var left = 0
+        for (column in shown.columnWidths.indices) {
+          left += shown.columnWidths[column]
+          if (x < left) return row * shown.columnWidths.size + column
+        }
+      }
+      return INVALID_ID
+    }
+
+    override fun getVisibleVirtualViews(ids: MutableList<Int>) {
+      val shown = grid ?: return
+      for (id in 0 until shown.rowHeights.size * shown.columnWidths.size) ids.add(id)
+    }
+
+    override fun onPopulateNodeForHost(node: AccessibilityNodeInfoCompat) {
+      super.onPopulateNodeForHost(node)
+      val shown = grid ?: return
+      node.setCollectionInfo(AccessibilityNodeInfoCompat.CollectionInfoCompat.obtain(
+        shown.rowHeights.size, shown.columnWidths.size, false,
+      ))
+    }
+
+    override fun onPopulateNodeForVirtualView(id: Int, node: AccessibilityNodeInfoCompat) {
+      val shown = grid
+      val columns = shown?.columnWidths?.size ?: 0
+      if (shown == null || columns == 0 || id !in 0 until shown.rowHeights.size * columns) {
+        node.text = ""
+        node.setBoundsInParent(Rect(0, 0, 1, 1))
+        node.isEnabled = false
+        return
+      }
+      val row = id / columns
+      val column = id % columns
+      val cell = shown.cells[row][column]
+      node.text = cellText(cell?.text ?: "")
+      node.className = "android.widget.TextView"
+      node.setCollectionItemInfo(AccessibilityNodeInfoCompat.CollectionItemInfoCompat.obtain(
+        row, 1, column, 1, row == 0,
+      ))
+      node.isHeading = row == 0
+      var left = 0
+      for (index in 0 until column) left += shown.columnWidths[index]
+      var top = 0
+      for (index in 0 until row) top += shown.rowHeights[index]
+      node.setBoundsInParent(Rect(left, top, left + shown.columnWidths[column], top + shown.rowHeights[row]))
+      val actions = cellActions(id)
+      if (actions.size == 1) {
+        node.isClickable = true
+        node.addAction(AccessibilityNodeInfoCompat.ACTION_CLICK)
+      }
+      for ((index, action) in actions.withIndex()) {
+        node.addAction(AccessibilityNodeInfoCompat.AccessibilityActionCompat(CELL_ACTION_START + index, action.label))
+      }
+    }
+
+    override fun onPerformActionForVirtualView(id: Int, action: Int, arguments: Bundle?): Boolean {
+      val actions = cellActions(id)
+      val target = if (action == AccessibilityNodeInfoCompat.ACTION_CLICK) {
+        actions.singleOrNull()?.target
+      } else actions.getOrNull(action - CELL_ACTION_START)?.target
+      if (target == null) return false
+      activate(target)
+      sendEventForVirtualView(id, AccessibilityEvent.TYPE_VIEW_CLICKED)
+      return true
+    }
+  }
+
+  private fun cellText(source: CharSequence): String {
+    val text = SpannableStringBuilder(source)
+    val images = text.getSpans(0, text.length, MarkdownImageSpan::class.java)
+    for (image in images.sortedByDescending { text.getSpanStart(it) }) {
+      text.replace(text.getSpanStart(image), text.getSpanEnd(image), image.alt)
+    }
+    return text.toString()
+  }
+
+  private fun cellActions(id: Int): List<CellAction> {
+    val shown = grid ?: return emptyList()
+    val columns = shown.columnWidths.size
+    if (columns == 0 || id !in 0 until shown.rowHeights.size * columns) return emptyList()
+    val text = shown.cells[id / columns][id % columns]?.text as? Spanned ?: return emptyList()
+    return text.getSpans(0, text.length, Any::class.java)
+      .sortedBy { text.getSpanStart(it) }
+      .mapNotNull { span ->
+        val target = when (span) {
+          is MarkdownImageSpan -> CellTarget(span.url, true)
+          is MarkdownLinkSpan -> CellTarget(span.url, false)
+          is MarkdownPillLinkSpan -> CellTarget(span.url, false)
+          else -> null
+        } ?: return@mapNotNull null
+        val label = if (span is MarkdownImageSpan) span.alt else cellText(text.subSequence(text.getSpanStart(span), text.getSpanEnd(span)))
+        CellAction(label.ifBlank { target.url }, target)
+      }
+  }
+
+  private fun activate(target: CellTarget) {
+    if (target.image) callbacks?.onImageClick?.invoke(target.url) else callbacks?.onLinkClick?.invoke(target.url)
+  }
+
+  override fun dispatchHoverEvent(event: MotionEvent): Boolean =
+    accessibility.dispatchHoverEvent(event) || super.dispatchHoverEvent(event)
+
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+    accessibility.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
+
+  override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
+    super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
+    accessibility.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
+  }
+
   init {
+    importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+    ViewCompat.setAccessibilityDelegate(this, accessibility)
     fill.style = Paint.Style.FILL
     stroke.style = Paint.Style.STROKE
     outlineProvider = RoundedOutline(radius)
@@ -548,7 +685,7 @@ private class TableGridView(context: Context) : View(context) {
       MotionEvent.ACTION_UP -> {
         val target = activeTarget ?: return false
         activeTarget = null
-        if (target.image) callbacks?.onImageClick?.invoke(target.url) else callbacks?.onLinkClick?.invoke(target.url)
+        activate(target)
         return true
       }
       MotionEvent.ACTION_CANCEL -> activeTarget = null

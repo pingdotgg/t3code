@@ -1336,8 +1336,11 @@ private constructor(
           continue
         }
 
-        // Indented code. After a list, an indented line is the paragraph of a list item instead.
-        if (!afterList && isIndentedCode(line)) {
+        val continuationIndent = line.length - line.trimStart().length
+        val continuationOwner = if (afterList) listIndents.lastOrNull { continuationIndent >= it.content } else null
+        // Indented code outside a list item's content column.
+        if (continuationOwner == null && isIndentedCode(line)) {
+          afterList = false
           val codeLines = ArrayList<String>()
           while (i < lines.size && (lines[i].isBlank() || isIndentedCode(lines[i]))) {
             val codeLine = lines[i]
@@ -1360,8 +1363,14 @@ private constructor(
         // One that ends in a line of `=` or `-` is a heading.
         val setext = setextLevel(lines, i)
         beginText(if (setext > 0) BLOCK_MARGIN_DP else 0f)
-        val continuationMargin = if (afterList && (line.startsWith("  ") || line.startsWith("\t"))) listContentMargin else 0
-        afterList = continuationMargin > 0
+        val continuationMargin = continuationOwner?.margin ?: 0
+        afterList = continuationOwner != null
+        if (continuationOwner != null) {
+          listContentMargin = continuationMargin
+          while (listIndents.lastOrNull()?.let { it.marker > continuationOwner.marker } == true) {
+            listIndents.removeAt(listIndents.size - 1)
+          }
+        }
         val paraStart = sb.length
         var hardBreak = false
         while (i < lines.size) {
@@ -2281,7 +2290,7 @@ internal class TaskCheckboxSpan(
  */
 internal class MarkdownImageSpan(
   val url: String,
-  private val alt: String,
+  val alt: String,
   private val bitmap: Bitmap?,
   val block: Boolean,
   private val maxHeightPx: Float,

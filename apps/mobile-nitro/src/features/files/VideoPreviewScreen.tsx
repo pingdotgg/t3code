@@ -1,11 +1,11 @@
 import { msg } from "gt-i18n";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { refreshAssetUrl, useAssetUrlState } from "../../state/assets.ts";
+import { type AssetUrlState, refreshAssetUrl, watchAssetUrlState } from "../../state/assets.ts";
 import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { VideoFilePreview } from "./VideoFilePreview.tsx";
@@ -27,17 +27,25 @@ function AssetVideoPreview(
 ) {
   const theme = useTheme();
   const m = useMessages();
-  const state = useAssetUrlState(props.environmentId, props.resource);
-  const [pinnedUrl, setPinnedUrl] = useState(state._tag === "Success" ? state.url : null);
-  if (pinnedUrl === null && state._tag === "Success") setPinnedUrl(state.url);
-  const url = pinnedUrl ?? (state._tag === "Success" ? state.url : null);
+  const [state, setState] = useState<AssetUrlState>({ _tag: "Loading" });
+  const [pinnedUrl, setPinnedUrl] = useState<string | null>(null);
+  useEffect(
+    () =>
+      watchAssetUrlState(props.environmentId, props.resource, (next) => {
+        setState(next);
+        if (next._tag === "Success" && next.expiresAt > Date.now()) {
+          setPinnedUrl((current) => current ?? next.url);
+        }
+      }),
+    [props.environmentId, props.resource],
+  );
   const retry = async () => {
     const next = await refreshAssetUrl(props.environmentId, props.resource);
     if (next === null) return false;
     setPinnedUrl(next);
     return true;
   };
-  if (url === null && state._tag === "Failure") {
+  if (pinnedUrl === null && state._tag === "Failure") {
     return (
       <View
         layout={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 12, padding: 24 }}
@@ -60,7 +68,7 @@ function AssetVideoPreview(
   }
   return (
     <VideoFilePreview
-      url={url === null ? null : url + (props.srcFragment ?? "")}
+      url={pinnedUrl === null ? null : pinnedUrl + (props.srcFragment ?? "")}
       media={props.media}
       autoplay
       onRetry={retry}
