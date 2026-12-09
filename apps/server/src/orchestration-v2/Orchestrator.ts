@@ -2671,12 +2671,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (cause) => new OrchestratorProjectionError({ threadId: childThreadId, cause }),
         ),
       );
-    return !child.runtimeRequests.some(
-      (request) =>
-        request.kind === "user_input" &&
-        request.status === "pending" &&
-        messageId === `message:delegated-task-question:${threadId}:${request.id}`,
-    );
+    if (
+      child.runtimeRequests.some(
+        (request) =>
+          request.kind === "user_input" &&
+          request.status === "pending" &&
+          messageId === `message:delegated-task-question:${threadId}:${request.id}`,
+      )
+    )
+      return false;
+    // A notice that the task waits on a secret card is keyed by the card's turn item.
+    const prefix = `message:delegated-task-question:${threadId}:`;
+    if (!messageId.startsWith(prefix)) return true;
+    const card = yield* projectionStore
+      .getTurnItem({
+        threadId: childThreadId,
+        itemId: TurnItemId.make(messageId.slice(prefix.length)),
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: childThreadId, cause }),
+        ),
+      );
+    return card?.type !== "secret_request" || card.secretStatus !== "pending";
   });
 
   const cancelStaleQuestionWakes = Effect.fn("Orchestrator.cancelStaleQuestionWakes")(function* (
