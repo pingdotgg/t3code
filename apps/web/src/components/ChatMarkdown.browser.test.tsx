@@ -269,6 +269,9 @@ it("reads from a clicked block or a selected point only while that reply is read
 
   const part = screen.getByText("part").element().firstChild;
   expect(part && readAloudSourceAt("reply", markdown, part, 2)).toBe(markdown.indexOf("part"));
+  // A list item's source range must not pull a later word back to the item's start.
+  const item = screen.getByText("Second item").element().firstChild;
+  expect(item && readAloudSourceAt("reply", markdown, item, 7)).toBe(markdown.lastIndexOf("item"));
   // Cells hold no whitespace between them; a cell's word must not run into its neighbors.
   const cell = screen.getByText("Edit", { exact: true }).element().firstChild;
   expect(cell && readAloudSourceAt("reply", markdown, cell, 0)).toBe(markdown.indexOf("Edit"));
