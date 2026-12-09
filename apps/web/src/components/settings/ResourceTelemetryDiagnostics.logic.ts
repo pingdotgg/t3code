@@ -2,6 +2,7 @@ import type { ResourceTelemetryProcess, ResourceTelemetrySourceStatus } from "@t
 import { msg, plural, part } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
+import { formatFixed } from "../../lib/formatBytes";
 
 export function processIdentityKey(process: Pick<ResourceTelemetryProcess, "identity">): string {
   return `${process.identity.pid}:${process.identity.startTimeMs}`;
@@ -62,6 +63,11 @@ export function resourceHistoryCpuScaleMax(
   buckets: ReadonlyArray<{ readonly avgCpuPercent: number }>,
 ): number {
   return Math.max(1, ...buckets.map((bucket) => bucket.avgCpuPercent));
+}
+
+export function formatCpuPercent(value: number): string {
+  // Round like toFixed first: ICU rounds ties such as 0.15 up to 0.2.
+  return formatFixed(Number(value.toFixed(1)), 1);
 }
 
 export function formatCpuTime(seconds: number, resolve: MessageResolver = m): string {

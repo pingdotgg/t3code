@@ -1,0 +1,52 @@
+{
+  "name": "@t3tools/mobile-nitro",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node scripts/preview-stream.ts && nitro-ui start",
+    "ios": "nitro-ui ios",
+    "android": "nitro-ui android",
+    "prepare:native": "bash Modules/T3Markdown/scripts/vendor.sh && node scripts/preview-stream.ts && nitro-ui prepare",
+    "bundle:check": "node scripts/preview-stream.ts && nitro-ui bundle --platform ios --output .nitro/bundle-check.js --asset-catalog .nitro/bundle-check.xcassets",
+    "app-icons": "node scripts/app-icons.ts",
+    "provider-icons": "node scripts/provider-icons.ts",
+    "source-control-icons": "node scripts/source-control-icons.ts",
+    "preview-stream": "node scripts/preview-stream.ts"
+  },
+  "dependencies": {
+    "@effect/atom-react": "catalog:",
+    "@formatjs/intl-displaynames": "catalog:",
+    "@formatjs/intl-getcanonicallocales": "catalog:",
+    "@formatjs/intl-locale": "catalog:",
+    "@formatjs/intl-pluralrules": "catalog:",
+    "@pierre/diffs": "catalog:",
+    "@t3tools/client-runtime": "workspace:*",
+    "@t3tools/contracts": "workspace:*",
+    "@t3tools/shared": "workspace:*",
+    "app-t3clerk": "workspace:*",
+    "app-t3highlights": "workspace:*",
+    "app-t3markdown": "workspace:*",
+    "app-t3platform": "workspace:*",
+    "app-t3reviewdiff": "workspace:*",
+    "app-t3terminal": "workspace:*",
+    "app-t3uikit": "workspace:*",
+    "app-t3voice": "workspace:*",
+    "diff": "8.0.3",
+    "effect": "catalog:",
+    "gt-i18n": "2.0.0-samsara.15",
+    "nitro-networking": "0.4.0",
+    "nitro-ui-cli": "0.4.0",
+    "nitro-ui-core": "0.4.0",
+    "nitro-ui-glass": "0.4.0",
+    "nitro-ui-navigation": "0.4.0",
+    "nitro-ui-renderer": "0.4.0",
+    "nitro-ui-runtime": "0.4.0",
+    "react": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@types/react": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

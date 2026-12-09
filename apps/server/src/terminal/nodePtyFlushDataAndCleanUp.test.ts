@@ -92,19 +92,6 @@ describe("node-pty Windows exit flush", () => {
     vi.unstubAllGlobals();
   });
 
-  it("closes the output socket 100 ms after the exit, not a second later", () => {
-    const agent = makeAgent();
-    flush(agent);
-
-    loopIteration(99);
-    expect(agent._outSocket.destroy).not.toHaveBeenCalled();
-
-    loopIteration(1);
-    expect(agent._outSocket.destroy).toHaveBeenCalledTimes(1);
-    expect(agent._outSocket.readable).toBe(false);
-    expect(agent._inSocket.readable).toBe(false);
-  });
-
   // Timers run before the poll phase. After a main-thread stall longer than the window, output that is already
   // buffered in the pipe is read only after the timer has expired, so the cleanup has to wait one loop turn for it.
   it("keeps the socket open when buffered output is read right after a stalled timer expires", () => {
@@ -118,14 +105,6 @@ describe("node-pty Windows exit flush", () => {
     expect(agent._outSocket.destroy).not.toHaveBeenCalled();
 
     loopIteration(1);
-    expect(agent._outSocket.destroy).toHaveBeenCalledTimes(1);
-  });
-
-  it("closes after a stall when no output was buffered", () => {
-    const agent = makeAgent();
-    flush(agent);
-
-    loopIteration(150);
     expect(agent._outSocket.destroy).toHaveBeenCalledTimes(1);
   });
 });

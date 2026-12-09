@@ -69,7 +69,7 @@ interface DraftEnvironmentRoutingInput {
 }
 
 // Multiple-model selections are kept per route, so a draft moving machine takes them along.
-function carryFanoutSelections(
+export function carryFanoutSelections(
   draft: Pick<DraftSessionState, "environmentId" | "threadId">,
   environmentId: EnvironmentId,
 ) {
@@ -161,6 +161,10 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
                   provider.availability !== "unavailable",
               )
           );
+        })
+        .toSorted((a, b) => {
+          if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
+          return a.label.localeCompare(b.label) || a.environmentId.localeCompare(b.environmentId);
         })
         .map((candidate) => candidate.environmentId)
     : [];

@@ -345,7 +345,10 @@ export function renderCodexInlineDirectivesAsMarkdown(markdown: string): string 
   return renderDirectiveMatches(
     markdown,
     (match) => match.markdown,
-    (label) => label.replace(/^( {0,3})#(?=#{0,5}(?:[ \t\r\n]|$))/, "$1\\#"),
+    (label) =>
+      label
+        .replace(/^( {0,3})#(?=#{0,5}(?:[ \t\r\n]|$))/, "$1\\#")
+        .replace(/^( {0,3})([-*_])(?=(?:[ \t]*\2){2,}[ \t]*$)/, "$1\\$2"),
   );
 }
 

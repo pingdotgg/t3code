@@ -402,6 +402,7 @@ function OptionMenuRow(props: {
   const gt = useGT();
   const { descriptor, traits } = props;
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   const choices = selectableProviderOptionChoices(descriptor);
   const value = traits.selectValue(descriptor);
@@ -425,6 +426,7 @@ function OptionMenuRow(props: {
       <MenuTrigger
         render={
           <button
+            ref={triggerRef}
             type="button"
             data-effort-row
             tabIndex={props.tabStop ? 0 : -1}
@@ -455,6 +457,18 @@ function OptionMenuRow(props: {
         className="max-w-72"
         data-model-picker-option-menu
         {...composerFloatingLayerProps}
+        onBlur={(event) => {
+          // Base UI skips focus-out dismissal when a shortcut moves focus programmatically.
+          // Check the positioner, not the popup, so Tab through its focus guards still works.
+          const container = event.currentTarget.parentElement ?? event.currentTarget;
+          if (
+            event.relatedTarget instanceof Node &&
+            !container.contains(event.relatedTarget) &&
+            !triggerRef.current?.contains(event.relatedTarget)
+          ) {
+            setOpen(false);
+          }
+        }}
         onKeyDown={(event) => {
           if (event.key !== "ArrowLeft") return;
           event.preventDefault();

@@ -24,6 +24,7 @@ import {
 } from "@t3tools/shared/model";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
+import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 
 /** The contracts `disallowedProviderMessage` English, as translatable sentences. */
 function disallowedProviderText(organization: string | undefined, label: string): string {
@@ -33,6 +34,8 @@ function disallowedProviderText(organization: string | undefined, label: string)
 }
 export type ModelOption = {
   readonly key: string;
+  /** The catalog slug. `selection.model` can be a saved alias of it; hide and favorite by slug. */
+  readonly slug: string;
   readonly label: string;
   readonly shortName?: string;
   readonly subtitle: string;
@@ -137,10 +140,13 @@ function selectionDriver(
 
 /** Whether the environment's managed policy leaves this driver out; the server refuses its turns. */
 function isDriverDisallowed(config: T3ServerConfig | null | undefined, driver: string | undefined) {
+  // Most environments have no policy, and the driver kind check runs a schema per provider.
+  const policy = config?.managedPolicy;
   return (
+    policy !== undefined &&
     driver !== undefined &&
     isProviderDriverKind(driver) &&
-    !isManagedDriverAllowed(config?.managedPolicy, driver)
+    !isManagedDriverAllowed(policy, driver)
   );
 }
 
@@ -169,14 +175,40 @@ function normalizeSelectionOptions(
       };
 }
 
-/** The config as a project at `cwd` sees it, with that project's own provider models. */
+const configsForCwd = new WeakMap<T3ServerConfig, Map<string | null, T3ServerConfig>>();
+
+/**
+ * The config as a project at `cwd` sees it, with that project's own provider models. The same
+ * config and cwd give the same object, so options built from it stay cached.
+ */
 export function serverConfigForCwd<C extends T3ServerConfig | null | undefined>(
   config: C,
   cwd: string | null,
 ): C {
   if (!config) return config;
-  const providers = resolveProvidersForCwd(config.providers, cwd);
-  return providers === config.providers ? config : { ...config, providers };
+  let byCwd = configsForCwd.get(config);
+  if (!byCwd) {
+    byCwd = new Map();
+    configsForCwd.set(config, byCwd);
+  }
+  let resolved = byCwd.get(cwd);
+  if (!resolved) {
+    const providers = resolveProvidersForCwd(config.providers, cwd);
+    resolved = providers === config.providers ? config : { ...config, providers };
+    byCwd.set(cwd, resolved);
+  }
+  return resolved as C;
+}
+
+/** A saved selection can name a model by an alias, such as Antigravity's default. */
+function findSelectedModel(
+  provider: T3ServerConfig["providers"][number] | undefined,
+  model: string,
+) {
+  return (
+    provider?.models.find((candidate) => candidate.slug === model) ??
+    provider?.models.find((candidate) => candidate.aliases?.includes(model))
+  );
 }
 
 /** Require explicit projectId or null so omissions cannot bypass project provider disablement. */
@@ -205,7 +237,7 @@ export function isModelSelectionUnavailable(
       !provider.installed ||
       provider.auth.status === "unauthenticated" ||
       provider.availability === "unavailable" ||
-      !provider.models.some((model) => model.slug === selection.model))
+      !findSelectedModel(provider, selection.model))
   );
 }
 
@@ -300,6 +332,23 @@ export function resolveNewTaskModelSelection(input: {
   );
 }
 
+/** The thread's model, or the first usable one when its unstarted seed's agent is missing. */
+export function resolveThreadModelSelection(
+  config: T3ServerConfig | null | undefined,
+  thread: Parameters<typeof resolveUnstartedThreadModelSelection>[0] & {
+    readonly projectId: ProjectId;
+  },
+): ModelSelection {
+  return resolveUnstartedThreadModelSelection(thread, config?.providers ?? [], () =>
+    resolveNewTaskModelSelection({
+      draftSelection: null,
+      projectDefaultSelection: null,
+      stickySelection: null,
+      modelOptions: buildModelOptions(config, null, undefined, thread.projectId),
+    }),
+  );
+}
+
 // Rows built after a pick on another instance carry no options for the thread's own model.
 export function withStoredThreadModelOptions(
   selection: ModelSelection,
@@ -316,12 +365,57 @@ export function withStoredThreadModelOptions(
   return { ...selection, options: stored.options };
 }
 
+// A config is replaced, never changed, when the server pushes one. Thread screens, drafts and
+// settings each rebuild options for every model it offers, hundreds with some providers.
+const modelOptionsCache = new WeakMap<T3ServerConfig, Map<string, ReadonlyArray<ModelOption>>>();
+
 export function buildModelOptions(
   config: T3ServerConfig | null | undefined,
   fallbackModelSelection: ModelSelection | null,
   providerInstanceId: ModelSelection["instanceId"] | undefined,
   projectId: ProjectId | null,
   includeHidden = false,
+): ReadonlyArray<ModelOption> {
+  if (!config) {
+    return computeModelOptions(
+      config,
+      fallbackModelSelection,
+      providerInstanceId,
+      projectId,
+      includeHidden,
+    );
+  }
+  let byArguments = modelOptionsCache.get(config);
+  if (!byArguments) {
+    byArguments = new Map();
+    modelOptionsCache.set(config, byArguments);
+  }
+  const key = JSON.stringify([
+    fallbackModelSelection,
+    providerInstanceId ?? null,
+    projectId,
+    includeHidden,
+  ]);
+  let options = byArguments.get(key);
+  if (!options) {
+    options = computeModelOptions(
+      config,
+      fallbackModelSelection,
+      providerInstanceId,
+      projectId,
+      includeHidden,
+    );
+    byArguments.set(key, options);
+  }
+  return options;
+}
+
+function computeModelOptions(
+  config: T3ServerConfig | null | undefined,
+  fallbackModelSelection: ModelSelection | null,
+  providerInstanceId: ModelSelection["instanceId"] | undefined,
+  projectId: ProjectId | null,
+  includeHidden: boolean,
 ): ReadonlyArray<ModelOption> {
   const options = new Map<string, ModelOption>();
   const lockedProvider = config?.providers.find(
@@ -410,6 +504,7 @@ export function buildModelOptions(
       const shortName = resolveModelShortName(model, provider.driver);
       options.set(key, {
         key,
+        slug: model.slug,
         label: model.name,
         ...(shortName ? { shortName } : {}),
         subtitle: model.subProvider ?? "",
@@ -441,16 +536,14 @@ export function buildModelOptions(
 
   if (
     fallbackModelSelection &&
-    (providerInstanceId === undefined ||
-      fallbackModelSelection.instanceId === providerInstanceId) &&
-    (!config?.settings?.providerModelPreferences?.[
-      fallbackModelSelection.instanceId
-    ]?.hiddenModels?.includes(fallbackModelSelection.model) ||
-      config?.providers
-        .find((provider) => provider.instanceId === fallbackModelSelection.instanceId)
-        ?.models.find((model) => model.slug === fallbackModelSelection.model)?.isCustom)
+    (providerInstanceId === undefined || fallbackModelSelection.instanceId === providerInstanceId)
   ) {
-    const key = `${fallbackModelSelection.instanceId}:${fallbackModelSelection.model}`;
+    const provider = config?.providers.find(
+      (candidate) => candidate.instanceId === fallbackModelSelection.instanceId,
+    );
+    const model = findSelectedModel(provider, fallbackModelSelection.model);
+    const slug = model?.slug ?? fallbackModelSelection.model;
+    const key = `${fallbackModelSelection.instanceId}:${slug}`;
     const existing = options.get(key);
     if (existing) {
       options.set(key, {
@@ -460,14 +553,14 @@ export function buildModelOptions(
             ? fallbackModelSelection
             : normalizeSelectionOptions(fallbackModelSelection, existing.capabilities),
       });
-    } else {
-      const provider = config?.providers.find(
-        (candidate) => candidate.instanceId === fallbackModelSelection.instanceId,
-      );
+    } else if (
+      // A hidden model adds no row. Hidden models are saved by slug, also for a saved alias.
+      model?.isCustom ||
+      !config?.settings?.providerModelPreferences?.[
+        fallbackModelSelection.instanceId
+      ]?.hiddenModels?.includes(slug)
+    ) {
       const instanceConfig = config?.settings?.providerInstances[fallbackModelSelection.instanceId];
-      const model = provider?.models.find(
-        (candidate) => candidate.slug === fallbackModelSelection.model,
-      );
       const providerDriver =
         provider?.driver ?? instanceConfig?.driver ?? fallbackModelSelection.instanceId;
       const providerLabel = providerDisplayLabel({
@@ -480,6 +573,7 @@ export function buildModelOptions(
         : undefined;
       options.set(key, {
         key,
+        slug,
         label: model?.name ?? fallbackModelSelection.model,
         ...(shortName ? { shortName } : {}),
         subtitle: model?.subProvider ?? "",
@@ -491,7 +585,7 @@ export function buildModelOptions(
         isLegacy: model?.isLegacy === true,
         ...(isModelSelectionUnavailable(config, fallbackModelSelection, projectId) ||
         (provider !== undefined && !isProviderEnabledForProject(config, provider, projectId)) ||
-        provider?.updateRequiredModels?.some((gated) => gated.slug === fallbackModelSelection.model)
+        provider?.updateRequiredModels?.some((gated) => gated.slug === slug)
           ? { isUnavailable: true }
           : {}),
         capabilities: model?.capabilities ?? null,

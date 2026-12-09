@@ -138,9 +138,16 @@ async function readNightlyUpdateFeed({
   // GitHub outage must not look like one.
   // Node waits five minutes for a stalled response, which is this job's whole time limit.
   const signal = () => AbortSignal.timeout(30_000);
-  const pointer = await fetch(`${base}/releases/download/update-feed/nightly.json`, {
-    signal: signal(),
-  });
+  // Release downloads sometimes answer a stray error status (seen: HTTP 618) that the next
+  // request does not repeat.
+  let pointer;
+  for (let attempt = 1; ; attempt++) {
+    pointer = await fetch(`${base}/releases/download/update-feed/nightly.json`, {
+      signal: signal(),
+    });
+    if (pointer.ok || pointer.status === 404 || attempt === 3) break;
+    await sleep(10_000);
+  }
   if (!pointer.ok && pointer.status !== 404) {
     throw new Error(`The update-feed pointer answered HTTP ${pointer.status}.`);
   }

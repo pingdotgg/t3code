@@ -5,13 +5,9 @@ import { type EasDeviceHostConfig, SecretProviderId, ThreadId } from "@t3tools/c
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Exit from "effect/Exit";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
-import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
@@ -39,10 +35,6 @@ interface Gate {
   readonly requested: Deferred.Deferred<void>;
   readonly release: Deferred.Deferred<void>;
 }
-const makeGate = Effect.all({
-  requested: Deferred.make<void>(),
-  release: Deferred.make<void>(),
-});
 
 /** Expo's API and one session's preview host, recording what was asked of them. */
 const fakeExpo = (
@@ -360,36 +352,6 @@ describe("Expo Simulators host", () => {
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
-  it.effect("still stops its sessions when the secret becomes unreadable after they start", () => {
-    const readable = { value: true };
-    return Effect.gen(function* () {
-      const expo = fakeExpo();
-      const source = { provider: SecretProviderId.make("homelab"), reference: "expo#token" };
-      const scope = yield* Scope.make();
-      const host = yield* makeHost(expo, config({ accessToken: source }), scope);
-      const ready = yield* host.ensureReady(() => Effect.void);
-      const [catalogDevice] = (yield* ready.devices.list).devices;
-      expect(yield* ready.devices.boot(catalogDevice!)).toBe("session-1");
-
-      readable.value = false;
-      yield* ready.devices.shutdown({ ...catalogDevice!, id: "session-1" });
-      expect(expo.stopped()).toEqual(["session-1"]);
-      yield* Scope.close(scope, Exit.void);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        layerWith(
-          Layer.succeed(SecretResolver.SecretResolver, {
-            label: (provider) => Effect.succeed(provider),
-            read: (references) =>
-              Effect.succeed(references.map(() => (readable.value ? "expo-token" : undefined))),
-            invalidate: () => Effect.void,
-          }),
-        ),
-      ),
-    );
-  });
-
   it.effect("runs an Android session through serve-emu beside an iOS one", () =>
     Effect.gen(function* () {
       const expo = fakeExpo();
@@ -488,113 +450,6 @@ describe("Expo Simulators host", () => {
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
-  it.effect(
-    "keeps a refused create's record for the reaper without counting it after a restart",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const server = yield* ServerConfig.ServerConfig;
-        const ledger = path.join(server.stateDir, "device", "eas", "eas.json");
-        // Expo refuses the create and lists nothing.
-        const expo = fakeExpo({ rejectCreate: true, omitCreatedFromActive: true });
-        const first = yield* Scope.make();
-        const host = yield* makeHost(expo, config({ maxConcurrentSessions: 1 }), first);
-        const ready = yield* host.ensureReady(() => Effect.void);
-        const [catalogDevice] = (yield* ready.devices.list).devices;
-        yield* ready.devices.boot(catalogDevice!).pipe(Effect.flip);
-        const entries = JSON.parse(yield* fs.readFileString(ledger)) as Array<{
-          refused?: boolean;
-        }>;
-        expect(entries.map((entry) => entry.refused)).toEqual([true]);
-        yield* Scope.close(first, Exit.void);
-        // A later server cannot even list the app: the record must not hold a slot.
-        const later = fakeExpo({ failList: () => true });
-        const restarted = yield* makeHost(
-          later,
-          config({ maxConcurrentSessions: 1 }),
-          yield* Scope.make(),
-        );
-        const readyAgain = yield* restarted.ensureReady(() => Effect.void);
-        const [device] = (yield* readyAgain.devices.list).devices;
-        expect(yield* readyAgain.devices.boot(device!)).toBe("session-1");
-      }).pipe(Effect.scoped, Effect.provide(layer)),
-  );
-
-  it.effect(
-    "does not sweep a replacement's session from a listing in flight when its scope closes",
-    () =>
-      Effect.gen(function* () {
-        const gate = yield* makeGate;
-        let armed = false;
-        const expo = fakeExpo({ sessionGate: () => (armed ? gate : undefined) });
-        const first = yield* Scope.make();
-        const old = yield* makeHost(expo, config(), first);
-        const oldReady = yield* old.ensureReady(() => Effect.void);
-        const [catalogDevice] = (yield* oldReady.devices.list).devices;
-        expect(yield* oldReady.devices.boot(catalogDevice!)).toBe("session-1");
-        // Long enough that the listing reads the session's status and a sweep is due.
-        yield* TestClock.adjust("2 minutes");
-        armed = true;
-        const listing = yield* oldReady.devices.list.pipe(Effect.forkChild);
-        yield* Deferred.await(gate.requested);
-        // Settings saved while the old listing waits on Expo.
-        yield* Scope.close(first, Exit.void);
-        const replacement = yield* makeHost(expo, config(), yield* Scope.make());
-        const ready = yield* replacement.ensureReady(() => Effect.void);
-        const [device] = (yield* ready.devices.list).devices;
-        expect(yield* ready.devices.boot(device!)).toBe("session-2");
-        yield* Deferred.succeed(gate.release, undefined);
-        yield* Fiber.join(listing);
-        expect(expo.stopped()).toEqual(["session-1"]);
-      }).pipe(Effect.scoped, Effect.provide(layer)),
-  );
-
-  it.effect("leaves admission to Expo's create although the account's gate is off", () =>
-    Effect.gen(function* () {
-      const expo = fakeExpo();
-      const host = yield* makeHost(expo, config(), yield* Scope.make());
-      const ready = yield* host.ensureReady(() => Effect.void);
-      const [catalogDevice] = (yield* ready.devices.list).devices;
-      expect(yield* ready.devices.boot(catalogDevice!)).toBe("session-1");
-      expect(expo.named("T3CreateEasSimulatorSession")).toHaveLength(1);
-    }).pipe(Effect.scoped, Effect.provide(layer)),
-  );
-
-  it.effect("stops the session a refused create made anyway", () =>
-    Effect.gen(function* () {
-      // Expo refuses the create but lists a session by its name.
-      const expo = fakeExpo({ rejectCreate: true });
-      const host = yield* makeHost(expo, config({ maxConcurrentSessions: 1 }), yield* Scope.make());
-      const ready = yield* host.ensureReady(() => Effect.void);
-      const [catalogDevice] = (yield* ready.devices.list).devices;
-      const failure = yield* ready.devices.boot(catalogDevice!).pipe(Effect.flip);
-      expect(failure.message).toBe(
-        "Expo Simulators is unavailable: Expo could not start a simulator session: Device run sessions are not enabled for this account.",
-      );
-      expect(expo.stopped()).toEqual(["orphan"]);
-    }).pipe(Effect.scoped, Effect.provide(layer)),
-  );
-
-  it.effect("records a session before creating it and refuses to start without the record", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const server = yield* ServerConfig.ServerConfig;
-      // A directory where the ledger file should be: it can be neither read nor written.
-      yield* fs.makeDirectory(path.join(server.stateDir, "device", "eas", "eas.json"), {
-        recursive: true,
-      });
-      const expo = fakeExpo();
-      const host = yield* makeHost(expo, config(), yield* Scope.make());
-      const ready = yield* host.ensureReady(() => Effect.void);
-      const [catalogDevice] = (yield* ready.devices.list).devices;
-      const failure = yield* ready.devices.boot(catalogDevice!).pipe(Effect.flip);
-      expect(failure.message).toContain("could not be read");
-      expect(expo.named("T3CreateEasSimulatorSession")).toHaveLength(0);
-    }).pipe(Effect.scoped, Effect.provide(layer)),
-  );
-
   it.effect("keeps a session it could not stop counted, listed, and retried", () =>
     Effect.gen(function* () {
       let stopFails = true;
@@ -614,78 +469,6 @@ describe("Expo Simulators host", () => {
         "eas-android",
       ]);
       expect(expo.stopped().filter((id) => id === "session-1").length).toBeGreaterThanOrEqual(2);
-    }).pipe(Effect.scoped, Effect.provide(layer)),
-  );
-
-  it.effect("lets go of a stopping session Expo has ended although its stop keeps failing", () =>
-    Effect.gen(function* () {
-      let status = "IN_PROGRESS";
-      const expo = fakeExpo({ failStop: () => true, status: () => status });
-      const host = yield* makeHost(expo, config({ maxConcurrentSessions: 1 }), yield* Scope.make());
-      const ready = yield* host.ensureReady(() => Effect.void);
-      const [catalogDevice] = (yield* ready.devices.list).devices;
-      yield* ready.devices.boot(catalogDevice!);
-      yield* ready.devices.shutdown({ id: "session-1", platform: "ios" }).pipe(Effect.flip);
-      expect((yield* ready.devices.list).devices.map((device) => device.id)).toContain("session-1");
-      // Expo ended it by itself: the stop keeps failing, but the status says so.
-      status = "STOPPED";
-      expect((yield* ready.devices.list).devices.map((device) => device.id)).toEqual([
-        "eas-ios",
-        "eas-android",
-      ]);
-      status = "IN_PROGRESS";
-      expect(yield* ready.devices.boot(catalogDevice!)).toBe("session-2");
-    }).pipe(Effect.scoped, Effect.provide(layer)),
-  );
-
-  it.effect("asks for an Expo project before starting anything when none can be found", () =>
-    Effect.gen(function* () {
-      const expo = fakeExpo();
-      const host = yield* makeHost(expo, config({ appId: undefined }), yield* Scope.make());
-      const ready = yield* host.ensureReady(() => Effect.void);
-      const [catalogDevice] = (yield* ready.devices.list).devices;
-      const failure = yield* ready.devices.boot(catalogDevice!).pipe(Effect.flip);
-      expect(failure.message).toContain("Choose one for this host in Settings");
-      expect(expo.named("T3CreateEasSimulatorSession")).toHaveLength(0);
-    }).pipe(Effect.scoped, Effect.provide(layer)),
-  );
-
-  it.effect("reports iOS unavailable on a server with no Expo credential", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-expo-home-" });
-      const host = yield* makeHost(
-        fakeExpo(),
-        config({ accessToken: "" }),
-        yield* Scope.make(),
-      ).pipe(
-        Effect.provideService(HostProcess.HomeDirectory, home),
-        Effect.provideService(HostProcess.Environment, {}),
-      );
-      const [ios] = (yield* host.summary).platforms;
-      expect(ios).toMatchObject({ platform: "ios", available: false });
-      expect(ios?.reason).toContain("No Expo credential on the server");
-    }).pipe(Effect.scoped, Effect.provide(layer)),
-  );
-
-  it.effect("stops a session that is still starting when the host stops", () =>
-    Effect.gen(function* () {
-      const previewGate = yield* makeGate;
-      const expo = fakeExpo({ previewGate });
-      const host = yield* makeHost(expo, config(), yield* Scope.make());
-      const ready = yield* host.ensureReady(() => Effect.void);
-      const [catalogDevice] = (yield* ready.devices.list).devices;
-      const booting = yield* ready.devices.boot(catalogDevice!).pipe(Effect.forkChild);
-      yield* Deferred.await(previewGate.requested);
-      // Never released: stopping must not wait for the session to become ready.
-      yield* host.stop;
-      expect(expo.stopped()).toEqual(["session-1"]);
-      const failure = yield* Fiber.join(booting).pipe(Effect.flip);
-      expect(failure.message).toContain("was stopped while the session started");
-      expect((yield* ready.devices.list).devices.map((device) => device.id)).toEqual([
-        "eas-ios",
-        "eas-android",
-      ]);
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 

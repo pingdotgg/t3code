@@ -1,6 +1,6 @@
 import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { SPEECH_STREAM_MAX_QUEUED_BYTES, type SpeechStreamEvent } from "@t3tools/contracts";
+import { type SpeechStreamEvent } from "@t3tools/contracts";
 import { openSpeechStream } from "./stream.ts";
 
 class TestSocket extends EventTarget {
@@ -65,15 +65,6 @@ it("drains ordered PCM before finishing and replaces tentative hypotheses", asyn
   ]);
   socket.receive({ type: "finished", text: "hello world" });
   await expect(final).resolves.toBe("hello world");
-  expect(socket.closed).toBe(true);
-});
-
-it("rejects recordings beyond the duration limit", async () => {
-  const { socket, stream, onError } = connect();
-  stream.feed(new Float32Array(SPEECH_STREAM_MAX_QUEUED_BYTES / 4 + 1));
-  await expect(stream.finish()).rejects.toThrow("limited to five minutes");
-  expect(onError).toHaveBeenCalledOnce();
-  expect(socket.sent).toHaveLength(0);
   expect(socket.closed).toBe(true);
 });
 

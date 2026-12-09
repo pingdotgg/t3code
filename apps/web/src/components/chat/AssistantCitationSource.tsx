@@ -18,6 +18,8 @@ const CITATION_HIGHLIGHT_TOTAL_MS =
 const CITATION_HIGHLIGHT_OPACITY = "--assistant-citation-highlight-opacity";
 const CITATION_HIGHLIGHT_PEAK = 0.45;
 const COMMENT_HIGHLIGHT_NAME = "t3-assistant-citation-comment";
+/** On the root while a comment quote is painted; its `::highlight` rule matches only under it. */
+const COMMENT_HIGHLIGHT_MARKER = "data-citation-comment-highlights";
 
 export function observeAssistantCitationCommentSource({
   anchor,
@@ -45,6 +47,7 @@ export function observeAssistantCitationCommentSource({
     highlight.delete(range);
     if (highlight.size === 0 && registry?.get(COMMENT_HIGHLIGHT_NAME) === highlight) {
       registry.delete(COMMENT_HIGHLIGHT_NAME);
+      document.documentElement.removeAttribute(COMMENT_HIGHLIGHT_MARKER);
     }
   };
   const unavailable = () => {
@@ -79,7 +82,10 @@ export function observeAssistantCitationCommentSource({
     const existing = registry.get(COMMENT_HIGHLIGHT_NAME);
     highlight = existing ?? new Highlight();
     highlight.add(range);
-    if (!existing) registry.set(COMMENT_HIGHLIGHT_NAME, highlight);
+    if (!existing) {
+      registry.set(COMMENT_HIGHLIGHT_NAME, highlight);
+      document.documentElement.setAttribute(COMMENT_HIGHLIGHT_MARKER, "");
+    }
   }
   observer.observe(viewport, { childList: true, subtree: true, characterData: true });
   return dispose;

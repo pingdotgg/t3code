@@ -102,6 +102,17 @@ export function PullRequestSpeedActions<Entry extends PullRequestSpeedActionEntr
       {actions.map((action) => {
         const label = resolve(ACTIONS[action].label);
         const Icon = ACTIONS[action].Icon;
+        const stackTooltip =
+          action === "merge" && entry.stack !== undefined
+            ? gt`Open this ${select(
+                { term: changeRequestTermKind(terminology) },
+                {
+                  mr: "merge request",
+                  cr: "change request",
+                  other: "pull request",
+                },
+              )} to merge its stack`
+            : undefined;
         return (
           <SharedTooltipTrigger
             key={action}
@@ -109,9 +120,11 @@ export function PullRequestSpeedActions<Entry extends PullRequestSpeedActionEntr
               <Button
                 variant={action === "close" ? "destructive-outline" : "outline"}
                 size="xs"
-                disabled={!canWrite || busy || (action === "merge" && entry.stack !== undefined)}
+                disabled={!canWrite || busy}
+                aria-disabled={stackTooltip !== undefined || undefined}
+                aria-description={stackTooltip}
                 aria-label={resolve(ACTIONS[action].numbered({ number: entry.number }))}
-                onClick={() => void perform(action)}
+                onClick={stackTooltip === undefined ? () => void perform(action) : undefined}
                 onPointerDown={(event) => {
                   if (action !== "close" || !event.isPrimary || event.button !== 0) return;
                   event.stopPropagation();
@@ -120,18 +133,10 @@ export function PullRequestSpeedActions<Entry extends PullRequestSpeedActionEntr
               />
             }
             label={
-              action === "merge" && entry.stack
-                ? gt`Open this ${select(
-                    { term: changeRequestTermKind(terminology) },
-                    {
-                      mr: "merge request",
-                      cr: "change request",
-                      other: "pull request",
-                    },
-                  )} to merge its stack`
-                : action === "close" && onCloseSweepStart
-                  ? gt`Close immediately, or drag across rows to close several`
-                  : resolve(ACTIONS[action].immediate)
+              stackTooltip ??
+              (action === "close" && onCloseSweepStart
+                ? gt`Close immediately, or drag across rows to close several`
+                : resolve(ACTIONS[action].immediate))
             }
           >
             {busy ? <Spinner size="xs" /> : <Icon aria-hidden className="size-3" />}

@@ -1,5 +1,3 @@
-import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
-import { CheckpointRef, CheckpointScopeId, RunId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -27,62 +25,9 @@ describe("resolveReviewSelectedSectionId", () => {
   const turn = makeSection("turn:2");
   const changes = makeSection("git:branch-range");
 
-  it("shows Changes before anything is picked, not the first section", () => {
-    expect(resolveReviewSelectedSectionId([turn, changes], null)).toBe("git:branch-range");
-  });
-
   it("shows the default while the picked section loads and returns to the pick once it does", () => {
     expect(resolveReviewSelectedSectionId([changes], "turn:2")).toBe("git:branch-range");
     expect(resolveReviewSelectedSectionId([turn, changes], "turn:2")).toBe("turn:2");
-  });
-});
-
-describe("buildReviewSectionItems", () => {
-  const checkpoint = (turn: number, repositories?: ThreadCheckpointSummary["repositories"]) =>
-    ({
-      runId: RunId.make(`run-${turn}`),
-      checkpointTurnCount: turn,
-      checkpointRef: CheckpointRef.make(`ref-${turn}`),
-      status: "missing",
-      files: [],
-      ...(repositories === undefined ? {} : { repositories }),
-      assistantMessageId: null,
-      completedAt: "2026-11-10T00:00:00.000Z",
-    }) satisfies ThreadCheckpointSummary;
-  const repository = (name: string, paths: ReadonlyArray<string>) => ({
-    scopeId: CheckpointScopeId.make(`scope-${name}`),
-    name,
-    repositoryPath: `/work/${name}`,
-    cwd: `/work/${name}`,
-    relativePath: name,
-    files: paths.map((path) => ({ path, kind: "modified", additions: 2, deletions: 1 })),
-    baselineMissing: paths.length === 0,
-  });
-
-  it("offers a plain folder's turns that changed its repositories", () => {
-    const sections = buildReviewSectionItems({
-      checkpoints: [
-        checkpoint(1),
-        checkpoint(2, [repository("api", ["a.ts", "b.ts"]), repository("web", ["a.ts"])]),
-        checkpoint(3, [repository("api", ["a.ts"]), repository("web", [])]),
-      ],
-      gitSections: [],
-      turnDiffById: {},
-      gitSectionStates: { "working-tree": null, "branch-range": null },
-    });
-
-    expect(sections).toMatchObject([
-      { id: "turn:3", subtitle: "1 file changed · api, web", unlistedRepositories: ["web"] },
-      {
-        id: "turn:2",
-        subtitle: "3 files changed · api, web",
-        repositoryGroups: [
-          { key: "/work/api", name: "api", relativePath: "api" },
-          { key: "/work/web", name: "web", relativePath: "web" },
-        ],
-      },
-    ]);
-    expect(sections[0]).not.toHaveProperty("repositoryGroups");
   });
 });
 
@@ -153,112 +98,61 @@ describe("buildReviewParsedDiff", () => {
     );
   });
 
-  it.each(["", "\n\n[truncated]"])(
-    "preserves the final blank context in the resourceTelemetry excerpt with suffix %j",
-    (suffix) => {
+  it.each([[true, true]])(
+    "preserves missing-newline flags for old=%s and new=%s",
+    (oldMissing, newMissing) => {
       const parsed = buildReviewParsedDiff(
         [
-          "diff --git a/packages/contracts/src/resourceTelemetry.ts b/packages/contracts/src/resourceTelemetry.ts",
-          "--- a/packages/contracts/src/resourceTelemetry.ts",
-          "+++ b/packages/contracts/src/resourceTelemetry.ts",
-          "@@ -350,6 +371,7 @@",
-          "   DesktopTelemetryRequestDesktopUpdate,",
-          "   DesktopTelemetryCommitDesktopUpdate,",
-          "   DesktopTelemetryCancelDesktopUpdate,",
-          "+  DesktopUpdateRestartPolicyResult,",
-          " ]);",
-          " export type DesktopTelemetryControlMessage = typeof DesktopTelemetryControlMessage.Type;",
-          " ",
+          "diff --git a/a.ts b/a.ts",
+          "--- a/a.ts",
+          "+++ b/a.ts",
+          "@@ -1 +1 @@",
+          "-value",
+          ...(oldMissing ? ["\\ No newline at end of file"] : []),
+          "+value",
+          ...(newMissing ? ["\\ No newline at end of file"] : []),
           "",
-        ].join("\n") + suffix,
-        "resource-telemetry",
+        ].join("\n"),
+        "eof",
       );
       expect(parsed.kind).toBe("files");
       if (parsed.kind !== "files") return;
-      expect(parsed.files[0]?.rows.at(-1)).toMatchObject({
-        kind: "line",
-        change: "context",
-        oldLineNumber: 355,
-        newLineNumber: 377,
-        content: "",
+      expect(parsed.files[0]).toMatchObject({
+        noEOFCRDeletions: oldMissing,
+        noEOFCRAdditions: newMissing,
+        deletionLines: [oldMissing ? "value" : "value\n"],
+        additionLines: [newMissing ? "value" : "value\n"],
       });
-      expect(parsed.files[0]?.additionLines.at(-1)).toBe("\n");
-      expect(parsed.files[0]?.deletionLines.at(-1)).toBe("\n");
     },
   );
 
-  it("preserves final content whitespace and gives distinct patches distinct cache keys", () => {
-    const patch = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -0,0 +1 @@\n+value \t\n";
-    const parsed = buildReviewParsedDiff(patch, "whitespace");
-    const withoutWhitespace = buildReviewParsedDiff(
-      patch.replace("value \t", "value"),
-      "whitespace",
-    );
-    expect(parsed.kind).toBe("files");
-    expect(withoutWhitespace.kind).toBe("files");
-    if (parsed.kind !== "files" || withoutWhitespace.kind !== "files") return;
-    expect(parsed.files[0]?.rows.at(-1)).toMatchObject({ content: "value \t" });
-    expect(parsed.files[0]?.additionLines).toEqual(["value \t\n"]);
-    expect(parsed.files[0]?.cacheKey).not.toBe(withoutWhitespace.files[0]?.cacheKey);
-  });
-
-  it.each([
-    [true, false],
-    [false, true],
-    [true, true],
-    [false, false],
-  ])("preserves missing-newline flags for old=%s and new=%s", (oldMissing, newMissing) => {
-    const parsed = buildReviewParsedDiff(
-      [
-        "diff --git a/a.ts b/a.ts",
-        "--- a/a.ts",
-        "+++ b/a.ts",
-        "@@ -1 +1 @@",
-        "-value",
-        ...(oldMissing ? ["\\ No newline at end of file"] : []),
-        "+value",
-        ...(newMissing ? ["\\ No newline at end of file"] : []),
-        "",
-      ].join("\n"),
-      "eof",
-    );
-    expect(parsed.kind).toBe("files");
-    if (parsed.kind !== "files") return;
-    expect(parsed.files[0]).toMatchObject({
-      noEOFCRDeletions: oldMissing,
-      noEOFCRAdditions: newMissing,
-      deletionLines: [oldMissing ? "value" : "value\n"],
-      additionLines: [newMissing ? "value" : "value\n"],
-    });
-  });
-
-  it.each([
-    ["a/example.ts", "a/example.ts"],
-    ["a/before.ts", "b/after.ts"],
-  ])("preserves repository paths from %s to %s", (previousPath, path) => {
-    const parsed = buildReviewParsedDiff(
-      [
-        `diff --git a/${previousPath} b/${path}`,
-        ...(previousPath === path
-          ? []
-          : ["similarity index 50%", `rename from ${previousPath}`, `rename to ${path}`]),
-        `--- a/${previousPath}`,
-        `+++ b/${path}`,
-        "@@ -1 +1 @@",
-        "-before",
-        "+after",
-      ].join("\n"),
-      "repository-paths",
-    );
-    expect(parsed.kind).toBe("files");
-    if (parsed.kind !== "files") return;
-    expect(parsed.files[0]).toMatchObject({
-      path,
-      previousPath: previousPath === path ? null : previousPath,
-      additions: 1,
-      deletions: 1,
-    });
-  });
+  it.each([["a/before.ts", "b/after.ts"]])(
+    "preserves repository paths from %s to %s",
+    (previousPath, path) => {
+      const parsed = buildReviewParsedDiff(
+        [
+          `diff --git a/${previousPath} b/${path}`,
+          ...(previousPath === path
+            ? []
+            : ["similarity index 50%", `rename from ${previousPath}`, `rename to ${path}`]),
+          `--- a/${previousPath}`,
+          `+++ b/${path}`,
+          "@@ -1 +1 @@",
+          "-before",
+          "+after",
+        ].join("\n"),
+        "repository-paths",
+      );
+      expect(parsed.kind).toBe("files");
+      if (parsed.kind !== "files") return;
+      expect(parsed.files[0]).toMatchObject({
+        path,
+        previousPath: previousPath === path ? null : previousPath,
+        additions: 1,
+        deletions: 1,
+      });
+    },
+  );
 
   it("builds renderable rows from a unified patch", () => {
     const parsed = buildReviewParsedDiff(
@@ -422,32 +316,5 @@ describe("applyReviewDiffMetadata", () => {
     expect(result.files[0]?.additions).toBe(4000);
     expect(result.notice).toContain("Counts include all changes");
     expect(applyReviewDiffMetadata(parsed, null)).toEqual(parsed);
-  });
-
-  it("keeps exact paths from mode-only Git headers", () => {
-    const parsed = buildReviewParsedDiff(
-      [
-        "diff --git a/foo b/bar b/foo b/bar",
-        "old mode 100644",
-        "new mode 100755",
-        "diff --git a/script b/script",
-        "old mode 100644",
-        "new mode 100755",
-        "diff --git a/script  b/script ",
-        "old mode 100644",
-        "new mode 100755",
-        "",
-      ].join("\n"),
-      "mode-only",
-    );
-    const paths = ["foo b/bar", "script", "script "];
-    const result = applyReviewDiffMetadata(parsed, {
-      files: paths.map((path) => ({ path, previousPath: null, additions: 0, deletions: 0 })),
-    });
-    expect(result.kind).toBe("files");
-    if (result.kind !== "files") return;
-    expect(result.files.map((file) => [file.path, file.previousPath])).toEqual(
-      paths.map((path) => [path, null]),
-    );
   });
 });

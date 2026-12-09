@@ -16,6 +16,7 @@ import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { AsyncResult } from "effect/reactivity";
 import { type ReactNode, useEffect, useState } from "react";
 import { Platform, Text as NativeText, View } from "react-native";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { m } from "../../i18n/messages";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -25,7 +26,7 @@ import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { Progress } from "../../components/ui/Progress";
-import { formatBytes } from "../../lib/formatBytes";
+import { formatBytes } from "@t3tools/shared/formatBytes";
 import { useEnvironmentScope } from "../../state/session";
 import {
   runSpeech,
@@ -81,7 +82,11 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
     connection,
     status,
     models,
-    loading: modelsResult._tag === "Initial",
+    loading:
+      modelsResult._tag === "Initial" ||
+      (AsyncResult.isFailure(modelsResult) && modelsResult.waiting),
+    failed: AsyncResult.isFailure(modelsResult) && !modelsResult.waiting,
+    retry: refreshModels,
     canManage,
     requested,
     busy,
@@ -119,7 +124,7 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
 export type VoiceModels = ReturnType<typeof useVoiceModels>;
 
 const languageNames = new Map<string, Intl.DisplayNames>();
-function languageLabel(code: string, locale: string) {
+export function languageLabel(code: string, locale: string) {
   if (typeof Intl.DisplayNames !== "function") return code.toUpperCase();
   let names = languageNames.get(locale);
   if (!names)
@@ -130,6 +135,7 @@ function languageLabel(code: string, locale: string) {
 function ModelStats(props: { readonly model: EnvironmentSpeechModel; readonly language: string }) {
   const { model, language } = props;
   const locale = useLocale();
+  const decimal = new Intl.NumberFormat(useFormattingLocale(), { maximumFractionDigits: 2 });
   const data = model.benchmark;
   const code = !data
     ? undefined
@@ -147,7 +153,7 @@ function ModelStats(props: { readonly model: EnvironmentSpeechModel; readonly la
               <Text className="font-t3-medium text-foreground">
                 <Var>{score.grade}</Var>
               </Text>{" "}
-              (<Var>{score.errorPercent}</Var>% error)
+              (<Var>{decimal.format(score.errorPercent)}</Var>% error)
             </T>,
           ],
         ] as const)
@@ -158,7 +164,7 @@ function ModelStats(props: { readonly model: EnvironmentSpeechModel; readonly la
             "speed",
             <>
               <Text className="font-t3-medium text-foreground">
-                {Number(data.secondsPer30s.accelerated.toFixed(2))} s
+                {decimal.format(data.secondsPer30s.accelerated)} s
               </Text>{" "}
               / 30 s
             </>,

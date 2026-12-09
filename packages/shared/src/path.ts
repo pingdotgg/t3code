@@ -115,6 +115,14 @@ export function foldLatinDiacritics(text: string): string {
     .replace(/[\u0300-\u036f]/g, "");
 }
 
+/** Lowercases and folds accented Latin letters, leaving marks on other scripts intact. */
+export function foldSearchText(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize("NFC")
+    .replace(/\p{Script=Latin}\p{M}*/gu, (letter) => foldLatinDiacritics(letter));
+}
+
 export function newProjectFolderName(name: string): string {
   const slug = foldLatinDiacritics(name)
     .toLowerCase()

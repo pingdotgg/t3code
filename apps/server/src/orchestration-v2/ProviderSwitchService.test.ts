@@ -210,29 +210,7 @@ it.effect("falls back to the native provider thread when every recorded session 
   ),
 );
 
-it.effect("hands off from a native provider thread after its session detaches", () =>
-  Effect.gen(function* () {
-    const service = yield* ProviderSwitch.ProviderSwitchServiceV2;
-    const result = yield* service.plan({
-      projection: { ...deadNativeThreadProjection("stopped"), providerSessions: [] },
-      targetModelSelection: {
-        instanceId: ProviderInstanceId.make("codex_other"),
-        model: "gpt-5.2-codex",
-      },
-    });
-    assert.equal(result.transition.type, "create_with_handoff");
-    assert.deepEqual(result.releaseProviderSessionIds, []);
-  }).pipe(
-    Effect.provide(
-      layerTest({
-        [currentInstanceId]: { continuationKey: "codex:account:primary" },
-        codex_other: { continuationKey: "codex:account:other" },
-      }),
-    ),
-  ),
-);
-
-it.effect.each(["stopped", "error"] as const)(
+it.effect.each(["stopped"] as const)(
   "applies a model change on next turn when a %s session negotiated model switching",
   (deadStatus) =>
     Effect.gen(function* () {

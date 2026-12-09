@@ -8,6 +8,7 @@ import {
   WorkflowReferenceKind,
   type WorkflowQuestion,
   type WorkflowRun,
+  type WorkflowRunDetail,
   type WorkflowRunReference,
   type WorkflowRunsSnapshot,
   type WorkflowRunSubject,
@@ -18,6 +19,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { graphemeCutIndex } from "@t3tools/shared/String";
 import { parseUrl } from "@t3tools/shared/url";
 
 export interface WorkflowQuestionChoice {
@@ -99,6 +101,34 @@ export function workflowRunRefreshKey(
 ): unknown {
   const run = snapshot?.runs.find((candidate) => candidate.runId === runId);
   return run === undefined || run.endedAt === null ? snapshot : run.updatedAt;
+}
+
+/**
+ * The list with a run it leaves out, as read on its own, so a link to an old run still opens on
+ * it and its questions can be answered.
+ */
+export function withWorkflowRun(
+  snapshot: WorkflowRunsSnapshot,
+  detail: WorkflowRunDetail | null,
+): WorkflowRunsSnapshot {
+  if (detail === null || snapshot.runs.some((run) => run.runId === detail.run.runId)) {
+    return snapshot;
+  }
+  return {
+    ...snapshot,
+    runs: [...snapshot.runs, detail.run],
+    questions: [...snapshot.questions, ...(detail.questions ?? [])],
+  };
+}
+
+/** The runs `node` invoked: the detail reaches past the list's window, and the list's copies are live. */
+export function workflowRunChildren(
+  node: WorkflowRunNode,
+  detail: Pick<WorkflowRunDetail, "children"> | null | undefined,
+): ReadonlyArray<WorkflowRun> {
+  const children = new Map((detail?.children ?? []).map((child) => [child.runId, child]));
+  for (const { run } of node.children) children.set(run.runId, run);
+  return [...children.values()];
 }
 
 export interface WorkflowRunNode {
@@ -290,7 +320,7 @@ export function workflowRunInvolves(node: WorkflowRunNode, workflow: string): bo
  * The filter value for the questions listed as Other: asked with no kind, or with one their
  * workflow does not declare. A workflow cannot declare a blank kind.
  */
-export const WORKFLOW_OTHER_KIND = "";
+const WORKFLOW_OTHER_KIND = "";
 
 export interface WorkflowQuestionKind {
   /** The kind as its workflow declares it, or `WORKFLOW_OTHER_KIND`. */
@@ -386,14 +416,31 @@ export function defaultWorkflowListTab(groups: WorkflowRunGroups): WorkflowListT
 }
 
 const CHIP_TONES = 5;
+const CHIP_WORDS = /[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu;
+
+// graphemeCutIndex walks back over a cluster on every call, so scan a bounded prefix: a chip shows at
+// most two graphemes, and real ones (ZWJ families with skin tones) stay well under this many code points.
+const CHIP_SCAN_CODE_POINTS = 32;
+
+function firstGraphemes(value: string, count: number): string {
+  const characters = [...value].slice(0, CHIP_SCAN_CODE_POINTS);
+  let end = 0;
+  for (let taken = 0; taken < count && end < characters.length; taken += 1) {
+    end += 1;
+    while (end < characters.length && graphemeCutIndex(characters, end) !== end) {
+      end += 1;
+    }
+  }
+  return characters.slice(0, end).join("");
+}
 
 /** A workflow's mark in the list: two letters and one of a few colours, the same every time. */
 export function workflowChip(name: string): { readonly letters: string; readonly tone: number } {
-  const parts = name.split(/[^\p{L}\p{N}]+/u).filter((part) => part !== "");
+  const parts = name.match(CHIP_WORDS) ?? [];
   const letters =
     parts.length > 1
-      ? `${[...parts[0]!][0]}${[...parts[1]!][0]}`
-      : [...(parts[0] ?? name)].slice(0, 2).join("");
+      ? `${firstGraphemes(parts[0]!, 1)}${firstGraphemes(parts[1]!, 1)}`
+      : firstGraphemes(parts[0] ?? name, 2);
   let hash = 0;
   for (const char of name) hash = (hash * 31 + char.codePointAt(0)!) % 9973;
   return { letters: letters.toUpperCase(), tone: hash % CHIP_TONES };
@@ -426,8 +473,10 @@ export function workflowRunState(
         tone: "failed",
       };
     case "running":
-      return working;
     case "waiting": {
+      // Something below it holds it up; say that over what it does meanwhile.
+      if (node.children.some(needsPerson)) return input;
+      if (run.status === "running") return working;
       const detail = run.detail ?? "";
       if (detail.startsWith("agent ")) return working;
       if (detail.startsWith("sleep ")) {
@@ -442,8 +491,6 @@ export function workflowRunState(
           tone: "quiet",
         };
       }
-      // Something below it holds it up; say that, not that it idles.
-      if (node.children.some(needsPerson)) return input;
       return { word: resolve(msg({ context: "workflow run status" })`Waiting`), tone: "quiet" };
     }
     case "completed":
@@ -482,11 +529,11 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: M = mFallback): s
     case "paused":
       return detail === "" ? resolve(msg("A step failed")) : firstLine(detail);
     case "running":
-      return resolve(msg("Running its own steps"));
     case "waiting":
       if (holding !== undefined) {
         return `${holding.run.title}: ${workflowRunNow(holding, resolve)}`;
       }
+      if (run.status === "running") return resolve(msg("Running its own steps"));
       if (detail.startsWith("agent ")) {
         return resolve(msg`${{ step: detail.slice(6) }} is working`);
       }
@@ -872,8 +919,26 @@ export function workflowAgentSummary(beat: Pick<WorkflowBeat, "result" | "said">
  * Null when all of it fits.
  */
 export function workflowSaidStart(said: string, limit: number): string | null {
-  if (said.length <= limit) return null;
-  const paragraphs = said.split(/\n{2,}/);
+  const normalized = said.replace(/\r\n?/g, "\n");
+  if (normalized.length <= limit) return null;
+  // A blank line inside a fenced code block does not end a paragraph.
+  const parts = normalized.split(/(\n{2,})/);
+  const paragraphs: string[] = [];
+  let fence: string | null = null;
+  for (let index = 0; index < parts.length; index += 2) {
+    const part = parts[index]!;
+    if (fence === null) paragraphs.push(part);
+    else paragraphs[paragraphs.length - 1] += `${parts[index - 1]}${part}`;
+    for (const line of part.split("\n")) {
+      const [, marker, rest = ""] = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
+      if (marker === undefined) continue;
+      if (fence === null) {
+        if (!(marker[0] === "`" && rest.includes("`"))) fence = marker;
+      } else if (marker.startsWith(fence) && rest.trim() === "") {
+        fence = null;
+      }
+    }
+  }
   let kept = paragraphs[0]!;
   for (const paragraph of paragraphs.slice(1)) {
     if (kept.length + paragraph.length + 2 > limit) break;
@@ -881,15 +946,21 @@ export function workflowSaidStart(said: string, limit: number): string | null {
   }
   // One paragraph that runs on is cut at a word, which can still split markup but not a word.
   // Text with no space before the limit, such as Chinese, is cut at the limit, never inside a
-  // surrogate pair.
+  // character such as a flag or joined emoji.
   if (kept.length > limit * 2) {
     const space = kept.lastIndexOf(" ", limit);
-    const before = kept.charCodeAt(limit - 1);
-    const highSurrogateLast = before >= 0xd800 && before <= 0xdbff;
-    const end = space > 0 ? space : highSurrogateLast ? limit - 1 : limit;
-    kept = `${kept.slice(0, end)}…`;
+    if (space > 0) {
+      kept = `${kept.slice(0, space)}…`;
+    } else {
+      const characters = Array.from(kept);
+      let end = 0;
+      for (let units = 0; units + characters[end]!.length <= limit; end++) {
+        units += characters[end]!.length;
+      }
+      kept = `${characters.slice(0, graphemeCutIndex(characters, end)).join("")}…`;
+    }
   }
-  return kept === said ? null : kept;
+  return kept === normalized ? null : kept;
 }
 
 const decodeIssueAddress = Schema.decodeUnknownOption(WorkflowIssueAddress);
@@ -939,10 +1010,29 @@ export function workflowStepReferences(
   return references.filter((reference) => reference.steps.includes(step));
 }
 
-/** A step's time in one shape down a column: 0.3s, 9.7s, 12s, then minutes. */
-export function workflowStepTime(ms: number, resolve: M = mFallback): string {
+const tenthFormats = new Map<string | undefined, Intl.NumberFormat>();
+
+/**
+ * A step's time in one shape down a column: 0.3s, 9.7s, 12s, then minutes. `locale` is the app's
+ * formatting locale; `undefined` follows the host's, like `Intl`.
+ */
+export function workflowStepTime(
+  ms: number,
+  resolve: M = mFallback,
+  locale: string | undefined,
+): string {
   if (ms < 9_950 && ms % 1000 !== 0) {
-    return resolve(msg`${{ seconds: (Math.max(ms, 100) / 1000).toFixed(1) }}s`);
+    let format = tenthFormats.get(locale);
+    if (!format) {
+      format = new Intl.NumberFormat(locale, {
+        minimumFractionDigits: 1,
+        maximumFractionDigits: 1,
+      });
+      tenthFormats.set(locale, format);
+    }
+    // Round with toFixed first: Intl rounds 1.45 up to 1.5, where the column has always read 1.4.
+    const seconds = format.format(Number((Math.max(ms, 100) / 1000).toFixed(1)));
+    return resolve(msg`${{ seconds }}s`);
   }
   const seconds = Math.round(ms / 1000);
   if (seconds < 60) return resolve(msg`${{ seconds }}s`);
@@ -1057,8 +1147,10 @@ export function workflowOneLine(text: string): string {
     .replace(
       /(?<![/\\*])(?!\*\.[\p{L}\p{N}_{*])(\*{1,3})(?![*/])(\S(?:.*?\S)??)(?<![/\\*])\1(?!\*)/gu,
       "$2",
-    )
-    .replace(/\0(\d+)\0/g, (match, index: string) => code[Number(index)] ?? match);
-  const end = plain.search(/[.!?](\s|$)/);
-  return end === -1 ? plain : plain.slice(0, end + 1);
+    );
+  // CJK sentences end in full-width marks with no space after them, before any closing quote.
+  // Code is still a placeholder here, so its punctuation never ends the sentence.
+  const end = /[.!?]["'”’]?(?=\s|$)|[。！？]["'”’）」』]?/.exec(plain);
+  const sentence = end === null ? plain : plain.slice(0, end.index + end[0].length);
+  return sentence.replace(/\0(\d+)\0/g, (match, index: string) => code[Number(index)] ?? match);
 }

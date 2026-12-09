@@ -177,10 +177,10 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     timelineAnchorMessageId,
     setTimelineAnchor,
   } = input;
-  const [visitState, setVisit] = useState<TimelineFollowVisit>({
+  const [visitState, setVisit] = useState<TimelineFollowVisit>(() => ({
     threadKey: activeThreadKey,
-    followEnd: true,
-  });
+    followEnd: readTimelinePosition(routeThreadKey)?.atEnd !== false,
+  }));
   let visit = visitState;
   if (visit.threadKey !== activeThreadKey) {
     visit = {
@@ -192,7 +192,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   // Keyed by visit, so a pill decision from the previous thread (a pending
   // debounce) never shows here.
   const [pill, setPill] = useState<{ readonly visit: TimelineFollowVisit; readonly show: boolean }>(
-    { visit, show: false },
+    () => ({ visit, show: !visit.followEnd }),
   );
   const showScrollToBottom = pill.visit === visit ? pill.show : !visit.followEnd;
   // Called on every streamed chunk while following; an unchanged pill must
@@ -210,6 +210,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   const readFollow = () => followStore.read(visit);
   // Async settles outlive their render; this reads the visit shown now.
   const readCurrentFollow = useStableCallback(readFollow);
+  const readCurrentVisit = useStableCallback(() => visit);
   const isTimelineAtLogicalEnd = () => {
     const current = readFollow();
     return (
@@ -313,7 +314,9 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     // list lands short of the real end.
     requestAnimationFrame(() => {
       const list = legendListRef.current;
-      if (!list) return;
+      // The list is reused across threads; a frame that outlived its visit
+      // would scroll the next thread.
+      if (!list || readCurrentVisit() !== visit) return;
       void Promise.resolve(
         list.scrollToEnd?.({
           animated: animated && !window.matchMedia("(prefers-reduced-motion: reduce)").matches,

@@ -490,6 +490,8 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
       }),
     dispose: () => {
       disposed = true;
+      for (const finish of hostRequests.values()) finish();
+      hostRequests.clear();
     },
   };
   return hostHandle;

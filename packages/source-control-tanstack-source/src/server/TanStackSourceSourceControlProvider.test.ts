@@ -8,6 +8,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import * as TanStackSource from "../shared/definition.ts";
 import * as TanStackSourceApi from "./TanStackSourceApi.ts";
 import * as TanStackSourceSourceControlProvider from "./TanStackSourceSourceControlProvider.ts";
 
@@ -40,6 +41,8 @@ function checkout(options: {
   readonly isAncestor: boolean;
   readonly pull?: Partial<typeof PULL>;
   readonly force?: boolean;
+  /** The checkout's remote the request came through, when it is not the primary one. */
+  readonly remote?: { readonly name: string; readonly url: string };
 }) {
   const git: Array<string> = [];
   const config = new Map<string, string>(
@@ -110,6 +113,19 @@ function checkout(options: {
         cwd: "/repo",
         reference: "42",
         ...(options.force === undefined ? {} : { force: options.force }),
+        ...(options.remote === undefined
+          ? {}
+          : {
+              context: {
+                provider: {
+                  kind: TanStackSource.definition.kind,
+                  name: "TanStack Source",
+                  baseUrl: "https://source.tanstack.com",
+                },
+                remoteName: options.remote.name,
+                remoteUrl: options.remote.url,
+              },
+            }),
       }),
     ),
     Effect.provideService(TanStackSourceApi.TanStackSourceApi, api),
@@ -172,6 +188,23 @@ describe("TanStackSourceSourceControlProvider.checkoutChangeRequest", () => {
         "upstream fix-thing acme/fix-thing",
         "switch fix-thing",
       ]);
+    });
+  });
+});
+
+describe("TanStackSourceSourceControlProvider.checkoutChangeRequest from a companion checkout", () => {
+  // regression: the companion's remote was reused for a public pull request's branch
+  it.effect("takes a public pull request's branch from the public repository", () => {
+    const { run, git } = checkout({
+      recordedOwner: null,
+      isAncestor: true,
+      pull: { head: "fix-thing", headRepo: "acme/web" },
+      remote: { name: "acme", url: "https://source.tanstack.com/@acme/web.private.git" },
+    });
+    return Effect.gen(function* () {
+      yield* run;
+      assert.include(git, "fetch origin fix-thing:fix-thing");
+      assert.notInclude(git, "fetch acme fix-thing:fix-thing");
     });
   });
 });

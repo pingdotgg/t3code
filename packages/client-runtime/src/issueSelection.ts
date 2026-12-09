@@ -1,4 +1,5 @@
 import type { IssueAssigneeCandidate, IssueDetail, IssueLabelCandidate } from "@t3tools/contracts";
+import { foldSearchText } from "@t3tools/shared/path";
 
 import { selectionChanges, type SelectionDraft } from "./pullRequestSelection.ts";
 
@@ -14,14 +15,14 @@ function mergeIssueAssigneeCandidates(
   searched: ReadonlyArray<IssueAssigneeCandidate>,
   query: string,
 ): ReadonlyArray<IssueAssigneeCandidate> {
-  const needle = query.trim().toLowerCase();
+  const needle = foldSearchText(query.trim());
   const known = new Set(loaded.map((candidate) => candidate.id));
   const matched = new Set(searched.map((candidate) => candidate.id));
   return [
     ...loaded.filter(
       (candidate) =>
         matched.has(candidate.id) ||
-        `${candidate.login} ${candidate.name ?? ""}`.toLowerCase().includes(needle),
+        foldSearchText(`${candidate.login} ${candidate.name ?? ""}`).includes(needle),
     ),
     ...searched.filter((candidate) => !known.has(candidate.id)),
   ];

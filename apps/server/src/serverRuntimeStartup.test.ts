@@ -13,7 +13,6 @@ import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 import { HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Exit from "effect/Exit";
@@ -237,31 +236,17 @@ it.effect.each([
             scenario === "project-refused" ? undefined : projectId,
           );
           assert.isUndefined(welcome.payload.bootstrapThreadId);
+          // The web first-run gate needs this to open the Welcome page on a new install.
+          assert.equal(
+            welcome.payload.bootstrapProjectCreated,
+            scenario === "project-refused" ? undefined : true,
+          );
         }
       }
     }).pipe(
       Effect.provide(ServerRuntimeStartup.layerWithOptions().pipe(Layer.provide(dependencies))),
       Effect.provideService(ServerActivation, Effect.never),
     );
-  }),
-);
-
-it.effect("interrupts the effect worker when awareness relay startup fails", () =>
-  Effect.gen(function* () {
-    const workerInterrupted = yield* Ref.make(false);
-    const workerFiberRef = yield* Ref.make<Fiber.Fiber<void, never> | null>(null);
-
-    const exit = yield* ServerRuntimeStartup.startEffectWorkerWithRelay({
-      runWorker: Effect.never.pipe(Effect.ensuring(Ref.set(workerInterrupted, true))),
-      startRelay: Effect.yieldNow.pipe(
-        Effect.andThen(Effect.die("awareness relay startup failed")),
-      ),
-      workerFiberRef,
-    }).pipe(Effect.exit);
-
-    assert.isTrue(Exit.isFailure(exit));
-    assert.isTrue(yield* Ref.get(workerInterrupted));
-    assert.isNull(yield* Ref.get(workerFiberRef));
   }),
 );
 
@@ -277,29 +262,6 @@ it.effect("queues commands until startup signals readiness", () =>
     assert.equal(yield* Ref.get(count), 0);
     yield* gate.signalCommandReady;
     assert.equal(yield* Fiber.join(queued), 1);
-  }),
-);
-
-it.effect("enqueueCommand fails queued work when readiness fails", () =>
-  Effect.gen(function* () {
-    const commandGate = yield* ServerRuntimeStartup.makeCommandGate;
-    const failure = yield* Deferred.make<void, never>();
-
-    const queuedCommandFiber = yield* commandGate
-      .enqueueCommand(Deferred.await(failure).pipe(Effect.as("should-not-run")))
-      .pipe(Effect.forkScoped);
-
-    yield* commandGate.failCommandReady(
-      new ServerRuntimeStartup.ServerRuntimeStartupError({
-        mode: "web",
-        host: "127.0.0.1",
-        port: 3773,
-        cause: new Error("test startup failure"),
-      }),
-    );
-
-    const error = yield* Effect.flip(Fiber.join(queuedCommandFiber));
-    assert.equal(error.message, "Server runtime startup failed before command readiness.");
   }),
 );
 

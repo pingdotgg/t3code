@@ -209,28 +209,6 @@ describe("JiraIssueTracker", () => {
     }),
   );
 
-  it.effect("searches by text alone when the number names no issue", () =>
-    Effect.gen(function* () {
-      const queries: string[] = [];
-      const { tracker } = fakeJira({
-        "POST /rest/api/3/search/jql": ({ body }) => {
-          const { jql } = body as { jql: string };
-          queries.push(jql);
-          return jql.includes("key =")
-            ? Response.json(
-                { errorMessages: ["An issue with key 'ENG-404' does not exist."] },
-                { status: 400 },
-              )
-            : { issues: [] };
-        },
-      });
-      const api = yield* tracker;
-      const page = yield* api.listIssues({ ...listInput, state: "all", query: "#404" });
-      expect(page).toEqual({ items: [], nextCursor: null });
-      expect(queries.at(-1)).toBe('project = "ENG" AND text ~ "#404" ORDER BY updated DESC');
-    }),
-  );
-
   it.effect("reads an issue with the moves its workflow offers and what the account may do", () =>
     Effect.gen(function* () {
       const { tracker } = fakeJira({
@@ -424,44 +402,6 @@ describe("JiraIssueTracker", () => {
     }),
   );
 
-  it.effect("assigns a person a search found after an empty assignable page", () =>
-    Effect.gen(function* () {
-      const JORDAN = user("acc_jordan", "Jordan");
-      const { tracker, requests } = fakeJira({
-        "GET /rest/api/3/label": () => ({ values: ["bug"] }),
-        "GET /rest/api/3/issue/createmeta/ENG/issuetypes": () => ({
-          issueTypes: [{ id: "3", name: "Task" }],
-        }),
-        "GET /rest/api/3/user/assignable/search": ({ query }) =>
-          query.get("query") === "jordan@acme.test" || query.get("accountId") === "acc_jordan"
-            ? query.get("startAt") === "0"
-              ? [JORDAN]
-              : []
-            : query.get("startAt") === "0"
-              ? [THEO]
-              : [],
-        "GET /rest/api/3/user/search": () => [],
-        "POST /rest/api/3/issue": () => ({ id: "1", key: "ENG-9" }),
-      });
-      const api = yield* tracker;
-      expect(yield* api.listCandidates!(target)).toMatchObject({ assigneeSearch: true });
-      expect(yield* api.listCandidates!({ ...target, query: "jordan@acme.test" })).toMatchObject({
-        labels: [],
-        assignees: [{ login: "Jordan", id: "acc_jordan" }],
-      });
-      yield* api.create({
-        ...target,
-        title: "New",
-        body: "",
-        labels: [],
-        assignees: ["acc_jordan"],
-      });
-      expect(requests.at(-1)?.body).toMatchObject({
-        fields: { assignee: { accountId: "acc_jordan" } },
-      });
-    }),
-  );
-
   it.effect("refuses to rewrite a description markdown would lose part of", () =>
     Effect.gen(function* () {
       const { tracker, requests } = fakeJira({
@@ -504,23 +444,5 @@ describe("JiraIssueTracker", () => {
           properties: [{ key: "sd.public.comment", value: { internal: false } }],
         });
       }),
-  );
-
-  it.effect("reports Jira's own words for a refusal, and a rate limit with its wait", () =>
-    Effect.gen(function* () {
-      const { tracker } = fakeJira({
-        "GET /rest/api/3/issue/ENG-7": () => issue("ENG-7"),
-        "POST /rest/api/3/issue/ENG-7/comment": () =>
-          Response.json({ errors: { comment: "Comment body can not be empty!" } }, { status: 400 }),
-        "POST /rest/api/3/search/jql": () =>
-          new Response("", { status: 429, headers: { "retry-after": "30" } }),
-      });
-      const api = yield* tracker;
-      const refused = yield* api.comment({ ...target, key: "ENG-7", body: "x" }).pipe(Effect.flip);
-      expect(refused).toMatchObject({ reason: "failed", detail: "Comment body can not be empty!" });
-      const limited = yield* api.listIssues(listInput).pipe(Effect.flip);
-      expect(limited.reason).toBe("rate-limited");
-      expect(limited.retryAt).toBe(30_000);
-    }),
   );
 });

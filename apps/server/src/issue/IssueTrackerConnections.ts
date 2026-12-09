@@ -20,9 +20,10 @@ import {
   type IssueTrackerConnection,
   type IssueTrackerConnectionList,
 } from "@t3tools/contracts";
-import type {
-  IssueTrackerCredential,
-  StandaloneIssueTrackerApi,
+import {
+  isStandaloneIssueTracker,
+  type IssueTrackerCredential,
+  type StandaloneIssueTrackerApi,
 } from "@t3tools/source-control-core/server/IssueTracker";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -67,21 +68,22 @@ const make = Effect.gen(function* () {
 
   const requireTracker = (
     tracker: IssueTrackerKind,
-  ): Effect.Effect<StandaloneIssueTrackerApi, IssueTrackerConnectionError> => {
-    const found = registry.standalone.find((api) => api.kind === tracker);
-    return found === undefined
-      ? Effect.fail(
+  ): Effect.Effect<StandaloneIssueTrackerApi, IssueTrackerConnectionError> =>
+    registry.get(tracker).pipe(
+      Effect.filterOrFail(
+        (found): found is StandaloneIssueTrackerApi =>
+          found !== null && isStandaloneIssueTracker(found),
+        () =>
           new IssueTrackerConnectionError({
             tracker,
             reason: "unknown-tracker",
             detail: "This server has no such issue tracker.",
           }),
-        )
-      : Effect.succeed(found);
-  };
+      ),
+    );
 
   /** The kind an error about no tracker in particular is filed under. */
-  const anyTracker = registry.standalone[0]?.kind ?? IssueTrackerKind.make("none");
+  const anyTracker = registry.standaloneKinds[0] ?? IssueTrackerKind.make("none");
 
   const secretFailure = (tracker: IssueTrackerKind, detail: string) => (cause: unknown) =>
     new IssueTrackerConnectionError({ tracker, reason: "failed", detail, cause });
@@ -159,17 +161,25 @@ const make = Effect.gen(function* () {
     );
 
   const list: IssueTrackerConnections["Service"]["list"] = Effect.all({
-    trackers: Effect.forEach(registry.standalone, (api) => current(api, null), { concurrency: 4 }),
+    trackers: registry.standalone.pipe(
+      Effect.flatMap((trackers) =>
+        Effect.forEach(trackers, (api) => current(api, null), { concurrency: 4 }),
+      ),
+    ),
     accounts: bindings.listAccounts.pipe(
       Effect.mapError(secretFailure(anyTracker, "The saved accounts could not be read.")),
       Effect.flatMap((accounts) =>
-        Effect.forEach(
-          accounts.flatMap((account) => {
-            const api = registry.standalone.find((tracker) => tracker.kind === account.tracker);
-            return api === undefined ? [] : [{ api, accountId: account.accountId }];
-          }),
-          ({ api, accountId }) => current(api, accountId),
-          { concurrency: 4 },
+        registry.standalone.pipe(
+          Effect.flatMap((standalone) =>
+            Effect.forEach(
+              accounts.flatMap((account) => {
+                const api = standalone.find((tracker) => tracker.kind === account.tracker);
+                return api === undefined ? [] : [{ api, accountId: account.accountId }];
+              }),
+              ({ api, accountId }) => current(api, accountId),
+              { concurrency: 4 },
+            ),
+          ),
         ),
       ),
     ),

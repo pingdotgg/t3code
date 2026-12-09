@@ -67,8 +67,27 @@ import { useSearchableSetting } from "./settingsSearch";
 const UNLINK_COMMAND_LABEL = "unlink environment";
 const LINK_COMMAND_LABEL = "link environment";
 
-const failureToast = (title: string, description: string) =>
-  toastManager.add(stackedThreadToast({ type: "error", title, description }));
+const failureToast = (title: string, description: string, fullDescription?: boolean) =>
+  toastManager.add(
+    stackedThreadToast({
+      type: "error",
+      title,
+      description,
+      ...(fullDescription ? { data: { fullDescription } } : {}),
+    }),
+  );
+
+// A PeerLinkError is the linking server's advice, such as how to turn linking on at the peer:
+// it is shown whole, since the part a user needs to act on can come last.
+const linkFailureToast = (title: string, failure: unknown) =>
+  failureToast(
+    title,
+    String(failure),
+    typeof failure === "object" &&
+      failure !== null &&
+      "_tag" in failure &&
+      failure._tag === "PeerLinkError",
+  );
 
 export function LinkedEnvironmentsSettings({
   environmentId,
@@ -222,6 +241,12 @@ export interface LinkEnvironmentPrefill {
   /** The machine to link to, by environment id, or `ANOTHER_ADDRESS` with `address`. */
   readonly choice: string | null;
   readonly address?: string;
+  /** With `address`: more addresses for the same machine, used while `address` is left as is. */
+  readonly alternateAddresses?: ReadonlyArray<string>;
+  /** The addresses are the linking machine's own saved ones: a code got through a link uses them. */
+  readonly saved?: boolean;
+  /** With `address`: the machine that must answer there, while the address is left as is. */
+  readonly expected?: { readonly environmentId: EnvironmentId; readonly label: string };
   /**
    * With `address`: the machine there, and one of this app's that links to it at full access and
    * so can get the pairing code from it.
@@ -302,12 +327,10 @@ export function LinkEnvironmentDialog({
   const [alsoLinkBack, setAlsoLinkBack] = useState(false);
   const selected = choice ?? (machines.length === 0 ? ANOTHER_ADDRESS : null);
   // Only for the machine the dialog opened for: another choice or address is another machine.
-  const prefilledThrough =
-    prefill?.through !== undefined &&
-    selected === ANOTHER_ADDRESS &&
-    address === (prefill.address ?? "")
-      ? prefill.through
-      : null;
+  const prefilledAddress =
+    selected === ANOTHER_ADDRESS && address.trim() === (prefill?.address ?? "").trim();
+  const prefilledThrough = prefilledAddress ? (prefill?.through ?? null) : null;
+  const prefilledExpected = prefilledAddress ? (prefill?.expected ?? null) : null;
   const machine = machines.find((candidate) => candidate.environmentId === selected) ?? null;
   const targetId = machine?.environmentId ?? null;
   const connected = usePreparedConnection(targetId);
@@ -363,13 +386,17 @@ export function LinkEnvironmentDialog({
     }
   };
   // Settles to what to link with, or null after reporting why the linked machine gave no code.
-  const resolveThrough = async (target: NonNullable<typeof through>) => {
+  const resolveThrough = async (
+    target: NonNullable<typeof through>,
+    saved: ReadonlyArray<string> | null,
+  ) => {
     const asked = await pairThrough({
       environmentId: target.viaEnvironmentId,
       input: { environmentId: target.environmentId, access },
     });
     if (asked._tag === "Success" && asked.value.type === "credential") {
-      const [url, ...alternateUrls] = asked.value.urls;
+      // A link the source has stays at its own addresses, not the other machine's.
+      const [url, ...alternateUrls] = saved ?? asked.value.urls;
       if (url !== undefined) {
         return {
           url,
@@ -402,11 +429,21 @@ export function LinkEnvironmentDialog({
   };
   const submit = async () => {
     const [url, ...alternateUrls] =
-      machine === null || needsAddress ? [address.trim()] : machine.urls;
+      machine !== null && !needsAddress
+        ? machine.urls
+        : prefilledAddress
+          ? [address.trim(), ...(prefill?.alternateAddresses ?? [])]
+          : [address.trim()];
     if (inFlight.current || !ready || url === undefined) return;
     inFlight.current = true;
     setBusy(true);
-    const throughInput = through === null ? null : await resolveThrough(through);
+    const throughInput =
+      through === null
+        ? null
+        : await resolveThrough(
+            through,
+            prefilledAddress && prefill?.saved ? [url, ...alternateUrls] : null,
+          );
     const code = through === null ? await resolvePairingCode() : null;
     const result =
       through !== null
@@ -420,10 +457,16 @@ export function LinkEnvironmentDialog({
               input: {
                 url,
                 ...(alternateUrls.length > 0 ? { alternateUrls } : {}),
-                // A typed address links alone: only this app's own addresses name a machine.
-                ...(machine === null || needsAddress
-                  ? {}
-                  : { expectedEnvironmentId: machine.environmentId, expectedLabel: machine.label }),
+                // A typed address links alone: only this app's own addresses, or the machine the
+                // dialog opened for at its address, name a machine.
+                ...(machine !== null && !needsAddress
+                  ? { expectedEnvironmentId: machine.environmentId, expectedLabel: machine.label }
+                  : prefilledExpected !== null
+                    ? {
+                        expectedEnvironmentId: prefilledExpected.environmentId,
+                        expectedLabel: prefilledExpected.label,
+                      }
+                    : {}),
                 pairingCode: code,
                 access,
               },
@@ -469,7 +512,7 @@ export function LinkEnvironmentDialog({
       }
       handleOpenChange(false);
     } else if (!isAtomCommandInterrupted(result)) {
-      failureToast(gt`Could not link the environment`, String(squashAtomCommandFailure(result)));
+      linkFailureToast(gt`Could not link the environment`, squashAtomCommandFailure(result));
     }
   };
   return (

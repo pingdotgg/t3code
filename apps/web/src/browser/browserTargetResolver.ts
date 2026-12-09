@@ -35,9 +35,11 @@ const resolveEnvironmentPortTarget = (
   const protocol = target.protocol ?? "http";
   const path = target.path?.startsWith("/") ? target.path : `/${target.path ?? ""}`;
   const normalizedEnvironmentHost = environmentUrl.hostname.replace(/^\[|\]$/g, "");
-  // localhost lets Chromium reach loopback servers bound to either IPv4 or IPv6.
+  // Keep explicit loopback hosts on web; fall back to localhost so Chromium reaches IPv4 or IPv6.
   const resolvedHost = isLocalLoopbackHost(normalizedEnvironmentHost)
-    ? "localhost"
+    ? !isElectron && sourceUrl && isLocalLoopbackHost(sourceUrl.hostname)
+      ? sourceUrl.hostname
+      : "localhost"
     : normalizedEnvironmentHost.includes(":")
       ? `[${normalizedEnvironmentHost}]`
       : normalizedEnvironmentHost;

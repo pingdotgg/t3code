@@ -1,0 +1,12 @@
+node_modules/
+.nitro/
+.DS_Store
+*.tsbuildinfo
+**/xcuserdata/
+android/.gradle/
+android/.kotlin/
+android/local.properties
+android/**/build/
+android/**/.cxx/
+src/features/browser/previewStream.generated.ts
+src/features/devices/deviceStream.generated.ts

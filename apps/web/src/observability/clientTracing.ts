@@ -3,12 +3,15 @@ import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Scope from "effect/Scope";
 import { HttpClient } from "effect/http";
-import { OtlpExporter, OtlpSerialization, OtlpTracer } from "effect/observability";
+import { OtlpExporter, OtlpSerialization } from "effect/observability";
 
 import { settleAsyncResult, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
 import { resolvePrimaryEnvironmentHttpUrl } from "../environments/primary";
 import { releaseChannelOf, releaseResourceAttributes } from "@t3tools/shared/releaseResource";
+import { browserTraceUploadAtom } from "../state/browserTraceUpload";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { makeBrowserTraceExporter } from "./browserTraceExporter";
 import * as ClientTracer from "./clientTracer";
 import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer";
 import { isElectron } from "../env";
@@ -107,9 +110,11 @@ async function applyClientTracingConfig(): Promise<void> {
   const delegateResult = await settleAsyncResult(() =>
     runtime.runPromiseExit(
       Scope.provide(scope)(
-        OtlpTracer.make({
+        makeBrowserTraceExporter({
           url: otlpTracesUrl,
-          exportInterval: `${exportIntervalMs} millis`,
+          exportIntervalMs,
+          subscribe: (update) =>
+            appAtomRegistry.subscribe(browserTraceUploadAtom, update, { immediate: true }),
           resource: CLIENT_TRACING_RESOURCE,
         }),
       ),

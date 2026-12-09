@@ -10,6 +10,8 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import { withoutParentSpan } from "../serverActivation.ts";
+
 const MAX_EVENTS = 64;
 const MAX_BYTES = 1024 * 1024;
 // While another write waits, a shared transaction stops taking jobs after this long.
@@ -389,7 +391,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
         let units = batch.units;
         while (units.length > 0) units = units.slice(yield* commitPrefix(units, batch.reason));
       }),
-    ).pipe(Effect.ensuring(shutdown), Effect.forkScoped);
+    ).pipe(Effect.ensuring(shutdown), withoutParentSpan, Effect.forkScoped);
   }
   /**
    * Runs `effect` after queued snapshots for `threadIds` commit; omitted, after every queued

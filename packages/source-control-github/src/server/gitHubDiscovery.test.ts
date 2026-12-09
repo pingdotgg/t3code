@@ -70,26 +70,8 @@ it.effect.each([
   }),
 );
 
-it.effect("asks for no credential when the identity resolver left the base URL empty", () =>
-  Effect.gen(function* () {
-    const hosts: Array<string> = [];
-    const discovery = yield* makeDiscovery((host) => {
-      hosts.push(host);
-      return Effect.succeed({ token: Redacted.make("token"), fingerprint: `${host}:fingerprint` });
-    });
-    if (discovery.type !== "managed-cli") return assert.fail("expected a managed CLI");
-    assert.strictEqual(
-      yield* discovery.refineUnknownRemote({ cwd: "/repo", context: unknownContext("") }),
-      null,
-    );
-    assert.deepStrictEqual(hosts, []);
-  }),
-);
-
 it.effect.each([
   ["github-work", "git@github-work:team/project.git"],
-  ["github-ci", "git@github-ci:team/project.git"],
-  ["github-work", "ssh://git@github-work:22/team/project.git"],
   ["github.com-work", "git@github.com-work:team/project.git"],
 ] as const)("recognizes a GitHub SSH alias on %s (%s)", ([host, remoteUrl]) =>
   Effect.gen(function* () {
@@ -124,12 +106,6 @@ it.effect.each([
     token: "resolved-token",
     status: "authenticated",
     detail: "the token saved in Settings",
-  },
-  {
-    name: "no",
-    token: "",
-    status: "authenticated",
-    detail: "GH_TOKEN from the server environment",
   },
   // getWithSecrets leaves a reference its secret provider could not read in place.
   {

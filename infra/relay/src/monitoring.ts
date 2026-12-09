@@ -21,6 +21,10 @@ const SWEEP = `name == "relay.managed_endpoint_reaper.sweep"`;
 const sweepCounter = (field: string) =>
   `toint(['attributes.custom']['relay.managed_endpoint_reaper.${field}'])`;
 
+// A connect cut off by the relay deadline is interrupted, not errored, so only
+// an uninterrupted span without an error counts as connected.
+const CONNECTED = `error != true and tostring(['attributes.custom']['effect.fiber.interrupted']) != "true"`;
+
 // Status codes, not span errors: a request cut off by the relay deadline ends
 // as an interrupted span with no error flag, but still answers 504.
 // Below `minimum` requests the rate reads 0, so a quiet window cannot page.
@@ -89,7 +93,7 @@ const relayMonitors: ReadonlyArray<RelayMonitor> = [
         `['${dataset}']`,
         `| where name == "relay.environment_connector.connect"`,
         `| extend environment = tostring(['attributes.custom']['relay.environment_id'])`,
-        `| summarize environments = dcount(environment), connected = dcountif(environment, error != true)`,
+        `| summarize environments = dcount(environment), connected = dcountif(environment, ${CONNECTED})`,
         `| project reachable_pct = iff(environments >= 1000, 100.0 * connected / environments, 100.0)`,
       ].join("\n"),
     operator: "Below",
@@ -263,7 +267,7 @@ const relayDashboardCharts = (dataset: string): ReadonlyArray<QueryChart> => {
     timeSeries(
       "reachability",
       "Environments reachable per 30 min (%)",
-      `${source}\n| where name == "relay.environment_connector.connect"\n| extend environment = tostring(['attributes.custom']['relay.environment_id'])\n| summarize environments = dcount(environment), connected = dcountif(environment, error != true) by bin(_time, 30m)\n| project _time, reachable_pct = 100.0 * connected / environments`,
+      `${source}\n| where name == "relay.environment_connector.connect"\n| extend environment = tostring(['attributes.custom']['relay.environment_id'])\n| summarize environments = dcount(environment), connected = dcountif(environment, ${CONNECTED}) by bin(_time, 30m)\n| project _time, reachable_pct = 100.0 * connected / environments`,
     ),
     timeSeries(
       "tunnel",

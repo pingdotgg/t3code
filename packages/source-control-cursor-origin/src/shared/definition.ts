@@ -14,6 +14,8 @@ export const CURSOR_ORIGIN_WEB_BASE_URL = "https://cursor.com/codebase";
 
 const CHECKOUT_COMMAND = /^origin\s+pr\s+checkout\s+(.+)$/i;
 const CHANGE_REQUEST_PATH = /^\/codebase\/([^/]+\/[^/]+)\/pull\/(\d+)(?:\/|$)/u;
+const REPOSITORY_PAGE_PATH =
+  /^\/codebase\/([^/]+\/[^/]+?)(?:\/(?:tree|blob|commits|pulls?)(?:\/|$)|\/?$)/u;
 
 const KIND = SourceControlProviderKind.make("cursor-origin");
 
@@ -56,6 +58,16 @@ export const definition = defineSourceControl({
   changeRequestUrl: ({ repository, number }) =>
     `${CURSOR_ORIGIN_WEB_BASE_URL}/${repository}/pull/${number}`,
   parseChangeRequestUrl,
+  repositoryUrlFromPage: (url) => {
+    const hostname = url.hostname.toLowerCase();
+    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+    if (hostname !== "cursor.com" && hostname !== "www.cursor.com") return null;
+    const repository = REPOSITORY_PAGE_PATH.exec(url.pathname)?.[1];
+    if (!repository || repository.split("/").some((segment) => /^\.+$/u.test(segment))) {
+      return null;
+    }
+    return `https://${CURSOR_ORIGIN_GIT_HOST}/${repository}`;
+  },
   changeRequestUrlFromReferenceAutolink: () => null,
   changeRequestActions: new Set(["merge", "ready", "draft", "close", "reopen"] as const),
   checkoutCommand: ({ number }) => `origin pr checkout ${number}`,

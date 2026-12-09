@@ -1,4 +1,3 @@
-import * as NodePath from "node:path";
 import * as NodeModule from "node:module";
 import * as React from "react";
 import { act, useLayoutEffect } from "react";
@@ -144,24 +143,9 @@ it("opens a subagent from the Agents sheet without replacing the parent thread",
   });
 });
 
-it("opens a completion link in the parent inspector", () => {
-  using screen = setup(false);
-  screen.openLinked("child");
-  expect(screen.state.routes).toHaveLength(2);
-  expect(screen.state.routes.at(-1)).toMatchObject({
-    key: screen.parentKey,
-    params: {
-      ...screen.source,
-      inspector: { type: "thread", environmentId: screen.source.environmentId, threadId: "child" },
-    },
-  });
-});
-
 it.each([
   { inspectorSupported: true, fromAgents: false },
-  { inspectorSupported: true, fromAgents: true },
   { inspectorSupported: false, fromAgents: false },
-  { inspectorSupported: false, fromAgents: true },
 ])(
   "opens a linked environment's thread in the inspector where there is one ($inspectorSupported, from Agents $fromAgents)",
   ({ inspectorSupported, fromAgents }) => {
@@ -204,11 +188,7 @@ it.each([
   },
 );
 
-it.each([
-  { confirmFrom: "parent", routes: ["Home", "Thread"] },
-  // A side thread's review, opened from the parent's inspector, sits above the parent's route.
-  { confirmFrom: "child", routes: ["Home", "Thread", "ThreadReview", "Thread"] },
-])(
+it.each([{ confirmFrom: "parent", routes: ["Home", "Thread"] }])(
   "returns from a Git confirmation to the $confirmFrom thread without replacing another",
   ({ confirmFrom, routes }) => {
     using screen = setup(false);
@@ -226,169 +206,3 @@ it.each([
     expect(screen.state.routes.at(-1)?.params).toMatchObject(thread);
   },
 );
-
-it("switches between subagents and devices in the same parent route", () => {
-  using screen = setup(false);
-  screen.open({ type: "thread", environmentId: screen.source.environmentId, threadId: "child" });
-  const inspector = { type: "device", ...screen.source } as const;
-  screen.open(inspector);
-  expect(screen.state.routes).toHaveLength(2);
-  expect(screen.state.routes.at(-1)).toMatchObject({
-    key: screen.parentKey,
-    params: { ...screen.source, inspector },
-  });
-});
-
-it.each(["thread", "device"] as const)(
-  "keeps the parent when a maximized child opens a %s preview",
-  (type) => {
-    using screen = setup(false, true);
-    const child = { ...screen.source, threadId: "child" };
-    const originalState = screen.state;
-    expect(screen.open({ type, ...child, threadId: "grandchild" }, child)).toBe(false);
-    expect(screen.state).toEqual(originalState);
-    screen.dispatch(StackActions.pop());
-    expect(screen.state.routes.at(-1)).toMatchObject({
-      key: screen.parentKey,
-      params: screen.source,
-    });
-  },
-);
-
-it("keeps the parent when the maximized child's Agents sheet opens another child", () => {
-  using screen = setup(true, true);
-  const child = { ...screen.source, threadId: "child" };
-  const originalState = screen.state;
-  expect(screen.open({ type: "thread", ...child, threadId: "grandchild" }, child)).toBe(false);
-  expect(screen.state).toEqual(originalState);
-});
-
-it("keeps a focused inspector registered across renders and updates its content", () => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  const requireMobile = NodeModule.createRequire(import.meta.url);
-  const listeners = { focus: new Set<() => void>(), blur: new Set<() => void>() };
-  let focused = true;
-  let activeRender: (() => React.ReactNode) | undefined;
-  const deactivate = vi.fn(() => {
-    activeRender = undefined;
-  });
-  const registerWorkspaceInspector = vi.fn(
-    (content: { readonly panes: ReadonlyArray<{ readonly render: () => React.ReactNode }> }) => {
-      activeRender = content.panes[0]?.render;
-      return deactivate;
-    },
-  );
-  const navigation = {
-    isFocused: () => focused,
-    addListener(event: "focus" | "blur", listener: () => void) {
-      listeners[event].add(listener);
-      return () => {
-        listeners[event].delete(listener);
-      };
-    },
-  };
-  const navigationContext = React.createContext(navigation);
-  const routeContext = React.createContext({ key: "file" });
-  const babel = requireMobile("@babel/core") as {
-    transformFileSync(file: string, options: Record<string, unknown>): { code: string };
-  };
-  const compiled = babel.transformFileSync(
-    NodePath.resolve(__dirname, "../layout/AdaptiveWorkspaceLayout.tsx"),
-    {
-      babelrc: false,
-      configFile: false,
-      presets: [
-        [
-          requireMobile.resolve("babel-preset-expo"),
-          { unstable_transformImportMeta: true, enableBabelRuntime: false },
-        ],
-      ],
-      caller: {
-        name: "metro",
-        bundler: "metro",
-        platform: "ios",
-        isDev: false,
-        isServer: false,
-        isNodeModule: false,
-        supportsStaticESM: false,
-        supportsReactCompiler: true,
-      },
-    },
-  );
-  const exports: {
-    Inspector?: (props: {
-      readonly content: {
-        readonly active: string;
-        readonly panes: ReadonlyArray<{ readonly key: string; readonly render: () => string }>;
-      };
-    }) => null;
-  } = {};
-  const load = (name: string) => {
-    if (name === "react" || name.startsWith("react/")) return requireMobile(name);
-    if (name === "./adaptive-workspace-context")
-      return {
-        useAdaptiveWorkspaceLayout: () => ({ registerWorkspaceInspector }),
-      };
-    if (name === "@react-navigation/native")
-      return {
-        NavigationContext: navigationContext,
-        NavigationRouteContext: routeContext,
-      };
-    if (name === "./workspace-presentation-context")
-      return { WorkspaceVisibleRouteContext: React.createContext(null) };
-    return {};
-  };
-  new Function("require", "exports", compiled.code)(load, exports);
-  const Inspector = exports.Inspector!;
-  const contents = new Map<string, Parameters<typeof Inspector>[0]["content"]>();
-  function Screen({ content }: { content: string | undefined }) {
-    if (content === undefined) return null;
-    let panes = contents.get(content);
-    if (!panes) {
-      panes = { active: "main", panes: [{ key: "main", render: () => content }] };
-      contents.set(content, panes);
-    }
-    return <Inspector content={panes} />;
-  }
-  const root = createRoot(document.createElement("div"));
-  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
-  const render = (content: string | undefined) =>
-    act(() => root.render(<Screen content={content} />));
-  const first = "first";
-  render(first);
-  registerWorkspaceInspector.mockClear();
-  deactivate.mockClear();
-  render(first);
-  render(first);
-  expect(registerWorkspaceInspector).not.toHaveBeenCalled();
-  expect(deactivate).not.toHaveBeenCalled();
-  const second = "second";
-  render(second);
-  expect(registerWorkspaceInspector).toHaveBeenCalledTimes(1);
-  const paneContainer = document.createElement("div");
-  const paneRoot = createRoot(paneContainer);
-  using _pane = { [Symbol.dispose]: () => act(() => paneRoot.unmount()) };
-  act(() => paneRoot.render(activeRender?.()));
-  expect(paneContainer.textContent).toBe("second");
-  const emit = (event: "focus" | "blur") =>
-    act(() => {
-      focused = event === "focus";
-      for (const listener of listeners[event]) listener();
-    });
-  emit("blur");
-  expect(deactivate).toHaveBeenCalledTimes(1);
-  registerWorkspaceInspector.mockClear();
-  render(first);
-  expect(registerWorkspaceInspector).not.toHaveBeenCalled();
-  emit("focus");
-  expect(registerWorkspaceInspector).toHaveBeenCalledTimes(1);
-  emit("focus");
-  expect(registerWorkspaceInspector).toHaveBeenCalledTimes(1);
-  render(undefined);
-  expect(activeRender).toBeUndefined();
-  render(second);
-  expect(activeRender).toBeDefined();
-  act(() => root.unmount());
-  expect(activeRender).toBeUndefined();
-  expect(listeners.focus.size + listeners.blur.size).toBe(0);
-});

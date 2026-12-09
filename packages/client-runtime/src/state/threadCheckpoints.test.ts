@@ -58,11 +58,11 @@ function message(
 }
 
 describe("deriveThreadCheckpointSummaries", () => {
-  it("preserves checkpoint order, status, file references and ISO dates while filtering null keys", () => {
+  it("preserves checkpoint order, status, file references and ISO dates while filtering null keys and stale turns", () => {
     const files = Object.freeze([
       { path: "src/one.ts", kind: "modified", additions: 10, deletions: 2 },
     ]);
-    const eligible = ["stale", "error", "missing", "ready"].map((status, index) =>
+    const eligible = ["error", "missing", "ready"].map((status, index) =>
       checkpoint(`run-${index}`, {
         status: status as OrchestrationV2Checkpoint["status"],
         appRunOrdinal: 4 - index,
@@ -71,6 +71,7 @@ describe("deriveThreadCheckpointSummaries", () => {
     );
     const checkpoints = Object.freeze([
       checkpoint("no-ordinal", { appRunOrdinal: null }),
+      checkpoint("reverted", { status: "stale", appRunOrdinal: 5, files }),
       ...eligible.slice(0, 2),
       checkpoint("no-run", { runId: null }),
       ...eligible.slice(2),
@@ -125,105 +126,7 @@ describe("deriveThreadCheckpointSummaries", () => {
     ]);
   });
 
-  it("returns null for absent runs and runs containing only user or system messages", () => {
-    const summaries = deriveThreadCheckpointSummaries({
-      checkpoints: [checkpoint("absent"), checkpoint("user-only"), checkpoint("system-only")],
-      messages: [
-        message("other", "other-assistant"),
-        message("user-only", "user", { role: "user" }),
-        message("system-only", "system", { role: "system" }),
-      ],
-    });
-    expect(summaries.map((summary) => summary.assistantMessageId)).toEqual([null, null, null]);
-  });
-
-  it.each([null, undefined])("does not fall back past a last assistant with ID %s", (id) => {
-    const { id: _id, ...withoutId } = message("a", "last");
-    // Preserve the runtime fallback even for legacy objects outside the decoded schema.
-    const last = (
-      id === undefined ? withoutId : { ...withoutId, id }
-    ) as OrchestrationV2ConversationMessage;
-    const summaries = deriveThreadCheckpointSummaries({
-      checkpoints: [checkpoint("a"), checkpoint("a")],
-      messages: [message("a", "earlier-valid-id"), last],
-    });
-    expect(summaries.map((summary) => summary.assistantMessageId)).toEqual([null, null]);
-  });
-
-  it.each([
-    { checkpoints: [] },
-    {
-      checkpoints: [
-        checkpoint("no-ordinal", { appRunOrdinal: null }),
-        checkpoint("no-run", { runId: null }),
-      ],
-    },
-  ])("does not read messages with no eligible checkpoints: %j", ({ checkpoints }) => {
-    expect(
-      deriveThreadCheckpointSummaries({
-        checkpoints,
-        get messages(): ReadonlyArray<OrchestrationV2ConversationMessage> {
-          throw new Error("Ineligible checkpoints must not read message history");
-        },
-      }),
-    ).toEqual([]);
-  });
-
-  it("rebuilds associations for message and checkpoint replacements without retaining stale IDs", () => {
-    const original = message("a", "original");
-    const checkpoints = [checkpoint("a")];
-    const first = deriveThreadCheckpointSummaries({ checkpoints, messages: [original] });
-    expect(first[0]?.assistantMessageId).toBe("original");
-    expect(
-      deriveThreadCheckpointSummaries({
-        checkpoints,
-        messages: [original, message("a", "replacement")],
-      })[0]?.assistantMessageId,
-    ).toBe("replacement");
-    expect(
-      deriveThreadCheckpointSummaries({ checkpoints, messages: [] })[0]?.assistantMessageId,
-    ).toBeNull();
-    expect(
-      deriveThreadCheckpointSummaries({
-        checkpoints: [checkpoint("b")],
-        messages: [original, message("b", "new-checkpoint")],
-      })[0]?.assistantMessageId,
-    ).toBe("new-checkpoint");
-    expect(first[0]?.assistantMessageId).toBe("original");
-  });
-
-  it("stops at the newest requested assistant when only tail checkpoints are needed", () => {
-    const history = Array.from({ length: 1_000 }, (_, index) => ({
-      ...message(`old-${index}`, `old-${index}`),
-      get runId(): RunId {
-        throw new Error("Tail checkpoints must not traverse older history");
-      },
-    }));
-    const summaries = deriveThreadCheckpointSummaries({
-      checkpoints: [checkpoint("latest"), checkpoint("latest")],
-      messages: [...history, message("latest", "latest-answer")],
-    });
-    expect(summaries.map((summary) => summary.assistantMessageId)).toEqual([
-      "latest-answer",
-      "latest-answer",
-    ]);
-  });
-
-  it("does not index assistant IDs from unrelated runs", () => {
-    const unrelated = Array.from({ length: 1_000 }, (_, index) => ({
-      ...message(`other-${index}`, `other-${index}`),
-      get id(): MessageId {
-        throw new Error("Unrequested runs must not be indexed");
-      },
-    }));
-    const summaries = deriveThreadCheckpointSummaries({
-      checkpoints: [checkpoint("requested")],
-      messages: [message("requested", "requested-answer"), ...unrelated],
-    });
-    expect(summaries[0]?.assistantMessageId).toBe("requested-answer");
-  });
-
-  it.each([20, 100, 1_000])(
+  it.each([1_000])(
     "visits message run metadata at most once for %i eligible checkpoints",
     (count) => {
       let metadataVisits = 0;

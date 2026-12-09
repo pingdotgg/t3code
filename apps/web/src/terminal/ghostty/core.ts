@@ -73,6 +73,7 @@ const RENDER_DATA = {
   foreground: 6,
   cursor: 7,
   cursorHasValue: 8,
+  palette: 9,
   cursorStyle: 10,
   cursorVisible: 11,
   cursorBlinking: 12,
@@ -107,6 +108,11 @@ const CELL_QUERY = {
   foreground: 52,
   written: 56,
   size: 60,
+} as const;
+
+const STYLE_COLOR_TAG = {
+  palette: 1,
+  rgb: 2,
 } as const;
 
 const RAW_CELL_DATA = {
@@ -145,6 +151,8 @@ export interface GhosttyCell {
   readonly strikethrough: boolean;
   readonly overline: boolean;
   readonly underline: boolean;
+  /** Set by SGR 58; underlines otherwise use the foreground. */
+  readonly underlineColor?: GhosttyColor;
   readonly selected: boolean;
 }
 
@@ -272,11 +280,7 @@ function sameColor(left: GhosttyColor, right: GhosttyColor): boolean {
 }
 
 /** Bounds String.fromCodePoint arguments for cells with enormous combining-mark sequences. */
-export function ghosttyCellText(
-  codepointView: DataView,
-  graphemeLength: number,
-  byteOffset = 0,
-): string {
+function ghosttyCellText(codepointView: DataView, graphemeLength: number, byteOffset = 0): string {
   if (graphemeLength === 1) return String.fromCodePoint(codepointView.getUint32(byteOffset, true));
   const CHUNK_SIZE = 4_096;
   let text = "";
@@ -317,6 +321,8 @@ export class GhosttyTerminalCore {
   private cellQuery = 0;
   private scrollbar = 0;
   private rows: GhosttyRow[] = [];
+  // Read at most once per snapshot, only when a dirty cell names a palette underline color.
+  private palette: Uint8Array | null = null;
   // Defaults the cached rows resolved; Ghostty marks no row dirty when OSC 10/11 change them.
   private rowColors: Pick<GhosttySnapshot, "foreground" | "background"> | null = null;
   private disposed = false;
@@ -1014,6 +1020,7 @@ export class GhosttyTerminalCore {
     }
 
     const dirtyRows = new Set<number>();
+    this.palette = null;
     if (dirty !== 0) {
       this.assertSuccess(
         "ghostty_render_state_get(row iterator)",
@@ -1337,6 +1344,10 @@ export class GhosttyTerminalCore {
       if ((flags & STYLE_FLAG.faint) !== 0) {
         foreground = blend(foreground, background);
       }
+      const underline = (flags & STYLE_FLAG.underline) !== 0;
+      const underlineColor = underline
+        ? this.styleColor(this.style + styleFields.underline_color!.offset)
+        : undefined;
       cells.push({
         text,
         wide,
@@ -1347,7 +1358,8 @@ export class GhosttyTerminalCore {
         invisible: (flags & STYLE_FLAG.invisible) !== 0,
         strikethrough: (flags & STYLE_FLAG.strikethrough) !== 0,
         overline: (flags & STYLE_FLAG.overline) !== 0,
-        underline: (flags & STYLE_FLAG.underline) !== 0,
+        underline,
+        ...(underlineColor && { underlineColor }),
         selected,
       });
     }
@@ -1504,6 +1516,29 @@ export class GhosttyTerminalCore {
       this.scratch,
     );
     return result === GHOSTTY_SUCCESS ? this.readColor(this.scratch) : fallback;
+  }
+
+  /** Resolves a GhosttyStyleColor; NONE yields undefined. */
+  private styleColor(pointer: number): GhosttyColor | undefined {
+    const tag = this.runtime.memoryDataView().getUint8(pointer);
+    if (tag === STYLE_COLOR_TAG.rgb) return this.readColor(pointer + 1);
+    if (tag !== STYLE_COLOR_TAG.palette) return undefined;
+    const index = this.runtime.memoryDataView().getUint8(pointer + 1);
+    if (this.palette === null) {
+      const palette = this.runtime.alloc(PALETTE_BYTES);
+      const result = this.runtime.call(
+        "ghostty_render_state_get",
+        this.renderState,
+        RENDER_DATA.palette,
+        palette,
+      );
+      this.palette =
+        result === GHOSTTY_SUCCESS ? this.runtime.bytes(palette, PALETTE_BYTES).slice() : null;
+      this.runtime.free(palette, PALETTE_BYTES);
+      if (this.palette === null) return undefined;
+    }
+    const [r = 0, g = 0, b = 0] = this.palette.subarray(index * 3, index * 3 + 3);
+    return { r, g, b };
   }
 
   private readColor(pointer: number): GhosttyColor {

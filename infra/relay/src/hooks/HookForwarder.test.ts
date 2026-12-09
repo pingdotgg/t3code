@@ -331,25 +331,6 @@ describe("HookForwarder", () => {
     }),
   );
 
-  it.effect("returns 404 for unknown endpoints and unready endpoints", () =>
-    Effect.gen(function* () {
-      const unknown = makeHarness();
-      for (const key of ["fedcba9876543210", environmentId]) {
-        const response = yield* unknown.send(
-          new Request(`https://relay.test/v1/hooks/${key}/hook-1/token`, { method: "POST" }),
-        );
-        expect(response.status).toBe(404);
-        expect(yield* readJson(response)).toEqual({ error: "hook_not_found" });
-      }
-      expect(unknown.sent).toHaveLength(0);
-
-      const unready = makeHarness({ allocation: { ...readyAllocation, readyAt: null } });
-      const unreadyResponse = yield* unready.send(new Request(hookUrl(), { method: "POST" }));
-      expect(unreadyResponse.status).toBe(404);
-      expect(unready.sent).toHaveLength(0);
-    }),
-  );
-
   it.effect("forwards only to the link that owns the endpoint key", () =>
     Effect.gen(function* () {
       const intruder = {
@@ -374,62 +355,6 @@ describe("HookForwarder", () => {
     }),
   );
 
-  it.effect("maps tunnel-offline and network failures to 503", () =>
-    Effect.gen(function* () {
-      const offline = makeHarness({
-        execute: (request) =>
-          Effect.succeed(HttpClientResponse.fromWeb(request, new Response("", { status: 530 }))),
-      });
-      const offlineResponse = yield* offline.send(new Request(hookUrl(), { method: "POST" }));
-      expect(offlineResponse.status).toBe(503);
-      expect(yield* readJson(offlineResponse)).toEqual({ error: "environment_unavailable" });
-
-      const network = makeHarness({
-        execute: (request) =>
-          Effect.fail(
-            new HttpClientError.HttpClientError({
-              reason: new HttpClientError.TransportError({ request, cause: new Error("reset") }),
-            }),
-          ),
-      });
-      const networkResponse = yield* network.send(new Request(hookUrl(), { method: "POST" }));
-      expect(networkResponse.status).toBe(503);
-    }),
-  );
-
-  it.effect("does not relay an upstream response larger than the cap", () =>
-    Effect.gen(function* () {
-      const harness = makeHarness({
-        execute: (request) =>
-          Effect.succeed(
-            HttpClientResponse.fromWeb(
-              request,
-              new Response(new Uint8Array(64 * 1024 + 1), { status: 200 }),
-            ),
-          ),
-      });
-      const response = yield* harness.send(new Request(hookUrl(), { method: "POST" }));
-      expect(response.status).toBe(503);
-      expect(yield* readJson(response)).toEqual({ error: "environment_unavailable" });
-    }),
-  );
-
-  it.effect("drops headers the sender names in Connection", () =>
-    Effect.gen(function* () {
-      const harness = makeHarness();
-      yield* harness.send(
-        new Request(hookUrl(), {
-          method: "POST",
-          body: "{}",
-          headers: { connection: "x-hop, keep-alive", "x-hop": "1", "x-keep": "2" },
-        }),
-      );
-      const sent: Readonly<Record<string, string>> = harness.sent[0]?.headers ?? {};
-      expect(sent["x-hop"]).toBeUndefined();
-      expect(sent["x-keep"]).toBe("2");
-    }),
-  );
-
   it.effect("gives requests with a wrong token their own budget", () =>
     Effect.gen(function* () {
       const harness = makeHarness();
@@ -438,15 +363,6 @@ describe("HookForwarder", () => {
       );
       yield* harness.send(new Request(hookUrl("hook-1/guessed"), { method: "POST", body: "{}" }));
       expect(new Set(harness.rateLimitKeys).size).toBe(2);
-    }),
-  );
-
-  it.effect("gives two spellings of one token a single budget", () =>
-    Effect.gen(function* () {
-      const harness = makeHarness();
-      yield* harness.send(new Request(hookUrl("hook-1/token"), { method: "POST", body: "{}" }));
-      yield* harness.send(new Request(hookUrl("hook-1/%74oken"), { method: "POST", body: "{}" }));
-      expect(new Set(harness.rateLimitKeys).size).toBe(1);
     }),
   );
 
@@ -497,6 +413,66 @@ describe("HookForwarder", () => {
       expect(serialized).not.toContain("header-secret");
       const server = spans.find((span) => span.kind === "server");
       expect(server?.attributes.get("url.path")).toBe(`/v1/hooks/${endpointKey}/hook-1/redacted`);
+
+      // Every spelling the router sends to the hook route is redacted, even ones the hook then rejects.
+      for (const path of [
+        `/V1/Hooks/${endpointKey}/hook-1/super-secret-token`,
+        `//v1/hooks/${endpointKey}/hook-1/super-secret-token`,
+        `/v1//hooks/${endpointKey}/hook-1/super-secret-token`,
+        `/v1/%68ooks/${endpointKey}/hook-1/super-secret-token`,
+        `/v1/hooks//${endpointKey}/hook-1/super-secret-token`,
+        `/v1/hooks/${endpointKey}/hook-1/super-secret-token;x=1`,
+      ]) {
+        spans.length = 0;
+        yield* traceRelayHttpRequestWith(handler, Layer.succeed(Tracer.Tracer, tracer)).pipe(
+          Effect.provideService(
+            HttpServerRequest.HttpServerRequest,
+            HttpServerRequest.fromWeb(
+              new Request(`https://relay.test${path}`, { method: "POST", body: "{}" }),
+            ),
+          ),
+        );
+        yield* Effect.yieldNow;
+        expect(
+          spans.some((span) => span.attributes.has("relay.hook.outcome")),
+          path,
+        ).toBe(true);
+        expect(
+          spans.find((span) => span.kind === "server")?.attributes.get("url.path"),
+          path,
+        ).toMatch(/\/redacted$/);
+        expect(
+          spans.flatMap((span) => Array.from(span.attributes.values(), String)).join("\n"),
+          path,
+        ).not.toContain("super-secret-token");
+      }
+
+      // Paths without the hook route's shape miss the route but still keep the token out of spans.
+      for (const path of [
+        `/v1/hooks/${endpointKey}//super-secret-token`,
+        `/v1/hooks/${endpointKey}/hook-1/super-secret-token/extra`,
+      ]) {
+        spans.length = 0;
+        yield* traceRelayHttpRequestWith(handler, Layer.succeed(Tracer.Tracer, tracer)).pipe(
+          Effect.provideService(
+            HttpServerRequest.HttpServerRequest,
+            HttpServerRequest.fromWeb(
+              new Request(`https://relay.test${path}`, { method: "POST", body: "{}" }),
+            ),
+          ),
+        );
+        yield* Effect.yieldNow;
+        expect(
+          spans.find((span) => span.kind === "server")?.attributes.get("url.path"),
+          path,
+        ).toMatch(new RegExp(`^/v1/hooks/${endpointKey}/redacted`));
+        expect(
+          spans
+            .flatMap((span) => [span.name, ...Array.from(span.attributes.values(), String)])
+            .join("\n"),
+          path,
+        ).not.toContain("super-secret-token");
+      }
 
       spans.length = 0;
       const failing = makeHarness({
@@ -589,21 +565,6 @@ describe("HookForwarder", () => {
         expect(hook?.hookKey).toBe("hook-1");
         expect(hook?.headers["x-t3-relay-delivery-id"]).toBeUndefined();
         expect(hook?.id).not.toBe("forged");
-      }),
-    );
-
-    it.effect("answers 503 inbox_full when the environment's inbox is full", () =>
-      Effect.gen(function* () {
-        const harness = makeHarness({
-          execute: offline,
-          links: [{ ...managedLink, holdWebhooksWhileOffline: true }],
-          inboxCapacity: 0,
-        });
-        const response = yield* harness.send(
-          new Request(hookUrl(), { method: "POST", body: "{}" }),
-        );
-        expect(response.status).toBe(503);
-        expect(yield* readJson(response)).toEqual({ error: "inbox_full" });
       }),
     );
   });

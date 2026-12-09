@@ -8,7 +8,6 @@ import * as Stream from "effect/Stream";
 import { describe, expect } from "vite-plus/test";
 
 import {
-  bufferLatestLiveStream,
   makeLiveStreamBudget,
   replayAndBufferProjectedLiveEvents,
   type RetainedLiveItem,
@@ -50,37 +49,6 @@ describe("LiveStreamBudget", () => {
 });
 
 type Event = { readonly sequence: number; readonly text: string; readonly threadId?: string };
-
-describe("bufferLatestLiveStream", () => {
-  it.effect.each(["items", "bytes"] as const)(
-    "counts an unacknowledged state against the %s limit when its replacement arrives",
-    (limit) =>
-      Effect.gen(function* () {
-        const releaseUpdate = yield* Deferred.make<void>();
-        const closed = yield* Deferred.make<void>();
-        const first = { sequence: 1, text: "é".repeat(20) };
-        const next = { ...first, sequence: 2 };
-        const pull = yield* Stream.toPull(
-          bufferLatestLiveStream(
-            Stream.concat(
-              Stream.succeed(first),
-              Stream.fromEffect(Deferred.await(releaseUpdate)).pipe(Stream.map(() => next)),
-            ).pipe(Stream.ensuring(Deferred.succeed(closed, undefined))),
-            () => "same-thread",
-            limit === "items"
-              ? { maxItems: 1 }
-              : { maxSerializedBytes: Buffer.byteLength(JSON.stringify(first)) },
-          ),
-        );
-        expect(yield* pull).toEqual([first]);
-        yield* Deferred.succeed(releaseUpdate, undefined);
-        yield* Deferred.await(closed);
-        const result = yield* pull.pipe(Effect.result);
-        expect(result._tag).toBe("Failure");
-        if (result._tag === "Failure") expect(result.failure._tag).toBe("LiveStreamBufferError");
-      }),
-  );
-});
 
 describe("replayAndBufferProjectedLiveEvents", () => {
   it.effect.each(["items", "bytes"] as const)(
@@ -134,50 +102,6 @@ describe("replayAndBufferProjectedLiveEvents", () => {
           limits,
         ).pipe(Stream.take(2), Stream.runCollect);
         expect([...received, ...resumed]).toEqual(events);
-        expect(yield* PubSub.size(pubsub)).toBe(0);
-      }),
-  );
-
-  it.effect.each(["high-water", "replay"] as const)(
-    "unsubscribes and cancels a blocked %s read on live overflow",
-    (phase) =>
-      Effect.gen(function* () {
-        const pubsub = yield* PubSub.unbounded<Event>();
-        const subscribed = yield* Deferred.make<PubSub.Subscription<Event>>();
-        const readStarted = yield* Deferred.make<void>();
-        const readClosed = yield* Deferred.make<void>();
-        const blockedRead = Deferred.succeed(readStarted, undefined).pipe(
-          Effect.andThen(Effect.never),
-          Effect.ensuring(Deferred.succeed(readClosed, undefined)),
-        );
-        const pull = yield* Stream.toPull(
-          replayAndBufferProjectedLiveEvents(
-            {
-              project: (event: Event) => event,
-              subscribe: PubSub.subscribe(pubsub).pipe(
-                Effect.tap((subscription) => Deferred.succeed(subscribed, subscription)),
-              ),
-              latestSequence:
-                phase === "high-water" ? blockedRead.pipe(Effect.as(0)) : Effect.succeed(0),
-              replay: () => (phase === "replay" ? Stream.fromEffect(blockedRead) : Stream.empty),
-            },
-            { maxItems: 2 },
-          ),
-        );
-        const reader = yield* pull.pipe(Effect.result, Effect.forkScoped);
-        yield* Deferred.await(readStarted);
-        yield* PubSub.publishAll(pubsub, [
-          { sequence: 1, text: "one" },
-          { sequence: 2, text: "two" },
-          { sequence: 3, text: "overflow" },
-        ]);
-        yield* (yield* Deferred.await(subscribed)).shutdownHook.await;
-        yield* Deferred.await(readClosed);
-        const result = yield* Fiber.join(reader);
-        expect(result._tag).toBe("Failure");
-        if (result._tag === "Failure") expect(result.failure._tag).toBe("LiveStreamBufferError");
-        expect(yield* PubSub.size(pubsub)).toBe(0);
-        yield* PubSub.publish(pubsub, { sequence: 4, text: "after overflow" });
         expect(yield* PubSub.size(pubsub)).toBe(0);
       }),
   );

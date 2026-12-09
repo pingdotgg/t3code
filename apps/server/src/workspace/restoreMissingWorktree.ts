@@ -150,6 +150,13 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
     },
     Effect.orElseSucceed(() => null),
   );
+  const recordPendingSubmodules = Effect.fn("restoreMissingWorktree.recordPendingSubmodules")(
+    function* (worktreePath: string) {
+      const mark = yield* pendingSubmodulesMark(worktreePath);
+      if (mark !== null) yield* fileSystem.writeFileString(mark, "");
+      return mark;
+    },
+  );
   const findPendingSubmodules = Effect.fn("restoreMissingWorktree.findPendingSubmodules")(
     function* (worktreePath: string) {
       const mark = yield* pendingSubmodulesMark(worktreePath);
@@ -242,22 +249,21 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
     yield* addCheckout(input, {
       progress: {
         onWorktreeClaimed: (worktreePath) =>
-          pendingSubmodulesMark(worktreePath).pipe(
-            Effect.flatMap((path) =>
-              path === null
-                ? Effect.void
-                : fileSystem.writeFileString(path, "").pipe(
-                    Effect.andThen(
-                      Effect.sync(() => {
-                        mark = path;
-                      }),
-                    ),
-                  ),
-            ),
+          recordPendingSubmodules(worktreePath).pipe(
+            Effect.map((pending) => {
+              mark = pending;
+            }),
             Effect.ignore({ log: true }),
           ),
       },
-    });
+    }).pipe(
+      // A failed or stopped post-checkout hook can leave the worktree before the claim callback.
+      Effect.onError(() =>
+        mark !== null
+          ? Effect.void
+          : recordPendingSubmodules(input.worktreePath).pipe(Effect.ignore({ log: true })),
+      ),
+    );
     if (mark !== null) yield* fileSystem.remove(mark, { force: true });
   });
 
@@ -290,6 +296,15 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
                   branch,
                 }),
               ),
+              Effect.mapError((cause) =>
+                cause._tag === "WorktreeRecreateNoBaseError"
+                  ? cause
+                  : new WorktreeRecreateError({
+                      worktreePath: checkout.worktreePath,
+                      branch,
+                      cause,
+                    }),
+              ),
             ),
         })
         .pipe(
@@ -309,6 +324,7 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
             ),
           ),
           Effect.mapError((cause) =>
+            cause._tag === "WorktreeRecreateError" ||
             cause._tag === "WorktreeRecreateNoBaseError" ||
             cause._tag === "TaskFolderCheckoutBlockedError"
               ? cause

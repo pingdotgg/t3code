@@ -1,0 +1,15 @@
+diff --git a/Sources/NitroUIDev/PassthroughWindow.swift b/Sources/NitroUIDev/PassthroughWindow.swift
+index c4f1f9a..9390331 100644
+--- a/Sources/NitroUIDev/PassthroughWindow.swift
++++ b/Sources/NitroUIDev/PassthroughWindow.swift
+@@ -7,5 +7,10 @@ final class PassthroughWindow: UIWindow {
+     let view = super.hitTest(point, with: event)
+     return view === rootViewController?.view ? nil : view
+   }
++
++  /// UIKit takes the status bar from the topmost window, so this overlay would otherwise decide its
++  /// style, visibility and, on the iPhone Duo, whether it stands in the vertical rail or across the
++  /// top. The app's window keeps that decision.
++  @objc(_canAffectStatusBarAppearance) var canAffectStatusBarAppearance: Bool { false }
+ }
+ #endif

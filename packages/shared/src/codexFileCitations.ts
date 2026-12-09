@@ -43,7 +43,12 @@ function markdownDestinationPath(path: string, isEncoded: boolean): string {
   if (/^\/\/[^/\\]+[\\/][^/\\]/.test(path)) {
     return `\\\\${destination.slice(2).replaceAll("/", "\\")}`;
   }
-  if (ABSOLUTE_OR_URI_PATH_PATTERN.test(path)) return destination;
+  if (ABSOLUTE_OR_URI_PATH_PATTERN.test(path)) {
+    // A citation always names a file, so mark POSIX paths the link heuristic can't recognize.
+    return /^\/(?!\/)/.test(path) && !parseMarkdownFileLink(destination)
+      ? `file://${destination}`
+      : destination;
+  }
   // Relative paths with a colon before the first slash look like URI schemes to HTML sanitizers.
   return COLON_BEFORE_SLASH_PATTERN.test(path) || !parseMarkdownFileLink(destination)
     ? `./${destination}`

@@ -836,7 +836,7 @@ export const make = Effect.gen(function* () {
           return {
             relativePath: target.relativePath,
             contents,
-            byteLength,
+            byteLength: truncated ? byteLength : fileBytes.length,
             truncated,
             ...(target.outsideRoot ? { readOnly: true } : {}),
             ...(savePath ? capabilities : {}),

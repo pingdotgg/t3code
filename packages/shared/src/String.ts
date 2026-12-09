@@ -57,7 +57,12 @@ export function truncate(text: string, maxLength = 50): string {
   if (characters.length <= maxLength) {
     return trimmed;
   }
+  end = graphemeCutIndex(characters, end);
+  return `${trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "")}...`;
+}
 
+/** Moves a cut before `characters[end]` back so it does not split a grapheme cluster (UAX #29). */
+export function graphemeCutIndex(characters: readonly string[], end: number): number {
   // GB9: a joiner always belongs to the character before it.
   while (end > 0 && (EXTENDER.test(characters[end] ?? "") || characters[end] === ZWJ)) {
     end -= 1;
@@ -104,6 +109,5 @@ export function truncate(text: string, maxLength = 50): string {
     }
     end -= pairedIndicators % 2;
   }
-
-  return `${trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "")}...`;
+  return end;
 }

@@ -8,6 +8,7 @@ import type {
   ServerProviderModel,
 } from "@t3tools/contracts";
 import {
+  DEFAULT_VARIANT_CHOICE_ID,
   getModelSelectionStringOptionValue,
   getProviderOptionCurrentValue,
 } from "@t3tools/shared/model";
@@ -27,10 +28,29 @@ export function resolvePendingHandoff(
   projection: Pick<ThreadStructure, "runs" | "visibleTurnItems"> | null | undefined,
   selection: ModelSelection | null | undefined,
   providers: ReadonlyArray<ServerProvider>,
+  // `/clear` armed a fresh session for the next message.
+  freshSession = false,
 ): HandoffEndpoints | null {
   // A thread with an empty timeline has nothing to hand off. Any loaded row
   // counts: paging can leave a window of only tool rows.
-  if (!projection?.visibleTurnItems.length) return null;
+  if (freshSession || !projection?.visibleTurnItems.length) return null;
+  // A fresh session starts without the earlier conversation, so nothing is handed off to it,
+  // from `/clear` until its run starts. A fresh run cancelled before starting no longer counts,
+  // and a scheduled task's fresh run is a side conversation that leaves the thread's in place.
+  const latest = projection.runs.findLast((run) => run.status !== "rolled_back");
+  if (
+    latest?.freshContext === true &&
+    latest.startedAt === null &&
+    (latest.status === "preparing" || latest.status === "queued" || latest.status === "starting") &&
+    !projection.visibleTurnItems.some(
+      ({ item }) =>
+        item.type === "user_message" &&
+        item.runId === latest.id &&
+        item.scheduledTaskId !== undefined,
+    )
+  ) {
+    return null;
+  }
   // The handoff row is committed before the provider starts. Use its destination
   // during startup so the footer does not duplicate the committed handoff.
   const from = projection.runs.findLast(
@@ -126,7 +146,7 @@ function resolveEffort(
     const value = [...REASONING_EFFORT_OPTION_IDS, "thinking"]
       .map((id) => getModelSelectionStringOptionValue(selection, id))
       .find((candidate) => candidate !== undefined);
-    return value === undefined ? undefined : { value, label: value };
+    return value === undefined ? undefined : { value, label: statedEffortLabel(value) };
   }
   const descriptor = model.capabilities?.optionDescriptors?.find(isReasoningSelect);
   if (descriptor === undefined) return undefined;
@@ -134,5 +154,12 @@ function resolveEffort(
     getModelSelectionStringOptionValue(selection, descriptor.id) ??
     getProviderOptionCurrentValue(descriptor, selection);
   if (typeof value !== "string") return undefined;
-  return { value, label: descriptor.options.find((option) => option.id === value)?.label ?? value };
+  return {
+    value,
+    label:
+      descriptor.options.find((option) => option.id === value)?.label ?? statedEffortLabel(value),
+  };
 }
+
+const statedEffortLabel = (value: string) =>
+  value === DEFAULT_VARIANT_CHOICE_ID ? "Default" : value;

@@ -106,58 +106,27 @@ describe("createTerminalInputWriter", () => {
     await after;
   });
 
-  it("closes an interrupted bracketed paste before later input", async () => {
+  it.each(["\x03"])("sends %j past a split write and cancels the rest of it", async (control) => {
     const write = createTerminalInputWriter();
     const { sent, chunks, sends, send } = heldSend();
-    const large = `\x1b[200~${"p".repeat(140_000)}\x1b[201~`;
+    const large = "p".repeat(140_000);
+
     const pasted = write(large, send);
-    const after = write("after", send);
+    const enter = write("\r", send);
+    const interrupt = write(control, send);
+    void write("next", send);
+    expect(chunks()).toEqual([large.slice(0, 65_536), control]);
+    sent[1]!.settle(true);
+    await interrupt;
     sent[0]!.settle(true);
-    await sends(2);
-    sent[1]!.settle(false);
     await sends(3);
-    expect(chunks()).toEqual([large.slice(0, 65_536), large.slice(65_536, 131_072), "\x1b[201~"]);
-    sent[2]!.settle(false);
+    expect(sent[2]).toMatchObject({ chunk: "", framing: { plainWrite: "abort" } });
+    sent[2]!.settle(true);
     await pasted;
+    await enter;
     await sends(4);
-    expect(sent[3]!.chunk).toBe("\x1b[201~");
-    sent[3]!.settle(true);
-    await sends(5);
-    expect(sent[4]!.chunk).toBe("after");
-    sent[4]!.settle(true);
-    await after;
-  });
-
-  it("closes an opening chunk whose acknowledgement was lost without retrying payload", async () => {
-    const sent: string[] = [];
-    const write = createTerminalInputWriter();
-    const send = async (chunk: string) => {
-      sent.push(chunk);
-      return chunk === "\x1b[201~" || chunk === "after";
-    };
-    const large = `\x1b[200~${"p".repeat(70_000)}\x1b[201~`;
-    await write(large, send);
-    await write("after", send);
-    expect(sent).toEqual([large.slice(0, 65_536), "\x1b[201~", "after"]);
-  });
-
-  it("reports each input blocked by failed framing recovery without retrying payload", async () => {
-    const sent: string[] = [];
-    const interrupted = vi.fn();
-    const write = createTerminalInputWriter();
-    const send = async (chunk: string) => {
-      sent.push(chunk);
-      return false;
-    };
-    const recover = async () => {
-      sent.push("\x1b[201~");
-      return false;
-    };
-    const large = `\x1b[200~${"p".repeat(70_000)}\x1b[201~`;
-    await write(large, send, recover, interrupted);
-    await write("after", send, recover, interrupted);
-    expect(sent).toEqual([large.slice(0, 65_536), "\x1b[201~", "\x1b[201~"]);
-    expect(interrupted).toHaveBeenCalledTimes(2);
+    // The Enter queued for the cancelled paste never follows the interrupt.
+    expect(chunks().slice(3)).toEqual(["next"]);
   });
 
   it("drops the rest of a split write after a failed chunk and keeps later input", async () => {
@@ -178,5 +147,32 @@ describe("createTerminalInputWriter", () => {
       { plainWrite: "abort" },
       undefined,
     ]);
+  });
+
+  it("only reports an interrupted split write once a chunk was dispatched", async () => {
+    const write = createTerminalInputWriter();
+    const { sent, sends, send } = heldSend();
+    const interrupted = vi.fn();
+    const recover = vi.fn(async () => true);
+
+    void write("first", send);
+    const unstarted = write("p".repeat(70_000), async () => "not-dispatched", recover, interrupted);
+    sent[0]!.settle(true);
+    await unstarted;
+    expect(interrupted).not.toHaveBeenCalled();
+    expect(recover).not.toHaveBeenCalled();
+
+    let chunkIndex = 0;
+    const partial = write(
+      "q".repeat(70_000),
+      async () => (chunkIndex++ === 0 ? true : "not-dispatched"),
+      recover,
+      interrupted,
+    );
+    await partial;
+    expect(interrupted).toHaveBeenCalledTimes(1);
+    expect(recover).toHaveBeenCalledTimes(1);
+    expect(recover).toHaveBeenCalledWith(false);
+    await sends(1);
   });
 });

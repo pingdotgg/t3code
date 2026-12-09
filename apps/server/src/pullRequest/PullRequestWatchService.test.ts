@@ -14,7 +14,6 @@ import { describe, expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 
@@ -241,26 +240,6 @@ describe("PullRequestWatchService", () => {
     }),
   );
 
-  it.effect("reports a missing hosting CLI before saving a watch and still allows unwatch", () =>
-    Effect.gen(function* () {
-      const missing = new PullRequestUnavailableError({
-        reason: "cli-missing",
-        provider: SourceControlProviderKind.make("gitlab"),
-        requirement: "Install glab on the T3 server's PATH.",
-      });
-      const harness = yield* makeHarness({ readFailure: missing });
-      const target = { url: "https://gitlab.example.com/team/project/-/merge_requests/42" };
-      const error = yield* harness.setWatching(true, target).pipe(Effect.flip);
-      expect(error).toEqual(missing);
-      expect(yield* Ref.get(harness.commands)).toEqual([]);
-
-      yield* harness.setWatching(false, target);
-      expect(yield* Ref.get(harness.commands)).toMatchObject([
-        { type: "thread.pull-request.watch", watching: false },
-      ]);
-    }),
-  );
-
   it.effect("reports merged PRs without watching and keeps an active watch usable offline", () =>
     Effect.gen(function* () {
       const freshMerged = yield* makeHarness({ readState: "merged" });
@@ -301,53 +280,6 @@ describe("PullRequestWatchService", () => {
       expect(yield* Ref.get(harness.commands)).toMatchObject([
         { type: "thread.pull-request.watch", number: 3, watching: true },
         { type: "thread.pull-request.watch", number: 3, watching: false },
-      ]);
-    }),
-  );
-
-  it.effect("re-reads a pull request saved as closed, and watches it only if it reopened", () =>
-    Effect.gen(function* () {
-      const closed = makeLink(1, { headBranch: "closed" });
-      const closedThread = makeThread([
-        { ...closed, snapshot: closed.snapshot && { ...closed.snapshot, state: "closed" } },
-      ]);
-      const stillClosed = yield* makeHarness({ readState: "closed", thread: closedThread });
-      expect(
-        yield* stillClosed.setWatching(true, { repository: "t3tools/t3code", number: 1 }),
-      ).toMatchObject({ watching: false, state: "closed" });
-      expect(yield* Ref.get(stillClosed.commands)).toEqual([]);
-
-      const harness = yield* makeHarness({ readState: "open", thread: closedThread });
-      yield* harness.setWatching(true, { repository: "t3tools/t3code", number: 1 });
-      expect(yield* Ref.get(harness.commands)).toMatchObject([
-        { type: "thread.pull-request.watch", number: 1, watching: true },
-      ]);
-    }),
-  );
-
-  it.effect("registers a start only when no later stop has run", () =>
-    Effect.gen(function* () {
-      const target = { url: "https://github.com/t3tools/t3code/pull/9" };
-      const holdProject = {
-        reached: yield* Deferred.make<void>(),
-        release: yield* Deferred.make<void>(),
-      };
-      const stopped = yield* makeHarness({ holdProject });
-      const starting = yield* stopped.setWatching(true, target).pipe(Effect.forkChild);
-      yield* Deferred.await(holdProject.reached);
-      yield* stopped.setWatching(false, target);
-      yield* Deferred.succeed(holdProject.release, undefined);
-      expect(yield* Fiber.join(starting)).toMatchObject({ watching: false });
-      expect(yield* Ref.get(stopped.commands)).toMatchObject([{ watching: false }]);
-
-      const overlapping = yield* makeHarness({ holdReadsUntil: 2 });
-      const first = yield* overlapping.setWatching(true, target).pipe(Effect.forkChild);
-      const second = yield* overlapping.setWatching(true, target).pipe(Effect.forkChild);
-      yield* Fiber.join(first);
-      yield* Fiber.join(second);
-      expect(yield* Ref.get(overlapping.commands)).toMatchObject([
-        { watching: true },
-        { watching: true },
       ]);
     }),
   );

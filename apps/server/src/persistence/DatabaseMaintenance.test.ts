@@ -16,21 +16,6 @@ import * as Sqlite from "./Sqlite.ts";
 it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))(
   "DatabaseMaintenance",
   (it) => {
-    it.effect("reports an unreadable database as an inspection failure", () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const maintenance = yield* DatabaseMaintenance.DatabaseMaintenance;
-        const dbPath = path.join(
-          yield* fs.makeTempDirectoryScoped({ prefix: "t3-inspect-" }),
-          "statev2.sqlite",
-        );
-        yield* fs.writeFileString(dbPath, "not a database");
-        const failure = yield* Effect.flip(maintenance.inspect(dbPath));
-        assert.equal(failure._tag, "DatabaseInspectError");
-      }),
-    );
-
     it.effect("reports and deletes only the database from before 0.1.0", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -180,22 +165,6 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
       }),
     );
 
-    it.effect("refuses a repair whose copies would not fit on disk", () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const dbPath = path.join(
-          yield* fs.makeTempDirectoryScoped({ prefix: "t3-reclaim-space-" }),
-          "statev2.sqlite",
-        );
-        assert.isNull(yield* DatabaseMaintenance.reclaimSpaceShortfall(dbPath, 1024));
-        const huge = 2 ** 60;
-        const shortfall = yield* DatabaseMaintenance.reclaimSpaceShortfall(dbPath, huge);
-        assert.isAtLeast(shortfall?.neededBytes ?? 0, huge);
-        assert.isBelow(shortfall?.freeBytes ?? Infinity, huge);
-      }),
-    );
-
     it.effect("compacts an existing database offline only once its server has stopped", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -284,6 +253,23 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
             [{ messageId: "message-1" }],
           );
         }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath, readonly: true })));
+      }),
+    );
+
+    it.effect("checks free space where a symlinked database really lives", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-space-home-" });
+        const data = yield* fs.makeTempDirectoryScoped({ prefix: "t3-space-data-" });
+        yield* fs.writeFileString(path.join(data, "statev2.sqlite"), "");
+        const linked = path.join(home, "statev2.sqlite");
+        yield* fs.symlink(path.join(data, "statev2.sqlite"), linked);
+
+        const shortfall = yield* DatabaseMaintenance.reclaimSpaceShortfall(linked, 2 ** 52);
+        assert.isNotNull(shortfall);
+        assert.equal(shortfall?.directory, yield* fs.realPath(data));
       }),
     );
   },

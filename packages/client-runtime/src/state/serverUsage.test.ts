@@ -35,6 +35,8 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as Persistence from "../platform/persistence.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
+import { EnvironmentQueryStore } from "./queryPersistence.ts";
+import { runAtomCommand } from "./runtime.ts";
 import { createServerEnvironmentAtoms } from "./server.ts";
 
 const TARGET = new PrimaryConnectionTarget({
@@ -53,6 +55,7 @@ const INPUT: UsageSummaryInput = {
 const CONFIG = {
   settings: DEFAULT_SERVER_SETTINGS,
   environment: { serverVersion: "0.0.1", capabilities: {} },
+  providers: [] as ServerConfig["providers"],
 } as ServerConfig;
 
 const PRICING = { status: "unavailable" as const, source: "test", fetchedAt: null, knownModels: 0 };
@@ -81,6 +84,7 @@ const makeHarness = Effect.fn("ServerUsageTest.makeHarness")(function* (
     input: UsageSummaryInput,
   ) => Effect.Effect<void, UsageReadError> = () => Effect.void,
   sources: (input: UsageSummaryInput) => readonly UsageSource[] = () => [],
+  queryStore: typeof EnvironmentQueryStore.Service = null,
 ) {
   const events = yield* Queue.unbounded<ServerConfigStreamEvent>();
   let settings = DEFAULT_SERVER_SETTINGS;
@@ -172,9 +176,10 @@ const makeHarness = Effect.fn("ServerUsageTest.makeHarness")(function* (
     clear: () => Effect.void,
   });
   const runtime = Atom.runtime(
-    Layer.merge(
+    Layer.mergeAll(
       Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
       Layer.succeed(Persistence.EnvironmentCacheStore, cache),
+      Layer.succeed(EnvironmentQueryStore, queryStore),
     ),
   );
   const initialConfigValueAtom = Atom.make(CONFIG);
@@ -320,17 +325,120 @@ it.effect("keeps the cached usage summary when the awaited refresh fails", () =>
   }),
 );
 
-it.effect("reads usage in full when the saved answer cannot be read", () =>
-  Effect.gen(function* () {
-    const harness = yield* makeHarness((_request, input) =>
-      input.provisional === true
-        ? Effect.fail(new UsageReadError({ reason: "scanFailed", detail: "saved scan unreadable" }))
-        : Effect.void,
-    );
-    const summary = harness.summary();
-    const unmount = harness.registry.mount(summary);
-    yield* settledSummary(harness.registry, summary);
-    expect(harness.inputs().map(({ provisional }) => provisional)).toEqual([true, undefined]);
-    unmount();
-  }),
+it.effect(
+  "persists settled daily usage summaries, skips provisional RPC when cached, and skips hourly persistence",
+  () =>
+    Effect.gen(function* () {
+      const saved = new Map<string, string>();
+      const store: NonNullable<typeof EnvironmentQueryStore.Service> = {
+        load: (_environmentId, key) => Effect.succeed(Option.fromUndefinedOr(saved.get(key))),
+        save: (_environmentId, key, payload) =>
+          Effect.sync(() => {
+            saved.set(key, payload);
+          }),
+      };
+
+      const first = yield* makeHarness(
+        () => Effect.void,
+        () => [],
+        store,
+      );
+      const firstSummary = first.summary();
+      const unmountFirst = first.registry.mount(firstSummary);
+      yield* settledSummary(first.registry, firstSummary);
+      yield* Effect.yieldNow;
+      expect(saved.size).toBe(1);
+      unmountFirst();
+
+      // A fresh client registry emits the persisted summary immediately and skips provisional RPC.
+      const liveStarted = yield* Deferred.make<void>();
+      const releaseLive = yield* Deferred.make<void>();
+      const second = yield* makeHarness(
+        () =>
+          Deferred.succeed(liveStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(releaseLive)),
+          ),
+        () => [],
+        store,
+      );
+      const secondSummary = second.summary();
+      const unmountSecond = second.registry.mount(secondSummary);
+      const cached = yield* AtomRegistry.toStream(second.registry, secondSummary).pipe(
+        Stream.filterMap((result) =>
+          AsyncResult.isSuccess(result) ? Result.succeed(result.value) : Result.failVoid,
+        ),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+      );
+      expect(cached.sinceDay).toBe(INPUT.sinceDay);
+      yield* Deferred.await(liveStarted);
+      expect(
+        second.inputs().map(({ provisional, maxStaleMs }) => ({ provisional, maxStaleMs })),
+      ).toEqual([{ provisional: undefined, maxStaleMs: 60_000 }]);
+      yield* Deferred.succeed(releaseLive, undefined);
+      yield* settledSummary(second.registry, secondSummary);
+
+      // Explicit refresh via refreshUsageRates forces the next read to omit maxStaleMs.
+      yield* Effect.promise(() =>
+        runAtomCommand(second.registry, second.atoms.refreshUsageRates, {
+          environmentId: TARGET.environmentId,
+          input: {},
+        }),
+      );
+      second.registry.refresh(secondSummary);
+      yield* AtomRegistry.toStream(second.registry, secondSummary).pipe(
+        Stream.filter(
+          (result) =>
+            AsyncResult.isSuccess(result) && !result.waiting && second.inputs().length >= 2,
+        ),
+        Stream.runHead,
+      );
+      expect(second.inputs()[1]?.maxStaleMs).toBeUndefined();
+      unmountSecond();
+
+      // Hourly windows are not persisted to EnvironmentQueryStore.
+      const savedBeforeHourly = saved.size;
+      const hourlySummary = second.summary({
+        ...INPUT,
+        resolution: "hour",
+        sinceTime: "2026-09-03T12:00:00.000Z",
+        untilTime: "2026-09-04T12:00:00.000Z",
+      });
+      const unmountHourly = second.registry.mount(hourlySummary);
+      yield* settledSummary(second.registry, hourlySummary);
+      yield* Effect.yieldNow;
+      expect(saved.size).toBe(savedBeforeHourly);
+      unmountHourly();
+
+      // Forced refresh disables maxStaleMs on both the initial read and any refreshing follow-up.
+      const forcedHarness = yield* makeRefreshingHarness(Effect.void);
+      const forcedSummary = forcedHarness.summary({ ...INPUT, maxStaleMs: 30_000 });
+      const unmountForced = forcedHarness.registry.mount(forcedSummary);
+      yield* settledSummary(forcedHarness.registry, forcedSummary);
+      const countBeforeForced = forcedHarness.inputs().length;
+      yield* Effect.promise(() =>
+        runAtomCommand(forcedHarness.registry, forcedHarness.atoms.refreshUsageRates, {
+          environmentId: TARGET.environmentId,
+          input: {},
+        }),
+      );
+      forcedHarness.registry.refresh(forcedSummary);
+      yield* AtomRegistry.toStream(forcedHarness.registry, forcedSummary).pipe(
+        Stream.filter(
+          (result) =>
+            AsyncResult.isSuccess(result) &&
+            !result.waiting &&
+            forcedHarness.inputs().length >= countBeforeForced + 2,
+        ),
+        Stream.runHead,
+      );
+      const forcedCalls = forcedHarness.inputs().slice(countBeforeForced);
+      expect(
+        forcedCalls.map(({ awaitRefresh, maxStaleMs }) => ({ awaitRefresh, maxStaleMs })),
+      ).toEqual([
+        { awaitRefresh: undefined, maxStaleMs: undefined },
+        { awaitRefresh: true, maxStaleMs: undefined },
+      ]);
+      unmountForced();
+    }),
 );

@@ -203,7 +203,10 @@ function cdOperands(script: string): Array<string> {
       const operand = rest.find((word) => !CD_OPTION.test(word));
       if (operand !== undefined) operands.push(operand);
     } else if (SHELL_NAME.test(name)) {
-      const flag = rest.findIndex((word) => /^-[a-zA-Z]*c$/.test(word));
+      const endOfOptions = rest.indexOf("--");
+      const options = endOfOptions < 0 ? rest : rest.slice(0, endOfOptions);
+      // `-o`/`-O` take an argument, which would move the script past the next word.
+      const flag = options.findIndex((word) => /^-[a-np-zA-NP-Z]*c[a-np-zA-NP-Z]*$/.test(word));
       const inner = flag < 0 ? undefined : rest[rest[flag + 1] === "--" ? flag + 2 : flag + 1];
       if (inner !== undefined && /^(["']).*\1$/s.test(inner)) {
         operands.push(...cdOperands(inner.slice(1, -1)));

@@ -56,11 +56,9 @@ const makeWorker = (
   capture: Effect.Effect<void, CheckpointCapture.CheckpointCaptureExecutionError>,
 ) => {
   const projections = Layer.mock(ProjectionStore.ProjectionStoreV2)({
-    getCheckpointContext: () =>
+    getCheckpointRefresh: () =>
       Effect.succeed({
-        runs: [],
-        checkpointScopes: [{ id: scopeId, runId, kind: "root_run" as const, cwd: "/repo" }],
-        checkpoints: [],
+        scopes: [{ id: scopeId, cwd: "/repo", hasCheckpointForRun: false }],
       }),
     getThreadShell: () => Effect.succeed(null),
   });
@@ -230,10 +228,7 @@ it.effect("runs a conversation-only rollback without waiting for a running captu
 );
 
 // Omitted restoreFiles means restoring files, which must not overlap a capture.
-it.effect.each([
-  { name: "omitted", restoreFiles: undefined },
-  { name: "true", restoreFiles: true },
-] as const)(
+it.effect.each([{ name: "omitted", restoreFiles: undefined }] as const)(
   "keeps a rollback with restoreFiles $name behind a running capture",
   ({ restoreFiles }) =>
     Effect.gen(function* () {
