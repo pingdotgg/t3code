@@ -71,7 +71,8 @@ colors), `roles` (contrast tiers derived from them) and `material` (surface styl
 wins on the same element whatever the specificity, so a surface style never needs `!important` to
 beat a theme. A theme's recipe goes in `palette`, a derived tier in `roles`, a style's recipe in
 `material`. Unlayered rules beat all three, so a component override stays unlayered, and so does
-theme CSS a user imports.
+theme CSS a user imports. A component token that a theme or style must still replace goes in
+`palette`, as in [`settingsShell.css`](../../apps/web/src/components/settings/settingsShell.css).
 
 ## Handlers in large components
 
