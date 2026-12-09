@@ -210,6 +210,11 @@ actor WorkspaceData {
         return detail
     }
 
+    func savedPreview(_ id: String) async -> ThreadDetail? {
+        guard threads[id] == nil, shellState?.versionedThread(id)?.thread.isRunning == false else { return nil }
+        return await WorkspaceCache.shared.thread(id, owner: cacheOwner)
+    }
+
     func thread(_ id: String, includePreview: Bool = true,
                 prepare: SnapshotPreparation? = nil) -> AsyncThrowingStream<ThreadDetail, Error> {
         recent.removeAll { $0 == id }

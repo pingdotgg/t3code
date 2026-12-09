@@ -688,6 +688,11 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
         if deferred { refresh() }
     }
 
+    override func tableView(_ tableView: UITableView, didHighlightRowAt indexPath: IndexPath) {
+        guard case .thread(let id) = source.itemIdentifier(for: indexPath) else { return }
+        preparePreview(id.thread, on: feeds[id.machine]?.workspace)
+    }
+
     override func tableView(_ tableView: UITableView, didSelectRowAt path: IndexPath) {
         if selecting { updateSelectionButtons(); return }
         switch source.itemIdentifier(for: path) {

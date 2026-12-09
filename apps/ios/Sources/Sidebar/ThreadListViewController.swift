@@ -9,6 +9,7 @@ private final class ThreadTableView: UITableView {
 
 class ThreadListViewController: UITableViewController {
     private var returnInset: CGFloat = 0
+    private var preview: Task<Void, Never>?
     private(set) var selecting = false
     private var selectionCount: Int?
     private lazy var selectionButton = UIBarButtonItem(menu: UIMenu(children: [
@@ -69,6 +70,33 @@ class ThreadListViewController: UITableViewController {
         list.allowsMultipleSelectionDuringEditing = true
         list.delegate = self
         tableView = list
+    }
+
+    // Prepare only local text during the tap. The live row must match the Markdown
+    // cache key exactly. Opening a connection or marking the thread read waits for selection.
+    func preparePreview(_ id: String, on workspace: WorkspaceController?) {
+        guard !selecting, let workspace else { return }
+        preview?.cancel()
+        let width = splitViewController.flatMap {
+            $0.isCollapsed ? nil : $0.viewController(for: .secondary)?.viewIfLoaded?.bounds.width
+        } ?? tableView.bounds.width
+        let category = traitCollection.preferredContentSizeCategory
+        let previews = workspace.environment.permissions.contains("filesystem:read")
+        preview = Task.detached(priority: .userInitiated) { [data = workspace.data] in
+            // Give the pan recognizer time to cancel a brief highlight during a flick.
+            do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+            guard let saved = await data.savedPreview(id), !Task.isCancelled,
+                  let reply = saved.items.suffix(4).last(where: { $0.kind == .assistant && $0.text.utf8.count > 4096 }),
+                  !reply.text.hasSuffix("…") else { return }
+            let metrics = TimelineMetrics(width: width, category: category, previews: true, workspacePreviews: previews)
+            _ = ChatMarkdown.render(reply.text, category: metrics.category, width: metrics.width,
+                                    interactive: true, previews: metrics.workspacePreviews, sizes: metrics.sizes)
+        }
+    }
+
+    override func tableView(_ tableView: UITableView, didUnhighlightRowAt indexPath: IndexPath) {
+        preview?.cancel()
+        preview = nil
     }
 
     func canSelectThread(at path: IndexPath) -> Bool { false }

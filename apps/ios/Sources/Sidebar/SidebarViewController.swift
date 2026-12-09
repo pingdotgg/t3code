@@ -754,6 +754,11 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
         tableView.backgroundView = UIContentUnavailableView(configuration: empty)
     }
 
+    override func tableView(_ tableView: UITableView, didHighlightRowAt indexPath: IndexPath) {
+        guard case .thread(let id) = source.itemIdentifier(for: indexPath) else { return }
+        preparePreview(id, on: owner)
+    }
+
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         guard let row = source.itemIdentifier(for: indexPath) else { return }
         if selecting { updateSelectionButtons(); return }

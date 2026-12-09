@@ -391,7 +391,7 @@ private struct SavedThread: Codable {
             guard item.kind == .user || item.kind == .assistant else { continue }
             guard recent.count < 80, remaining > 0 else { break }
             guard !item.text.isEmpty, item.raw["type"] != "dynamic_tool" else { continue }
-            let text = preview(item.text, limit: min(remaining, 32 * 1024))
+            let text = preview(item.text, limit: min(remaining, 64 * 1024))
             recent.append(Message(id: item.id, user: item.kind == .user, text: text, date: item.createdAt,
                                   senderLabel: item.sender.map { preview($0.header().title, limit: 256) }))
             remaining -= text.utf8.count
