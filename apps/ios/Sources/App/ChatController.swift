@@ -254,6 +254,7 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
         let chatBottom = prompts.bottomAnchor.constraint(equalTo: controls.topAnchor)
         let findBottom = prompts.bottomAnchor.constraint(equalTo: controls.bottomAnchor)
         timeline.onFindVisibility = { [weak self] searching in
+            if searching { self?.timeline.stopReadingAloud() }
             self?.finding = searching
             self?.controls.isHidden = searching
             self?.updateHeading()
@@ -466,6 +467,7 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     func stop() {
+        timeline.stopReadingAloud()
         if subscription != nil { workspace?.rememberVisibleText(of: self) }
         timeline.closeOutput()
         opening = nil
@@ -496,6 +498,10 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
         timeline.senderTitle = { [weak self] in self?.senderTitle($0) }
         timeline.onOpenSender = { [weak self] in self?.openSender($0) }
         timeline.forkAction = { [weak self] in self?.forkAction($0, at: $1) }
+        timeline.showReadAloudBar = { [weak self] bar in
+            guard let self else { return }
+            controls.insertArrangedSubview(bar, at: controls.arrangedSubviews.count - 1)
+        }
         timeline.findEntry = { [weak self] query in
             guard let self, let id = threadID, !showingCache else { return nil }
             let result = try await rpc.call("orchestration.searchThread", [
@@ -924,6 +930,7 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
         let changed = connectionMessage != message
         connectionMessage = message
         guard isViewLoaded else { return }
+        if workspace?.requiresSignIn == true { timeline.stopReadingAloud() }
         if changed { timeline.refreshReplyActions() }
         updateBanner()
         refreshComposer()

@@ -4,6 +4,11 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     var onReadingStopped: (() -> Void)?
     var onLoadEarlier: ((TimelineRequest) -> Void)?
     var forkAction: ((TimelineItem, Int) -> UIAction?)?
+    var showReadAloudBar: ((ReadAloudBar) -> Void)?
+    private var canReadAloud = false
+    private var speech: (item: TimelineItem, player: ReadAloud, bar: ReadAloudBar)?
+    private var scrolledDuringSpeech: CFTimeInterval?
+    private var pendingSpeechJump = false
     var senderTitle: ((AgentThread) -> String?)?
     var cwd: String? {
         didSet { if oldValue != cwd, isViewLoaded { configureVisibleCells() } }
@@ -241,6 +246,8 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         super.viewDidLoad()
         sizes = .current
         filter.mode = .current
+        canReadAloud = ReadAloudPreferences.enabled
+        NotificationCenter.default.addObserver(self, selector: #selector(updateReadAloud), name: ReadAloudPreferences.changed, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(updateVisibility), name: ToolVisibility.didChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(updateReadingSizes), name: ReadingSizes.didChange, object: nil)
         view.backgroundColor = .black
@@ -353,6 +360,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     }
 
     func reset() {
+        stopReadingAloud()
         closeOutput()
         findSession?.close()
         lastQuery = nil
@@ -402,6 +410,11 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         let top = hasEarlier ? (cursor ?? items.first?.id ?? "") : nil
         let samePrefix = order != nil && self.order == order && pages.top == top && pages.gaps == gaps &&
             previousCount > 0 && previousCount <= items.count
+        if let speech {
+            let index = indices[.item(speech.item.id)]
+            let current = samePrefix ? index.flatMap { rows[$0].body(in: items) } : items.first { $0.id == speech.item.id }
+            if current !== speech.item { stopReadingAloud() }
+        }
         if let output, let index = indices[output.row] {
             let before = rows[index].body(in: self.items)
             let after = samePrefix ? rows[index].body(in: items) : items.first { $0.id == before?.id }
@@ -494,6 +507,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
             }
         }
         filter = TimelineFilter(filter.mode, items: items, activeRun: filter.activeRun, revealed: filter.revealed)
+        if let speech, !filter.includes(speech.item) { stopReadingAloud() }
         let next = TimelineRow.build(items, earlier: pages.top != nil, open: &open, filter: filter, pages: pages)
         if let output, !next.contains(where: { $0.id == output.row }) {
             self.output = nil
@@ -584,6 +598,13 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
 
     private func rememberPosition(at requested: CGFloat? = nil) {
         recordedOffset = list.contentOffset.y
+        if let speech {
+            if let cell = visibleCell(for: .item(speech.item.id)), let rect = cell.spokenRect {
+                speech.bar.away = !list.bounds.inset(by: list.contentInset).intersects(cell.convert(rect, to: list))
+            } else {
+                speech.bar.away = speech.player.word != nil
+            }
+        }
         if tracksRowViewport {
             tracksRowViewport = false
             for case let cell as TimelineCell in list.visibleCells {
@@ -797,6 +818,10 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     }
 
     private func beginReading(followingMatch: Bool = false) {
+        if speech != nil {
+            scrolledDuringSpeech = CACurrentMediaTime()
+            pendingSpeechJump = false
+        }
         findSession?.followsMatch = followingMatch
         pendingMatch = false
         restoring = nil
@@ -928,11 +953,17 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
             rendering = nil
             guard self.metrics == metrics else { renderNearby(); return }
             for (id, text) in results {
+                // At a smaller width a table can repeat its column headers in
+                // every row. Offsets from the old transcript no longer apply.
+                if let speech, speech.item.id == id, !speech.player.content.matches(text.string.string) {
+                    stopReadingAloud()
+                }
                 evictedHeights[id] = nil
                 let previous = texts.updateValue(text, forKey: id)
                 previousWidths[id] = previous?.canKeepAlongside(text) == true ? previous : nil
             }
             refresh(measured: results.compactMap { self.indices[.item($0.0)] })
+            if pendingSpeechJump, let speech, texts[speech.item.id]?.metrics == metrics { followSpeech(jump: true) }
             // A fast fling can leave the entire batch offscreen.
             for (_, text) in results { _ = text.takeLayout() }
         }
@@ -985,6 +1016,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     }
 
     func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        if speech != nil { (cell as? TimelineCell)?.showSpeech(nil) }
         (cell as? TimelineCell)?.setDisplayed(false)
     }
 
@@ -1015,13 +1047,14 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
                        userExpansion: row.userExpansion(in: items, metrics: metrics, text: text))
         cell.showOutput(output?.row == row.id ? output : nil)
         configureActions(cell, row: row)
+        if let speech { cell.showSpeech(item === speech.item ? speech.player : nil) }
         if text == nil || text?.hasAccessories == true { updateViewport(cell, at: index) }
         cell.showMatch(item?.id == match?.id ? match?.range : nil)
     }
 
     private func configureActions(_ cell: TimelineCell, row: TimelineRow) {
         cell.showActions(for: reply(for: row)) { reply in
-            [copyAction(reply), shareAction(reply), forkAction?(reply, row.range.lowerBound)].compactMap { $0 }
+            [copyAction(reply), shareAction(reply), forkAction?(reply, row.range.lowerBound), readAction(reply)].compactMap { $0 }
         }
     }
 
@@ -1087,6 +1120,116 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         }
     }
 
+    @objc private func updateReadAloud() {
+        canReadAloud = ReadAloudPreferences.enabled
+        if !canReadAloud { stopReadingAloud() }
+        refreshReplyActions()
+    }
+
+    func stopReadingAloud() {
+        speech?.player.stop()
+    }
+
+    private func readAction(_ item: TimelineItem, from offset: Int? = nil) -> UIAction? {
+        guard canReadAloud, item.kind == .assistant, !item.isStreaming, item.raw["type"] != "dynamic_tool" else { return nil }
+        if offset == nil, let speech, speech.item === item {
+            let player = speech.player
+            let title = player.paused ? String(localized: "Resume reading") : String(localized: "Stop reading")
+            return UIAction(title: title, image: UIImage(systemName: player.paused ? "play.fill" : "stop.fill")) { [weak player] _ in
+                guard let player else { return }
+                if player.paused { player.resume() } else { player.stop() }
+            }
+        }
+        let title = offset == nil ? String(localized: "Read aloud") : String(localized: "Read from here")
+        return UIAction(title: title, image: UIImage(systemName: "speaker.wave.2")) { [weak self] _ in
+            self?.readAloud(item, from: offset ?? 0)
+        }
+    }
+
+    private func readAloud(_ item: TimelineItem, from offset: Int, includeCode: Bool = false) {
+        guard canReadAloud, view.window != nil, let index = indices[.item(item.id)], rows[index].body(in: items) === item,
+              let text = texts[item.id], text.revision == item.revision else { return }
+        let skipCode = ReadAloudPreferences.skipCode && !includeCode
+        let content = SpokenText(text.string, skipCode: skipCode)
+        guard content.next(from: offset) != nil else {
+            let code = skipCode && SpokenText(text.string, skipCode: false).next(from: offset) != nil
+            let title = code ? String(localized: "Read code blocks in this reply?") : String(localized: "Could not read this response.")
+            let alert = UIAlertController(title: title, message: nil, preferredStyle: .alert)
+            if code {
+                alert.addAction(UIAlertAction(title: String(localized: "Read aloud"), style: .default) { [weak self] _ in
+                    self?.readAloud(item, from: offset, includeCode: true)
+                })
+                alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+            } else {
+                alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
+            }
+            present(alert, animated: true)
+            return
+        }
+        stopReadingAloud()
+        findSession?.close()
+        beginReading()
+        scrolledDuringSpeech = nil
+        let player = ReadAloud(content)
+        let bar = ReadAloudBar(player: player) { [weak self] in self?.followSpeech(jump: true) }
+        speech = (item, player, bar)
+        player.onWord = { [weak self] _ in self?.followSpeech() }
+        player.onStateChange = { [weak self] in
+            guard let self, let speech else { return }
+            speech.bar.update(speech.player)
+            refreshSpeaker(for: speech.item)
+        }
+        player.onStop = { [weak self] in
+            guard let self, let speech else { return }
+            self.speech = nil
+            pendingSpeechJump = false
+            speech.bar.removeFromSuperview()
+            refreshSpeaker(for: speech.item)
+        }
+        showReadAloudBar?(bar)
+        player.play(from: offset)
+    }
+
+    private func refreshSpeaker(for item: TimelineItem) {
+        guard let cell = visibleCell(for: .item(item.id)), let index = indices[.item(item.id)] else { return }
+        cell.showSpeech(speech?.player)
+        cell.clearActions()
+        configureActions(cell, row: rows[index])
+    }
+
+    private func followSpeech(jump requested: Bool = false) {
+        guard let speech, let index = indices[.item(speech.item.id)], viewport.height > 0 else { return }
+        if requested {
+            beginReading()
+            scrolledDuringSpeech = nil
+            if visibleCell(for: .item(speech.item.id)) == nil {
+                jump(to: layout.frames.top(index) - list.contentInset.top)
+            }
+            pendingSpeechJump = texts[speech.item.id]?.metrics != metrics
+        }
+        guard let cell = visibleCell(for: .item(speech.item.id)) else { return }
+        cell.showSpeech(speech.player)
+        guard let rect = cell.spokenRect, !list.isTracking, !list.isDecelerating,
+              transitionCoordinator?.isInteractive != true else { return }
+        let visible = list.bounds.inset(by: list.contentInset)
+        let word = rect.offsetBy(dx: 0, dy: layout.frames.top(index))
+        speech.bar.away = !visible.intersects(word)
+        if let last = scrolledDuringSpeech {
+            guard CACurrentMediaTime() - last > 3, visible.intersects(word) else { return }
+            scrolledDuringSpeech = nil
+        }
+        guard requested || word.minY < visible.minY + visible.height * 0.2 ||
+                word.maxY > visible.maxY - visible.height * 0.2 else { return }
+        let target = max(-list.contentInset.top, min(bottom, word.minY - list.contentInset.top - visible.height * 0.4))
+        let distance = abs(target - list.contentOffset.y)
+        if distance > viewport.height || UIAccessibility.isReduceMotionEnabled {
+            jump(to: target)
+            speech.bar.away = false
+        } else if distance > 1 {
+            list.setContentOffset(CGPoint(x: 0, y: target), animated: true)
+        }
+    }
+
     private func shareAction(_ item: TimelineItem) -> UIAction {
         UIAction(title: String(localized: "Share"), image: UIImage(systemName: "square.and.arrow.up")) { [weak self] action in
             guard let self, let cell = visibleCell(for: .item(item.id)) else { return }
@@ -1112,6 +1255,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         let editor = code.flatMap { source in SourceFileViewController.insertionAction(from: collectionView) { source } }
         let terminal = code.flatMap { ChatController.terminalInsertion(from: collectionView, code: $0) }
         let selectable = row.body(in: items) != nil
+        let spokenStart = canReadAloud && item.kind == .assistant ? cell?.wordStart(at: point, in: collectionView) : nil
         let title = item.createdAt?.formatted(date: .abbreviated, time: .shortened) ?? ""
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             var actions: [UIAction] = []
@@ -1139,6 +1283,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
                     actions.append(UIAction(title: String(localized: "Quote"), image: UIImage(systemName: "text.quote")) { _ in quote(item.text) })
                 }
                 actions.append(shareAction(item))
+                if let action = readAction(item, from: spokenStart) { actions.append(action) }
             }
             if let action = self?.retryAction?(item) { actions.append(action) }
             if let action = self?.forkAction?(item, row.range.lowerBound) { actions.append(action) }

@@ -43,6 +43,9 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
     private var body = MarkdownTextView()
     private var more: UIButton?
     private var replyActions: ReplyActions?
+    private weak var speech: ReadAloud?
+    private var spokenWord: UIView?
+    private var seek: UITapGestureRecognizer?
     private var userExpansion: Bool?
     private var files: [UIButton] = []
     private var outputView: UIView?
@@ -148,6 +151,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
     override func prepareForReuse() {
         super.prepareForReuse()
         clearActions()
+        showSpeech(nil)
         showOutput(nil)
         showMatch(nil)
         body.selectedRange = NSRange(location: 0, length: 0)
@@ -284,6 +288,62 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         body.selectAll(nil)
     }
 
+    func wordStart(at point: CGPoint, in view: UIView) -> Int? {
+        let local = body.convert(point, from: view)
+        guard text != nil, body.bounds.contains(local), let character = body.characterRange(at: local) else { return nil }
+        let start = body.tokenizer.rangeEnclosingPosition(character.start, with: .word, inDirection: .storage(.forward))?.start
+        let offset = body.offset(from: body.beginningOfDocument, to: start ?? character.start)
+        guard offset < body.textStorage.length else { return nil }
+        let attributes = body.textStorage.attributes(at: offset, effectiveRange: nil)
+        guard attributes[.link] == nil, attributes[.textItemTag] == nil, attributes[.chatAccessory] == nil else { return nil }
+        if attributes[.chatCodeSurface] != nil, !(speech?.content.includes(offset) ?? !ReadAloudPreferences.skipCode) { return nil }
+        return offset
+    }
+
+    @objc private func readFromTap(_ tap: UITapGestureRecognizer) {
+        guard body.selectedRange.length == 0, let start = wordStart(at: tap.location(in: body), in: body) else { return }
+        speech?.play(from: start)
+    }
+
+    // Draw over the word without invalidating the reply's TextKit layout.
+    func showSpeech(_ player: ReadAloud?) {
+        guard let player, text != nil else {
+            if let seek { seek.view?.removeGestureRecognizer(seek) }
+            speech = nil
+            seek = nil
+            spokenWord?.removeFromSuperview()
+            spokenWord = nil
+            return
+        }
+        speech = player
+        if seek?.view !== body {
+            let tap = UITapGestureRecognizer(target: self, action: #selector(readFromTap))
+            tap.cancelsTouchesInView = false
+            body.addGestureRecognizer(tap)
+            seek = tap
+        }
+        guard let word = player.word, NSMaxRange(word) <= body.textStorage.length else {
+            spokenWord?.isHidden = true
+            return
+        }
+        let marker = spokenWord ?? UIView()
+        if marker.superview !== body {
+            marker.isUserInteractionEnabled = false
+            marker.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.38)
+            marker.layer.cornerRadius = 4
+            body.addSubview(marker)
+            spokenWord = marker
+        }
+        let glyphs = body.layoutManager.glyphRange(forCharacterRange: word, actualCharacterRange: nil)
+        marker.frame = body.layoutManager.boundingRect(forGlyphRange: glyphs, in: body.textContainer).insetBy(dx: -2, dy: 0)
+        marker.isHidden = false
+    }
+
+    var spokenRect: CGRect? {
+        guard let spokenWord, !spokenWord.isHidden else { return nil }
+        return convert(spokenWord.bounds, from: spokenWord)
+    }
+
     func showMatch(_ range: NSRange?) {
         guard highlight != range else { return }
         if let highlight, let originalMatch {
@@ -403,6 +463,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         } else {
             body.frame = frame
         }
+        if let speech { showSpeech(speech) }
         if let text, text.hasAccessories {
             let lines = text.accessories(from: max(0, accessoryWindow.lowerBound - frame.minY),
                                          to: min(frame.height, accessoryWindow.upperBound - frame.minY))

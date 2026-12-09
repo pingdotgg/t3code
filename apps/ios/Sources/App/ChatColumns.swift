@@ -85,7 +85,10 @@ final class ChatColumns: UIViewController, UIGestureRecognizerDelegate {
             remove(main)
         } else if main.parent === self, main.view.isHidden != covered {
             // Keep the chat's navigation bar and live subscription through a fold.
-            if covered { main.view.endEditing(true) }
+            if covered {
+                (main.topViewController as? ChatController)?.timeline.stopReadingAloud()
+                main.view.endEditing(true)
+            }
             main.view.isHidden = covered
             if !covered { (main.topViewController as? ChatController)?.toolUncoveredChat() }
         }

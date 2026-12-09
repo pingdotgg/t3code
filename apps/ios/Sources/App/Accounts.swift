@@ -148,7 +148,7 @@ final class AccountsViewController: UITableViewController {
         switch sections[section] {
         case .environments: saved.count
         case .add: 2
-        case .preferences: hasShares ? 4 : 3
+        case .preferences: hasShares ? 5 : 4
         case .server: workspace?.environment.permissions.contains("orchestration:read") == true ? 3 : 1
         }
     }
@@ -193,6 +193,7 @@ final class AccountsViewController: UITableViewController {
             let options = [(String(localized: "Appearance"), "textformat.size"),
                            (String(localized: "Chat input"), "keyboard"),
                            (String(localized: "This device"), "iphone"),
+                           (String(localized: "Read aloud"), "speaker.wave.2"),
                            (String(localized: "Shared items"), "tray")]
             content.text = options[path.row].0
             content.image = UIImage(systemName: options[path.row].1)
@@ -224,7 +225,8 @@ final class AccountsViewController: UITableViewController {
             switch path.row {
             case 0: next = ReadingSettingsViewController(additionalSections: ToolVisibility.settings)
             case 1: next = ChatInputSettingsViewController()
-            case 3:
+            case 3: next = ReadAloudSettingsViewController()
+            case 4:
                 let page = SharedItemsController(workspace: nil, start: nil)
                 page.onCountChange = { [weak self] count in
                     self?.hasShares = count > 0
