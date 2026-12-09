@@ -227,11 +227,15 @@ function isShellOrInterpreter(executable: string): boolean {
 }
 
 const CANONICAL_TOOL_NAMES = new Map<string, string>(
-  [...OBSERVE_TOOLS, ...ACT_TOOLS, "Clipboard", "App"].map((tool) => [tool.toLowerCase(), tool]),
+  [...OBSERVE_TOOLS, ...ACT_TOOLS, "Clipboard", "App", "files_trash"].map((tool) => [
+    tool.toLowerCase(),
+    tool,
+  ]),
 );
 
 function classifyCall(tool: string, args: Record<string, unknown>): RiskClass {
   if (EXCLUDED_TOOLS.has(tool.toLowerCase())) return "excluded";
+  if (tool === "files_trash") return "floor-only";
   if (OBSERVE_TOOLS.has(tool)) return "observe";
   if (ACT_TOOLS.has(tool)) return "act";
   if (tool === "Clipboard") {
@@ -271,6 +275,16 @@ export function decide(rawInput: DecideInput): Decision {
       kind: "refuse",
       class: "excluded",
       reason: `Tool "${input.tool}" is excluded from desktop control.`,
+    };
+  }
+
+  // Moving files outside the workspace to the Recycle Bin always asks, even at level "full".
+  if (input.tool === "files_trash") {
+    return {
+      kind: "ask",
+      class: "floor-only",
+      floorRule: "files_trash_outside_workspace",
+      reason: "Moving files outside the workspace to the Recycle Bin always requires approval.",
     };
   }
 

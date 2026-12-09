@@ -61,6 +61,7 @@ import * as SpeechAligner from "./speech/SpeechAligner.ts";
 import * as SpeechService from "./speech/SpeechService.ts";
 import * as DesktopActions from "./vanator/desktop/DesktopActions.ts";
 import * as DesktopRuntime from "./vanator/desktop/DesktopRuntime.ts";
+import * as NativeTrasher from "./vanator/files/NativeTrasher.ts";
 import * as DesktopPolicyService from "./vanator/policy/DesktopPolicyService.ts";
 import * as CloudSpeech from "./speech/CloudSpeech.ts";
 import { speechHttpApiLayer } from "./speech/http.ts";
@@ -1039,7 +1040,7 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(layerServerSettings),
   Layer.provide(PreviewAutomationBroker.layer),
   Layer.provide(
-    Layer.mergeAll(DesktopPolicyService.layer, DesktopActions.layer).pipe(
+    Layer.mergeAll(DesktopPolicyService.layer, DesktopActions.layer, NativeTrasher.layer).pipe(
       Layer.provideMerge(DesktopRuntime.layer),
     ),
   ),

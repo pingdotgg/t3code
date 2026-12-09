@@ -2467,6 +2467,8 @@ it.effect(
             mcpConfigs,
           }),
         ),
+        // files-trash is granted on Windows hosts only; pin a non-Windows host.
+        Effect.provideService(HostProcess.Platform, "linux"),
       );
     }),
 );
@@ -2575,6 +2577,8 @@ it.effect(
             }).pipe(Layer.orDie),
           }),
         ),
+        // files-trash is granted on Windows hosts only; pin a non-Windows host.
+        Effect.provideService(HostProcess.Platform, "linux"),
       );
     }),
 );
@@ -5232,6 +5236,7 @@ it.effect(
         enableAgentDesktopAccess: true,
       }).pipe(Effect.provideService(HostProcess.Platform, "win32"));
       assert.isTrue(enabledOnWin?.capabilities?.has("desktop"));
+      assert.isTrue(enabledOnWin?.capabilities?.has("files-trash"));
 
       const disabledOnWin = yield* runBrowserAccessScenario({
         enableAgentBrowserAccess: false,
@@ -5239,6 +5244,7 @@ it.effect(
         enableAgentDesktopAccess: false,
       }).pipe(Effect.provideService(HostProcess.Platform, "win32"));
       assert.isFalse(disabledOnWin?.capabilities?.has("desktop"));
+      assert.isTrue(disabledOnWin?.capabilities?.has("files-trash"));
 
       const enabledOnMac = yield* runBrowserAccessScenario({
         enableAgentBrowserAccess: false,
@@ -5246,6 +5252,7 @@ it.effect(
         enableAgentDesktopAccess: true,
       }).pipe(Effect.provideService(HostProcess.Platform, "darwin"));
       assert.isFalse(enabledOnMac?.capabilities?.has("desktop"));
+      assert.isFalse(enabledOnMac?.capabilities?.has("files-trash"));
 
       const subagentOnWin = yield* runBrowserAccessScenario({
         enableAgentBrowserAccess: false,

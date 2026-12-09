@@ -24,6 +24,7 @@ const ALL_MCP_CAPABILITIES = [
   "worktree",
   "device",
   "desktop",
+  "files-trash",
   "pull-requests",
   "issues",
   "background-wait",
@@ -253,6 +254,16 @@ export const hiddenWithoutDesktop = (): boolean => {
   );
 };
 
+/**
+ * `McpSchema.EnabledWhen` for `files_trash`: hidden from outside clients and sessions
+ * without the `"files-trash"` capability (Windows only). Discovery only; handlers also refuse.
+ */
+export const hiddenWithoutFilesTrash = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope !== undefined && scope.thread !== undefined && scope.capabilities.has("files-trash");
+};
+
 /** `McpSchema.EnabledWhen` for tools only a client outside a thread drives, such as the CLI. */
 export const hiddenFromThreads = (): boolean => {
   const fiber = Fiber.getCurrent();
@@ -339,7 +350,9 @@ export const requireMcpCapability = <const C extends McpCapability>(
     Effect.withSpan("mcp.requireCapability"),
   );
 
-export const requireThreadMcpCapability = <const C extends "preview" | "device" | "desktop">(
+export const requireThreadMcpCapability = <
+  const C extends "preview" | "device" | "desktop" | "files-trash",
+>(
   capability: C,
 ): Effect.Effect<McpThreadInvocationScope, McpCapabilityError<C>, McpInvocationContext> =>
   McpInvocationContext.pipe(

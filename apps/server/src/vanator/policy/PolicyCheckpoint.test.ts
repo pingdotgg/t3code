@@ -743,4 +743,41 @@ describe("PolicyCheckpoint", () => {
         }).pipe(Effect.provide(harness.fullLayer));
       }),
   );
+
+  it.effect(
+    "files_trash asks even at full level and names the target paths in the card summary",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness;
+        yield* Effect.gen(function* () {
+          const checkpoint = yield* PolicyCheckpoint.PolicyCheckpoint;
+          const store = yield* VanatorStore.VanatorStore;
+
+          yield* store.setLevel(THREAD_ID, "full");
+
+          const askFiber = yield* checkpoint
+            .authorize({
+              threadId: THREAD_ID,
+              runId: RUN_ID,
+              nodeId: NODE_ID,
+              tool: "files_trash",
+              args: { paths: ["C:\\temp\\old.log", "C:\\temp\\notes.txt"] },
+            })
+            .pipe(Effect.forkChild);
+
+          const pendingCard = yield* Deferred.await(harness.pendingSignal);
+          expect(pendingCard.floorRule).toBe("files_trash_outside_workspace");
+          expect(pendingCard.summary).toContain("C:\\temp\\old.log");
+          expect(pendingCard.summary).toContain("C:\\temp\\notes.txt");
+
+          yield* checkpoint.answer({
+            threadId: THREAD_ID,
+            turnItemId: pendingCard.turnItemId,
+            answer: "approve",
+          });
+          yield* TestClock.adjust(Duration.millis(250));
+          expect((yield* Fiber.join(askFiber)).allowed).toBe(true);
+        }).pipe(Effect.provide(harness.fullLayer));
+      }),
+  );
 });

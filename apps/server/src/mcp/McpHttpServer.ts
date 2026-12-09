@@ -129,6 +129,9 @@ import {
   DesktopSnapshotTool,
   DesktopStandardToolkit,
 } from "./toolkits/desktop/tools.ts";
+import * as FilesTrashActions from "../vanator/files/FilesTrashActions.ts";
+import * as FilesHandlers from "./toolkits/files/handlers.ts";
+import { FilesTrashToolkit } from "./toolkits/files/tools.ts";
 import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
@@ -1741,6 +1744,11 @@ export const layerDesktopToolkit = Layer.mergeAll(
   layerDesktopImageRegistration,
 ).pipe(Layer.provide(DesktopActions.layer));
 
+export const layerFilesTrashToolkit = toolkitRegistration(
+  FilesTrashToolkit,
+  FilesHandlers.layer,
+).pipe(Layer.provide(FilesTrashActions.layer));
+
 /**
  * `McpServer` for in-process calls, which provide `McpInvocationContext`
  * around `callTool` as the auth middleware does for each /mcp request.
@@ -1787,6 +1795,7 @@ export const layerTools = Layer.mergeAll(
   layerIssuesToolkit,
   layerDeviceToolkit,
   layerDesktopToolkit,
+  layerFilesTrashToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
 );
