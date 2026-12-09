@@ -23222,10 +23222,7 @@
   "fa90077276c5bb67": "Muitas tentativas de login. Tente novamente em instantes.",
   "46a2d5b1e157584e": "Este endereço leva a um ambiente diferente do solicitado.",
   "f0face0d963440e2": "O login da sua organização é necessário novamente.",
-  "11cd9db8cefb881b": [
-    "Este dispositivo não conseguiu abrir o login da sua organização: ",
-    ["cause"]
-  ],
+  "85a8dafff498a305": "Este dispositivo não conseguiu abrir o login da sua organização.",
   "7acb7f8128704aa9": "Este aplicativo não consegue entrar pelo gateway de uma organização.",
   "64b7169beb12c745": "Digite o endereço HTTPS da máquina, sem caminho nem código de pareamento.",
   "356895e073d67f32": "O login foi concluído, mas este endereço não respondeu como um ambiente do T3 Code.",

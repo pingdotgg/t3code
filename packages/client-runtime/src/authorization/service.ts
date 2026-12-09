@@ -864,14 +864,20 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       let expiresAtEpochMs = input.expiresAtEpochMs;
       let renewAtEpochMs = expiresAtEpochMs - DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS;
       let now = yield* Clock.currentTimeMillis;
+      let retrying = false;
       // Past expiry the server has closed a T3 Connect socket. A direct socket stays open for
       // its session's whole renewal window, so it keeps retrying until a blocked credential.
       while (direct !== undefined || now < expiresAtEpochMs) {
-        // Both token reads reuse what is saved until it is due for renewal.
-        // The floor spaces out retries and keeps a wall-clock jump from spinning.
-        const floor = now < expiresAtEpochMs ? 5_000 : DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS;
+        // Both token reads reuse what is saved until it is due for renewal. The floor spaces
+        // out retries and keeps a wall-clock jump from spinning. A direct credential's own
+        // schedule is held back by a second at most: a short proxy lease is due within seconds.
+        const floor =
+          direct !== undefined && !retrying
+            ? 1_000
+            : now < expiresAtEpochMs
+              ? 5_000
+              : DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS;
         yield* Effect.sleep(Math.max(floor, renewAtEpochMs - now));
-        const current = { expiresAtEpochMs, renewAtEpochMs };
         const renewed = yield* (
           direct === undefined
             ? getDpopToken({ expectedEnvironmentId: input.expectedEnvironmentId }).pipe(
@@ -890,11 +896,19 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         ).pipe(
           Effect.withSpan("environment.authorization.renewSocket"),
           withRelayClientTracing,
+          Effect.asSome,
           // A relay blip retries until expiry; a blocked credential ends the loop.
-          Effect.catchTags({ ConnectionTransientError: () => Effect.succeed(current) }),
+          Effect.catchTags({ ConnectionTransientError: () => Effect.succeedNone }),
         );
-        if (renewed.expiresAtEpochMs >= expiresAtEpochMs)
-          ({ expiresAtEpochMs, renewAtEpochMs } = renewed);
+        retrying = Option.isNone(renewed);
+        // A proxy session's renewal can shorten its lease, so a direct credential's schedule is
+        // taken as saved. A T3 Connect token only ever moves later.
+        if (
+          Option.isSome(renewed) &&
+          (direct !== undefined || renewed.value.expiresAtEpochMs >= expiresAtEpochMs)
+        ) {
+          ({ expiresAtEpochMs, renewAtEpochMs } = renewed.value);
+        }
         now = yield* Clock.currentTimeMillis;
       }
     }),

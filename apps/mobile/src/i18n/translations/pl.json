@@ -15196,10 +15196,7 @@
   "fa90077276c5bb67": "Zbyt wiele prób logowania. Spróbuj ponownie za chwilę.",
   "46a2d5b1e157584e": "Ten adres prowadzi do innego środowiska niż żądane.",
   "f0face0d963440e2": "Logowanie Twojej organizacji jest ponownie wymagane.",
-  "11cd9db8cefb881b": [
-    "To urządzenie nie mogło otworzyć logowania Twojej organizacji: ",
-    ["cause"]
-  ],
+  "85a8dafff498a305": "To urządzenie nie mogło otworzyć logowania Twojej organizacji.",
   "7acb7f8128704aa9": "Ta aplikacja nie może zalogować się przez bramę organizacji.",
   "64b7169beb12c745": "Wpisz adres HTTPS maszyny, bez ścieżki i bez kodu parowania.",
   "356895e073d67f32": "Logowanie zostało zakończone, ale ten adres nie odpowiedział jako środowisko T3 Code.",

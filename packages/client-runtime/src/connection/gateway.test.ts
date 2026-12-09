@@ -11,7 +11,12 @@ import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as Persistence from "../platform/persistence.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import * as RpcHttp from "../rpc/http.ts";
-import type { ConnectionRegistration } from "./catalog.ts";
+import {
+  BearerConnectionCredential,
+  BearerConnectionProfile,
+  BearerConnectionRegistration,
+  type ConnectionRegistration,
+} from "./catalog.ts";
 import * as Connectivity from "./connectivity.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
 import * as ConnectionDriver from "./driver.ts";
@@ -23,6 +28,7 @@ import {
   normalizeGatewayOrigin,
   sweepGatewayProfiles,
 } from "./gateway.ts";
+import { BearerConnectionTarget } from "./model.ts";
 import * as Onboarding from "./onboarding.ts";
 import * as ConnectionProfileStore from "./profileStore.ts";
 import * as EnvironmentRegistry from "./registry.ts";
@@ -38,6 +44,8 @@ const RESUME_UNTIL = 12 * 60 * 60 * 1_000;
 function makeGateway(options?: {
   readonly proxySignIn?: { readonly version: number; readonly mode: string };
   readonly signIn?: "returned" | "cancelled";
+  /** An older server that can still be updated from this client. */
+  readonly outdated?: boolean;
 }) {
   const signedIn = new Map<string, boolean>();
   const requests: Array<{
@@ -47,6 +55,9 @@ function makeGateway(options?: {
     readonly body: string;
   }> = [];
   const discards = new Map<string, () => void>();
+  const listings: Array<() => void> = [];
+  let heldListing: Promise<void> | undefined;
+  let listed = 0;
   let opened = 0;
 
   const answer = (path: string): Response => {
@@ -56,9 +67,11 @@ function makeGateway(options?: {
         label: "Dev box",
         platform: { os: "linux", arch: "x64" },
         serverVersion: "0.0.0-test",
-        orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+        orchestrationProtocolVersion:
+          options?.outdated === true ? 1 : ORCHESTRATION_PROTOCOL_VERSION,
         capabilities: {
           repositoryIdentity: true,
+          ...(options?.outdated === true ? { serverSelfUpdate: "respawn" } : {}),
           ...(options?.proxySignIn === undefined ? {} : { proxySignIn: options.proxySignIn }),
         },
       });
@@ -105,7 +118,12 @@ function makeGateway(options?: {
       signedIn.delete(profileId);
       discards.get(profileId)?.();
     },
-    list: async () => [...signedIn.keys()],
+    list: async () => {
+      listed += 1;
+      listings.splice(0).forEach((started) => started());
+      await heldListing;
+      return [...signedIn.keys()];
+    },
     fetch: async (profileId, input, init = {}) => {
       const path = new URL(input instanceof Request ? input.url : input).pathname;
       requests.push({
@@ -133,6 +151,18 @@ function makeGateway(options?: {
     platform,
     requests,
     profiles: () => [...signedIn.keys()],
+    /** Makes the next listing wait, as one that is out to the platform does. */
+    holdListing: () => {
+      let release = () => {};
+      heldListing = new Promise<void>((resolve) => (release = resolve));
+      return () => {
+        heldListing = undefined;
+        release();
+      };
+    },
+    /** Resolves when a listing after the ones so far has started. */
+    nextListing: () => new Promise<void>((resolve) => listings.push(resolve)),
+    listings: () => listed,
     /** A profile a sign-in left behind before the app last quit. */
     leaveBehind: (profileId: string) => void signedIn.set(profileId, true),
     discarded: (profileId: string) =>
@@ -357,6 +387,67 @@ describe("signing in through a company gateway", () => {
       yield* Effect.promise(() => removed);
       assert.deepStrictEqual(gateway.profiles(), [underWay.profileId]);
       assert.deepStrictEqual(yield* SubscriptionRef.get(registry.entries), new Map());
+    }).pipe(Effect.provide(layerOnboarding(gateway)));
+  });
+
+  it.effect("keeps a sign-in that completes while the profiles are being listed", () => {
+    const gateway = makeGateway({ proxySignIn: { version: 1, mode: "optional" } });
+    return Effect.gen(function* () {
+      const onboarding = yield* Onboarding.ConnectionOnboarding;
+      const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+      const signIn = Option.getOrThrow(yield* begin());
+
+      // The sweep's listing is out to the platform when the sign-in is saved.
+      const release = gateway.holdListing();
+      const out = gateway.nextListing();
+      yield* sweepGatewayProfiles(registry.entries).pipe(Effect.forkScoped);
+      yield* Effect.promise(() => out);
+      yield* onboarding.completeGateway(signIn, { kind: "proxy" });
+      // The save is a change of its own, so a second listing follows the held one.
+      const settled = gateway.nextListing();
+      release();
+      yield* Effect.promise(() => settled);
+      assert.deepStrictEqual(gateway.profiles(), [signIn.profileId]);
+    }).pipe(Effect.provide(layerOnboarding(gateway)));
+  });
+
+  it.effect("sends no code to a new address that claims a saved machine, updatable or not", () => {
+    const gateway = makeGateway({ outdated: true });
+    return Effect.gen(function* () {
+      const onboarding = yield* Onboarding.ConnectionOnboarding;
+      const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+      // The machine is already saved, from another address.
+      yield* registry.register(
+        new BearerConnectionRegistration({
+          target: new BearerConnectionTarget({
+            environmentId: ENVIRONMENT_ID,
+            label: "Dev box",
+            connectionId: "bearer-lan",
+          }),
+          profile: new BearerConnectionProfile({
+            connectionId: "bearer-lan",
+            environmentId: ENVIRONMENT_ID,
+            label: "Dev box",
+            httpBaseUrl: "http://192.168.1.10:3773/",
+            wsBaseUrl: "ws://192.168.1.10:3773/",
+          }),
+          credential: new BearerConnectionCredential({ token: "paired-token" }),
+        }),
+      );
+
+      const refused = yield* onboarding
+        .beginGateway({ host: "box.corp.example" })
+        .pipe(Effect.flip);
+      assert.strictEqual(refused._tag, "ConnectionBlockedError");
+      assert.deepStrictEqual(gateway.profiles(), []);
+      // Named as the saved machine, the same outdated server is reached and can be updated.
+      const signIn = Option.getOrThrow(
+        yield* onboarding.beginGateway({
+          host: "box.corp.example",
+          expectedEnvironmentId: ENVIRONMENT_ID,
+        }),
+      );
+      assert.strictEqual(signIn.environmentId, ENVIRONMENT_ID);
     }).pipe(Effect.provide(layerOnboarding(gateway)));
   });
 

@@ -372,12 +372,12 @@ const beginGatewaySignIn = Effect.fn("clientRuntime.connection.onboarding.beginG
   // and a new address must not claim a machine saved from another one.
   const connectionId = bearerConnectionId(descriptor.environmentId, httpBaseUrl);
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+  const compatibility = orchestrationProtocolCompatibilityError(descriptor);
   const refusal =
     input.expectedEnvironmentId !== undefined &&
     descriptor.environmentId !== input.expectedEnvironmentId
       ? differentMachineError(descriptor.label)
-      : (orchestrationProtocolCompatibilityError(descriptor) ??
-        (input.expectedEnvironmentId !== undefined
+      : ((input.expectedEnvironmentId !== undefined
           ? null
           : yield* registry
               .assertKnownAddress({
@@ -396,8 +396,10 @@ const beginGatewaySignIn = Effect.fn("clientRuntime.connection.onboarding.beginG
                   }),
                 ),
               })
-              .pipe(Effect.as(null), Effect.catch(Effect.succeed))));
-  if (refusal !== null && refusal.serverUpdateRequired !== true) {
+              .pipe(Effect.as(null), Effect.catch(Effect.succeed))) ??
+        // An outdated server is still saved, so it can be updated from this client.
+        (compatibility?.serverUpdateRequired === true ? null : compatibility));
+  if (refusal !== null) {
     yield* discardGatewayProfile(platform, profileId);
     return yield* refusal;
   }

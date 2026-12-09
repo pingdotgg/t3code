@@ -23214,10 +23214,7 @@
   "fa90077276c5bb67": "Demasiados intentos de inicio de sesión. Vuelve a intentarlo en breve.",
   "46a2d5b1e157584e": "Esta dirección lleva a un entorno distinto del solicitado.",
   "f0face0d963440e2": "Se necesita de nuevo el inicio de sesión de tu organización.",
-  "11cd9db8cefb881b": [
-    "Este dispositivo no pudo abrir el inicio de sesión de tu organización: ",
-    ["cause"]
-  ],
+  "85a8dafff498a305": "Este dispositivo no pudo abrir el inicio de sesión de tu organización.",
   "7acb7f8128704aa9": "Esta aplicación no puede iniciar sesión a través de la pasarela de una organización.",
   "64b7169beb12c745": "Introduce la dirección HTTPS de la máquina, sin ruta ni código de emparejamiento.",
   "356895e073d67f32": "El inicio de sesión terminó, pero esta dirección no respondió como un entorno de T3 Code.",

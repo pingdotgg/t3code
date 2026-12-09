@@ -1019,6 +1019,52 @@ describe("RemoteEnvironmentAuthorization", () => {
     }),
   );
 
+  it.effect("renews a live socket's short proxy lease when it is due, not at its end", () =>
+    Effect.gen(function* () {
+      let markRenewed = () => {};
+      const renewed = new Promise<void>((resolve) => (markRenewed = resolve));
+      const connection = { connectionId: "gateway-1", httpBaseUrl: ENDPOINT.httpBaseUrl };
+      const harness = yield* makeHarness({
+        responses: [
+          () => {
+            markRenewed();
+            return accessToken("renewed-proxy-token");
+          },
+        ],
+        credentials: [
+          [
+            "gateway-1",
+            RemoteEnvironmentAuthorization.proxyCredential({
+              accessToken: "proxy-token",
+              issuedAtEpochMs: 0,
+              // What is left of the gateway's own sign-in when the session was issued.
+              expiresInSeconds: 10,
+              resumeUntilEpochMs: 43_200_000,
+              sessionId: "session-alice",
+              principalId: "principal-alice",
+            }),
+          ],
+        ],
+      });
+
+      yield* Effect.gen(function* () {
+        const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+        yield* remote
+          .renewDpopBeforeExpiry({
+            expectedEnvironmentId: ENVIRONMENT_ID,
+            expiresAtEpochMs: 10_000,
+            directConnection: connection,
+          })
+          .pipe(Effect.forkScoped);
+        // Due at eight seconds. At ten the host closes the socket.
+        yield* TestClock.adjust(7_999);
+        expect(harness.fetch.calls).toHaveLength(0);
+        yield* TestClock.adjust(1);
+        yield* Effect.promise(() => renewed);
+      }).pipe(Effect.scoped, Effect.provide(Layer.merge(harness.layer, TestClock.layer())));
+    }),
+  );
+
   it.effect("keeps renewing a direct socket after a failed renewal past token expiry", () =>
     Effect.gen(function* () {
       let markLoopRenewal = () => {};
@@ -1049,7 +1095,7 @@ describe("RemoteEnvironmentAuthorization", () => {
             directConnection: connection,
           })
           .pipe(Effect.forkScoped);
-        // The first try, at 5 s, is already past the token's expiry and fails.
+        // The first try, a second in, is already at the token's expiry and fails.
         yield* TestClock.adjust(5_000);
         // The host keeps a direct socket for its session's window, so the loop tries again.
         yield* TestClock.adjust(60_000);

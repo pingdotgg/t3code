@@ -151,17 +151,25 @@ export const probeGateway = Effect.fn("clientRuntime.connection.gateway.probe")(
   );
 });
 
-const platformError = (cause: unknown) =>
+const platformError = () =>
   new ConnectionBlockedError({
     reason: "configuration",
-    ...translatableDetail(
-      msg`This device could not open your organization's sign-in: ${{ cause: String(cause) }}`,
-    ),
+    ...translatableDetail(msg("This device could not open your organization's sign-in.")),
     hop: "device",
   });
 
+// What the platform threw stays in the log; the person gets a sentence that is ours.
+const fromPlatform = <A>(run: () => Promise<A>) =>
+  Effect.promise(run).pipe(
+    Effect.catchDefect((cause) =>
+      Effect.logWarning("A gateway sign-in step failed on this platform.", { cause }).pipe(
+        Effect.andThen(Effect.fail(platformError())),
+      ),
+    ),
+  );
+
 export const beginGatewayProfile = (platform: GatewayPlatform, origin: string) =>
-  Effect.tryPromise({ try: () => platform.begin(origin), catch: platformError }).pipe(
+  fromPlatform(() => platform.begin(origin)).pipe(
     Effect.tap((profileId) => Effect.sync(() => provisionalProfileIds.add(profileId))),
   );
 
@@ -169,7 +177,7 @@ export const presentGatewaySignIn = (
   platform: GatewayPlatform,
   profileId: string,
   returnUrl: string,
-) => Effect.tryPromise({ try: () => platform.present(profileId, returnUrl), catch: platformError });
+) => fromPlatform(() => platform.present(profileId, returnUrl));
 
 /** The profile now belongs to a saved route, which the sweep reads from the registry. */
 export const commitGatewayProfile = (httpBaseUrl: string, profileId: string) =>
@@ -199,30 +207,34 @@ export const sweepGatewayProfiles = Effect.fn("clientRuntime.connection.gateway.
 ) {
   const platform = Option.getOrUndefined(yield* GatewayAccess);
   if (platform === undefined) return;
+  const ownedBy = (entries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>) =>
+    [...entries.values()]
+      .flatMap(connectionRoutes)
+      .flatMap((route) => {
+        const profile = Option.getOrUndefined(route.profile);
+        return profile?._tag === "BearerConnectionProfile" && profile.gateway !== undefined
+          ? [profile.gateway.profileId]
+          : [];
+      })
+      .sort();
   yield* SubscriptionRef.changes(saved).pipe(
-    Stream.map((entries) =>
-      [...entries.values()]
-        .flatMap(connectionRoutes)
-        .flatMap((route) => {
-          const profile = Option.getOrUndefined(route.profile);
-          return profile?._tag === "BearerConnectionProfile" && profile.gateway !== undefined
-            ? [profile.gateway.profileId]
-            : [];
-        })
-        .sort(),
-    ),
+    Stream.map(ownedBy),
     Stream.changesWith((a, b) => a.join("\n") === b.join("\n")),
-    Stream.runForEach((owned) =>
+    Stream.runForEach(() =>
       Effect.promise(() => platform.list()).pipe(
-        Effect.flatMap((profileIds) =>
-          Effect.forEach(
+        // Ownership is read after the listing returns, never before: a sign-in completed while
+        // it was out is saved before it stops being provisional, so it is one or the other here.
+        Effect.zip(SubscriptionRef.get(saved)),
+        Effect.flatMap(([profileIds, entries]) => {
+          const owned = new Set(ownedBy(entries));
+          return Effect.forEach(
             profileIds.filter(
-              (profileId) => !owned.includes(profileId) && !provisionalProfileIds.has(profileId),
+              (profileId) => !owned.has(profileId) && !provisionalProfileIds.has(profileId),
             ),
             (profileId) => discardGatewayProfile(platform, profileId),
             { discard: true },
-          ),
-        ),
+          );
+        }),
         Effect.catchDefect((cause) =>
           Effect.logWarning("Could not list gateway sign-in profiles.", { cause }),
         ),

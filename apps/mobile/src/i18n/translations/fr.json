@@ -14154,10 +14154,7 @@
   "fa90077276c5bb67": "Trop de tentatives de connexion. Réessayez dans un instant.",
   "46a2d5b1e157584e": "Cette adresse mène à un autre environnement que celui demandé.",
   "f0face0d963440e2": "La connexion de votre organisation est de nouveau nécessaire.",
-  "11cd9db8cefb881b": [
-    "Cet appareil n’a pas pu ouvrir la connexion de votre organisation : ",
-    ["cause"]
-  ],
+  "85a8dafff498a305": "Cet appareil n’a pas pu ouvrir la connexion de votre organisation.",
   "7acb7f8128704aa9": "Cette application ne peut pas se connecter via la passerelle d’une organisation.",
   "64b7169beb12c745": "Saisissez l’adresse HTTPS de la machine, sans chemin ni code d’appairage.",
   "356895e073d67f32": "La connexion est terminée, mais cette adresse n’a pas répondu comme un environnement T3 Code.",

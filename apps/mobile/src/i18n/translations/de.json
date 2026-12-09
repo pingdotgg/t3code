@@ -14147,10 +14147,7 @@
   "fa90077276c5bb67": "Zu viele Anmeldeversuche. Versuche es gleich noch einmal.",
   "46a2d5b1e157584e": "Diese Adresse führt zu einer anderen Umgebung als der angeforderten.",
   "f0face0d963440e2": "Die Anmeldung deiner Organisation ist erneut erforderlich.",
-  "11cd9db8cefb881b": [
-    "Dieses Gerät konnte die Anmeldung deiner Organisation nicht öffnen: ",
-    ["cause"]
-  ],
+  "85a8dafff498a305": "Dieses Gerät konnte die Anmeldung deiner Organisation nicht öffnen.",
   "7acb7f8128704aa9": "Diese App kann sich nicht über das Gateway einer Organisation anmelden.",
   "64b7169beb12c745": "Gib die HTTPS-Adresse des Rechners ein, ohne Pfad und ohne Kopplungscode.",
   "356895e073d67f32": "Die Anmeldung wurde abgeschlossen, aber diese Adresse hat nicht als T3 Code-Umgebung geantwortet.",
