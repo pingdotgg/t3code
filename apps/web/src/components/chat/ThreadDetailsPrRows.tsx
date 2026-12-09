@@ -14,7 +14,7 @@ import {
   threadPullRequestKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { useMessages } from "gt-react";
-import { useState, type ComponentProps, type MouseEvent as ReactMouseEvent } from "react";
+import type { ComponentProps, MouseEvent as ReactMouseEvent } from "react";
 
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
@@ -28,6 +28,7 @@ import { useProjects } from "~/state/entities";
 import { useEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { setThreadDetailsExpanded, useThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
 
 import { useOpenPrLink } from "../../lib/openPullRequestLink";
 import {
@@ -100,7 +101,7 @@ function ThreadDetailsPrRows({
   canEditWatch: boolean;
   onOpenLink: (event: ReactMouseEvent<HTMLElement>, url: string) => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const expanded = useThreadDetailsExpanded(threadRef, "pullRequests");
   const watch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: true });
   const stopWatching = (link: ThreadPullRequestLink | null) =>
     !canEditWatch || link?.watch === undefined
@@ -147,7 +148,7 @@ function ThreadDetailsPrRows({
       <ThreadDetailsMoreButton
         expanded={expanded}
         remaining={rest.length}
-        onToggle={() => setExpanded(!expanded)}
+        onToggle={() => setThreadDetailsExpanded(threadRef, "pullRequests", !expanded)}
       />
     </>
   );

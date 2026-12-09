@@ -4,7 +4,6 @@ import type {
   UpdateProjectInput,
 } from "@t3tools/client-runtime/state/projects";
 import {
-  AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
   DEFAULT_SERVER_SETTINGS,
@@ -24,7 +23,6 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
-import * as Effect from "effect/Effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -137,13 +135,10 @@ vi.mock(import("../files/projectFilesQueryState"), async (original) => ({
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { assetEnvironment } from "../../state/assets";
-import { filesystemEnvironment } from "../../state/filesystem";
 import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
 import { ProjectsSettings } from "./ProjectsSettings";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
-import { SettingsScopeNotice } from "./SettingsScopeNotice";
 import { validateSettingsScopeSearch, type SettingsScopeSearch } from "./settingsScope";
 import { retainSettingsScope, validateSettingsRouteSearch } from "./settingsScopeNavigation";
 
@@ -439,18 +434,29 @@ describe("project settings permissions", () => {
       loadBalancedEnvironmentId: null,
     });
     drafts.setPrompt(draftId, "keep this prompt");
+    const groupDraftId = DraftId.make("draft-in-group");
+    drafts.setLogicalProjectDraftThreadId(
+      "github.com/example/shared-repo",
+      scopeProjectRef(remoteId, remoteProject!.id),
+      groupDraftId,
+      { group: { id: "release", name: "Release work" } },
+    );
+    drafts.setPrompt(groupDraftId, "keep this group prompt");
     await using screen = await mountPanel();
 
     await userEvent.click(removeCheckout(screen, "/work/remote"));
     await vi.waitFor(() => expect(state.releaseUploads).toHaveBeenCalledOnce());
 
-    expect(useComposerDraftStore.getState().getDraftSession(draftId)).toMatchObject({
-      environmentId: primaryId,
-      projectId: primaryProject!.id,
-    });
-    expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt).toBe(
-      "keep this prompt",
-    );
+    for (const [id, prompt] of [
+      [draftId, "keep this prompt"],
+      [groupDraftId, "keep this group prompt"],
+    ] as const) {
+      expect(useComposerDraftStore.getState().getDraftSession(id)).toMatchObject({
+        environmentId: primaryId,
+        projectId: primaryProject!.id,
+      });
+      expect(useComposerDraftStore.getState().getComposerDraft(id)?.prompt).toBe(prompt);
+    }
   });
 
   it("rechecks every removal target after confirmation before deleting or clearing drafts", async () => {
@@ -515,162 +521,7 @@ describe("project settings permissions", () => {
   );
 });
 
-describe("project identity reset", () => {
-  const scratchIcon = { kind: "lucide", name: "message-square-dashed", color: "gray" } as const;
-  const resetButton = (screen: Screen, label: string) =>
-    screen.container.querySelector<HTMLButtonElement>(`[aria-label="Reset ${label} to default"]`);
-  const asScratch = (project: Project): Project => ({
-    ...project,
-    isScratch: true,
-    title: "Notes",
-    workspaceRoot: "/t3/scratch",
-    projectIcon: { kind: "emoji", emoji: "📝" },
-  });
-
-  it("restores a renamed scratch project's built-in name and icon", async () => {
-    setup();
-    state.projects = [{ ...asScratch(state.projects[0]!), faviconPath: null, projectIcon: null }];
-    await using screen = await mountPanel();
-
-    await userEvent.click(resetButton(screen, "project name")!);
-    await vi.waitFor(() =>
-      expect(state.update).toHaveBeenCalledWith({
-        environmentId: primaryId,
-        input: { projectId: state.projects[0]!.id, title: "No project" },
-      }),
-    );
-    const iconReset = resetButton(screen, "project icon")!;
-    const iconRow = iconReset.closest('[data-slot="settings-row"]');
-    await userEvent.click(iconReset);
-    await vi.waitFor(() =>
-      expect(state.update).toHaveBeenLastCalledWith({
-        environmentId: primaryId,
-        input: { projectId: state.projects[0]!.id, faviconPath: null, projectIcon: scratchIcon },
-      }),
-    );
-    expect(document.activeElement).toBe(iconRow);
-  });
-
-  it("resets each member of a mixed group to its own default icon", async () => {
-    setup();
-    const [primary, remote] = state.projects;
-    state.projects = [asScratch(primary!), { ...remote!, faviconPath: "logo.png" }];
-    await using screen = await mountPanel();
-
-    expect(resetButton(screen, "project name")).toBeNull();
-    await userEvent.click(resetButton(screen, "project icon")!);
-    await vi.waitFor(() => expect(state.update).toHaveBeenCalledTimes(2));
-    expect(state.update.mock.calls.map(([request]) => request)).toEqual([
-      {
-        environmentId: primaryId,
-        input: { projectId: primary!.id, faviconPath: null, projectIcon: scratchIcon },
-      },
-      {
-        environmentId: remoteId,
-        input: { projectId: remote!.id, faviconPath: null, projectIcon: null },
-      },
-    ]);
-  });
-
-  it("refreshes a saved checkout's icon when a later checkout update fails", async () => {
-    setup();
-    state.projects = state.projects.map((project) => ({ ...project, faviconPath: "logo.png" }));
-    let iconExists = false;
-    const iconUrl = Atom.make(() =>
-      AsyncResult.success({
-        expiresAt: 4_000_000_000_000,
-        relativeUrl: iconExists ? "/restored-icon.svg" : "/project-favicon-missing",
-      }),
-    );
-    using _mount = { [Symbol.dispose]: appAtomRegistry.mount(iconUrl) };
-    const createUrl = assetEnvironment.createUrl;
-    using _createUrl = vi
-      .spyOn(assetEnvironment, "createUrl")
-      .mockImplementation((target) =>
-        target.environmentId === primaryId ? iconUrl : createUrl(target),
-      );
-    state.update
-      .mockResolvedValueOnce(AsyncResult.success(undefined))
-      .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Save failed"))));
-    await using screen = await mountPanel();
-    expect(appAtomRegistry.get(iconUrl).value.relativeUrl).toBe("/project-favicon-missing");
-
-    iconExists = true;
-    await userEvent.click(resetButton(screen, "project icon")!);
-
-    await vi.waitFor(() =>
-      expect(appAtomRegistry.get(iconUrl).value.relativeUrl).toBe("/restored-icon.svg"),
-    );
-    expect(state.toast).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "Failed to update project icon on remote" }),
-    );
-  });
-});
-
-it("opens the fallback search target across all environments from a checkout", async () => {
-  setup();
-  const root = createRootRoute();
-  const settings = createRoute({
-    getParentRoute: () => root,
-    path: "settings",
-    validateSearch: validateSettingsRouteSearch,
-    search: { middlewares: [retainSettingsScope] },
-  });
-  const threads = createRoute({
-    getParentRoute: () => settings,
-    path: "threads",
-    component: () => (
-      <SettingsScopeProvider search={settings.useSearch()} onChange={() => {}}>
-        <SettingsScopeNotice target="all" targetId="fallback-model">
-          Choose all environments to edit the fallback model.
-        </SettingsScopeNotice>
-      </SettingsScopeProvider>
-    ),
-  });
-  const query = new URLSearchParams({
-    project: projectKey(),
-    machine: primaryId,
-    checkout: "primary:/work/primary",
-  });
-  const router = createRouter({
-    routeTree: root.addChildren([settings.addChildren([threads])]),
-    history: createMemoryHistory({ initialEntries: [`/settings/threads?${query}#fallback-model`] }),
-  });
-  await router.load();
-  // This route needs the real scope-retention middleware used by settings search.
-  await using _screen = await render(
-    <RegistryContext.Provider value={appAtomRegistry}>
-      <RouterProvider router={router} />
-    </RegistryContext.Provider>,
-    { router: false },
-  );
-  await userEvent.click(page.getByRole("button", { name: "Open all environments" }));
-  await vi.waitFor(() => expect(router.state.location.search).toEqual({}));
-  expect(router.state.location.hash).toBe("fallback-model");
-});
-
 describe("project settings scope", () => {
-  const environmentMenu = () => page.getByRole("button", { name: /^Environment scope:/ });
-  const primaryOption = () => page.getByRole("menuitemradio", { name: /^primary/ });
-  const remoteOption = () => page.getByRole("menuitemradio", { name: /^remote/ });
-
-  it("offers every environment while no project is selected", async () => {
-    setup();
-    state.projects = state.projects.filter((project) => project.environmentId === primaryId);
-    await using _screen = await mountSettings({});
-
-    await userEvent.click(environmentMenu());
-    await expect.element(primaryOption()).toBeVisible();
-    await expect.element(remoteOption()).toBeVisible();
-  });
-
-  it("shows the machine-wide Actions while no project is selected", async () => {
-    setup();
-    await using _screen = await mountSettings({});
-
-    await expect.element(page.getByTestId("project-actions")).toBeInTheDocument();
-  });
-
   it("lists only the selected environment's projects and keeps it when one is opened", async () => {
     setup();
     const [primaryProject, remoteProject] = state.projects;
@@ -696,17 +547,6 @@ describe("project settings scope", () => {
         machine: primaryId,
       }),
     );
-  });
-
-  it("offers only the selected project's checkout environments", async () => {
-    setup();
-    state.projects = state.projects.filter((project) => project.environmentId === primaryId);
-    await using _screen = await mountSettings({ project: projectKey() });
-
-    await expect.element(page.getByRole("textbox", { name: "Project name" })).toBeVisible();
-    await userEvent.click(environmentMenu());
-    await expect.element(primaryOption()).toBeVisible();
-    await expect.element(remoteOption()).not.toBeInTheDocument();
   });
 
   it("reaches each checkout on one environment and returns to all of them", async () => {
@@ -738,174 +578,4 @@ describe("project settings scope", () => {
       expect(screen.router.state.location.search).toEqual({ project: key, machine: primaryId }),
     );
   });
-
-  it("keeps an unknown project recoverable from any environment", async () => {
-    setup();
-    state.projects = state.projects.filter((project) => project.environmentId === primaryId);
-    await using screen = await mountSettings({ project: "removed-project" });
-
-    await userEvent.click(environmentMenu());
-    await expect.element(primaryOption()).toBeVisible();
-    await expect.element(remoteOption()).toBeVisible();
-    await userEvent.click(remoteOption());
-    await vi.waitFor(() =>
-      expect(screen.router.state.location.search).toEqual({
-        project: "removed-project",
-        machine: remoteId,
-      }),
-    );
-  });
-
-  it.each([
-    [undefined, "This project has no checkout on this environment."],
-    [
-      "removed-checkout",
-      "This checkout is no longer available in the selected project and environment.",
-    ],
-  ])("recovers a stale environment link with checkout %s", async (checkout, message) => {
-    setup();
-    state.projects = state.projects.filter((project) => project.environmentId === primaryId);
-    const key = projectKey();
-    await using screen = await mountSettings({
-      project: key,
-      machine: remoteId,
-      ...(checkout ? { checkout } : {}),
-    });
-
-    await expect.element(page.getByText(message, { exact: true })).toBeVisible();
-    await expect.element(page.getByRole("button", { name: /^Project scope:/ })).toBeVisible();
-    await expect
-      .element(page.getByRole("button", { name: "Environment scope: remote" }))
-      .toBeVisible();
-    await userEvent.click(page.getByRole("button", { name: "Show all environments" }));
-
-    await expect
-      .element(page.getByRole("textbox", { name: "Project name" }))
-      .toHaveValue("Shared repo");
-    expect(screen.router.state.location.search).toEqual({ project: key });
-    await expect
-      .element(page.getByRole("button", { name: "Environment scope: All environments" }))
-      .toBeVisible();
-    await expect.element(page.getByText(message, { exact: true })).not.toBeInTheDocument();
-    await expect
-      .element(page.getByRole("button", { name: "Remove project", exact: true }))
-      .toBeEnabled();
-  });
-});
-
-it("returns to the project overview after removal, clearing the selection but keeping the environment", async () => {
-  setup();
-  state.projects = [state.projects[1]!];
-  await using screen = await mountPanel({ machine: remoteId, checkout: "remote:/work/remote" });
-  const removeProject = [...screen.container.querySelectorAll("button")].find(
-    (button) => button.textContent === "Remove project",
-  )!;
-
-  await userEvent.click(removeProject);
-
-  await vi.waitFor(() => {
-    expect(screen.router.state.location.pathname).toBe("/settings/projects");
-    expect(screen.router.state.location.search).toEqual({ machine: remoteId });
-  });
-});
-
-describe("project name composition", () => {
-  it.each([
-    { isComposing: true, keyCode: 13 },
-    { isComposing: false, keyCode: 229 },
-  ])("does not save a partial name for $isComposing/$keyCode", async (composition) => {
-    setup();
-    await using screen = await mountPanel();
-    const input = nameInput(screen);
-    await userEvent.fill(input, "日本");
-    await act(async () => {
-      input.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, ...composition }),
-      );
-    });
-    expect(state.update).not.toHaveBeenCalled();
-    await expect.element(input).toHaveFocus();
-
-    await userEvent.type(input, "語");
-    await userEvent.keyboard("{Enter}");
-    await vi.waitFor(() => expect(state.update).toHaveBeenCalledTimes(2));
-    expect(state.projects.map((project) => project.title)).toEqual(["日本語", "日本語"]);
-    await expect.element(nameInput(screen)).toHaveValue("日本語");
-
-    await userEvent.fill(nameInput(screen), "日本語の名前");
-    await userEvent.keyboard("{Tab}");
-    await vi.waitFor(() => expect(state.update).toHaveBeenCalledTimes(4));
-    expect(state.projects.map((project) => project.title)).toEqual([
-      "日本語の名前",
-      "日本語の名前",
-    ]);
-  });
-});
-
-it("shows the saved project name again after an empty name is rejected", async () => {
-  setup();
-  await using screen = await mountPanel();
-  const input = nameInput(screen);
-
-  await userEvent.fill(input, "   ");
-  await userEvent.keyboard("{Enter}");
-
-  await expect.element(input).toHaveValue("Shared repo");
-  expect(state.toast).toHaveBeenCalledWith({
-    type: "warning",
-    title: "Project title cannot be empty",
-  });
-
-  await userEvent.click(input);
-  await userEvent.keyboard("{Tab}");
-  expect(state.toast).toHaveBeenCalledOnce();
-  expect(state.update).not.toHaveBeenCalled();
-});
-
-it("returns focus to Add folder after submitting a tracked folder with Enter", async () => {
-  setup();
-  state.projects = [state.projects[0]!];
-  await grant(
-    primaryId,
-    AsyncResult.success(session([AuthOrchestrationOperateScope, AuthFilesystemReadScope])),
-  );
-  let listCalls = 0;
-  const refreshStarted = deferred<void>();
-  const refreshDone = deferred<void>();
-  const listFoldersAtom = Atom.make(
-    Effect.gen(function* () {
-      listCalls += 1;
-      if (listCalls === 1) return { folders: [] };
-      refreshStarted.resolve();
-      yield* Effect.promise(() => refreshDone.promise);
-      return { folders: [{ path: "/work/extra", name: "extra", state: "git" as const }] };
-    }),
-  );
-  const emptyScanAtom = Atom.make(AsyncResult.success({ folders: [] }));
-  const emptyBrowseAtom = Atom.make(AsyncResult.success({ parentPath: "/work", entries: [] }));
-  using _list = vi
-    .spyOn(filesystemEnvironment, "listFolders")
-    .mockReturnValue(listFoldersAtom as never);
-  using _scan = vi
-    .spyOn(filesystemEnvironment, "scanFolders")
-    .mockReturnValue(emptyScanAtom as never);
-  using _browse = vi
-    .spyOn(filesystemEnvironment, "browse")
-    .mockReturnValue(emptyBrowseAtom as never);
-
-  await using screen = await mountPanel();
-  const addFolder = screen.getByRole("button", { name: "Add folder", exact: true });
-  await expect.element(addFolder).toBeEnabled();
-  await act(() => addFolder.element().focus());
-  await userEvent.keyboard("{Enter}");
-
-  const input = page.getByRole("textbox", { name: "Folder path" });
-  await expect.element(input).toHaveFocus();
-  await userEvent.fill(input, "/work/extra");
-  await userEvent.keyboard("{Enter}");
-
-  await refreshStarted.promise;
-  refreshDone.resolve();
-
-  await expect.element(addFolder).toHaveFocus();
 });

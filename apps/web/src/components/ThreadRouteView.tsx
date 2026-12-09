@@ -4,11 +4,12 @@ import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { Link, Navigate, useNavigate } from "@tanstack/react-router";
+import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
 import { T, useMessages } from "gt-react";
 import { useEffect, useState } from "react";
 
 import ChatView from "./ChatView";
+import { PoppedOutThreadState } from "./ThreadPopoutHost";
 import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundThread";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
@@ -16,11 +17,8 @@ import { SidebarInset } from "./ui/sidebar";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { useOffShellThreadVisibility } from "../lib/archivedThreadsState";
-import {
-  useAnyEnvironmentHiding,
-  useEnvironmentThreadRefs,
-  useQuietThreadShell,
-} from "../state/entities";
+import { useThreadPopout } from "../threadPopoutStore";
+import { useAnyEnvironmentHiding, useQuietThreadShell } from "../state/entities";
 import { environmentUnreachableAtom } from "../state/presentation";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useEnvironmentShellStatus } from "../state/shell";
@@ -29,6 +27,7 @@ import {
   buildThreadRouteParams,
   isThreadRouteSnapshotAuthoritative,
   resolveThreadRouteRenderState,
+  type ThreadRouteRenderState,
   type ThreadRouteTarget,
 } from "../threadRoutes";
 
@@ -51,6 +50,29 @@ export function useOpenThreadFamily(threadRef: ScopedThreadRef | null, missing: 
 }
 
 /**
+ * The load error of an unloaded thread, or null. Each retry clears the error while it runs, so
+ * the failure stays until a retry succeeds or the thread changes.
+ */
+export function useThreadLoadFailure(
+  threadRef: ScopedThreadRef | null,
+  renderState: ThreadRouteRenderState,
+  error: Option.Option<string>,
+): string | null {
+  const key = threadRef === null ? null : scopedThreadKey(threadRef);
+  const [last, setLast] = useState<{ key: string; error: string } | null>(null);
+  const next =
+    renderState === "failed" && key !== null && Option.isSome(error)
+      ? last?.key === key && last.error === error.value
+        ? last
+        : { key, error: error.value }
+      : renderState === "loading" && last?.key === key
+        ? last
+        : null;
+  if (next !== last) setLast(next);
+  return next?.error ?? null;
+}
+
+/**
  * Unkeyed so navigating between server threads reuses one ChatView. Rendered by the `_chat`
  * layout, since an element only survives a route swap when the same parent renders it. Draft
  * promotion runs in the draft store; this only follows the redirect it leaves behind.
@@ -64,7 +86,8 @@ export function ThreadRouteView({
   background?: boolean;
 }) {
   const navigate = useNavigate();
-  const messages = useMessages();
+  // Matches still name the thread being left while a navigation away from it loads.
+  const navigating = useRouterState({ select: (state) => state.isLoading });
   const draftId = target.kind === "draft" ? target.draftId : null;
   const draftSession = useComposerDraftStore((store) =>
     draftId === null ? null : store.getDraftSession(draftId),
@@ -74,8 +97,9 @@ export function ThreadRouteView({
   );
   const serverThreadRef = target.kind === "server" ? target.threadRef : null;
   const serverThreadShell = useQuietThreadShell(serverThreadRef);
+  // One view per thread: its own window has the chat, so this one offers the way back.
+  const poppedOut = useThreadPopout(serverThreadRef) !== undefined;
   const shellStatus = useEnvironmentShellStatus(serverThreadRef?.environmentId ?? null);
-  const environmentThreadRefs = useEnvironmentThreadRefs(serverThreadRef?.environmentId ?? null);
   const environmentUnreachable = useAtomValue(
     environmentUnreachableAtom(serverThreadRef?.environmentId ?? null),
   );
@@ -103,9 +127,6 @@ export function ThreadRouteView({
   if (nextHandoffKey !== handoffKey) {
     setHandoffKey(nextHandoffKey);
   }
-  const environmentHasDraftThreads = useComposerDraftStore((store) =>
-    serverThreadRef ? store.hasDraftThreadsInEnvironment(serverThreadRef.environmentId) : false,
-  );
   // Until the shell lists the thread, its own load (HTTP, then the socket)
   // decides whether it exists. Keep waiting on the shell while a local draft
   // exists: `promotedTo` is set before `thread.create` lands on the server.
@@ -119,7 +140,6 @@ export function ThreadRouteView({
   );
   useOpenThreadFamily(serverThreadRef, bootstrapComplete && unlistedThreadRef !== null);
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
-  const unlistedThreadError = Option.getOrNull(unlistedThreadDetail.error);
   const hidingAnywhere = useAnyEnvironmentHiding();
   const draftRedirectShell = useQuietThreadShell(draftRedirect ?? null);
   const hiddenByTagFilter = serverThreadRef !== null && hiddenKeys.has(threadKey(serverThreadRef));
@@ -132,6 +152,11 @@ export function ThreadRouteView({
     draftThreadExists: draftThread !== null,
     environmentUnreachable,
   });
+  const loadFailure = useThreadLoadFailure(
+    unlistedThreadRef,
+    renderState,
+    unlistedThreadDetail.error,
+  );
   const serverThreadKey = serverThreadRef === null ? null : scopedThreadKey(serverThreadRef);
   const [openedServerThreadKey, setOpenedServerThreadKey] = useState<string | null>(null);
   const nextOpenedServerThreadKey =
@@ -150,7 +175,6 @@ export function ThreadRouteView({
     (serverThreadShell?.deletedAt != null ||
       unlistedThreadDetail.status === "deleted" ||
       Option.getOrNull(unlistedThreadDetail.data)?.thread.deletedAt != null);
-  const environmentHasAnyThreads = environmentThreadRefs.length > 0 || environmentHasDraftThreads;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears pending file drops and navigates the router home once a server thread is confirmed missing
   useEffect(() => {
@@ -160,7 +184,8 @@ export function ThreadRouteView({
     if ((bootstrapComplete && renderState === "missing") || confirmedOpenThreadDeleted) {
       const { clearPendingFileDropsForThread } = useSidebarPendingFileDropStore.getState();
       clearPendingFileDropsForThread(target.threadRef);
-      if ((environmentHasAnyThreads || confirmedOpenThreadDeleted) && !background) {
+      // A navigation under way, such as archive opening the project's draft, is not replaced.
+      if (!background && !navigating) {
         void navigate({ to: "/", replace: true });
       }
     }
@@ -168,8 +193,8 @@ export function ThreadRouteView({
     background,
     bootstrapComplete,
     confirmedOpenThreadDeleted,
-    environmentHasAnyThreads,
     navigate,
+    navigating,
     renderState,
     target,
   ]);
@@ -234,15 +259,17 @@ export function ThreadRouteView({
     // Missing/deleted redirect is handled by the effect above; never mount or flash unavailable.
   } else if (hiddenByTagFilter) {
     redirect = <Navigate to="/" replace />;
+  } else if (loadFailure !== null) {
+    view = <ThreadLoadFailedState error={loadFailure} />;
   } else if (offShellVisibility.blocked) {
     // Keep transcript closed on lookup failure; redirect only after an authoritative check excludes it.
     if (offShellVisibility.error !== null) {
-      view = (
-        <ThreadUnavailableState description={threadErrorText(offShellVisibility.error, messages)} />
-      );
+      view = <ThreadLoadFailedState error={offShellVisibility.error} />;
     } else if (bootstrapComplete && !offShellVisibility.pending) {
       redirect = <Navigate to="/" replace />;
     }
+  } else if (poppedOut) {
+    view = <PoppedOutThreadState threadRef={target.threadRef} />;
   } else if (renderState === "ready" || (renderState === "loading" && serverThreadShell !== null)) {
     view = (
       <ChatView
@@ -252,8 +279,6 @@ export function ThreadRouteView({
         routeKind="server"
       />
     );
-  } else if (renderState === "loading" && bootstrapComplete && unlistedThreadError !== null) {
-    view = <ThreadUnavailableState description={threadErrorText(unlistedThreadError, messages)} />;
   }
 
   return (
@@ -269,14 +294,15 @@ export function ThreadRouteView({
   );
 }
 
-function ThreadUnavailableState({ description }: { readonly description: string }) {
+function ThreadLoadFailedState({ error }: { error: string }) {
+  const messages = useMessages();
   return (
     <Empty className="flex-1">
       <EmptyHeader>
         <EmptyTitle>
-          <T>Thread unavailable</T>
+          <T>Could not load this thread</T>
         </EmptyTitle>
-        <EmptyDescription>{description}</EmptyDescription>
+        <EmptyDescription>{threadErrorText(error, messages)}</EmptyDescription>
       </EmptyHeader>
     </Empty>
   );

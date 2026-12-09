@@ -21,7 +21,7 @@ type DraftThreadRouteState = {
   promotedTo?: ScopedThreadRef | null;
 };
 
-export type ThreadRouteRenderState = "loading" | "ready" | "missing" | "unreachable";
+export type ThreadRouteRenderState = "loading" | "ready" | "missing" | "unreachable" | "failed";
 
 export function isThreadRouteSnapshotAuthoritative(
   status: EnvironmentShellStatus | null | undefined,
@@ -59,9 +59,11 @@ export function resolveThreadRouteRenderState(input: {
   if (input.serverThreadExists || input.unlistedThreadDetail.status === "deleted") {
     return "missing";
   }
-  return unlistedProjection !== null && unlistedProjection.thread.deletedAt !== null
-    ? "missing"
-    : "loading";
+  // Shell membership can lag a new thread; its detail decides.
+  if (unlistedProjection === null) {
+    return Option.isSome(input.unlistedThreadDetail.error) ? "failed" : "loading";
+  }
+  return unlistedProjection.thread.deletedAt !== null ? "missing" : "loading";
 }
 
 export function buildThreadRouteParams(ref: ScopedThreadRef): {

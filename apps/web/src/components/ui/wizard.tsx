@@ -16,9 +16,7 @@ export function WizardPopup({
 }) {
   return (
     <DialogPopup {...props} className={size === "wide" ? "max-w-3xl" : "max-w-xl"}>
-      <ScrollArea className="*:data-[slot=scroll-area-scrollbar]:data-[orientation=vertical]:my-4">
-        <div className="flex min-h-0 flex-col">{children}</div>
-      </ScrollArea>
+      <div className="flex min-h-0 flex-col overflow-x-clip">{children}</div>
     </DialogPopup>
   );
 }
@@ -150,12 +148,13 @@ export function WizardPanel({
   return (
     <div
       data-slot="dialog-panel"
-      className={cn(
-        "min-w-0 space-y-4 bg-background/80 px-6 py-5 ring-1 ring-black/5 dark:bg-white/2 dark:ring-white/5",
-        className,
-      )}
+      className="flex min-h-0 min-w-0 flex-col bg-background/80 ring-1 ring-black/5 dark:bg-white/2 dark:ring-white/5"
     >
-      <AnimatedHeight holdHeight={holdHeight}>{children}</AnimatedHeight>
+      <ScrollArea>
+        <div className={cn("px-6 py-5", className)}>
+          <AnimatedHeight holdHeight={holdHeight}>{children}</AnimatedHeight>
+        </div>
+      </ScrollArea>
     </div>
   );
 }

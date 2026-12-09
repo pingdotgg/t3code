@@ -1,4 +1,3 @@
-import * as Option from "effect/Option";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
@@ -16,6 +15,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { Trash2Icon, XIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { useClosedViewStore } from "../../closedViewStore";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { ComposerHandleContext } from "../../composerHandleContext";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -41,9 +41,11 @@ import {
   isThreadRouteSnapshotAuthoritative,
   resolveThreadRouteRenderState,
 } from "../../threadRoutes";
-import { useOpenThreadFamily } from "../ThreadRouteView";
+import { useOpenThreadFamily, useThreadLoadFailure } from "../ThreadRouteView";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useThreadPopout } from "../../threadPopoutStore";
 import ChatView from "../ChatView";
+import { PoppedOutThreadState } from "../ThreadPopoutHost";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { BackgroundThreadContext } from "./backgroundThread";
@@ -67,8 +69,11 @@ export default function SideThreadPane(props: {
   const gt = useGT();
   const messages = useMessages();
   const threadRef = scopeThreadRef(parentRef.environmentId, threadId);
+  const poppedOut = useThreadPopout(threadRef) !== undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the parent panel as host in the panel store, and closes this side chat's find with its pane
   useEffect(() => {
+    // A popped-out thread is not shown here, so its panel actions stay its own.
+    if (poppedOut) return;
     const ref = scopeThreadRef(parentRef.environmentId, threadId);
     const unhost = hostRightPanel(ref, parentRef);
     return () => {
@@ -78,7 +83,7 @@ export default function SideThreadPane(props: {
         if (rightPanelHostRef(ref) === ref) closeThreadFindIn(scopedThreadKey(ref));
       });
     };
-  }, [parentRef, threadId]);
+  }, [parentRef, poppedOut, threadId]);
   const shell = useQuietThreadShell(threadRef);
   const bootstrapComplete = isThreadRouteSnapshotAuthoritative(
     useEnvironmentShellStatus(parentRef.environmentId),
@@ -92,7 +97,6 @@ export default function SideThreadPane(props: {
   useOpenThreadFamily(threadRef, bootstrapComplete && shell === null);
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const hiddenByTagFilter = hiddenKeys.has(threadKey(threadRef));
-  const unlistedError = Option.getOrNull(unlistedDetail.error);
   const offShellVisibility = useOffShellThreadVisibility(unlistedThreadRef, unlistedDetail);
   const renderState = resolveThreadRouteRenderState({
     bootstrapComplete,
@@ -101,6 +105,7 @@ export default function SideThreadPane(props: {
     unlistedThreadDetail: unlistedDetail,
     draftThreadExists: false,
   });
+  const loadFailure = useThreadLoadFailure(unlistedThreadRef, renderState, unlistedDetail.error);
   const projection = useQuietThreadProjection(threadRef)?.projection;
   const visibleShell = hiddenByTagFilter ? null : shell;
   const thread = visibleShell ?? (offShellVisibility.blocked ? null : (projection?.thread ?? null));
@@ -148,6 +153,7 @@ export default function SideThreadPane(props: {
       releaseComposerDraftUploads(threadRef);
       useComposerDraftStore.getState().clearDraftThread(threadRef);
       useRightPanelStore.getState().closeSurface(parentRef, surface.id);
+      useClosedViewStore.getState().forget({ kind: "panel-tab", threadRef: parentRef, surface });
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       toastManager.add({
@@ -233,14 +239,15 @@ export default function SideThreadPane(props: {
         <p className="p-3 text-xs text-muted-foreground">
           {threadErrorText(offShellVisibility.error, messages)}
         </p>
-      ) : !offShellVisibility.blocked &&
-        renderState === "loading" &&
-        bootstrapComplete &&
-        unlistedError !== null ? (
+      ) : loadFailure !== null && thread === null ? (
         <p className="p-3 text-xs text-muted-foreground">
-          {threadErrorText(unlistedError, messages)}
+          <T>Could not load this thread</T>
         </p>
-      ) : offShellVisibility.blocked || (renderState === "loading" && thread === null) ? null : (
+      ) : offShellVisibility.blocked ||
+        ((renderState === "loading" || renderState === "failed") &&
+          thread === null) ? null : poppedOut ? (
+        <PoppedOutThreadState threadRef={threadRef} />
+      ) : (
         <BackgroundThreadContext value>
           <ComposerHandleContext value={null}>
             <ChatView
