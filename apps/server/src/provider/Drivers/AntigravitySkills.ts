@@ -60,7 +60,7 @@ const decodeSkillsConfig = Schema.decodeUnknownOption(
   ),
 );
 // agy reads only the first manifest present, and skips the plugin when that one does not parse.
-const PLUGIN_MANIFEST_PATHS = [
+export const ANTIGRAVITY_PLUGIN_MANIFEST_PATHS = [
   [".antigravity-plugin", "plugin.json"],
   [".gemini-plugin", "plugin.json"],
   ["plugin.json"],
@@ -458,7 +458,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     AntigravitySkillsProbeError,
     FileSystem.FileSystem
   > {
-    for (const segments of PLUGIN_MANIFEST_PATHS) {
+    for (const segments of ANTIGRAVITY_PLUGIN_MANIFEST_PATHS) {
       const manifestPath = path.join(pluginDirectory, ...segments);
       const info = yield* readIfPresent(fileSystem.stat(manifestPath), manifestPath);
       if (info?.type !== "File") continue;
