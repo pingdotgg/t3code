@@ -1,4 +1,7 @@
-import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
+import {
+  createChildThreadApprovalsAtom,
+  createChildThreadSecretRequestsAtom,
+} from "@t3tools/client-runtime/state/thread-requests";
 import { useAtomValue } from "@effect/atom-react";
 import {
   type EnvironmentCatalogState,
@@ -55,6 +58,10 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
 export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,
   pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
+});
+export const childThreadSecretRequestsAtom = createChildThreadSecretRequestsAtom({
+  childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,
+  pendingSecretRequestsAtom: environmentThreadDetails.pendingSecretRequestsAtom,
 });
 
 const EMPTY_THREAD_STATE_ATOM = Atom.make(AsyncResult.success(EMPTY_ENVIRONMENT_THREAD_STATE)).pipe(

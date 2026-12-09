@@ -165,7 +165,7 @@ function SecretRequestCard(props: {
  * mask), handed straight to the RPC and dropped; it never enters React state, so a failed
  * answer asks for it again instead of keeping it.
  */
-function PendingSecretRequest(props: {
+export function PendingSecretRequest(props: {
   readonly environmentId: EnvironmentId;
   readonly item: SecretRequestItem;
 }) {

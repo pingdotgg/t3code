@@ -8,7 +8,10 @@ import {
   createSteadyShellAtoms,
   type EnvironmentProject,
 } from "@t3tools/client-runtime/state/shell";
-import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
+import {
+  createChildThreadApprovalsAtom,
+  createChildThreadSecretRequestsAtom,
+} from "@t3tools/client-runtime/state/thread-requests";
 import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
@@ -165,6 +168,10 @@ export const environmentProjects = createEnvironmentProjectAtoms({
 export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,
   pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
+});
+export const childThreadSecretRequestsAtom = createChildThreadSecretRequestsAtom({
+  childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,
+  pendingSecretRequestsAtom: environmentThreadDetails.pendingSecretRequestsAtom,
 });
 
 const NO_PROJECT = Atom.make<EnvironmentProject | null>(null);

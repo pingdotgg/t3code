@@ -3485,6 +3485,7 @@
   "bff221736dc3a885": "Choisir des fichiers",
   "cfa7bb72203c70a8": "Ajouter une pièce jointe",
   "a1aa5adb2216d8b8": ["Approbation de ", ["title"]],
+  "63834f264cece188": ["Demande de secret de ", ["title"]],
   "fe3bfcfb45f5b2b3": "Choisissez comment envoyer ce message",
   "58340a699c9ec941": "Discussion annexe",
   "84f4cf2931251360": "Envoyez un commentaire pour refuser cette demande",
@@ -12330,6 +12331,13 @@
   "a78c8455ab1af621": "Échec de l’envoi de la décision d’approbation.",
   "9230d94c079eb365": [
     "Approbation de ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "bcd31c8cbebad726": [
+    "Demande de secret de ",
     {
       "i": 1,
       "v": "v"

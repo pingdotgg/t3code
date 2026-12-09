@@ -41,6 +41,7 @@ import {
   type PendingThreadRequests,
 } from "./threadRequests.ts";
 import { arrayElementsEqual, parseThreadKey, threadKey } from "./entities.ts";
+import type { SecretRequestItem } from "../secretRequest.ts";
 import { getProjectionArrayReplacementIndex } from "./orchestrationV2Projection.ts";
 
 const EMPTY_VISIBLE_TURN_ITEMS: OrchestrationV2ThreadProjection["visibleTurnItems"] = Object.freeze(
@@ -622,6 +623,25 @@ export function createEnvironmentThreadDetailAtoms<E>(
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-pending-requests:${key}`));
   });
 
+  // Cards this thread asked itself; a fork's inherited cards are answered where they were asked.
+  const pendingSecretRequestsAtomFamily = Atom.family((key: string) => {
+    const { threadId } = parseThreadKey(key);
+    let value: ReadonlyArray<SecretRequestItem> = [];
+    return Atom.make((get) => {
+      const next = (
+        Option.getOrNull(get(threadStateValueAtomFamily(key)).data)?.turnItems ?? []
+      ).filter(
+        (item): item is SecretRequestItem =>
+          item.type === "secret_request" &&
+          item.threadId === threadId &&
+          item.status === "waiting" &&
+          item.secretStatus === "pending",
+      );
+      if (!arrayElementsEqual(value, next)) value = next;
+      return value;
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-pending-secrets:${key}`));
+  });
+
   const statusAtomFamily = Atom.family((key: string) =>
     Atom.make((get) => get(threadStateValueAtomFamily(key)).status).pipe(
       Atom.setIdleTTL(0),
@@ -663,6 +683,8 @@ export function createEnvironmentThreadDetailAtoms<E>(
     updatedAtAtom: (ref: ScopedThreadRef) => updatedAtAtomFamily(threadKey(ref)),
     lastVisitedAtAtom: (ref: ScopedThreadRef) => lastVisitedAtAtomFamily(threadKey(ref)),
     pendingRequestsAtom: (ref: ScopedThreadRef) => pendingRequestsAtomFamily(threadKey(ref)),
+    pendingSecretRequestsAtom: (ref: ScopedThreadRef) =>
+      pendingSecretRequestsAtomFamily(threadKey(ref)),
     queueWorkflowAtom: (ref: ScopedThreadRef) => queueWorkflowAtomFamily(threadKey(ref)),
     queuedCountAtom: (ref: ScopedThreadRef) => queuedCountAtomFamily(threadKey(ref)),
     runStopAtom: (ref: ScopedThreadRef) => runStopAtomFamily(threadKey(ref)),
