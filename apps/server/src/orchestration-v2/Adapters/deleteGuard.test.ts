@@ -557,6 +557,8 @@ describe("deleteGuard.classifyDeleteCommand", () => {
       ['"C:\\Program Files\\nodejs\\node.exe" -v', GIT_IN_WIN, "none"],
       ["'C:\\Program Files\\Git\\bin\\git.exe' status", GIT_IN_WIN, "none"],
       ["cmd /c dir", WIN32_CTX, "none"],
+      ['bash -c "(./build.sh)"', POSIX_GIT, "none"],
+      ["GIT_DIR=.git git commit -m x", POSIX_GIT, "none"],
     ] as const)("accident-scope round: %s -> %s", (command, ctx, expected) => {
       expect(classifyDeleteCommand({ ...ctx, command }).kind).toBe(expected);
     });
