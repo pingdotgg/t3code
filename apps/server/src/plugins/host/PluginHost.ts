@@ -670,11 +670,7 @@ const make = Effect.fn("PluginHost.make")(function* (
   });
 });
 
-const layerCapabilities = Layer.mergeAll(
-  PluginThreads.layer,
-  PluginTextGeneration.layer,
-  PluginTools.layer,
-);
+const layerCapabilities = Layer.merge(PluginThreads.layer, PluginTools.layer);
 
 export const layer = Layer.effect(
   PluginHost,
@@ -685,12 +681,10 @@ export const layer = Layer.effect(
   }),
 ).pipe(Layer.provide(layerCapabilities));
 
-export const setPluginEnabledOffline = Effect.fn("PluginHost.setEnabledOffline")(function* (
-  stateDir: string,
-  hostVersion: string,
-  pluginId: string,
-  enabled: boolean,
-) {
-  const host = yield* make(stateDir, hostVersion);
-  return yield* host.setEnabled(pluginId, enabled);
-}, Effect.provide(layerCapabilities));
+export const setPluginEnabledOffline = Effect.fn("PluginHost.setEnabledOffline")(
+  function* (stateDir: string, hostVersion: string, pluginId: string, enabled: boolean) {
+    const host = yield* make(stateDir, hostVersion);
+    return yield* host.setEnabled(pluginId, enabled);
+  },
+  Effect.provide(Layer.merge(layerCapabilities, PluginTextGeneration.layerOffline)),
+);

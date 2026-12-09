@@ -20,6 +20,7 @@ import { PLUGIN_FIXTURES } from "../fixtures/index.ts";
 import * as PluginHost from "../host/PluginHost.ts";
 import * as HostVersion from "../hostVersion.ts";
 import { pluginInstallDir } from "../paths.ts";
+import * as PluginTextGeneration from "../textGeneration/PluginTextGeneration.ts";
 import { readInstalledRecords, withPluginCli } from "./installer.testkit.ts";
 
 const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
@@ -109,6 +110,7 @@ export function activate() {
       const listener = yield* Effect.promise(() => listenForPlugin(socketPath));
 
       const runtime = PluginHost.layer.pipe(
+        Layer.provide(PluginTextGeneration.layerOffline),
         Layer.provideMerge(ServerConfig.layerTest(process.cwd(), baseDir)),
         Layer.provideMerge(HostVersion.layer("0.1.0")),
       );

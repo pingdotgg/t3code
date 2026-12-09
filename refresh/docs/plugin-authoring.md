@@ -32,7 +32,22 @@ This section will document how plugins start native threads and work with turns.
 
 ## `ctx.textGeneration`
 
-This section will document how plugins generate text without creating a thread.
+Call `ctx.textGeneration.generate({ prompt, projectId?, model? })` for a one-off
+classification, summary, or other short text result. It resolves to `{ text }`
+without creating a thread.
+
+```js
+const { text } = await ctx.textGeneration.generate({
+  prompt: "Classify this request as billing or support: My invoice is missing.",
+  projectId,
+});
+```
+
+Omit `model` to use the environment's text generation model, including any
+model override for the supplied `projectId`. Refresh passes the prompt
+through verbatim and uses its native provider routing, credentials, and
+quota fallback. The promise rejects if generation fails or produces no text.
+For structured results, use `ctx.threads` with an `outputSchema`.
 
 ## `ctx.tools`
 

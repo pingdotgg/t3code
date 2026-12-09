@@ -1,4 +1,11 @@
-import { pluginConfigEndpointPath } from "@t3tools/contracts";
+// @effect-diagnostics nodeBuiltinImport:off -- S8 hosts a loopback model endpoint.
+import * as NodeHttp from "node:http";
+import {
+  OrchestrationV2ShellHttpSnapshot,
+  pluginConfigEndpointPath,
+  ProviderInstanceId,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import { openPluginThread } from "../../../../web/src/plugins/openThread.ts";
 import { PLUGIN_FIXTURES } from "../fixtures/index.ts";
@@ -9,9 +16,10 @@ const fixture = { directory: PLUGIN_FIXTURES.m1c, id: "fixture.m1c" };
 const route = (suffix: string) => `/api/plugins/${fixture.id}/${suffix}`;
 const configEndpoint = pluginConfigEndpointPath(fixture.id);
 const turnRequest = { projectId: "fixture-project", title: "Fixture", key: "k1", prompt: "Hi" };
+const decodeShellSnapshot = Schema.decodeUnknownSync(OrchestrationV2ShellHttpSnapshot);
 
 describe("M1c scenarios index", () => {
-  it("exposes the three capability stubs during activation and passes exact route matches", () =>
+  it("exposes the capability facades during activation and passes exact route matches", () =>
     withHost(
       "0.1.0",
       [
@@ -27,7 +35,7 @@ describe("M1c scenarios index", () => {
         expect(await activation.json()).toEqual({
           result: {
             threads: { error: "ctx.threads.start: 未实现" },
-            textGeneration: { error: "ctx.textGeneration.generate: 未实现" },
+            textGeneration: "function",
             tools: { error: "ctx.tools.register: 未实现" },
           },
         });
@@ -142,12 +150,72 @@ describe("M1c scenarios index", () => {
       });
     }));
 
-  it.fails("S8: text generation returns text", () =>
-    withHost("0.1.0", [fixture], async ({ post }) => {
-      expect(
-        await (await post(route("generate"), { prompt: "Classify this as A or B." })).json(),
-      ).toMatchObject({ result: { text: expect.stringMatching(/\S/u) } });
-    }));
+  it("S8: text generation forwards the prompt and uses the configured model without a thread", async () => {
+    const prompt = "  把这句话分为 A 或 B：…\n";
+    const instanceId = ProviderInstanceId.make("devReplay");
+    const model = { instanceId, model: "showcase" };
+    const requests: unknown[] = [];
+    const failure = "Replay fixture generation failed";
+    await using generator = NodeHttp.createServer(async (request, response) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(chunk);
+      requests.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+      response.setHeader("content-type", "application/json");
+      if (requests.length === 2) {
+        response.writeHead(400).end(JSON.stringify({ error: { message: failure } }));
+      } else {
+        response.end(
+          JSON.stringify({ choices: [{ message: { content: '{"transcription":"A"}' } }] }),
+        );
+      }
+    });
+    await new Promise<void>((resolve) => generator.listen(0, "127.0.0.1", resolve));
+    const address = generator.address();
+    if (address === null || typeof address === "string") throw new Error("Expected a TCP port.");
+
+    await withHost(
+      "0.1.0",
+      [fixture],
+      async ({ get, post }) => {
+        const readThreads = async () => {
+          const response = await get("/api/orchestration/shell");
+          expect(response.status).toBe(200);
+          const { threads, archivedThreads } = decodeShellSnapshot(await response.json());
+          return { threads, archivedThreads };
+        };
+        const before = await readThreads();
+        expect(before).toEqual({ threads: [], archivedThreads: [] });
+
+        const generate = async () => {
+          const response = await post(route("generate"), { prompt });
+          expect(response.status).toBe(200);
+          return response.json();
+        };
+        expect(await generate()).toEqual({ result: { text: "A" } });
+        expect(await generate()).toEqual({ error: expect.stringContaining(failure) });
+        const expectedRequest = {
+          model: model.model,
+          messages: [{ role: "user", content: prompt }],
+        };
+        expect(requests).toEqual([expectedRequest, expectedRequest]);
+        expect(await readThreads()).toEqual(before);
+      },
+      {
+        settings: {
+          textGenerationModelSelection: model,
+          textGenerators: {
+            [instanceId]: {
+              kind: "openaiCompatible",
+              label: "Replay (S8)",
+              baseUrl: `http://127.0.0.1:${address.port}/v1`,
+              apiKey: "",
+              enabled: true,
+            },
+          },
+        },
+      },
+    );
+  });
 
   it.fails("S9: tool registration returns a plugin-namespaced name", () =>
     withHost("0.1.0", [fixture], async ({ post }) => {

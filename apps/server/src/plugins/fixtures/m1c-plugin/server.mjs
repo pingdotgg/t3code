@@ -40,7 +40,7 @@ export async function activate(ctx) {
             prompt: "Hi",
           }),
         ),
-        textGeneration: await capture(() => ctx.textGeneration.generate({ prompt: "Hi" })),
+        textGeneration: typeof ctx.textGeneration.generate,
         tools: await capture(() =>
           register({ name: "echo", description: "Echo input", inputSchema: { type: "object" } }),
         ),

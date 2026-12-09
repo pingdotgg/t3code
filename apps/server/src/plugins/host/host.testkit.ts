@@ -18,6 +18,7 @@ import {
   type PluginInstallRecord,
   type PluginRegistryDocument,
   type RefreshPluginManifest,
+  type ServerSettings,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { chromium } from "playwright-core";
@@ -74,7 +75,7 @@ export async function withHost(
     readonly post: (path: string, body?: unknown) => Promise<Response>;
     readonly origin: string;
   }) => Promise<void>,
-  browserOrigin?: string,
+  { browserOrigin, settings }: { browserOrigin?: string; settings?: Partial<ServerSettings> } = {},
 ) {
   const home = await NodeFSP.realpath(
     await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "refresh-plugin-host-")),
@@ -83,6 +84,9 @@ export async function withHost(
   const stateDir = NodePath.join(baseDir, "userdata");
   try {
     await NodeFSP.mkdir(pluginsRootDir(stateDir), { recursive: true });
+    if (settings !== undefined) {
+      await NodeFSP.writeFile(NodePath.join(stateDir, "settings.json"), JSON.stringify(settings));
+    }
     const plugins = await Promise.all(
       fixtures
         .filter((fixture) => !fixture.installWithRisk)
@@ -463,7 +467,7 @@ export async function verifyCrossOriginClient() {
           await browser.close();
         }
       },
-      browserOrigin,
+      { browserOrigin },
     );
   } finally {
     await new Promise<void>((resolve, reject) =>
