@@ -768,6 +768,21 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
   );
 
   it.effect(
+    "does not let an empty pre-command workspace scan shadow later available commands",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        yield* harness.initialize;
+        yield* harness.provider.onSessionStarted(started, "/workspace");
+        yield* harness.provider.snapshotForCwd("/workspace", []);
+        yield* harness.provider.onAvailableCommands(commands);
+        expect((yield* harness.provider.snapshotForCwd("/workspace")).slashCommands).toEqual(
+          expectedCommands,
+        );
+      }),
+  );
+
+  it.effect(
     "publishes limits, retains a successful read on failure, and clears them on sign-out",
     () =>
       Effect.gen(function* () {

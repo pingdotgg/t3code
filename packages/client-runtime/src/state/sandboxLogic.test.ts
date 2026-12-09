@@ -118,6 +118,9 @@ describe("resolveEffectiveDefaultProfile", () => {
   it("prefers a matching client override over statusDefaultProfile and isDefault", () => {
     expect(resolveEffectiveDefaultProfile(profiles, "beta", "gamma")).toBe("gamma");
     expect(resolveEffectiveDefaultProfile(profiles, "beta", "  alpha  ")).toBe("alpha");
+    expect(resolveEffectiveDefaultProfile(profiles, "beta", ["alpha", "gamma"])).toBe("alpha");
+    expect(resolveEffectiveDefaultProfile(profiles, "beta", [null, "gamma"])).toBe("gamma");
+    expect(resolveEffectiveDefaultProfile(profiles, "beta", ["removed", "gamma"])).toBe("gamma");
   });
 
   it("falls back to statusDefaultProfile when override is missing, blank, or stale", () => {

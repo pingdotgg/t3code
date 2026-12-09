@@ -490,6 +490,7 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "workspace.focusPrevious": msg("Focus Previous Workspace Area"),
   "composer.sendAlternate": msg("Composer: Opposite Queue or Steer Action"),
   "composer.sendBackground": msg("Composer: Start in Background"),
+  "composer.sendInNewSandbox": msg("Composer: Send in New Sandbox"),
   "composer.sendAndNewThread": msg("Composer: Send and Start New Thread"),
   "composer.sendAndNextThread": msg("Composer: Send and Go to Next Thread"),
   "composer.dictation": msg("Composer: Start or Finish Dictation"),

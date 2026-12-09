@@ -366,10 +366,11 @@ describe("resolveWorktreeCleanup", () => {
   });
 });
 
-it("resolves and clears per-project sandbox base image overrides", () => {
+it("resolves and clears per-project sandbox overrides", () => {
   const settings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
     projectSettingsOverrides: {
       [projectId]: {
+        sandboxProfile: "gpu",
         sandboxBaseImage: "im-abc123",
         sandboxBaseImagePrebuilt: true,
         sandboxImageCommands: ["RUN apt-get update && apt-get install -y ripgrep"],
@@ -377,11 +378,13 @@ it("resolves and clears per-project sandbox base image overrides", () => {
     },
   });
   expect(resolveProjectSettings(settings, projectId).settings).toMatchObject({
+    sandboxProfile: "gpu",
     sandboxBaseImage: "im-abc123",
     sandboxBaseImagePrebuilt: true,
     sandboxImageCommands: ["RUN apt-get update && apt-get install -y ripgrep"],
   });
   expect(resolveProjectSettings(settings, otherProjectId).settings).toMatchObject({
+    sandboxProfile: null,
     sandboxBaseImage: null,
     sandboxBaseImagePrebuilt: false,
     sandboxImageCommands: [],
@@ -390,12 +393,15 @@ it("resolves and clears per-project sandbox base image overrides", () => {
     projectSettingsOverrides: {
       [projectId]: {
         ...settings.projectSettingsOverrides[projectId],
+        sandboxProfile: null,
         sandboxBaseImage: null,
       },
     },
   });
+  expect(resolveProjectSettings(clearedNullImage, projectId).settings.sandboxProfile).toBeNull();
   expect(resolveProjectSettings(clearedNullImage, projectId).settings.sandboxBaseImage).toBeNull();
   const cleared = clearProjectSettingsOverrides(settings, projectId, [
+    "sandboxProfile",
     "sandboxBaseImage",
     "sandboxBaseImagePrebuilt",
     "sandboxImageCommands",
@@ -404,6 +410,7 @@ it("resolves and clears per-project sandbox base image overrides", () => {
     projectSettingsOverrides: { [projectId]: cleared },
   });
   expect(resolveProjectSettings(restored, projectId).settings).toMatchObject({
+    sandboxProfile: null,
     sandboxBaseImage: null,
     sandboxBaseImagePrebuilt: false,
     sandboxImageCommands: [],

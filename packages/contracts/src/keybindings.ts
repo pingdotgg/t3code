@@ -93,6 +93,7 @@ export const STATIC_KEYBINDING_COMMANDS = [
   "composer.stash",
   "composer.sendAlternate",
   "composer.sendBackground",
+  "composer.sendInNewSandbox",
   "composer.sendAndNewThread",
   "composer.sendAndNextThread",
   "composer.dictation",

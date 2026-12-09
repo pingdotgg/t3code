@@ -104,6 +104,12 @@ function defaultKeybinding(command: KeybindingRule["command"], key: string): Key
   return rule;
 }
 
+const LEGACY_SEND_BACKGROUND_MOD_ALT_ENTER: KeybindingRule = {
+  key: "mod+alt+enter",
+  command: "composer.sendBackground",
+  when: "composerFocus && draftThreadRoute",
+};
+
 const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
   readonly id: string;
   readonly alongside: KeybindingRule;
@@ -111,13 +117,25 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
 }> = [
   {
     id: "composer.sendBackground:mod+enter",
-    alongside: defaultKeybinding("composer.sendBackground", "mod+alt+enter"),
+    alongside: LEGACY_SEND_BACKGROUND_MOD_ALT_ENTER,
     rule: defaultKeybinding("composer.sendBackground", "mod+enter"),
   },
   {
     id: "thread.steerQueuedMessage:ctrl+enter",
     alongside: defaultKeybinding("thread.steerQueuedMessage", "mod+shift+enter"),
     rule: defaultKeybinding("thread.steerQueuedMessage", "ctrl+enter"),
+  },
+];
+
+const REASSIGNED_DEFAULT_KEYBINDINGS: ReadonlyArray<{
+  readonly id: string;
+  readonly from: KeybindingRule;
+  readonly to: KeybindingRule;
+}> = [
+  {
+    id: "composer.sendInNewSandbox:mod+alt+enter",
+    from: LEGACY_SEND_BACKGROUND_MOD_ALT_ENTER,
+    to: defaultKeybinding("composer.sendInNewSandbox", "mod+alt+enter"),
   },
 ];
 
@@ -484,13 +502,17 @@ const make = Effect.gen(function* () {
       const pendingLateDefaults = LATE_DEFAULT_KEYBINDINGS.filter(
         (late) => !appliedMigrationIds.has(late.id),
       );
+      const pendingReassignedDefaults = REASSIGNED_DEFAULT_KEYBINDINGS.filter(
+        (migration) => !appliedMigrationIds.has(migration.id),
+      );
       const configExists = yield* readConfigExists;
       if (!configExists) {
         yield* writeConfigAtomically(DEFAULT_KEYBINDINGS);
-        if (pendingLateDefaults.length > 0) {
+        if (pendingLateDefaults.length > 0 || pendingReassignedDefaults.length > 0) {
           yield* recordAppliedMigrations([
             ...appliedMigrationIds,
             ...LATE_DEFAULT_KEYBINDINGS.map((late) => late.id),
+            ...REASSIGNED_DEFAULT_KEYBINDINGS.map((migration) => migration.id),
           ]);
         }
         yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
@@ -510,7 +532,36 @@ const make = Effect.gen(function* () {
         return;
       }
       const customConfig = runtimeConfig.keybindings;
-      const existingCommands = new Set(customConfig.map((entry) => entry.command));
+      const lateDefaultsToAdd: KeybindingRule[] = [];
+      for (const { alongside, rule } of pendingLateDefaults) {
+        if (
+          customConfig.some((entry) => isSameKeybindingRule(entry, alongside)) &&
+          !customConfig.some(
+            (entry) =>
+              hasSameShortcutContext(entry, rule) ||
+              isSameKeybindingRule(entry, { ...rule, when: "false" }),
+          )
+        ) {
+          lateDefaultsToAdd.push(rule);
+        }
+      }
+      let migratedCustomConfig = [...customConfig];
+      let configRewritten = false;
+      for (const { from, to } of pendingReassignedDefaults) {
+        const hasFrom = migratedCustomConfig.some((entry) => isSameKeybindingRule(entry, from));
+        const hasToCommand = migratedCustomConfig.some((entry) => entry.command === to.command);
+        const fromHasOtherBinding =
+          migratedCustomConfig.some(
+            (entry) => entry.command === from.command && !isSameKeybindingRule(entry, from),
+          ) || lateDefaultsToAdd.some((entry) => entry.command === from.command);
+        if (hasFrom && !hasToCommand && fromHasOtherBinding) {
+          migratedCustomConfig = migratedCustomConfig.map((entry) =>
+            isSameKeybindingRule(entry, from) ? to : entry,
+          );
+          configRewritten = true;
+        }
+      }
+      const existingCommands = new Set(migratedCustomConfig.map((entry) => entry.command));
       const missingDefaults: KeybindingRule[] = [];
       const shortcutConflictWarnings: Array<{
         defaultCommand: KeybindingRule["command"];
@@ -522,7 +573,7 @@ const make = Effect.gen(function* () {
         if (existingCommands.has(defaultRule.command)) {
           continue;
         }
-        const conflictingEntry = customConfig.find((entry) =>
+        const conflictingEntry = migratedCustomConfig.find((entry) =>
           hasSameShortcutContext(entry, defaultRule),
         );
         if (conflictingEntry) {
@@ -536,18 +587,7 @@ const make = Effect.gen(function* () {
         }
         missingDefaults.push(defaultRule);
       }
-      for (const { alongside, rule } of pendingLateDefaults) {
-        if (
-          customConfig.some((entry) => isSameKeybindingRule(entry, alongside)) &&
-          !customConfig.some(
-            (entry) =>
-              hasSameShortcutContext(entry, rule) ||
-              isSameKeybindingRule(entry, { ...rule, when: "false" }),
-          )
-        ) {
-          missingDefaults.push(rule);
-        }
-      }
+      missingDefaults.push(...lateDefaultsToAdd);
       for (const conflict of shortcutConflictWarnings) {
         yield* Effect.logWarning("skipping default keybinding due to shortcut conflict", {
           path: keybindingsConfigPath,
@@ -560,7 +600,7 @@ const make = Effect.gen(function* () {
       }
       if (missingDefaults.length > 0) {
         const matchingDefaults = Array.filterMap(DEFAULT_KEYBINDINGS, (defaultRule) =>
-          customConfig.some((entry) => isSameKeybindingRule(entry, defaultRule))
+          migratedCustomConfig.some((entry) => isSameKeybindingRule(entry, defaultRule))
             ? Result.succeed(defaultRule.command)
             : Result.failVoid,
         );
@@ -573,7 +613,7 @@ const make = Effect.gen(function* () {
       }
 
       // Put defaults before persisted rules so custom shortcuts win overlapping conditions.
-      const availableSlots = Math.max(0, MAX_KEYBINDINGS_COUNT - customConfig.length);
+      const availableSlots = Math.max(0, MAX_KEYBINDINGS_COUNT - migratedCustomConfig.length);
       const defaultsToAppend = missingDefaults.slice(0, availableSlots);
       const skippedDefaults = missingDefaults.slice(availableSlots);
       if (skippedDefaults.length > 0) {
@@ -583,16 +623,17 @@ const make = Effect.gen(function* () {
           commands: skippedDefaults.map((rule) => rule.command),
         });
       }
-      if (defaultsToAppend.length > 0) {
-        yield* writeConfigAtomically([...defaultsToAppend, ...customConfig]);
+      if (defaultsToAppend.length > 0 || configRewritten) {
+        yield* writeConfigAtomically([...defaultsToAppend, ...migratedCustomConfig]);
       }
       const settledLateDefaults = pendingLateDefaults.filter(
         (late) => !skippedDefaults.includes(late.rule),
       );
-      if (settledLateDefaults.length > 0) {
+      if (settledLateDefaults.length > 0 || pendingReassignedDefaults.length > 0) {
         yield* recordAppliedMigrations([
           ...appliedMigrationIds,
           ...settledLateDefaults.map((late) => late.id),
+          ...pendingReassignedDefaults.map((migration) => migration.id),
         ]);
       }
       yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);

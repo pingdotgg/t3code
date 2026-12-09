@@ -321,14 +321,17 @@ describe("requiredScopesForProjectMutation", () => {
   });
 });
 
-it("provides per-project sandbox base image defaults", () => {
+it("provides per-project sandbox defaults", () => {
+  expect(DEFAULT_SERVER_SETTINGS.sandboxProfile).toBeNull();
   expect(DEFAULT_SERVER_SETTINGS.sandboxBaseImage).toBeNull();
   expect(DEFAULT_SERVER_SETTINGS.sandboxBaseImagePrebuilt).toBe(false);
   expect(DEFAULT_SERVER_SETTINGS.sandboxImageCommands).toEqual([]);
+  expect(PROJECT_SCOPED_SERVER_SETTING_KEYS).toContain("sandboxProfile");
   expect(PROJECT_SCOPED_SERVER_SETTING_KEYS).toContain("sandboxBaseImage");
   expect(PROJECT_SCOPED_SERVER_SETTING_KEYS).toContain("sandboxBaseImagePrebuilt");
   expect(PROJECT_SCOPED_SERVER_SETTING_KEYS).toContain("sandboxImageCommands");
   expect(decodeServerSettings({})).toMatchObject({
+    sandboxProfile: null,
     sandboxBaseImage: null,
     sandboxBaseImagePrebuilt: false,
     sandboxImageCommands: [],

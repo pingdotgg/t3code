@@ -1479,6 +1479,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("tracked folders multi repo workspace code-workspace rescan add folder")],
   },
   {
+    id: "project-sandbox",
+    title: msg("Sandbox"),
+    to: "/settings/projects",
+    scope: "project-defaults",
+    searchTerms: [msg("sandbox default profile override")],
+  },
+  {
     id: "environment-icon",
     title: msg("Environment icon"),
     to: "/settings/access",

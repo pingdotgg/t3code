@@ -108,7 +108,7 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   },
   {
     key: "mod+alt+enter",
-    command: "composer.sendBackground",
+    command: "composer.sendInNewSandbox",
     when: "composerFocus && draftThreadRoute",
   },
   {
@@ -426,6 +426,7 @@ export function resolveShortcutForComposerModifier(
     composerRequiresModifier &&
     (binding.command === "composer.sendAlternate" ||
       binding.command === "composer.sendBackground" ||
+      binding.command === "composer.sendInNewSandbox" ||
       binding.command === "composer.sendAndNextThread") &&
     shortcut.key === "enter" &&
     shortcut.modKey &&

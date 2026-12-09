@@ -93,6 +93,7 @@ export const SidebarProjectSortOrder = Schema.Literals(["updated_at", "created_a
 export type SidebarProjectSortOrder = typeof SidebarProjectSortOrder.Type;
 export const DEFAULT_SIDEBAR_PROJECT_SORT_ORDER: SidebarProjectSortOrder = "updated_at";
 
+const SandboxProfileName = Schema.String.check(Schema.isMaxLength(128));
 const SandboxBaseImage = Schema.String.check(Schema.isMaxLength(256));
 const SandboxImageCommands = Schema.Array(Schema.String.check(Schema.isMaxLength(1024))).check(
   Schema.isMaxLength(64),
@@ -1280,6 +1281,7 @@ export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "continueThreadsAfterServerUpdate",
   "responseStreamingMode",
   "speechProjectCustomWords",
+  "sandboxProfile",
   "sandboxBaseImage",
   "sandboxBaseImagePrebuilt",
   "sandboxImageCommands",
@@ -1323,6 +1325,7 @@ export const ProjectSettingsOverrides = Schema.Struct({
   continueThreadsAfterServerUpdate: Schema.optionalKey(Schema.Boolean),
   responseStreamingMode: Schema.optionalKey(ResponseStreamingMode),
   speechProjectCustomWords: Schema.optionalKey(SpeechCustomWords),
+  sandboxProfile: Schema.optionalKey(Schema.NullOr(SandboxProfileName)),
   sandboxBaseImage: Schema.optionalKey(Schema.NullOr(SandboxBaseImage)),
   sandboxBaseImagePrebuilt: Schema.optionalKey(Schema.Boolean),
   sandboxImageCommands: Schema.optionalKey(SandboxImageCommands),
@@ -1359,6 +1362,7 @@ const NULLABLE_PROJECT_SETTINGS_OVERRIDES: ReadonlySet<ProjectScopedServerSettin
   "reviewGuideModelSelection",
   "pullRequestMergeMethod",
   "sidebarAutoSettleAfterDays",
+  "sandboxProfile",
   "sandboxBaseImage",
 ]);
 
@@ -1516,6 +1520,9 @@ export const ServerSettings = Schema.Struct({
   ),
   // Vocabulary shared by everyone who dictates in a project; it lives with the project's environment.
   speechProjectCustomWords: SpeechCustomWords.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  sandboxProfile: Schema.NullOr(SandboxProfileName).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   sandboxBaseImage: Schema.NullOr(SandboxBaseImage).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
@@ -2250,6 +2257,7 @@ export const ServerSettingsPatch = Schema.Struct({
   speechAcceleration: Schema.optionalKey(SpeechAcceleration),
   speechModelUnloadTimeout: Schema.optionalKey(SpeechModelUnloadTimeout),
   speechProjectCustomWords: Schema.optionalKey(SpeechCustomWords),
+  sandboxProfile: Schema.optionalKey(Schema.NullOr(SandboxProfileName)),
   sandboxBaseImage: Schema.optionalKey(Schema.NullOr(SandboxBaseImage)),
   sandboxBaseImagePrebuilt: Schema.optionalKey(Schema.Boolean),
   sandboxImageCommands: Schema.optionalKey(SandboxImageCommands),

@@ -27,7 +27,7 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
       label: "Build workstation",
       serverConfig: {
         keybindings: compileResolvedKeybindingsConfig([
-          { command: "composer.sendBackground", key: "mod+alt+enter", when: "false" },
+          { command: "composer.sendBackground", key: "mod+enter", when: "false" },
         ]),
         keybindingsConfigPath: null,
         availableEditors: [],
@@ -82,7 +82,7 @@ it("unassigns a default shortcut and restores its condition when one is assigned
         input: expect.objectContaining({
           command: "composer.sendBackground",
           when: "composerFocus && draftThreadRoute",
-          replace: { command: "composer.sendBackground", key: "mod+alt+enter", when: "false" },
+          replace: { command: "composer.sendBackground", key: "mod+enter", when: "false" },
         }),
       });
     },

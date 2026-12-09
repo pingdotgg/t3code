@@ -155,6 +155,7 @@ interface BranchToolbarProps {
   sandboxTarget?: DraftSandboxTarget | undefined;
   onSandboxTargetChange?: ((target: DraftSandboxTarget) => void) | undefined;
   sandboxHostEnvironmentId?: EnvironmentId | undefined;
+  sandboxHostProjectId?: ProjectId | undefined;
   onLaunchSandboxNow?: ((targetOverride?: DraftSandboxTarget) => void) | undefined;
   sandboxLaunchBusy?: boolean | undefined;
   sandboxLaunchState?: SandboxLaunchTriggerState | null | undefined;
@@ -850,6 +851,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   sandboxTarget,
   onSandboxTargetChange,
   sandboxHostEnvironmentId,
+  sandboxHostProjectId,
   onLaunchSandboxNow,
   sandboxLaunchBusy = false,
   sandboxLaunchState = null,
@@ -983,6 +985,8 @@ export const BranchToolbar = memo(function BranchToolbar({
                 environmentId={environmentId}
                 isSandboxEnvironment={isSandboxEnvironment}
                 sandboxHostEnvironmentId={effectiveSandboxHostEnvironmentId}
+                {...(sandboxHostProjectId ? { sandboxHostProjectId } : {})}
+                projectId={activeProject.id}
                 availableEnvironments={availableEnvironments ?? []}
                 autoEnvironmentLabel={autoEnvironmentLabel}
                 onAutoEnvironment={onAutoEnvironment}
@@ -1088,6 +1092,8 @@ export const BranchToolbar = memo(function BranchToolbar({
             environmentId={environmentId}
             isSandboxEnvironment={isSandboxEnvironment}
             sandboxHostEnvironmentId={effectiveSandboxHostEnvironmentId}
+            {...(sandboxHostProjectId ? { sandboxHostProjectId } : {})}
+            projectId={activeProject.id}
             availableEnvironments={availableEnvironments ?? []}
             autoEnvironmentLabel={autoEnvironmentLabel}
             onAutoEnvironment={onAutoEnvironment}

@@ -4,12 +4,14 @@ import {
   resolveEffectiveProfile,
 } from "@t3tools/client-runtime/state/sandbox-logic";
 import type { SandboxEnsureInput } from "@t3tools/contracts";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Haptics from "expo-haptics";
 import { useGT, useMessages } from "gt-react-native";
 import { Platform, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { SelectionRow } from "../../components/ui/SelectionRow";
+import { useEnvironmentServerConfig } from "../../state/entities";
 import {
   findLiveSandboxWorkspace,
   openSandbox,
@@ -45,6 +47,9 @@ export function NewTaskSandboxSection(props: { readonly onPicked: () => void }) 
   const hostId = host?.environmentId ?? null;
   const sourceProject = draftMachine ? flow.selectedProject : null;
   const status = useSandboxStatus(hostId);
+  const hostConfig = useEnvironmentServerConfig(
+    draftMachine?.environmentId ?? (direct ? null : hostId),
+  );
   const actions = useSandboxActions(hostId);
   const connectionOf = useSandboxConnections();
 
@@ -54,12 +59,19 @@ export function NewTaskSandboxSection(props: { readonly onPicked: () => void }) 
     sourceProject?.repositoryIdentity?.origin?.remoteUrl ??
     sourceProject?.repositoryIdentity?.locator.remoteUrl ??
     null;
-  const effectiveDefaultProfile = resolveEffectiveDefaultProfile(
-    profiles,
-    defaultProfile,
+  const projectDefaultProfile =
+    hostConfig && sourceProject
+      ? resolveProjectSettings(
+          hostConfig.settings,
+          sourceProject.id,
+        ).settings.sandboxProfile?.trim() || null
+      : null;
+  const effectiveDefaultProfile = resolveEffectiveDefaultProfile(profiles, defaultProfile, [
+    projectDefaultProfile,
     defaultProfileOverride,
-  );
+  ]);
   const profile = resolveEffectiveProfile(profiles, effectiveDefaultProfile);
+  const isProjectDefault = profile !== null && projectDefaultProfile === profile;
   const ranked = rankSandboxesForProject({ sandboxes, projectRepoUrl: repo });
   const disabled = !actions.canOperate || actions.busy || flow.switchingToEnvironmentId !== null;
 
@@ -93,8 +105,12 @@ export function NewTaskSandboxSection(props: { readonly onPicked: () => void }) 
             profile === null
               ? gt`No sandbox profile is configured`
               : repo
-                ? gt`Clones this project on ${{ profile }}`
-                : gt`An empty sandbox on ${{ profile }}`
+                ? isProjectDefault
+                  ? gt`Clones this project on ${{ profile }} (project default)`
+                  : gt`Clones this project on ${{ profile }}`
+                : isProjectDefault
+                  ? gt`An empty sandbox on ${{ profile }} (project default)`
+                  : gt`An empty sandbox on ${{ profile }}`
           }
           selected={false}
           disabled={disabled || profile === null}

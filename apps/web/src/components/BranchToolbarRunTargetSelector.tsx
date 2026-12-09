@@ -6,10 +6,15 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
+  ProjectId,
   SandboxEntry,
   SandboxStatusInput,
   SandboxStatusResult,
 } from "@t3tools/contracts";
+import {
+  clearProjectSettingsOverrides,
+  resolveProjectSettings,
+} from "@t3tools/shared/projectSettings";
 import { useNavigate } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
@@ -53,7 +58,7 @@ import {
   type SandboxSleepState,
 } from "../state/sandbox.logic";
 import { readEnvironment } from "../state/environments";
-import { primaryServerKeybindingsAtom } from "../state/server";
+import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
 import { useAtomCommand } from "../state/use-atom-command";
 import { cn } from "~/lib/utils";
 import type { EnvironmentOption } from "./BranchToolbar.logic";
@@ -95,6 +100,8 @@ export interface BranchToolbarRunTargetSelectorProps {
   readonly environmentId: EnvironmentId;
   readonly isSandboxEnvironment?: boolean | undefined;
   readonly sandboxHostEnvironmentId: EnvironmentId;
+  readonly sandboxHostProjectId?: ProjectId | undefined;
+  readonly projectId?: ProjectId | undefined;
   readonly availableEnvironments: readonly EnvironmentOption[];
   readonly autoEnvironmentLabel?: string | undefined;
   readonly onAutoEnvironment?: (() => void) | undefined;
@@ -117,6 +124,8 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
   environmentId,
   isSandboxEnvironment = false,
   sandboxHostEnvironmentId,
+  sandboxHostProjectId,
+  projectId,
   availableEnvironments,
   autoEnvironmentLabel,
   onAutoEnvironment,
@@ -145,9 +154,19 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
   const [mutatingSandbox, setMutatingSandbox] = useState<string | null>(null);
 
   const isPanel = displayMode === "panel";
-  const shortcutLabel = shortcutLabelForCommand(
-    useAtomValue(primaryServerKeybindingsAtom),
-    "composer.host",
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const sendShortcut = useClientSettings((settings) => settings.sendShortcut);
+  const shortcutLabel = shortcutLabelForCommand(keybindings, "composer.host");
+  const newSandboxShortcutLabel = shortcutLabelForCommand(
+    keybindings,
+    "composer.sendInNewSandbox",
+    {
+      context: {
+        composerFocus: true,
+        draftThreadRoute: true,
+        composerRequiresModifier: sendShortcut === "mod-enter",
+      },
+    },
   );
 
   const statusResult = useAtomValue(
@@ -165,21 +184,55 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
 
   const sleepSandbox = useAtomCommand(sandboxEnvironment.sleep, { reportFailure: false });
   const removeSandbox = useAtomCommand(sandboxEnvironment.remove, { reportFailure: false });
+  const updateServerSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    reportFailure: false,
+  });
+  const canWriteHostSettings = useAtomValue(
+    serverEnvironment.updateSettings.permissionAtom(sandboxHostEnvironmentId),
+  );
   const [savingDefaultProfile, setSavingDefaultProfile] = useState(false);
   const defaultProfileOverride = useSandboxDefaultProfileOverride();
   const hasControlPlane = useClientSettings(
     (settings) => settings.sandboxControlPlaneUrl.trim().length > 0,
   );
 
+  const hostServerConfig = useAtomValue(
+    serverEnvironment.configValueAtom(sandboxHostEnvironmentId),
+  );
+  const effectiveSettingsProjectId = sandboxHostProjectId ?? projectId;
+  const resolvedProjectSettings = hostServerConfig
+    ? effectiveSettingsProjectId
+      ? resolveProjectSettings(hostServerConfig.settings, effectiveSettingsProjectId).settings
+      : hostServerConfig.settings
+    : null;
+  const projectDefaultProfile = resolvedProjectSettings?.sandboxProfile?.trim() || null;
+  const hasProjectProfileOverride =
+    effectiveSettingsProjectId !== undefined &&
+    hostServerConfig?.settings.projectSettingsOverrides[effectiveSettingsProjectId]
+      ?.sandboxProfile !== undefined;
+  const canWriteProjectSettings =
+    canWriteHostSettings &&
+    effectiveSettingsProjectId !== undefined &&
+    hostServerConfig?.environment.capabilities.projectSettingsOverrides === true;
+
   const profiles = statusData?.profiles ?? [];
   const sandboxes = statusData?.sandboxes ?? [];
-  const defaultProfile = resolveEffectiveDefaultProfile(
+  const inheritedDefaultProfile = resolveEffectiveDefaultProfile(
     profiles,
     statusData?.defaultProfile ?? null,
     defaultProfileOverride,
   );
+  const defaultProfile = resolveEffectiveDefaultProfile(
+    profiles,
+    statusData?.defaultProfile ?? null,
+    [projectDefaultProfile, defaultProfileOverride],
+  );
   const effectiveProfile = resolveEffectiveProfile(profiles, defaultProfile, target.profile);
   const selectedProfileInfo = profiles.find((profile) => profile.name === effectiveProfile) ?? null;
+  const defaultSandboxProfileForShortcut = defaultProfile ?? profiles[0]?.name ?? null;
+  const isProjectDefaultProfile =
+    defaultSandboxProfileForShortcut !== null &&
+    projectDefaultProfile === defaultSandboxProfileForShortcut;
 
   const lastCreatedSandboxName = useLastCreatedSandboxName();
 
@@ -467,6 +520,40 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
     }
   };
 
+  const handleSetProjectDefaultProfile = async (profileName: string | null) => {
+    if (savingDefaultProfile || !canWriteProjectSettings || !hostServerConfig) return;
+    setSavingDefaultProfile(true);
+    const nextProjectOverride =
+      profileName === null
+        ? clearProjectSettingsOverrides(hostServerConfig.settings, effectiveSettingsProjectId, [
+            "sandboxProfile",
+          ])
+        : {
+            ...hostServerConfig.settings.projectSettingsOverrides[effectiveSettingsProjectId],
+            sandboxProfile: profileName,
+          };
+    const result = await updateServerSettings({
+      environmentId: sandboxHostEnvironmentId,
+      input: {
+        patch: {
+          projectSettingsOverrides: {
+            [effectiveSettingsProjectId]: nextProjectOverride,
+          },
+        },
+      },
+    });
+    setSavingDefaultProfile(false);
+    if (result._tag === "Failure") {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not update project default profile`,
+          description: thrownErrorMessage(squashAtomCommandFailure(result), messages) ?? undefined,
+        }),
+      );
+    }
+  };
+
   // The default profile is this device's own choice; a control plane keeps none for a person.
   const handleSetDefaultProfile = async (profileName: string) => {
     if (savingDefaultProfile) return;
@@ -537,637 +624,720 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
       </div>
     ) : null;
 
+  const showDefaultProfileHint =
+    !isPanel &&
+    !disabled &&
+    target.mode === "local" &&
+    activeLaunchLabel === null &&
+    statusData?.available === true &&
+    defaultSandboxProfileForShortcut !== null;
+
+  const openNewSandboxPopover = () => {
+    setPanelView("new");
+    setOpen(true);
+  };
+
   return (
-    <Popover open={open} onOpenChange={handleOpenChange}>
-      <SharedTooltipTrigger
-        render={
-          <span className={cn("min-w-0", isPanel ? "flex w-full" : "inline-flex max-w-full")} />
-        }
-        label={
-          activeLaunchLabel ? (
-            <>
-              {activeLaunchLabel.tooltip}
-              {shortcutLabel ? ` · ${shortcutLabel}` : null}
-            </>
-          ) : (
-            <>
-              {triggerSummary.label}
-              {triggerSleepLabel ? ` · ${triggerSleepLabel}` : null}
-              {shortcutLabel ? ` · ${shortcutLabel}` : null}
-            </>
-          )
-        }
-      >
-        <PopoverTrigger
-          disabled={disabled}
+    <>
+      <Popover open={open} onOpenChange={handleOpenChange}>
+        <SharedTooltipTrigger
           render={
-            isPanel ? (
-              <ThreadDetailsControl part="select" />
+            <span className={cn("min-w-0", isPanel ? "flex w-full" : "inline-flex max-w-full")} />
+          }
+          label={
+            activeLaunchLabel ? (
+              <>
+                {activeLaunchLabel.tooltip}
+                {shortcutLabel ? ` · ${shortcutLabel}` : null}
+              </>
             ) : (
-              <ComposerControl
-                size="xs"
-                className={cn(
-                  "min-w-0 max-w-48",
-                  (activeLaunchLabel !== null || triggerSummary.isHighlighted) &&
-                    "border-primary/25 bg-primary/[0.08] text-foreground hover:bg-primary/[0.12] dark:bg-primary/[0.14]",
-                )}
-              />
+              <>
+                {triggerSummary.label}
+                {triggerSleepLabel ? ` · ${triggerSleepLabel}` : null}
+                {shortcutLabel ? ` · ${shortcutLabel}` : null}
+              </>
             )
           }
-          aria-label={gt`Run on`}
-          data-composer-shortcut="composer.host"
-          data-composer-context-control
-          data-sandbox-selector-trigger
-          data-sandbox-mode={target.mode}
-          data-sandbox-status={selectedSandboxSleepState ?? undefined}
-          className={isPanel ? "w-full active:scale-100" : undefined}
         >
-          {triggerGlyph}
-          <ComposerContextLabel displayMode={displayMode}>
-            {activeLaunchLabel ? activeLaunchLabel.label : triggerSummary.label}
-          </ComposerContextLabel>
-          {activeLaunchLabel ? (
-            activeLaunchLabel.suffix ? (
-              <span className="shrink-0 text-primary">· {activeLaunchLabel.suffix}</span>
-            ) : null
-          ) : triggerSleepLabel ? (
-            <span
-              className={
-                selectedSandboxSleepState === "asleep"
-                  ? "shrink-0 text-warning-foreground"
-                  : selectedSandboxSleepState === "deleted"
-                    ? "shrink-0 text-error-foreground"
-                    : "shrink-0 text-primary"
-              }
-            >
-              · {triggerSleepLabel}
-            </span>
-          ) : null}
-          {isPanel ? null : (
-            <ChevronDownIcon
-              aria-hidden="true"
-              data-composer-control-chevron
-              className="size-3 opacity-60"
-            />
-          )}
-        </PopoverTrigger>
-      </SharedTooltipTrigger>
+          <PopoverTrigger
+            disabled={disabled}
+            render={
+              isPanel ? (
+                <ThreadDetailsControl part="select" />
+              ) : (
+                <ComposerControl
+                  size="xs"
+                  className={cn(
+                    "min-w-0 max-w-48",
+                    (activeLaunchLabel !== null || triggerSummary.isHighlighted) &&
+                      "border-primary/25 bg-primary/[0.08] text-foreground hover:bg-primary/[0.12] dark:bg-primary/[0.14]",
+                  )}
+                />
+              )
+            }
+            aria-label={gt`Run on`}
+            data-composer-shortcut="composer.host"
+            data-composer-context-control
+            data-sandbox-selector-trigger
+            data-sandbox-mode={target.mode}
+            data-sandbox-status={selectedSandboxSleepState ?? undefined}
+            className={isPanel ? "w-full active:scale-100" : undefined}
+          >
+            {triggerGlyph}
+            <ComposerContextLabel displayMode={displayMode}>
+              {activeLaunchLabel ? activeLaunchLabel.label : triggerSummary.label}
+            </ComposerContextLabel>
+            {activeLaunchLabel ? (
+              activeLaunchLabel.suffix ? (
+                <span className="shrink-0 text-primary">· {activeLaunchLabel.suffix}</span>
+              ) : null
+            ) : triggerSleepLabel ? (
+              <span
+                className={
+                  selectedSandboxSleepState === "asleep"
+                    ? "shrink-0 text-warning-foreground"
+                    : selectedSandboxSleepState === "deleted"
+                      ? "shrink-0 text-error-foreground"
+                      : "shrink-0 text-primary"
+                }
+              >
+                · {triggerSleepLabel}
+              </span>
+            ) : null}
+            {isPanel ? null : (
+              <ChevronDownIcon
+                aria-hidden="true"
+                data-composer-control-chevron
+                className="size-3 opacity-60"
+              />
+            )}
+          </PopoverTrigger>
+        </SharedTooltipTrigger>
 
-      <PopoverPopup
-        side={isPanel ? "bottom" : "top"}
-        align="start"
-        sideOffset={8}
-        width="lg"
-        padding="compact"
-        className="w-[min(25rem,calc(100vw-1.5rem))]"
-        {...(isPanel ? {} : composerFloatingLayerProps)}
-      >
-        <div className="flex flex-col gap-3 px-3 py-1">
-          <div className="flex items-center justify-between gap-2">
-            <div className="font-medium text-foreground text-xs">
-              <T>Run on</T>
+        <PopoverPopup
+          side={isPanel ? "bottom" : "top"}
+          align="start"
+          sideOffset={8}
+          width="lg"
+          padding="compact"
+          className="w-[min(25rem,calc(100vw-1.5rem))]"
+          {...(isPanel ? {} : composerFloatingLayerProps)}
+        >
+          <div className="flex flex-col gap-3 px-3 py-1">
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-medium text-foreground text-xs">
+                <T>Run on</T>
+              </div>
+              <ToggleGroup
+                variant="segmented"
+                value={[panelView]}
+                onValueChange={(values) => {
+                  const next = values.find(
+                    (entry): entry is RunTargetPanelView => entry === "targets" || entry === "new",
+                  );
+                  if (!next) return;
+                  setPanelView(next);
+                }}
+              >
+                <Toggle value="new" variant="segmented">
+                  <T>New sandbox</T>
+                </Toggle>
+                <Toggle value="targets" variant="segmented">
+                  <T>Connections</T>
+                </Toggle>
+              </ToggleGroup>
             </div>
-            <ToggleGroup
-              variant="segmented"
-              value={[panelView]}
-              onValueChange={(values) => {
-                const next = values.find(
-                  (entry): entry is RunTargetPanelView => entry === "targets" || entry === "new",
-                );
-                if (!next) return;
-                setPanelView(next);
-              }}
-            >
-              <Toggle value="new" variant="segmented">
-                <T>New sandbox</T>
-              </Toggle>
-              <Toggle value="targets" variant="segmented">
-                <T>Connections</T>
-              </Toggle>
-            </ToggleGroup>
-          </div>
 
-          {panelView === "targets" ? (
-            <div className="flex flex-col gap-3">
-              {showMachinesSection ? (
-                <div className="flex flex-col gap-1.5">
-                  <div className="font-medium text-2xs text-muted-foreground">
-                    <T>Machines</T>
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    {onAutoEnvironment ? (
-                      <button
-                        type="button"
-                        onClick={handleSelectAuto}
-                        className={cn(
-                          "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                          target.mode === "local" && autoEnvironmentLabel
-                            ? "border-primary/40 bg-primary/[0.08] text-foreground"
-                            : "border-border/50 bg-background/40 text-foreground hover:border-border hover:bg-accent/60",
-                        )}
-                      >
-                        <span className="flex min-w-0 flex-1 items-center gap-2">
-                          <ScaleIcon
-                            className="size-3.5 shrink-0 text-muted-foreground"
-                            aria-hidden="true"
-                          />
-                          <span className="truncate font-medium">
-                            {autoEnvironmentLabel ?? gt`Auto balance`}
-                          </span>
-                        </span>
-                        {target.mode === "local" && autoEnvironmentLabel ? (
-                          <CheckIcon
-                            className="size-3.5 shrink-0 text-primary"
-                            aria-hidden="true"
-                          />
-                        ) : null}
-                      </button>
-                    ) : null}
-
-                    {machineEnvironments.map((env) => {
-                      const isSelected =
-                        target.mode === "local" &&
-                        !autoEnvironmentLabel &&
-                        env.environmentId === environmentId;
-                      const isRowDisabled =
-                        onEnvironmentChange === undefined && env.environmentId !== environmentId;
-                      return (
+            {panelView === "targets" ? (
+              <div className="flex flex-col gap-3">
+                {showMachinesSection ? (
+                  <div className="flex flex-col gap-1.5">
+                    <div className="font-medium text-2xs text-muted-foreground">
+                      <T>Machines</T>
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      {onAutoEnvironment ? (
                         <button
-                          key={env.environmentId}
                           type="button"
-                          disabled={isRowDisabled}
-                          onClick={() => handleSelectMachine(env)}
+                          onClick={handleSelectAuto}
                           className={cn(
-                            "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
-                            isSelected
+                            "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                            target.mode === "local" && autoEnvironmentLabel
                               ? "border-primary/40 bg-primary/[0.08] text-foreground"
                               : "border-border/50 bg-background/40 text-foreground hover:border-border hover:bg-accent/60",
                           )}
                         >
                           <span className="flex min-w-0 flex-1 items-center gap-2">
-                            <EnvironmentMachineIcon
-                              kind={env.machine}
+                            <ScaleIcon
                               className="size-3.5 shrink-0 text-muted-foreground"
+                              aria-hidden="true"
                             />
-                            <span className="truncate font-medium">{env.label}</span>
-                            {env.isPrimary && machineEnvironments.length > 1 ? (
-                              <Badge size="sm" variant="outline">
-                                <T>This device</T>
-                              </Badge>
-                            ) : null}
+                            <span className="truncate font-medium">
+                              {autoEnvironmentLabel ?? gt`Auto balance`}
+                            </span>
                           </span>
-                          {isSelected ? (
+                          {target.mode === "local" && autoEnvironmentLabel ? (
                             <CheckIcon
                               className="size-3.5 shrink-0 text-primary"
                               aria-hidden="true"
                             />
                           ) : null}
                         </button>
-                      );
-                    })}
+                      ) : null}
 
-                    {onAddToMachine && machineAddTargets.length > 0 ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setOpen(false);
-                          onAddToMachine(
-                            machineAddTargets.length === 1
-                              ? (machineAddTargets[0]?.environmentId ?? null)
-                              : null,
-                          );
-                        }}
-                        className="flex w-full cursor-pointer items-center gap-2 rounded-lg border border-transparent px-2.5 py-1.5 text-left text-xs text-muted-foreground transition-colors outline-none hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                      >
-                        <PlusIcon className="size-3 shrink-0" aria-hidden="true" />
-                        <span className="min-w-0 truncate">
-                          <T>Add to another machine</T>
-                        </span>
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
-              ) : null}
+                      {machineEnvironments.map((env) => {
+                        const isSelected =
+                          target.mode === "local" &&
+                          !autoEnvironmentLabel &&
+                          env.environmentId === environmentId;
+                        const isRowDisabled =
+                          onEnvironmentChange === undefined && env.environmentId !== environmentId;
+                        return (
+                          <button
+                            key={env.environmentId}
+                            type="button"
+                            disabled={isRowDisabled}
+                            onClick={() => handleSelectMachine(env)}
+                            className={cn(
+                              "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
+                              isSelected
+                                ? "border-primary/40 bg-primary/[0.08] text-foreground"
+                                : "border-border/50 bg-background/40 text-foreground hover:border-border hover:bg-accent/60",
+                            )}
+                          >
+                            <span className="flex min-w-0 flex-1 items-center gap-2">
+                              <EnvironmentMachineIcon
+                                kind={env.machine}
+                                className="size-3.5 shrink-0 text-muted-foreground"
+                              />
+                              <span className="truncate font-medium">{env.label}</span>
+                              {env.isPrimary && machineEnvironments.length > 1 ? (
+                                <Badge size="sm" variant="outline">
+                                  <T>This device</T>
+                                </Badge>
+                              ) : null}
+                            </span>
+                            {isSelected ? (
+                              <CheckIcon
+                                className="size-3.5 shrink-0 text-primary"
+                                aria-hidden="true"
+                              />
+                            ) : null}
+                          </button>
+                        );
+                      })}
 
-              <div
-                className={cn(
-                  "flex flex-col gap-2",
-                  showMachinesSection && "border-t border-border/60 pt-2.5",
-                )}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="font-medium text-2xs text-muted-foreground">
-                    <T>Sandboxes</T>
-                  </div>
-                  <Button size="xs" variant="ghost-muted" onClick={activateNewSandboxView}>
-                    <PlusIcon className="size-3" aria-hidden="true" />
-                    <T>New</T>
-                  </Button>
-                </div>
-
-                {noticeBanner}
-
-                {statusData === null || statusData.available ? (
-                  <>
-                    {rankedSandboxes.length > 4 ? (
-                      <Input
-                        size="compact"
-                        type="search"
-                        value={existingFilter}
-                        placeholder={gt`Filter sandboxes by name or repo…`}
-                        onChange={(event) => setExistingFilter(event.target.value)}
-                      />
-                    ) : null}
-
-                    {filteredSandboxes.length === 0 ? (
-                      <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border/70 px-3 py-4 text-center text-xs text-muted-foreground">
-                        <ServerIcon className="size-4 opacity-60" aria-hidden="true" />
-                        <span>
-                          {statusResult.waiting && !statusData
-                            ? gt`Loading sandboxes…`
-                            : sandboxes.length === 0
-                              ? gt`No existing sandboxes found.`
-                              : gt`No sandboxes match that filter.`}
-                        </span>
-                        {!statusResult.waiting || statusData ? (
-                          <Button size="xs" variant="outline" onClick={activateNewSandboxView}>
-                            <PlusIcon className="size-3.5" aria-hidden="true" />
-                            <T>Create new sandbox</T>
-                          </Button>
-                        ) : null}
-                      </div>
-                    ) : (
-                      <div className="flex max-h-52 flex-col gap-1 overflow-y-auto pr-0.5">
-                        {filteredSandboxes.map((sandbox) => {
-                          const connectedEnvId =
-                            connectedEnvBySandboxName.get(sandbox.name) ?? null;
-                          const isSelected =
-                            (target.mode === "existing" && target.sandboxName === sandbox.name) ||
-                            (target.mode === "local" &&
-                              !autoEnvironmentLabel &&
-                              connectedEnvId !== null &&
-                              connectedEnvId === environmentId);
-                          const matchesProjectRepo = repoMatchesSandbox(sandbox.repo, repoUrl);
-                          const isRecentlyCreated =
-                            lastCreatedSandboxName !== null &&
-                            sandbox.name === lastCreatedSandboxName;
-                          const isBusy = mutatingSandbox === sandbox.name;
-
-                          return (
-                            <div
-                              key={sandbox.name}
-                              role="button"
-                              tabIndex={0}
-                              data-sandbox-highlighted={isRecentlyCreated ? "true" : undefined}
-                              onClick={() => handleSelectSandbox(sandbox, connectedEnvId)}
-                              onKeyDown={(event) => {
-                                if (event.key === "Enter" || event.key === " ") {
-                                  event.preventDefault();
-                                  handleSelectSandbox(sandbox, connectedEnvId);
-                                }
-                              }}
-                              className={cn(
-                                "group flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                                isSelected
-                                  ? "border-primary/50 bg-primary/[0.10] ring-1 ring-primary/30"
-                                  : isRecentlyCreated
-                                    ? "border-primary/45 bg-primary/[0.06] ring-1 ring-primary/25 hover:border-primary/65 hover:bg-primary/[0.10]"
-                                    : "border-border/50 bg-background/40 hover:border-border hover:bg-accent/60",
-                              )}
-                            >
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5">
-                                  <span
-                                    aria-hidden="true"
-                                    className={cn(
-                                      "size-1.75 shrink-0 rounded-full",
-                                      sandbox.status === "awake" ? "bg-success" : "bg-warning",
-                                    )}
-                                  />
-                                  <span className="truncate font-medium text-foreground text-xs">
-                                    {sandbox.name}
-                                  </span>
-                                  <Badge size="sm" variant="outline">
-                                    {sandbox.profile}
-                                  </Badge>
-                                  {isRecentlyCreated ? (
-                                    <Badge size="sm" variant="info">
-                                      <T>New</T>
-                                    </Badge>
-                                  ) : null}
-                                  {connectedEnvId ? (
-                                    <Badge size="sm" variant="success">
-                                      <T>Connected</T>
-                                    </Badge>
-                                  ) : null}
-                                  {matchesProjectRepo ? (
-                                    <Badge size="sm" variant="info">
-                                      <T>Repo</T>
-                                    </Badge>
-                                  ) : null}
-                                </div>
-                                {sandbox.repo || sandbox.branch ? (
-                                  <div className="mt-0.5 truncate pl-3 font-mono text-2xs text-muted-foreground">
-                                    {[sandbox.repo, sandbox.branch].filter(Boolean).join(" · ")}
-                                  </div>
-                                ) : null}
-                              </div>
-
-                              <div className="flex shrink-0 items-center gap-0.5">
-                                {sandbox.status === "awake" ? (
-                                  <Button
-                                    size="icon-xs"
-                                    variant="ghost-muted"
-                                    disabled={isBusy}
-                                    aria-label={gt`Sleep ${{ sandbox: sandbox.name }}`}
-                                    title={gt`Sleep sandbox`}
-                                    onClick={(event) => {
-                                      event.stopPropagation();
-                                      void handleSleepSandbox(sandbox);
-                                    }}
-                                  >
-                                    <MoonIcon className="size-3.5" aria-hidden="true" />
-                                  </Button>
-                                ) : null}
-                                <Button
-                                  size="icon-xs"
-                                  variant="ghost-destructive"
-                                  disabled={isBusy}
-                                  aria-label={gt`Remove ${{ sandbox: sandbox.name }}`}
-                                  title={gt`Remove sandbox`}
-                                  onClick={(event) => {
-                                    event.stopPropagation();
-                                    void handleRemoveSandbox(sandbox);
-                                  }}
-                                >
-                                  <Trash2Icon className="size-3.5" aria-hidden="true" />
-                                </Button>
-                                {isSelected ? (
-                                  <CheckIcon
-                                    className="ml-0.5 size-3.5 text-primary"
-                                    aria-hidden="true"
-                                  />
-                                ) : null}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    {target.mode === "existing" && target.sandboxName && onLaunchNow ? (
-                      <div className="flex items-center justify-end">
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          disabled={launchBusy}
+                      {onAddToMachine && machineAddTargets.length > 0 ? (
+                        <button
+                          type="button"
                           onClick={() => {
                             setOpen(false);
-                            onLaunchNow();
-                            onComposerFocusRequest?.();
+                            onAddToMachine(
+                              machineAddTargets.length === 1
+                                ? (machineAddTargets[0]?.environmentId ?? null)
+                                : null,
+                            );
                           }}
+                          className="flex w-full cursor-pointer items-center gap-2 rounded-lg border border-transparent px-2.5 py-1.5 text-left text-xs text-muted-foreground transition-colors outline-none hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                         >
-                          <PlayIcon className="size-3" aria-hidden="true" />
-                          {launchBusy ? gt`Connecting…` : gt`Connect now`}
-                        </Button>
-                      </div>
-                    ) : null}
-                  </>
+                          <PlusIcon className="size-3 shrink-0" aria-hidden="true" />
+                          <span className="min-w-0 truncate">
+                            <T>Add to another machine</T>
+                          </span>
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
                 ) : null}
-              </div>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-2.5">
-              {noticeBanner}
 
-              <div className="flex flex-col gap-1">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
+                <div
+                  className={cn(
+                    "flex flex-col gap-2",
+                    showMachinesSection && "border-t border-border/60 pt-2.5",
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="font-medium text-2xs text-muted-foreground">
+                      <T>Sandboxes</T>
+                    </div>
+                    <Button size="xs" variant="ghost-muted" onClick={activateNewSandboxView}>
+                      <PlusIcon className="size-3" aria-hidden="true" />
+                      <T>New</T>
+                    </Button>
+                  </div>
+
+                  {noticeBanner}
+
+                  {statusData === null || statusData.available ? (
+                    <>
+                      {rankedSandboxes.length > 4 ? (
+                        <Input
+                          size="compact"
+                          type="search"
+                          value={existingFilter}
+                          placeholder={gt`Filter sandboxes by name or repo…`}
+                          onChange={(event) => setExistingFilter(event.target.value)}
+                        />
+                      ) : null}
+
+                      {filteredSandboxes.length === 0 ? (
+                        <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border/70 px-3 py-4 text-center text-xs text-muted-foreground">
+                          <ServerIcon className="size-4 opacity-60" aria-hidden="true" />
+                          <span>
+                            {statusResult.waiting && !statusData
+                              ? gt`Loading sandboxes…`
+                              : sandboxes.length === 0
+                                ? gt`No existing sandboxes found.`
+                                : gt`No sandboxes match that filter.`}
+                          </span>
+                          {!statusResult.waiting || statusData ? (
+                            <Button size="xs" variant="outline" onClick={activateNewSandboxView}>
+                              <PlusIcon className="size-3.5" aria-hidden="true" />
+                              <T>Create new sandbox</T>
+                            </Button>
+                          ) : null}
+                        </div>
+                      ) : (
+                        <div className="flex max-h-52 flex-col gap-1 overflow-y-auto pr-0.5">
+                          {filteredSandboxes.map((sandbox) => {
+                            const connectedEnvId =
+                              connectedEnvBySandboxName.get(sandbox.name) ?? null;
+                            const isSelected =
+                              (target.mode === "existing" && target.sandboxName === sandbox.name) ||
+                              (target.mode === "local" &&
+                                !autoEnvironmentLabel &&
+                                connectedEnvId !== null &&
+                                connectedEnvId === environmentId);
+                            const matchesProjectRepo = repoMatchesSandbox(sandbox.repo, repoUrl);
+                            const isRecentlyCreated =
+                              lastCreatedSandboxName !== null &&
+                              sandbox.name === lastCreatedSandboxName;
+                            const isBusy = mutatingSandbox === sandbox.name;
+
+                            return (
+                              <div
+                                key={sandbox.name}
+                                role="button"
+                                tabIndex={0}
+                                data-sandbox-highlighted={isRecentlyCreated ? "true" : undefined}
+                                onClick={() => handleSelectSandbox(sandbox, connectedEnvId)}
+                                onKeyDown={(event) => {
+                                  if (event.key === "Enter" || event.key === " ") {
+                                    event.preventDefault();
+                                    handleSelectSandbox(sandbox, connectedEnvId);
+                                  }
+                                }}
+                                className={cn(
+                                  "group flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                                  isSelected
+                                    ? "border-primary/50 bg-primary/[0.10] ring-1 ring-primary/30"
+                                    : isRecentlyCreated
+                                      ? "border-primary/45 bg-primary/[0.06] ring-1 ring-primary/25 hover:border-primary/65 hover:bg-primary/[0.10]"
+                                      : "border-border/50 bg-background/40 hover:border-border hover:bg-accent/60",
+                                )}
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5">
+                                    <span
+                                      aria-hidden="true"
+                                      className={cn(
+                                        "size-1.75 shrink-0 rounded-full",
+                                        sandbox.status === "awake" ? "bg-success" : "bg-warning",
+                                      )}
+                                    />
+                                    <span className="truncate font-medium text-foreground text-xs">
+                                      {sandbox.name}
+                                    </span>
+                                    <Badge size="sm" variant="outline">
+                                      {sandbox.profile}
+                                    </Badge>
+                                    {isRecentlyCreated ? (
+                                      <Badge size="sm" variant="info">
+                                        <T>New</T>
+                                      </Badge>
+                                    ) : null}
+                                    {connectedEnvId ? (
+                                      <Badge size="sm" variant="success">
+                                        <T>Connected</T>
+                                      </Badge>
+                                    ) : null}
+                                    {matchesProjectRepo ? (
+                                      <Badge size="sm" variant="info">
+                                        <T>Repo</T>
+                                      </Badge>
+                                    ) : null}
+                                  </div>
+                                  {sandbox.repo || sandbox.branch ? (
+                                    <div className="mt-0.5 truncate pl-3 font-mono text-2xs text-muted-foreground">
+                                      {[sandbox.repo, sandbox.branch].filter(Boolean).join(" · ")}
+                                    </div>
+                                  ) : null}
+                                </div>
+
+                                <div className="flex shrink-0 items-center gap-0.5">
+                                  {sandbox.status === "awake" ? (
+                                    <Button
+                                      size="icon-xs"
+                                      variant="ghost-muted"
+                                      disabled={isBusy}
+                                      aria-label={gt`Sleep ${{ sandbox: sandbox.name }}`}
+                                      title={gt`Sleep sandbox`}
+                                      onClick={(event) => {
+                                        event.stopPropagation();
+                                        void handleSleepSandbox(sandbox);
+                                      }}
+                                    >
+                                      <MoonIcon className="size-3.5" aria-hidden="true" />
+                                    </Button>
+                                  ) : null}
+                                  <Button
+                                    size="icon-xs"
+                                    variant="ghost-destructive"
+                                    disabled={isBusy}
+                                    aria-label={gt`Remove ${{ sandbox: sandbox.name }}`}
+                                    title={gt`Remove sandbox`}
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      void handleRemoveSandbox(sandbox);
+                                    }}
+                                  >
+                                    <Trash2Icon className="size-3.5" aria-hidden="true" />
+                                  </Button>
+                                  {isSelected ? (
+                                    <CheckIcon
+                                      className="ml-0.5 size-3.5 text-primary"
+                                      aria-hidden="true"
+                                    />
+                                  ) : null}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {target.mode === "existing" && target.sandboxName && onLaunchNow ? (
+                        <div className="flex items-center justify-end">
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            disabled={launchBusy}
+                            onClick={() => {
+                              setOpen(false);
+                              onLaunchNow();
+                              onComposerFocusRequest?.();
+                            }}
+                          >
+                            <PlayIcon className="size-3" aria-hidden="true" />
+                            {launchBusy ? gt`Connecting…` : gt`Connect now`}
+                          </Button>
+                        </div>
+                      ) : null}
+                    </>
+                  ) : null}
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2.5">
+                {noticeBanner}
+
+                <div className="flex flex-col gap-1">
+                  <div className="flex items-center justify-between gap-2">
                     <label className="font-medium text-2xs text-muted-foreground">
                       <T>Profile</T>
                     </label>
-                    {selectedProfileInfo &&
-                    !selectedProfileInfo.error &&
-                    effectiveProfile &&
-                    effectiveProfile !== defaultProfile &&
-                    hasControlPlane ? (
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        disabled={savingDefaultProfile}
-                        onClick={() => void handleSetDefaultProfile(effectiveProfile)}
-                      >
-                        <T>Set as default</T>
-                      </Button>
-                    ) : hasControlPlane &&
-                      defaultProfileOverride !== null &&
-                      effectiveProfile === defaultProfileOverride ? (
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        disabled={savingDefaultProfile}
-                        onClick={() => void updateClientSettings({ sandboxDefaultProfile: "" })}
-                      >
-                        <T>Reset default</T>
-                      </Button>
+                    {selectedProfileInfo ? (
+                      <div className="flex flex-wrap items-center gap-1">
+                        <Badge size="sm" variant="outline">
+                          {selectedProfileInfo.provider}
+                        </Badge>
+                        {selectedProfileInfo.hasT3Plugin ? (
+                          <Badge size="sm" variant="info">
+                            t3
+                          </Badge>
+                        ) : null}
+                        {selectedProfileInfo.hasSshPlugin ? (
+                          <Badge size="sm" variant="secondary">
+                            ssh
+                          </Badge>
+                        ) : null}
+                        {selectedProfileInfo.hasTailscalePlugin ? (
+                          <Badge size="sm" variant="secondary">
+                            tailscale
+                          </Badge>
+                        ) : null}
+                      </div>
                     ) : null}
                   </div>
-                  {selectedProfileInfo ? (
-                    <div className="flex flex-wrap items-center gap-1">
-                      <Badge size="sm" variant="outline">
-                        {selectedProfileInfo.provider}
-                      </Badge>
-                      {selectedProfileInfo.hasT3Plugin ? (
-                        <Badge size="sm" variant="info">
-                          t3
-                        </Badge>
+                  {profiles.length > 0 ? (
+                    <Select
+                      value={effectiveProfile ?? ""}
+                      onValueChange={(nextProfile) => {
+                        if (typeof nextProfile !== "string" || nextProfile.length === 0) return;
+                        onChange(buildNewSandboxTarget({ profile: nextProfile }));
+                      }}
+                    >
+                      <SelectTrigger size="xs">
+                        <SelectValue>{effectiveProfile ?? gt`Select profile`}</SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup matchTriggerWidth>
+                        {profiles.map((profile) => (
+                          <SelectItem key={profile.name} value={profile.name}>
+                            <span className="flex items-center justify-between gap-2">
+                              <span className="truncate font-medium">{profile.name}</span>
+                              <span className="text-2xs text-muted-foreground">
+                                {profile.name === projectDefaultProfile
+                                  ? gt`${{ provider: profile.provider }} · project default`
+                                  : profile.name === defaultProfile
+                                    ? gt`${{ provider: profile.provider }} · default`
+                                    : profile.provider}
+                              </span>
+                            </span>
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                  ) : (
+                    <div className="rounded-md border border-border/60 bg-muted/25 px-2.5 py-1.5 text-xs text-muted-foreground">
+                      {statusResult.waiting ? gt`Loading profiles…` : gt`No sandbox profiles found`}
+                    </div>
+                  )}
+                  {selectedProfileInfo &&
+                  !selectedProfileInfo.error &&
+                  effectiveProfile &&
+                  ((canWriteProjectSettings &&
+                    (effectiveProfile !== projectDefaultProfile ||
+                      (hasProjectProfileOverride && effectiveProfile === projectDefaultProfile))) ||
+                    (hasControlPlane && effectiveProfile !== inheritedDefaultProfile) ||
+                    (hasControlPlane &&
+                      defaultProfileOverride !== null &&
+                      effectiveProfile === defaultProfileOverride)) ? (
+                    <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                      {canWriteProjectSettings && effectiveProfile !== projectDefaultProfile ? (
+                        <Button
+                          size="xs"
+                          variant="ghost-muted"
+                          disabled={savingDefaultProfile}
+                          onClick={() => void handleSetProjectDefaultProfile(effectiveProfile)}
+                        >
+                          <T>Default for project</T>
+                        </Button>
+                      ) : canWriteProjectSettings &&
+                        hasProjectProfileOverride &&
+                        effectiveProfile === projectDefaultProfile ? (
+                        <Button
+                          size="xs"
+                          variant="ghost-muted"
+                          disabled={savingDefaultProfile}
+                          onClick={() => void handleSetProjectDefaultProfile(null)}
+                        >
+                          <T>Reset project default</T>
+                        </Button>
                       ) : null}
-                      {selectedProfileInfo.hasSshPlugin ? (
-                        <Badge size="sm" variant="secondary">
-                          ssh
-                        </Badge>
-                      ) : null}
-                      {selectedProfileInfo.hasTailscalePlugin ? (
-                        <Badge size="sm" variant="secondary">
-                          tailscale
-                        </Badge>
+                      {hasControlPlane && effectiveProfile !== inheritedDefaultProfile ? (
+                        <Button
+                          size="xs"
+                          variant="ghost-muted"
+                          disabled={savingDefaultProfile}
+                          onClick={() => void handleSetDefaultProfile(effectiveProfile)}
+                        >
+                          <T>Set as default</T>
+                        </Button>
+                      ) : hasControlPlane &&
+                        defaultProfileOverride !== null &&
+                        effectiveProfile === defaultProfileOverride ? (
+                        <Button
+                          size="xs"
+                          variant="ghost-muted"
+                          disabled={savingDefaultProfile}
+                          onClick={() => void updateClientSettings({ sandboxDefaultProfile: "" })}
+                        >
+                          <T>Reset default</T>
+                        </Button>
                       ) : null}
                     </div>
                   ) : null}
                 </div>
-                {profiles.length > 0 ? (
-                  <Select
-                    value={effectiveProfile ?? ""}
-                    onValueChange={(nextProfile) => {
-                      if (typeof nextProfile !== "string" || nextProfile.length === 0) return;
-                      onChange(buildNewSandboxTarget({ profile: nextProfile }));
-                    }}
+
+                <div className="flex flex-col gap-1">
+                  <label
+                    htmlFor="sandbox-new-name"
+                    className="font-medium text-2xs text-muted-foreground"
                   >
-                    <SelectTrigger size="xs">
-                      <SelectValue>{effectiveProfile ?? gt`Select profile`}</SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup matchTriggerWidth>
-                      {profiles.map((profile) => (
-                        <SelectItem key={profile.name} value={profile.name}>
-                          <span className="flex items-center justify-between gap-2">
-                            <span className="truncate font-medium">{profile.name}</span>
-                            <span className="text-2xs text-muted-foreground">
-                              {profile.name === defaultProfile
-                                ? gt`${{ provider: profile.provider }} · default`
-                                : profile.provider}
-                            </span>
-                          </span>
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
-                ) : (
-                  <div className="rounded-md border border-border/60 bg-muted/25 px-2.5 py-1.5 text-xs text-muted-foreground">
-                    {statusResult.waiting ? gt`Loading profiles…` : gt`No sandbox profiles found`}
-                  </div>
-                )}
-              </div>
-
-              <div className="flex flex-col gap-1">
-                <label
-                  htmlFor="sandbox-new-name"
-                  className="font-medium text-2xs text-muted-foreground"
-                >
-                  <T>Sandbox name (optional)</T>
-                </label>
-                <Input
-                  id="sandbox-new-name"
-                  size="compact"
-                  value={target.mode === "new" ? (target.sandboxName ?? "") : ""}
-                  aria-invalid={nameValidationMessage ? true : undefined}
-                  placeholder={gt`Auto-generated if left blank`}
-                  onChange={(event) => {
-                    onChange(buildNewSandboxTarget({ sandboxName: event.target.value }));
-                  }}
-                />
-                {nameValidationMessage ? (
-                  <p className="text-2xs text-destructive-foreground">{nameValidationMessage}</p>
-                ) : null}
-              </div>
-
-              <div className="flex flex-col gap-1">
-                <label
-                  htmlFor="sandbox-new-repo"
-                  className="font-medium text-2xs text-muted-foreground"
-                >
-                  <T>Repository to clone (optional)</T>
-                </label>
-                <Input
-                  id="sandbox-new-repo"
-                  size="compact"
-                  value={target.mode === "new" ? (target.repoUrl ?? "") : (repoUrl ?? "")}
-                  placeholder="https://github.com/owner/repo"
-                  onChange={(event) => {
-                    onChange(buildNewSandboxTarget({ repoUrl: event.target.value }));
-                  }}
-                />
-              </div>
-
-              {currentBranch ? (
-                <label className="flex cursor-pointer items-center gap-2 rounded-md border border-border/50 bg-muted/20 px-2.5 py-1.5 text-xs">
-                  <Checkbox
-                    checked={Boolean(
-                      currentBranch &&
-                      target.mode === "new" &&
-                      explicitCloneBranch === currentBranch,
-                    )}
-                    onCheckedChange={(checked) => {
-                      const {
-                        branch: _prevBranch,
-                        useCurrentBranch: _prevUseCurrent,
-                        ...rest
-                      } = buildNewSandboxTarget();
-                      onChange({
-                        ...rest,
-                        mode: "new",
-                        ...(checked ? { branch: currentBranch } : {}),
-                      });
+                    <T>Sandbox name (optional)</T>
+                  </label>
+                  <Input
+                    id="sandbox-new-name"
+                    size="compact"
+                    value={target.mode === "new" ? (target.sandboxName ?? "") : ""}
+                    aria-invalid={nameValidationMessage ? true : undefined}
+                    placeholder={gt`Auto-generated if left blank`}
+                    onChange={(event) => {
+                      onChange(buildNewSandboxTarget({ sandboxName: event.target.value }));
                     }}
                   />
-                  <span className="min-w-0 flex-1 truncate text-foreground">
-                    <T>
-                      Clone current branch{" "}
-                      <span className="font-mono text-muted-foreground">
-                        <Var>{currentBranch}</Var>
-                      </span>
-                    </T>
-                  </span>
-                </label>
-              ) : null}
+                  {nameValidationMessage ? (
+                    <p className="text-2xs text-destructive-foreground">{nameValidationMessage}</p>
+                  ) : null}
+                </div>
 
-              {onLaunchNow ? (
-                <div className="flex items-center justify-between gap-2 pt-0.5">
-                  <span className="text-2xs text-muted-foreground">
-                    <T>Starts on send, or pre-warm now.</T>
-                  </span>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    {target.mode !== "new" ? (
+                <div className="flex flex-col gap-1">
+                  <label
+                    htmlFor="sandbox-new-repo"
+                    className="font-medium text-2xs text-muted-foreground"
+                  >
+                    <T>Repository to clone (optional)</T>
+                  </label>
+                  <Input
+                    id="sandbox-new-repo"
+                    size="compact"
+                    value={target.mode === "new" ? (target.repoUrl ?? "") : (repoUrl ?? "")}
+                    placeholder="https://github.com/owner/repo"
+                    onChange={(event) => {
+                      onChange(buildNewSandboxTarget({ repoUrl: event.target.value }));
+                    }}
+                  />
+                </div>
+
+                {currentBranch ? (
+                  <label className="flex cursor-pointer items-center gap-2 rounded-md border border-border/50 bg-muted/20 px-2.5 py-1.5 text-xs">
+                    <Checkbox
+                      checked={Boolean(
+                        currentBranch &&
+                        target.mode === "new" &&
+                        explicitCloneBranch === currentBranch,
+                      )}
+                      onCheckedChange={(checked) => {
+                        const {
+                          branch: _prevBranch,
+                          useCurrentBranch: _prevUseCurrent,
+                          ...rest
+                        } = buildNewSandboxTarget();
+                        onChange({
+                          ...rest,
+                          mode: "new",
+                          ...(checked ? { branch: currentBranch } : {}),
+                        });
+                      }}
+                    />
+                    <span className="min-w-0 flex-1 truncate text-foreground">
+                      <T>
+                        Clone current branch{" "}
+                        <span className="font-mono text-muted-foreground">
+                          <Var>{currentBranch}</Var>
+                        </span>
+                      </T>
+                    </span>
+                  </label>
+                ) : null}
+
+                {onLaunchNow ? (
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <span className="text-2xs text-muted-foreground">
+                      <T>Starts on send, or pre-warm now.</T>
+                    </span>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {target.mode !== "new" ? (
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          disabled={
+                            !effectiveProfile || Boolean(nameValidationMessage) || launchBusy
+                          }
+                          onClick={() => {
+                            onChange(buildNewSandboxTarget());
+                            setOpen(false);
+                            onComposerFocusRequest?.();
+                          }}
+                        >
+                          <T>Use on send</T>
+                        </Button>
+                      ) : null}
                       <Button
                         size="xs"
-                        variant="ghost"
-                        disabled={!effectiveProfile || Boolean(nameValidationMessage) || launchBusy}
+                        variant="outline"
+                        disabled={!canLaunchNew}
                         onClick={() => {
-                          onChange(buildNewSandboxTarget());
+                          const nextTarget = buildNewSandboxTarget();
+                          onChange(nextTarget);
                           setOpen(false);
+                          onLaunchNow(nextTarget);
                           onComposerFocusRequest?.();
                         }}
                       >
-                        <T>Use on send</T>
+                        <PlayIcon className="size-3" aria-hidden="true" />
+                        {launchBusy ? gt`Launching…` : gt`Launch now`}
                       </Button>
-                    ) : null}
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      disabled={!canLaunchNew}
-                      onClick={() => {
-                        const nextTarget = buildNewSandboxTarget();
-                        onChange(nextTarget);
-                        setOpen(false);
-                        onLaunchNow(nextTarget);
-                        onComposerFocusRequest?.();
-                      }}
-                    >
-                      <PlayIcon className="size-3" aria-hidden="true" />
-                      {launchBusy ? gt`Launching…` : gt`Launch now`}
-                    </Button>
+                    </div>
                   </div>
-                </div>
-              ) : null}
-            </div>
-          )}
+                ) : null}
+              </div>
+            )}
 
-          <div className="flex items-center justify-between border-t border-border/60 pt-2">
-            <Button
-              size="xs"
-              variant="ghost-muted"
-              disabled={statusResult.waiting}
-              onClick={() => invalidateSandboxStatus(sandboxHostEnvironmentId, true)}
-            >
-              <RefreshCwIcon
-                className={cn("size-3", statusResult.waiting && "animate-spin")}
-                aria-hidden="true"
-              />
-              <T>Refresh</T>
-            </Button>
-            <Button
-              size="xs"
-              variant="ghost"
-              onClick={() => {
-                setOpen(false);
-                void navigate({ to: "/sandboxes" });
-              }}
-            >
-              <T>All sandboxes</T>
-              <ArrowUpRightIcon className="size-3" aria-hidden="true" />
-            </Button>
+            <div className="flex items-center justify-between border-t border-border/60 pt-2">
+              <Button
+                size="xs"
+                variant="ghost-muted"
+                disabled={statusResult.waiting}
+                onClick={() => invalidateSandboxStatus(sandboxHostEnvironmentId, true)}
+              >
+                <RefreshCwIcon
+                  className={cn("size-3", statusResult.waiting && "animate-spin")}
+                  aria-hidden="true"
+                />
+                <T>Refresh</T>
+              </Button>
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => {
+                  setOpen(false);
+                  void navigate({ to: "/sandboxes" });
+                }}
+              >
+                <T>All sandboxes</T>
+                <ArrowUpRightIcon className="size-3" aria-hidden="true" />
+              </Button>
+            </div>
           </div>
-        </div>
-      </PopoverPopup>
-    </Popover>
+        </PopoverPopup>
+      </Popover>
+      {showDefaultProfileHint ? (
+        <SharedTooltipTrigger
+          render={<span className="hidden min-w-0 @md/composer-surface:inline-flex" />}
+          label={
+            newSandboxShortcutLabel
+              ? isProjectDefaultProfile
+                ? gt`Press ${{ shortcut: newSandboxShortcutLabel }} to send in a new ${{ profile: defaultSandboxProfileForShortcut }} sandbox (project default)`
+                : gt`Press ${{ shortcut: newSandboxShortcutLabel }} to send in a new ${{ profile: defaultSandboxProfileForShortcut }} sandbox`
+              : isProjectDefaultProfile
+                ? gt`New sandboxes use ${{ profile: defaultSandboxProfileForShortcut }} (project default)`
+                : gt`New sandboxes use ${{ profile: defaultSandboxProfileForShortcut }}`
+          }
+        >
+          <button
+            type="button"
+            data-sandbox-default-profile-hint
+            onClick={openNewSandboxPopover}
+            className="inline-flex min-w-0 max-w-44 cursor-pointer items-center gap-1 rounded px-1.25 py-0.5 text-2xs text-muted-foreground/80 transition-colors outline-none hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            <BoxIcon className="size-3 shrink-0 opacity-75" aria-hidden="true" />
+            <span className="truncate">
+              {newSandboxShortcutLabel ? (
+                <>
+                  <span className="font-mono text-3xs opacity-75">{newSandboxShortcutLabel}</span>
+                  <span className="mx-1 opacity-50" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="text-foreground/75">{defaultSandboxProfileForShortcut}</span>
+                </>
+              ) : (
+                <span className="text-foreground/75">{defaultSandboxProfileForShortcut}</span>
+              )}
+            </span>
+          </button>
+        </SharedTooltipTrigger>
+      ) : null}
+    </>
   );
 });

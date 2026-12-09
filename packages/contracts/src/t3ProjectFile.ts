@@ -141,6 +141,14 @@ export const T3ProjectFile = Schema.Struct({
       T3_PROJECT_FILE_PATH_MAX_LENGTH,
     ),
   ),
+  sandboxProfile: Schema.optionalKey(
+    trimmedNonEmpty(
+      {
+        description: "Default sandbox profile used when creating sandboxes from this project.",
+      },
+      128,
+    ),
+  ),
   sandboxBaseImage: Schema.optionalKey(
     trimmedNonEmpty(
       {

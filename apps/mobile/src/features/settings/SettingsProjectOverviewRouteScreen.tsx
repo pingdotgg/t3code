@@ -41,6 +41,7 @@ import { SettingsSection } from "./components/SettingsSection";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection";
+import { ProjectSandboxProfileSection } from "../sandboxes/ProjectSandboxProfileSection";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import { leaveSettingsPage } from "./settings-navigation";
@@ -451,6 +452,24 @@ function ProjectOverviewContent(props: {
               props.members.length === 1
                 ? gt`Repositories`
                 : gt`Repositories · ${{ environment: environment ?? gt`Environment` }}`
+            }
+          />
+        );
+      })}
+      {props.members.map((member) => {
+        const environment = props.environments.find(
+          (candidate) => candidate.environmentId === member.environmentId,
+        );
+        if (!environment) return null;
+        return (
+          <ProjectSandboxProfileSection
+            key={`sandbox:${member.environmentId}:${member.id}`}
+            member={member}
+            environment={environment}
+            title={
+              props.members.length === 1
+                ? gt`Sandbox`
+                : gt`Sandbox · ${{ environment: environment.label }}`
             }
           />
         );

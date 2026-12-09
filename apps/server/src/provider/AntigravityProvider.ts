@@ -585,7 +585,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
                     cwd,
                     checkedAt: updatedAt,
                     slashCommands:
-                      workspace?.slashCommands ?? workspaceCommands.get(cwd) ?? draft.slashCommands,
+                      (workspace?.slashCommands.length ? workspace.slashCommands : undefined) ??
+                      (workspaceCommands.get(cwd)?.length
+                        ? workspaceCommands.get(cwd)
+                        : undefined) ??
+                      draft.slashCommands,
                     skills: skills ?? workspace?.skills ?? [],
                     ...(skills ? {} : { slashCommandsPending: true }),
                   },
@@ -705,7 +709,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const workspace = snapshot.workspaceSnapshots?.find((entry) => entry.cwd === cwd);
     if (skills) {
       discoveredSkills.set(cwd, skills);
-      if (workspace) workspaceCommands.set(cwd, workspace.slashCommands);
+      if (workspace?.slashCommands.length) workspaceCommands.set(cwd, workspace.slashCommands);
       // The registry keeps the folder it scans. Changing the entry mid-scan would discard the scan.
       yield* SubscriptionRef.updateSome(metadata, (state) =>
         state.draft.workspaceSnapshots?.some((entry) => entry.cwd === cwd)
@@ -722,7 +726,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       );
     }
     const resolvedSkills = skills ?? workspace?.skills ?? discoveredSkills.get(cwd) ?? [];
-    const slashCommands = workspace?.slashCommands ?? workspaceCommands.get(cwd);
+    const slashCommands =
+      (workspace?.slashCommands.length ? workspace.slashCommands : undefined) ??
+      (workspaceCommands.get(cwd)?.length ? workspaceCommands.get(cwd) : undefined);
     return slashCommands
       ? { ...snapshot, slashCommands, skills: resolvedSkills }
       : { ...snapshot, skills: resolvedSkills };

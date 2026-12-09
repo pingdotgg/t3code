@@ -8,6 +8,7 @@ import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
@@ -358,6 +359,12 @@ async function ensureAndPrepareSandbox(input: {
   if (sandboxTarget.mode === "local") {
     throw new Error(m(msg("No sandbox selected.")));
   }
+  const hostServerConfig = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId);
+  const resolvedProjectSettings = hostServerConfig
+    ? sourceProject
+      ? resolveProjectSettings(hostServerConfig.settings, sourceProject.id).settings
+      : hostServerConfig.settings
+    : null;
   const cloneBranch =
     sandboxTarget.mode === "new"
       ? normalizeSandboxCloneBranch(
@@ -366,7 +373,9 @@ async function ensureAndPrepareSandbox(input: {
       : null;
   const resolvedProfile =
     sandboxTarget.profile ||
-    (sandboxTarget.mode === "new" ? readSandboxDefaultProfileOverride() : null);
+    (sandboxTarget.mode === "new"
+      ? resolvedProjectSettings?.sandboxProfile?.trim() || readSandboxDefaultProfileOverride()
+      : null);
   const ensureEvent = await streamSandboxEnsure({
     environmentId,
     rpcInput: {

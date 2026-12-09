@@ -2574,9 +2574,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       });
       return false;
     }
+    const bypassingForNewSandbox = submissionIntent === "new-sandbox" && routeKind === "draft";
     if (
-      submissionBlocked ||
+      (bypassingForNewSandbox
+        ? isComposerSubmissionBlocked({
+            submissionTarget,
+            noProviderAvailable: false,
+            sendDisabledReason,
+            attachmentBlockReason,
+            environmentUnavailable: false,
+          })
+        : submissionBlocked) ||
       (!bypassLocalEnvironmentChecks &&
+        !bypassingForNewSandbox &&
         !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
     ) {
       event?.preventDefault();

@@ -553,13 +553,26 @@ export function useComposerSend(input: ComposerSendInput) {
         }),
       );
     };
+    const requestedNewSandbox = submissionIntent === "new-sandbox";
+    if (requestedNewSandbox && (isServerThread || onSendToSandbox === undefined)) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "warning",
+          title: m(msg("Sandboxes require a project")),
+          description: m(msg("Select a project before sending in a new sandbox.")),
+        }),
+      );
+      return;
+    }
     const liveSandboxTarget =
       useComposerDraftStore.getState().getDraftThread(composerDraftTarget)?.sandboxTarget ??
       sandboxTarget;
     const sendingToSandboxTarget =
       !isServerThread &&
       onSendToSandbox !== undefined &&
-      (sandboxCanQueuePrompt || (liveSandboxTarget != null && liveSandboxTarget.mode !== "local"));
+      (requestedNewSandbox ||
+        sandboxCanQueuePrompt ||
+        (liveSandboxTarget != null && liveSandboxTarget.mode !== "local"));
     const wakingSleepingSandbox =
       !sendingToSandboxTarget &&
       onWakeSandboxForSend !== undefined &&
@@ -1166,10 +1179,18 @@ export function useComposerSend(input: ComposerSendInput) {
       const latestSandboxTarget = useComposerDraftStore
         .getState()
         .getDraftThread(composerDraftTarget)?.sandboxTarget;
-      const resolvedSandboxTarget =
-        latestSandboxTarget && latestSandboxTarget.mode !== "local"
+      const resolvedSandboxTarget: DraftSandboxTarget = requestedNewSandbox
+        ? latestSandboxTarget?.mode === "new"
+          ? latestSandboxTarget
+          : { mode: "new" }
+        : latestSandboxTarget && latestSandboxTarget.mode !== "local"
           ? latestSandboxTarget
           : (liveSandboxTarget ?? { mode: "local" });
+      if (requestedNewSandbox && latestSandboxTarget?.mode !== "new") {
+        useComposerDraftStore
+          .getState()
+          .setDraftSandboxTarget(composerDraftTarget, resolvedSandboxTarget);
+      }
       sendInFlightRef.current = true;
       await onSendToSandbox({
         sandboxTarget: resolvedSandboxTarget,

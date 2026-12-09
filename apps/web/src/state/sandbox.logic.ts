@@ -1,6 +1,6 @@
 import type { ConnectionCatalogEntry } from "@t3tools/client-runtime/connection";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { resolveProviderSlashCommandsForCwd } from "@t3tools/client-runtime/providerSkills";
+import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import {
   deriveLogicalProjectKeyFromSettings,
   derivePhysicalProjectKey,
@@ -464,6 +464,47 @@ function orderedPeerEnvironmentIds(input: {
   return orderedEnvironmentIds;
 }
 
+function hasUnloadedMachineCatalog(provider: ServerProvider): boolean {
+  return (
+    provider.catalogDigest !== undefined && provider.loadedCatalogDigest !== provider.catalogDigest
+  );
+}
+
+function stripSyntheticSlashCommands(
+  commands: ReadonlyArray<ServerProviderSlashCommand>,
+): ReadonlyArray<ServerProviderSlashCommand> {
+  return commands.filter((command) => command.name !== USAGE_LIMITS_COMMAND.name);
+}
+
+function withFallbackSlashCommandDescriptions(
+  driver: ServerProvider["driver"],
+  commands: ReadonlyArray<ServerProviderSlashCommand>,
+): ReadonlyArray<ServerProviderSlashCommand> {
+  if (driver !== "antigravity" || commands.every((command) => command.description !== undefined)) {
+    return commands;
+  }
+  const descriptions = new Map(
+    fallbackAntigravitySlashCommands()
+      .filter((command) => command.description !== undefined)
+      .map((command) => [command.name, command.description!]),
+  );
+  return commands.map((command) => {
+    if (command.description !== undefined) return command;
+    const description = descriptions.get(command.name);
+    return description === undefined ? command : { ...command, description };
+  });
+}
+
+function mergeFallbackSlashCommands(
+  existing: ReadonlyArray<ServerProviderSlashCommand>,
+  fallback: ReadonlyArray<ServerProviderSlashCommand>,
+): ReadonlyArray<ServerProviderSlashCommand> {
+  if (existing.length === 0) return fallback;
+  const seen = new Set(fallback.map((command) => command.name));
+  const preserved = existing.filter((command) => !seen.has(command.name));
+  return preserved.length === 0 ? fallback : [...fallback, ...preserved];
+}
+
 function collectFallbackSlashCommandsForDriver(input: {
   readonly driver: ServerProvider["driver"];
   readonly currentEnvironmentId: EnvironmentId | undefined;
@@ -473,16 +514,22 @@ function collectFallbackSlashCommandsForDriver(input: {
   for (const envId of orderedPeerEnvironmentIds(input)) {
     const envProviders = input.providersByEnvironment.get(envId);
     if (!envProviders) continue;
+    // Workspace snapshots retain full command descriptions, whereas on-demand machine catalogs
+    // only carry names (or a `/compact` stub before loading).
     for (const candidate of envProviders) {
       if (candidate.driver !== input.driver) continue;
-      if (candidate.slashCommands.length > 0) {
-        return candidate.slashCommands;
+      for (const snapshot of candidate.workspaceSnapshots ?? []) {
+        const snapshotCommands = stripSyntheticSlashCommands(snapshot.slashCommands);
+        if (snapshotCommands.length > 0) {
+          return snapshotCommands;
+        }
       }
-      const snapshotWithCommands = candidate.workspaceSnapshots?.find(
-        (snapshot) => snapshot.slashCommands.length > 0,
-      );
-      if (snapshotWithCommands) {
-        return snapshotWithCommands.slashCommands;
+    }
+    for (const candidate of envProviders) {
+      if (candidate.driver !== input.driver || hasUnloadedMachineCatalog(candidate)) continue;
+      const machineCommands = stripSyntheticSlashCommands(candidate.slashCommands);
+      if (machineCommands.length > 0) {
+        return withFallbackSlashCommandDescriptions(input.driver, machineCommands);
       }
     }
   }
@@ -493,8 +540,8 @@ function collectFallbackSlashCommandsForDriver(input: {
 }
 
 /**
- * Fills empty slash command catalogs from connected same-driver peers (or Antigravity defaults)
- * so commands like `/swarm` work before login or first session start.
+ * Fills empty or unloaded slash command catalogs from connected same-driver peers (or Antigravity
+ * defaults) so commands like `/swarm` work before login, first session start, or catalog load.
  */
 export function enrichProviderSlashCommandsFromPeers<P extends ServerProvider>(input: {
   readonly providers: ReadonlyArray<P>;
@@ -505,8 +552,14 @@ export function enrichProviderSlashCommandsFromPeers<P extends ServerProvider>(i
 }): ReadonlyArray<P> {
   let changed = false;
   const next = input.providers.map((provider) => {
-    const existingCommands = resolveProviderSlashCommandsForCwd(provider, input.cwd);
-    if (existingCommands.length > 0) {
+    const matchingSnapshot = input.cwd
+      ? provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === input.cwd)
+      : undefined;
+    const hasLoadedCommands = matchingSnapshot
+      ? stripSyntheticSlashCommands(matchingSnapshot.slashCommands).length > 0
+      : !hasUnloadedMachineCatalog(provider) &&
+        stripSyntheticSlashCommands(provider.slashCommands).length > 0;
+    if (hasLoadedCommands) {
       return provider;
     }
     const fallbackCommands = collectFallbackSlashCommandsForDriver({
@@ -522,14 +575,21 @@ export function enrichProviderSlashCommandsFromPeers<P extends ServerProvider>(i
     const workspaceSnapshots =
       input.cwd && provider.workspaceSnapshots
         ? provider.workspaceSnapshots.map((snapshot) =>
-            snapshot.cwd === input.cwd && snapshot.slashCommands.length === 0
-              ? { ...snapshot, slashCommands: fallbackCommands }
+            snapshot.cwd === input.cwd &&
+            stripSyntheticSlashCommands(snapshot.slashCommands).length === 0
+              ? {
+                  ...snapshot,
+                  slashCommands: mergeFallbackSlashCommands(
+                    snapshot.slashCommands,
+                    fallbackCommands,
+                  ),
+                }
               : snapshot,
           )
         : provider.workspaceSnapshots;
     return {
       ...provider,
-      slashCommands: fallbackCommands,
+      slashCommands: mergeFallbackSlashCommands(provider.slashCommands, fallbackCommands),
       ...(workspaceSnapshots ? { workspaceSnapshots } : {}),
     };
   });

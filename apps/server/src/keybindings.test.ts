@@ -533,4 +533,46 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       assert.equal(persistedRaw, "{ not-json");
     }).pipe(Effect.provide(layerKeybindings())),
   );
+
+  it.effect("migrates legacy mod+alt+enter sendBackground binding to sendInNewSandbox once", () =>
+    Effect.gen(function* () {
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      yield* writeKeybindingsConfig(keybindingsConfigPath, [
+        {
+          key: "mod+alt+enter",
+          command: "composer.sendBackground",
+          when: "composerFocus && draftThreadRoute",
+        },
+      ]);
+
+      const keybindings = yield* Keybindings.Keybindings;
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+
+      const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
+      assert.isTrue(
+        persisted.some(
+          (entry) =>
+            entry.command === "composer.sendBackground" &&
+            entry.key === "mod+enter" &&
+            entry.when === "composerFocus && draftThreadRoute",
+        ),
+      );
+      assert.isTrue(
+        persisted.some(
+          (entry) =>
+            entry.command === "composer.sendInNewSandbox" &&
+            entry.key === "mod+alt+enter" &&
+            entry.when === "composerFocus && draftThreadRoute",
+        ),
+      );
+      assert.isFalse(
+        persisted.some(
+          (entry) =>
+            entry.command === "composer.sendBackground" &&
+            entry.key === "mod+alt+enter" &&
+            entry.when === "composerFocus && draftThreadRoute",
+        ),
+      );
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
 });

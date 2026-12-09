@@ -17,6 +17,7 @@ import {
   ThreadId,
   type ServerProvider,
 } from "@t3tools/contracts";
+import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -991,6 +992,108 @@ describe("formatSandboxDisplayLabel", () => {
       providersByEnvironment: new Map([[macEnv, [macAntigravity]]]),
     });
     expect(unchanged).toBe(inputList);
+
+    // Ignores unloaded peer catalogDigest `/compact` stubs and synthetic-only `/usage-limits` entries.
+    const unloadedMacStub = makeProvider({
+      auth: { status: "authenticated" },
+      status: "ready",
+      catalogDigest: "digest-mac",
+      slashCommands: [{ name: "compact" }],
+    });
+    const sandboxWithOnlyUsageLimits = makeProvider({
+      slashCommands: [USAGE_LIMITS_COMMAND],
+      workspaceSnapshots: [
+        {
+          cwd: "/work/repo",
+          checkedAt: "2026-12-07T00:00:00.000Z",
+          slashCommands: [USAGE_LIMITS_COMMAND],
+          skills: [],
+        },
+      ],
+    });
+    const enrichedPastStub = enrichProviderSlashCommandsFromPeers({
+      providers: [sandboxWithOnlyUsageLimits],
+      cwd: "/work/repo",
+      currentEnvironmentId: sandboxEnv,
+      primaryEnvironmentId: macEnv,
+      providersByEnvironment: new Map([
+        [macEnv, [unloadedMacStub]],
+        [sandboxEnv, [sandboxWithOnlyUsageLimits]],
+      ]),
+    });
+    expect(enrichedPastStub[0]?.slashCommands.some((c) => c.name === "swarm")).toBe(true);
+    expect(
+      enrichedPastStub[0]?.slashCommands.some((c) => c.name === USAGE_LIMITS_COMMAND.name),
+    ).toBe(true);
+    expect(
+      enrichedPastStub[0]?.workspaceSnapshots?.[0]?.slashCommands.some((c) => c.name === "swarm"),
+    ).toBe(true);
+    expect(
+      enrichedPastStub[0]?.workspaceSnapshots?.[0]?.slashCommands.some(
+        (c) => c.name === USAGE_LIMITS_COMMAND.name,
+      ),
+    ).toBe(true);
+
+    // Enriches an unloaded local catalogDigest stub (e.g., before cwd scan or when cwd is null) without duplicating /compact.
+    const enrichedUnloadedSelf = enrichProviderSlashCommandsFromPeers({
+      providers: [unloadedMacStub],
+      cwd: null,
+      currentEnvironmentId: macEnv,
+      primaryEnvironmentId: macEnv,
+      providersByEnvironment: new Map([[macEnv, [unloadedMacStub]]]),
+    });
+    expect(enrichedUnloadedSelf[0]?.slashCommands.some((c) => c.name === "swarm")).toBe(true);
+    expect(enrichedUnloadedSelf[0]?.slashCommands.filter((c) => c.name === "compact")).toHaveLength(
+      1,
+    );
+
+    // Prefers a peer's workspace snapshot (which preserves descriptions) over stripped machine catalog names,
+    // and backfills Antigravity descriptions when only loaded machine catalog names exist.
+    const loadedMacWithWorkspace = makeProvider({
+      auth: { status: "authenticated" },
+      status: "ready",
+      catalogDigest: "digest-mac",
+      loadedCatalogDigest: "digest-mac",
+      slashCommands: [{ name: "swarm" }, USAGE_LIMITS_COMMAND],
+      workspaceSnapshots: [
+        {
+          cwd: "/Users/dev/repo",
+          checkedAt: "2026-12-07T00:00:00.000Z",
+          slashCommands: [
+            { name: "swarm", description: "Live swarm description" },
+            USAGE_LIMITS_COMMAND,
+          ],
+          skills: [],
+        },
+      ],
+    });
+    const fromPeerWorkspace = enrichProviderSlashCommandsFromPeers({
+      providers: [sandboxAntigravity],
+      cwd: "/work/repo",
+      currentEnvironmentId: sandboxEnv,
+      primaryEnvironmentId: macEnv,
+      providersByEnvironment: new Map([[macEnv, [loadedMacWithWorkspace]]]),
+    });
+    expect(fromPeerWorkspace[0]?.slashCommands).toEqual([
+      { name: "swarm", description: "Live swarm description" },
+    ]);
+
+    const loadedMacNamesOnly = makeProvider({
+      auth: { status: "authenticated" },
+      status: "ready",
+      catalogDigest: "digest-mac",
+      loadedCatalogDigest: "digest-mac",
+      slashCommands: [{ name: "swarm" }, USAGE_LIMITS_COMMAND],
+    });
+    const fromPeerNamesOnly = enrichProviderSlashCommandsFromPeers({
+      providers: [sandboxAntigravity],
+      cwd: "/work/repo",
+      currentEnvironmentId: sandboxEnv,
+      primaryEnvironmentId: macEnv,
+      providersByEnvironment: new Map([[macEnv, [loadedMacNamesOnly]]]),
+    });
+    expect(fromPeerNamesOnly[0]?.slashCommands.map((c) => c.name)).toEqual(["swarm"]);
+    expect(fromPeerNamesOnly[0]?.slashCommands[0]?.description).toBeTruthy();
   });
 
   it("enriches empty pre-sign-in provider model catalogs from connected peers without losing sign-in state", () => {

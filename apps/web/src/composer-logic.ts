@@ -23,7 +23,12 @@ import {
 
 export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
 export type ComposerSlashCommand = "model" | "side" | "btw" | "clear" | "seppuku";
-export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
+export type ComposerSubmissionIntent =
+  | "foreground"
+  | "background"
+  | "new-sandbox"
+  | "next"
+  | "alternate";
 
 export interface ComposerTrigger {
   kind: ComposerTriggerKind;
@@ -87,6 +92,7 @@ export function composerSubmissionIntentForKey(input: {
           matchCommand: (candidate) =>
             candidate === "composer.sendAlternate" ||
             candidate === "composer.sendBackground" ||
+            candidate === "composer.sendInNewSandbox" ||
             candidate === "composer.sendAndNewThread" ||
             candidate === "composer.sendAndNextThread",
         }),
@@ -101,6 +107,7 @@ export function composerSubmissionIntentForKey(input: {
   });
   if (command === "composer.sendAlternate" && input.isRunning) return "alternate";
   if (command === "composer.sendBackground" && input.isDraftThread) return "background";
+  if (command === "composer.sendInNewSandbox" && input.isDraftThread) return "new-sandbox";
   if (command === "composer.sendAndNewThread" && !input.isDraftThread) return "background";
   if (command === "composer.sendAndNextThread" && !input.isDraftThread) return "next";
   // `useChatShortcuts` consumes `thread.steerQueuedMessage` whenever a queued message exists,

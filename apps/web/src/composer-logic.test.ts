@@ -84,9 +84,15 @@ describe("composerSubmissionIntentForKey", () => {
       expect(
         composerSubmissionIntentForKey({
           ...draft,
-          event: { ...enter, ctrlKey: true, altKey: true },
+          event: { ...enter, ctrlKey: true, shiftKey: true },
         }),
       ).toBe("background");
+      expect(
+        composerSubmissionIntentForKey({
+          ...draft,
+          event: { ...enter, ctrlKey: true, altKey: true },
+        }),
+      ).toBe("new-sandbox");
     },
   );
 

@@ -72,11 +72,16 @@ export function repoMatchesSandbox(
 export function resolveEffectiveDefaultProfile(
   profiles: ReadonlyArray<SandboxProfileInfo>,
   statusDefaultProfile: string | null,
-  preferredDefaultProfile?: string | null,
+  preferredDefaultProfile?: string | null | ReadonlyArray<string | null | undefined>,
 ): string | null {
-  const preferred = preferredDefaultProfile?.trim();
-  if (preferred && profiles.some((profile) => profile.name === preferred)) {
-    return preferred;
+  const preferredCandidates = Array.isArray(preferredDefaultProfile)
+    ? preferredDefaultProfile
+    : [preferredDefaultProfile];
+  for (const candidate of preferredCandidates) {
+    const preferred = candidate?.trim();
+    if (preferred && profiles.some((profile) => profile.name === preferred)) {
+      return preferred;
+    }
   }
   if (statusDefaultProfile && profiles.some((profile) => profile.name === statusDefaultProfile)) {
     return statusDefaultProfile;
