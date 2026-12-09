@@ -4,6 +4,7 @@ import {
   issueLabelsAfterPicks,
 } from "@t3tools/client-runtime/issue-selection";
 import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
+import { foldSearchText } from "@t3tools/shared/path";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
@@ -98,9 +99,9 @@ export function IssueAssigneesScreen() {
   });
   const { detail, access, draft } = picker;
   const allowed = access?.assignees === true;
-  const needle = query.trim().toLowerCase();
+  const needle = foldSearchText(query.trim());
   const candidates = (picker.candidates?.assignees ?? []).filter((candidate) =>
-    `${candidate.login} ${candidate.name ?? ""}`.toLowerCase().includes(needle),
+    foldSearchText(`${candidate.login} ${candidate.name ?? ""}`).includes(needle),
   );
   return (
     <IssueCandidatesScreen
