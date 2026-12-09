@@ -31,7 +31,7 @@ export type ConnectionRouteKind =
   | "public"
   | "ssh";
 
-export const RELAY_ROUTE_ID = "relay";
+const RELAY_ROUTE_ID = "relay";
 
 export function connectionRouteId(target: ConnectionTarget): string {
   switch (target._tag) {
@@ -448,6 +448,7 @@ function withNetwork(route: ConnectionRoute, tailscale: boolean): ConnectionRout
         ...(profile.learned === undefined ? {} : { learned: profile.learned }),
         ...(profile.authorization === undefined ? {} : { authorization: profile.authorization }),
         ...(tailscale ? { network: "tailscale" as const } : {}),
+        ...(profile.pairedOver === undefined ? {} : { pairedOver: profile.pairedOver }),
       }),
     ),
   };
@@ -482,6 +483,34 @@ export function isRelayLearnedRoute(route: ConnectionRoute): boolean {
     profile.learned === true &&
     profile.authorization === "t3-connect"
   );
+}
+
+/** A route that signs in through T3 Connect, so a code minted over it belongs to that account. */
+export function signsInThroughConnect(route: ConnectionRoute | undefined): boolean {
+  return (
+    route !== undefined &&
+    (route.target._tag === "RelayConnectionTarget" || isRelayLearnedRoute(route))
+  );
+}
+
+export function isPairedOverConnect(route: ConnectionRoute): boolean {
+  const profile = Option.getOrNull(route.profile);
+  return profile?._tag === "BearerConnectionProfile" && profile.pairedOver === "t3-connect";
+}
+
+/**
+ * What a T3 Connect sign-out leaves: no Connect route, nothing learned through it, and no
+ * address paired with a code minted over it, so the next account inherits none of them.
+ */
+export function routesAfterSignOut(
+  routes: ReadonlyArray<ConnectionRoute>,
+): ReadonlyArray<ConnectionRoute> {
+  return routes
+    .filter((route) => route.target._tag === "RelayConnectionTarget" || isPairedOverConnect(route))
+    .reduce(
+      (remaining, route) => routesAfterRemoving(remaining, connectionRouteId(route.target)),
+      routes,
+    );
 }
 
 /**
@@ -536,8 +565,9 @@ export function pendingRouteOrder(
   return pending.some((id, index) => id !== savedIds[index]) ? pending : null;
 }
 
+/** Whether a T3 Connect sign-out removes the whole environment. */
 export function removedWithRelay(entry: ConnectionCatalogEntry): boolean {
-  return routesAfterRemoving(connectionRoutes(entry), RELAY_ROUTE_ID).length === 0;
+  return routesAfterSignOut(connectionRoutes(entry)).length === 0;
 }
 
 export function sshTargetKey(target: DesktopSshEnvironmentTarget): string {

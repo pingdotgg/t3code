@@ -10,6 +10,8 @@ Customize T3 Code's theme, light/dark appearance, app icon, style, math renderin
 - **Mobile**: Open **Settings → Appearance**. Mobile uses its own themes and text/code/terminal preferences and does not follow environment themes.
   - On Android 12+, **Material You** pulls colors from your wallpaper (configurable separately for light and dark), and **Material You Layout** controls Material You shapes and spacing independently of the theme.
 
+To replace the desktop interface with your own build or try live edits, see [Custom frontends on desktop](./custom-frontends.md).
+
 ## App icon
 
 On web and desktop, open **Settings → Appearance** and choose **App icon**, or use **Change app

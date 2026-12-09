@@ -694,6 +694,7 @@ export function ThreadLinkBadge({
   text,
   appearance = "glyph",
   textClassName,
+  capText = true,
   side = "top",
   children,
 }: {
@@ -703,6 +704,8 @@ export function ThreadLinkBadge({
   text: string | number;
   appearance?: ThreadPullRequestBadgeAppearance | undefined;
   textClassName?: string | undefined;
+  /** Issue keys show in full; they are what tells neighbouring issues apart. */
+  capText?: boolean | undefined;
   side?: ThreadLinkBadgeSide | undefined;
   children: ReactNode;
 }) {
@@ -729,7 +732,7 @@ export function ThreadLinkBadge({
         )}
       >
         <Icon aria-hidden className="size-3 shrink-0" />
-        <span className={cn("max-w-16 truncate", textClassName)}>{text}</span>
+        <span className={cn("truncate", capText && "max-w-16", textClassName)}>{text}</span>
       </span>
     </SharedTooltipTrigger>
   );

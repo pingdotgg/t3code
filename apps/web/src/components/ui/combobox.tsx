@@ -8,6 +8,7 @@ import { MENU_ROW_TEXT_CLASS } from "./menu-row-text";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { RELAXED_PICKER_CLASS } from "./picker-styles";
 import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
+import { usePortalContainer } from "./portal-container";
 
 const ComboboxContext = React.createContext<{
   chipsRef: React.RefObject<Element | null> | null;
@@ -196,7 +197,7 @@ function ComboboxPopup({
   const anchor = anchorProp ?? (multiple ? chipsRef : undefined);
 
   return (
-    <ComboboxPrimitive.Portal>
+    <ComboboxPrimitive.Portal container={usePortalContainer()}>
       <OpenPopupRegistration />
       <ComboboxPrimitive.Positioner
         align={align}

@@ -721,6 +721,13 @@ function OpenCommandPaletteDialog(props: {
     }
     return true;
   };
+  const openProjectNewThread = (projectRef: ScopedProjectRef) => {
+    const group =
+      addProjectDraftId === null
+        ? undefined
+        : useComposerDraftStore.getState().getDraftSession(addProjectDraftId)?.group;
+    return group ? handleNewThread(projectRef, { group }) : handleNewThread(projectRef);
+  };
   const openSyncedProject = async (
     projectRef: ScopedProjectRef,
     project: EnvironmentProject | null,
@@ -729,7 +736,7 @@ function OpenCommandPaletteDialog(props: {
     if (!projectOpen.isCurrent()) return;
     if (project !== null && (await moveDraftToAddedProject(project, projectOpen.pathname))) return;
     if (router.latestLocation.pathname === projectOpen.pathname) {
-      await handleNewThread(projectRef);
+      await openProjectNewThread(projectRef);
     }
   };
   const openAddedProject = async (
@@ -2440,7 +2447,7 @@ function OpenCommandPaletteDialog(props: {
         });
       } else {
         const navigationResult = await settlePromise(() =>
-          handleNewThread(scopeProjectRef(existing.environmentId, existing.id)),
+          openProjectNewThread(scopeProjectRef(existing.environmentId, existing.id)),
         );
         if (navigationResult._tag === "Failure") {
           const error = squashAtomCommandFailure(navigationResult);
