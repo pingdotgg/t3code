@@ -36,7 +36,6 @@ import android.text.style.ReplacementSpan
 import android.text.style.StrikethroughSpan
 import android.text.style.StyleSpan
 import android.text.style.TypefaceSpan
-import android.util.Base64
 import android.util.Log
 import android.util.LruCache
 import android.util.TypedValue
@@ -46,6 +45,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.widget.TextView
 import com.margelo.nitro.app.t3highlights.T3HighlightsNative
+import com.margelo.nitro.app.t3uikit.decodeDataImage
 import com.margelo.nitro.app.t3uikit.SvgRasterizer
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.callAndForget
@@ -584,42 +584,12 @@ private constructor(
       return null
     }
 
-    private fun decodeDataImagePayload(payload: String): ByteArray? {
-      val encoded = payload.toByteArray(Charsets.UTF_8)
-      val decoded = ByteArray(encoded.size)
-      var read = 0
-      var written = 0
-      while (read < encoded.size) {
-        if (encoded[read] == '%'.code.toByte()) {
-          if (read + 2 >= encoded.size) return null
-          val high = encoded[read + 1].toInt().toChar().digitToIntOrNull(16) ?: return null
-          val low = encoded[read + 2].toInt().toChar().digitToIntOrNull(16) ?: return null
-          decoded[written++] = ((high shl 4) or low).toByte()
-          read += 3
-        } else {
-          decoded[written++] = encoded[read++]
-        }
-      }
-      return decoded.copyOf(written)
-    }
-
     private fun decodeImageFromUrl(url: String): Bitmap? {
       return try {
         var responseIsSvg = false
         val bytes = when {
           url.startsWith("data:image/", ignoreCase = true) -> {
-            val comma = url.indexOf(',')
-            if (comma < 0) {
-              null
-            } else {
-              val meta = url.substring(5, comma)
-              val payload = url.substring(comma + 1).substringBefore('#')
-              if (meta.contains(";base64", ignoreCase = true)) {
-                Base64.decode(Uri.decode(payload), Base64.DEFAULT)
-              } else {
-                decodeDataImagePayload(payload)
-              }
-            }
+            decodeDataImage(url)
           }
           url.startsWith("file://") -> {
             val path = Uri.parse(url).path
@@ -1208,10 +1178,11 @@ private constructor(
           continue
         }
 
+        val continuationIndent = indentation(line)
+        val continuationOwner = if (afterList) listIndents.lastOrNull { continuationIndent >= it.content } else null
         // Markdown table
-        if (
-          startsTable(lines, i)
-        ) {
+        if (startsTable(lines, i) && (UL_RE.matches(line) || OL_RE.matches(line) ||
+          continuationIndent < (continuationOwner?.content ?: 0) + 4)) {
           val tableUnordered = UL_RE.matchEntire(line)
           val tableOrdered = if (tableUnordered == null) OL_RE.matchEntire(line) else null
           val tableBody = tableUnordered?.groupValues?.get(2) ?: tableOrdered?.groupValues?.get(3) ?: trimmed
@@ -1390,8 +1361,6 @@ private constructor(
           continue
         }
 
-        val continuationIndent = indentation(line)
-        val continuationOwner = if (afterList) listIndents.lastOrNull { continuationIndent >= it.content } else null
         if (continuationOwner != null) {
           listContentMargin = continuationOwner.margin
           while (listIndents.lastOrNull()?.let { it.marker > continuationOwner.marker } == true) {
@@ -2342,7 +2311,7 @@ internal class TaskCheckboxSpan(
 internal class MarkdownImageSpan(
   val url: String,
   val alt: String,
-  private val bitmap: Bitmap?,
+  val bitmap: Bitmap?,
   val block: Boolean,
   private val maxHeightPx: Float,
   private val inlineSizePx: Float,

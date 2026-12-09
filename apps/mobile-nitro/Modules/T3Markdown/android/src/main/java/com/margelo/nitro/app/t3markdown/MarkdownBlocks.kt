@@ -111,6 +111,11 @@ internal class TableSegment(
   private val density: Float,
   override val listIndent: Int = 0,
 ) : MarkdownSegment() {
+  private val imageState = rows.flatten().flatMap { cell ->
+    (cell as? Spanned)?.getSpans(0, cell.length, MarkdownImageSpan::class.java)
+      ?.map { it.bitmap }.orEmpty()
+  }
+
   val grid: TableGrid by lazy {
     val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
     paint.textSize = tableStyle.bodyFontSize * density
@@ -157,7 +162,7 @@ internal class TableSegment(
   }
 
   override fun sameContent(other: MarkdownSegment): Boolean =
-    other is TableSegment && source == other.source
+    other is TableSegment && source == other.source && imageState == other.imageState
 }
 
 // The enriched-markdown renderer's column limits, which iOS and the React Native app share.
@@ -500,12 +505,13 @@ private class TableGridView(context: Context) : View(context) {
   private val accessibility = object : ExploreByTouchHelper(this) {
     override fun getVirtualViewAt(x: Float, y: Float): Int {
       val shown = grid ?: return INVALID_ID
-      if (x < 0 || y < 0 || x >= shown.width || y >= shown.height) return INVALID_ID
-      var top = 0
+      val half = shown.border / 2f
+      if (x < half || y < half || x >= shown.width - half || y >= shown.height - half) return INVALID_ID
+      var top = half
       for (row in shown.rowHeights.indices) {
         top += shown.rowHeights[row]
         if (y >= top) continue
-        var left = 0
+        var left = half
         for (column in shown.columnWidths.indices) {
           left += shown.columnWidths[column]
           if (x < left) return row * shown.columnWidths.size + column
@@ -545,11 +551,12 @@ private class TableGridView(context: Context) : View(context) {
         row, 1, column, 1, row == 0,
       ))
       node.isHeading = row == 0
-      var left = 0
+      var left = shown.border / 2f
       for (index in 0 until column) left += shown.columnWidths[index]
-      var top = 0
+      var top = shown.border / 2f
       for (index in 0 until row) top += shown.rowHeights[index]
-      node.setBoundsInParent(Rect(left, top, left + shown.columnWidths[column], top + shown.rowHeights[row]))
+      node.setBoundsInParent(Rect(left.roundToInt(), top.roundToInt(),
+        (left + shown.columnWidths[column]).roundToInt(), (top + shown.rowHeights[row]).roundToInt()))
       val actions = cellActions(id)
       if (actions.size == 1) {
         node.isClickable = true

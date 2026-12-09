@@ -113,7 +113,6 @@ function htmlTags(content: string): RegExpExecArray[] {
   const tags: RegExpExecArray[] = [];
   let htmlRanges: Array<readonly [number, number]> | undefined;
   let htmlIndex = 0;
-  let missingCommentEnd = false;
   const htmlRangeAt = (index: number) => {
     if (htmlRanges === undefined) {
       htmlRanges = [];
@@ -139,13 +138,10 @@ function htmlTags(content: string): RegExpExecArray[] {
     let restart = -1;
     if (isEscaped(content, tag.index) && htmlRangeAt(tag.index) === undefined) continue;
     if (tag[0] === "<!--") {
-      const close = missingCommentEnd ? -1 : content.indexOf("-->", HTML_TAG_OPEN.lastIndex);
-      if (close < 0) {
-        missingCommentEnd = true;
-        const range = htmlRangeAt(tag.index);
-        if (range === undefined) continue;
-        end = range[1];
-      } else end = close + 3;
+      const range = htmlRangeAt(tag.index);
+      if (range === undefined) continue;
+      const close = content.slice(HTML_TAG_OPEN.lastIndex, range[1]).indexOf("-->");
+      end = close < 0 ? range[1] : HTML_TAG_OPEN.lastIndex + close + 3;
     } else {
       let quote: string | null = null;
       let afterEquals = false;
@@ -665,13 +661,13 @@ export function markdownReferenceDefinitionsForFragments(
   const definitions = markdownReferenceDefinitions(markdown);
   if (definitions.length === 0) return fragments.map(() => []);
   const prefix = `${definitions.join("\n")}\n\n`;
-  const firstDefinitions = new Map<string, string>();
+  const firstDefinitions = new Map<string, { definition: string; order: number }>();
   for (const node of parse(prefix).children) {
     if (node.type === "definition" && !firstDefinitions.has(node.identifier))
-      firstDefinitions.set(
-        node.identifier,
-        prefix.slice(node.position?.start.offset, node.position?.end.offset),
-      );
+      firstDefinitions.set(node.identifier, {
+        definition: prefix.slice(node.position?.start.offset, node.position?.end.offset),
+        order: firstDefinitions.size,
+      });
   }
   return fragments.map((fragment) => {
     const flattened = splitLeadingBom(markdownWithHtml(fragment))[1];
@@ -685,9 +681,14 @@ export function markdownReferenceDefinitionsForFragments(
             .children.filter((node) => node.type === "definition")
             .map((node) => node.identifier),
     );
-    const candidates = [...firstDefinitions].filter(([identifier]) => identifiers.has(identifier));
+    const candidates = [...identifiers]
+      .flatMap((identifier) => {
+        const definition = firstDefinitions.get(identifier);
+        return definition === undefined ? [] : [{ identifier, ...definition }];
+      })
+      .sort((a, b) => a.order - b.order);
     if (candidates.length === 0) return [];
-    const fragmentPrefix = `${candidates.map(([, definition]) => definition).join("\n")}\n\n`;
+    const fragmentPrefix = `${candidates.map(({ definition }) => definition).join("\n")}\n\n`;
     const used = new Set<string>();
     const visit = (node: MarkdownNode) => {
       if (
@@ -700,8 +701,8 @@ export function markdownReferenceDefinitionsForFragments(
     };
     visit(parse(fragmentPrefix + flattened));
     return candidates
-      .filter(([identifier]) => used.has(identifier))
-      .map(([, definition]) => definition);
+      .filter(({ identifier }) => used.has(identifier))
+      .map(({ definition }) => definition);
   });
 }
 
@@ -848,9 +849,11 @@ function transformNativeMarkdown(
             const rowEnd = row.position?.end.offset;
             if (rowStart === undefined || rowEnd === undefined) continue;
             const raw = source.slice(rowStart, rowEnd);
-            if (!raw.includes("|")) {
+            if (!raw.includes("|") || (row !== child.children[0] && /^\d+[.)][ \t]/.test(raw))) {
               tableEdits.push({ start: rowStart, end: rowStart, content: "| " });
-              tableEdits.push({ start: rowEnd, end: rowEnd, content: " |" });
+              const trimmed = raw.trimEnd();
+              if (!trimmed.endsWith("|") || isEscaped(trimmed, trimmed.length - 1))
+                tableEdits.push({ start: rowEnd, end: rowEnd, content: " |" });
             }
             for (const cell of row.children) {
               if (cell.children.length > 0 || !cell.position) continue;
