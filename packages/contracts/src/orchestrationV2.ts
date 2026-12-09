@@ -65,7 +65,13 @@ import {
   OrchestrationGetTurnDiffResult,
 } from "./checkpointDiff.ts";
 import { ModelSelection } from "./modelSelection.ts";
-import { ThreadIssueKey, ThreadIssueLink, ThreadIssueLinkSource } from "./issue.ts";
+import {
+  EXTERNAL_ISSUE_TRACKER,
+  parseExternalIssueUrl,
+  ThreadIssueKey,
+  ThreadIssueLink,
+  ThreadIssueLinkSource,
+} from "./issue.ts";
 import {
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
@@ -3928,7 +3934,14 @@ export const OrchestrationV2Command = Schema.Union([
     displayKey: TrimmedNonEmptyString,
     title: TrimmedNonEmptyString,
     source: ThreadIssueLinkSource,
-  }),
+  }).check(
+    Schema.makeFilter(
+      (command) =>
+        command.tracker !== EXTERNAL_ISSUE_TRACKER ||
+        parseExternalIssueUrl(command.url)?.host === command.host ||
+        "An external issue needs an HTTP(S) URL matching its host.",
+    ),
+  ),
   Schema.Struct({
     type: Schema.Literal("thread.issue.unlink"),
     commandId: CommandId,

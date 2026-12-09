@@ -30,7 +30,12 @@ import {
   resolveThreadWorkingStartedAt,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
-import { type EnvironmentId, type EnvironmentMachineKind } from "@t3tools/contracts";
+import {
+  EXTERNAL_ISSUE_TRACKER,
+  parseExternalIssueUrl,
+  type EnvironmentId,
+  type EnvironmentMachineKind,
+} from "@t3tools/contracts";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
@@ -73,6 +78,7 @@ import { useNowAfter } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { copyThreadReference } from "../../lib/copyThreadReference";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import {
@@ -1325,6 +1331,12 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const navigation = useNavigation();
   const handleOpenIssues = useCallback(() => {
     if (issueCount === 1 && firstIssue) {
+      if (firstIssue.tracker === EXTERNAL_ISSUE_TRACKER) {
+        if (parseExternalIssueUrl(firstIssue.url) !== null) {
+          void tryOpenExternalUrl(firstIssue.url);
+        }
+        return;
+      }
       navigation.dispatch(
         StackActions.push("Issue", {
           environmentId: String(thread.environmentId),

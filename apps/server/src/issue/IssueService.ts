@@ -11,6 +11,7 @@ import * as Hash from "effect/Hash";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import {
+  EXTERNAL_ISSUE_TRACKER,
   IssueOperationError,
   IssueTrackerKind,
   IssueUnavailableError,
@@ -38,6 +39,7 @@ import {
   type IssueTrackerSummary,
   type IssueTrackerProjectBinding,
   issueTrackerBindingScopes,
+  parseExternalIssueUrl,
   type IssueUpdateInput,
   type OrchestrationProjectShell,
   type ProjectId,
@@ -228,6 +230,7 @@ export class IssueService extends Context.Service<
     readonly resolveUrl: (
       url: string,
       preferredProjectId?: ProjectId,
+      externalKey?: string,
     ) => Effect.Effect<
       IssueRef & {
         readonly host: string;
@@ -899,7 +902,7 @@ const make = Effect.gen(function* () {
   };
 
   const resolveUrl: IssueService["Service"]["resolveUrl"] = Effect.fn("IssueService.resolveUrl")(
-    function* (url, preferredProjectId) {
+    function* (url, preferredProjectId, externalKey) {
       const recognized = sourceControlDefinitions.parseIssueUrl(url);
       const standalone =
         recognized === null ? findStandaloneIssueUrl(yield* registry.standalone, url) : null;
@@ -909,6 +912,17 @@ const make = Effect.gen(function* () {
           ? standalone
           : { tracker: IssueTrackerKind.make(gitHost.definition.kind), link: gitHost.link };
       if (parsed === null) {
+        const external = externalKey === undefined ? null : parseExternalIssueUrl(url);
+        if (external !== null && externalKey !== undefined && preferredProjectId !== undefined) {
+          return {
+            projectId: preferredProjectId,
+            tracker: EXTERNAL_ISSUE_TRACKER,
+            host: external.host,
+            scope: external.host,
+            key: externalKey,
+            writable: false,
+          };
+        }
         return yield* new IssueOperationError({
           operation: "resolveUrl",
           reason: "not-found",

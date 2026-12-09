@@ -8,7 +8,12 @@ import {
 } from "@t3tools/client-runtime/state/issues";
 import { useAtomValue } from "@effect/atom-react";
 import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, IssueState, ThreadIssueLink } from "@t3tools/contracts";
+import {
+  EXTERNAL_ISSUE_TRACKER,
+  type EnvironmentId,
+  type IssueState,
+  type ThreadIssueLink,
+} from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -36,7 +41,9 @@ export function useLinkedIssueDetail(
   const issuesSupported = useAtomValue(
     environmentPresentations.serverConfigsAtom,
     (configs) =>
-      link !== undefined && configs.get(environmentId)?.environment.capabilities.issues === true,
+      link !== undefined &&
+      link.tracker !== EXTERNAL_ISSUE_TRACKER &&
+      configs.get(environmentId)?.environment.capabilities.issues === true,
   );
   return useEnvironmentQuery(
     link && issuesSupported
@@ -60,17 +67,19 @@ export function useSidebarLinkedIssueState(
   const aggregate =
     links?.length && issuesSupported
       ? Atom.make((get): IssueState | null => {
-          const states = links.map(
-            (link) =>
-              selectEnvironmentQueryData(
-                get(
-                  issueEnvironment.detail(
-                    { environmentId, input: linkedIssueRef(link) },
-                    "sidebar",
+          const states = links
+            .filter((link) => link.tracker !== EXTERNAL_ISSUE_TRACKER)
+            .map(
+              (link) =>
+                selectEnvironmentQueryData(
+                  get(
+                    issueEnvironment.detail(
+                      { environmentId, input: linkedIssueRef(link) },
+                      "sidebar",
+                    ),
                   ),
-                ),
-              )?.state,
-          );
+                )?.state,
+            );
           const open = states.find((state) => state?.category === "open");
           if (open !== undefined) return open;
           if (states.includes(undefined)) return null;

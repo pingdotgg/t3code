@@ -1,12 +1,22 @@
-import { threadIssueKeyOf, type ScopedThreadRef, type ThreadIssueLink } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  EXTERNAL_ISSUE_TRACKER,
+  parseExternalIssueUrl,
+  threadIssueKeyOf,
+  type ScopedThreadRef,
+  type ThreadIssueLink,
+} from "@t3tools/contracts";
 import { useGT, useLocale, plural, part } from "gt-react";
-import { MessageSquareIcon } from "lucide-react";
+import { ExternalLinkIcon, Link2OffIcon, MessageSquareIcon } from "lucide-react";
 import type { MouseEvent } from "react";
 
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useQuietThreadShell, useServerConfigs } from "~/state/entities";
 import { useLinkedIssueDetail } from "~/state/issues";
+import { useEnvironmentScope } from "~/state/session";
+import { threadEnvironment } from "~/state/threads";
+import { useAtomCommand } from "~/state/use-atom-command";
 import { textDirection } from "~/textDirection";
 import { setThreadDetailsExpanded, useThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
 
@@ -26,6 +36,7 @@ import {
 } from "../pullRequest/pullRequestPresentation";
 import { ThreadDetailsControl, ThreadDetailsMoreButton } from "./ThreadDetailsControl";
 import { preloadIssueDetailPanel } from "./rightPanelSurfacePreload";
+import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 function LinkedIssueRow({
@@ -44,20 +55,22 @@ function LinkedIssueRow({
   const gt = useGT();
   const locale = useLocale();
   const configs = useServerConfigs();
+  const external = link.tracker === EXTERNAL_ISSUE_TRACKER;
   const detail = useLinkedIssueDetail(threadRef.environmentId, link, mountScope);
   const trackerPresentation = issueTrackerPresentation(link.tracker);
   const state = detail === null ? null : issueStatePresentation(detail.state);
-  const Icon = state?.Icon ?? IssueGlyph.issue;
-  const title = detail?.title ?? link.title;
+  const Icon = external ? ExternalLinkIcon : (state?.Icon ?? IssueGlyph.issue);
+  const title = external ? link.host : (detail?.title ?? link.title);
   const anchorProps = {
-    href: link.url,
+    href: external && parseExternalIssueUrl(link.url) === null ? undefined : link.url,
     target: "_blank",
     rel: "noopener noreferrer",
     "aria-label": gt`Issue ${{ key: link.displayKey }}: ${{ title }}`,
-    onPointerEnter: preloadIssueDetailPanel,
-    onFocus: preloadIssueDetailPanel,
+    onPointerEnter: external ? undefined : preloadIssueDetailPanel,
+    onFocus: external ? undefined : preloadIssueDetailPanel,
     onClick: (event: MouseEvent<HTMLElement>) => {
       event.stopPropagation();
+      if (external) return;
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       if (configs.get(threadRef.environmentId)?.environment.capabilities.issues !== true) return;
       event.preventDefault();
@@ -126,7 +139,7 @@ function LinkedIssueRow({
         {comments}
       </>
     ) : null;
-  const trackerIcon = (
+  const trackerIcon = external ? null : (
     <trackerPresentation.Icon
       role="img"
       aria-label={trackerPresentation.providerName}
@@ -146,7 +159,7 @@ function LinkedIssueRow({
               <PullRequestActorLabel actor={detail.author} tooltip={false} />
             ) : null}
             {trackerIcon}
-            <span className="truncate">{link.scope}</span>
+            {external ? null : <span className="truncate">{link.scope}</span>}
           </>
         }
         updatedAt={detail?.updatedAt ?? link.linkedAt}
@@ -195,6 +208,35 @@ function LinkedIssueRow({
   );
 }
 
+function UnlinkExternalIssue({
+  link,
+  threadRef,
+}: {
+  link: ThreadIssueLink;
+  threadRef: ScopedThreadRef;
+}) {
+  const gt = useGT();
+  const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
+  const unlink = useAtomCommand(threadEnvironment.unlinkIssue, { reportFailure: true });
+  if (!canOperate) return null;
+  return (
+    <Button
+      variant="ghost"
+      size="icon-xs"
+      aria-label={gt`Unlink from thread`}
+      onClick={() => {
+        const { tracker, host, scope, key } = link;
+        void unlink({
+          environmentId: threadRef.environmentId,
+          input: { threadId: threadRef.threadId, tracker, host, scope, key },
+        });
+      }}
+    >
+      <Link2OffIcon aria-hidden />
+    </Button>
+  );
+}
+
 export function ThreadDetailsIssueRows({
   links,
   threadRef,
@@ -209,16 +251,27 @@ export function ThreadDetailsIssueRows({
   onOpen?: () => void;
 }) {
   const expanded = useThreadDetailsExpanded(compact ? threadRef : null, "issues");
-  const row = (link: ThreadIssueLink) => (
-    <LinkedIssueRow
-      key={threadIssueKeyOf(link)}
-      link={link}
-      threadRef={threadRef}
-      compact={compact}
-      mountScope={mountScope}
-      onOpen={onOpen}
-    />
-  );
+  const row = (link: ThreadIssueLink) => {
+    const key = threadIssueKeyOf(link);
+    const issue = (
+      <LinkedIssueRow
+        key={key}
+        link={link}
+        threadRef={threadRef}
+        compact={compact}
+        mountScope={mountScope}
+        onOpen={onOpen}
+      />
+    );
+    return mountScope === "linked-items" && link.tracker === EXTERNAL_ISSUE_TRACKER ? (
+      <div key={key} className="flex items-center gap-1 pr-1">
+        <div className="min-w-0 flex-1">{issue}</div>
+        <UnlinkExternalIssue link={link} threadRef={threadRef} />
+      </div>
+    ) : (
+      issue
+    );
+  };
   const [first, ...rest] = links;
   if (first === undefined || !compact || rest.length === 0) return <>{links.map(row)}</>;
   return (
