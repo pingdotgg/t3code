@@ -20,7 +20,8 @@ it.effect("reads SSE line endings across byte-chunk boundaries without splitting
       for (const dataLineSeparator of ["\n", "\r", "\r\n"]) {
         const bytes = new TextEncoder().encode(
           `: keep-alive${separator}data: {"id":1,${dataLineSeparator}data: "result":{"text":"café😀"}}${separator}` +
-            'data: {"id":2,"result":{}}\n\ndata: {"id":3}',
+            `event: ping${dataLineSeparator}data: keepalive${separator}` +
+            `event:message${dataLineSeparator}data: {"id":2,"result":{}}\n\ndata: {"id":3}`,
         );
         for (let cut = 0; cut <= bytes.length; cut += 1) {
           const response = new Response(
