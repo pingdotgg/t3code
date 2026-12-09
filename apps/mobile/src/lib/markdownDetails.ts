@@ -20,7 +20,11 @@ type OpenFold = { start: number; openTagEnd: number; open: boolean };
 
 const parser = unified().use(remarkParse);
 const DETAILS_TAG = /^<(\/?)details\b/i;
-const SUMMARY = /^\s*<summary\b[^>]*>([\s\S]*?)<\/summary\s*>/i;
+const ATTRIBUTE =
+  /([^\t\n\f\r <>/][^\t\n\f\r <>/=]*)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'|[^\t\n\f\r >]+))?/g;
+// A quoted attribute value may hold `>`, as in the tags `markdownHtmlTags` finds.
+const SUMMARY = /^\s*<summary\b(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/summary\s*>/i;
+const SUMMARY_INNER_TAG = /<(?:[^>"']|"[^"]*"|'[^']*')*>/g;
 
 /**
  * Splits top-level `<details>` blocks out of chat Markdown so they can render as folds.
@@ -54,12 +58,13 @@ export function splitMarkdownDetails(
       const start = nodeStart + tag.index;
       if (details[1] !== "/") {
         if (depth === 0) {
-          // Quoted values are blanked so `title="is open"` does not count as the attribute.
-          const attributes = tag[0].replace(/"[^"]*"|'[^']*'/g, '""');
+          const attributes = tag[0].slice(details[0].length).matchAll(ATTRIBUTE);
           current = {
             start,
             openTagEnd: start + tag[0].length,
-            open: /\sopen\b/i.test(attributes),
+            open: Array.from(attributes).some(
+              (attribute) => attribute[1]!.toLowerCase() === "open",
+            ),
           };
         }
         depth += 1;
@@ -89,11 +94,13 @@ export function splitMarkdownDetails(
     let body = markdown.slice(fold.openTagEnd, fold.end - fold.closeTagLength);
     const summary = SUMMARY.exec(body);
     if (summary) body = body.slice(summary[0].length);
-    const label = summary ? decodeHtmlEntities(summary[1]!.replace(/<[^>]*>/g, "")).trim() : "";
+    const label = summary
+      ? decodeHtmlEntities(summary[1]!.replace(SUMMARY_INNER_TAG, "")).trim()
+      : "";
     segments.push({
       kind: "details",
       summary:
-        label || resolve(msg("Details", { $context: "fallback summary of a collapsed section" })),
+        label || resolve(msg({ context: "fallback summary of a collapsed section" })`Details`),
       body,
       open: fold.open,
       sourceOffset: fold.start,

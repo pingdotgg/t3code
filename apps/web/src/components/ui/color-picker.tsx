@@ -35,6 +35,7 @@ function useColorDrag(
     handlers: {
       onPointerDown(event: PointerEvent<HTMLDivElement>) {
         if (pointerId.current !== null || event.button !== 0) return;
+        event.preventDefault();
         pointerId.current = event.pointerId;
         (focusTarget?.current ?? event.currentTarget).focus({ preventScroll: true });
         event.currentTarget.setPointerCapture(event.pointerId);
@@ -111,7 +112,7 @@ export function ColorSaturationValuePlane({
 
   return (
     <div
-      aria-label={gt("{label} saturation and brightness", { label })}
+      aria-label={gt`${{ label }} saturation and brightness`}
       role="group"
       className={cn(
         "relative cursor-crosshair touch-none overflow-hidden bg-[linear-gradient(to_top,#000,transparent),linear-gradient(to_right,#fff,transparent)] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-popover",
@@ -133,13 +134,13 @@ export function ColorSaturationValuePlane({
         [
           [
             "s",
-            gt("{label} saturation", { label }),
-            gt("Saturation {value}%", { value: Math.round(value.s * 100) }),
+            gt`${{ label }} saturation`,
+            gt`Saturation ${{ value: Math.round(value.s * 100) }}%`,
           ],
           [
             "v",
-            gt("{label} brightness", { label }),
-            gt("Brightness {value}%", { value: Math.round(value.v * 100) }),
+            gt`${{ label }} brightness`,
+            gt`Brightness ${{ value: Math.round(value.v * 100) }}%`,
           ],
         ] as const
       ).map(([axis, axisLabel, axisValueText]) => (

@@ -9,7 +9,10 @@ import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
-const mocks = vi.hoisted(() => ({ failPage: false }));
+type ListOverride = (
+  input: PullRequestListInput,
+) => Partial<PullRequestListResult> | Promise<Partial<PullRequestListResult>>;
+const mocks = vi.hoisted(() => ({ failPage: false, onList: null as ListOverride | null }));
 
 vi.mock("../../connection/catalog", async () => {
   const { Atom } = await import("effect/reactivity");
@@ -47,18 +50,22 @@ vi.mock("../../state/pull-requests", async () => {
           );
         if (target.input.cursors && mocks.failPage)
           return Effect.fail(new PullRequestListTestError({ message: "Page failed." }));
-        return Effect.succeed(response);
+        const answer = mocks.onList?.(target.input);
+        const merge = (patch: Partial<PullRequestListResult>) => ({ ...page({}), ...patch });
+        return answer instanceof Promise
+          ? Effect.promise(() => answer.then(merge))
+          : Effect.succeed(answer ? merge(answer) : response);
       }),
     );
   });
-  const { pullRequestListHead } = await import("./pullRequestList");
+  const { EMPTY_PULL_REQUEST_STATS_CACHE, pullRequestListHead } = await import("./pullRequestList");
   const pages = Atom.family((_key: string) =>
     Atom.make<ReturnType<typeof pullRequestListHead> | null>(null),
   );
   return {
     pullRequestListPagesKey: (target: unknown) => JSON.stringify(target),
     pullRequestListPagesFamily: pages,
-    pullRequestListStatsFamily: Atom.family((_key: string) => Atom.make(new Map())),
+    pullRequestListStatsFamily: Atom.family(() => Atom.make(EMPTY_PULL_REQUEST_STATS_CACHE)),
     composerPullRequests: {
       list: (target: unknown) => list(JSON.stringify(target)),
       listStats: Atom.family(() => Atom.make(AsyncResult.success({ stats: [] }))),
@@ -69,10 +76,12 @@ vi.mock("../../state/pull-requests", async () => {
   };
 });
 
+import { composerPullRequests } from "../../state/pull-requests";
 import { usePullRequestList } from "./usePullRequestList";
 
-function setup(ids: readonly string[]) {
+function setup(ids: readonly string[], onList: ListOverride | null = null) {
   mocks.failPage = false;
+  mocks.onList = onList;
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const registry = AtomRegistry.make();
   const targets = ids.map((id) => ({
@@ -96,6 +105,7 @@ function setup(ids: readonly string[]) {
     );
   });
   return {
+    refreshHead: () => registry.refresh(composerPullRequests.list(targets[0]!)),
     get latest() {
       return latest;
     },

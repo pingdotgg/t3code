@@ -16,7 +16,7 @@ import type {
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
-import { withoutOwnerMark } from "../shared/definition.ts";
+import { pullRequestRepository, withoutOwnerMark } from "../shared/definition.ts";
 
 /** Source sends times as epoch milliseconds. */
 const EpochMillis = Schema.Finite;
@@ -243,7 +243,7 @@ export const SourceUser = Schema.Struct({ username: Schema.String });
 export const iso = (millis: number) => DateTime.formatIso(DateTime.makeUnsafe(millis));
 
 export const pullUrl = (host: string, repository: string, number: number) =>
-  `https://${host}/@${withoutOwnerMark(repository)}/pull/${number}`;
+  `https://${host}/@${pullRequestRepository(withoutOwnerMark(repository))}/pull/${number}`;
 
 /**
  * A GitHub-synced pull request from a fork names its head only by its pull ref, and a private
@@ -417,7 +417,7 @@ export function toActivity(input: {
     reviewState: entry.review == null ? null : (REVIEW_STATES[entry.review] ?? entry.review),
   }));
   const reviewThreads = input.threads.flatMap((thread): ReadonlyArray<PullRequestReviewThread> => {
-    if (thread.path.trim() === "" || thread.comments.length === 0) return [];
+    if (thread.path === "" || thread.comments.length === 0) return [];
     return [
       {
         id: String(thread.id),
