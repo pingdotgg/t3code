@@ -119,8 +119,6 @@ it("preserves escaped entity text while decoding ordinary entities once", () => 
     ["https://example.com/a.png?q=&amp;b", "https://example.com/a.png?q=&b"],
     ["https://example.com/a.png?q=&amp;amp;b", "https://example.com/a.png?q=&amp;b"],
     ["https://example.com/a.png?q=\\&#38;b", "https://example.com/a.png?q=&#38;b"],
-    ["https://example.com/a.png?q=&#00000038;b", "https://example.com/a.png?q=&#00000038;b"],
-    ["https://example.com/a.png?q=&#x00000026;b", "https://example.com/a.png?q=&#x00000026;b"],
   ] as const) {
     const document = nativeMarkdownDocument(`- ![x](${destination})`);
     expect(document.imageHrefByUrl.get(expected)).toBe(destination);

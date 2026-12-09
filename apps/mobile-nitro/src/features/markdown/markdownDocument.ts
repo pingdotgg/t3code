@@ -144,11 +144,11 @@ const multilineFileLinks = cached((markdown: string) => {
 export const markdownWithMultilineFileLinks = (markdown: string) =>
   multilineFileLinks(markdown).markdown;
 
-function nativeHtmlFenceSource(markdown: string): string {
+function nativeHtmlFenceSource(markdown: string) {
   if (!/<(?:details|summary)(?=[\s/>])/i.test(markdown) || !/`{3}|~{3}/.test(markdown))
-    return markdown;
+    return { markdown, lineBySourceLine: null };
   const fences = markdownHtmlFenceRanges(markdown);
-  if (fences.length === 0) return markdown;
+  if (fences.length === 0) return { markdown, lineBySourceLine: null };
   let result = "";
   let cursor = 0;
   const append = (text: string) => {
@@ -170,42 +170,87 @@ function nativeHtmlFenceSource(markdown: string): string {
       continue;
     tags.push(tag);
   }
-  const wrappers: Array<readonly [number, number]> = [];
+  const wrappers: Array<readonly [number, number, number]> = [];
   const open = new Map<string, number[]>();
   for (const tag of tags) {
     const name = /^<\/?(details|summary)/i.exec(tag[0])![1]!.toLowerCase();
     const stack = open.get(name) ?? [];
     if (tag[0].startsWith("</")) {
       const start = stack.pop();
-      if (start !== undefined) wrappers.push([start, tag.index + tag[0].length]);
+      if (start !== undefined) wrappers.push([start, tag.index + tag[0].length, tag.index]);
     } else if (!tag[0].endsWith("/>")) stack.push(tag.index);
     open.set(name, stack);
   }
   for (const stack of open.values())
-    for (const start of stack) wrappers.push([start, markdown.length]);
+    for (const start of stack) wrappers.push([start, markdown.length, -1]);
   wrappers.sort(([a], [b]) => a - b);
-  const unwrapped: Array<[number, number]> = [];
+  const unwrapped = new Set<number>();
+  const exposed: Array<[number, number]> = [];
   let fenceIndex = 0;
-  for (const [start, end] of wrappers) {
+  for (const [start, end, close] of wrappers) {
     while (fences[fenceIndex] && fences[fenceIndex]![0] < start) fenceIndex++;
     if (!fences[fenceIndex] || fences[fenceIndex]![0] >= end) continue;
-    const last = unwrapped.at(-1);
-    if (last && start <= last[1]) last[1] = Math.max(last[1], end);
-    else unwrapped.push([start, end]);
+    const previous = exposed.at(-1);
+    if (previous && start <= previous[1]) previous[1] = Math.max(previous[1], end);
+    else exposed.push([start, end]);
+    unwrapped.add(start);
+    if (close >= 0) unwrapped.add(close);
   }
-  let wrapperIndex = 0;
-  // A raw HTML wrapper hides its fence until the first blank line in native.
+  const endings = [...markdown.matchAll(/\r\n|[\r\n]/g)];
+  const lineStarts = [0, ...endings.map((ending) => ending.index + ending[0].length)];
+  const preservedEnds = wrappers
+    .filter(([start, , close]) => close >= 0 && !unwrapped.has(start))
+    .map(([, end]) => end)
+    .sort((a, b) => a - b);
+  const edits: Array<{ start: number; end: number; content: string }> = [];
+  const inserted = new Set<number>();
+  let lineIndex = 0;
+  let exposedIndex = 0;
+  let preservedIndex = 0;
+  let previousPreserved = -1;
+  for (const [start] of fences) {
+    while (lineStarts[lineIndex + 1] !== undefined && lineStarts[lineIndex + 1]! <= start)
+      lineIndex++;
+    while (exposed[exposedIndex] && exposed[exposedIndex]![1] <= start) exposedIndex++;
+    while (preservedEnds[preservedIndex] !== undefined && preservedEnds[preservedIndex]! <= start)
+      previousPreserved = preservedEnds[preservedIndex++]!;
+    const range = exposed[exposedIndex];
+    if (!range || start < range[0] || previousPreserved <= range[0]) continue;
+    const at = lineStarts[lineIndex]!;
+    const quote = /^(?:[ \t]*>[ \t]?)+/.exec(markdown.slice(at, start))?.[0] ?? "";
+    if (!inserted.has(at))
+      edits.push({
+        start: at,
+        end: at,
+        content: quote + (endings[lineIndex]?.[0] ?? endings.at(-1)?.[0] ?? "\n"),
+      });
+    inserted.add(at);
+  }
   for (const tag of tags) {
-    while (unwrapped[wrapperIndex] && unwrapped[wrapperIndex]![1] <= tag.index) wrapperIndex++;
-    const range = unwrapped[wrapperIndex];
-    if (!range || tag.index < range[0] || tag.index + tag[0].length > range[1]) continue;
-    append(markdown.slice(cursor, tag.index));
-    append(tag[0].match(/\r\n|[\r\n]/g)?.join(" ") ?? "");
-    cursor = tag.index + tag[0].length;
+    if (unwrapped.has(tag.index))
+      edits.push({
+        start: tag.index,
+        end: tag.index + tag[0].length,
+        content: tag[0].match(/\r\n|[\r\n]/g)?.join(" ") ?? "",
+      });
   }
-  if (cursor === 0) return markdown;
+  if (edits.length === 0) return { markdown, lineBySourceLine: null };
+  for (const edit of edits.sort((a, b) => a.start - b.start)) {
+    append(markdown.slice(cursor, edit.start));
+    append(edit.content);
+    cursor = edit.end;
+  }
   append(markdown.slice(cursor));
-  return result;
+  // A preserved HTML block needs a blank before the exposed fence; keep authored line coordinates.
+  let added = 0;
+  const lineBySourceLine =
+    inserted.size === 0
+      ? null
+      : lineStarts.map((start, index) => {
+          if (inserted.has(start)) added++;
+          return index + added;
+        });
+  return { markdown: result, lineBySourceLine };
 }
 
 function embeddedLinkPrefix(markdown: string, kind: "video" | "file"): string {
@@ -231,7 +276,11 @@ export const nativeMarkdownDocument = cached((markdown: string) => {
   let filePrefix: string | undefined;
   const imageUrlByHref = new Map<string, string>();
   const serializedHrefByUrl = new Map<string, string>();
-  const rewritten = multilineFileLinks(nativeHtmlFenceSource(splitLeadingBom(markdown)[1]));
+  const html = nativeHtmlFenceSource(splitLeadingBom(markdown)[1]);
+  const rewritten = multilineFileLinks(html.markdown);
+  const lineBySourceLine =
+    html.lineBySourceLine?.map((line) => rewritten.lineBySourceLine?.[line] ?? line) ??
+    rewritten.lineBySourceLine;
   const tableSource = rewriteImageUrls(
     rewritten.markdown,
     new Map(),
@@ -261,7 +310,7 @@ export const nativeMarkdownDocument = cached((markdown: string) => {
   return {
     text: markdownWithTableBreaks(tableSource),
     tableSource,
-    lineBySourceLine: rewritten.lineBySourceLine,
+    lineBySourceLine,
     imageHrefByUrl,
     imageUrlByHref,
     videoByAlias,
@@ -338,7 +387,6 @@ export type MarkdownPart =
     };
 
 const BLOCK_PREFIX = /^(?: {4,}|\t|[ \t]{0,3}(?:>|[-*+] |\d+[.)] |#{1,6}(?: |$)|\|))/;
-const HTML_IMG_OPEN = /<img(?=[\s/>])/iy;
 const HTML_ATTR = /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
 
 function normalizeRefLabel(label: string): string {
@@ -352,30 +400,6 @@ function normalizeRefLabel(label: string): string {
 
 function decodeHtmlAttr(value: string): string {
   return decodeMarkdownDestination(value.replaceAll("\\", "\\\\"));
-}
-
-/**
- * The `<img>` tag starting at `start`, through the `>` that closes it. A quoted attribute value
- * may hold `>`, and a quote only opens a value right after `=`: `alt=it's` is one bare value.
- */
-function htmlImgTagAt(text: string, start: number): string | null {
-  HTML_IMG_OPEN.lastIndex = start;
-  if (!HTML_IMG_OPEN.test(text)) return null;
-  let quote: string | null = null;
-  let afterEquals = false;
-  for (let index = HTML_IMG_OPEN.lastIndex; index < text.length; index += 1) {
-    const ch = text[index]!;
-    if (quote !== null) {
-      if (ch === quote) quote = null;
-    } else if (ch === ">") {
-      return text.slice(start, index + 1);
-    } else if ((ch === '"' || ch === "'") && afterEquals) {
-      quote = ch;
-    } else if (ch !== " " && ch !== "\t") {
-      afterEquals = ch === "=";
-    }
-  }
-  return null;
 }
 
 function parseHtmlImgTag(tag: string): MarkdownImage | null {
@@ -429,92 +453,107 @@ function imageLabelEnds(text: string) {
   return ends;
 }
 
+function imageLineIndex(text: string) {
+  const size = text.includes("![") ? text.length : 0;
+  const escaped = new Uint8Array(size);
+  const parenEnds = new Uint32Array(size);
+  const bareEnds = new Uint32Array(size + 1);
+  const parens: number[] = [];
+  const spaces = new Map<number, number>();
+  const closers = new Map<string, number[]>();
+  for (let at = 0; at < size; at++) {
+    const char = text[at]!;
+    if (char === "\\" && at + 1 < size) {
+      escaped[++at] = 1;
+      continue;
+    }
+    if (char === " " || char === "\t") {
+      const start = at;
+      while (at + 1 < size && (text[at + 1] === " " || text[at + 1] === "\t")) at++;
+      spaces.set(start, at + 1);
+      parens.length = 0;
+      continue;
+    }
+    if (char === "(") parens.push(at);
+    else if (char === ")" && parens.length > 0) parenEnds[parens.pop()!] = at + 1;
+    if (char === ">" || char === ")" || char === '"' || char === "'") {
+      const positions = closers.get(char) ?? [];
+      positions.push(at);
+      closers.set(char, positions);
+    }
+  }
+  let runEnd = size;
+  bareEnds[size] = size;
+  for (let at = size - 1; at >= 0; at--) {
+    const char = text[at]!;
+    if (escaped[at]) bareEnds[at] = bareEnds[at + 1]!;
+    else if (char === "\\" && at + 1 < size) bareEnds[at] = bareEnds[at + 2]!;
+    else if (char === " " || char === "\t" || char === ")") {
+      bareEnds[at] = at;
+      if (char !== ")") runEnd = at;
+    } else if (char === "(") bareEnds[at] = parenEnds[at] ? bareEnds[parenEnds[at]!]! : runEnd;
+    else bareEnds[at] = bareEnds[at + 1]!;
+  }
+  const nextClose = (char: string, start: number) => {
+    const positions = closers.get(char) ?? [];
+    let low = 0;
+    let high = positions.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (positions[middle]! < start) low = middle + 1;
+      else high = middle;
+    }
+    return positions[low];
+  };
+  const html = new Map<number, string>();
+  if (/<img(?=[\s/>])/i.test(text))
+    for (const tag of markdownHtmlTags(text))
+      if (/^<img(?=[\s/>])/i.test(tag[0])) html.set(tag.index, tag[0]);
+  return {
+    labels: imageLabelEnds(size > 0 ? text : ""),
+    bareEnds,
+    nextClose,
+    afterSpace: (at: number) => spaces.get(at) ?? at,
+    html,
+  };
+}
+
 /** Parses one `![alt](dest "title")` or `![alt][ref]` starting at `start` (where `text[start] === '!'`). */
 function parseMarkdownImageAt(
   text: string,
   start: number,
   definitions: ReadonlyMap<string, string>,
-  labelEnds: ReturnType<typeof imageLabelEnds>,
+  syntax: ReturnType<typeof imageLineIndex>,
 ): ParsedImageToken | null {
   if (text[start] !== "!" || text[start + 1] !== "[") return null;
   if (isEscapedAt(text, start)) return null;
 
-  const label = labelEnds.get(start + 1);
+  const label = syntax.labels.get(start + 1);
   if (label === undefined) return null;
   const altEnd = label.end;
   let pos = altEnd + 1;
 
   // Inline destination: ![alt](...)
   if (text[pos] === "(") {
-    pos += 1;
-    while (pos < text.length && (text[pos] === " " || text[pos] === "\t")) pos += 1;
+    pos = syntax.afterSpace(pos + 1);
     if (pos >= text.length) return null;
-
-    let url = "";
-    let destStart = pos;
-    let destEnd = pos;
-    let angled = false;
-    if (text[pos] === "<") {
-      angled = true;
-      pos += 1;
-      destStart = pos;
-      while (pos < text.length && text[pos] !== ">" && text[pos] !== "\n" && text[pos] !== "\r") {
-        if (text[pos] === "\\" && pos + 1 < text.length) {
-          pos += 2;
-          continue;
-        }
-        pos += 1;
-      }
-      if (text[pos] !== ">") return null;
-      destEnd = pos;
-      url = text.slice(destStart, destEnd).trim();
-      pos += 1;
-    } else {
-      destStart = pos;
-      let parenDepth = 0;
-      while (pos < text.length) {
-        const ch = text[pos]!;
-        if (ch === "\\" && pos + 1 < text.length) {
-          pos += 2;
-          continue;
-        }
-        if (ch === "(") {
-          parenDepth += 1;
-        } else if (ch === ")") {
-          if (parenDepth === 0) break;
-          parenDepth -= 1;
-        } else if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
-          break;
-        }
-        pos += 1;
-      }
-      destEnd = pos;
-      url = text.slice(destStart, destEnd);
+    const angled = text[pos] === "<";
+    const destStart = pos + (angled ? 1 : 0);
+    const destEnd = angled ? syntax.nextClose(">", destStart) : syntax.bareEnds[pos];
+    if (destEnd === undefined || destEnd <= destStart || destEnd >= text.length) return null;
+    pos = syntax.afterSpace(destEnd + (angled ? 1 : 0));
+    if (text[pos] !== ")") {
+      const quote = text[pos];
+      const closeQuote = quote === '"' || quote === "'" ? quote : quote === "(" ? ")" : undefined;
+      if (closeQuote === undefined) return null;
+      const close = syntax.nextClose(closeQuote, pos + 1);
+      if (close === undefined) return null;
+      pos = syntax.afterSpace(close + 1);
     }
-
-    if (url.length === 0) return null;
-    while (pos < text.length && (text[pos] === " " || text[pos] === "\t")) pos += 1;
-
-    // Optional title: "..." or '...' or (...)
-    if (pos < text.length && text[pos] !== ")") {
-      const openQuote = text[pos]!;
-      const closeQuote =
-        openQuote === '"' ? '"' : openQuote === "'" ? "'" : openQuote === "(" ? ")" : null;
-      if (closeQuote === null) return null;
-      pos += 1;
-      while (pos < text.length && text[pos] !== closeQuote) {
-        if (text[pos] === "\\" && pos + 1 < text.length) {
-          pos += 2;
-          continue;
-        }
-        pos += 1;
-      }
-      if (text[pos] !== closeQuote) return null;
-      pos += 1;
-      while (pos < text.length && (text[pos] === " " || text[pos] === "\t")) pos += 1;
-    }
-
     if (text[pos] !== ")") return null;
+    const raw = text.slice(destStart, destEnd);
+    const url = angled ? raw.trim() : raw;
+    if (url.length === 0) return null;
     return {
       start,
       end: pos + 1,
@@ -528,11 +567,9 @@ function parseMarkdownImageAt(
   // Reference image: ![alt][ref] or ![alt][]
   if (definitions.size > 0 && text[pos] === "[") {
     const refStart = pos + 1;
-    let refClose = refStart;
-    while (refClose < text.length && text[refClose] !== "]" && text[refClose] !== "[") {
-      refClose += text[refClose] === "\\" && refClose + 1 < text.length ? 2 : 1;
-    }
-    if (text[refClose] === "]") {
+    const ref = syntax.labels.get(pos);
+    if (ref !== undefined && !ref.nested) {
+      const refClose = ref.end;
       const refRaw = text.slice(refStart, refClose);
       if (refRaw.length === 0 && label.nested) return null;
       const key = normalizeRefLabel(refRaw.length > 0 ? refRaw : text.slice(start + 2, altEnd));
@@ -608,7 +645,7 @@ function findLineImages(
   lineStart: number,
 ): ReadonlyArray<LineImageToken> {
   const tokens: LineImageToken[] = [];
-  const labelEnds = imageLabelEnds(line);
+  const syntax = imageLineIndex(line);
   let pos = 0;
   while (pos < line.length) {
     const codeEnd = skipCode(lineStart + pos);
@@ -619,7 +656,7 @@ function findLineImages(
     const ch = line[pos]!;
     // Skip linked images [![alt](img)](href): RN keeps linked images inline rather than block slots.
     if (ch === "[" && line[pos + 1] === "!" && line[pos + 2] === "[" && !isEscapedAt(line, pos)) {
-      const inner = parseMarkdownImageAt(line, pos + 1, definitions, labelEnds);
+      const inner = parseMarkdownImageAt(line, pos + 1, definitions, syntax);
       if (inner !== null && line[inner.end] === "]" && line[inner.end + 1] === "(") {
         const closeHref = line.indexOf(")", inner.end + 2);
         if (closeHref > inner.end + 1) {
@@ -629,14 +666,14 @@ function findLineImages(
       }
     }
     if (ch === "!" && line[pos + 1] === "[") {
-      const parsed = parseMarkdownImageAt(line, pos, definitions, labelEnds);
+      const parsed = parseMarkdownImageAt(line, pos, definitions, syntax);
       if (parsed !== null) {
         tokens.push({ start: parsed.start, end: parsed.end, image: parsed.image });
         pos = parsed.end;
         continue;
       }
     }
-    const tag = ch === "<" && !isEscapedAt(line, pos) ? htmlImgTagAt(line, pos) : null;
+    const tag = ch === "<" && !isEscapedAt(line, pos) ? (syntax.html.get(pos) ?? null) : null;
     if (tag !== null) {
       const parsed = parseHtmlImgTag(tag);
       if (parsed !== null) {
@@ -859,7 +896,7 @@ function rewriteImageUrls(
         : 1);
     if (!line.includes("![") && !/<img(?=[\s/>])/i.test(line)) return line;
 
-    const labelEnds = imageLabelEnds(line);
+    const syntax = imageLineIndex(line);
     let out = "";
     let cursor = 0;
     let pos = 0;
@@ -871,7 +908,7 @@ function rewriteImageUrls(
       }
       const ch = line[pos]!;
       if (ch === "!" && line[pos + 1] === "[") {
-        const parsed = parseMarkdownImageAt(line, pos, definitions, labelEnds);
+        const parsed = parseMarkdownImageAt(line, pos, definitions, syntax);
         if (parsed !== null) {
           const decodedUrl =
             parsed.destStart < 0
@@ -909,6 +946,15 @@ function rewriteImageUrls(
             changed = true;
             continue;
           }
+          const label = syntax.labels.get(parsed.start + 1)!;
+          if (normalizeForNative && parsed.destStart >= 0 && label.nested) {
+            out += line.slice(cursor, parsed.start + 2);
+            out += line
+              .slice(parsed.start + 2, label.end)
+              .replace(/\\.|[\[\]]/g, (part) => (part.startsWith("\\") ? part : "\\" + part));
+            cursor = label.end;
+            changed = true;
+          }
           const replacement = imageDestination(
             replacements.get(parsed.image.url) ??
               (normalizeForNative &&
@@ -941,7 +987,7 @@ function rewriteImageUrls(
           continue;
         }
       }
-      const tag = ch === "<" && !isEscapedAt(line, pos) ? htmlImgTagAt(line, pos) : null;
+      const tag = ch === "<" && !isEscapedAt(line, pos) ? (syntax.html.get(pos) ?? null) : null;
       if (tag !== null) {
         const parsed = parseHtmlImgTag(tag);
         const nativeUrl = parsed?.url.startsWith("//") ? `https:${parsed.url}` : parsed?.url;

@@ -468,6 +468,7 @@ private class TableGridView(context: Context) : View(context) {
   private data class CellTarget(val url: String, val image: Boolean)
   private data class CellAction(val label: String, val target: CellTarget)
 
+  private var virtualIdBase = 0
   var grid: TableGrid? = null
     set(value) {
       if (field === value) return
@@ -476,6 +477,7 @@ private class TableGridView(context: Context) : View(context) {
       val focused = accessibility.keyboardFocusedVirtualViewId
       if (focused != ExploreByTouchHelper.INVALID_ID) accessibility.clearKeyboardFocusForVirtualView(focused)
       setOnCreateContextMenuListener(null)
+      virtualIdBase += field?.let { it.rowHeights.size * it.columnWidths.size } ?: 0
       field = value
       accessibility.invalidateRoot()
     }
@@ -524,7 +526,7 @@ private class TableGridView(context: Context) : View(context) {
         var left = half
         for (column in shown.columnWidths.indices) {
           left += shown.columnWidths[column]
-          if (x < left) return row * shown.columnWidths.size + column
+          if (x < left) return virtualIdBase + row * shown.columnWidths.size + column
         }
       }
       return INVALID_ID
@@ -532,7 +534,7 @@ private class TableGridView(context: Context) : View(context) {
 
     override fun getVisibleVirtualViews(ids: MutableList<Int>) {
       val shown = grid ?: return
-      for (id in 0 until shown.rowHeights.size * shown.columnWidths.size) ids.add(id)
+      for (id in 0 until shown.rowHeights.size * shown.columnWidths.size) ids.add(virtualIdBase + id)
     }
 
     override fun onPopulateNodeForHost(node: AccessibilityNodeInfoCompat) {
@@ -546,14 +548,15 @@ private class TableGridView(context: Context) : View(context) {
     override fun onPopulateNodeForVirtualView(id: Int, node: AccessibilityNodeInfoCompat) {
       val shown = grid
       val columns = shown?.columnWidths?.size ?: 0
-      if (shown == null || columns == 0 || id !in 0 until shown.rowHeights.size * columns) {
+      val cellId = id - virtualIdBase
+      if (shown == null || columns == 0 || cellId !in 0 until shown.rowHeights.size * columns) {
         node.text = ""
         node.setBoundsInParent(Rect(0, 0, 1, 1))
         node.isEnabled = false
         return
       }
-      val row = id / columns
-      val column = id % columns
+      val row = cellId / columns
+      val column = cellId % columns
       val cell = shown.cells[row][column]
       node.text = cellText(cell?.text ?: "")
       node.className = "android.widget.TextView"
@@ -602,8 +605,9 @@ private class TableGridView(context: Context) : View(context) {
   private fun cellActions(id: Int): List<CellAction> {
     val shown = grid ?: return emptyList()
     val columns = shown.columnWidths.size
-    if (columns == 0 || id !in 0 until shown.rowHeights.size * columns) return emptyList()
-    val text = shown.cells[id / columns][id % columns]?.text as? Spanned ?: return emptyList()
+    val cellId = id - virtualIdBase
+    if (columns == 0 || cellId !in 0 until shown.rowHeights.size * columns) return emptyList()
+    val text = shown.cells[cellId / columns][cellId % columns]?.text as? Spanned ?: return emptyList()
     return text.getSpans(0, text.length, Any::class.java)
       .sortedBy { text.getSpanStart(it) }
       .mapNotNull { span ->

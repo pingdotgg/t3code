@@ -631,14 +631,14 @@ private constructor(
 
     private val HEADING_RE = Regex("^(#{1,6})\\s+(.+?)\\s*#*$")
     private val HR_RE = Regex("^(\\s*[-*_]\\s*){3,}$")
-    private val UL_RE = Regex("^(\\s*)[-*+]\\s+(.*)$")
-    private val OL_RE = Regex("^(\\s*)(\\d+)[.)]\\s+(.*)$")
+    private val UL_RE = Regex("^([ \t]*)[-*+][ \t]+(.*)$")
+    private val OL_RE = Regex("^([ \t]*)([0-9]{1,9})[.)][ \t]+(.*)$")
     private val TASK_RE = Regex("^\\[([ xX])]\\s+(.*)$")
     private val TABLE_SEP_RE = Regex("^\\|?(\\s*:?-+:?\\s*\\|)+(\\s*:?-+:?\\s*)?\\|?$")
     private val TABLE_CELL_SEP_RE = Regex(":?-+:?")
-    private val TABLE_MARKER_RE = Regex("([ \t]*)(?:([-*+])|(\\d+)[.)])([ \t]+)")
+    private val TABLE_MARKER_RE = Regex("([ \t]*)(?:([-*+])|([0-9]{1,9})[.)])([ \t]+)")
     private data class TableMarker(val column: Int, val content: Int, val number: String?)
-    private data class TableHeader(val text: String, val markers: List<TableMarker>, val checked: Boolean?) {
+    private data class TableHeader(val text: String, val markers: List<TableMarker>, val checked: Boolean?, val checkbox: Int?) {
       val content: Int get() = markers.lastOrNull()?.content ?: 0
     }
     private fun tableHeader(line: String): TableHeader? {
@@ -646,7 +646,7 @@ private constructor(
       var column = 0
       val markers = ArrayList<TableMarker>()
       while (true) {
-        val marker = TABLE_MARKER_RE.find(line, offset)?.takeIf { it.range.first == offset } ?: break
+        val marker = TABLE_MARKER_RE.matchAt(line, offset) ?: break
         val padding = marker.groups[4]!!
         for (at in marker.groups[1]!!.range) column += if (line[at] == '\t') 4 - column % 4 else 1
         val markerColumn = column
@@ -659,7 +659,7 @@ private constructor(
       }
       val body = line.substring(offset).trim()
       val task = if (markers.lastOrNull()?.number == null && markers.isNotEmpty()) TASK_RE.matchEntire(body) else null
-      return TableHeader(task?.groupValues?.get(2) ?: body, markers, task?.groupValues?.get(1)?.equals("x", true))
+      return TableHeader(task?.groupValues?.get(2) ?: body, markers, task?.groupValues?.get(1)?.equals("x", true), if (task != null) offset + 1 else null)
     }
 
     private fun startsTable(lines: List<String>, index: Int, minIndent: Int = 0): Boolean {
@@ -1079,6 +1079,9 @@ private constructor(
         }
         listIndents.add(ListItemIndent(marker, content, margin))
       }
+      fun listOwner(at: Int, active: Boolean) = if (active) listIndents.lastOrNull { indentation(lines[at]) >= it.content } else null
+      fun isIndentedCode(at: Int, active: Boolean) = indentation(lines[at]) >= (listOwner(at, active)?.content ?: 0) + 4
+      fun tableAt(at: Int, active: Boolean) = !isIndentedCode(at, active) && startsTable(lines, at, listOwner(at, active)?.content ?: 0)
       var i = 0
 
       // The margins between this block and the one before it in these lines, or -1 for the first.
@@ -1225,9 +1228,22 @@ private constructor(
 
         val continuationIndent = indentation(line)
         val continuationOwner = if (afterList) listIndents.lastOrNull { continuationIndent >= it.content } else null
+        val codePrefix = continuationOwner?.content ?: 0
+        if (continuationIndent >= codePrefix + 4) {
+          afterList = continuationOwner != null
+          val codeLines = ArrayList<String>()
+          while (i < lines.size && (lines[i].isBlank() || indentation(lines[i]) >= codePrefix + 4)) {
+            codeLines.add(dropIndent(lines[i], codePrefix + 4))
+            i++
+          }
+          while (codeLines.isNotEmpty() && codeLines[codeLines.size - 1].isBlank()) codeLines.removeAt(codeLines.size - 1)
+          beginView()
+          out.emit(codeSegment(codeLines.joinToString("\n"), "", quoteDepth, context, continuationOwner?.margin ?: 0))
+          continue
+        }
+
         // Markdown table
-        if (startsTable(lines, i, continuationOwner?.content ?: 0) && (UL_RE.matches(line) || OL_RE.matches(line) ||
-          continuationIndent < (continuationOwner?.content ?: 0) + 4)) {
+        if (tableAt(i, afterList)) {
           val parsedHeader = tableHeader(line)!!
           val owner = continuationOwner
           val tableInList = parsedHeader.markers.isNotEmpty() || owner != null
@@ -1287,7 +1303,7 @@ private constructor(
           )
           i += 2
           while (i < lines.size && lines[i].isNotBlank() && lines[i].contains("|") &&
-            !UL_RE.matches(lines[i]) && !OL_RE.matches(lines[i]) &&
+            !UL_RE.matches(lines[i]) && !OL_RE.matches(lines[i]) && !startsBlock(lines[i].trim()) &&
             (!tableInList || indentation(lines[i]) >= tableContent)) {
             rows.add(
               splitTableRow(lines[i].trim()).map { cell ->
@@ -1332,11 +1348,7 @@ private constructor(
             val u = UL_RE.matchEntire(cur)
             val o = if (u == null) OL_RE.matchEntire(cur) else null
             val sourceIndent = indentation(cur)
-            val continuation = if (u == null && o == null) {
-              listIndents.lastOrNull { sourceIndent >= it.content }
-            } else null
-            if (startsTable(lines, i, continuation?.content ?: 0) &&
-              (continuation == null || sourceIndent < continuation.content + 4)) break
+            if (isIndentedCode(i, true) || tableAt(i, true)) break
             if (u == null && o == null) {
               if (itemStart < 0 || !continuesItem(i)) break
               if (itemBreak || context.softBreaks) {
@@ -1411,20 +1423,6 @@ private constructor(
             listIndents.removeAt(listIndents.size - 1)
           }
         }
-        val codePrefix = continuationOwner?.content ?: 0
-        if (continuationIndent >= codePrefix + 4) {
-          afterList = continuationOwner != null
-          val codeLines = ArrayList<String>()
-          while (i < lines.size && (lines[i].isBlank() || indentation(lines[i]) >= codePrefix + 4)) {
-            codeLines.add(dropIndent(lines[i], codePrefix + 4))
-            i++
-          }
-          while (codeLines.isNotEmpty() && codeLines[codeLines.size - 1].isBlank()) codeLines.removeAt(codeLines.size - 1)
-          beginView()
-          out.emit(codeSegment(codeLines.joinToString("\n"), "", quoteDepth, context, continuationOwner?.margin ?: 0))
-          continue
-        }
-
         // Paragraph: its lines run on, unless one ends in a hard break (two spaces or a backslash).
         // One that ends in a line of `=` or `-` is a heading.
         val setext = setextLevel(lines, i)
@@ -1503,7 +1501,7 @@ private constructor(
     private fun isTableRow(markdown: String, start: Int, end: Int): Boolean {
       var first = start
       while (first < end && (markdown[first] == ' ' || markdown[first] == '>')) first++
-      return first < end && tableHeader(markdown.substring(first, end))?.text?.startsWith("|") == true
+      return first < end && markdown[first] == '|'
     }
 
     /**
@@ -1528,7 +1526,8 @@ private constructor(
           val previousStart = markdown.lastIndexOf('\n', previousEnd - 1) + 1
           val previousIsRow = previousEnd > 0 && (
             isTableRow(markdown, previousStart, previousEnd) ||
-              TABLE_SEP_RE.matches(markdown.substring(previousStart, previousEnd).trim().trimStart('>', ' '))
+              TABLE_SEP_RE.matches(markdown.substring(previousStart, previousEnd).trim().trimStart('>', ' ')) ||
+              startsTable(listOf(markdown.substring(previousStart, previousEnd).replaceFirst(TASK_QUOTE_PREFIX_RE, ""), markdown.substring(rowStart, textEnd).replaceFirst(TASK_QUOTE_PREFIX_RE, "")), 0)
             )
           if (!previousIsRow) end = rowStart
         }
@@ -1542,15 +1541,16 @@ private constructor(
     private fun toggleTaskItem(markdown: String, sourceLine: Int, checked: Boolean, text: String): ToggledTask? {
       val source = markdown.split("\r\n", "\r", "\n")
       val line = source.getOrNull(sourceLine) ?: return null
-      val match = TASK_LINE_RE.find(line) ?: return null
-      val box = match.groups[2]!!
-      if ((box.value != " ") != checked || match.groupValues[3].trim() != text) return null
+      val prefix = TASK_QUOTE_PREFIX_RE.find(line)!!.value.length
+      val header = tableHeader(line.substring(prefix)) ?: return null
+      val box = header.checkbox ?: return null
+      if (header.checked != checked || header.text.trim() != text) return null
       var offset = 0
       for (at in 0 until sourceLine) {
         offset += source[at].length
         offset += if (markdown.getOrNull(offset) == '\r' && markdown.getOrNull(offset + 1) == '\n') 2 else 1
       }
-      val start = offset + box.range.first
+      val start = offset + prefix + box
       return ToggledTask(
         markdown.substring(0, start) + (if (checked) " " else "x") + markdown.substring(start + 1),
         !checked,
@@ -1558,7 +1558,7 @@ private constructor(
       )
     }
 
-    private val TASK_LINE_RE = Regex("^((?:[ \\t]*>)*[ \\t]*[-*+][ \\t]+)\\[([ xX])][ \\t]+(.*)$")
+    private val TASK_QUOTE_PREFIX_RE = Regex("^(?:[ \t]*>[ \t]?)*")
 
     private fun hasRightToLeft(text: String): Boolean {
       for (char in text) {

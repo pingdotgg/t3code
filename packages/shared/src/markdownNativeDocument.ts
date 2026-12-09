@@ -441,10 +441,11 @@ function htmlCodeRanges(content: string, tags: RegExpExecArray[]) {
   const inlineBoundaries: number[] = [];
   let lineOffset = 0;
   for (const line of content.split(/\r\n|[\r\n]/)) {
+    const body = line.replace(/^(?: {0,3}>[ \t]?)+/, "");
     if (
-      /^[ \t]*$/.test(line) ||
+      /^[ \t]*$/.test(body) ||
       /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[-+*]|1[.)])[ \t]+(?=\S)|(?:[-*_][ \t]*){3,}$|[-=]+[ \t]*$)/.test(
-        line,
+        body,
       )
     ) {
       inlineBoundaries.push(lineOffset, lineOffset + line.length);
@@ -883,19 +884,26 @@ function transformNativeMarkdown(
           const [, prefix = "", header = "", ending = "\n", markers = "", delimiter = ""] =
             /^([ \t>]*)([^\r\n]*)(\r\n|\r|\n)([ \t>]*)([^\r\n]*)/.exec(source.slice(lineStart)) ??
             [];
+          const firstCell = source.slice(start.offset, lineStart + prefix.length + header.length);
           const headerNeedsPipe =
-            header.includes("|") && /^(?:\d+[.)](?:[ \t]|$)|[-+*][ \t]*$)/.test(header);
+            firstCell.includes("|") && /^(?:\d+[.)](?:[ \t]|$)|[-+*][ \t]*$)/.test(firstCell);
           if (previous?.type === "paragraph" && previous.position?.end.line === start.line - 1) {
             // Replace only the container prefix, leaving cell edits disjoint from the table break.
             edits.push({
               start: lineStart,
               end: lineStart + prefix.length,
-              content: `${markers.trimEnd()}${lineEndingBefore(source, lineStart)}${markers}${headerNeedsPipe ? "| " : ""}`,
+              content: `${markers.trimEnd()}${lineEndingBefore(source, lineStart)}${markers}${headerNeedsPipe && start.offset === lineStart + prefix.length ? "| " : ""}`,
             });
-          } else if (headerNeedsPipe && start.offset === lineStart + prefix.length) {
+          }
+          if (
+            headerNeedsPipe &&
+            (previous?.type !== "paragraph" ||
+              previous.position?.end.line !== start.line - 1 ||
+              start.offset > lineStart + prefix.length)
+          ) {
             edits.push({
-              start: lineStart + prefix.length,
-              end: lineStart + prefix.length,
+              start: start.offset,
+              end: start.offset,
               content: "| ",
             });
           }

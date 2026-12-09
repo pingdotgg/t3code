@@ -1,4 +1,5 @@
 import { blockedAssetUrlState } from "@t3tools/client-runtime/state/assets";
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import { msg } from "gt-i18n";
 import { useEffect, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
@@ -41,7 +42,10 @@ function AssetVideoPreview(
     if (isBlocked) return;
     return watchAssetUrlState(props.environmentId, props.resource, (next) => {
       setState(next);
-      if (next._tag === "Success" && next.expiresAt > Date.now()) {
+      if (
+        next._tag === "Success" &&
+        next.expiresAt > toServerClock(props.environmentId, Date.now())
+      ) {
         setPinnedUrl((current) => current ?? next.url);
       }
     });
