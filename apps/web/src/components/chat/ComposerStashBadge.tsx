@@ -27,14 +27,14 @@ export const ComposerStashBadge = memo(function ComposerStashBadge(props: {
       size="xs"
       data-prompt-stash-badge="true"
       data-pressed={props.menuOpen ? "" : undefined}
-      aria-label={gt("Stashed prompts: {count}. Open stash.", { count: props.count })}
+      aria-label={gt`Stashed prompts: ${{ count: props.count }}. Open stash.`}
       aria-expanded={props.menuOpen}
       onPointerDown={(event) => event.preventDefault()}
       onClick={props.onToggleMenu}
     >
       <ComposerControlIcon icon={ArchiveIcon} size="xs" />
       <span data-composer-control-label>
-        {gt("Stash", { $context: "noun, saved prompts set aside for later" })}
+        {gt({ context: "noun, saved prompts set aside for later" })`Stash`}
       </span>
       <span
         key={props.pulseKey}

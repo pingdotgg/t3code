@@ -21,7 +21,7 @@ export function snapShotStatus(
   return snapShotSetupSummary(state, enabled, resolve);
 }
 
-export function snapShotSetupSummary(
+function snapShotSetupSummary(
   state: DesktopSnapShotState,
   enabled: boolean,
   resolve: MessageResolver = m,
@@ -74,9 +74,7 @@ export function snapShotSetupButtonLabel(
   if (!state) return resolve(msg("Continue setup"));
   if (captureSetupAccessReady(state)) return resolve(msg("Manage capture"));
   const desktop = captureSetupDesktopName(state);
-  return desktop
-    ? resolve(msg("Set up {desktop} capture", { desktop }))
-    : resolve(msg("Continue setup"));
+  return desktop ? resolve(msg`Set up ${{ desktop }} capture`) : resolve(msg("Continue setup"));
 }
 
 export function snapShotSetupComplete(
@@ -164,8 +162,8 @@ export function snapShotCaptureHelperStatus(
     if (helper?.status === "ready")
       return {
         tone: "success",
-        label: resolve(msg("Ready", { $context: "capture helper status" })),
-        description: resolve(msg("Captures windows on {desktop}.", { desktop })),
+        label: resolve(msg({ context: "capture helper status" })`Ready`),
+        description: resolve(msg`Captures windows on ${{ desktop }}.`),
         needsSetup: false,
       };
     if (helper?.status === "update-required")
@@ -178,7 +176,7 @@ export function snapShotCaptureHelperStatus(
     if (helper?.status === "error")
       return {
         tone: "error",
-        label: resolve(msg("Error", { $context: "capture helper status" })),
+        label: resolve(msg({ context: "capture helper status" })`Error`),
         description: helper.message,
         needsSetup: true,
       };
@@ -186,8 +184,7 @@ export function snapShotCaptureHelperStatus(
       tone: "warning",
       label: resolve(msg("Not installed")),
       description:
-        helper?.message ??
-        resolve(msg("Install the helper to capture windows on {desktop}.", { desktop })),
+        helper?.message ?? resolve(msg`Install the helper to capture windows on ${{ desktop }}.`),
       needsSetup: true,
     };
   }
@@ -196,7 +193,7 @@ export function snapShotCaptureHelperStatus(
     if (extension?.status === "enabled")
       return {
         tone: "success",
-        label: resolve(msg("Ready", { $context: "capture helper status" })),
+        label: resolve(msg({ context: "capture helper status" })`Ready`),
         description: resolve(msg("Captures windows with the GNOME extension.")),
         needsSetup: false,
       };
@@ -209,7 +206,7 @@ export function snapShotCaptureHelperStatus(
   }
   return {
     tone: "success",
-    label: resolve(msg("Ready", { $context: "capture helper status" })),
+    label: resolve(msg({ context: "capture helper status" })`Ready`),
     description: resolve(msg("Included with T3 Code. No download needed.")),
     needsSetup: false,
   };

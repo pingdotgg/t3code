@@ -54,7 +54,7 @@ export function ConnectionTracesSwitch() {
   return (
     <SettingsSwitchRow
       icon="point.3.connected.trianglepath.dotted"
-      label={gt("Send connection traces")}
+      label={gt`Send connection traces`}
       disabled={!ready || saving}
       value={enabled}
       onValueChange={change}

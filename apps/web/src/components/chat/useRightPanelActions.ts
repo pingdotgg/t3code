@@ -19,7 +19,12 @@ import { isPreviewSupportedInRuntime } from "../../previewStateStore";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { ThreadPreviewState } from "../../previewStateStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { type ScopedThreadRef, type PreviewSessionSnapshot } from "@t3tools/contracts";
+import {
+  type DeviceServiceState,
+  type ScopedThreadRef,
+  type PreviewSessionSnapshot,
+  type ServerSettings,
+} from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
@@ -33,16 +38,20 @@ import {
   selectThreadPanelOpen,
   type RightPanelSurface,
   useRightPanelStore,
+  withPullRequestUrlHost,
 } from "../../rightPanelStore";
 import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { isBrowserSettingsReadError } from "../../browser/openFileInPreview";
 import { addBrowserSurface } from "../preview/addBrowserSurface";
 import { subscribePreviewAction } from "../preview/previewActionBus";
-import { floatPanelSurfaceOnClose } from "../preview/agentOpenedPreviews";
+import {
+  dockFloatingPreviewInPanel,
+  floatPanelSurfaceOnClose,
+  panelSurfaceMiniPlayerSource,
+} from "../preview/agentOpenedPreviews";
 import { getClientSettings } from "../../hooks/useSettings";
-import { browserMiniPlayerSource } from "../../previewMiniPlayerStore";
 import type { threadPullRequestPanelTarget } from "../pullRequest/pullRequestDetail.logic";
-import type { useDeviceState } from "../../state/device";
+import { readLoadedDeviceState } from "../../state/device";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { openDeviceSetupDialog } from "./ChatOverlayHosts";
 import { previewEnvironment } from "../../state/preview";
@@ -54,8 +63,7 @@ interface RightPanelActionsInput {
   readonly activeProject: EnvironmentProject | null;
   readonly activeRightPanelSurface: RightPanelSurface | null;
   readonly activePreviewState: ThreadPreviewState;
-  readonly deviceState: ReturnType<typeof useDeviceState>["state"];
-  readonly deviceStateLoaded: boolean;
+  readonly serverSettings: ServerSettings | null;
   readonly pullRequestPanelTarget: ReturnType<typeof threadPullRequestPanelTarget> | null;
   readonly threadPanelPresentation: ThreadPanelPresentation;
   readonly isServerThread: boolean;
@@ -72,6 +80,15 @@ interface RightPanelActionsInput {
   readonly onDiffPanelOpen: (() => void) | undefined;
 }
 
+export function needsDeviceSetup(
+  loadedState: Pick<DeviceServiceState, "onboardingCompleted" | "hostStatus"> | null,
+  serverSettings: Pick<ServerSettings, "enableDeviceSupport" | "deviceOnboardingCompleted"> | null,
+): boolean {
+  return loadedState !== null
+    ? !loadedState.onboardingCompleted || loadedState.hostStatus === "disabled"
+    : !serverSettings?.enableDeviceSupport || !serverSettings.deviceOnboardingCompleted;
+}
+
 /**
  * Opens surface tabs beside the owning chat, including the palette's and header's
  * open-beside actions. Surface tabs own their rendering, arrangement, and closing.
@@ -83,8 +100,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     activeProject,
     activeRightPanelSurface,
     activePreviewState,
-    deviceState,
-    deviceStateLoaded,
+    serverSettings,
     pullRequestPanelTarget,
     threadPanelPresentation,
     isServerThread,
@@ -171,7 +187,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const addDeviceSurface = () => {
     if (!activeThreadRef) return;
-    if (!deviceState.onboardingCompleted || deviceState.hostStatus === "disabled") {
+    if (needsDeviceSetup(readLoadedDeviceState(activeThreadRef.environmentId), serverSettings)) {
       openDeviceSetupDialog(scopedThreadKey(activeThreadRef));
       return;
     }
@@ -182,17 +198,13 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       const surface =
         activeRightPanelSurface ??
         selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, activeThreadRef);
-      const source =
-        surface?.kind === "preview" && surface.resourceId
-          ? browserMiniPlayerSource(surface.resourceId)
-          : surface?.kind === "device" && surface.target
-            ? ({ kind: "device", ...surface.target } as const)
-            : null;
+      const source = panelSurfaceMiniPlayerSource(surface);
       if (source) {
         floatPanelSurfaceOnClose(activeThreadRef, source, {
           autoShowFloatingPreview: getClientSettings().browserAutoShowFloatingPreview,
           previewState: activePreviewState,
-          deviceState: deviceStateLoaded ? deviceState : null,
+          deviceState:
+            source.kind === "device" ? readLoadedDeviceState(activeThreadRef.environmentId) : null,
         });
       }
       useRightPanelStore.getState().close(activeThreadRef);
@@ -212,6 +224,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     const activeTabId = activePreviewState.activeTabId;
     if (activeTabId) {
       useRightPanelStore.getState().openBrowser(activeThreadRef, activeTabId);
+      dockFloatingPreviewInPanel(activeThreadRef);
     } else {
       createBrowserSurface();
     }
@@ -236,7 +249,9 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const addPullRequestSurface = () => {
     if (!supportsPullRequests || activeThreadRef === null || pullRequestPanelTarget === null)
       return;
-    useRightPanelStore.getState().openPullRequest(activeThreadRef, pullRequestPanelTarget);
+    useRightPanelStore
+      .getState()
+      .openPullRequest(activeThreadRef, withPullRequestUrlHost(pullRequestPanelTarget));
   };
   const pullRequestSurfaceAvailable = supportsPullRequests && pullRequestPanelTarget !== null;
   // Saved surfaces restore before this fallback (pen hJiZ5). The first use

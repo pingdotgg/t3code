@@ -30,6 +30,7 @@ interface RecoveredMarkdown {
 }
 
 const INLINE_PARSE_PREFIX = "t3-markdown-inline-prefix ";
+export const recoveredListItemBlocks = new WeakMap<object, ReadonlySet<object>>();
 
 function isSameLineOverIndentedCode(
   node: MarkdownAstNode,
@@ -102,7 +103,8 @@ export function expandIndentedCodeTabs(value: string, source: string, start: num
   if (!value.includes("\t")) return value;
   const columns = (text: string, from = 0) =>
     [...text].reduce((col, c) => col + (c === "\t" ? 4 - (col % 4) : 1), from);
-  const marker = /^([-*+]|\d{1,9}[.)])/.exec(source.slice(start))![0];
+  const marker = /^([-*+]|\d{1,9}[.)])/.exec(source.slice(start))?.[0];
+  if (marker === undefined) return value;
   const before = source.slice(0, start);
   const prefix = before.slice(Math.max(before.lastIndexOf("\n"), before.lastIndexOf("\r")) + 1);
   const base = columns(prefix + marker) + 5;
@@ -151,7 +153,8 @@ function attachListItemIndentationNormalizer(this: MarkdownParser) {
     if (typeof file.value !== "string") {
       return;
     }
-    const markdown = file.value;
+    // Remark omits the leading BOM from its offsets.
+    const markdown = file.value.replace(/^\uFEFF/, "");
     const identifiers: string[] = [];
     const collect = (node: MarkdownAstNode) => {
       if (node.type === "definition" && typeof node.identifier === "string") {
@@ -193,6 +196,8 @@ function attachListItemIndentationNormalizer(this: MarkdownParser) {
             this,
             definitionsFor(value),
           );
+          if (recovered.blocks[0]?.type === "paragraph" || recovered.blocks[0]?.type === "heading")
+            recoveredListItemBlocks.set(node, new Set(recovered.blocks));
           for (const block of recovered.blocks) {
             visit(block, recovered.source);
           }

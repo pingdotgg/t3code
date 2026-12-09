@@ -1,7 +1,15 @@
 import type { VoiceInputPhase, VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { useGT } from "gt-react-native";
-import { memo, useState, type ReactNode } from "react";
-import { Linking, Pressable, Text as SystemText, View, type LayoutChangeEvent } from "react-native";
+import { memo, useEffect, useEffectEvent, useRef, type ReactNode, type Ref } from "react";
+import {
+  AccessibilityInfo,
+  Linking,
+  Platform,
+  Pressable,
+  Text as SystemText,
+  View,
+  type ViewInstance,
+} from "react-native";
 import Animated, {
   Easing,
   ReduceMotion,
@@ -9,14 +17,19 @@ import Animated, {
   useDerivedValue,
   useReducedMotion,
   withTiming,
+  withSpring,
   type EntryExitAnimationFunction,
+  type LayoutAnimation,
   type SharedValue,
 } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
+import { ComposerSendPillSlot } from "../../components/ComposerToolbar";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { cn } from "../../lib/cn";
 import type { VoiceComposerPresentation } from "./voiceInputPresentation";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
@@ -26,63 +39,81 @@ const DICTATION_TIMING = {
   easing: Easing.out(Easing.cubic),
   reduceMotion: ReduceMotion.System,
 } as const;
-const TOOLBAR_FLIP_TIMING = {
-  duration: 260,
-  easing: Easing.inOut(Easing.cubic),
+export const DICTATION_SPRING = {
+  stiffness: 300,
+  damping: 29,
+  overshootClamping: true,
   reduceMotion: ReduceMotion.System,
 } as const;
-const TOOLBAR_HALF_HEIGHT = 22;
-const TOOLBAR_PERSPECTIVE = 600;
 
-function toolbarFlip(fromDegrees: number, toDegrees: number): EntryExitAnimationFunction {
+function toolbarMorph(entering: boolean): () => LayoutAnimation {
   return () => {
     "worklet";
-    const fromRadians = (fromDegrees * Math.PI) / 180;
-    const toRadians = (toDegrees * Math.PI) / 180;
-    const fromSine = Math.sin(fromRadians);
-    const toSine = Math.sin(toRadians);
     return {
       initialValues: {
-        opacity: fromDegrees === 0 ? 1 : 0,
-        transform: [
-          { perspective: TOOLBAR_PERSPECTIVE },
-          { translateY: -TOOLBAR_HALF_HEIGHT * fromSine },
-          { rotateX: `${fromDegrees}deg` },
-        ],
+        opacity: entering ? 0 : 1,
+        transform: [{ scale: entering ? 0.96 : 1 }],
       },
       animations: {
-        opacity: withTiming(toDegrees === 0 ? 1 : 0, TOOLBAR_FLIP_TIMING),
-        transform: [
-          { perspective: TOOLBAR_PERSPECTIVE },
-          {
-            translateY: withTiming(-TOOLBAR_HALF_HEIGHT * toSine, {
-              ...TOOLBAR_FLIP_TIMING,
-              easing: (time) => {
-                const angle =
-                  fromRadians + (toRadians - fromRadians) * TOOLBAR_FLIP_TIMING.easing(time);
-                return (Math.sin(angle) - fromSine) / (toSine - fromSine);
-              },
-            }),
-          },
-          { rotateX: withTiming(`${toDegrees}deg`, TOOLBAR_FLIP_TIMING) },
-        ],
+        opacity: withTiming(entering ? 1 : 0, {
+          ...DICTATION_TIMING,
+          duration: entering ? 170 : 100,
+        }),
+        transform: [{ scale: withSpring(entering ? 1 : 0.96, DICTATION_SPRING) }],
       },
     };
   };
 }
 
-const DRAFT_TOOLBAR_ENTERING = toolbarFlip(90, 0);
-const DRAFT_TOOLBAR_EXITING = toolbarFlip(0, 90);
-const DICTATION_TOOLBAR_ENTERING = toolbarFlip(-90, 0);
-const DICTATION_TOOLBAR_EXITING = toolbarFlip(0, -90);
-const WAVEFORM_BAR_HEIGHT = 32;
-const WAVEFORM_MIN_BAR_HEIGHT = 2;
-const WAVEFORM_BAR_SPACING = 5;
-const WAVEFORM_TIMING = {
-  duration: 100,
-  easing: Easing.out(Easing.quad),
+function settled(
+  animation: () => LayoutAnimation,
+  onFinished: (() => void) | undefined,
+): EntryExitAnimationFunction {
+  if (!onFinished) return animation;
+  return () => {
+    "worklet";
+    return {
+      ...animation(),
+      // A layout change, such as an error row appearing, can interrupt the animation; report it anyway.
+      callback: () => {
+        "worklet";
+        scheduleOnRN(onFinished);
+      },
+    };
+  };
+}
+
+const TOOLBAR_ENTERING = toolbarMorph(true);
+const TOOLBAR_EXITING = toolbarMorph(false);
+const WAVEFORM_SPRING = {
+  stiffness: 340,
+  damping: 30,
   reduceMotion: ReduceMotion.System,
 } as const;
+
+function focusForScreenReader(view: ViewInstance | null) {
+  if (!view) return;
+  // TalkBack ignores a focus event while it has focus elsewhere; it always follows a hover.
+  AccessibilityInfo.sendAccessibilityEvent(
+    view,
+    Platform.OS === "android" ? "viewHoverEnter" : "focus",
+  );
+}
+
+/**
+ * Hiding the draft row and swapping in the dictation toolbar drops screen reader focus, and TalkBack
+ * then moves it to the header. Hand it to the control that replaced the one the user activated.
+ */
+export function useDictationAccessibilityFocus() {
+  const startRef = useRef<ViewInstance>(null);
+  const finishRef = useRef<ViewInstance>(null);
+  return {
+    startRef,
+    finishRef,
+    focusStart: () => focusForScreenReader(startRef.current),
+    focusFinish: () => focusForScreenReader(finishRef.current),
+  };
+}
 
 export function ComposerDictationDraftContent(props: {
   readonly children: ReactNode;
@@ -91,17 +122,11 @@ export function ComposerDictationDraftContent(props: {
   readonly hidden: boolean;
 }) {
   const hidden = props.hidden;
-  const rotation = useDerivedValue(() => withTiming(hidden ? 1 : 0, TOOLBAR_FLIP_TIMING));
+  const progress = useDerivedValue(() => withSpring(hidden ? 0 : 1, DICTATION_SPRING));
   const compact = props.compact;
   const animatedStyle = useAnimatedStyle(() => ({
-    opacity: compact ? 1 - rotation.value : 1,
-    transform: compact
-      ? [
-          { perspective: TOOLBAR_PERSPECTIVE },
-          { translateY: -TOOLBAR_HALF_HEIGHT * Math.sin((rotation.value * Math.PI) / 2) },
-          { rotateX: `${rotation.value * 90}deg` },
-        ]
-      : [],
+    opacity: compact ? progress.value : 1,
+    transform: [{ scale: compact ? 0.97 + 0.03 * progress.value : 1 }],
   }));
 
   return (
@@ -111,7 +136,7 @@ export function ComposerDictationDraftContent(props: {
       collapsable={false}
       className={props.className}
       pointerEvents={props.hidden ? "none" : "auto"}
-      style={[animatedStyle, { backfaceVisibility: "hidden" }]}
+      style={animatedStyle}
     >
       {props.children}
     </Animated.View>
@@ -122,11 +147,24 @@ export function ComposerDictationToolbar(props: {
   readonly children: ReactNode;
   readonly showsDictation: boolean;
   readonly visible?: boolean;
+  readonly onShown?: () => void;
+  readonly onHidden?: () => void;
 }) {
-  // Android can drop the reduced-motion flip's final frame, leaving the toolbar invisible.
   const reducedMotion = useReducedMotion();
-  const entering = props.showsDictation ? DICTATION_TOOLBAR_ENTERING : DRAFT_TOOLBAR_ENTERING;
-  const exiting = props.showsDictation ? DICTATION_TOOLBAR_EXITING : DRAFT_TOOLBAR_EXITING;
+  const entering = settled(TOOLBAR_ENTERING, props.onShown);
+  const exiting = settled(TOOLBAR_EXITING, props.onHidden);
+  const shown = props.visible !== false;
+  const reportShown = useEffectEvent(() => props.onShown?.());
+  const reportHidden = useEffectEvent(() => props.onHidden?.());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores screen reader focus when the reduced-motion toolbar mounts or unmounts
+  useEffect(() => {
+    if (!reducedMotion || !shown) return;
+    const frame = requestAnimationFrame(reportShown);
+    return () => {
+      cancelAnimationFrame(frame);
+      requestAnimationFrame(reportHidden);
+    };
+  }, [reducedMotion, shown]);
 
   return (
     <View className="relative h-[44px] overflow-hidden">
@@ -136,7 +174,6 @@ export function ComposerDictationToolbar(props: {
           className="absolute inset-0"
           entering={reducedMotion ? undefined : entering}
           exiting={reducedMotion ? undefined : exiting}
-          style={{ backfaceVisibility: "hidden" }}
         >
           {props.children}
         </Animated.View>
@@ -147,88 +184,46 @@ export function ComposerDictationToolbar(props: {
 
 const WaveformBar = memo(function WaveformBar(props: {
   readonly audioLevels: SharedValue<ReadonlyArray<number>>;
-  readonly sampleIndex: number;
-  readonly height?: number;
+  readonly distance: number;
+  readonly height: number;
 }) {
-  const { audioLevels, sampleIndex } = props;
-  const height = props.height ?? WAVEFORM_BAR_HEIGHT;
+  const { audioLevels, distance, height } = props;
   const animatedStyle = useAnimatedStyle(() => {
-    const level = audioLevels.value[sampleIndex] ?? 0;
+    const level = audioLevels.value[VOICE_WAVEFORM_SAMPLE_COUNT - 1 - distance] ?? 0;
+    const amplitude = level * (1 - distance * 0.1);
     return {
-      opacity: withTiming(0.22 + level * 0.78, WAVEFORM_TIMING),
-      transform: [
-        {
-          scaleY: withTiming(
-            (WAVEFORM_MIN_BAR_HEIGHT + level * (height - WAVEFORM_MIN_BAR_HEIGHT)) / height,
-            WAVEFORM_TIMING,
-          ),
-        },
-      ],
+      opacity: withTiming(0.28 + amplitude * 0.72, DICTATION_TIMING),
+      transform: [{ scaleY: withSpring((2 + amplitude * (height - 2)) / height, WAVEFORM_SPRING) }],
     };
   });
 
   return (
     <Animated.View
-      className="w-0.5 rounded-full bg-foreground"
+      className="w-[3px] rounded-full bg-foreground"
       style={[{ height }, animatedStyle]}
     />
   );
 });
 
-const COMPACT_WAVEFORM_BAR_COUNT = 8;
-const COMPACT_WAVEFORM_BAR_HEIGHT = 14;
-
 export const CompactVoiceWaveform = memo(function CompactVoiceWaveform(props: {
   readonly audioLevels: SharedValue<ReadonlyArray<number>>;
+  readonly compact?: boolean;
 }) {
+  const radius = props.compact === false ? VOICE_WAVEFORM_SAMPLE_COUNT - 1 : 3;
+  const height = props.compact === false ? 24 : 14;
   return (
     <View
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
-      className="flex-row items-center gap-0.5"
-      style={{ height: COMPACT_WAVEFORM_BAR_HEIGHT }}
+      className="shrink flex-row items-center justify-center gap-[3px] overflow-hidden"
+      style={{ height }}
     >
-      {Array.from({ length: COMPACT_WAVEFORM_BAR_COUNT }, (_, index) => (
+      {Array.from({ length: radius * 2 + 1 }, (_, index) => (
         <WaveformBar
           key={index}
           audioLevels={props.audioLevels}
-          height={COMPACT_WAVEFORM_BAR_HEIGHT}
-          sampleIndex={VOICE_WAVEFORM_SAMPLE_COUNT - COMPACT_WAVEFORM_BAR_COUNT + index}
-        />
-      ))}
-    </View>
-  );
-});
-
-const VoiceWaveform = memo(function VoiceWaveform(props: {
-  readonly audioLevels: SharedValue<ReadonlyArray<number>>;
-}) {
-  const [barCount, setBarCount] = useState(0);
-  const handleLayout = (event: LayoutChangeEvent) => {
-    setBarCount(
-      Math.max(
-        1,
-        Math.min(
-          VOICE_WAVEFORM_SAMPLE_COUNT,
-          Math.floor(event.nativeEvent.layout.width / WAVEFORM_BAR_SPACING),
-        ),
-      ),
-    );
-  };
-
-  return (
-    <View
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      className="min-w-0 flex-1 flex-row items-center justify-between overflow-hidden"
-      style={{ height: WAVEFORM_BAR_HEIGHT }}
-      onLayout={handleLayout}
-    >
-      {Array.from({ length: barCount }, (_, index) => (
-        <WaveformBar
-          key={index}
-          audioLevels={props.audioLevels}
-          sampleIndex={VOICE_WAVEFORM_SAMPLE_COUNT - barCount + index}
+          height={height}
+          distance={Math.abs(index - radius)}
         />
       ))}
     </View>
@@ -251,38 +246,43 @@ export function DictationElapsedTime(props: {
   );
 }
 
-function VoiceActionButton(props: {
+function VoiceActionButton({
+  ref,
+  ...props
+}: {
+  readonly ref?: Ref<ViewInstance>;
   readonly size?: "regular" | "large";
   readonly accessibilityLabel: string;
   readonly disabled?: boolean;
   readonly icon: AppSymbolName;
-  readonly loading?: boolean;
   readonly onPress: () => void;
   readonly variant?: "plain" | "primary";
 }) {
   const { scale } = useAndroidControlSizing();
+  const { primaryFill } = useAppearancePreferences().surfaceTokens;
   const variant = props.variant ?? "plain";
-  const loading = props.loading === true;
+  const accentFill = variant === "primary" && !props.disabled ? primaryFill : undefined;
   const large = props.size === "large";
   const circleSize = Math.round((large ? 44 : 30) * scale);
   const iconSize = Math.round(
-    (variant === "primary" ? (large ? 20 : 16) : large ? 24 : 20) * scale,
+    (variant === "primary" ? (large ? 20 : 16) : large ? 22 : 18) * scale,
   );
-  const primaryStyle = useAnimatedStyle(() => ({
-    opacity: withTiming(loading ? 0 : 1, DICTATION_TIMING),
-  }));
 
   return (
     <Pressable
+      ref={ref}
       accessibilityLabel={props.accessibilityLabel}
       accessibilityRole="button"
-      accessibilityState={{ busy: props.loading, disabled: props.disabled }}
-      className="size-[44px] shrink-0 items-center justify-center active:opacity-70"
+      accessibilityState={{ disabled: props.disabled }}
+      className={cn(
+        "size-[44px] shrink-0 items-center justify-center",
+        !props.disabled && "active:opacity-70",
+      )}
       disabled={props.disabled}
-      onPress={props.onPress}
+      onPress={props.disabled ? undefined : props.onPress}
       style={{
-        opacity: props.disabled && !props.loading ? 0.4 : 1,
-        // Matches ComposerActionButton so the circle stays concentric with the large composer corner.
+        opacity: props.disabled ? 0.4 : 1,
+        // Keeps the primary circle concentric with the large composer corner.
         // An undefined width would still override the class's 44px width.
         ...(variant === "primary" && large ? { width: 62 } : null),
       }}
@@ -290,49 +290,67 @@ function VoiceActionButton(props: {
       <View
         className={cn(
           "items-center justify-center",
-          variant === "primary" ? "rounded-full bg-subtle" : "size-[44px]",
+          variant === "primary" ? "rounded-full bg-primary" : "size-[44px]",
         )}
-        style={variant === "primary" ? { width: circleSize, height: circleSize } : undefined}
+        style={
+          variant === "primary"
+            ? { width: circleSize, height: circleSize, backgroundColor: accentFill }
+            : undefined
+        }
       >
-        {variant === "primary" ? (
-          <Animated.View
-            className="absolute inset-0 rounded-full bg-primary"
-            style={primaryStyle}
-          />
-        ) : null}
-        <View className="absolute inset-0 items-center justify-center">
-          {props.loading ? (
-            <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
-          ) : (
-            <SymbolView
-              name={props.icon}
-              size={iconSize}
-              weight={variant === "primary" ? "semibold" : "regular"}
-              tintColorClassName={
-                variant === "primary" ? "accent-primary-foreground" : "accent-icon"
-              }
-              type="monochrome"
-            />
-          )}
-        </View>
+        <SymbolView
+          name={props.icon}
+          size={iconSize}
+          weight={variant === "primary" ? "semibold" : "regular"}
+          tintColor={accentFill ? "#ffffff" : undefined}
+          tintColorClassName={
+            accentFill
+              ? undefined
+              : variant === "primary"
+                ? "accent-primary-foreground"
+                : "accent-icon-muted"
+          }
+          type="monochrome"
+        />
       </View>
     </Pressable>
   );
 }
 
 export function ComposerDictationError(props: {
-  readonly error: string | null;
+  readonly state: VoiceInputState;
   readonly onDismiss: () => void;
 }) {
   const gt = useGT();
-  if (!props.error) return null;
+  const { state } = props;
+  if (state.phase !== "error" || !state.error) return null;
+  const settings = state.errorAction === "settings" || state.errorCode === "microphone-blocked";
   return (
     <View className="min-w-0 flex-row items-center gap-2 px-4 py-3">
-      <Text accessibilityRole="alert" className="min-w-0 flex-1 text-sm text-danger-foreground">
-        {props.error}
+      <Text
+        accessibilityRole="alert"
+        className={cn(
+          "min-w-0 flex-1 text-sm",
+          settings ? "text-foreground-muted" : "text-danger-foreground",
+        )}
+      >
+        {state.error}
       </Text>
+      {settings ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Open microphone settings`}
+          className="min-h-11 justify-center px-2 active:opacity-70"
+          onPress={() => {
+            props.onDismiss();
+            void Linking.openSettings().catch(() => {});
+          }}
+        >
+          <Text className="text-sm text-foreground">{gt`Settings`}</Text>
+        </Pressable>
+      ) : null}
       <Pressable
-        accessibilityLabel={gt("Dismiss voice input error")}
+        accessibilityLabel={gt`Dismiss voice input error`}
         accessibilityRole="button"
         className="size-7 items-center justify-center active:opacity-70"
         hitSlop={8}
@@ -356,6 +374,7 @@ export function ComposerDictationStatus(props: {
   readonly presentation: VoiceComposerPresentation;
 }) {
   const recording = props.phase === "recording";
+  const processing = props.phase === "transcribing" || props.phase === "post-processing";
   const waveformStyle = useAnimatedStyle(() => ({
     opacity: withTiming(recording ? 1 : 0, DICTATION_TIMING),
   }));
@@ -365,26 +384,33 @@ export function ComposerDictationStatus(props: {
 
   if (!props.presentation.statusLabel || props.presentation.statusKind === "error") return null;
   return (
-    <View className="relative h-11 min-w-0 flex-1 justify-center">
-      <View
-        accessible
-        accessibilityLabel={props.presentation.statusLabel}
-        accessibilityLiveRegion={props.phase === "recording" ? "none" : "polite"}
-        className="h-11"
+    <View
+      accessible
+      accessibilityLabel={props.presentation.statusLabel}
+      accessibilityLiveRegion={recording ? "none" : "polite"}
+      className="relative h-11 min-w-0 flex-1"
+    >
+      <Animated.View
+        className="absolute inset-0 min-w-0 flex-row items-center justify-center gap-2 px-1"
+        style={waveformStyle}
       >
-        <Animated.View
-          className="absolute inset-0 min-w-0 flex-row items-center gap-2 px-1"
-          style={waveformStyle}
-        >
-          <VoiceWaveform audioLevels={props.audioLevels} />
-          <DictationElapsedTime className="text-foreground-muted" seconds={props.elapsedSeconds} />
-        </Animated.View>
-        <Animated.View className="absolute inset-0 justify-center px-2" style={labelStyle}>
-          <Text className="text-center text-sm text-foreground-muted" numberOfLines={1}>
-            {props.presentation.statusLabel}
-          </Text>
-        </Animated.View>
-      </View>
+        <CompactVoiceWaveform audioLevels={props.audioLevels} compact={false} />
+        <DictationElapsedTime
+          className="min-w-8 text-foreground-muted"
+          seconds={props.elapsedSeconds}
+        />
+      </Animated.View>
+      <Animated.View
+        className="absolute inset-0 flex-row items-center justify-center gap-2 px-2"
+        style={labelStyle}
+      >
+        {processing ? (
+          <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
+        ) : null}
+        <Text className="shrink text-sm text-foreground-muted" numberOfLines={1}>
+          {props.presentation.statusLabel}
+        </Text>
+      </Animated.View>
     </View>
   );
 }
@@ -399,14 +425,18 @@ export function ComposerDictationCancelAction(props: {
   return (
     <VoiceActionButton
       size={props.size}
-      accessibilityLabel={gt("Cancel dictation")}
+      accessibilityLabel={gt`Cancel dictation`}
       icon="xmark"
       onPress={props.onCancel}
     />
   );
 }
 
-export function ComposerDictationPrimaryAction(props: {
+export function ComposerDictationPrimaryAction({
+  ref,
+  ...props
+}: {
+  readonly ref?: Ref<ViewInstance>;
   readonly size?: "regular" | "large";
   readonly state: VoiceInputState;
   readonly presentation: VoiceComposerPresentation;
@@ -418,28 +448,29 @@ export function ComposerDictationPrimaryAction(props: {
 }) {
   const gt = useGT();
   if (props.presentation.trailingAction === "confirm") {
+    if (!props.presentation.confirmationEnabled) return <View className="size-11 shrink-0" />;
     return (
       <VoiceActionButton
+        ref={ref}
         size={props.size}
-        accessibilityLabel={
-          props.presentation.confirmationEnabled
-            ? gt("Finish dictation")
-            : (props.presentation.statusLabel ?? gt("Preparing voice input"))
-        }
-        disabled={!props.presentation.confirmationEnabled}
+        accessibilityLabel={gt`Finish dictation`}
         icon="checkmark"
-        loading={!props.presentation.confirmationEnabled}
         onPress={props.onConfirm}
         variant="primary"
       />
     );
   }
 
-  return <ComposerDictationStartAction {...props} />;
+  return <ComposerDictationStartAction ref={ref} {...props} />;
 }
 
-export function ComposerDictationStartAction(props: {
+export function ComposerDictationStartAction({
+  ref,
+  ...props
+}: {
+  readonly ref?: Ref<ViewInstance>;
   readonly size?: "regular" | "large";
+  readonly inPill?: boolean;
   readonly state: VoiceInputState;
   readonly isAvailable: boolean;
   readonly disabled?: boolean;
@@ -449,20 +480,34 @@ export function ComposerDictationStartAction(props: {
   const gt = useGT();
   if (!props.isAvailable) return null;
   const openSettings = props.state.phase === "error" && props.state.errorAction === "settings";
+  const accessibilityLabel = openSettings ? gt`Open microphone settings` : gt`Start dictation`;
+  const onPress = openSettings
+    ? () => {
+        props.onCancel();
+        void Linking.openSettings().catch(() => {});
+      }
+    : props.onStart;
+  if (props.inPill) {
+    return (
+      <ComposerSendPillSlot
+        ref={ref}
+        size={props.size}
+        accessibilityLabel={accessibilityLabel}
+        disabled={props.disabled}
+        kind="mic"
+        icon="mic"
+        onPress={onPress}
+      />
+    );
+  }
   return (
     <VoiceActionButton
+      ref={ref}
       size={props.size}
-      accessibilityLabel={openSettings ? gt("Open microphone settings") : gt("Start dictation")}
+      accessibilityLabel={accessibilityLabel}
       disabled={props.disabled}
       icon="mic"
-      onPress={
-        openSettings
-          ? () => {
-              props.onCancel();
-              void Linking.openSettings();
-            }
-          : props.onStart
-      }
+      onPress={onPress}
     />
   );
 }

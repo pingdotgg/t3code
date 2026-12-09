@@ -1,5 +1,8 @@
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { threadPullRequestsOf } from "../threadPullRequests.ts";
+import {
+  backgroundWorkHoldsCompletion,
+  backgroundWorkNeedsUserAction,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { isThreadPullRequestDismissed, threadPullRequestsOf } from "../threadPullRequests.ts";
 import type {
   ThreadLinkedPullRequest,
   EnvironmentId,
@@ -18,8 +21,8 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, type Msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 import { formatSubagentDisplayTitle } from "./subagentDisplay.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
@@ -58,13 +61,13 @@ export type ThreadStructureVisibleTurnItem = Omit<
 };
 
 /**
- * A thread projection without the fields that move while a reply streams, so a
- * reader of the quiet thread cannot depend on them and go stale. A full
+ * A thread projection without the fields that move while a reply streams or when the thread
+ * is opened, so a reader of the quiet thread cannot depend on them and go stale. A full
  * projection is assignable to it.
  */
 export type ThreadStructureThread = Omit<
   OrchestrationV2ThreadProjection["thread"],
-  "updatedAt" | "lastVisitedAt"
+  "updatedAt" | "lastVisitedAt" | "opens"
 >;
 
 export type ThreadStructure = Omit<
@@ -102,7 +105,7 @@ export interface ThreadRunSummary {
   /** The run prepared a new worktree before its provider started, so its work began at `requestedAt`. */
   readonly preparedWorktree?: true;
   /** `providerStartingLabel` as a `msg()` string; display sites resolve this one. */
-  readonly providerStartingLabelMsg?: string;
+  readonly providerStartingLabelMsg?: string | Msg;
   /** The starting provider, so clients can show its logo beside the label. */
   readonly providerStarting?: {
     readonly instanceId: ProviderInstanceId;
@@ -186,6 +189,8 @@ function threadRunStatusIsActive(status: ThreadRuntimeSummary["status"]): boolea
 export interface EnvironmentThreadShell {
   readonly environmentId: EnvironmentId;
   readonly connectionPhase?: EnvironmentConnectionPhase | undefined;
+  /** A task it delegated to a linked environment is at work while it has no state of its own. */
+  readonly remoteWorking?: boolean | undefined;
   readonly id: ThreadId;
   readonly projectId: ProjectId;
   readonly title: string;
@@ -220,6 +225,7 @@ export interface EnvironmentThreadShell {
   readonly pendingBackgroundTasks: ReadonlyArray<
     NonNullable<OrchestrationV2ThreadShell["pendingBackgroundTasks"]>[number]
   >;
+  readonly runningSubagentCount?: number;
   readonly providerInstanceHistory: ReadonlyArray<ProviderInstanceId>;
   readonly goal: OrchestrationV2ProviderGoal | null;
   readonly itemCount: number;
@@ -239,6 +245,8 @@ export interface EnvironmentThreadShell {
   readonly autoSettleDisabledAt?: string | null;
   readonly pinOrderKey: string | null;
   readonly activeOrderKey: string | null;
+  readonly activeOrderAt?: string | null;
+  readonly group?: OrchestrationV2ThreadShell["group"];
   readonly pullRequests: ReadonlyArray<import("@t3tools/contracts").ThreadPullRequestLink>;
   readonly linkedPullRequest?: ThreadLinkedPullRequest | null;
   readonly branchPullRequest?: ThreadLinkedPullRequest | null;
@@ -275,11 +283,16 @@ function terminalRunStatus(status: OrchestrationV2RunStatus): boolean {
   );
 }
 
+/** Whether a delegated child's thread is at work now, read the way its own row reads. */
+export function delegatedChildIsWorking(thread: OrchestrationV2ThreadShell): boolean {
+  return threadRuntimeIsActive(shellRuntime(thread)) && thread.blockedOnThreadWait !== true;
+}
+
 // Only work the agent waits on holds it: commands and monitors it left running
 // unmarked, such as a dev server, present the run's own status. The
 // server suppresses the roster while an interruptible activity run exists, so a
 // remaining roster is stronger than checkpoint-oriented waiting.
-function shellRuntime(thread: OrchestrationV2ThreadShell): ThreadRuntimeSummary | null {
+export function shellRuntime(thread: OrchestrationV2ThreadShell): ThreadRuntimeSummary | null {
   const parkAtIdle =
     backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) &&
     thread.status !== "failed";
@@ -336,6 +349,22 @@ export function presentThreadShell(
           assistantMessageId: null,
         } satisfies ThreadRunSummary);
   const runtime = shellRuntime(thread);
+  const waitsOnUserAction = backgroundWorkNeedsUserAction(thread.pendingBackgroundTasks ?? []);
+  // The newest of an open question and every marked wait, so a snooze outlasts unrelated runs
+  // and any fresh ask wakes it. ISO stamps from the projection, so the newest sorts last.
+  const pendingUserInputAt = (thread.pendingBackgroundTasks ?? []).reduce<string | null>(
+    (newest, task) =>
+      task.needsUserAction === true &&
+      task.needsUserActionAt !== undefined &&
+      (newest === null || task.needsUserActionAt > newest)
+        ? task.needsUserActionAt
+        : newest,
+    thread.pendingRuntimeRequest?.kind === "user_input"
+      ? iso(thread.pendingRuntimeRequest.createdAt)
+      : null,
+  );
+  const pullRequests = threadPullRequestsOf(thread);
+  const branchPullRequest = thread.branchPullRequest ?? null;
   return {
     environmentId,
     id: thread.id,
@@ -350,9 +379,12 @@ export function presentThreadShell(
     interactionMode: thread.interactionMode,
     branch: thread.branch,
     worktreePath: thread.worktreePath,
-    pullRequests: threadPullRequestsOf(thread),
+    pullRequests,
     linkedPullRequest: thread.linkedPullRequest ?? null,
-    branchPullRequest: thread.branchPullRequest ?? null,
+    branchPullRequest:
+      branchPullRequest && !isThreadPullRequestDismissed(pullRequests, branchPullRequest.url)
+        ? branchPullRequest
+        : null,
     issues: thread.issues ?? [],
     lineage: thread.lineage,
     forkedFrom: thread.forkedFrom,
@@ -372,16 +404,17 @@ export function presentThreadShell(
       thread.pendingRuntimeRequest !== null &&
       thread.pendingRuntimeRequest.kind !== "user_input" &&
       thread.pendingRuntimeRequest.kind !== "auth_refresh",
-    // Async questions count too, so a thread with any open question leaves Working.
-    hasPendingUserInput: thread.pendingRuntimeRequest?.kind === "user_input",
-    pendingUserInputAt:
-      thread.pendingRuntimeRequest?.kind === "user_input"
-        ? iso(thread.pendingRuntimeRequest.createdAt)
-        : null,
+    // Async questions count too, so a thread with any open question leaves Working. So does a
+    // wait on work only the user can finish; that has no card, and its own end wakes the agent.
+    hasPendingUserInput: thread.pendingRuntimeRequest?.kind === "user_input" || waitsOnUserAction,
+    pendingUserInputAt,
     pendingSubagentRequest,
     pendingGuestMessageCount: thread.pendingGuestMessageCount ?? 0,
     hasActionableProposedPlan: thread.hasActionableProposedPlan,
     pendingBackgroundTasks: thread.pendingBackgroundTasks ?? [],
+    runningSubagentCount:
+      thread.runningSubagentCount ??
+      (thread.pendingBackgroundTasks ?? []).filter((task) => task.kind === "subagent").length,
     providerInstanceHistory: thread.providerInstanceHistory ?? [],
     goal: thread.goal ?? null,
     itemCount: thread.itemCount,
@@ -400,6 +433,10 @@ export function presentThreadShell(
     autoSettleDisabledAt: nullableIso(thread.autoSettleDisabledAt ?? null),
     pinOrderKey: thread.pinOrderKey ?? null,
     activeOrderKey: thread.activeOrderKey ?? null,
+    ...(thread.activeOrderAt === undefined
+      ? {}
+      : { activeOrderAt: nullableIso(thread.activeOrderAt) }),
+    ...(thread.group ? { group: thread.group } : {}),
     ...(thread.lastVisitedAt === undefined
       ? {}
       : { lastVisitedAt: nullableIso(thread.lastVisitedAt) }),
@@ -454,15 +491,19 @@ export function resolveThreadWorkingStartedAt(input: {
   return null;
 }
 
-export function formatWorkingDurationLabel(
-  elapsedMs: number,
-  resolve: MFunctionType = mFallback,
-): string {
+/**
+ * The part of `elapsedMs` that `formatWorkingDurationLabel` shows: whole seconds for the first
+ * minute, whole minutes after. A ticking label redraws only when this changes.
+ */
+export function workingDurationShownMs(elapsedMs: number): number {
   const seconds = Number.isFinite(elapsedMs) ? Math.max(0, Math.floor(elapsedMs / 1000)) : 0;
-  if (seconds < 60) return resolve(msg("{count}s", { count: seconds }));
+  return (seconds < 60 ? seconds : seconds - (seconds % 60)) * 1000;
+}
+
+export function formatWorkingDurationLabel(elapsedMs: number, resolve: M = mFallback): string {
+  const seconds = Number.isFinite(elapsedMs) ? Math.max(0, Math.floor(elapsedMs / 1000)) : 0;
+  if (seconds < 60) return resolve(msg`${{ count: seconds }}s`);
   const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return resolve(msg("{count}m", { count: minutes }));
-  return resolve(
-    msg("{hours}h {minutes}m", { hours: Math.floor(minutes / 60), minutes: minutes % 60 }),
-  );
+  if (minutes < 60) return resolve(msg`${{ count: minutes }}m`);
+  return resolve(msg`${{ hours: Math.floor(minutes / 60) }}h ${{ minutes: minutes % 60 }}m`);
 }

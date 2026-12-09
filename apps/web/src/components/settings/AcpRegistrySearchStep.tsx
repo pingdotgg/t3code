@@ -3,36 +3,37 @@ import {
   ACP_REGISTRY_MAX_AGENTS,
   ACP_REGISTRY_SEARCH_QUERY_MAX_LENGTH,
   AuthProvidersManageScope,
+  ProviderDriverKind,
+  type AcpRegistryPrepareResult,
+  type AcpRegistrySearchAgent,
+  type EnvironmentId,
+  type ProviderInstanceConfig,
 } from "@t3tools/contracts";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type {
-  AcpRegistryPrepareResult,
-  AcpRegistrySearchAgent,
-  EnvironmentId,
-  ProviderInstanceConfig,
-} from "@t3tools/contracts";
 import { ExternalLinkIcon, SearchIcon } from "lucide-react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { type FormEvent, useState } from "react";
 
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { m } from "../../i18n/messages";
-import { serverEnvironment } from "../../state/server";
 import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { ScrollArea } from "../ui/scroll-area";
-import { isConfiguredAcpRegistryAgent } from "./AddProviderInstanceDialog.logic";
-import { ProviderDriverKind } from "@t3tools/contracts";
-import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
-import { providerClients } from "./providerDriverMeta";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Spinner } from "../ui/spinner";
+import { Text } from "../ui/text";
+import { isConfiguredAcpRegistryAgent } from "./AddProviderInstanceDialog.logic";
+import { providerClients } from "./providerDriverMeta";
+import { SettingsGroup } from "./SettingsGroup";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error && error.message.trim()
@@ -180,7 +181,7 @@ export function AcpRegistrySearchStep({
           </InputGroupAddon>
           {/* Native search inputs clear on Escape even during IME composition. */}
           <InputGroupInput
-            aria-label={gt("Search ACP Registry")}
+            aria-label={gt`Search ACP Registry`}
             maxLength={ACP_REGISTRY_SEARCH_QUERY_MAX_LENGTH}
             disabled={preparingId !== null}
             enterKeyHint="search"
@@ -195,7 +196,7 @@ export function AcpRegistrySearchStep({
               event.preventDefault();
               if (query) registry.type("");
             }}
-            placeholder={gt("Search agents…")}
+            placeholder={gt`Search agents…`}
             role="searchbox"
             size="sm"
             type="text"
@@ -226,14 +227,17 @@ export function AcpRegistrySearchStep({
 
       <div className="sr-only" role="status">
         {isInitialSearch
-          ? gt("Searching the ACP Registry.")
+          ? gt`Searching the ACP Registry.`
           : isRefreshing
-            ? gt("Refreshing ACP Registry results.")
+            ? gt`Refreshing ACP Registry results.`
             : results
-              ? gt(
-                  "{count, plural, one {{count} compatible agent found.} other {{count} compatible agents found.}}",
+              ? gt`${plural(
                   { count: resultCount },
-                )
+                  {
+                    one: part`${{ count: resultCount }} compatible agent found.`,
+                    other: part`${{ count: resultCount }} compatible agents found.`,
+                  },
+                )}`
               : ""}
       </div>
 
@@ -244,36 +248,39 @@ export function AcpRegistrySearchStep({
       ) : null}
 
       {isInitialSearch ? (
-        <div className="flex min-h-20 items-center justify-center text-sm text-muted-foreground">
+        <div className="flex min-h-20 items-center justify-center gap-2 rounded-card surface-card text-meta text-muted-foreground">
+          <Spinner size="xs" tone="muted" />
           <T>Searching the registry...</T>
         </div>
       ) : null}
 
       {results ? (
         results.length === 0 ? (
-          <div className="flex min-h-28 flex-col items-center justify-center rounded-card border border-dashed border-border surface-card-settings px-4 text-center">
-            <p className="text-sm font-medium">
+          <div className="flex min-h-24 flex-col items-center justify-center rounded-card surface-card px-4 text-center">
+            <Text variant="label" render={<p />}>
               <T>No compatible agents found</T>
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
+            </Text>
+            <p className="mt-1 text-meta text-muted-foreground">
               <T>Try a broader search.</T>
             </p>
           </div>
         ) : (
-          <ScrollArea scrollFade className="max-h-64">
-            <div className="pr-2.5">
-              {results.map((agent) => (
-                <AcpRegistryAgentRow
-                  agent={agent}
-                  alreadyAdded={isConfiguredAcpRegistryAgent(providerInstances, agent.id)}
-                  canAdd={canManageProviders && preparingId === null}
-                  isPreparing={preparingId === agent.id}
-                  key={agent.id}
-                  onAdd={handlePrepare}
-                />
-              ))}
-            </div>
-          </ScrollArea>
+          <SettingsGroup divided={false} className="overflow-hidden">
+            <ScrollArea scrollFade className="max-h-52">
+              <div className="divide-y divide-divider">
+                {results.map((agent) => (
+                  <AcpRegistryAgentRow
+                    agent={agent}
+                    alreadyAdded={isConfiguredAcpRegistryAgent(providerInstances, agent.id)}
+                    canAdd={canManageProviders && preparingId === null}
+                    isPreparing={preparingId === agent.id}
+                    key={agent.id}
+                    onAdd={handlePrepare}
+                  />
+                ))}
+              </div>
+            </ScrollArea>
+          </SettingsGroup>
         )
       ) : null}
     </section>
@@ -294,29 +301,29 @@ function AcpRegistryAgentRow({
   readonly onAdd: (agent: AcpRegistrySearchAgent) => void;
 }) {
   const gt = useGT();
-  const progressLabel = agent.distribution === "binary" ? gt("Downloading") : gt("Preparing");
+  const progressLabel = agent.distribution === "binary" ? gt`Downloading` : gt`Preparing`;
   const aboutUrl = agent.website || agent.repository;
   return (
-    <article className="min-w-0 py-2.5">
+    <article className="min-w-0 px-3 py-2.5">
       <div className="flex min-w-0 items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-1 items-center gap-3">
-          <ProviderInstanceIcon
-            driverKind={ProviderDriverKind.make("acpRegistry")}
-            displayName={agent.name}
-            acpRegistryAgentId={agent.id}
-            acpRegistryIconUrl={agent.icon ?? undefined}
-            iconClassName="size-6 rounded-md text-muted-foreground"
-          />
-          <div className="min-w-0 flex-1">
-            <div className="flex min-w-0 items-baseline gap-2">
-              <h4 className="min-w-0 truncate text-sm font-medium text-strong-foreground">
-                {agent.name}
-              </h4>
-            </div>
-            {agent.description ? (
-              <p className="mt-0.5 truncate text-xs text-muted-foreground">{agent.description}</p>
-            ) : null}
-          </div>
+        <div className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2.5">
+          <span className="flex size-5 shrink-0 items-center justify-center">
+            <ProviderInstanceIcon
+              driverKind={ProviderDriverKind.make("acpRegistry")}
+              displayName={agent.name}
+              acpRegistryAgentId={agent.id}
+              acpRegistryIconUrl={agent.icon ?? undefined}
+              iconClassName="size-4 rounded-control text-muted-foreground"
+            />
+          </span>
+          <Text variant="label" tone="strong" truncate render={<h4 />}>
+            {agent.name}
+          </Text>
+          {agent.description ? (
+            <p className="col-start-2 mt-0.5 truncate text-meta text-muted-foreground">
+              {agent.description}
+            </p>
+          ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           {aboutUrl ? (
@@ -325,7 +332,7 @@ function AcpRegistryAgentRow({
                 <Button
                   size="icon-xs"
                   variant="secondary"
-                  aria-label={gt("About {name}", { name: agent.name })}
+                  aria-label={gt`About ${{ name: agent.name }}`}
                   render={<a href={aboutUrl} target="_blank" rel="noreferrer" />}
                 >
                   <ExternalLinkIcon />
@@ -343,23 +350,23 @@ function AcpRegistryAgentRow({
           <Button
             aria-label={
               alreadyAdded
-                ? gt("Already added {name}", { name: agent.name })
+                ? gt`Already added ${{ name: agent.name }}`
                 : isPreparing
                   ? agent.distribution === "binary"
-                    ? gt("Downloading {name}", { name: agent.name })
-                    : gt("Preparing {name}", { name: agent.name })
-                  : gt("Add {name}", { name: agent.name })
+                    ? gt`Downloading ${{ name: agent.name }}`
+                    : gt`Preparing ${{ name: agent.name }}`
+                  : gt`Add ${{ name: agent.name }}`
             }
             disabled={!canAdd || alreadyAdded}
             onClick={() => onAdd(agent)}
             size="xs"
-            variant={isPreparing ? "secondary" : "secondary"}
+            variant="secondary"
           >
             {alreadyAdded
-              ? gt("Added")
+              ? gt`Added`
               : isPreparing
                 ? progressLabel
-                : gt("Add", { $context: "verb, adds an agent" })}
+                : gt({ context: "verb, adds an agent" })`Add`}
           </Button>
         </div>
       </div>

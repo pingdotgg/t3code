@@ -24,11 +24,11 @@ export function ScrollToEndButton(props: {
   const approvalLabel =
     ownApprovals > 0
       ? totalApprovals === 1
-        ? gt("Approval waiting")
-        : gt("{count} approvals waiting", { count: totalApprovals })
+        ? gt`Approval waiting`
+        : gt`${{ count: totalApprovals }} approvals waiting`
       : subagentApprovals === 1
-        ? gt("Subagent approval waiting")
-        : gt("{count} subagent approvals waiting", { count: subagentApprovals });
+        ? gt`Subagent approval waiting`
+        : gt`${{ count: subagentApprovals }} subagent approvals waiting`;
 
   const button = (
     <Button

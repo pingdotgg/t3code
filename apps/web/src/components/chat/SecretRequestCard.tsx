@@ -263,7 +263,7 @@ function PendingSecretRequestForm(props: {
           >
             <ShieldCheckIcon className="size-3 shrink-0" aria-hidden />
             <span className="@max-[30rem]/secret-card:sr-only">
-              {item.delivery === "file" ? gt("Private file, 24 hours") : gt("Hidden from agent")}
+              {item.delivery === "file" ? gt`Private file, 24 hours` : gt`Hidden from agent`}
             </span>
           </TooltipTrigger>
           <TooltipPopup>{secretRequestPrivacyNote(item, messages)}</TooltipPopup>
@@ -419,7 +419,7 @@ function SecretRequestField(props: {
             type="button"
             size="icon-xs"
             variant="ghost"
-            aria-label={gt("Show {label}", { label: input.label })}
+            aria-label={gt`Show ${{ label: input.label }}`}
             aria-pressed={revealed}
             disabled={props.disabled}
             // Keep focus, and the caret, in the input.

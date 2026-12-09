@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { observeResize } from "../lib/observeResize";
 import {
   acquireBrowserSurface,
+  browserSurfaceElementId,
   type BrowserSurfacePlacement,
   useBrowserSurfaceStore,
 } from "./browserSurfaceStore";
@@ -313,13 +314,17 @@ export function BrowserSurfaceSlot(props: {
     if (panel) observed.push(panel);
     // Sidebar width changes move the slot without changing its size or column offset.
     observed.push(...document.querySelectorAll('[data-slot="sidebar-gap"]'));
-    const stopObserving = observeResize(observed, () => {
+    const onGeometryChange = () => {
       update("start");
       kickBrowserSurfaceTracking();
-    });
+    };
+    const stopObserving = observeResize(observed, onGeometryChange);
+    // A sheet slides in with a transform, which moves the slot without resizing anything.
+    sheet?.addEventListener("transitionend", onGeometryChange);
     return () => {
       if (slotRef.current === element) slotRef.current = null;
       stopObserving();
+      sheet?.removeEventListener("transitionend", onGeometryChange);
       stopTracking();
       if (updateRef.current === update) updateRef.current = null;
       lease.release();
@@ -345,7 +350,14 @@ export function BrowserSurfaceSlot(props: {
 
   return (
     <>
-      <div ref={attachSurface} className={className} data-browser-surface-slot={tabId} />
+      <div
+        ref={attachSurface}
+        className={className}
+        data-browser-surface-slot={tabId}
+        // A modal sheet aria-hides the webview's fixed layer, so the slot adopts it in the
+        // accessibility tree; the webview cannot move into the sheet without losing its guest.
+        aria-owns={lifted !== null && visible ? browserSurfaceElementId(tabId) : undefined}
+      />
       {aboveWebview === undefined
         ? null
         : createPortal(

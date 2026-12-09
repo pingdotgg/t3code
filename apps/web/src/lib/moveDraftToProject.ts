@@ -7,18 +7,20 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 
 import {
   composerDraftHasUserContent,
+  composerTargetKey,
   type DraftId,
   useComposerDraftStore,
 } from "../composerDraftStore";
 import { getClientSettings } from "../hooks/useSettings";
+import { hasActiveVoiceInput } from "../speech/voiceInputSession";
 import { trackPendingWorkspaceDefault } from "./draftWorkspaceDefaults";
 import { retargetDraftWorkspace } from "./retargetDraftWorkspace";
 import { seedDraftModelSelection } from "./seedDraftModelSelection";
 
 /**
- * Moves an unsent draft the user wrote in to `project`, keeping its content. Returns false for an
- * empty draft, which the caller should leave alone and open the project's own draft instead:
- * moving it would replace that draft and strand browser tabs on it.
+ * Moves an unsent draft with content or active dictation to `project`. For an empty draft with
+ * no active dictation, the caller should open the project's own draft to avoid replacing it
+ * and stranding browser tabs on it.
  */
 export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject): boolean {
   const store = useComposerDraftStore.getState();
@@ -26,7 +28,8 @@ export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject
   if (
     session === null ||
     session.promotedTo != null ||
-    !composerDraftHasUserContent(store.getComposerDraft(draftId))
+    (!composerDraftHasUserContent(store.getComposerDraft(draftId)) &&
+      !hasActiveVoiceInput(composerTargetKey(draftId)))
   ) {
     return false;
   }

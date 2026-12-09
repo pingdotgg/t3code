@@ -68,7 +68,7 @@ function useUsageAccessChoices(prompts: readonly UsageAccessPrompt[], onAnswered
     );
     // A save rewrites the instance from its saved settings, so it waits until they have loaded.
     if (configs.some((config) => config === null)) {
-      toastManager.add({ type: "error", title: gt("Could not save usage access") });
+      toastManager.add({ type: "error", title: gt`Could not save usage access` });
       return;
     }
     setSaving(true);
@@ -102,7 +102,7 @@ function useUsageAccessChoices(prompts: readonly UsageAccessPrompt[], onAnswered
       const cause = squashAtomCommandFailure(failure);
       toastManager.add({
         type: "error",
-        title: gt("Could not save usage access"),
+        title: gt`Could not save usage access`,
         ...(cause instanceof Error ? { description: cause.message } : {}),
       });
       return;

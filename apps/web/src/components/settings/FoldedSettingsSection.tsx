@@ -47,7 +47,7 @@ export function FoldedSettingsSection({
               <h2>
                 <CollapsibleTrigger
                   variant="ghost"
-                  className="flex min-h-7 items-center gap-2 rounded-md text-title text-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  className="flex min-h-7 items-center gap-2 rounded-md text-title text-dim-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 >
                   {title}
                   <ChevronRightIcon

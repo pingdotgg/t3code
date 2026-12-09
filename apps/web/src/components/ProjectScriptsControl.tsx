@@ -227,7 +227,7 @@ export default function ProjectScriptsControl({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("Failed to import {name}.", { name: fileScript.name }),
+          title: gt`Failed to import ${{ name: fileScript.name }}.`,
           ...(message ? { description: message } : {}),
         }),
       );
@@ -236,7 +236,7 @@ export default function ProjectScriptsControl({
     setEditorRequest({
       scriptId: null,
       initial: payload,
-      error: message ?? gt("Failed to import action."),
+      error: message ?? gt`Failed to import action.`,
     });
   };
 
@@ -250,7 +250,7 @@ export default function ProjectScriptsControl({
       <MenuShortcut>
         <DownloadIcon
           className="size-3.5"
-          aria-label={gt("Import", { $context: "verb, import an action from t3.json" })}
+          aria-label={gt({ context: "verb, import an action from t3.json" })`Import`}
         />
       </MenuShortcut>
     </MenuItem>
@@ -289,7 +289,7 @@ export default function ProjectScriptsControl({
             <MenuShortcut>
               <DownloadIcon
                 className="size-3.5"
-                aria-label={gt("Import", { $context: "verb, import an action from t3.json" })}
+                aria-label={gt({ context: "verb, import an action from t3.json" })`Import`}
               />
             </MenuShortcut>
           </MenuItem>
@@ -315,9 +315,7 @@ export default function ProjectScriptsControl({
             >
               <ScriptIcon icon={script.icon} className="size-4" />
               <MenuItemLabel>
-                {script.runOnWorktreeCreate
-                  ? gt("{name} (setup)", { name: script.name })
-                  : script.name}
+                {script.runOnWorktreeCreate ? gt`${{ name: script.name }} (setup)` : script.name}
               </MenuItemLabel>
               <span className="relative ms-auto flex h-6 min-w-6 items-center justify-end ps-4">
                 {shortcutLabel ? (
@@ -335,7 +333,7 @@ export default function ProjectScriptsControl({
                     type="button"
                     variant="ghost"
                     size="icon-xs"
-                    aria-label={gt("Edit {name}", { name: script.name })}
+                    aria-label={gt`Edit ${{ name: script.name }}`}
                     onPointerDown={(event) => {
                       event.preventDefault();
                       event.stopPropagation();
@@ -380,7 +378,7 @@ export default function ProjectScriptsControl({
                   variant="ghost"
                   size="icon-xs"
                   className="size-6"
-                  aria-label={gt("Edit {name}", { name: script.name })}
+                  aria-label={gt`Edit ${{ name: script.name }}`}
                   onPointerDown={(event) => {
                     event.preventDefault();
                     event.stopPropagation();
@@ -414,7 +412,7 @@ export default function ProjectScriptsControl({
           {importMenuItems}
           <MenuItem density={presentation === "menu" ? "touch" : "default"} onClick={openAddDialog}>
             <PlusIcon className="size-4" />
-            <MenuItemLabel>{isPanel ? gt("Add project action…") : gt("Add action")}</MenuItemLabel>
+            <MenuItemLabel>{isPanel ? gt`Add project action…` : gt`Add action`}</MenuItemLabel>
           </MenuItem>
         </>
       )}
@@ -468,11 +466,11 @@ export default function ProjectScriptsControl({
           )}
         </>
       ) : isPanel ? (
-        <div className="flex min-w-0 items-center" role="group" aria-label={gt("Project scripts")}>
+        <div className="flex min-w-0 items-center" role="group" aria-label={gt`Project scripts`}>
           {primaryScript ? (
             <ThreadDetailsControl
               className="flex-1"
-              aria-label={gt("Run {name}", { name: primaryScript.name })}
+              aria-label={gt`Run ${{ name: primaryScript.name }}`}
               disabled={!onRunScript}
               onClick={() => onRunScript?.(primaryScript)}
             >
@@ -500,7 +498,7 @@ export default function ProjectScriptsControl({
                 render={
                   <ThreadDetailsControl
                     part="icon"
-                    aria-label={gt("Stop {name}", { name: primaryScript?.name ?? "" })}
+                    aria-label={gt`Stop ${{ name: primaryScript?.name ?? "" }}`}
                     disabled={!canStopServer || stoppingServer}
                     onClick={async () => {
                       setStoppingServer(true);
@@ -515,7 +513,7 @@ export default function ProjectScriptsControl({
               >
                 <SquareIcon />
               </TooltipTrigger>
-              <TooltipPopup>{gt("Stop {name}", { name: primaryScript?.name ?? "" })}</TooltipPopup>
+              <TooltipPopup>{gt`Stop ${{ name: primaryScript?.name ?? "" }}`}</TooltipPopup>
             </Tooltip>
           ) : null}
           <Menu
@@ -526,7 +524,7 @@ export default function ProjectScriptsControl({
               <TooltipTrigger
                 render={
                   <MenuTrigger
-                    render={<ThreadDetailsControl part="icon" aria-label={gt("Project actions")} />}
+                    render={<ThreadDetailsControl part="icon" aria-label={gt`Project actions`} />}
                   />
                 }
               >
@@ -542,7 +540,7 @@ export default function ProjectScriptsControl({
           </Menu>
         </div>
       ) : primaryScript ? (
-        <Group role="group" aria-label={gt("Project scripts")}>
+        <Group role="group" aria-label={gt`Project scripts`}>
           <SharedTooltipTrigger
             render={
               <ThreadDetailsControl
@@ -550,7 +548,7 @@ export default function ProjectScriptsControl({
                 variant="secondary"
                 panel={false}
                 className="w-8 sm:w-7 @4xl/header-actions:w-auto!"
-                aria-label={gt("Run {name}", { name: primaryScript.name })}
+                aria-label={gt`Run ${{ name: primaryScript.name }}`}
                 // Tooltip replaces the button data-slot, so toolbar theming needs a separate hook.
                 data-toolbar-control=""
                 aria-disabled={!onRunScript || undefined}
@@ -559,8 +557,8 @@ export default function ProjectScriptsControl({
             }
             label={
               onRunScript
-                ? gt("Run {name}", { name: primaryScript.name })
-                : gt("Pair this client again with permission to run terminal commands.")
+                ? gt`Run ${{ name: primaryScript.name }}`
+                : gt`Pair this client again with permission to run terminal commands.`
             }
           >
             <ScriptIcon icon={primaryScript.icon} />
@@ -581,7 +579,7 @@ export default function ProjectScriptsControl({
                       size="icon-sm"
                       variant="secondary"
                       panel={false}
-                      aria-label={gt("Script actions")}
+                      aria-label={gt`Script actions`}
                       data-toolbar-control=""
                     />
                   }
@@ -608,7 +606,7 @@ export default function ProjectScriptsControl({
           onOpenChange={(open) => openActionsMenu({ scripts: false, imports: open })}
         >
           <MenuTrigger
-            render={<Button size="sm" variant="secondary" aria-label={gt("Project actions")} />}
+            render={<Button size="sm" variant="secondary" aria-label={gt`Project actions`} />}
           >
             <WrenchIcon className="size-3.5" />
             <span className="sr-only @4xl/header-actions:not-sr-only @4xl/header-actions:ml-0.5">
@@ -626,16 +624,16 @@ export default function ProjectScriptsControl({
               variant="secondary"
               panel={false}
               className="w-8 sm:w-7 @4xl/header-actions:w-auto!"
-              aria-label={gt("Add action")}
+              aria-label={gt`Add action`}
               data-toolbar-control=""
               onClick={openAddDialog}
             />
           }
-          label={gt("Add action")}
+          label={gt`Add action`}
         >
           <PlusIcon className="size-3.5" />
           <span className="sr-only @4xl/header-actions:not-sr-only @4xl/header-actions:ml-0.5">
-            {gt("Add action")}
+            {gt`Add action`}
           </span>
         </SharedTooltipTrigger>
       )}

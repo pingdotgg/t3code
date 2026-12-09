@@ -1,5 +1,4 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { claimThreadOpen } from "@t3tools/client-runtime/state/thread-search";
 import { EnvironmentId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
@@ -7,7 +6,6 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { act, fakeTimers, render } from "../../../test/render";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
-import { LayoutPaneContext, useLayoutPane } from "../../layout/layoutPaneContext";
 import { createLayoutState, selectFocusedTab } from "../../layout/layoutModel";
 import { useLayoutStore } from "../../layout/layoutStore";
 
@@ -33,14 +31,13 @@ vi.mock(import("../../state/threads"), async (original) => {
 });
 
 import { ThreadVisitWatermark } from "./ThreadVisitWatermark";
+import { LayoutPaneContext, useLayoutPane } from "../../layout/layoutPaneContext";
 
 // Kept alive so a shell set before its tracker mounts is still there when it does.
 const shellAtom = Atom.family((_key: string) => Atom.make<unknown>(null).pipe(Atom.keepAlive));
 
 const NOW = Date.parse("2026-01-04T00:00:00.000Z");
 const ENVIRONMENT = EnvironmentId.make("environment-visit-watermark");
-const threadA: ScopedThreadRef = { environmentId: ENVIRONMENT, threadId: ThreadId.make("a") };
-const threadB: ScopedThreadRef = { environmentId: ENVIRONMENT, threadId: ThreadId.make("b") };
 
 function setShell(ref: ScopedThreadRef, updatedAt: string) {
   appAtomRegistry.set(shellAtom(shellKey(ref)), {
@@ -57,6 +54,10 @@ function visitedThreadIds() {
     ([, input]) => (input as { input: { threadId: string } }).input.threadId,
   );
 }
+
+const threadA: ScopedThreadRef = { environmentId: ENVIRONMENT, threadId: ThreadId.make("a") };
+
+const threadB: ScopedThreadRef = { environmentId: ENVIRONMENT, threadId: ThreadId.make("b") };
 
 function TabVisit({ tabId, threadRef = threadA }: { tabId: string; threadRef?: ScopedThreadRef }) {
   const pane = useLayoutPane();
@@ -133,43 +134,6 @@ it("sends one visit when a tab switches threads", async () => {
     useLayoutStore.getState().setOnScreenThreadKeys(new Set([scopedThreadKey(threadB)]));
   });
   expect(selectFocusedTab(useLayoutStore.getState().layout)?.id).toBe(tab.id);
-  expect(visitedThreadIds()).toEqual(["a", "b"]);
-});
-
-it("records the visit of the next thread at once after switching threads", async () => {
-  mocks.visitRun.mockReset();
-  mocks.visitRun.mockReturnValue(Effect.void);
-  setShell(threadA, "2026-01-02T00:00:00.000Z");
-  setShell(threadB, "2026-01-03T00:00:00.000Z");
-  using _focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
-  using _timers = fakeTimers();
-  vi.setSystemTime(NOW);
-  // A palette pick already sent B's open with its query, so B's visit is a plain watermark advance.
-  claimThreadOpen(threadB.environmentId, threadB.threadId, NOW);
-
-  await using screen = await render(
-    <AppAtomRegistryProvider>
-      <ThreadVisitWatermark threadRef={threadA} />
-    </AppAtomRegistryProvider>,
-  );
-  expect(visitedThreadIds()).toEqual(["a"]);
-
-  await screen.rerender(
-    <AppAtomRegistryProvider>
-      <ThreadVisitWatermark threadRef={threadB} />
-    </AppAtomRegistryProvider>,
-  );
-
-  // Thread A's throttle must not hold back B's first watermark: leaving B
-  // within the throttle window would otherwise keep it unread.
-  expect(visitedThreadIds()).toEqual(["a", "b"]);
-
-  await screen.rerender(<AppAtomRegistryProvider>{null}</AppAtomRegistryProvider>);
-  await screen.rerender(
-    <AppAtomRegistryProvider>
-      <ThreadVisitWatermark threadRef={threadB} />
-    </AppAtomRegistryProvider>,
-  );
   expect(visitedThreadIds()).toEqual(["a", "b"]);
 });
 

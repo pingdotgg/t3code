@@ -1,15 +1,18 @@
+import { parseNewThreadLink } from "@t3tools/client-runtime/prompt-links";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import {
   type LinkedPrompt,
   promptLinkAppPath,
   promptLinkDeepLink,
+  promptLinkRepositoryName,
 } from "@t3tools/shared/promptLinks";
-import { parseNewThreadLink, parseThreadLinkPrompt } from "@t3tools/shared/promptLinksCopy";
+import { parseThreadLinkPrompt } from "@t3tools/shared/promptLinksCopy";
 import { useLocation } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import type { MessageResolver } from "../../i18n/messages";
 
 import { DESKTOP_DOWNLOAD_URL } from "~/branding";
@@ -35,6 +38,7 @@ interface LinkSummary {
 function summarize(
   appPath: string,
   resolve: MessageResolver,
+  locale: string | undefined,
 ): { ok: true; value: LinkSummary } | { ok: false; error: string } {
   const PROMPT_HEADER = {
     title: resolve(msg("Open this prompt")),
@@ -42,7 +46,7 @@ function summarize(
   };
   const url = new URL(appPath, window.location.origin);
   if (url.pathname !== "/new") {
-    const prompt = parseThreadLinkPrompt(url.search, resolve);
+    const prompt = parseThreadLinkPrompt(url.search, resolve, { locale });
     if (!prompt.ok) return prompt;
     return {
       ok: true,
@@ -63,17 +67,19 @@ function summarize(
             },
     };
   }
-  const link = parseNewThreadLink(url.search, resolve);
+  const link = parseNewThreadLink(url.search, resolve, { locale });
   if (!link.ok) return link;
   if (link.value.kind === "pull-request") {
-    const { owner, name, number } = link.value.pullRequest;
+    const { repository, number } = link.value.pullRequest;
     return {
       ok: true,
       value: {
         ...PROMPT_HEADER,
         prompt: link.value.prompt,
         details: [
-          resolve(msg("Pull request {pullRequest}", { pullRequest: `${owner}/${name}#${number}` })),
+          resolve(
+            msg`Pull request ${{ pullRequest: `${promptLinkRepositoryName(repository)}#${number}` }}`,
+          ),
         ],
       },
     };
@@ -86,14 +92,10 @@ function summarize(
       prompt: link.value.prompt,
       details: [
         repository
-          ? resolve(
-              msg("Repository {repository}", {
-                repository: `${repository.owner}/${repository.name}`,
-              }),
-            )
+          ? resolve(msg`Repository ${{ repository: promptLinkRepositoryName(repository) }}`)
           : resolve(msg("No project")),
         ...(provider
-          ? [resolve(msg("Model {model}", { model: model ? `${provider} ${model}` : provider }))]
+          ? [resolve(msg`Model ${{ model: model ? `${provider} ${model}` : provider }}`)]
           : []),
       ],
     },
@@ -104,12 +106,14 @@ export function useHostedPromptLinkLanding(enabled: boolean): ReactNode | null {
   const href = useLocation({ select: (location) => location.href });
   const { environments, isReady } = useEnvironments();
   const [opener, setOpener] = useLocalStorage(OPENER_STORAGE_KEY, null, Opener);
-  const [continuedHref, setContinuedHref] = useState<string | null>(null);
+  const [continued, setContinued] = useState(false);
   const appPath =
     enabled && isHostedStaticApp()
       ? promptLinkAppPath(new URL(href, window.location.origin).href, window.location.origin)
       : null;
-  if (appPath === null || continuedHref === href) return null;
+  // Continue here holds until the link leaves the URL: the /threads/ redirect re-encodes it.
+  if (appPath === null && continued) setContinued(false);
+  if (appPath === null || continued) return null;
   const canContinue = isReady && environments.length > 0;
   if (opener === "browser") {
     if (canContinue) return null;
@@ -122,7 +126,7 @@ export function useHostedPromptLinkLanding(enabled: boolean): ReactNode | null {
       openInAppRemembered={opener === "app"}
       onChoose={(choice, remember) => {
         if (remember) setOpener(choice);
-        if (choice === "browser") setContinuedHref(href);
+        if (choice === "browser") setContinued(true);
       }}
     />
   );
@@ -141,7 +145,8 @@ function HostedPromptLinkLanding({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const summary = summarize(appPath, m);
+  const locale = useFormattingLocale();
+  const summary = summarize(appPath, m, locale);
   const [remember, setRemember] = useState(false);
   const deepLink = promptLinkDeepLink(appPath);
   const onPhone = /android|iphone|ipad/i.test(navigator.userAgent);
@@ -157,7 +162,7 @@ function HostedPromptLinkLanding({
   if (!summary.ok) {
     return (
       <StandalonePage>
-        <StandalonePageHeader title={gt("Could not open the link")} description={summary.error} />
+        <StandalonePageHeader title={gt`Could not open the link`} description={summary.error} />
       </StandalonePage>
     );
   }
@@ -172,10 +177,13 @@ function HostedPromptLinkLanding({
             <T>This prompt had hidden characters, it may be malicious</T>
           </AlertTitle>
           <AlertDescription>
-            {gt(
-              "{count, plural, one {T3 Code removed {count} hidden character. Read the prompt before you send it.} other {T3 Code removed {count} hidden characters. Read the prompt before you send it.}}",
+            {gt`${plural(
               { count: prompt.hiddenCharacters },
-            )}
+              {
+                one: part`T3 Code removed ${{ count: prompt.hiddenCharacters }} hidden character. Read the prompt before you send it.`,
+                other: part`T3 Code removed ${{ count: prompt.hiddenCharacters }} hidden characters. Read the prompt before you send it.`,
+              },
+            )}`}
           </AlertDescription>
         </Alert>
       ) : null}
@@ -200,7 +208,7 @@ function HostedPromptLinkLanding({
       ) : null}
       <div className="mt-6 flex flex-wrap gap-2">
         <Button render={<a href={deepLink} />} onClick={() => onChoose("app", remember)}>
-          {onPhone ? gt("Open in app") : gt("Open in desktop app")}
+          {onPhone ? gt`Open in app` : gt`Open in desktop app`}
         </Button>
         {canContinue ? (
           <Button variant="secondary" onClick={() => onChoose("browser", remember)}>

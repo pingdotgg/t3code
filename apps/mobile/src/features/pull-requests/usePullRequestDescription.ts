@@ -46,10 +46,8 @@ export function usePullRequestDescription(
     if (AsyncResult.isFailure(response)) {
       const cause = squashAtomCommandFailure(response);
       Dialog.alert(
-        gt("Could not save the description"),
-        cause instanceof Error
-          ? (errorDisplayMessage(cause, m) ?? cause.message)
-          : gt("Try again."),
+        gt`Could not save the description`,
+        cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : gt`Try again.`,
       );
     }
     if (savesRunning.current === 0) refreshDetail();

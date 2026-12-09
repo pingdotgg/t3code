@@ -1,6 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import { useScopedSettingsWriteAllowed } from "./useScopedSettings";
+import { scopedSettingsTargetMember } from "./scopedSettings";
 import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import { EnvironmentId, type T3ProjectFileScript } from "@t3tools/contracts";
 import {
@@ -40,7 +41,6 @@ export function ProjectActionsSettings() {
   const gt = useGT();
   const { scope, targets, target } = useSettingsScope();
   const { environments } = useEnvironments();
-  const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
   const representativeConfig = target
     ? environments.find((environment) => environment.environmentId === target.environmentId)
         ?.serverConfig
@@ -53,16 +53,13 @@ export function ProjectActionsSettings() {
   );
   const canWriteSettings = useScopedSettingsWriteAllowed();
   const [request, setRequest] = useState<ProjectScriptEditorRequest | null>(null);
-  const memberById = new Map(
-    isProjectScope ? scope.members.map((member) => [member.id, member]) : [],
-  );
   const { saving, persist, submit } = useProjectScriptSettings(
     targets.flatMap((candidate) => {
       const environment = environments.find(
         (entry) => entry.environmentId === candidate.environmentId,
       );
       if (!environment?.serverConfig) return [];
-      const member = candidate.projectId ? memberById.get(candidate.projectId) : undefined;
+      const member = scopedSettingsTargetMember(scope, candidate);
       return [
         {
           environmentId: candidate.environmentId,
@@ -74,7 +71,7 @@ export function ProjectActionsSettings() {
     }),
   );
 
-  const representativeMember = target?.projectId ? memberById.get(target.projectId) : undefined;
+  const representativeMember = target ? scopedSettingsTargetMember(scope, target) : undefined;
   const t3File = useT3ProjectFileState(
     representativeMember?.environmentId ?? EnvironmentId.make("none"),
     representativeMember?.workspaceRoot ?? null,
@@ -113,15 +110,22 @@ export function ProjectActionsSettings() {
         error:
           error instanceof Error
             ? (thrownErrorMessage(error, m) ?? error.message)
-            : gt("Failed to import action."),
+            : gt`Failed to import action.`,
       });
     }
   };
 
+  const isEnvironmentScope = scope.kind !== "project" && scope.kind !== "checkout";
+
   return (
     <SettingsSection
       id="project-actions"
-      title={gt("Actions")}
+      title={isEnvironmentScope ? gt`Default actions` : gt`Actions`}
+      description={
+        isEnvironmentScope
+          ? gt`Inherited by every project on this environment unless overridden.`
+          : undefined
+      }
       headerAction={
         importableScripts.length > 0 ? (
           <Menu>
@@ -170,10 +174,16 @@ export function ProjectActionsSettings() {
     >
       {mixed ? (
         <SettingsRow
-          title={gt("Different actions across checkouts")}
-          description={gt(
-            "Narrow the selection above to one checkout to edit its list. Adding an action here adds it to every selected checkout.",
-          )}
+          title={
+            isEnvironmentScope
+              ? gt`Different default actions across environments`
+              : gt`Different actions across checkouts`
+          }
+          description={
+            isEnvironmentScope
+              ? gt`Narrow the selection above to one environment to edit its list. Adding an action here adds it to every selected environment.`
+              : gt`Narrow the selection above to one checkout to edit its list. Adding an action here adds it to every selected checkout.`
+          }
         />
       ) : (
         <ProjectActionsList
@@ -188,8 +198,12 @@ export function ProjectActionsSettings() {
         settingKeys={["defaultProjectScripts"]}
         mixed={mixed}
         leading={<PlusIcon />}
-        title={gt("Add action")}
-        description={gt("Runs in this checkout or its worktree, with an optional shortcut.")}
+        title={gt`Add action`}
+        description={
+          isEnvironmentScope
+            ? gt`Runs in each project's checkout or worktree, with an optional shortcut.`
+            : gt`Runs in this checkout or its worktree, with an optional shortcut.`
+        }
         onResetOverride={() => void persist(() => null)}
         control={
           <Button
@@ -199,16 +213,14 @@ export function ProjectActionsSettings() {
             onClick={() => setRequest({ scriptId: null, initial: EMPTY_PROJECT_SCRIPT_INPUT })}
           >
             <PlusIcon />
-            {gt("Add", { $context: "verb, adds a project action" })}
+            {gt({ context: "verb, adds a project action" })`Add`}
           </Button>
         }
       />
       {t3File.status === "invalid" ? (
         <SettingsRow
-          title={gt("t3.json is invalid")}
-          description={gt(
-            "A t3.json exists in this checkout but fails to parse, so every action and icon it declares is ignored. Check the JSON syntax and icon values.",
-          )}
+          title={gt`t3.json is invalid`}
+          description={gt`A t3.json exists in this checkout but fails to parse, so every action and icon it declares is ignored. Check the JSON syntax and icon values.`}
           className="text-warning"
         />
       ) : null}

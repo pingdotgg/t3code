@@ -1,8 +1,8 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
   claimThreadOpen,
+  filterSearchableThreads,
   nextShownOrder,
   threadSearchSubject,
   type EnvironmentThreadSearchMatch,
@@ -30,7 +30,7 @@ import {
   deriveProviderInstanceEntries,
   type ProviderInstanceEntry,
 } from "../providerInstances";
-import { useDelegatedUnderParent, useVisibleThreadShells } from "../state/entities";
+import { useVisibleThreadShells } from "../state/entities";
 import {
   useEnvironmentProviders,
   useEnvironments,
@@ -120,23 +120,17 @@ function useConnectedThreadSearch(query: string) {
   );
 }
 
-type PaletteActiveThread = { readonly environmentId: EnvironmentId; readonly id: ThreadId };
+type PaletteActiveThread = {
+  readonly environmentId: EnvironmentId;
+  readonly id: ThreadId;
+};
 
-function useRecentThreads(
-  activeThread: PaletteActiveThread | null,
-  delegatedUnderParent: ReadonlySet<string>,
-) {
+function useRecentThreads(activeThread: PaletteActiveThread | null) {
   const threads = useVisibleThreadShells();
   const { projectByKey } = useProjectLookups();
-  return threads
+  return filterSearchableThreads(threads)
     .filter(
       (thread) =>
-        thread.archivedAt === null &&
-        !isShownUnderParent(
-          { environmentId: thread.environmentId, threadId: thread.id },
-          thread.lineage,
-          delegatedUnderParent,
-        ) &&
         !(thread.id === activeThread?.id && thread.environmentId === activeThread.environmentId),
     )
     .map((thread) => ({
@@ -166,8 +160,7 @@ function useThreadActionItems(input: {
   const messages = useMessages();
   const gt = useGT();
   const threads = useVisibleThreadShells();
-  const delegatedUnderParent = useDelegatedUnderParent();
-  const recentThreads = useRecentThreads(activeThread, delegatedUnderParent);
+  const recentThreads = useRecentThreads(activeThread);
   const { environments } = useEnvironments();
   const { projectEnvironmentLocationById } = useEnvironmentLookups();
   const providerEntryByEnvironmentAndInstanceId = useProviderEntryByEnvironmentAndInstanceId();
@@ -177,7 +170,6 @@ function useThreadActionItems(input: {
   const threadItems = buildThreadActionItems(
     {
       threads: includeAllThreads ? threads : recentThreads,
-      delegatedUnderParent,
       ...(environments.length > 1
         ? {
             environmentLabelOf: (thread: (typeof threads)[number]) =>
@@ -208,7 +200,7 @@ function useThreadActionItems(input: {
             projectTitle={projectTitle ?? null}
             environmentLabel={
               projectEnvironmentLocationById.get(thread.environmentId)?.label ??
-              gt("Remote", { $context: "machine location" })
+              gt({ context: "machine location" })`Remote`
             }
             branch={thread.branch}
             worktreePath={thread.worktreePath}
@@ -276,8 +268,14 @@ export function useCommandPaletteThreadItems(input: {
   readonly activeThread: PaletteActiveThread | null;
   readonly threadSearchQuery: string;
   readonly includeAllThreads: boolean;
+  readonly hasInteractedWithResults?: boolean;
 }) {
-  const { activeThread, threadSearchQuery, includeAllThreads } = input;
+  const {
+    activeThread,
+    threadSearchQuery,
+    includeAllThreads,
+    hasInteractedWithResults = false,
+  } = input;
   const messages = useMessages();
   const navigate = useNavigate();
   const messageSearch = useConnectedThreadSearch(threadSearchQuery);
@@ -352,6 +350,7 @@ export function useCommandPaletteThreadItems(input: {
           source: match.source,
           snippet: match.snippet,
           query: messageSearch.query,
+          quality: match.quality,
         },
         // Opens the thread with find on the word at the matched message, so it is in view.
         run: async () => {
@@ -370,6 +369,7 @@ export function useCommandPaletteThreadItems(input: {
     messageSearch.query,
     rankedMessageItems.map((item) => item.value),
     PALETTE_MESSAGE_LIMIT,
+    { locked: hasInteractedWithResults || messageSearch.isSettled },
   );
   if (order !== shownOrder) setShownOrder(order);
   const messageItemByValue = new Map(rankedMessageItems.map((item) => [item.value, item]));

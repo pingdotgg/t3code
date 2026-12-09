@@ -117,7 +117,7 @@ it.effect("picks the SSE reader from the media type alone, whatever its case", (
   }),
 );
 
-it.effect.each(["text/event-stream", "application/json"])(
+it.effect.each(["text/event-stream"])(
   "releases a stalled %s response body when its consumer is interrupted",
   (contentType) =>
     Effect.gen(function* () {

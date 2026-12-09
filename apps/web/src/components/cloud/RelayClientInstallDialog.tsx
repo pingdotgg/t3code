@@ -1,4 +1,5 @@
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { getFormattingLocale } from "~/i18n/runtime";
 import { CircleCheckIcon, CircleIcon, DownloadIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useSyncExternalStore } from "react";
@@ -54,7 +55,7 @@ function stepMeta(
   resolve: MessageResolver,
 ): string | null {
   if (index === 1 && view.downloadedBytes !== undefined) {
-    return formatAttachmentSize(view.downloadedBytes);
+    return formatAttachmentSize(view.downloadedBytes, undefined, getFormattingLocale());
   }
   if (index === 2 && view.checksumVerified) {
     return resolve(msg("sha256 ok"));
@@ -72,7 +73,7 @@ function RelayClientInstallChecklist({ view }: { readonly view: RelayClientInsta
   return (
     <div className="flex flex-col gap-4">
       <ol
-        aria-label={gt("Relay client installation steps")}
+        aria-label={gt`Relay client installation steps`}
         className="flex flex-col gap-2 rounded-lg surface-well px-3 py-2.5 text-body"
       >
         {installSteps.map((step, index) => {
@@ -109,7 +110,7 @@ function RelayClientInstallChecklist({ view }: { readonly view: RelayClientInsta
         })}
       </ol>
       <div
-        aria-label={gt("Relay client installation progress")}
+        aria-label={gt`Relay client installation progress`}
         aria-valuemax={installSteps.length}
         aria-valuemin={0}
         aria-valuenow={activeIndex + 1}
@@ -214,7 +215,7 @@ export function RelayClientInstallDialog() {
                 onClick={cancelRelayClientInstall}
                 variant="secondary"
               >
-                {installingView.cancelling ? gt("Cancelling…") : gt("Cancel")}
+                {installingView.cancelling ? gt`Cancelling…` : gt`Cancel`}
               </Button>
               <Button size="standard" disabled>
                 <T>Installing…</T>

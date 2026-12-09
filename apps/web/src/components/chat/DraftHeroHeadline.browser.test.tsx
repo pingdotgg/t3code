@@ -1,11 +1,12 @@
 import "~/index.css";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { ProjectId } from "@t3tools/contracts";
+import { ProjectId, WS_METHODS } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
 // The draft route loads ChatView lazily; importing it here keeps its first transform out of the test's timeout.
@@ -13,10 +14,10 @@ import "~/components/ChatView";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
-import { useUiStateStore } from "~/uiStateStore";
 import {
   ENVIRONMENT_ID,
   PROJECT_ID,
+  answerRpc,
   installFakeEnvironment,
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
@@ -40,32 +41,26 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
-it("the new-thread project picker follows the manual sidebar project order", async () => {
+it("starting without a project moves focus to the newly mounted No project trigger", async () => {
+  const scratchProjectId = ProjectId.make("project-scratch");
   using _environment = installFakeEnvironment([], {
-    extraProjects: [
-      { id: ProjectId.make("project-alpha"), title: "alpha" },
-      { id: ProjectId.make("project-beta"), title: "beta" },
-    ],
+    extraProjects: [{ id: scratchProjectId, title: "scratch" }],
+    scratchWorkspaceRoot: "/workspace/scratch",
   });
+  using _scratchRpc = answerRpc(WS_METHODS.projectsEnsureScratch, () =>
+    Effect.succeed({ projectId: scratchProjectId }),
+  );
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-    sidebarProjectSortOrder: "manual",
   });
-  useUiStateStore.setState({
-    projectOrder: [
-      `${ENVIRONMENT_ID}:/workspace/beta`,
-      `${ENVIRONMENT_ID}:/workspace/render`,
-      `${ENVIRONMENT_ID}:/workspace/alpha`,
-    ],
-  });
-  using _order = { [Symbol.dispose]: () => useUiStateStore.setState({ projectOrder: [] }) };
-  const draftId = DraftId.make("draft-manual-order");
+
+  const emptyDraft = DraftId.make("draft-scratch-focus-empty");
   useComposerDraftStore
     .getState()
-    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId);
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), emptyDraft);
 
-  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${emptyDraft}`] }));
   await router.load();
   const container = document.createElement("div");
   container.style.cssText = "height: 100dvh; width: 100%;";
@@ -74,19 +69,19 @@ it("the new-thread project picker follows the manual sidebar project order", asy
     container,
     router: false,
   });
-  // The shell snapshot has arrived once the sidebar lists the project.
-  await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
-  const projects = page.getByRole("list", { name: "Projects", exact: true });
-  await expect.element(projects.getByRole("button", { name: /beta/ }).first()).toBeVisible();
 
-  await expect.element(projects.getByRole("button", { name: /^Add project/ })).toBeVisible();
+  // The redesign lists "No project" as a row of the draft project list.
+  const startScratchButton = page.getByRole("button", { name: /^No project/ });
+  await expect.element(startScratchButton).toBeVisible();
+  startScratchButton.element().focus();
+  await userEvent.keyboard("{Enter}");
+
+  await expect
+    .element(page.getByRole("heading", { name: "What should we work on?" }))
+    .toBeVisible();
   await vi.waitFor(() => {
-    expect(
-      projects
-        .getByRole("listitem")
-        .elements()
-        .slice(0, 3)
-        .map((row) => row.querySelector("button span[aria-label]")?.getAttribute("aria-label")),
-    ).toEqual(["render", "beta", "alpha"]);
+    const row = startScratchButton.element();
+    expect(row.getAttribute("aria-current")).toBe("true");
+    expect(document.activeElement).toBe(row);
   });
 });

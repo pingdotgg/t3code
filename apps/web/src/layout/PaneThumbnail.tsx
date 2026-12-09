@@ -26,7 +26,7 @@ import { peekRememberedThreadTimeline } from "../components/ChatView.logic";
 import { PaneNotch, PANE_TAB_CLASS } from "../components/PaneNotch";
 import { COMPOSER_PROMPT_PLACEHOLDER } from "../composerPlaceholder";
 import { ChatPaneHeaderControls, chatPaneHeaderClassName } from "../components/chat/ChatPaneHeader";
-import { ComposerSurface } from "../components/chat/ComposerSurface";
+import { ComposerSurface, composerMainSurfaceClassName } from "../components/chat/ComposerSurface";
 import {
   COMPOSER_PILL_BUTTON_CLASS_NAME,
   ComposerSendPill,
@@ -111,13 +111,28 @@ function ThumbnailIcon({
  * while any draft thumbnail is mounted, its project picker's model.
  */
 export function PaneThumbnailServices() {
+  const hasThumbnails = useSyncExternalStore(subscribeThumbnails, () => mountedThumbnails > 0);
   const drafting = useSyncExternalStore(subscribePicker, () => draftThumbnails > 0);
   return (
     <>
-      <ThumbnailIconSprite />
+      {hasThumbnails ? <ThumbnailIconSprite /> : null}
       {drafting ? <DraftThumbnailPicker /> : null}
     </>
   );
+}
+
+let mountedThumbnails = 0;
+const thumbnailListeners = new Set<() => void>();
+
+function notifyThumbnails(): void {
+  for (const listener of thumbnailListeners) listener();
+}
+
+function subscribeThumbnails(listener: () => void): () => void {
+  thumbnailListeners.add(listener);
+  return () => {
+    thumbnailListeners.delete(listener);
+  };
 }
 
 // One project picker model for every draft thumbnail, built only while one
@@ -233,7 +248,17 @@ export const PaneThumbnail = memo(function PaneThumbnail({
     // Inert on its own, so the pane turning inert under the overview does not
     // restyle everything in it.
     <div
-      ref={rootRef}
+      ref={(node) => {
+        rootRef.current = node;
+        if (!node) return;
+        mountedThumbnails += 1;
+        if (mountedThumbnails === 1) notifyThumbnails();
+        return () => {
+          mountedThumbnails -= 1;
+          if (mountedThumbnails === 0) notifyThumbnails();
+          if (rootRef.current === node) rootRef.current = null;
+        };
+      }}
       aria-hidden
       inert
       className={cn(
@@ -409,7 +434,7 @@ function ThumbnailPickerRows({
       {model.pinnedEntries.length > 0 ? (
         <>
           <DraftProjectGroupLabel>
-            {gt("Pinned", { $context: "project picker group" })}
+            {gt({ context: "project picker group" })`Pinned`}
           </DraftProjectGroupLabel>
           {model.pinnedEntries.map(projectRow)}
         </>
@@ -417,7 +442,7 @@ function ThumbnailPickerRows({
       {recentEntries.length > 0 ? (
         <>
           <DraftProjectGroupLabel>
-            {gt("Recent", { $context: "project picker group" })}
+            {gt({ context: "project picker group" })`Recent`}
           </DraftProjectGroupLabel>
           {recentEntries.map(projectRow)}
         </>
@@ -425,7 +450,7 @@ function ThumbnailPickerRows({
       {hiddenProjectCount > 0 ? (
         <DraftProjectRow
           icon={<ThumbnailIcon name="folders" className={iconClass} />}
-          label={gt("All projects…")}
+          label={gt`All projects…`}
           detail={String(model.menuEntries.length)}
           onSelect={noop}
         />
@@ -438,10 +463,10 @@ function ThumbnailPickerRows({
           selected={scratchSelected}
           disabled={model.scratchWorkspaceRoot === null}
           icon={<ThumbnailIcon name="message-square-dashed" className={iconClass} />}
-          label={gt("No project")}
+          label={gt`No project`}
           detail={
             model.scratchWorkspaceRoot !== null
-              ? gt("Its own folder, no git")
+              ? gt`Its own folder, no git`
               : (model.scratchOffReason ?? "")
           }
           shortcut={model.scratchWorkspaceRoot !== null ? model.noProjectShortcut : null}
@@ -450,8 +475,8 @@ function ThumbnailPickerRows({
       ) : null}
       <DraftProjectRow
         icon={<ThumbnailIcon name="folder-plus" className={iconClass} />}
-        label={gt("Add project…")}
-        detail={gt("Open a folder or clone a repository")}
+        label={gt`Add project…`}
+        detail={gt`Open a folder or clone a repository`}
         onSelect={noop}
       />
     </>
@@ -615,7 +640,7 @@ function ComposerThumbnail({ prompt, branch }: { prompt: string; branch: string 
       <div className="relative z-10 mx-auto w-full max-w-(--chat-content-max-width)">
         <ComposerSurface.Shell contextRow>
           <ComposerSurface.Host>
-            <ComposerSurface.Main>
+            <div data-chat-composer-main-surface="true" className={composerMainSurfaceClassName()}>
               <div className="relative flex min-w-0 items-center gap-1.5 py-2 ps-3.5 pe-2">
                 <div
                   className={cn(
@@ -643,7 +668,7 @@ function ComposerThumbnail({ prompt, branch }: { prompt: string; branch: string 
                   </span>
                 </ComposerSendPill>
               </div>
-            </ComposerSurface.Main>
+            </div>
           </ComposerSurface.Host>
           <ComposerSurface.ContextStrip>
             <span className="flex min-w-0 items-center gap-1.5 px-1.5">

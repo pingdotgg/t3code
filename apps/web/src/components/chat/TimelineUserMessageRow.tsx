@@ -2,10 +2,12 @@ import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import { mergeProps } from "@base-ui/react/merge-props";
 import { useRender } from "@base-ui/react/use-render";
 import { type TimelineRow, TimelineRowActivityCtx, TimelineRowCtx } from "./timelineRowContext";
+import { SlashCommandTimelineRow } from "./TimelineWorkGroupRows";
+import type { TimelineSlashCommand } from "./MessagesTimeline.logic";
 import {
   MESSAGE_HEADING_LEVEL,
   MessageAuthorHeading,
@@ -32,12 +34,19 @@ import { Link } from "@tanstack/react-router";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironment } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
-import { serverEnvironment } from "../../state/server";
+import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
+import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
+import {
+  resolveSwitchNote,
+  type SwitchNote as SwitchNotePresentation,
+} from "@t3tools/client-runtime/handoff";
 import {
   replaceComposerContextReferences,
   collectComposerContextReferences,
   formatComposerContextReference,
 } from "@t3tools/shared/composerContextReferences";
+import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { memo, use, useState, type ReactNode } from "react";
 import {
   createMessageAttachmentPreviewProjector,
@@ -63,7 +72,7 @@ import {
   Redo2Icon,
 } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
-import { FreshSessionRow, HandoffNote, ModelSwitchNote, ThreadMoveRow } from "./V2LifecycleRow";
+import { FreshSessionRow, SwitchNote, ThreadMoveRow } from "./V2LifecycleRow";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
@@ -217,19 +226,14 @@ function UserFileCard({
       {file.downloadable === false ? (
         <>
           <div className="flex min-w-0 flex-1 items-center gap-3">{identity}</div>
-          <Button
-            size="icon-xs"
-            variant="ghost-muted"
-            disabled
-            aria-label={gt("Sending attachment")}
-          >
+          <Button size="icon-xs" variant="ghost-muted" disabled aria-label={gt`Sending attachment`}>
             <DownloadIcon />
           </Button>
         </>
       ) : (
         <>
           <UserFilePreview
-            aria-label={gt("Preview {label}", { label })}
+            aria-label={gt`Preview ${{ label }}`}
             onClick={() => ctx.onFileOpen(file)}
           >
             {identity}
@@ -239,7 +243,7 @@ function UserFileCard({
               <Button
                 size="icon-xs"
                 variant="ghost-muted"
-                aria-label={gt("Download {label}", { label })}
+                aria-label={gt`Download ${{ label }}`}
                 onClick={() => ctx.onFileDownload(file)}
               />
             }
@@ -326,18 +330,45 @@ function UserVideoAttachment({
   );
 }
 
-export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
+export function UserMessageRow({
+  row,
+  compactCommand,
+}: {
+  row: Extract<TimelineRow, { kind: "message" }>;
+  compactCommand?: TimelineSlashCommand | undefined;
+}) {
   const item = row.projectedItem?.item;
   return (
     <>
       {item?.type === "user_message" && item.freshContext ? <FreshSessionRow /> : null}
-      <UserMessageContent row={row} />
+      <UserMessageContent row={row} compactCommand={compactCommand} />
     </>
   );
 }
 
-function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
+function UserMessageContent({
+  row,
+  compactCommand,
+}: {
+  row: Extract<TimelineRow, { kind: "message" }>;
+  compactCommand?: TimelineSlashCommand | undefined;
+}) {
   const ctx = use(TimelineRowCtx);
+  const item = row.projectedItem?.item;
+  const source = row.switchHandoff
+    ? { handoff: row.switchHandoff, runs: ctx.runs, shownRunIds: ctx.shownRunIds }
+    : item?.type === "user_message"
+      ? item.modelSwitch
+      : undefined;
+  const providers =
+    useAtomValue(
+      source
+        ? serverEnvironment.providersValueAtom(ctx.activeThreadEnvironmentId)
+        : noSwitchProviders,
+    ) ?? EMPTY_SERVER_PROVIDERS;
+  const note = source ? resolveSwitchNote(source, providers) : null;
+  if (compactCommand)
+    return <UserTimelineRow row={row} compactCommand={compactCommand} note={note} />;
   return ctx.workflowOpening?.messageId === row.message.id ? (
     <>
       <WorkflowOpeningBlock
@@ -347,9 +378,9 @@ function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "messag
           ctx.onOpenThread(ThreadId.make(threadId), undefined, intent)
         }
       />
-      {userMessageHasSwitch(row) ? (
+      {note ? (
         <div className="flex justify-end pe-1 pt-1">
-          <UserMessageSwitchNote row={row} />
+          <SwitchNote environmentId={ctx.activeThreadEnvironmentId} note={note} />
         </div>
       ) : null}
     </>
@@ -359,32 +390,13 @@ function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "messag
       toEnvironmentId={ctx.activeThreadEnvironmentId}
     />
   ) : resolveUserMessagePresentation(row.message).attribution === "automation" ? (
-    <AutomationMessageRow row={row} />
+    <AutomationMessageRow row={row} note={note} />
   ) : (
-    <UserTimelineRow row={row} />
+    <UserTimelineRow row={row} note={note} />
   );
 }
 
-function userMessageHasSwitch(row: Extract<TimelineRow, { kind: "message" }>) {
-  return Boolean(
-    row.switchHandoff ||
-    (row.projectedItem?.item.type === "user_message" && row.projectedItem.item.modelSwitch),
-  );
-}
-
-function UserMessageSwitchNote({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
-  const ctx = use(TimelineRowCtx);
-  const item = row.projectedItem?.item;
-  return row.switchHandoff ? (
-    <HandoffNote
-      environmentId={ctx.activeThreadEnvironmentId}
-      item={row.switchHandoff}
-      runs={ctx.runs}
-    />
-  ) : item?.type === "user_message" && item.modelSwitch ? (
-    <ModelSwitchNote environmentId={ctx.activeThreadEnvironmentId} modelSwitch={item.modelSwitch} />
-  ) : null;
-}
+const noSwitchProviders = Atom.make(EMPTY_SERVER_PROVIDERS);
 
 function AutomationMessageToggle(props: useRender.ComponentProps<"button">) {
   return useRender({
@@ -401,7 +413,13 @@ function AutomationMessageToggle(props: useRender.ComponentProps<"button">) {
 }
 
 /** Automation prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
-function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
+function AutomationMessageRow({
+  row,
+  note,
+}: {
+  row: Extract<TimelineRow, { kind: "message" }>;
+  note: SwitchNotePresentation | null;
+}) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const [expanded, setExpanded] = useState(false);
@@ -431,10 +449,10 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
         )}
         data-user-message-bubble=""
       >
-        <MessageAuthorHeading>{gt("Automation")}</MessageAuthorHeading>
+        <MessageAuthorHeading>{gt`Automation`}</MessageAuthorHeading>
         <FoldedMessageHeader
           icon={CalendarClockIcon}
-          label={gt("Automation")}
+          label={gt`Automation`}
           fitLabel
           summary={summary}
           expanded={expanded}
@@ -465,9 +483,9 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
         />
       ) : null}
       <UserMessageProjectedStatus row={row} />
-      {userMessageHasSwitch(row) ? (
+      {note ? (
         <div className="flex max-w-full justify-end pe-1">
-          <UserMessageSwitchNote row={row} />
+          <SwitchNote environmentId={ctx.activeThreadEnvironmentId} note={note} />
         </div>
       ) : null}
       {expanded ? (
@@ -502,7 +520,7 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
               {promptLink !== null && (
                 <MessageCopyButton
                   text={promptLink}
-                  label={gt("Copy prompt link")}
+                  label={gt`Copy prompt link`}
                   icon={LinkIcon}
                   variant="ghost"
                 />
@@ -563,27 +581,40 @@ function FoldedMessageHeader(props: {
 }
 
 function UserMessageProjectedStatus({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
+  const gt = useGT();
   const status = row.projectedItem?.item.status;
-  if (
-    status === undefined ||
-    status === "completed" ||
-    status === "pending" ||
-    status === "waiting"
-  )
-    return null;
+  if (status !== "cancelled" && status !== "interrupted" && status !== "failed") return null;
+  const label =
+    status === "failed"
+      ? gt({ context: "status of a user message that failed to send" })`Failed`
+      : status === "interrupted"
+        ? gt({ context: "status of a user message that was interrupted" })`Interrupted`
+        : gt({ context: "status of a user message that was cancelled" })`Cancelled`;
   return (
-    <div className="flex items-center gap-1.5">
-      <span className="rounded-badge border border-transparent bg-error-tint px-1.5 py-0.5 text-micro text-error-foreground">
-        {status}
-      </span>
-    </div>
+    <p
+      data-user-message-status={status}
+      className={cn(
+        "pe-1 text-meta",
+        status === "failed" ? "text-error-foreground" : "text-dim-foreground",
+      )}
+    >
+      {label}
+    </p>
   );
 }
 
 /** The "Sent by" line above a user message that someone other than the user sent. */
 const USER_MESSAGE_ATTRIBUTION_CLASS_NAME = "text-2xs text-dim-foreground";
 
-function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
+function UserTimelineRow({
+  row,
+  note,
+  compactCommand,
+}: {
+  row: Extract<TimelineRow, { kind: "message" }>;
+  compactCommand?: TimelineSlashCommand | undefined;
+  note: SwitchNotePresentation | null;
+}) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const m = useMessages();
@@ -627,14 +658,31 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   const senderShell = useQuietThreadShell(folded ? senderRef : null);
   const senderTitle = senderShell?.title.trim() || row.message.linkedSender?.title.trim();
   const senderLabel =
-    senderTitle || gt("Agent", { $context: "sender of a message from another agent" });
+    senderTitle || gt({ context: "sender of a message from another agent" })`Agent`;
   // Only an environment this client is connected to can open the sender's thread there.
   const linkedSenderEnvironment = useEnvironment(row.message.linkedSender?.environmentId ?? null);
   const canOpenSender =
     senderRef !== null &&
     (row.message.linkedSender === undefined || linkedSenderEnvironment !== null);
   const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
-  const previewImages = userImages.filter((image) => image.name.startsWith("preview-annotation-"));
+  const annotationImages = new Map(
+    resolvedContext.records.flatMap((candidate) => {
+      const record = asKnownContextRecord(candidate);
+      if (record?.kind !== "preview-annotation") return [];
+      const image = resolvePreviewAnnotationImage({
+        record,
+        recordsById: resolvedContext.recordsById,
+        userImages,
+        legacy: row.message.context === undefined,
+      });
+      return image ? [[record.contextId, image] as const] : [];
+    }),
+  );
+  const annotationScreenshotIds = new Set(
+    Array.from(annotationImages.values(), (image) => image.id),
+  );
+  const isAnnotationScreenshot = (image: { readonly id: string }) =>
+    annotationScreenshotIds.has(image.id);
   const revertTurnCount = row.revertTurnCount;
   const attachmentReferences = collectComposerContextReferences(resolvedContext.text).flatMap(
     (occurrence) => {
@@ -653,7 +701,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   const chippedAttachmentIds = new Set(
     attachmentReferences.map((reference) => reference.attachmentId),
   );
-  const regularImages = userImages.filter((image) => !image.name.startsWith("preview-annotation-"));
+  const regularImages = userImages.filter((image) => !isAnnotationScreenshot(image));
   const unchippedFiles = otherUserFiles.filter((file) => !chippedAttachmentIds.has(file.id));
   // Images or videos sent without words show as media, not as a bubble around them.
   const mediaOnly =
@@ -717,19 +765,19 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         ? ""
         : reference.label,
     ).trim() === "";
-  const annotationRecordIds = resolvedContext.records
-    .filter((record) => record.kind === "preview-annotation")
-    .map((record) => record.contextId);
   const plainText = replaceComposerContextReferences(
     resolvedContext.text,
     (reference) => reference.label,
   );
   const promptLink = promptLinkFor(plainText);
-  const foldSummary =
-    plainText
-      .split(/\r?\n/)
-      .find((line) => line.trim().length > 0)
-      ?.trim() ?? "";
+  const foldSummary = folded
+    ? composerFileLinksToPlainText(
+        plainText
+          .split(/\r?\n/)
+          .find((line) => line.trim().length > 0)
+          ?.trim() ?? "",
+      ).trim()
+    : "";
   const mediaCopyRecords = mediaOnly
     ? resolvedContext.records.flatMap((record) => {
         const known = asKnownContextRecord(record);
@@ -761,13 +809,13 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
       .map(asKnownContextRecord)
       .find((candidate) => candidate?.kind === "image" && candidate.attachmentId === id);
     if (!image?.previewUrl || record?.kind !== "image")
-      throw new Error(gt("Snapshot is no longer available."));
+      throw new Error(gt`Snapshot is no longer available.`);
     const fragment = encodeComposerContextFragment({
       version: 1,
       source: { environmentId: ctx.activeThreadEnvironmentId, messageId: row.message.id },
       records: [{ ...record, ...(image.source ? { source: image.source } : {}) }],
     });
-    if (!fragment) throw new Error(gt("The snapshot is too large to copy."));
+    if (!fragment) throw new Error(gt`The snapshot is too large to copy.`);
     await copySnapshotToClipboard(
       image.previewUrl,
       formatComposerContextReference(record),
@@ -816,13 +864,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
       return null;
     const annotationImage =
       record?.kind === "preview-annotation"
-        ? resolvePreviewAnnotationImage({
-            record,
-            recordsById: resolvedContext.recordsById,
-            userImages,
-            previewImages,
-            annotationRecordIds,
-          })
+        ? (annotationImages.get(record.contextId) ?? null)
         : null;
     const attachment =
       record?.kind === "image"
@@ -912,7 +954,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
               <button
                 type="button"
                 className="block h-full w-full cursor-zoom-in"
-                aria-label={gt("Preview {label}", { label: image.name })}
+                aria-label={gt`Preview ${{ label: image.name }}`}
                 onClick={() => {
                   const preview = buildExpandedImagePreview(regularImages, image.id, copySnapshot);
                   if (!preview) return;
@@ -1035,7 +1077,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         {promptLink !== null && (
           <MessageCopyButton
             text={promptLink}
-            label={gt("Copy prompt link")}
+            label={gt`Copy prompt link`}
             icon={LinkIcon}
             variant="ghost"
           />
@@ -1043,6 +1085,31 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
       </div>
     </div>
   );
+  if (compactCommand) {
+    return (
+      <div className="group/user-row flex min-w-0 flex-col gap-1">
+        <SlashCommandTimelineRow
+          command={compactCommand}
+          actions={
+            <div className={cn("flex shrink-0", ACTIONS_REVEAL_CLASS_NAME)}>{messageActions}</div>
+          }
+        />
+        {userMessageMeta ? (
+          <UserMessageMeta
+            unread={row.projectedItem?.item.status === "pending"}
+            intent={userMessageMeta.intent}
+            label={userMessageMeta.label}
+          />
+        ) : null}
+        <UserMessageProjectedStatus row={row} />
+        {note ? (
+          <div className="flex justify-end pe-1">
+            <SwitchNote environmentId={ctx.activeThreadEnvironmentId} note={note} />
+          </div>
+        ) : null}
+      </div>
+    );
+  }
   return (
     <div
       className="group/user-row @container relative flex flex-col items-end gap-1"
@@ -1070,7 +1137,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         <div className="flex max-w-[80%] justify-end">
           {/* The heading leads the media so screen readers reach it before the images. */}
           <MessageAuthorHeading>
-            {gt("You", { $context: "author of the user's own message" })}
+            {gt({ context: "author of the user's own message" })`You`}
           </MessageAuthorHeading>
           {mediaBlock}
         </div>
@@ -1095,8 +1162,8 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
             {folded
               ? senderLabel
               : userMessage.guestName === undefined
-                ? gt("You", { $context: "author of the user's own message" })
-                : gt("{name} (guest)", { name: userMessage.guestName })}
+                ? gt({ context: "author of the user's own message" })`You`
+                : gt`${{ name: userMessage.guestName }} (guest)`}
           </MessageAuthorHeading>
         )}
         {folded ? (
@@ -1185,7 +1252,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
                     return (
                       <div key={file.id} className="flex min-w-0 items-center gap-1">
                         <InlineButton
-                          aria-label={gt("Preview {label}", { label })}
+                          aria-label={gt`Preview ${{ label }}`}
                           onClick={() => ctx.onFileOpen(file)}
                           className="min-w-0 flex-1 text-left"
                         >
@@ -1199,7 +1266,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
                             <Button
                               size="icon-xs"
                               variant="ghost-muted"
-                              aria-label={gt("Download {label}", { label })}
+                              aria-label={gt`Download ${{ label }}`}
                               onClick={() => ctx.onFileDownload(file)}
                             />
                           }
@@ -1262,11 +1329,11 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         ) : null}
       </div>
       <UserMessageProjectedStatus row={row} />
-      {!folded || expanded || userMessageHasSwitch(row) ? (
+      {!folded || expanded || note ? (
         <div
           className={cn(
             "flex w-full min-w-0 items-center justify-end gap-x-2 pe-1",
-            floatActions && !userMessageHasSwitch(row) && "@min-[37rem]:hidden",
+            floatActions && !note && "@min-[37rem]:hidden",
           )}
         >
           {!folded || expanded ? (
@@ -1280,7 +1347,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
               {messageActions}
             </div>
           ) : null}
-          <UserMessageSwitchNote row={row} />
+          {note ? <SwitchNote environmentId={ctx.activeThreadEnvironmentId} note={note} /> : null}
         </div>
       ) : null}
     </div>
@@ -1310,7 +1377,7 @@ function RevertUserMessageButton({
           variant="ghost"
           disabled={activity.isRevertingCheckpoint || activity.isWorking}
           onClick={() => ctx.onRevertToTurnCount(turnCount, messageId)}
-          aria-label={gt("Edit from here")}
+          aria-label={gt`Edit from here`}
         />
       }
       label={
@@ -1456,7 +1523,7 @@ function UserMessageMeta({
 }: {
   readonly unread: boolean;
   readonly intent: "steer" | "promoted_queued_to_steer";
-  readonly label: string;
+  readonly label: string | Msg;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -1470,16 +1537,14 @@ function UserMessageMeta({
       }
       label={
         unread
-          ? gt(
-              "Waiting for the agent to read this. It reads steers between steps, after a running command finishes.",
-            )
+          ? gt`Waiting for the agent to read this. It reads steers between steps, after a running command finishes.`
           : userMessageIntentDescription(intent, m)
       }
     >
       <Redo2Icon aria-hidden className="size-3" />
       {m(label)}
       {unread ? (
-        <span className="ms-1">{gt("waiting to be read", { $context: "a steer message" })}</span>
+        <span className="ms-1">{gt({ context: "a steer message" })`waiting to be read`}</span>
       ) : null}
     </SharedTooltipTrigger>
   );
@@ -1496,10 +1561,10 @@ function userMessageIntentDescription(
 
 function resolveUserMessageMeta(
   intent: ChatMessage["inputIntent"],
-): { intent: "steer" | "promoted_queued_to_steer"; label: string } | null {
+): { intent: "steer" | "promoted_queued_to_steer"; label: string | Msg } | null {
   if (intent !== "steer" && intent !== "promoted_queued_to_steer") return null;
   return {
     intent,
-    label: msg("steer", { $context: "noun, a message that steers the running turn" }),
+    label: msg({ context: "noun, a message that steers the running turn" })`steer`,
   };
 }

@@ -37,6 +37,8 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
+import { SurfaceFrame } from "../../components/ui/SurfaceFrame";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 
 const LOCK_SYMBOL: AppSymbolName = { ios: "lock", android: "lock" };
 const PRIVATE_SYMBOL: AppSymbolName = { ios: "checkmark.shield", android: "lock" };
@@ -83,6 +85,7 @@ function PendingSecretRequestForm(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const { surfaceTokens } = useAppearancePreferences();
   const { item } = props;
   const answer = useAtomCommand(serverEnvironment.answerSecretRequest, {
     label: "answer secret request",
@@ -149,7 +152,12 @@ function PendingSecretRequestForm(props: {
   const link = secretRequestLink(item);
 
   return (
-    <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
+    <SurfaceFrame
+      tokens={surfaceTokens.panel}
+      borderRadius={20}
+      className="mb-3"
+      contentClassName="gap-3 p-4"
+    >
       <View className="gap-1">
         <Text className="font-t3-bold text-base text-foreground">{item.label}</Text>
         {item.reason.trim() ? (
@@ -161,7 +169,7 @@ function PendingSecretRequestForm(props: {
       {link !== null ? (
         <View className="gap-1.5">
           <Button
-            label={gt("Open {host}", { host: link.host })}
+            label={gt`Open ${{ host: link.host }}`}
             tone="secondary"
             fullWidth
             onPress={() => void tryOpenExternalUrl(link.href, "secret-request")}
@@ -177,7 +185,7 @@ function PendingSecretRequestForm(props: {
       {sources.length > 0 ? (
         <View className="flex-row flex-wrap gap-2">
           <Chip
-            label={gt("Value", { $context: "noun, enter the secret value directly" })}
+            label={gt({ context: "noun, enter the secret value directly" })`Value`}
             size="small"
             selected={source === null}
             disabled={submitting}
@@ -237,10 +245,7 @@ function PendingSecretRequestForm(props: {
       ) : (
         <TextInput
           key={source.id}
-          accessibilityLabel={gt("{label} reference in {source}", {
-            label: item.label,
-            source: source.label,
-          })}
+          accessibilityLabel={gt`${{ label: item.label }} reference in ${{ source: source.label }}`}
           placeholder={source.referencePlaceholder}
           value={reference}
           onChangeText={(next) => {
@@ -268,7 +273,7 @@ function PendingSecretRequestForm(props: {
         </Text>
       ) : null}
       <Button
-        label={gt("Save securely")}
+        label={gt`Save securely`}
         tone="primary"
         fullWidth
         disabled={submitting || !canSave}
@@ -287,12 +292,12 @@ function PendingSecretRequestForm(props: {
           </Text>
         </View>
         <Button
-          label={gt("Decline", { $context: "verb, refuses the secret request" })}
+          label={gt({ context: "verb, refuses the secret request" })`Decline`}
           tone="text"
           disabled={submitting}
           onPress={() => void send({ type: "decline" })}
         />
       </View>
-    </View>
+    </SurfaceFrame>
   );
 }

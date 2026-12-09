@@ -5,14 +5,25 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { RefreshIcon } from "../ui/refresh-icon";
 import {
   type EnvironmentId,
+  isManagedDriverAllowed,
   type ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT } from "gt-react";
-import { BotOffIcon, CircleAlertIcon, KeyRoundIcon, TriangleAlertIcon } from "lucide-react";
+import {
+  BotOffIcon,
+  CircleAlertIcon,
+  InfoIcon,
+  KeyRoundIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
 import { Button } from "../ui/button";
+import { InlineCodeText } from "../InlineCodeText";
 import { m, type MessageResolver } from "../../i18n/messages";
+import { welcomeGuidesInstance } from "../../onboarding/welcomePage.logic";
 import { formatProviderDriverKindLabel } from "../../providerModels";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 
 function getIncompatibleVersion(status: ServerProvider) {
@@ -99,6 +110,17 @@ export function hasProviderSetup(status: ServerProvider): boolean {
   );
 }
 
+/**
+ * What the Welcome page can do for a provider the server can set up: install a CLI that was never
+ * installed, or sign in a signed-out one. Null for every other state, which keeps its usual banner.
+ */
+export function welcomeSetupFor(status: ServerProvider): "install" | "signIn" | null {
+  if (!status.installed) return status.setup?.canInstall === true ? "install" : null;
+  return status.auth.status === "unauthenticated" && status.setup?.canAuthenticate === true
+    ? "signIn"
+    : null;
+}
+
 /** Components pass `useMessages()` so the message follows a language switch. */
 export function getProviderStatusMessage(
   status: ServerProvider,
@@ -115,9 +137,7 @@ export function getProviderStatusMessage(
   const providerName = status.displayName?.trim() || formatProviderDriverKindLabel(status.driver);
   if (!status.installed && hasProviderSetup(status)) {
     return resolve(
-      msg("Open provider setup to install {provider} on this environment.", {
-        provider: formatProviderDriverKindLabel(status.driver),
-      }),
+      msg`Open provider setup to install ${{ provider: formatProviderDriverKindLabel(status.driver) }} on this environment.`,
     );
   }
   if (status.auth.status === "unauthenticated") {
@@ -131,8 +151,8 @@ export function getProviderStatusMessage(
   return status.status === "ready"
     ? resolve(msg("No models are available for this provider."))
     : status.status === "error"
-      ? resolve(msg("{provider} provider is unavailable.", { provider: providerName }))
-      : resolve(msg("{provider} provider has limited availability.", { provider: providerName }));
+      ? resolve(msg`${{ provider: providerName }} provider is unavailable.`)
+      : resolve(msg`${{ provider: providerName }} provider has limited availability.`);
 }
 
 /**
@@ -142,6 +162,8 @@ export function getProviderStatusMessage(
  */
 export function providerStatusBannerItem({
   environmentId,
+  environmentLabel,
+  canManageProviders = true,
   onDismiss,
   onOpenProviderSetup,
   onOpenTerminal,
@@ -149,6 +171,8 @@ export function providerStatusBannerItem({
   resolve = m,
 }: {
   environmentId: EnvironmentId;
+  environmentLabel?: string | null;
+  canManageProviders?: boolean;
   onDismiss: () => void;
   onOpenProviderSetup?: (instanceId: ProviderInstanceId) => void;
   /** Offered for a signed-out provider whose sign-in runs in its CLI. */
@@ -162,6 +186,33 @@ export function providerStatusBannerItem({
   }
 
   const providerName = status.displayName?.trim() || formatProviderDriverKindLabel(status.driver);
+  const { instanceId } = status;
+  const setup = canManageProviders ? welcomeSetupFor(status) : null;
+  if (setup !== null) {
+    const computer = environmentLabel?.trim() || resolve(msg("this computer"));
+    return {
+      id: `provider-status:${bannerKey}`,
+      variant: "info",
+      icon: <InfoIcon />,
+      title:
+        setup === "install"
+          ? resolve(msg`${{ provider: providerName }} is not set up on ${{ computer }}`)
+          : resolve(msg`${{ provider: providerName }} is not signed in on ${{ computer }}`),
+      description:
+        setup === "install"
+          ? resolve(msg("Install it and sign in. It takes about a minute."))
+          : resolve(msg("Sign in to use it here.")),
+      actions: (
+        <ProviderWelcomeSetupButton
+          environmentId={environmentId}
+          instanceId={instanceId}
+          providerName={providerName}
+        />
+      ),
+      dismissLabel: resolve(msg`Dismiss ${{ provider: providerName }} setup`),
+      onDismiss,
+    };
+  }
   const isUnauthenticated = status.status === "error" && status.auth.status === "unauthenticated";
   const incompatible = getIncompatibleVersion(status);
   const hasNoModels =
@@ -170,33 +221,26 @@ export function providerStatusBannerItem({
     status.auth.status !== "unauthenticated" &&
     status.models.length === 0;
   const title = isUnauthenticated
-    ? resolve(msg("{provider} signed out", { provider: providerName }))
+    ? resolve(msg`${{ provider: providerName }} signed out`)
     : incompatible
       ? incompatible.status === "broken"
         ? resolve(
-            msg("{provider} {version} is known to be broken", {
-              provider: providerName,
-              version: status.version ?? "",
-            }),
+            msg`${{ provider: providerName }} ${{ version: status.version ?? "" }} is known to be broken`,
           )
         : resolve(
-            msg("{provider} {version} is unsupported", {
-              provider: providerName,
-              version: status.version ?? "",
-            }),
+            msg`${{ provider: providerName }} ${{ version: status.version ?? "" }} is unsupported`,
           )
       : hasNoModels
-        ? resolve(msg("{provider} has no models", { provider: providerName }))
+        ? resolve(msg`${{ provider: providerName }} has no models`)
         : status.status === "error"
-          ? resolve(msg("{provider} unavailable", { provider: providerName }))
-          : resolve(msg("{provider} limited", { provider: providerName }));
+          ? resolve(msg`${{ provider: providerName }} unavailable`)
+          : resolve(msg`${{ provider: providerName }} limited`);
   const message = incompatible?.message ?? getProviderStatusMessage(status, resolve);
   const isWarning =
     isUnauthenticated ||
     hasNoModels ||
     (incompatible?.status !== "broken" && (status.status === "warning" || incompatible !== null));
   const openSetup = onOpenProviderSetup && hasProviderSetup(status) ? onOpenProviderSetup : null;
-  const { instanceId } = status;
 
   return {
     id: `provider-status:${bannerKey}`,
@@ -211,7 +255,7 @@ export function providerStatusBannerItem({
       <CircleAlertIcon />
     ),
     title,
-    description: message,
+    description: <InlineCodeText text={message} />,
     actions: (
       <>
         {openSetup ? (
@@ -233,14 +277,50 @@ export function providerStatusBannerItem({
     ),
     dismissLabel:
       status.status === "error"
-        ? resolve(msg("Dismiss {provider} provider error", { provider: providerName }))
+        ? resolve(msg`Dismiss ${{ provider: providerName }} provider error`)
         : status.status === "warning"
-          ? resolve(msg("Dismiss {provider} provider warning", { provider: providerName }))
+          ? resolve(msg`Dismiss ${{ provider: providerName }} provider warning`)
           : status.status === "ready"
-            ? resolve(msg("Dismiss {provider} provider ready", { provider: providerName }))
-            : resolve(msg("Dismiss {provider} provider disabled", { provider: providerName })),
+            ? resolve(msg`Dismiss ${{ provider: providerName }} provider ready`)
+            : resolve(msg`Dismiss ${{ provider: providerName }} provider disabled`),
     onDismiss,
   };
+}
+
+function ProviderWelcomeSetupButton({
+  environmentId,
+  instanceId,
+  providerName,
+}: {
+  environmentId: EnvironmentId;
+  instanceId: ProviderInstanceId;
+  providerName: string;
+}) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  // Welcome sets up only its first-class rows; another instance opens its own provider settings.
+  const openSetup = () => {
+    const policy = appAtomRegistry.get(
+      serverEnvironment.configValueAtom(environmentId),
+    )?.managedPolicy;
+    const allowed = (
+      appAtomRegistry.get(serverEnvironment.providersValueAtom(environmentId)) ?? []
+    ).filter((provider) => isManagedDriverAllowed(policy, provider.driver));
+    if (welcomeGuidesInstance(allowed, instanceId)) {
+      void navigate({
+        to: "/welcome",
+        search: { setup: instanceId },
+        hash: `agents:${environmentId}`,
+      });
+    } else {
+      void navigate({ to: "/settings/providers", search: { environmentId, instanceId } });
+    }
+  };
+  return (
+    <Button size="xs" onClick={openSetup}>
+      {gt`Set up ${{ provider: providerName }}`}
+    </Button>
+  );
 }
 
 function ProviderStatusRefreshButton({
@@ -269,14 +349,14 @@ function ProviderStatusRefreshButton({
   };
   return (
     <Button
-      aria-label={gt("Refresh {provider} provider status", { provider: providerName })}
+      aria-label={gt`Refresh ${{ provider: providerName }} provider status`}
       disabled={!canRefresh || isRefreshing}
       onClick={() => void refresh()}
       size="xs"
       variant="ghost-muted"
     >
       <RefreshIcon />
-      {isRefreshing ? gt("Refreshing...") : gt("Refresh")}
+      {isRefreshing ? gt`Refreshing...` : gt`Refresh`}
     </Button>
   );
 }

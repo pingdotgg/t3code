@@ -74,3 +74,78 @@ it.each(["leadingItems", "trailingItems", "toolbarItems"] as const)(
     }
   },
 );
+
+it("preserves SF Symbol icons on nested submenus in header menus", () => {
+  bridge.ios = undefined;
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const root = createRoot(document.createElement("div"));
+  const onPress = () => {};
+  try {
+    const items: NativeStackHeaderItem[] = [
+      {
+        type: "menu",
+        label: "More actions",
+        icon: { type: "sfSymbol", name: "ellipsis" },
+        menu: {
+          title: "More actions",
+          items: [
+            {
+              type: "action",
+              label: "Open files",
+              icon: { type: "sfSymbol", name: "folder" },
+              onPress,
+            },
+            {
+              type: "submenu",
+              label: "Git controls",
+              icon: {
+                type: "sfSymbol",
+                name: "point.topleft.down.curvedto.point.bottomright.up",
+              },
+              items: [{ type: "action", label: "Review changes", onPress }],
+            },
+            {
+              type: "submenu",
+              label: "Terminal",
+              icon: { type: "sfSymbol", name: "terminal" },
+              items: [{ type: "action", label: "Open new terminal", onPress }],
+            },
+          ],
+        },
+      },
+    ];
+    act(() =>
+      root.render(
+        <V5StackHeader canGoBack={false} options={{ unstable_headerRightItems: () => items }} />,
+      ),
+    );
+    const trailing = (bridge.ios as StackHeaderConfigProps["ios"])?.trailingItems;
+    expect(trailing).toHaveLength(1);
+    const more = trailing?.[0];
+    if (!more || more.type !== "item" || "render" in more || !more.menu) {
+      throw new Error("Expected More actions menu item");
+    }
+    const [files, git, terminal] = more.menu.children;
+    expect(files).toMatchObject({
+      type: "menuItem",
+      title: "Open files",
+      icon: { type: "sfSymbol", name: "folder" },
+    });
+    expect(git).toMatchObject({
+      type: "menu",
+      title: "Git controls",
+      icon: {
+        type: "sfSymbol",
+        name: "point.topleft.down.curvedto.point.bottomright.up",
+      },
+    });
+    expect(terminal).toMatchObject({
+      type: "menu",
+      title: "Terminal",
+      icon: { type: "sfSymbol", name: "terminal" },
+    });
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

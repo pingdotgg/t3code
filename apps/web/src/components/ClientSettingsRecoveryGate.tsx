@@ -36,7 +36,7 @@ export function ClientSettingsRecoveryGate({ children }: { readonly children: Re
             onClick={() => void ensureClientSettingsHydrated().catch(() => undefined)}
           >
             <RefreshIcon refreshing={retrying} />
-            {retrying ? gt("Retrying…") : gt("Retry")}
+            {retrying ? gt`Retrying…` : gt`Retry`}
           </Button>
         </EmptyContent>
       </Empty>
@@ -49,7 +49,7 @@ function BootSplash() {
   const gt = useGT();
   return (
     <div id="boot-shell">
-      <div id="boot-shell-card" aria-label={gt("{product} splash screen", { product: "T3 Code" })}>
+      <div id="boot-shell-card" aria-label={gt`${{ product: "T3 Code" }} splash screen`}>
         <img id="boot-shell-logo" src="/apple-touch-icon.png" alt="T3 Code" />
       </div>
     </div>

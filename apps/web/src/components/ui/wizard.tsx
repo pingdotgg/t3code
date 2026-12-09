@@ -22,9 +22,7 @@ export function WizardPopup({
         size === "setup" && "rounded-[16px]",
       )}
     >
-      <ScrollArea className="*:data-[slot=scroll-area-scrollbar]:data-[orientation=vertical]:my-4">
-        <div className="flex min-h-0 flex-col">{children}</div>
-      </ScrollArea>
+      {children}
     </DialogPopup>
   );
 }
@@ -45,6 +43,7 @@ export function WizardHeader({
   return (
     <DialogHeader
       className={cn(
+        "shrink-0",
         layout === "inline" &&
           "flex-row flex-wrap items-center justify-between gap-3 pt-6 pr-14 pb-5 pl-6",
       )}
@@ -68,7 +67,7 @@ export function WizardFooter({
     <DialogFooter
       variant="bare"
       // The banded panel ends at its fill, so the footer brings its own top gap.
-      className={cn("[[data-surface=default]+&]:pt-4", leading && "sm:justify-between")}
+      className={cn("shrink-0 [[data-surface=default]+&]:pt-4", leading && "sm:justify-between")}
     >
       {leading}
       {leading ? (
@@ -98,7 +97,7 @@ export function WizardSteps({
   const gt = useGT();
   const Step = onStepChange ? "button" : "div";
   return (
-    <ol className="flex shrink-0 items-center gap-1.5" aria-label={gt("Setup progress")}>
+    <ol className="flex shrink-0 items-center gap-1.5" aria-label={gt`Setup progress`}>
       {steps.map((step, index) => (
         <li key={step}>
           <Step
@@ -108,12 +107,8 @@ export function WizardSteps({
             aria-current={index === currentStep ? "step" : undefined}
             aria-label={
               index < currentStep && summaries?.[index]
-                ? gt("{step}, step {number}, {summary}", {
-                    step,
-                    number: index + 1,
-                    summary: summaries[index],
-                  })
-                : gt("{step}, step {number}", { step, number: index + 1 })
+                ? gt`${{ step }}, step ${{ number: index + 1 }}, ${{ summary: summaries[index] }}`
+                : gt`${{ step }}, step ${{ number: index + 1 }}`
             }
             onClick={onStepChange ? () => onStepChange(index) : undefined}
             className={cn(
@@ -164,17 +159,22 @@ export function WizardPanel({
   readonly className?: string;
 }) {
   return (
-    <div
-      data-slot="dialog-panel"
+    <ScrollArea
       data-surface={surface}
+      orientation="vertical"
+      radius="none"
+      scrollFade
       className={cn(
-        "min-w-0 space-y-4 px-6 py-5",
+        "last:rounded-b-[calc(var(--radius-pane)-1px)]",
         surface === "default" && "bg-muted ring-1 ring-hairline",
-        surface === "setup" && "pt-0 pb-6",
-        className,
       )}
     >
-      <AnimatedHeight holdHeight={holdHeight}>{children}</AnimatedHeight>
-    </div>
+      <div
+        data-slot="dialog-panel"
+        className={cn("min-w-0 space-y-4 px-6 py-5", surface === "setup" && "pt-0 pb-6", className)}
+      >
+        <AnimatedHeight holdHeight={holdHeight}>{children}</AnimatedHeight>
+      </div>
+    </ScrollArea>
   );
 }

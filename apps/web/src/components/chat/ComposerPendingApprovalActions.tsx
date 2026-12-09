@@ -11,6 +11,7 @@ import { Kbd } from "../ui/kbd";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import type { Unresolved } from "~/i18n/messages";
 
 interface ComposerPendingApprovalActionsProps {
   designLabels?: boolean;
@@ -32,27 +33,26 @@ interface ComposerPendingApprovalActionsProps {
 export const DEFAULT_APPROVAL_OPTIONS = [
   {
     decision: "cancel",
-    label: msg("Cancel", { $context: "verb, response to an approval request" }),
+    label: msg({ context: "verb, response to an approval request" })`Cancel`,
   },
   {
     decision: "decline",
-    label: msg("Deny", { $context: "verb, response to an approval request" }),
+    label: msg({ context: "verb, response to an approval request" })`Deny`,
   },
   { decision: "acceptForSession", label: msg("Always allow this session") },
   {
     decision: "accept",
-    label: msg("Allow", { $context: "verb, response to an approval request" }),
+    label: msg({ context: "verb, response to an approval request" })`Allow`,
   },
-] satisfies ReadonlyArray<ProviderApprovalOption>;
+] satisfies ReadonlyArray<Unresolved<ProviderApprovalOption>>;
 
 /**
  * Allow sends accept, or accept for the session when
  * the session toggle is on. Providers that only advertise a broader accept get that.
  */
-export function resolveApprovalPrimaryDecision(
-  options: ReadonlyArray<ProviderApprovalOption>,
-  alwaysAllow: boolean,
-): ProviderApprovalOption | null {
+export function resolveApprovalPrimaryDecision<
+  Option extends Pick<ProviderApprovalOption, "decision">,
+>(options: ReadonlyArray<Option>, alwaysAllow: boolean): Option | null {
   const accept = options.find((option) => option.decision === "accept");
   const acceptForSession = options.find((option) => option.decision === "acceptForSession");
   if (accept && acceptForSession && alwaysAllow) return acceptForSession;
@@ -71,7 +71,7 @@ export function ComposerPendingApprovalActions({
   isResponding,
   canRespond,
   disabled: permissionDisabled = false,
-  options = DEFAULT_APPROVAL_OPTIONS,
+  options: providerOptions,
   alwaysAllow = false,
   onAlwaysAllowChange,
   onRespondToApproval,
@@ -79,8 +79,10 @@ export function ComposerPendingApprovalActions({
   const gt = useGT();
   const m = useMessages();
   // Provider options carry server-authored labels; only the built-in defaults are translated.
-  const defaultOptions = options === DEFAULT_APPROVAL_OPTIONS;
-  const optionLabel = (label: string) => (defaultOptions ? m(label) : label);
+  const defaultOptions = providerOptions === undefined;
+  const options: ReadonlyArray<ProviderApprovalOption> =
+    providerOptions ??
+    DEFAULT_APPROVAL_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
   const accept = options.find((option) => option.decision === "accept");
   const acceptForSession = options.find((option) => option.decision === "acceptForSession");
   // Offer the session toggle only when it changes what Allow sends.
@@ -141,7 +143,7 @@ export function ComposerPendingApprovalActions({
           onClick={() => onAlwaysAllowChange?.(!alwaysAllow)}
         >
           <ShieldIcon aria-hidden />
-          {optionLabel(sessionOption.label)}
+          {sessionOption.label}
           {sessionOption.warning ? (
             <TriangleAlertIcon aria-hidden className="size-3 shrink-0 text-warning-foreground" />
           ) : null}
@@ -152,16 +154,16 @@ export function ComposerPendingApprovalActions({
           <Menu>
             <MenuTrigger
               disabled={disabled}
-              render={<Button size="sm" variant="ghost" aria-label={gt("More approval options")} />}
+              render={<Button size="sm" variant="ghost" aria-label={gt`More approval options`} />}
             >
-              {gt("More", { $context: "button that opens more approval options" })}
+              {gt({ context: "button that opens more approval options" })`More`}
             </MenuTrigger>
             <MenuPopup {...composerFloatingLayerProps} side="top" align="end" width="content">
               {moreOptions.map((option) => (
                 <MenuOption
                   key={option.decision}
                   option={option}
-                  label={optionLabel(option.label)}
+                  label={option.label}
                   disabled={disabled}
                   onSelect={() => void onRespondToApproval(requestId, option.decision)}
                 />
@@ -183,8 +185,8 @@ export function ComposerPendingApprovalActions({
                 {decline.warning ? <TriangleAlertIcon className="size-3 shrink-0" /> : null}
                 <span className="max-w-40 truncate">
                   {designLabels && (defaultOptions || decline.label === "Deny")
-                    ? gt("Decline", { $context: "verb, response to an approval request" })
-                    : optionLabel(decline.label)}
+                    ? gt({ context: "verb, response to an approval request" })`Decline`
+                    : decline.label}
                 </span>
               </Button>,
             )
@@ -203,8 +205,8 @@ export function ComposerPendingApprovalActions({
                 {allowWarning ? <TriangleAlertIcon className="size-3 shrink-0" /> : null}
                 <span className="max-w-40 truncate">
                   {designLabels && (defaultOptions || primary.label === "Allow")
-                    ? gt("Approve", { $context: "verb, response to an approval request" })
-                    : optionLabel(primary.label)}
+                    ? gt({ context: "verb, response to an approval request" })`Approve`
+                    : primary.label}
                 </span>
                 {designLabels && showShortcutHints ? <Kbd aria-hidden>⏎</Kbd> : null}
               </Button>,

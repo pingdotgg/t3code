@@ -185,7 +185,7 @@ function ThemeColorPickerPanel({
           onInteractionEnd={committer.flush}
         />
         <ColorHueSlider
-          label={gt("{label} hue", { label })}
+          label={gt`${{ label }} hue`}
           value={hsv.h}
           onChange={(h) => commitHsv({ ...hsv, h })}
           onInteractionEnd={committer.flush}
@@ -193,7 +193,7 @@ function ThemeColorPickerPanel({
         <div className="grid grid-cols-[1fr_1.2fr] gap-2">
           <label className="grid min-w-0 gap-1">
             <span className="px-1 text-3xs font-semibold text-muted-foreground">
-              {gt("Hex", { $context: "hexadecimal color value" })}
+              {gt({ context: "hexadecimal color value" })`Hex`}
             </span>
             <span className="flex min-w-0 items-center gap-2 rounded-lg border border-input bg-background px-2 focus-within:border-ring">
               <span
@@ -201,7 +201,7 @@ function ThemeColorPickerPanel({
                 style={{ backgroundColor: currentColor }}
               />
               <input
-                aria-label={gt("{label} picker hex value", { label })}
+                aria-label={gt`${{ label }} picker hex value`}
                 className="h-8 min-w-0 flex-1 bg-transparent font-mono text-xs text-foreground outline-none"
                 onBlur={() => {
                   setIsEditingText(false);
@@ -221,7 +221,7 @@ function ThemeColorPickerPanel({
             <span className="px-1 text-3xs font-semibold text-muted-foreground">RGB</span>
             <span className="flex min-w-0 items-center rounded-lg border border-input bg-background px-2 focus-within:border-ring">
               <input
-                aria-label={gt("{label} picker RGB value", { label })}
+                aria-label={gt`${{ label }} picker RGB value`}
                 className="h-8 min-w-0 flex-1 bg-transparent font-mono text-xs text-foreground outline-none"
                 onBlur={() => {
                   setIsEditingText(false);
@@ -337,7 +337,7 @@ export function ThemeColorHexInput({
   return (
     <input
       aria-invalid={!isThemeColor(hexText)}
-      aria-label={gt("{label} hex value", { label })}
+      aria-label={gt`${{ label }} hex value`}
       className="w-[8.5ch] min-w-0 shrink-0 rounded-sm bg-transparent font-mono text-meta text-dim-foreground uppercase tabular-nums outline-none placeholder:normal-case hover:text-muted-foreground focus-visible:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-invalid:text-destructive"
       onBlur={() => {
         if (hexDraft !== null && isShortHexColor(hexDraft)) onChange(hexDraft);
@@ -403,7 +403,7 @@ export const ThemeColorField = memo(function ThemeColorField({
         value={swatchValue}
         trigger={
           <button
-            aria-label={gt("Choose {label} color", { label })}
+            aria-label={gt`Choose ${{ label }} color`}
             className="group flex size-4.5 shrink-0 cursor-pointer outline-none"
             onFocus={() => onSelect?.(role)}
             onPointerDown={() => onSelect?.(role)}
@@ -424,9 +424,7 @@ export const ThemeColorField = memo(function ThemeColorField({
       <SharedTooltipTrigger
         render={
           <button
-            aria-label={
-              selected ? gt("Hide {label} usage", { label }) : gt("Show {label} usage", { label })
-            }
+            aria-label={selected ? gt`Hide ${{ label }} usage` : gt`Show ${{ label }} usage`}
             aria-pressed={selected}
             className="group flex min-w-0 flex-1 cursor-pointer text-left outline-none"
             onClick={() => onToggleSelected?.(role)}
@@ -437,11 +435,7 @@ export const ThemeColorField = memo(function ThemeColorField({
             </span>
           </button>
         }
-        label={
-          selected
-            ? gt("Hide where {label} is used", { label })
-            : gt("Show where {label} is used", { label })
-        }
+        label={selected ? gt`Hide where ${{ label }} is used` : gt`Show where ${{ label }} is used`}
       />
       <ThemeColorHexInput
         label={label}

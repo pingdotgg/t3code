@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { ThreadDetailsControl } from "./ThreadDetailsControl";
+import { ThreadDetailsControl, ThreadDetailsMoreButton } from "./ThreadDetailsControl";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { m as resolveMessage } from "~/i18n/messages";
@@ -20,7 +20,7 @@ import {
 import { Switch } from "../ui/switch";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { useClientSettings } from "../../hooks/useSettings";
-import { ScheduledRelativeLabel } from "../settings/ScheduledTasksSettings";
+import { ScheduledRelativeLabel } from "../settings/ScheduledRelativeLabel";
 import { scheduleLabel } from "../settings/scheduledTasksSettings.logic";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -48,6 +48,16 @@ const STATUS_DOT_TONE: Record<ScheduledTask["lastRunStatus"], StatusDotTone> = {
   failed: "danger",
 };
 
+const taskRank = (task: ScheduledTask) =>
+  task.lastRunStatus === "running" ? 0 : !task.enabled ? 3 : task.nextRunAt === null ? 2 : 1;
+
+const AUTOMATIONS_INITIAL_COUNT = 4;
+
+// Running first, then the next to fire, then paused, so capped lists show what acts next.
+const byNextToAct = (left: ScheduledTask, right: ScheduledTask) =>
+  taskRank(left) - taskRank(right) ||
+  (taskRank(left) === 1 ? left.nextRunAt!.localeCompare(right.nextRunAt!) : 0);
+
 export function ThreadAutomationsPanel(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -70,12 +80,18 @@ export function ThreadAutomationsPanel(props: {
   const gt = useGT();
   const m = useMessages();
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
+  const [expandedThread, setExpandedThread] = useState<string | null>(null);
+  const threadKey = `${props.environmentId}:${props.threadId}`;
+  const expanded = expandedThread === threadKey;
 
-  const boundTasks = (tasksQuery.data?.tasks ?? []).filter(
-    (task) => task.threadId === props.threadId,
-  );
+  const boundTasks = (tasksQuery.data?.tasks ?? [])
+    .filter((task) => task.threadId === props.threadId)
+    .toSorted(byNextToAct);
 
   if (boundTasks.length === 0 && tasksQuery.error === null) return null;
+
+  const visibleTasks = expanded ? boundTasks : boundTasks.slice(0, AUTOMATIONS_INITIAL_COUNT);
+  const hiddenCount = boundTasks.length - visibleTasks.length;
 
   const nextRun = boundTasks
     .filter((task) => task.enabled && task.nextRunAt !== null)
@@ -95,7 +111,7 @@ export function ThreadAutomationsPanel(props: {
     });
     setBusyTaskId(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      reportFailure(gt("Could not update automation"), squashAtomCommandFailure(result));
+      reportFailure(gt`Could not update automation`, squashAtomCommandFailure(result));
     }
   };
 
@@ -112,13 +128,13 @@ export function ThreadAutomationsPanel(props: {
     });
     setBusyTaskId(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      reportFailure(gt("Could not run automation"), squashAtomCommandFailure(result));
+      reportFailure(gt`Could not run automation`, squashAtomCommandFailure(result));
     }
   };
 
   return (
     <ThreadDetailsSection
-      title={gt("Automations")}
+      title={gt`Automations`}
       summary={
         boundTasks.length ? (
           nextRun ? (
@@ -133,7 +149,7 @@ export function ThreadAutomationsPanel(props: {
       action={
         <ThreadDetailsControl
           part="icon"
-          aria-label={gt("Manage scheduled tasks")}
+          aria-label={gt`Manage scheduled tasks`}
           onClick={() =>
             void navigate({
               to: "/settings/scheduled-tasks",
@@ -146,13 +162,13 @@ export function ThreadAutomationsPanel(props: {
       }
       data-thread-automations-panel
     >
-      <div className="max-h-[13.5rem] overflow-x-hidden overflow-y-auto">
-        {boundTasks.map((task) => (
+      <div className="flex flex-col">
+        {visibleTasks.map((task) => (
           <div key={task.id} className={`${THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS} min-h-9`}>
             <ThreadDetailsControl
               className="min-w-0 flex-1"
               multiline
-              aria-label={gt("Edit {title}", { title: task.title })}
+              aria-label={gt`Edit ${{ title: task.title }}`}
               onClick={() =>
                 void navigate({
                   to: "/settings/scheduled-tasks",
@@ -173,9 +189,9 @@ export function ThreadAutomationsPanel(props: {
                 <span className="truncate text-caption leading-4 text-muted-foreground">
                   {task.blockedByPolicy ??
                     (!task.enabled
-                      ? gt("Paused", { $context: "automation state" })
+                      ? gt({ context: "automation state" })`Paused`
                       : task.lastRunStatus === "running"
-                        ? gt("Running", { $context: "automation state" })
+                        ? gt({ context: "automation state" })`Running`
                         : scheduleLabel(
                             task.schedule,
                             timestampFormat,
@@ -189,7 +205,7 @@ export function ThreadAutomationsPanel(props: {
             {task.schedule.type !== "webhook" ? (
               <ThreadDetailsControl
                 part="icon"
-                aria-label={gt("Run {title} now", { title: task.title })}
+                aria-label={gt`Run ${{ title: task.title }} now`}
                 disabled={!canOperate || busyTaskId !== null || task.lastRunStatus === "running"}
                 onClick={() => void runNow(task)}
               >
@@ -202,13 +218,20 @@ export function ThreadAutomationsPanel(props: {
               disabled={!canOperate || busyTaskId !== null}
               aria-label={
                 task.enabled
-                  ? gt("Pause {title}", { title: task.title })
-                  : gt("Resume {title}", { title: task.title })
+                  ? gt`Pause ${{ title: task.title }}`
+                  : gt`Resume ${{ title: task.title }}`
               }
               onCheckedChange={(enabled) => void toggleEnabled(task, enabled)}
             />
           </div>
         ))}
+        {boundTasks.length > AUTOMATIONS_INITIAL_COUNT ? (
+          <ThreadDetailsMoreButton
+            expanded={expanded}
+            remaining={hiddenCount}
+            onToggle={() => setExpandedThread(expanded ? null : threadKey)}
+          />
+        ) : null}
       </div>
       {tasksQuery.error !== null ? (
         <p className="px-2 py-1 text-caption text-error-foreground">

@@ -11,6 +11,7 @@ interface ImportMetaEnv {
   readonly VITE_CLERK_PUBLISHABLE_KEY: string;
   readonly VITE_CLERK_JWT_TEMPLATE: string;
   readonly VITE_CLERK_CLI_OAUTH_CLIENT_ID: string;
+  readonly VITE_T3CODE_RELAY_URL: string;
   readonly VITE_RELAY_OTLP_TRACES_URL: string;
   readonly VITE_RELAY_OTLP_TRACES_DATASET: string;
   readonly VITE_RELAY_OTLP_TRACES_TOKEN: string;
@@ -25,10 +26,10 @@ interface ImportMeta {
 declare global {
   interface Window {
     desktopBridge?: DesktopBridge;
-    /** Gap diagnostics when opted in; replay helpers are dev-only. */
+    /** Dev builds only, from DevReplayHost. Agents call these from the browser console. */
     t3dev?: {
-      replayScenarios?: () => ReadonlyArray<string>;
-      replay?: (scenario?: string) => Promise<ThreadId>;
-    } & Partial<typeof import("./components/chat/TimelineGapRecorder").timelineGapDevApi>;
+      readonly replayScenarios: () => ReadonlyArray<string>;
+      readonly replay: (scenario?: string) => Promise<ThreadId>;
+    };
   }
 }

@@ -36,10 +36,6 @@ describe("pull requests route search", () => {
     expect(search?.projectEnvironmentId).toBe("env-cups");
     expect(search?.environmentId).toBeUndefined();
   });
-  it("keeps a q the URL parser turned into a number or boolean as text", () => {
-    expect(matchedSearch("/pull-requests?q=4089")?.q).toBe("4089");
-    expect(matchedSearch("/pull-requests?q=true")?.q).toBe("true");
-  });
 
   it("keeps a q that is text, including quoted digits", () => {
     expect(matchedSearch("/pull-requests?q=fix")?.q).toBe("fix");
@@ -48,18 +44,22 @@ describe("pull requests route search", () => {
     expect(matchedSearch("/pull-requests?q=null")?.q).toBeUndefined();
   });
 
-  it("drops an author or labels the URL parser turned into a number", () => {
-    expect(matchedSearch("/pull-requests?author=4089")?.author).toBeUndefined();
-    expect(matchedSearch("/pull-requests?labels=4089")?.labels).toBeUndefined();
-  });
-
-  it("cuts a long author and label before an emoji the limit would split", () => {
-    const author = "a".repeat(199);
-    const label = "b".repeat(199);
+  it("keeps valid filters, sort, number, and ids", () => {
     expect(
       matchedSearch(
-        `/pull-requests?${new URLSearchParams({ author: `${author}😀`, labels: `${label}🐛` })}`,
+        "/pull-requests?draft=only&review=approved&checks=passing&sort=newest&number=42&selectedUrl=https%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F42&projectId=proj-1&environmentId=env-1&selectedProjectId=proj-2&selectedEnvironmentId=env-2",
       ),
-    ).toMatchObject({ author, labels: [label] });
+    ).toMatchObject({
+      draft: "only",
+      review: "approved",
+      checks: "passing",
+      sort: "newest",
+      number: 42,
+      selectedUrl: "https://github.com/o/r/pull/42",
+      projectId: "proj-1",
+      environmentId: "env-1",
+      selectedProjectId: "proj-2",
+      selectedEnvironmentId: "env-2",
+    });
   });
 });

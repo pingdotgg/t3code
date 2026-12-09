@@ -1,6 +1,7 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { reviewCommentRangeText } from "~/lib/composerContextRecords";
+import { isMacPlatform } from "~/lib/utils";
 import { Trash2 } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
@@ -76,7 +77,7 @@ export function CommentCardHead({
 }) {
   const gt = useGT();
   // Comments written here are the reader's own; there is no other author to name.
-  const localAuthor = gt("You", { $context: "author of the user's own message" });
+  const localAuthor = gt({ context: "author of the user's own message" })`You`;
   return (
     <div className="flex min-w-0 items-center gap-1.5">
       <span
@@ -168,7 +169,7 @@ export function DiffCommentAnnotation({
                   <Button
                     variant="ghost-muted"
                     size="icon-xs"
-                    aria-label={gt("Delete comment")}
+                    aria-label={gt`Delete comment`}
                     onClick={onDelete}
                   >
                     <Trash2 className="size-3" />
@@ -200,6 +201,8 @@ export function DiffCommentAnnotation({
     else finish(displayedText);
   };
 
+  const shortcut = `${isMacPlatform(navigator.platform) ? "⌘" : "Ctrl"} + Enter`;
+
   // Pierre hides native carets and selection; textarea comments need their own visible feedback.
   const renderDraft = (speech?: TextFieldSpeech) => (
     <div
@@ -207,6 +210,20 @@ export function DiffCommentAnnotation({
       className={`flex flex-col gap-2 p-2.5 ${COMMENT_CARD_CLASS} caret-foreground selection:bg-primary selection:text-primary-foreground [--surface-tint-rim:var(--diff-comment-rim,var(--popover-rim))]`}
       contentEditable={false}
       onPointerDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        if (
+          event.key !== "Escape" ||
+          event.defaultPrevented ||
+          !(event.target instanceof Node) ||
+          !event.currentTarget.contains(event.target)
+        ) {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        if (speech && speech.state.phase !== "idle") speech.cancel();
+        else onCancel();
+      }}
     >
       <CommentCardHead
         meta={reviewCommentRangeText(rangeLabel, messages)}
@@ -220,10 +237,8 @@ export function DiffCommentAnnotation({
         size="sm"
         value={speech?.displayText ?? displayedText}
         dir={textDirection(displayedText)}
-        placeholder={placeholder ?? gt("Add a comment…")}
-        aria-label={gt("Comment on lines {rangeLabel}", {
-          rangeLabel: reviewCommentRangeText(rangeLabel, messages),
-        })}
+        placeholder={placeholder ?? gt`Add a comment…`}
+        aria-label={gt`Comment on lines ${{ rangeLabel: reviewCommentRangeText(rangeLabel, messages) }}`}
         onValueChange={onTextChange ?? setLocalDraftText}
         onFocus={(event) => {
           const end = event.currentTarget.value.length;
@@ -235,12 +250,6 @@ export function DiffCommentAnnotation({
             event.stopPropagation();
             return;
           }
-          if (event.key === "Escape") {
-            event.preventDefault();
-            event.stopPropagation();
-            if (speech && speech.state.phase !== "idle") speech.cancel();
-            else onCancel();
-          }
           if (isCommentSubmitShortcut(event, trimmedText, pending, speech?.blocksSubmission)) {
             event.preventDefault();
             submit(speech, onComment);
@@ -249,7 +258,7 @@ export function DiffCommentAnnotation({
       />
       <div className="flex flex-wrap items-center gap-1">
         <span className="mr-auto text-micro text-dim-foreground">
-          <T>⌘/Ctrl Enter to send</T>
+          {gt`${{ shortcut }} to send`}
         </span>
         {speech ? <TextFieldSpeechControls speech={speech} disabled={pending} /> : null}
         <Button variant="ghost-muted" size="xs" onClick={onCancel}>
@@ -275,7 +284,7 @@ export function DiffCommentAnnotation({
           disabled={speech?.preparing || pending || (!speech?.blocksSubmission && !trimmedText)}
           onClick={() => submit(speech, onComment)}
         >
-          {submitLabel ?? gt("Comment", { $context: "verb, submit button" })}
+          {submitLabel ?? gt({ context: "verb, submit button" })`Comment`}
         </Button>
       </div>
     </div>

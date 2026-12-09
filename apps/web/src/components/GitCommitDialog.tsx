@@ -1,6 +1,6 @@
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import type { VcsStatusResult } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { T, useGT, plural, part } from "gt-react";
 import { FileDiffIcon, GitBranchIcon, GitBranchPlusIcon } from "lucide-react";
 import { type SetStateAction, useId, useState } from "react";
 
@@ -20,6 +20,7 @@ import {
 } from "./ui/dialog";
 import { Label } from "./ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
+import { Spinner } from "./ui/spinner";
 import { Textarea } from "./ui/textarea";
 
 type CommitBranchTarget = "current" | "new";
@@ -66,13 +67,18 @@ function CommitFileRows({
           >
             <Checkbox
               checked={!isExcluded}
-              aria-label={gt("Include {path}", { path: file.path })}
+              aria-label={gt`Include ${{ path: file.path }}`}
               onCheckedChange={() => onToggleFile(file.path)}
             />
             <button
               type="button"
               className="flex min-w-0 flex-1 text-left enabled:cursor-pointer"
-              aria-label={gt("Open {path}", { path: file.path })}
+              aria-label={gt`Open ${{ path: file.path }}`}
+              aria-description={
+                isExcluded
+                  ? undefined
+                  : gt`${{ additions: file.insertions }} additions, ${{ deletions: file.deletions }} deletions`
+              }
               disabled={!canOpenFiles}
               onClick={() => onOpenFile(file.path)}
             >
@@ -89,16 +95,22 @@ function CommitFileRows({
                 )}
               </span>
             </button>
-            <span
-              className={cn(
-                "shrink-0 font-mono text-meta tabular-nums",
-                isExcluded ? "text-dim-foreground" : "text-muted-foreground",
-              )}
-            >
-              {file.insertions > 0 ? `+${formatDiffCount(file.insertions)}` : ""}
-              {file.insertions > 0 && file.deletions > 0 ? " " : ""}
-              {file.deletions > 0 ? `−${formatDiffCount(file.deletions)}` : ""}
-            </span>
+            {file.insertions > 0 || file.deletions > 0 ? (
+              <span
+                role="group"
+                aria-label={gt`${{ additions: file.insertions }} additions, ${{ deletions: file.deletions }} deletions`}
+                className={cn(
+                  "shrink-0 font-mono text-meta tabular-nums",
+                  isExcluded ? "text-dim-foreground" : "text-muted-foreground",
+                )}
+              >
+                <span aria-hidden="true">
+                  {file.insertions > 0 ? `+${formatDiffCount(file.insertions)}` : ""}
+                  {file.insertions > 0 && file.deletions > 0 ? " " : ""}
+                  {file.deletions > 0 ? `−${formatDiffCount(file.deletions)}` : ""}
+                </span>
+              </span>
+            ) : null}
           </div>
         );
       })}
@@ -115,6 +127,9 @@ export function GitCommitDialog({
   onOpenChange,
   gitStatus,
   isDefaultRef,
+  isLoadingFiles = false,
+  filesError = null,
+  onRetryFiles,
   canWriteSourceControl,
   canChangeThreadBranch,
   canOpenFiles,
@@ -129,6 +144,9 @@ export function GitCommitDialog({
   onOpenChange: (open: boolean) => void;
   gitStatus: VcsStatusResult | null;
   isDefaultRef: boolean;
+  isLoadingFiles?: boolean;
+  filesError?: string | null;
+  onRetryFiles?: () => void;
   canWriteSourceControl: boolean;
   /** A new branch also moves the thread onto it. */
   canChangeThreadBranch: boolean;
@@ -172,8 +190,8 @@ export function GitCommitDialog({
   const excludedCount = allFiles.length - selectedFiles.length;
   const refName = gitStatus?.refName ?? null;
   const branchItems = [
-    { value: "current", label: refName ?? gt("(detached HEAD)") },
-    { value: "new", label: gt("New branch") },
+    { value: "current", label: refName ?? gt`(detached HEAD)` },
+    { value: "new", label: gt`New branch` },
   ];
 
   const toggleFile = (path: string) => {
@@ -208,7 +226,7 @@ export function GitCommitDialog({
         }}
       >
         <DialogHeader>
-          <DialogTitle>{gt("Commit changes")}</DialogTitle>
+          <DialogTitle>{gt`Commit changes`}</DialogTitle>
         </DialogHeader>
         <DialogPanel>
           {folderName ? (
@@ -233,7 +251,7 @@ export function GitCommitDialog({
                 <SelectValue />
                 {branchTarget === "current" && isDefaultRef ? (
                   <Badge variant="warning">
-                    {gt("default", { $context: "git ref badge, the default branch" })}
+                    {gt({ context: "git ref badge, the default branch" })`default`}
                   </Badge>
                 ) : null}
               </SelectTrigger>
@@ -241,10 +259,10 @@ export function GitCommitDialog({
                 <SelectItem value="current">
                   <span className="flex min-w-0 items-center gap-2">
                     <GitBranchIcon />
-                    <span className="min-w-0 truncate">{refName ?? gt("(detached HEAD)")}</span>
+                    <span className="min-w-0 truncate">{refName ?? gt`(detached HEAD)`}</span>
                     {isDefaultRef ? (
                       <Badge variant="warning">
-                        {gt("default", { $context: "git ref badge, the default branch" })}
+                        {gt({ context: "git ref badge, the default branch" })`default`}
                       </Badge>
                     ) : null}
                   </span>
@@ -252,13 +270,12 @@ export function GitCommitDialog({
                 <SelectItem value="new">
                   <span className="flex min-w-0 items-center gap-2">
                     <GitBranchPlusIcon />
-                    <span className="shrink-0">{gt("New branch")}</span>
+                    <span className="shrink-0">{gt`New branch`}</span>
                     {refName ? (
                       <span className="min-w-0 truncate text-dim-foreground">
-                        {gt("from {branch}", {
-                          branch: refName,
-                          $context: "the branch a new branch starts from",
-                        })}
+                        {gt({
+                          context: "the branch a new branch starts from",
+                        })`from ${{ branch: refName }}`}
                       </span>
                     ) : null}
                   </span>
@@ -282,12 +299,28 @@ export function GitCommitDialog({
                       )
                     }
                   >
-                    {allSelected ? gt("Exclude all") : gt("Include all")}
+                    {allSelected ? gt`Exclude all` : gt`Include all`}
                   </InlineButton>
                 </span>
               ) : null}
             </div>
-            {allFiles.length === 0 ? (
+            {isLoadingFiles ? (
+              <div className="flex items-center py-2">
+                <Spinner size="sm" />
+              </div>
+            ) : filesError !== null ? (
+              <div
+                role="alert"
+                className="flex items-center justify-between gap-2 rounded-card surface-card-settings px-3 py-2 text-meta text-destructive-foreground"
+              >
+                <span className="min-w-0 break-words">{filesError}</span>
+                {onRetryFiles ? (
+                  <Button variant="secondary" size="xs" onClick={onRetryFiles}>
+                    <T>Retry</T>
+                  </Button>
+                ) : null}
+              </div>
+            ) : allFiles.length === 0 ? (
               <p className="rounded-card surface-card-settings px-3 py-2 text-body text-muted-foreground">
                 <T>No changed files.</T>
               </p>
@@ -312,7 +345,7 @@ export function GitCommitDialog({
               id={messageFieldId}
               value={commitMessage}
               onChange={(event) => setCommitMessage(event.target.value)}
-              placeholder={gt("Leave empty to auto-generate")}
+              placeholder={gt`Leave empty to auto-generate`}
               size="sm"
             />
           </div>
@@ -320,17 +353,19 @@ export function GitCommitDialog({
         <DialogFooter variant="bare" className="sm:items-center">
           <p className="flex flex-col gap-0.5 text-meta text-dim-foreground sm:mr-auto">
             <span>
-              {gt(
-                "{total, plural, one {{selected} of {total} file} other {{selected} of {total} files}}",
-                { selected: selectedFiles.length, total: allFiles.length },
-              )}
+              {gt`${plural(
+                { total: allFiles.length },
+                {
+                  one: part`${{ selected: selectedFiles.length }} of ${{ total: allFiles.length }} file`,
+                  other: part`${{ selected: selectedFiles.length }} of ${{ total: allFiles.length }} files`,
+                },
+              )}`}
             </span>
             {excludedCount > 0 ? (
               <span>
-                {gt("{count} excluded", {
-                  count: excludedCount,
-                  $context: "number of files left out of the commit",
-                })}
+                {gt({
+                  context: "number of files left out of the commit",
+                })`${{ count: excludedCount }} excluded`}
               </span>
             ) : null}
           </p>

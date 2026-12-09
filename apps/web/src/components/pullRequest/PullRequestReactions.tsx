@@ -25,6 +25,7 @@ import {
   pullRequestReactionName,
   pullRequestReactionTooltip,
   pullRequestReactionsSignature,
+  retainPendingPullRequestReactions,
 } from "@t3tools/client-runtime/pull-request-reactions";
 
 const EMPTY_PENDING: ReadonlyMap<PullRequestReactionContent, PendingPullRequestReaction> =
@@ -52,19 +53,25 @@ export function ReactionBar({
   }>({ signature: "", values: EMPTY_PENDING });
 
   const signature = pullRequestReactionsSignature(reactions);
-  const values = pending.signature === signature ? pending.values : EMPTY_PENDING;
+  let values = pending.values;
+  if (pending.signature !== signature && values.size > 0) {
+    values = retainPendingPullRequestReactions(reactions, values);
+    setPending({ signature, values });
+  }
   const shown = applyPendingPullRequestReactions(reactions, values);
 
   const toggle = async (content: PullRequestReactionContent, reacted: boolean) => {
     const entry: PendingPullRequestReaction = { reacted };
     setPending({ signature, values: new Map([...values, [content, entry]]) });
-    if (await onReact(content, reacted)) return;
+    const saved = await onReact(content, reacted);
     setPending((current) => {
       if (current.values.get(content) !== entry) return current;
       const next = new Map(current.values);
-      next.delete(content);
+      if (saved) next.set(content, { ...entry, saved });
+      else next.delete(content);
       return { signature: current.signature, values: next };
     });
+    if (saved) return;
     toastManager.add({ type: "error", title: m(msg("The reaction could not be saved")) });
   };
 
@@ -80,11 +87,9 @@ export function ReactionBar({
               size="xs-pill"
               variant={reaction.viewerHasReacted ? "secondary" : "pill"}
               aria-pressed={reaction.viewerHasReacted}
-              aria-label={gt("{reaction}, {count}", {
-                reaction: pullRequestReactionName(reaction.content, messages),
-                count: reaction.count,
-                $context: "reaction button: reaction name and how many people used it",
-              })}
+              aria-label={gt({
+                context: "reaction button: reaction name and how many people used it",
+              })`${{ reaction: pullRequestReactionName(reaction.content, messages) }}, ${{ count: reaction.count }}`}
               disabled={!canReact}
               onClick={() => void toggle(reaction.content, !reaction.viewerHasReacted)}
             />
@@ -99,7 +104,7 @@ export function ReactionBar({
       {canReact ? (
         <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
           <PopoverTrigger
-            render={<Button size="icon-xs-pill" variant="pill" aria-label={gt("Add a reaction")} />}
+            render={<Button size="icon-xs-pill" variant="pill" aria-label={gt`Add a reaction`} />}
           >
             <SmilePlusIcon aria-hidden className="size-3.5" />
           </PopoverTrigger>

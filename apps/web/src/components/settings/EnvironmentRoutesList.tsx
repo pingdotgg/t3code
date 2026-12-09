@@ -18,26 +18,37 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import {
   canRemoveRoute,
+  ConnectionOnboarding,
   type ConnectionRoute,
   connectionRouteAddress,
   connectionRouteId,
   connectionRouteLabelText,
   connectionRoutes,
   isLearned,
+  isPairedOverConnect,
+  isRelayLearnedRoute,
   pendingRouteOrder,
+  signsInThroughConnect,
 } from "@t3tools/client-runtime/connection";
 import { GripVerticalIcon, PlusIcon, XIcon } from "lucide-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
 import { environmentCatalog } from "~/connection/catalog";
+import { pairRouteDirectly } from "~/connection/onboarding";
 import { cn } from "~/lib/utils";
 import type { EnvironmentPresentation } from "~/state/environments";
 import { usePreparedConnection } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 
 export function EnvironmentRoutesList({
   environment,
@@ -65,20 +76,42 @@ export function EnvironmentRoutesList({
       : null;
   const reorder = useAtomCommand(environmentCatalog.reorderRoutes, "Reorder routes");
   const removeRoute = useAtomCommand(environmentCatalog.removeRoute, "Remove route");
+  const pairDirectly = useAtomCommand(pairRouteDirectly, "Pair directly");
+  const [pairingRouteId, setPairingRouteId] = useState<string | null>(null);
+  // A code is minted over the live session, on a host that can bind it to this device.
+  const canMintDirectPairing =
+    signsInThroughConnect(
+      routes.find((route) => connectionRouteId(route.target) === activeRouteId),
+    ) &&
+    prepared._tag === "Some" &&
+    ConnectionOnboarding.supportsDirectPairing(prepared.value.descriptor);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
 
+  const pairRouteAndReport = async (routeId: string) => {
+    setPairingRouteId(routeId);
+    const result = await pairDirectly({ environmentId: environment.environmentId, routeId });
+    setPairingRouteId(null);
+    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    const failure = squashAtomCommandFailure(result);
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title: gt`Could not pair directly`,
+        description: errorDisplayMessage(failure, messages) ?? undefined,
+      }),
+    );
+  };
+
   const confirmRemove = async (route: ConnectionRoute) => {
     const address = connectionRouteAddress(route);
     const confirmed = await requestConfirmDialog(
       address === null
-        ? gt("Remove {route} route?", { route: connectionRouteLabelText(route, messages) })
-        : gt("Remove {route} route?\n{address}", {
-            route: connectionRouteLabelText(route, messages),
-            address,
-          }),
+        ? gt`Remove ${{ route: connectionRouteLabelText(route, messages) }} route?`
+        : gt`Remove ${{ route: connectionRouteLabelText(route, messages) }} route?
+${{ address }}`,
       { variant: "destructive" },
     );
     if (confirmed !== true) return;
@@ -110,11 +143,7 @@ export function EnvironmentRoutesList({
         onDragEnd={handleDragEnd}
       >
         <SortableContext items={order} strategy={verticalListSortingStrategy}>
-          <ol
-            aria-label={gt("Routes to {environment}, preferred first", {
-              environment: environment.label,
-            })}
-          >
+          <ol aria-label={gt`Routes to ${{ environment: environment.label }}, preferred first`}>
             {routes.map((route, index) => (
               <SortableRouteRow
                 key={connectionRouteId(route.target)}
@@ -124,6 +153,12 @@ export function EnvironmentRoutesList({
                 refused={environment.refusedRouteIds.includes(connectionRouteId(route.target))}
                 removable={canRemoveRoute(routes, route)}
                 onRemove={() => void confirmRemove(route)}
+                pairingRouteId={pairingRouteId}
+                onPairDirectly={
+                  canMintDirectPairing && isRelayLearnedRoute(route)
+                    ? () => void pairRouteAndReport(connectionRouteId(route.target))
+                    : null
+                }
               />
             ))}
           </ol>
@@ -146,6 +181,8 @@ function SortableRouteRow({
   refused,
   removable,
   onRemove,
+  pairingRouteId,
+  onPairDirectly,
 }: {
   readonly route: ConnectionRoute;
   readonly position: number;
@@ -153,6 +190,8 @@ function SortableRouteRow({
   readonly refused: boolean;
   readonly removable: boolean;
   readonly onRemove: () => void;
+  readonly pairingRouteId: string | null;
+  readonly onPairDirectly: (() => void) | null;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -193,12 +232,22 @@ function SortableRouteRow({
           ) : null}
         </p>
         {address !== null ? (
-          <SharedTooltipTrigger
-            render={<p tabIndex={0} className="truncate text-meta text-muted-foreground" />}
-            label={isLearned(route) ? gt("Found automatically") : address}
-          >
-            {address}
-          </SharedTooltipTrigger>
+          <div className="flex min-w-0 items-baseline gap-2 text-meta text-muted-foreground">
+            <SharedTooltipTrigger
+              render={<p tabIndex={0} className="min-w-0 truncate" />}
+              label={isLearned(route) ? gt`Found automatically` : address}
+            >
+              {address}
+            </SharedTooltipTrigger>
+            {isPairedOverConnect(route) ? (
+              <SharedTooltipTrigger
+                render={<span tabIndex={0} className="shrink-0 text-caption text-dim-foreground" />}
+                label={<T>Removed when you sign out of T3 Connect or switch accounts.</T>}
+              >
+                {gt`paired directly`}
+              </SharedTooltipTrigger>
+            ) : null}
+          </div>
         ) : null}
         {refused && address !== null ? (
           <p className="text-meta text-muted-foreground">
@@ -206,13 +255,35 @@ function SortableRouteRow({
           </p>
         ) : null}
       </div>
+      {onPairDirectly !== null ? (
+        <SharedTooltipTrigger
+          render={
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost-muted"
+              disabled={pairingRouteId !== null}
+              aria-busy={pairingRouteId === id}
+              onClick={onPairDirectly}
+            />
+          }
+          label={
+            <T>
+              Pair this address so it keeps working without T3 Connect. The host lists this device
+              under Sharing & access.
+            </T>
+          }
+        >
+          {pairingRouteId === id ? <T>Pairing…</T> : <T>Pair directly</T>}
+        </SharedTooltipTrigger>
+      ) : null}
       <Button
         size="icon-xs"
         variant="ghost-muted"
         ref={setActivatorNodeRef}
         {...attributes}
         {...listeners}
-        aria-label={gt("Reorder {route}, position {position}", { route: label, position })}
+        aria-label={gt`Reorder ${{ route: label }}, position ${{ position }}`}
         className="cursor-grab touch-none active:cursor-grabbing"
       >
         <GripVerticalIcon className="size-3.5" />
@@ -224,7 +295,7 @@ function SortableRouteRow({
               type="button"
               variant="ghost-muted"
               size="icon-xs"
-              aria-label={gt("Remove {route} route", { route: label })}
+              aria-label={gt`Remove ${{ route: label }} route`}
               onClick={onRemove}
             />
           }

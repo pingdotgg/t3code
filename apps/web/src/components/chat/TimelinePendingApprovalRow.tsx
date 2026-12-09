@@ -9,7 +9,7 @@ import type {
   ProviderApprovalDecision,
   RuntimeRequestId,
 } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import {
   CheckIcon,
   FileDiffIcon,
@@ -91,10 +91,10 @@ function ApprovalFileDiff({ file }: { file: NonNullable<PendingApproval["files"]
       ) : (
         <span className="text-muted-foreground">
           {detail.isPending
-            ? gt("Loading diff…")
+            ? gt`Loading diff…`
             : detail.error
-              ? gt("Could not load diff.")
-              : gt("Diff is unavailable.")}
+              ? gt`Could not load diff.`
+              : gt`Diff is unavailable.`}
         </span>
       )}
     </div>
@@ -104,7 +104,7 @@ function ApprovalFileDiff({ file }: { file: NonNullable<PendingApproval["files"]
 const APPROVAL_PRESENTATION = {
   command: {
     label: msg("Command approval"),
-    detailLabel: msg("Command", { $context: "noun, shell command awaiting approval" }),
+    detailLabel: msg({ context: "noun, shell command awaiting approval" })`Command`,
   },
   "file-change": {
     label: msg("File change approval"),
@@ -119,7 +119,7 @@ const APPROVAL_PRESENTATION = {
     label: msg("App access approval"),
     detailLabel: msg("App access request"),
   },
-} satisfies Record<PendingApproval["requestKind"], { label: string; detailLabel: string }>;
+} satisfies Record<PendingApproval["requestKind"], { label: string; detailLabel: string | Msg }>;
 
 function ApprovalDiffLines({ diff }: { diff: string }) {
   let offset = 0;
@@ -191,7 +191,8 @@ export function TimelineApprovalCard({
   const canRespond = approval.responseCapability === "live";
   const canUseShortcuts =
     enableShortcuts && !disabled && !isResponding && canRespond && !backgroundThread && !!onRespond;
-  const options = approval.options ?? DEFAULT_APPROVAL_OPTIONS;
+  const options: ReadonlyArray<{ readonly decision: ProviderApprovalDecision }> =
+    approval.options ?? DEFAULT_APPROVAL_OPTIONS;
   const primary = resolveApprovalPrimaryDecision(options, alwaysAllow);
   const decline = options.find((option) => option.decision === "decline");
   const files = approval.requestKind === "file-change" ? (approval.files ?? []) : [];
@@ -313,7 +314,7 @@ export function TimelineApprovalCard({
               </div>
             ) : null}
             <ul
-              aria-label={gt("Files to change")}
+              aria-label={gt`Files to change`}
               className="flex max-h-40 flex-col gap-1 overflow-y-auto px-2.5 py-2"
             >
               {files.map((file) => (
@@ -360,7 +361,7 @@ export function TimelineApprovalCard({
             </ul>
             {diffOpen ? (
               <div
-                aria-label={gt("Proposed diff")}
+                aria-label={gt`Proposed diff`}
                 className="max-h-60 overflow-auto border-t border-divider p-2.5 font-mono text-caption"
                 tabIndex={0}
               >
@@ -409,7 +410,7 @@ export function TimelineApprovalCard({
               onClick={() => setDiffRequestId(diffOpen ? null : approval.requestId)}
             >
               <FileDiffIcon aria-hidden />
-              {diffOpen ? gt("Hide diff") : gt("Review diff")}
+              {diffOpen ? gt`Hide diff` : gt`Review diff`}
             </Button>
           ) : null}
           <ComposerPendingApprovalActions
@@ -474,16 +475,16 @@ export function TimelineAnsweredApprovalRow({
     (decision === undefined && item.status === "completed");
   const verb =
     decision === "acceptForSession"
-      ? gt("Approved for session")
+      ? gt`Approved for session`
       : decision === "acceptAlways"
-        ? gt("Always approved")
+        ? gt`Always approved`
         : decision === "decline"
-          ? gt("Declined")
+          ? gt`Declined`
           : decision === "cancel"
-            ? gt("Cancelled")
+            ? gt`Cancelled`
             : approved
-              ? gt("Approved")
-              : gt("Declined");
+              ? gt`Approved`
+              : gt`Declined`;
   const rawDetail =
     item.requestKind === "file-change"
       ? formatWorkspaceRelativeDetail(item.prompt, rowCtx?.workspaceRoot)

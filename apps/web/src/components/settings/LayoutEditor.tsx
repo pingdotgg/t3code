@@ -226,8 +226,8 @@ function percent(share: number): string {
 function dropLabel(target: LayoutDropTarget, resolve: MessageResolver = m): string {
   if (target.kind === "extend") {
     return target.edge === "bottom"
-      ? resolve(msg("Full width", { $context: "where a dragged pane lands" }))
-      : resolve(msg("New column", { $context: "where a dragged pane lands" }));
+      ? resolve(msg({ context: "where a dragged pane lands" })`Full width`)
+      : resolve(msg({ context: "where a dragged pane lands" })`New column`);
   }
   if (target.kind !== "side") return "";
   switch (target.side) {
@@ -564,12 +564,12 @@ export function LayoutEditor({
         ))}
         <span className="ms-auto text-caption text-dim-foreground">
           {chipDrag
-            ? gt("Edges extend")
+            ? gt`Edges extend`
             : stripPreview === "always-shrink"
-              ? gt("Columns share the window")
+              ? gt`Columns share the window`
               : stripPreview
-                ? gt("Columns keep their width")
-                : gt("Drag dividers to resize")}
+                ? gt`Columns keep their width`
+                : gt`Drag dividers to resize`}
         </span>
       </div>
       {chipDrag
@@ -599,9 +599,9 @@ function StripPreview({ whenNoRoom }: { whenNoRoom: LayoutWhenNoRoom }) {
   const width = shrink ? 1 / 3 : 0.46;
   const top = 0.74;
   const columns: ReadonlyArray<{ label: string; badge: boolean }> = [
-    { label: gt("Chat"), badge: true },
-    { label: gt("New tab"), badge: true },
-    { label: gt("Next tab"), badge: shrink },
+    { label: gt`Chat`, badge: true },
+    { label: gt`New tab`, badge: true },
+    { label: gt`Next tab`, badge: shrink },
   ];
   return (
     <div data-layout-strip-preview={whenNoRoom} className="relative size-full">
@@ -616,7 +616,7 @@ function StripPreview({ whenNoRoom }: { whenNoRoom: LayoutWhenNoRoom }) {
         />
       ))}
       <PreviewPane
-        label={gt("Research", { $context: "sample workspace name in a layout preview" })}
+        label={gt({ context: "sample workspace name in a layout preview" })`Research`}
         icon={SquareTerminalIcon}
         shape="terminal"
         badge={null}
@@ -753,7 +753,7 @@ function TemplatePane({
           <ContentButton
             variant="panel"
             type="button"
-            aria-label={gt("{kind} pane", { kind: label })}
+            aria-label={gt`${{ kind: label }} pane`}
             className="absolute"
             style={slotStyle(slot.rect)}
           />
@@ -831,9 +831,9 @@ function PanePopoverBody({
         remove();
       }}
     >
-      <PopoverSection label={gt("Pane", { $context: "layout editor section, which kind of pane" })}>
+      <PopoverSection label={gt({ context: "layout editor section, which kind of pane" })`Pane`}>
         <ToggleGroup
-          aria-label={gt("Pane kind")}
+          aria-label={gt`Pane kind`}
           variant="segmented"
           className="w-full"
           value={[pane.kind]}
@@ -857,10 +857,10 @@ function PanePopoverBody({
       </PopoverSection>
       {canLayoutTemplatePaneSpan(template, path) ? (
         <PopoverSection
-          label={gt("Spans", { $context: "layout editor section, how far a pane reaches" })}
+          label={gt({ context: "layout editor section, how far a pane reaches" })`Spans`}
         >
           <ToggleGroup
-            aria-label={gt("Pane span")}
+            aria-label={gt`Pane span`}
             variant="segmented"
             className="w-full"
             value={[pane.span]}
@@ -884,13 +884,13 @@ function PanePopoverBody({
         <PopoverSection
           label={
             measure.axis === "height"
-              ? gt("Height", { $context: "pane size" })
-              : gt("Width", { $context: "pane size" })
+              ? gt({ context: "pane size" })`Height`
+              : gt({ context: "pane size" })`Width`
           }
         >
           <div className="flex items-center gap-2">
             <input
-              aria-label={measure.axis === "height" ? gt("Pane height") : gt("Column width")}
+              aria-label={measure.axis === "height" ? gt`Pane height` : gt`Column width`}
               className="settings-slider min-w-0 flex-1"
               type="range"
               min={15}
@@ -912,19 +912,19 @@ function PanePopoverBody({
       <div className="my-1 h-px bg-divider" />
       <PopoverAction
         icon={Columns2Icon}
-        label={gt("Split right")}
+        label={gt`Split right`}
         {...(splitRightKey ? { shortcut: splitRightKey } : {})}
         onClick={() => split("right")}
       />
       <PopoverAction
         icon={Rows2Icon}
-        label={gt("Split down")}
+        label={gt`Split down`}
         {...(splitDownKey ? { shortcut: splitDownKey } : {})}
         onClick={() => split("down")}
       />
       <PopoverAction
         icon={Trash2Icon}
-        label={gt("Remove pane")}
+        label={gt`Remove pane`}
         shortcut={isMacPlatform(navigator.platform) ? "⌫" : "Backspace"}
         destructive
         disabled={!canRemove}
@@ -934,7 +934,7 @@ function PanePopoverBody({
   );
 }
 
-function PopoverSection({ label, children }: { label: string; children: ReactNode }) {
+export function PopoverSection({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5 p-1.5">
       <span className="text-caption text-dim-foreground">{label}</span>
@@ -943,7 +943,7 @@ function PopoverSection({ label, children }: { label: string; children: ReactNod
   );
 }
 
-function PopoverAction({
+export function PopoverAction({
   icon: Icon,
   label,
   shortcut,
@@ -1016,7 +1016,7 @@ function TemplateDivider({
       role="separator"
       tabIndex={0}
       aria-orientation={horizontal ? "horizontal" : "vertical"}
-      aria-label={horizontal ? gt("Resize panes") : gt("Resize columns")}
+      aria-label={horizontal ? gt`Resize panes` : gt`Resize columns`}
       aria-valuemin={15}
       aria-valuemax={85}
       aria-valuenow={Math.round(share * 100)}
@@ -1063,9 +1063,7 @@ function DividerReadout({ divider, share }: { divider: DividerSlot; share: numbe
       className="pointer-events-none absolute z-20 flex h-6.5 -translate-x-1/2 -translate-y-1/2 items-center gap-2 rounded-control bg-strong-foreground px-2.5 text-meta text-background tabular-nums shadow-lg"
       style={style}
     >
-      {divider.kind === "pane"
-        ? gt("Top {share}%", { share: first })
-        : gt("Left {share}%", { share: first })}
+      {divider.kind === "pane" ? gt`Top ${{ share: first }}%` : gt`Left ${{ share: first }}%`}
     </div>
   );
 }

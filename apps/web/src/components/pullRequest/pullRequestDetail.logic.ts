@@ -13,7 +13,9 @@ import {
   sourceControlClients,
   type ChangeRequestTerminology,
 } from "@t3tools/client-runtime/source-control-clients";
+import { projectChangeRequestUrl } from "@t3tools/client-runtime/change-request-links";
 import * as Schema from "effect/Schema";
+import type { AsyncResult } from "effect/reactivity";
 import {
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
   GitCommandError,
@@ -43,13 +45,12 @@ import {
   type VcsRef,
 } from "@t3tools/contracts";
 import {
-  legacyThreadPullRequestKey,
   resolveThreadCurrentPullRequestLink,
   threadPullRequestKeysEqual,
   visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
 
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 import { inferReviewCommentFenceLanguage, type ReviewCommentContext } from "~/reviewCommentContext";
@@ -232,14 +233,6 @@ export function threadPullRequestPanelTarget(thread: {
   readonly branchPullRequest?: ThreadLinkedPullRequest | null | undefined;
 }) {
   const current = resolveThreadCurrentPullRequestLink(thread.pullRequests ?? []);
-  const legacy = thread.linkedPullRequest;
-  if (
-    current !== null &&
-    legacy != null &&
-    threadPullRequestKeysEqual(current, legacyThreadPullRequestKey(legacy))
-  ) {
-    return legacy;
-  }
   if (current !== null) {
     return {
       projectId: thread.projectId,
@@ -249,20 +242,20 @@ export function threadPullRequestPanelTarget(thread: {
       url: current.url,
     };
   }
-  return legacy ?? thread.branchPullRequest ?? null;
+  return thread.linkedPullRequest ?? thread.branchPullRequest ?? null;
 }
 
 export function pullRequestHandoffLabels(inThisThread: boolean, resolve: MessageResolver = m) {
   // Beside a composer a remark's Fix shares its header with Add to chat.
   return inThisThread
     ? {
-        fixFinding: resolve(msg("Fix", { $context: "verb, fix a review finding" })),
+        fixFinding: resolve(msg({ context: "verb, fix a review finding" })`Fix`),
         fixCheck: resolve(msg("Fix in this thread")),
         fixFindings: resolve(msg("Fix findings in this thread")),
       }
     : {
         fixFinding: resolve(msg("Fix in a thread")),
-        fixCheck: resolve(msg("Fix", { $context: "verb, fix a review finding" })),
+        fixCheck: resolve(msg({ context: "verb, fix a review finding" })`Fix`),
         fixFindings: resolve(msg("Fix findings in a thread")),
       };
 }
@@ -347,18 +340,16 @@ export function describePullRequestChecks(
   const passed = checks.filter((check) => check.status === "success").length;
   const parts: string[] = [];
   const total = checks.length;
-  if (failed > 0) parts.push(resolve(msg("{failed} of {total} failing", { failed, total })));
+  if (failed > 0) parts.push(resolve(msg`${{ failed }} of ${{ total }} failing`));
   if (actionRequired > 0) {
-    parts.push(
-      resolve(msg("{actionRequired} of {total} awaiting action", { actionRequired, total })),
-    );
+    parts.push(resolve(msg`${{ actionRequired }} of ${{ total }} awaiting action`));
   }
-  if (pending > 0) parts.push(resolve(msg("{pending} of {total} running", { pending, total })));
+  if (pending > 0) parts.push(resolve(msg`${{ pending }} of ${{ total }} running`));
   if (parts.length === 0) {
     return [
       passed === total
         ? resolve(msg("All checks passed"))
-        : resolve(msg("{passed} of {total} passing", { passed, total })),
+        : resolve(msg`${{ passed }} of ${{ total }} passing`),
     ];
   }
   return parts;
@@ -548,10 +539,46 @@ export function visibleBody(body: string): string | null {
   return body.replace(/<!--[\s\S]*?-->/gu, "").trim().length === 0 ? null : body.trim();
 }
 
+export interface PullRequestThreadPathParts {
+  readonly dir: string;
+  readonly fileHead: string;
+  readonly fileTail: string;
+  readonly lineSuffix: string;
+}
+
+/**
+ * Split a thread file path into directory, middle-truncatable filename parts, and line suffix
+ * so narrow rows drop the directory first and elide the filename middle while keeping `:line`.
+ */
+export function splitPullRequestThreadPath(
+  path: string,
+  line: number | null | undefined,
+): PullRequestThreadPathParts {
+  const slash = path.lastIndexOf("/");
+  const dir = slash < 0 ? "" : path.slice(0, slash + 1);
+  const file = slash < 0 ? path : path.slice(slash + 1);
+  const lineSuffix = line ? `:${line}` : "";
+  if (file.length <= 8) {
+    return { dir, fileHead: file, fileTail: "", lineSuffix };
+  }
+  const dot = file.lastIndexOf(".");
+  const extLength = dot > 0 ? file.length - dot : 0;
+  const tailLength = Math.min(Math.max(extLength + 3, 6), Math.floor(file.length / 2));
+  const splitAt = file.length - tailLength;
+  return {
+    dir,
+    fileHead: file.slice(0, splitAt),
+    fileTail: file.slice(splitAt),
+    lineSuffix,
+  };
+}
+
 /** A body flattened to one plain line, for the quiet peek under a collapsed entry. */
 export function pullRequestBodyPreview(body: string): string {
   return body
     .replace(/<!--[\s\S]*?-->/gu, "")
+    .replace(/<details\b[^>]*>[\s\S]*?<\/details>/giu, " ")
+    .replace(/<\/?[a-z][^>]*>/giu, " ")
     .replace(/^\s*>?\s*\[!\w+\]\s*$/gmu, "")
     .replace(/!?(\[([^\]]+)\])\([^)]*\)/gu, "$2")
     .replace(/^[\s>#*-]+/gmu, "")
@@ -677,6 +704,190 @@ export function pagePullRequestConversationItems(
   return { shown, hidden: items.length - shown.length };
 }
 
+export function isPullRequestThreadOutdatedBotOnly(
+  item: Extract<PullRequestConversationItem, { readonly kind: "thread" }>,
+): boolean {
+  return (
+    item.thread.isOutdated &&
+    !item.thread.isResolved &&
+    pullRequestConversationItemComments(item).every((comment) => comment.author?.isBot === true)
+  );
+}
+
+/** Review URLs that own at least one open, non-quiet thread so their review row stays visible. */
+export function pullRequestOpenThreadReviewUrls(
+  threads: ReadonlyArray<PullRequestConversationThread>,
+): ReadonlySet<string> {
+  const urls = new Set<string>();
+  for (const thread of threads) {
+    if (thread.isResolved) continue;
+    if (thread.isOutdated && thread.comments.every((comment) => comment.author?.isBot === true)) {
+      continue;
+    }
+    for (const comment of thread.comments) {
+      if (comment.reviewUrl) urls.add(comment.reviewUrl);
+    }
+  }
+  return urls;
+}
+
+/**
+ * Whether a conversation entry needs nobody's attention and should fold into a quiet run:
+ * resolved or dismissed threads, bot-only outdated threads, dismissed reviews, bot approvals,
+ * bot summary comments, and bot reviews with no open thread. Human comments and reviews stay out.
+ */
+export function isPullRequestConversationItemQuiet(
+  item: PullRequestConversationItem,
+  openThreadReviewUrls: ReadonlySet<string>,
+): boolean {
+  if (item.kind === "thread") {
+    return (
+      isPullRequestCommentFinished(item.root, item.thread) ||
+      isPullRequestThreadOutdatedBotOnly(item)
+    );
+  }
+  const outcome = pullRequestReviewOutcome(item.comment.reviewState);
+  if (outcome === "dismissed") return true;
+  if (item.comment.author?.isBot !== true) return false;
+  if (
+    item.comment.kind === "review" &&
+    outcome !== "approved" &&
+    item.comment.url !== null &&
+    openThreadReviewUrls.has(item.comment.url)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+type PullRequestConversationFoldKind =
+  | "resolved"
+  | "dismissed"
+  | "resolved-or-dismissed"
+  | "automatic"
+  | "mixed";
+
+interface PullRequestConversationFoldSummary {
+  readonly count: number;
+  readonly kind: PullRequestConversationFoldKind;
+  readonly authors: ReadonlyArray<string>;
+}
+
+/** Split talk items into primary conversations and quiet entries folded at the end of the list. */
+export function partitionPullRequestConversationItems(
+  items: ReadonlyArray<PullRequestConversationItem>,
+  isQuiet: (item: PullRequestConversationItem) => boolean,
+): {
+  readonly primary: ReadonlyArray<PullRequestConversationItem>;
+  readonly quiet: ReadonlyArray<PullRequestConversationItem>;
+} {
+  const primary: PullRequestConversationItem[] = [];
+  const quiet: PullRequestConversationItem[] = [];
+  for (const item of items) {
+    if (isQuiet(item)) quiet.push(item);
+    else primary.push(item);
+  }
+  return { primary, quiet };
+}
+
+export function summarizePullRequestConversationFold(
+  items: ReadonlyArray<PullRequestConversationItem>,
+): PullRequestConversationFoldSummary {
+  let hasResolved = false;
+  let hasDismissed = false;
+  let hasAutomatic = false;
+  const authors: string[] = [];
+  const seenAuthors = new Set<string>();
+  for (const entry of items) {
+    if (entry.kind === "thread") {
+      hasResolved = true;
+      const login = entry.root.author?.login;
+      if (login && !seenAuthors.has(login)) {
+        seenAuthors.add(login);
+        authors.push(login);
+      }
+    } else {
+      const outcome = pullRequestReviewOutcome(entry.comment.reviewState);
+      if (outcome === "dismissed") hasDismissed = true;
+      else if (entry.comment.author?.isBot === true) hasAutomatic = true;
+      const login = entry.comment.author?.login;
+      if (login && !seenAuthors.has(login)) {
+        seenAuthors.add(login);
+        authors.push(login);
+      }
+    }
+  }
+  const kind: PullRequestConversationFoldKind =
+    hasAutomatic && (hasResolved || hasDismissed)
+      ? "mixed"
+      : hasAutomatic
+        ? "automatic"
+        : hasResolved && hasDismissed
+          ? "resolved-or-dismissed"
+          : hasDismissed
+            ? "dismissed"
+            : "resolved";
+  return { count: items.length, kind, authors };
+}
+
+export function formatPullRequestConversationFoldLabel(
+  summary: PullRequestConversationFoldSummary,
+  resolve: MessageResolver = m,
+): string {
+  switch (summary.kind) {
+    case "resolved":
+      return resolve(
+        msg`${plural(
+          { count: summary.count },
+          {
+            one: "1 resolved thread",
+            other: part`${{ count: summary.count }} resolved threads`,
+          },
+        )}`,
+      );
+    case "dismissed":
+      return resolve(
+        msg`${plural(
+          { count: summary.count },
+          {
+            one: "1 dismissed review",
+            other: part`${{ count: summary.count }} dismissed reviews`,
+          },
+        )}`,
+      );
+    case "resolved-or-dismissed":
+      return resolve(
+        msg`${plural(
+          { count: summary.count },
+          {
+            one: "1 resolved or dismissed",
+            other: part`${{ count: summary.count }} resolved or dismissed`,
+          },
+        )}`,
+      );
+    case "automatic":
+      return resolve(
+        msg`${plural(
+          { count: summary.count },
+          {
+            one: "1 automatic",
+            other: part`${{ count: summary.count }} automatic`,
+          },
+        )}`,
+      );
+    case "mixed":
+      return resolve(
+        msg`${plural(
+          { count: summary.count },
+          {
+            one: "1 resolved or automatic",
+            other: part`${{ count: summary.count }} resolved or automatic`,
+          },
+        )}`,
+      );
+  }
+}
+
 /** One entry on the timeline rail: pushes, checks and reviews, never the conversation. */
 export type PullRequestRailEntry =
   | {
@@ -761,6 +972,8 @@ function markdownExcerpt(body: string): string | null {
   const words: string[] = [];
   const visit = (node: Nodes) => {
     if (node.type === "text") words.push(node.value);
+    if (node.type === "element" && (node.tagName === "br" || node.tagName === "img"))
+      words.push(" ");
     if (node.type === "element" && node.tagName === "pre") return;
     // Footnote markers and the footnote list are not part of the comment's prose.
     if (
@@ -781,7 +994,7 @@ function markdownExcerpt(body: string): string | null {
     if ("children" in node) for (const child of node.children) visit(child);
   };
   visit(markdownTree(body, { skipHtml: true }));
-  const text = words.join(" ").replace(/\s+/gu, " ").trim();
+  const text = words.join("").replace(/\s+/gu, " ").trim();
   if (text === "") return null;
   if (text.length <= LINK_EXCERPT_LENGTH) return text;
   let end = LINK_EXCERPT_LENGTH - 1;
@@ -1526,7 +1739,7 @@ export function isPullRequestNotFound(failure: unknown): boolean {
   return isPullRequestOperationError(failure) && failure.reason === "not-found";
 }
 
-const OPERATION_PREFIX = /^Pull request operation \w+ failed:\s*/iu;
+const OPERATION_PREFIX = /^(?:Pull request|Issue) operation \w+ failed:\s*/iu;
 
 const HOST_LABELS = sourceControlClients.definitions
   .map((definition) => definition.label.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"))
@@ -1655,6 +1868,36 @@ export function resolvePullRequestReferenceHost(
   return host === null ? reference : { ...reference, host };
 }
 
+/**
+ * The provider that serves a reference and its page there. A reference naming another host than
+ * the project's (a TanStack Source PR in a GitHub checkout) belongs to that host, not the project.
+ */
+export function pullRequestReferenceHostTarget(
+  reference: PullRequestRef,
+  identity: RepositoryIdentity | null | undefined,
+): { readonly provider: SourceControlProviderKind | undefined; readonly url: string | null } {
+  // Only another forge's own public host is foreign: a self-hosted project host has no public
+  // definition, and stays the project's.
+  const definition =
+    reference.host === undefined
+      ? undefined
+      : sourceControlClients.findByPublicHost(reference.host);
+  if (reference.host === undefined || !definition || definition.kind === identity?.provider) {
+    return {
+      provider: identity?.provider,
+      url: projectChangeRequestUrl(identity, reference.repository, reference.number),
+    };
+  }
+  return {
+    provider: definition.kind,
+    url: definition.changeRequestUrl({
+      host: reference.host,
+      repository: reference.repository,
+      number: reference.number,
+    }),
+  };
+}
+
 interface PullRequestDetailSnapshotRef {
   readonly host?: string | undefined;
   readonly projectId: string;
@@ -1747,6 +1990,40 @@ export function resolveDisplayedPullRequestDetail(input: {
   return link !== undefined && (link.authority ?? link.host) === input.reference.host.toLowerCase()
     ? input.cached
     : null;
+}
+
+export type PullRequestActivityTab = "summary" | "guide" | "timeline" | "code";
+
+export function pullRequestTabUsesActivity(tab: PullRequestActivityTab): boolean {
+  return tab !== "guide";
+}
+
+export function shouldLoadPullRequestActivity(input: {
+  readonly activeTab: PullRequestActivityTab;
+  readonly mountedTabs?: ReadonlySet<PullRequestActivityTab> | null;
+  readonly activityIntent?: boolean;
+  readonly backgroundThread?: boolean;
+  readonly hasTimelineReveal?: boolean;
+}): boolean {
+  if (input.backgroundThread === true) return false;
+  if (input.hasTimelineReveal === true || input.activityIntent === true) return true;
+  if (pullRequestTabUsesActivity(input.activeTab)) return true;
+  if (input.mountedTabs != null) {
+    for (const mounted of input.mountedTabs) {
+      if (pullRequestTabUsesActivity(mounted)) return true;
+    }
+  }
+  return false;
+}
+
+export function shouldRefreshPullRequestActivityRead(
+  result: AsyncResult.AsyncResult<unknown, unknown>,
+  staleTimeMs: number,
+  now = Date.now(),
+): boolean {
+  if (result.waiting) return false;
+  if (result._tag === "Failure") return true;
+  return result._tag === "Success" && now - result.timestamp >= staleTimeMs;
 }
 
 const OBSERVATION_STAMPS = new Set(["observedAt", "readAt"]);

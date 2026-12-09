@@ -57,7 +57,7 @@ export function PreviewEmptyState({
           ) : null}
         </PreviewEmptyHero>
         {servers.length > 0 ? (
-          <LabeledSection label={gt("Local servers")}>
+          <LabeledSection label={gt`Local servers`}>
             {servers.map((server) => (
               <PreviewLocalServerCard
                 key={`${server.host}:${server.port}`}
@@ -68,7 +68,7 @@ export function PreviewEmptyState({
           </LabeledSection>
         ) : null}
         {recents.length > 0 ? (
-          <LabeledSection label={gt("Recently used")}>
+          <LabeledSection label={gt`Recently used`}>
             <div className="flex flex-col">
               {recents.map((entry) => (
                 <PreviewRecentUrlCard

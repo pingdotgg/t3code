@@ -38,6 +38,7 @@ import { ComposerSurface } from "./ComposerSurface";
 
 const EMPTY_PROVIDERS: ServerProvider[] = [];
 const EMPTY_ENTRIES = [] as const;
+const EMPTY_PROMPT_HISTORY = () => ({ entries: EMPTY_ENTRIES, earlier: null });
 const noop = () => {};
 const nothingQueued = () => false;
 // This page opens no terminal, preview or side pane, so only focus decides how Enter resolves.
@@ -187,7 +188,7 @@ export function NoProjectsComposer({
           activeProjectId={null}
           activeThread={undefined}
           activeThreadRuns={EMPTY_ENTRIES}
-          promptHistoryEntries={EMPTY_ENTRIES}
+          readPromptHistory={EMPTY_PROMPT_HISTORY}
           forceExpandedOnMobile={false}
           projectSelectionRequired={false}
           phase="disconnected"
@@ -196,7 +197,7 @@ export function NoProjectsComposer({
           canResume={false}
           sendDisabledReason={
             onStartWithoutProject === null
-              ? (startUnavailableReason ?? gt("Add a project first"))
+              ? (startUnavailableReason ?? gt`Add a project first`)
               : null
           }
           isPreparingWorktree={false}
@@ -243,7 +244,7 @@ export function NoProjectsComposer({
           onSteerNextQueuedMessage={nothingQueued}
           onResume={noop}
           onInterrupt={noop}
-          onSelectActivePendingUserInputOption={noop}
+          onSelectActivePendingUserInputOption={() => false}
           onAdvanceActivePendingUserInput={noop}
           onDismissActivePendingUserInput={noop}
           onPreviousActivePendingUserInputQuestion={noop}

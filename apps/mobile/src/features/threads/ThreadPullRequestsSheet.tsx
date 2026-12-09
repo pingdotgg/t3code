@@ -1,6 +1,6 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { LegendList } from "@legendapp/list/react-native";
-import { useGT } from "gt-react-native";
+import { useGT, select } from "gt-react-native";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { useMemo } from "react";
 import { View } from "react-native";
@@ -44,10 +44,14 @@ export function ThreadPullRequestsSheet(
   });
   const rowInputs = { lines, actions };
   const term = changeRequestTermKind(actions.terminology);
-  const title = gt(
-    "{term, select, mr {Linked merge requests} cr {Linked change requests} other {Linked pull requests}}",
+  const title = gt`${select(
     { term },
-  );
+    {
+      mr: "Linked merge requests",
+      cr: "Linked change requests",
+      other: "Linked pull requests",
+    },
+  )}`;
 
   const content = (
     <View className="flex-1 bg-screen">
@@ -78,16 +82,20 @@ export function ThreadPullRequestsSheet(
         ListHeaderComponent={
           lines.length > 0 ? (
             <Text className="px-4 pt-2 pb-1 text-xs text-foreground-muted">
-              {gt("{open} open · {linked} linked", { open: openCount, linked: lines.length })}
+              {gt`${{ open: openCount }} open · ${{ linked: lines.length }} linked`}
             </Text>
           ) : null
         }
         ListEmptyComponent={
           <Text className="pt-6 text-center text-sm text-foreground-muted">
-            {gt(
-              "{term, select, mr {No linked merge requests.} cr {No linked change requests.} other {No linked pull requests.}}",
+            {gt`${select(
               { term },
-            )}
+              {
+                mr: "No linked merge requests.",
+                cr: "No linked change requests.",
+                other: "No linked pull requests.",
+              },
+            )}`}
           </Text>
         }
       />
@@ -103,10 +111,14 @@ export function ThreadPullRequestsSheet(
           actions.canLink
             ? [
                 {
-                  accessibilityLabel: gt(
-                    "{term, select, mr {Link merge request} cr {Link change request} other {Link pull request}}",
+                  accessibilityLabel: gt`${select(
                     { term },
-                  ),
+                    {
+                      mr: "Link merge request",
+                      cr: "Link change request",
+                      other: "Link pull request",
+                    },
+                  )}`,
                   icon: "plus",
                   onPress: actions.promptLink,
                 },
