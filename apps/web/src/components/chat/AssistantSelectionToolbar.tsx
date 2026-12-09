@@ -4,24 +4,70 @@ import {
   type AssistantCitation,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { withAssistantCitationComment } from "@t3tools/shared/assistantCitations";
 import { useGT } from "gt-react";
-import { MessagesSquareIcon, QuoteIcon, Volume2Icon } from "lucide-react";
-import { use, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  BookmarkPlusIcon,
+  MessagesSquareIcon,
+  QuoteIcon,
+  Volume2Icon,
+  type LucideIcon,
+} from "lucide-react";
+import { use, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   captureAssistantTextSelection,
   type AssistantCitationSourceAnchor,
 } from "~/lib/assistantTextSelection";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import {
   isSelectionRectVisible,
   observeSelectionActions,
   resolveSelectionToolbarMaxWidth,
   resolveSelectionToolbarPosition,
 } from "~/lib/selectionActions";
-import { useOwnerWindow } from "~/lib/ownerWindow";
-import { Button } from "../ui/button";
+import { useSnippetBoxStore } from "~/state/snippetBoxStore";
 import { usePortalContainer } from "../ui/portal-container";
+import { toastManager } from "../ui/toast";
+import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
+import { AssistantCitationCommentEditor } from "./AssistantCitationCommentEditor";
 import { BackgroundThreadContext } from "./backgroundThread";
+
+function SelectionIconAction({
+  icon: Icon,
+  label,
+  tooltip,
+  disabled = false,
+  onClick,
+}: {
+  readonly icon: LucideIcon;
+  readonly label: string;
+  readonly tooltip: ReactNode;
+  readonly disabled?: boolean;
+  readonly onClick: () => void;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        disabled={disabled}
+        render={
+          <button
+            type="button"
+            disabled={disabled}
+            aria-label={label}
+            onClick={onClick}
+            className="flex h-full w-[25px] cursor-pointer items-center justify-center text-foreground outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64"
+          >
+            <Icon aria-hidden="true" className="size-3.5 text-muted-foreground" />
+          </button>
+        }
+      />
+      <TooltipPopup side="bottom" sideOffset={6}>
+        {tooltip}
+      </TooltipPopup>
+    </Tooltip>
+  );
+}
 
 export function AssistantSelectionToolbar({
   viewport,
@@ -49,7 +95,10 @@ export function AssistantSelectionToolbar({
     >;
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
+  const [saveEditorOpen, setSaveEditorOpen] = useState(false);
+  const saveEditorOpenRef = useRef(false);
   const toolbarRef = useRef<HTMLDivElement>(null);
+  const commentInputRef = useRef<HTMLTextAreaElement>(null);
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
   const backgroundThread = use(BackgroundThreadContext);
   const gt = useGT();
@@ -74,11 +123,21 @@ export function AssistantSelectionToolbar({
     toolbar.style.top = `${position.y}px`;
   });
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves DOM focus into the editor when the save action opens it
+  useEffect(() => {
+    if (saveEditorOpen) commentInputRef.current?.focus({ preventScroll: true });
+  }, [saveEditorOpen]);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange and keydown to track text selections in the viewport
   useEffect(() => {
     if (!viewport) return;
-    const clear = () => setSelection(null);
+    const clear = () => {
+      saveEditorOpenRef.current = false;
+      setSaveEditorOpen(false);
+      setSelection(null);
+    };
     const update = () => {
+      if (saveEditorOpenRef.current) return;
       const nativeSelection = view.getSelection();
       const captured = captureAssistantTextSelection(viewport, nativeSelection);
       const messageId = captured?.source.dataset.assistantCitationSource;
@@ -138,6 +197,8 @@ export function AssistantSelectionToolbar({
         clear();
         return;
       }
+      saveEditorOpenRef.current = false;
+      setSaveEditorOpen(false);
       setSelection({
         sourceAnchor: { source: captured.source, range: captured.range, viewport },
         citation: {
@@ -198,8 +259,18 @@ export function AssistantSelectionToolbar({
   if (!selection) return null;
   const tooLong = selection.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
   const dismiss = () => {
+    saveEditorOpenRef.current = false;
+    setSaveEditorOpen(false);
     actionsRef.current?.cancel();
     setSelection(null);
+  };
+  const openSaveEditor = () => {
+    saveEditorOpenRef.current = true;
+    setSaveEditorOpen(true);
+  };
+  const closeSaveEditor = () => {
+    saveEditorOpenRef.current = false;
+    setSaveEditorOpen(false);
   };
   const cite = () => {
     if (tooLong || !onCite?.(selection.citation, selection.sourceAnchor)) return false;
@@ -220,14 +291,27 @@ export function AssistantSelectionToolbar({
     view.getSelection()?.removeAllRanges();
     dismiss();
   };
-  if (!onCite && !onAskInSideChat && !readable) return null;
+  const saveSnippet = (comment: string) => {
+    const citation = withAssistantCitationComment(selection.citation, comment);
+    const added = useSnippetBoxStore.getState().addSnippet(threadRef, {
+      text: citation.text,
+      source: "chat",
+      citation,
+    });
+    if (!added) return false;
+    toastManager.add({
+      title: gt`Saved snippet to session box`,
+      type: "success",
+    });
+    view.getSelection()?.removeAllRanges();
+    dismiss();
+    return true;
+  };
   return createPortal(
     <div
       ref={toolbarRef}
-      role="toolbar"
-      aria-label={gt`Selection actions`}
-      className="fixed z-50 flex flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg"
-      onPointerDown={(event) => event.preventDefault()}
+      className="fixed z-50 flex max-w-[calc(100vw-1rem)] items-center gap-1"
+      onPointerDown={saveEditorOpen ? undefined : (event) => event.preventDefault()}
       onKeyDown={(event) => {
         event.stopPropagation();
         if (event.key === "Escape" && !event.nativeEvent.isComposing) {
@@ -236,33 +320,57 @@ export function AssistantSelectionToolbar({
         }
       }}
     >
-      {onCite ? (
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          disabled={tooLong}
-          aria-label={tooLong ? gt`Selection is too long to cite` : gt`Cite selection in composer`}
-          onClick={cite}
-        >
-          <QuoteIcon aria-hidden="true" />
-          {tooLong
-            ? gt`Shorten selection`
-            : gt({ context: "verb, button that quotes the selected text" })`Cite`}
-        </Button>
-      ) : null}
-      {onAskInSideChat ? (
-        <Button type="button" size="sm" variant="ghost" disabled={tooLong} onClick={askInSideChat}>
-          <MessagesSquareIcon aria-hidden="true" />
-          {gt`Ask in side chat`}
-        </Button>
-      ) : null}
-      {readable ? (
-        <Button type="button" size="sm" variant="ghost" onClick={read}>
-          <Volume2Icon aria-hidden="true" />
-          {gt`Read from here`}
-        </Button>
-      ) : null}
+      {saveEditorOpen ? (
+        <div className="dropdown-glass w-80 max-w-[calc(100vw-2rem)] rounded-lg px-3 py-2 shadow-xl">
+          <AssistantCitationCommentEditor
+            citation={selection.citation}
+            inputRef={commentInputRef}
+            onSubmit={saveSnippet}
+            onCancel={closeSaveEditor}
+          />
+        </div>
+      ) : (
+        <TooltipProvider delay={250} closeDelay={0} timeout={400}>
+          <div
+            role="toolbar"
+            aria-label={gt`Selection actions`}
+            className="surface-glass flex h-7 overflow-hidden rounded-full border border-border/60 shadow-sm sm:h-6"
+          >
+            {onCite ? (
+              <SelectionIconAction
+                icon={QuoteIcon}
+                disabled={tooLong}
+                label={tooLong ? gt`Selection is too long to cite` : gt`Cite selection`}
+                tooltip={tooLong ? gt`Shorten selection` : gt`Cite selection`}
+                onClick={cite}
+              />
+            ) : null}
+            <SelectionIconAction
+              icon={BookmarkPlusIcon}
+              label={gt`Save snippet`}
+              tooltip={gt`Save snippet`}
+              onClick={openSaveEditor}
+            />
+            {onAskInSideChat ? (
+              <SelectionIconAction
+                icon={MessagesSquareIcon}
+                disabled={tooLong}
+                label={tooLong ? gt`Selection is too long to cite` : gt`Ask in side chat`}
+                tooltip={tooLong ? gt`Shorten selection` : gt`Ask in side chat`}
+                onClick={askInSideChat}
+              />
+            ) : null}
+            {readable ? (
+              <SelectionIconAction
+                icon={Volume2Icon}
+                label={gt`Read from here`}
+                tooltip={gt`Read from here`}
+                onClick={read}
+              />
+            ) : null}
+          </div>
+        </TooltipProvider>
+      )}
     </div>,
     portalContainer ?? document.body,
   );
