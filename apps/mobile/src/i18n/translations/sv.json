@@ -12192,6 +12192,8 @@
   "3808a7f514fcb30a": "A change here updates this profile for everyone, from their next sandbox on. Reset restores the control plane's defaults.",
   "3257082a81537680": "En ändring här gäller alla som använder den här profilen, från deras nästa sandlåda. Återställ ger tillbaka värdet i profilens konfigurationsfil.",
   "2a2747d2042a873c": "Senaste teamändringar",
+  "4b617a2cf5904cfa": "Ange som standardprofil",
+  "7f3582d7f8af6f55": "Använd kontrollplanets standard",
   "f49e36698fbde6b1": "Remove profile",
   "6957e05b2d9d78f3": "ditt",
   "5f143a145763508f": "profile",
@@ -12240,6 +12242,8 @@
   "c92083a7ecb2de41": "Sandlådor hanteras via en ansluten miljö. Anslut din dator och kom sedan tillbaka hit.",
   "f23b399f584c9f2c": "Sök sandlådor",
   "c28f6f46000ec2b3": "Rensa sandlådesökningen",
+  "621084d78ed5589e": "Det gick inte att ange standardprofil",
+  "8e34ab913fc0d839": "sbx avvisade standardprofilen.",
   "3be138755f6c4fa3": "Kunde inte synkronisera sessioner",
   "1b8575f68cffd90d": "Delade sessioner",
   "ec84a10f17acbc3f": ["Delade sessioner är inte aktiverade för ", ["host"], "."],
@@ -12294,6 +12298,11 @@
       }
     ]
   ],
+  "2f738945c3fef0a8": "Standardprofil",
+  "a1d2775efd66601b": ["Kontrollplan (", ["profile"], ")"],
+  "d29f134184d3b261": "Kontrollplanets standard",
+  "ba30007427030d21": "Ingen",
+  "31f6640060479991": ["Nuvarande ", ["profile"]],
   "7af0441a9655e8f1": "Ett kontrollplan skapar och kör sandlådor åt ditt team, så ingen av dina datorer behöver sbxctl eller autentiseringsuppgifter för molnet.",
   "8353ba60651988db": ["Åtgärder för ", ["sandbox"]],
   "eff128fb07354e6d": [
@@ -12766,6 +12775,7 @@
   "71f9ecae9e2b676f": "medförfattare",
   "b97458947ebf9019": "klona till värdmappar",
   "050c51bbff65cd50": "sandlåda",
+  "095a39744fabb805": "standardprofil",
   "a56ab7a545764e8d": "kontrollplan",
   "94af70fb6bf74932": "molndatorer",
   "862ab100e564d98c": "delade sessioner",

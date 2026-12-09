@@ -3,6 +3,7 @@ import {
   normalizeRepoIdentifier,
   rankSandboxesForProject,
   repoMatchesSandbox,
+  resolveEffectiveDefaultProfile,
   resolveEffectiveProfile,
   sandboxNameProblem,
 } from "@t3tools/client-runtime/state/sandbox-logic";
@@ -16,6 +17,7 @@ export {
   normalizeRepoIdentifier,
   rankSandboxesForProject,
   repoMatchesSandbox,
+  resolveEffectiveDefaultProfile,
   resolveEffectiveProfile,
 };
 

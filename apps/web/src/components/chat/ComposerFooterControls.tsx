@@ -196,6 +196,7 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
   compact: boolean;
   canOperateThread: boolean;
   allowSendWhileSleeping?: boolean | undefined;
+  sandboxCanQueuePrompt?: boolean | undefined;
   isPreparingWorktree: boolean;
   pendingAction: {
     questionIndex: number;
@@ -234,6 +235,7 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
         compact={props.compact}
         canOperateThread={props.canOperateThread}
         allowSendWhileSleeping={props.allowSendWhileSleeping ?? false}
+        sandboxCanQueuePrompt={props.sandboxCanQueuePrompt ?? false}
         pendingAction={props.pendingAction}
         isRunning={props.isRunning}
         canInterrupt={props.canInterrupt}

@@ -180,6 +180,8 @@ export interface Preferences {
   readonly workflowQuestionKind?: string;
   /** An sbxctl control plane to manage sandboxes through, in place of a host's own `sbx`. */
   readonly sandboxControlPlaneUrl?: string;
+  /** Preferred sandbox profile name when using a control plane. Empty/unset follows the control plane default. */
+  readonly sandboxDefaultProfile?: string;
   /** The environment whose server sandbox requests go through. Unset picks a connected one. */
   readonly sandboxHostEnvironmentId?: string;
   /** Saved environments known to be sandboxes, by environment id, with each sandbox's name. */
@@ -289,6 +291,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     boringSidebarEnabled?: boolean;
     workflowQuestionKind?: string;
     sandboxControlPlaneUrl?: string;
+    sandboxDefaultProfile?: string;
     sandboxHostEnvironmentId?: string;
     sandboxEnvironments?: Readonly<Record<string, string>>;
     useLastProjectForNewThreads?: boolean;
@@ -473,6 +476,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.sandboxControlPlaneUrl === "string") {
     preferences.sandboxControlPlaneUrl = parsed.sandboxControlPlaneUrl;
+  }
+  if (typeof parsed.sandboxDefaultProfile === "string") {
+    preferences.sandboxDefaultProfile = parsed.sandboxDefaultProfile;
   }
   if (typeof parsed.sandboxHostEnvironmentId === "string") {
     preferences.sandboxHostEnvironmentId = parsed.sandboxHostEnvironmentId;

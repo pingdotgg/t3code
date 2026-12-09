@@ -4209,6 +4209,7 @@ export const layerWsRpc = (
           controlPlaneSignIn.withSignIn(input).pipe(Effect.flatMap(sandboxService.createProfile)),
         [WS_METHODS.sandboxRemoveProfile]: (input) =>
           controlPlaneSignIn.withSignIn(input).pipe(Effect.flatMap(sandboxService.removeProfile)),
+        [WS_METHODS.sandboxSetDefaultProfile]: (input) => sandboxService.setDefaultProfile(input),
         [WS_METHODS.sandboxTeam]: (input) =>
           controlPlaneSignIn.withSignIn(input).pipe(Effect.flatMap(sandboxService.team)),
         [WS_METHODS.sandboxAddTeamMember]: (input) =>

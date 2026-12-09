@@ -1,5 +1,8 @@
 import { useNavigation } from "@react-navigation/native";
-import { resolveEffectiveProfile } from "@t3tools/client-runtime/state/sandbox-logic";
+import {
+  resolveEffectiveDefaultProfile,
+  resolveEffectiveProfile,
+} from "@t3tools/client-runtime/state/sandbox-logic";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -21,7 +24,7 @@ import {
   type NewSandboxDraft,
 } from "./sandbox-presentation";
 import { useSandboxActions } from "./useSandboxActions";
-import { useSandboxHost } from "./useSandboxHost";
+import { useSandboxHost, useSandboxPreferences } from "./useSandboxHost";
 import { useSandboxStatus } from "./useSandboxStatus";
 
 export function SandboxNewRouteScreen() {
@@ -30,6 +33,7 @@ export function SandboxNewRouteScreen() {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const { host } = useSandboxHost();
+  const { defaultProfileOverride } = useSandboxPreferences();
   const hostId = host?.environmentId ?? null;
   const status = useSandboxStatus(hostId);
   const actions = useSandboxActions(hostId);
@@ -38,9 +42,14 @@ export function SandboxNewRouteScreen() {
     setDraft((current) => ({ ...current, ...change }));
 
   const profiles = status.data?.profiles ?? [];
-  const profile = resolveEffectiveProfile(
+  const effectiveDefaultProfile = resolveEffectiveDefaultProfile(
     profiles,
     status.data?.defaultProfile ?? null,
+    defaultProfileOverride,
+  );
+  const profile = resolveEffectiveProfile(
+    profiles,
+    effectiveDefaultProfile,
     draft.profile ?? undefined,
   );
   // Where a sandbox of that profile can be made, its own provider first; empty without a choice.

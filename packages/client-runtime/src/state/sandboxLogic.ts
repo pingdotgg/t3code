@@ -68,6 +68,21 @@ export function repoMatchesSandbox(
   return false;
 }
 
+export function resolveEffectiveDefaultProfile(
+  profiles: ReadonlyArray<SandboxProfileInfo>,
+  statusDefaultProfile: string | null,
+  preferredDefaultProfile?: string | null,
+): string | null {
+  const preferred = preferredDefaultProfile?.trim();
+  if (preferred && profiles.some((profile) => profile.name === preferred)) {
+    return preferred;
+  }
+  if (statusDefaultProfile && profiles.some((profile) => profile.name === statusDefaultProfile)) {
+    return statusDefaultProfile;
+  }
+  return profiles.find((profile) => profile.isDefault)?.name ?? null;
+}
+
 export function resolveEffectiveProfile(
   profiles: ReadonlyArray<SandboxProfileInfo>,
   defaultProfile: string | null,

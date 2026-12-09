@@ -12359,6 +12359,8 @@
   "3808a7f514fcb30a": "A change here updates this profile for everyone, from their next sandbox on. Reset restores the control plane's defaults.",
   "3257082a81537680": "Une modification ici s’applique à toutes les personnes qui utilisent ce profil, dès leur prochain sandbox. Réinitialiser rétablit la valeur du fichier de configuration du profil.",
   "2a2747d2042a873c": "Modifications récentes de l’équipe",
+  "4b617a2cf5904cfa": "Définir comme profil par défaut",
+  "7f3582d7f8af6f55": "Utiliser le profil par défaut du plan de contrôle",
   "f49e36698fbde6b1": "Remove profile",
   "6957e05b2d9d78f3": "le vôtre",
   "5f143a145763508f": "profile",
@@ -12407,6 +12409,8 @@
   "c92083a7ecb2de41": "Les bacs à sable sont gérés via un environnement connecté. Connectez votre ordinateur, puis revenez ici.",
   "f23b399f584c9f2c": "Rechercher des bacs à sable",
   "c28f6f46000ec2b3": "Effacer la recherche de bacs à sable",
+  "621084d78ed5589e": "Impossible de définir le profil par défaut",
+  "8e34ab913fc0d839": "sbx a refusé le profil par défaut.",
   "3be138755f6c4fa3": "Impossible de synchroniser les sessions",
   "1b8575f68cffd90d": "Sessions partagées",
   "ec84a10f17acbc3f": ["Les sessions partagées ne sont pas activées sur ", ["host"], "."],
@@ -12470,6 +12474,11 @@
       }
     ]
   ],
+  "2f738945c3fef0a8": "Profil par défaut",
+  "a1d2775efd66601b": ["Plan de contrôle (", ["profile"], ")"],
+  "d29f134184d3b261": "Par défaut du plan de contrôle",
+  "ba30007427030d21": "Aucun",
+  "31f6640060479991": ["Actuellement ", ["profile"]],
   "7af0441a9655e8f1": "Un plan de contrôle crée et exécute des bacs à sable pour votre équipe, de sorte qu’aucune de vos machines n’a besoin de sbxctl ni d’identifiants cloud.",
   "8353ba60651988db": ["Actions pour ", ["sandbox"]],
   "eff128fb07354e6d": [
@@ -12942,6 +12951,7 @@
   "71f9ecae9e2b676f": "co-auteurs",
   "b97458947ebf9019": "cloner dans des dossiers par hôte",
   "050c51bbff65cd50": "bac à sable",
+  "095a39744fabb805": "profil par défaut",
   "a56ab7a545764e8d": "plan de contrôle",
   "94af70fb6bf74932": "machines cloud",
   "862ab100e564d98c": "sessions partagées",

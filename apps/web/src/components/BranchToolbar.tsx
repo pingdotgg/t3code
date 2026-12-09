@@ -160,7 +160,6 @@ interface BranchToolbarProps {
   onLaunchSandboxNow?: ((targetOverride?: DraftSandboxTarget) => void) | undefined;
   sandboxLaunchBusy?: boolean | undefined;
   sandboxLaunchState?: SandboxLaunchTriggerState | null | undefined;
-  sandboxHasDraftContent?: boolean | undefined;
   repoUrl?: string | undefined;
   currentBranch?: string | null | undefined;
   sandboxDisabled?: boolean | undefined;
@@ -858,7 +857,6 @@ export const BranchToolbar = memo(function BranchToolbar({
   onLaunchSandboxNow,
   sandboxLaunchBusy = false,
   sandboxLaunchState = null,
-  sandboxHasDraftContent = false,
   repoUrl,
   currentBranch = null,
   sandboxDisabled = false,
@@ -1009,7 +1007,6 @@ export const BranchToolbar = memo(function BranchToolbar({
                 {...(onLaunchSandboxNow ? { onLaunchNow: onLaunchSandboxNow } : {})}
                 launchBusy={sandboxLaunchBusy}
                 launchState={sandboxLaunchState}
-                hasDraftContent={sandboxHasDraftContent}
                 disabled={envLocked || sandboxDisabled}
                 {...(onComposerFocusRequest ? { onComposerFocusRequest } : {})}
               />
@@ -1117,7 +1114,6 @@ export const BranchToolbar = memo(function BranchToolbar({
             onChange={onSandboxTargetChange}
             {...(onLaunchSandboxNow ? { onLaunchNow: onLaunchSandboxNow } : {})}
             launchBusy={sandboxLaunchBusy}
-            hasDraftContent={sandboxHasDraftContent}
             disabled={envLocked || sandboxDisabled}
             {...(onComposerFocusRequest ? { onComposerFocusRequest } : {})}
           />

@@ -1,6 +1,7 @@
 import {
   AuthOrchestrationOperateScope,
   EnvironmentId,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
@@ -8,8 +9,14 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { DraftId } from "../../composerDraftStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { readSandboxDispatchState, type SandboxWakeSendPayload } from "./sandboxDispatchStore";
+import {
+  canQueueSandboxPrompt,
+  readSandboxDispatchState,
+  type SandboxComposerSendPayload,
+  type SandboxWakeSendPayload,
+} from "./sandboxDispatchStore";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -27,6 +34,16 @@ const mocks = vi.hoisted(() => ({
   readEnvironmentProviders: vi.fn(),
   readEnvironmentScope: vi.fn(),
   getComposerDraft: vi.fn(),
+  getDraftIdByRef: vi.fn(),
+  getDraftSession: vi.fn(),
+  setDraftThreadContext: vi.fn(),
+  setDraftSandboxTarget: vi.fn(),
+  streamSandboxEnsure: vi.fn(),
+  connectAndPrepareSandboxEnvironment: vi.fn(),
+  tryReuseConnectedSandboxWorkspace: vi.fn(),
+  readSandboxDefaultProfileOverride: vi.fn(),
+  retargetDraftWorkspace: vi.fn(),
+  seedDraftModelSelection: vi.fn(),
 }));
 
 vi.mock("@effect/atom-react", async (original) => ({
@@ -52,7 +69,10 @@ vi.mock("../../composerDraftStore", async (original) => ({
   useComposerDraftStore: {
     getState: () => ({
       getComposerDraft: (...args: unknown[]) => mocks.getComposerDraft(...args),
-      setDraftSandboxTarget: vi.fn(),
+      getDraftIdByRef: (...args: unknown[]) => mocks.getDraftIdByRef(...args),
+      getDraftSession: (...args: unknown[]) => mocks.getDraftSession(...args),
+      setDraftThreadContext: (...args: unknown[]) => mocks.setDraftThreadContext(...args),
+      setDraftSandboxTarget: (...args: unknown[]) => mocks.setDraftSandboxTarget(...args),
     }),
   },
 }));
@@ -61,6 +81,23 @@ vi.mock("../../state/sandbox", async (original) => ({
   wakeExistingSandboxEnvironment: (...args: unknown[]) =>
     mocks.wakeExistingSandboxEnvironment(...args),
   waitForSandboxProvidersSettled: vi.fn(async () => []),
+  streamSandboxEnsure: (...args: unknown[]) => mocks.streamSandboxEnsure(...args),
+  connectAndPrepareSandboxEnvironment: (...args: unknown[]) =>
+    mocks.connectAndPrepareSandboxEnvironment(...args),
+  tryReuseConnectedSandboxWorkspace: (...args: unknown[]) =>
+    mocks.tryReuseConnectedSandboxWorkspace(...args),
+  readSandboxDefaultProfileOverride: (...args: unknown[]) =>
+    mocks.readSandboxDefaultProfileOverride(...args),
+}));
+vi.mock("../../lib/retargetDraftWorkspace", () => ({
+  retargetDraftWorkspace: (...args: unknown[]) => mocks.retargetDraftWorkspace(...args),
+}));
+vi.mock("../../lib/seedDraftModelSelection", () => ({
+  seedDraftModelSelection: (...args: unknown[]) => mocks.seedDraftModelSelection(...args),
+}));
+vi.mock("../ui/toast", () => ({
+  stackedThreadToast: (toast: unknown) => toast,
+  toastManager: { add: vi.fn() },
 }));
 vi.mock("../../state/entities", async (original) => ({
   ...(await original<typeof import("../../state/entities")>()),
@@ -293,5 +330,187 @@ describe("useSandboxDispatch sleeping sandbox wake queue", () => {
       queuedPromptPreview: null,
       error: "sandbox unreachable",
     });
+  });
+});
+
+function makeSendPayload(
+  overrides: Partial<SandboxComposerSendPayload> = {},
+): SandboxComposerSendPayload & {
+  readonly clearSpy: ReturnType<typeof vi.fn>;
+  readonly restoreSpy: ReturnType<typeof vi.fn>;
+} {
+  const clearSpy = vi.fn();
+  const restoreSpy = vi.fn();
+  const rawMessageText = overrides.rawMessageText ?? "run after warm-up";
+  return {
+    sandboxTarget: overrides.sandboxTarget ?? { mode: "new", profile: "default" },
+    draftBeforeSend: null,
+    rawMessageText,
+    outgoingMessageText: overrides.outgoingMessageText ?? rawMessageText,
+    title: overrides.title ?? rawMessageText,
+    attachments: [],
+    files: [],
+    queuedAttachmentCount: 0,
+    threadContexts: [],
+    buildOutgoingMessageContext: () => undefined as never,
+    selectedModelSelection: {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5.4",
+    },
+    selectedProviderDriverKind: ProviderDriverKind.make("codex"),
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    envMode: "local",
+    startFromOrigin: false,
+    sandboxBranch: null,
+    composerClearOnSuccess: clearSpy,
+    restoreDraft: restoreSpy,
+    clearSpy,
+    restoreSpy,
+    ...overrides,
+  };
+}
+
+describe("useSandboxDispatch manual launch warm-up and queueing", () => {
+  const sandboxProjectId = ProjectId.make("sbx-project-1");
+  const preparedWorkspace = {
+    environmentId: sandboxEnvironmentId,
+    sandboxName: "warm-box",
+    project: {
+      id: sandboxProjectId,
+      environmentId: sandboxEnvironmentId,
+      name: "repo",
+      workspaceRoot: "/workspace/repo",
+      defaultBranch: "main",
+      scripts: [],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    },
+  };
+
+  beforeEach(() => {
+    mocks.runAtomCommand.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+    mocks.readEnvironmentProviders.mockReset().mockReturnValue([
+      {
+        instanceId: ProviderInstanceId.make("codex"),
+        driver: "codex",
+        displayName: "Codex",
+        status: "ready",
+        models: [{ slug: "gpt-5.4", name: "GPT-5.4" }],
+      },
+    ]);
+    mocks.readEnvironmentScope
+      .mockReset()
+      .mockImplementation(
+        (_envId: string, scope: string) => scope === AuthOrchestrationOperateScope,
+      );
+    mocks.getComposerDraft.mockReset().mockReturnValue(null);
+    mocks.getDraftIdByRef.mockReset().mockReturnValue(null);
+    mocks.getDraftSession.mockReset().mockImplementation((id: string) => ({
+      id,
+      envMode: "local",
+      promotedTo: null,
+    }));
+    mocks.setDraftThreadContext.mockReset();
+    mocks.setDraftSandboxTarget.mockReset();
+    mocks.streamSandboxEnsure.mockReset();
+    mocks.connectAndPrepareSandboxEnvironment.mockReset().mockResolvedValue(preparedWorkspace);
+    mocks.tryReuseConnectedSandboxWorkspace.mockReset().mockResolvedValue(null);
+    mocks.readSandboxDefaultProfileOverride.mockReset().mockReturnValue(null);
+    mocks.retargetDraftWorkspace.mockReset().mockResolvedValue({});
+    mocks.seedDraftModelSelection.mockReset();
+  });
+
+  it("warms up a sandbox without auto-sending and retargets the draft in-place when ready", async () => {
+    const draftId = DraftId.make("draft-launch-idle");
+    const ensureGate = deferred<{ sandboxName: string; connection: Record<string, unknown> }>();
+    mocks.streamSandboxEnsure.mockReturnValueOnce(ensureGate.promise);
+
+    const dispatch = useSandboxDispatch({
+      environmentId: hostEnvironmentId,
+      projectCwd: "/repo",
+      sourceProject: null,
+      draftTarget: draftId,
+      currentBranch: "main",
+      repoUrl: undefined,
+      isCurrentRouteOwner: () => true,
+    });
+
+    const launchPromise = dispatch.launchSandboxNow({ mode: "new", profile: "default" });
+
+    const warmingState = readSandboxDispatchState(draftId);
+    expect(warmingState).toMatchObject({
+      phase: "ensuring",
+      mode: "new",
+      hasQueuedPrompt: false,
+    });
+    expect(canQueueSandboxPrompt(warmingState)).toBe(true);
+    expect(mocks.runAtomCommand).not.toHaveBeenCalled();
+
+    ensureGate.resolve({ sandboxName: "warm-box", connection: {} });
+    const ok = await launchPromise;
+
+    expect(ok).toBe(true);
+    expect(mocks.runAtomCommand).not.toHaveBeenCalled();
+    expect(mocks.setDraftThreadContext).toHaveBeenCalledWith(
+      draftId,
+      expect.objectContaining({
+        projectRef: { environmentId: sandboxEnvironmentId, projectId: sandboxProjectId },
+        environmentSelection: "manual",
+        sandboxTarget: null,
+      }),
+    );
+    expect(mocks.seedDraftModelSelection).toHaveBeenCalledWith(draftId, {
+      environmentId: sandboxEnvironmentId,
+      projectId: sandboxProjectId,
+    });
+    expect(readSandboxDispatchState(draftId).phase).toBe("idle");
+  });
+
+  it("queues a prompt sent while warming up and dispatches it once the sandbox is ready", async () => {
+    const draftId = DraftId.make("draft-launch-queued");
+    const ensureGate = deferred<{ sandboxName: string; connection: Record<string, unknown> }>();
+    mocks.streamSandboxEnsure.mockReturnValueOnce(ensureGate.promise);
+
+    const dispatch = useSandboxDispatch({
+      environmentId: hostEnvironmentId,
+      projectCwd: "/repo",
+      sourceProject: null,
+      draftTarget: draftId,
+      currentBranch: "main",
+      repoUrl: undefined,
+      isCurrentRouteOwner: () => true,
+    });
+
+    const launchPromise = dispatch.launchSandboxNow({ mode: "new", profile: "default" });
+    expect(canQueueSandboxPrompt(readSandboxDispatchState(draftId))).toBe(true);
+
+    const payload = makeSendPayload({ rawMessageText: "queue while warming up" });
+    const queued = await dispatch.dispatchPromptToSandbox(payload);
+
+    expect(queued).toBe(true);
+    expect(payload.clearSpy).toHaveBeenCalledOnce();
+    expect(readSandboxDispatchState(draftId)).toMatchObject({
+      phase: "ensuring",
+      hasQueuedPrompt: true,
+      queuedPromptPreview: "queue while warming up",
+    });
+
+    ensureGate.resolve({ sandboxName: "warm-box", connection: {} });
+    const ok = await launchPromise;
+
+    expect(ok).toBe(true);
+    expect(mocks.setDraftThreadContext).not.toHaveBeenCalled();
+    expect(mocks.runAtomCommand).toHaveBeenCalledOnce();
+    expect(mocks.runAtomCommand.mock.calls[0]?.[2]).toMatchObject({
+      environmentId: sandboxEnvironmentId,
+      input: {
+        message: expect.objectContaining({
+          role: "user",
+          text: "queue while warming up",
+        }),
+      },
+    });
+    expect(readSandboxDispatchState(draftId).phase).toBe("idle");
   });
 });

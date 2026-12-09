@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, type SandboxProfileInfo } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -7,6 +7,7 @@ import { BearerConnectionTarget, RelayConnectionTarget } from "../connection/mod
 import {
   findCatalogEnvironmentForSandboxConnection,
   matchSandboxConnectedEnvironment,
+  resolveEffectiveDefaultProfile,
   sandboxNameProblem,
 } from "./sandboxLogic.ts";
 
@@ -148,5 +149,45 @@ describe("matchSandboxConnectedEnvironment", () => {
         new Map([[relayEnv, relayEntry("api-fix")]]),
       ),
     ).toBeNull();
+  });
+});
+
+function profileInfo(name: string, isDefault = false): SandboxProfileInfo {
+  return {
+    name,
+    provider: "modal",
+    sandboxCount: 0,
+    plugins: [],
+    isDefault,
+    source: null,
+    shared: false,
+    hasT3Plugin: false,
+    hasSshPlugin: false,
+    hasTailscalePlugin: false,
+  };
+}
+
+describe("resolveEffectiveDefaultProfile", () => {
+  const profiles = [profileInfo("alpha"), profileInfo("beta", true), profileInfo("gamma")];
+
+  it("prefers a matching client override over statusDefaultProfile and isDefault", () => {
+    expect(resolveEffectiveDefaultProfile(profiles, "beta", "gamma")).toBe("gamma");
+    expect(resolveEffectiveDefaultProfile(profiles, "beta", "  alpha  ")).toBe("alpha");
+  });
+
+  it("falls back to statusDefaultProfile when override is missing, blank, or stale", () => {
+    expect(resolveEffectiveDefaultProfile(profiles, "alpha", null)).toBe("alpha");
+    expect(resolveEffectiveDefaultProfile(profiles, "alpha", "   ")).toBe("alpha");
+    expect(resolveEffectiveDefaultProfile(profiles, "alpha", "removed")).toBe("alpha");
+  });
+
+  it("falls back to profile.isDefault when statusDefaultProfile is null or absent", () => {
+    expect(resolveEffectiveDefaultProfile(profiles, null, null)).toBe("beta");
+    expect(resolveEffectiveDefaultProfile(profiles, "removed", "also-removed")).toBe("beta");
+  });
+
+  it("returns null when profiles list is empty or none match and none are marked isDefault", () => {
+    expect(resolveEffectiveDefaultProfile([], "alpha", "gamma")).toBeNull();
+    expect(resolveEffectiveDefaultProfile([profileInfo("alpha")], null, null)).toBeNull();
   });
 });

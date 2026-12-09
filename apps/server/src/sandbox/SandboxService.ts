@@ -11,6 +11,7 @@ import {
   type SandboxProfileSettingsResult,
   type SandboxRemoveProfileInput,
   type SandboxRemoveTeamMemberInput,
+  type SandboxSetDefaultProfileInput,
   type SandboxSetProfileSettingInput,
   type SandboxEnsureEvent,
   type SandboxEnsureInput,
@@ -60,6 +61,7 @@ import {
   parseProfileListOutput,
   parseSandboxListOutput,
   parseUntrustedRepoConfig,
+  validateProfileName,
   validateSandboxName,
 } from "./SandboxCliParser.ts";
 import { resolveSbxBinary } from "./resolveSbxBinary.ts";
@@ -96,6 +98,9 @@ export interface SandboxServiceShape {
   ) => Effect.Effect<SandboxActionResult, SandboxOperationError>;
   readonly removeProfile: (
     input: SandboxRemoveProfileInput,
+  ) => Effect.Effect<SandboxActionResult, SandboxOperationError>;
+  readonly setDefaultProfile: (
+    input: SandboxSetDefaultProfileInput,
   ) => Effect.Effect<SandboxActionResult, SandboxOperationError>;
   readonly team: (
     input: SandboxTeamInput,
@@ -367,6 +372,41 @@ const make = Effect.gen(function* () {
     return yield* fromControlPlanePromise(() =>
       ControlPlaneSandboxes.removeProfile(controlPlane, input.name),
     );
+  });
+
+  const setDefaultProfile = Effect.fn("SandboxService.setDefaultProfile")(function* (
+    input: SandboxSetDefaultProfileInput,
+  ): Effect.fn.Return<SandboxActionResult, SandboxOperationError> {
+    const name = validateProfileName(input.profile);
+    if (!name) {
+      return yield* new SandboxOperationError({
+        message: `Invalid profile name "${input.profile}".`,
+      });
+    }
+    if (input.controlPlane) {
+      return yield* new SandboxOperationError({
+        message:
+          "A control plane does not store a personal default profile; choose your default in Settings instead.",
+      });
+    }
+    const binary = yield* requireBinary;
+    const cwd = yield* resolveExistingCwd(input.projectCwd);
+    const res = yield* runBuffered(binary, ["profile", "default", name, "--json"], cwd);
+    if (res.exitCode !== 0) {
+      const output = lastMeaningfulLines(`${res.stderr}\n${res.stdout}`).replace(
+        /^sbx(ctl)?:\s*/gm,
+        "",
+      );
+      return yield* new SandboxOperationError({
+        message: output || `Failed to set default sandbox profile "${name}".`,
+      });
+    }
+    return {
+      ok: true,
+      message:
+        lastMeaningfulLines(res.stderr, 1).replace(/^sbx(ctl)?:\s*/gm, "") ||
+        `Default sandbox profile set to "${name}".`,
+    };
   });
 
   const team = Effect.fn("SandboxService.team")(function* (
@@ -1103,6 +1143,7 @@ const make = Effect.gen(function* () {
     setProfileSetting,
     createProfile,
     removeProfile,
+    setDefaultProfile,
     team,
     addTeamMember,
     removeTeamMember,

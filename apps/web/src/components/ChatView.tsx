@@ -813,10 +813,6 @@ export default function ChatView(props: ChatViewProps) {
     const draft = store.getComposerDraft(composerDraftTarget);
     return draft ? composerDraftHasUserContent({ ...draft, prompt: "" }) : false;
   });
-  const composerHasDraftContent = useComposerDraftStore((store) => {
-    const draft = store.getComposerDraft(composerDraftTarget);
-    return draft ? composerDraftHasUserContent(draft) : false;
-  });
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const setDraftSandboxTarget = useComposerDraftStore((store) => store.setDraftSandboxTarget);
@@ -3596,6 +3592,15 @@ export default function ChatView(props: ChatViewProps) {
   });
   const sandboxHostUnavailable =
     sandboxHostEnvironment !== null && sandboxHostEnvironment.connection.phase !== "connected";
+  const canOperateSandboxHost = useEnvironmentScope(
+    sandboxHostEnvironmentId,
+    AuthOrchestrationOperateScope,
+  );
+  const canQueueForSandbox =
+    showSandboxContextControl &&
+    sandboxDispatch.canQueuePrompt &&
+    canOperateSandboxHost &&
+    !sandboxHostUnavailable;
   const effectiveSendEnvironmentUnavailable =
     showSandboxContextControl && sandboxTargetActive
       ? sandboxHostUnavailable
@@ -3698,7 +3703,7 @@ export default function ChatView(props: ChatViewProps) {
       : {}),
     ...(showSandboxContextControl
       ? {
-          sandboxCanQueuePrompt: sandboxDispatch.canQueuePrompt,
+          sandboxCanQueuePrompt: canQueueForSandbox,
           onSendToSandbox: sandboxDispatch.dispatchPromptToSandbox,
         }
       : {}),
@@ -4458,6 +4463,7 @@ export default function ChatView(props: ChatViewProps) {
                               <ChatComposer
                                 canOperateThread={canOperateThread}
                                 allowSendWhileSleeping={allowSendWhileSleeping}
+                                sandboxCanQueuePrompt={canQueueForSandbox}
                                 reportedModelSelection={reportedModelSelection}
                                 multipleModelSelections={multipleModelSelections}
                                 supportsMultipleModels={
@@ -4500,7 +4506,9 @@ export default function ChatView(props: ChatViewProps) {
                                 canResume={canResume && missingWorkspace === null}
                                 isRevertingCheckpoint={isRevertingCheckpoint}
                                 sendDisabledReason={
-                                  !canOperateThread && !allowSendWhileSleeping
+                                  !canOperateThread &&
+                                  !allowSendWhileSleeping &&
+                                  !canQueueForSandbox
                                     ? gt`This connection cannot change threads.`
                                     : ((missingWorkspace && !queuedRunEdit.isEditing
                                         ? gt`Workspace folder missing`
@@ -4706,18 +4714,6 @@ export default function ChatView(props: ChatViewProps) {
                                               targetOverride,
                                             );
                                           }
-                                          const currentDraft = useComposerDraftStore
-                                            .getState()
-                                            .getComposerDraft(composerDraftTarget);
-                                          if (
-                                            promptRef.current.trim().length > 0 ||
-                                            (currentDraft
-                                              ? composerDraftHasUserContent(currentDraft)
-                                              : false)
-                                          ) {
-                                            void onComposerSendStable();
-                                            return;
-                                          }
                                           void sandboxDispatch.launchSandboxNow(effectiveTarget);
                                         },
                                         sandboxLaunchBusy: sandboxDispatch.busy,
@@ -4729,7 +4725,6 @@ export default function ChatView(props: ChatViewProps) {
                                               mode: sandboxDispatch.state.mode,
                                             }
                                           : null,
-                                        sandboxHasDraftContent: composerHasDraftContent,
                                         ...(activeProjectRepoUrl
                                           ? { repoUrl: activeProjectRepoUrl }
                                           : {}),

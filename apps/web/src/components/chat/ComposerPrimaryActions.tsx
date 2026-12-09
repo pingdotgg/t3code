@@ -45,6 +45,7 @@ interface ComposerPrimaryActionsProps {
   compact: boolean;
   canOperateThread: boolean;
   allowSendWhileSleeping?: boolean | undefined;
+  sandboxCanQueuePrompt?: boolean | undefined;
   pendingAction: PendingActionState | null;
   isRunning: boolean;
   canInterrupt: boolean;
@@ -239,6 +240,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   compact,
   canOperateThread,
   allowSendWhileSleeping = false,
+  sandboxCanQueuePrompt = false,
   pendingAction,
   isRunning,
   canInterrupt,
@@ -286,7 +288,8 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     }) === "queue";
   const alternateAction = alternateComposerDispatchAction(followUpBehavior);
   const isSendDisabled =
-    (!canOperateThread && !allowSendWhileSleeping) || sendDisabledReason !== null;
+    (!canOperateThread && !allowSendWhileSleeping && !sandboxCanQueuePrompt) ||
+    sendDisabledReason !== null;
   const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
 
   const renderStopGenerationButton = (insidePendingAction: boolean) => (
@@ -400,15 +403,17 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     ? gt`Resume thread`
     : isEditingQueuedMessage
       ? gt`Update queued message`
-      : allowSendWhileSleeping
-        ? gt`Wake sandbox and send`
-        : compactsBeforeSend
-          ? gt`Compact and send`
-          : isQueuing
-            ? gt`Queue message`
-            : isRunning
-              ? gt`Steer message`
-              : gt`Submit message`;
+      : sandboxCanQueuePrompt
+        ? gt`Queue message for sandbox`
+        : allowSendWhileSleeping
+          ? gt`Wake sandbox and send`
+          : compactsBeforeSend
+            ? gt`Compact and send`
+            : isQueuing
+              ? gt`Queue message`
+              : isRunning
+                ? gt`Steer message`
+                : gt`Submit message`;
   const submitStatus = isEnvironmentUnavailable
     ? gt`Environment disconnected`
     : isSendHeld
@@ -477,7 +482,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         <PlayIcon className="size-4 fill-current" aria-hidden="true" />
       ) : isEditingQueuedMessage ? (
         <CheckIcon className="size-4" aria-hidden="true" />
-      ) : isRunning && isQueuing ? (
+      ) : sandboxCanQueuePrompt || (isRunning && isQueuing) ? (
         <ListPlusIcon className="size-4" aria-hidden="true" />
       ) : isRunning ? (
         <CornerUpRightIcon className="size-4" aria-hidden="true" />

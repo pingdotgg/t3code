@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   rankSandboxesForProject,
+  resolveEffectiveDefaultProfile,
   resolveEffectiveProfile,
 } from "@t3tools/client-runtime/state/sandbox-logic";
 import type { SandboxEnsureInput } from "@t3tools/contracts";
@@ -46,7 +47,7 @@ export function NewTaskSandboxSection(props: { readonly onPicked: () => void }) 
   const m = useMessages();
   const flow = useNewTaskFlow();
   const preferred = useSandboxHost();
-  const { sandboxEnvironments } = useSandboxPreferences();
+  const { sandboxEnvironments, defaultProfileOverride } = useSandboxPreferences();
   // The draft's own machine knows the project's sandbox settings, so it hosts when it can. With
   // a control plane set, this device asks it directly, and the machine only names the project.
   const direct = isControlPlaneSandboxHost(preferred.host?.environmentId);
@@ -78,7 +79,12 @@ export function NewTaskSandboxSection(props: { readonly onPicked: () => void }) 
     sourceProject?.repositoryIdentity?.origin?.remoteUrl ??
     sourceProject?.repositoryIdentity?.locator.remoteUrl ??
     null;
-  const profile = resolveEffectiveProfile(profiles, defaultProfile);
+  const effectiveDefaultProfile = resolveEffectiveDefaultProfile(
+    profiles,
+    defaultProfile,
+    defaultProfileOverride,
+  );
+  const profile = resolveEffectiveProfile(profiles, effectiveDefaultProfile);
   const ranked = rankSandboxesForProject({ sandboxes, projectRepoUrl: repo });
   const disabled = !actions.canOperate || actions.busy || flow.switchingToEnvironmentId !== null;
 

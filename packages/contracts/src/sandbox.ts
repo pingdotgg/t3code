@@ -251,6 +251,14 @@ export const SandboxRemoveProfileInput = Schema.Struct({
 });
 export type SandboxRemoveProfileInput = typeof SandboxRemoveProfileInput.Type;
 
+/** Make a local profile the default (`sbx profile default NAME`). */
+export const SandboxSetDefaultProfileInput = Schema.Struct({
+  profile: Schema.String,
+  projectCwd: Schema.optional(Schema.String),
+  controlPlane: Schema.optional(SandboxControlPlane),
+});
+export type SandboxSetDefaultProfileInput = typeof SandboxSetDefaultProfileInput.Type;
+
 /** Someone who may sign in to a control plane (`sbx team ls`). */
 export const SandboxTeamMember = Schema.Struct({
   email: Schema.String,

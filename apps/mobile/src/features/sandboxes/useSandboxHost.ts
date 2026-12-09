@@ -11,8 +11,15 @@ import { resolveSandboxHost } from "./sandbox-presentation";
 export function useSandboxPreferences() {
   const preferences = useAtomValue(mobilePreferencesAtom);
   const saved = AsyncResult.isSuccess(preferences) ? preferences.value : {};
+  const controlPlaneUrl = saved.sandboxControlPlaneUrl ?? "";
+  const defaultProfile = saved.sandboxDefaultProfile ?? "";
   return {
-    controlPlaneUrl: saved.sandboxControlPlaneUrl ?? "",
+    controlPlaneUrl,
+    defaultProfile,
+    defaultProfileOverride:
+      normalizeSandboxControlPlaneUrl(controlPlaneUrl) !== null
+        ? defaultProfile.trim() || null
+        : null,
     hostEnvironmentId: saved.sandboxHostEnvironmentId,
     sandboxEnvironments: saved.sandboxEnvironments ?? {},
   };

@@ -15,10 +15,13 @@ const { Children, mocks } = vi.hoisted(() => ({
     connectAll: vi.fn(),
     sleep: vi.fn(),
     remove: vi.fn(),
+    setDefaultProfile: vi.fn(),
+    savePreferences: vi.fn(),
     forget: vi.fn(),
     live: null as { environmentId: string; project: { id: string } } | null,
     host: null as { environmentId: string; label: string; displayUrl: string | null } | null,
     controlPlaneUrl: "",
+    defaultProfileOverride: null as string | null,
     status: { data: null as unknown, error: null as string | null, isPending: false },
   },
 }));
@@ -105,7 +108,9 @@ vi.mock("../../state/entities", () => ({ useThreadShells: () => [] }));
 vi.mock("../../state/environments", () => ({
   useEnvironments: () => ({ presentationById: new Map() }),
 }));
-vi.mock("../../state/preferences", () => ({ saveMobilePreferences: { run: vi.fn() } }));
+vi.mock("../../state/preferences", () => ({
+  saveMobilePreferences: { run: mocks.savePreferences },
+}));
 vi.mock("../../state/query", () => ({ useEnvironmentQuery: () => mocks.status }));
 vi.mock("../../state/sandbox", async () => {
   const { Atom, AsyncResult } = await import("effect/reactivity");
@@ -128,6 +133,10 @@ vi.mock("../../state/sandbox", async () => {
     },
     sandboxEnvironment: {
       syncSessions: { run: vi.fn() },
+      setDefaultProfile: {
+        run: mocks.setDefaultProfile,
+        permissionAtom: () => Atom.make(true),
+      },
     },
   };
 });
@@ -185,6 +194,8 @@ vi.mock("./useSandboxHost", () => ({
   useSandboxHost: () => ({ host: mocks.host, candidates: mocks.host ? [mocks.host] : [] }),
   useSandboxPreferences: () => ({
     controlPlaneUrl: mocks.controlPlaneUrl,
+    defaultProfile: mocks.defaultProfileOverride ?? "",
+    defaultProfileOverride: mocks.defaultProfileOverride,
     hostEnvironmentId: undefined,
     sandboxEnvironments: {},
   }),
@@ -251,9 +262,15 @@ describe("SandboxesRouteScreen", () => {
     mocks.live = null;
     mocks.host = { environmentId: hostId, label: "MacBook", displayUrl: null };
     mocks.controlPlaneUrl = "";
+    mocks.defaultProfileOverride = null;
     mocks.status = { data: status(), error: null, isPending: false };
     mocks.sleep.mockResolvedValue({ _tag: "Success", value: { ok: true, message: "" } });
     mocks.remove.mockResolvedValue({ _tag: "Success", value: { ok: true, message: "" } });
+    mocks.setDefaultProfile.mockResolvedValue({
+      _tag: "Success",
+      value: { ok: true, message: "" },
+    });
+    mocks.savePreferences.mockResolvedValue({ _tag: "Success", value: undefined });
     container = document.createElement("div");
     root = createRoot(container);
   });
@@ -408,5 +425,97 @@ describe("SandboxesRouteScreen", () => {
       hostEnvironmentId: CONTROL_PLANE_SANDBOX_HOST,
       rpcInput: { mode: "existing", name: "docs", profile: "team" },
     });
+  });
+
+  it("sets the local default profile via host RPC when multiple profiles exist", async () => {
+    mocks.status = {
+      data: status({
+        defaultProfile: "team",
+        profiles: [
+          {
+            name: "team",
+            provider: "modal",
+            sandboxCount: 2,
+            plugins: [],
+            isDefault: true,
+            source: null,
+            shared: false,
+            hasT3Plugin: true,
+            hasSshPlugin: false,
+            hasTailscalePlugin: false,
+          },
+          {
+            name: "gpu",
+            provider: "exe",
+            sandboxCount: 0,
+            plugins: [],
+            isDefault: false,
+            source: null,
+            shared: false,
+            hasT3Plugin: true,
+            hasSshPlugin: false,
+            hasTailscalePlugin: false,
+          },
+        ],
+      }),
+      error: null,
+      isPending: false,
+    };
+    await render();
+    await press("gpu");
+    expect(mocks.setDefaultProfile).toHaveBeenCalledWith({
+      environmentId: hostId,
+      input: { profile: "gpu" },
+    });
+  });
+
+  it("saves or resets the device default profile preference in control-plane mode", async () => {
+    mocks.controlPlaneUrl = "https://sbx.example.com";
+    mocks.host = {
+      environmentId: CONTROL_PLANE_SANDBOX_HOST,
+      label: "sbx.example.com",
+      displayUrl: "https://sbx.example.com",
+    };
+    mocks.status = {
+      data: status({
+        defaultProfile: "team",
+        profiles: [
+          {
+            name: "team",
+            provider: "modal",
+            sandboxCount: 2,
+            plugins: [],
+            isDefault: true,
+            source: null,
+            shared: true,
+            hasT3Plugin: true,
+            hasSshPlugin: false,
+            hasTailscalePlugin: false,
+          },
+          {
+            name: "gpu",
+            provider: "exe",
+            sandboxCount: 0,
+            plugins: [],
+            isDefault: false,
+            source: null,
+            shared: true,
+            hasT3Plugin: true,
+            hasSshPlugin: false,
+            hasTailscalePlugin: false,
+          },
+        ],
+      }),
+      error: null,
+      isPending: false,
+    };
+    await render();
+    await press("gpu");
+    expect(mocks.savePreferences).toHaveBeenCalledWith({ sandboxDefaultProfile: "gpu" });
+
+    mocks.defaultProfileOverride = "gpu";
+    await render();
+    await press("Control plane default");
+    expect(mocks.savePreferences).toHaveBeenCalledWith({ sandboxDefaultProfile: "" });
   });
 });

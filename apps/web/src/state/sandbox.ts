@@ -45,6 +45,7 @@ import {
   type SandboxProfileSettingsInput,
   type SandboxRemoveProfileInput,
   type SandboxRemoveTeamMemberInput,
+  type SandboxSetDefaultProfileInput,
   type SandboxSetProfileSettingInput,
   type SandboxStatusInput,
   type SandboxStatusResult,
@@ -67,7 +68,7 @@ import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { environmentCatalog } from "../connection/catalog";
 import { connectPairing, connectSshEnvironment } from "../connection/onboarding";
 import { connectionAtomRuntime } from "../connection/runtime";
-import { getClientSettings, updateClientSettings } from "../hooks/useSettings";
+import { getClientSettings, updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { m } from "../i18n/messages";
 import { newProjectId } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -421,6 +422,30 @@ function bumpSandboxStatusRevision(
   registry.update(sandboxStatusRevisionAtom(environmentId), (n) => n + 1);
 }
 
+function resolveSandboxDefaultProfileOverride(settings: {
+  readonly sandboxControlPlaneUrl: string;
+  readonly sandboxDefaultProfile: string;
+}): string | null {
+  if (settings.sandboxControlPlaneUrl.trim().length === 0) {
+    return null;
+  }
+  const profile = settings.sandboxDefaultProfile.trim();
+  return profile.length > 0 ? profile : null;
+}
+
+export function useSandboxDefaultProfileOverride(): string | null {
+  const sandboxControlPlaneUrl = useClientSettings((settings) => settings.sandboxControlPlaneUrl);
+  const sandboxDefaultProfile = useClientSettings((settings) => settings.sandboxDefaultProfile);
+  return resolveSandboxDefaultProfileOverride({
+    sandboxControlPlaneUrl,
+    sandboxDefaultProfile,
+  });
+}
+
+export function readSandboxDefaultProfileOverride(): string | null {
+  return resolveSandboxDefaultProfileOverride(getClientSettings());
+}
+
 export function invalidateSandboxStatus(environmentId: EnvironmentId, forceRefresh = false): void {
   bumpSandboxStatusRevision(appAtomRegistry, environmentId, forceRefresh);
 }
@@ -574,6 +599,16 @@ export const sandboxEnvironment = {
       controlPlaneEffect(input).pipe(
         Effect.flatMap((payload) => requestGuarded(WS_METHODS.sandboxRemoveProfile, payload)),
       ),
+    onSuccess: (target, registry) =>
+      Effect.sync(() => {
+        bumpSandboxStatusRevision(registry, target.environmentId, true);
+      }),
+  }),
+  setDefaultProfile: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "sandbox:set-default-profile",
+    tag: WS_METHODS.sandboxSetDefaultProfile,
+    execute: (input: SandboxSetDefaultProfileInput) =>
+      requestGuarded(WS_METHODS.sandboxSetDefaultProfile, input),
     onSuccess: (target, registry) =>
       Effect.sync(() => {
         bumpSandboxStatusRevision(registry, target.environmentId, true);

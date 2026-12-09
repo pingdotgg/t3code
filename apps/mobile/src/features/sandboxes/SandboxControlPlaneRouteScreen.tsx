@@ -5,6 +5,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { normalizeSandboxControlPlaneUrl } from "@t3tools/client-runtime/state/sandbox";
+import { resolveEffectiveDefaultProfile } from "@t3tools/client-runtime/state/sandbox-logic";
 import type { EnvironmentId, SandboxProfileInfo, SandboxProfileSetting } from "@t3tools/contracts";
 import { validateProfileName } from "@t3tools/shared/sandbox/cliParser";
 import { AsyncResult } from "effect/reactivity";
@@ -47,19 +48,26 @@ export function SandboxControlPlaneRouteScreen() {
   const insets = useSafeAreaInsets();
   const { host } = useSandboxHost();
   const hostId = host?.environmentId ?? null;
-  const { controlPlaneUrl } = useSandboxPreferences();
+  const { controlPlaneUrl, defaultProfileOverride } = useSandboxPreferences();
   const saved = normalizeSandboxControlPlaneUrl(controlPlaneUrl);
   const savePreferences = useAtomCommand(saveMobilePreferences);
   // Null until edited, so an address that loads or changes elsewhere still shows.
   const [draft, setDraft] = useState<string | null>(null);
   const status = useSandboxStatus(saved === null ? null : hostId);
+  const effectiveDefaultProfile = status.data
+    ? resolveEffectiveDefaultProfile(
+        status.data.profiles,
+        status.data.defaultProfile,
+        defaultProfileOverride,
+      )
+    : null;
 
   const commit = async () => {
     if (draft === null) return;
     const next = normalizeSandboxControlPlaneUrl(draft);
     setDraft(null);
     if (next === saved) return;
-    await savePreferences({ sandboxControlPlaneUrl: next ?? "" });
+    await savePreferences({ sandboxControlPlaneUrl: next ?? "", sandboxDefaultProfile: "" });
     if (hostId !== null) invalidateSandboxStatus(hostId, true);
     // Set, this device asks the control plane itself; read it anew at its new address.
     invalidateSandboxStatus(CONTROL_PLANE_SANDBOX_HOST);
@@ -118,11 +126,7 @@ export function SandboxControlPlaneRouteScreen() {
                       key={profile.name}
                       label={profile.name}
                       description={profile.provider}
-                      detail={
-                        profile.isDefault || profile.name === status.data?.defaultProfile
-                          ? gt`Default`
-                          : undefined
-                      }
+                      detail={profile.name === effectiveDefaultProfile ? gt`Default` : undefined}
                       onPress={() =>
                         navigation.navigate("SettingsSandboxProfile", { profile: profile.name })
                       }
@@ -568,12 +572,24 @@ export function SandboxProfileRouteScreen({
   const { host } = useSandboxHost();
   const hostId = host?.environmentId ?? null;
   const profile = route.params.profile;
+  const { defaultProfileOverride } = useSandboxPreferences();
+  const status = useSandboxStatus(hostId);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
   const settings = useSandboxProfileSettings(hostId, profile);
   const removeProfile = useAtomCommand(sandboxHostCommands.removeProfile, {
     label: "sandbox remove profile",
     reportFailure: false,
   });
   const canRemove = useAtomValue(sandboxHostCommands.removeProfile.permissionAtom(hostId));
+  const effectiveDefaultProfile = status.data
+    ? resolveEffectiveDefaultProfile(
+        status.data.profiles,
+        status.data.defaultProfile,
+        defaultProfileOverride,
+      )
+    : null;
+  const isEffectiveDefault = profile === effectiveDefaultProfile;
+  const hasDefaultOverride = defaultProfileOverride === profile;
   const all = settings.data?.settings ?? [];
   const stored = settings.data?.stored === true;
   const isAdmin = settings.data?.admin === true;
@@ -612,6 +628,9 @@ export function SandboxProfileRouteScreen({
               if (!result.value.ok) {
                 Dialog.alert(gt`Could not remove profile`, result.value.message);
                 return;
+              }
+              if (defaultProfileOverride === profile) {
+                await savePreferences({ sandboxDefaultProfile: "" });
               }
               if (navigation.canGoBack()) navigation.goBack();
             })();
@@ -709,6 +728,23 @@ export function SandboxProfileRouteScreen({
                 </Text>
               </View>
             ))}
+          </SettingsSection>
+        ) : null}
+        {!isEffectiveDefault ? (
+          <SettingsSection>
+            <ListActionRow
+              icon="star"
+              label={gt`Set as default profile`}
+              onPress={() => void savePreferences({ sandboxDefaultProfile: profile })}
+            />
+          </SettingsSection>
+        ) : hasDefaultOverride ? (
+          <SettingsSection>
+            <ListActionRow
+              icon="arrow.uturn.backward"
+              label={gt`Use control plane default`}
+              onPress={() => void savePreferences({ sandboxDefaultProfile: "" })}
+            />
           </SettingsSection>
         ) : null}
         {hostId !== null && stored && team.length > 0 ? (

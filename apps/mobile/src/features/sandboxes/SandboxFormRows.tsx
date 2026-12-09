@@ -58,6 +58,7 @@ export function MenuSelectRow(props: {
   readonly actions: MenuAction[];
   readonly onSelect: (id: string) => void;
   readonly borderTop?: boolean;
+  readonly disabled?: boolean;
 }) {
   const gt = useGT();
   const className = cn(ROW_CLASS_NAME, props.borderTop && "border-t border-border-subtle");
@@ -75,7 +76,9 @@ export function MenuSelectRow(props: {
       </Text>
     </>
   );
-  if (props.actions.length < 2) return <View className={className}>{content}</View>;
+  if (props.disabled || props.actions.length < 2) {
+    return <View className={cn(className, props.disabled && "opacity-50")}>{content}</View>;
+  }
   return (
     <Menu
       actions={props.actions}

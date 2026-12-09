@@ -38,6 +38,7 @@ import type { DraftSandboxTarget } from "../composerDraftStore";
 import { isConfirmDialogActive } from "../confirmDialog";
 import { environmentCatalog } from "../connection/catalog";
 import type { AddProjectTarget } from "../hooks/useAddProjectTargets";
+import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { m } from "../i18n/messages";
 import { shortcutLabelForCommand } from "../keybindings";
 import { readLocalApi } from "../localApi";
@@ -46,6 +47,7 @@ import {
   matchSandboxConnectedEnvironment,
   sandboxEnvironment,
   useLastCreatedSandboxName,
+  useSandboxDefaultProfileOverride,
   useSandboxSleepStates,
 } from "../state/sandbox";
 import {
@@ -65,6 +67,7 @@ import {
   rankSandboxesForProject,
   repoMatchesSandbox,
   resolveDefaultRunTargetPanelView,
+  resolveEffectiveDefaultProfile,
   resolveEffectiveProfile,
   resolveRunTargetTriggerSummary,
   resolveSandboxLaunchTriggerLabel,
@@ -110,7 +113,6 @@ export interface BranchToolbarRunTargetSelectorProps {
   readonly onLaunchNow?: ((targetOverride?: DraftSandboxTarget) => void) | undefined;
   readonly launchBusy?: boolean | undefined;
   readonly launchState?: SandboxLaunchTriggerState | null | undefined;
-  readonly hasDraftContent?: boolean | undefined;
   readonly disabled?: boolean | undefined;
   readonly onComposerFocusRequest?: (() => void) | undefined;
   readonly displayMode?: "toolbar" | "panel" | undefined;
@@ -136,7 +138,6 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
   onLaunchNow,
   launchBusy = false,
   launchState = null,
-  hasDraftContent = false,
   disabled = false,
   onComposerFocusRequest,
   displayMode = "toolbar",
@@ -172,10 +173,25 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
   const sleepSandbox = useAtomCommand(sandboxEnvironment.sleep, { reportFailure: false });
   const removeSandbox = useAtomCommand(sandboxEnvironment.remove, { reportFailure: false });
   const trustRepo = useAtomCommand(sandboxEnvironment.trustRepo, { reportFailure: false });
+  const setDefaultProfile = useAtomCommand(sandboxEnvironment.setDefaultProfile, {
+    reportFailure: false,
+  });
+  const canSetLocalDefault = useAtomValue(
+    sandboxEnvironment.setDefaultProfile.permissionAtom(sandboxHostEnvironmentId),
+  );
+  const [savingDefaultProfile, setSavingDefaultProfile] = useState(false);
+  const defaultProfileOverride = useSandboxDefaultProfileOverride();
+  const hasControlPlane = useClientSettings(
+    (settings) => settings.sandboxControlPlaneUrl.trim().length > 0,
+  );
 
   const profiles = statusData?.profiles ?? [];
   const sandboxes = statusData?.sandboxes ?? [];
-  const defaultProfile = statusData?.defaultProfile ?? null;
+  const defaultProfile = resolveEffectiveDefaultProfile(
+    profiles,
+    statusData?.defaultProfile ?? null,
+    defaultProfileOverride,
+  );
   const effectiveProfile = resolveEffectiveProfile(profiles, defaultProfile, target.profile);
   const selectedProfileInfo = profiles.find((profile) => profile.name === effectiveProfile) ?? null;
 
@@ -504,6 +520,35 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
     }
     if (target.mode === "existing" && target.sandboxName === sandbox.name) {
       onChange({ mode: "local" });
+    }
+  };
+
+  const handleSetDefaultProfile = async (profileName: string) => {
+    if (savingDefaultProfile) return;
+    if (hasControlPlane) {
+      setSavingDefaultProfile(true);
+      await updateClientSettings({ sandboxDefaultProfile: profileName });
+      setSavingDefaultProfile(false);
+      return;
+    }
+    if (!canSetLocalDefault) return;
+    setSavingDefaultProfile(true);
+    const result = await setDefaultProfile({
+      environmentId: sandboxHostEnvironmentId,
+      input: {
+        profile: profileName,
+        ...(projectCwd ? { projectCwd } : {}),
+      },
+    });
+    setSavingDefaultProfile(false);
+    if (result._tag === "Failure") {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not set default profile`,
+          description: thrownErrorMessage(squashAtomCommandFailure(result), messages) ?? undefined,
+        }),
+      );
     }
   };
 
@@ -983,14 +1028,11 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                           onClick={() => {
                             setOpen(false);
                             onLaunchNow();
+                            onComposerFocusRequest?.();
                           }}
                         >
                           <PlayIcon className="size-3" aria-hidden="true" />
-                          {launchBusy
-                            ? gt`Connecting…`
-                            : hasDraftContent
-                              ? gt`Connect & send`
-                              : gt`Connect & open`}
+                          {launchBusy ? gt`Connecting…` : gt`Connect now`}
                         </Button>
                       </div>
                     ) : null}
@@ -1004,9 +1046,36 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
 
               <div className="flex flex-col gap-1">
                 <div className="flex items-center justify-between gap-2">
-                  <label className="font-medium text-2xs text-muted-foreground">
-                    <T>Profile</T>
-                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <label className="font-medium text-2xs text-muted-foreground">
+                      <T>Profile</T>
+                    </label>
+                    {selectedProfileInfo &&
+                    !selectedProfileInfo.error &&
+                    effectiveProfile &&
+                    effectiveProfile !== defaultProfile &&
+                    (hasControlPlane || canSetLocalDefault) ? (
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        disabled={savingDefaultProfile}
+                        onClick={() => void handleSetDefaultProfile(effectiveProfile)}
+                      >
+                        <T>Set as default</T>
+                      </Button>
+                    ) : hasControlPlane &&
+                      defaultProfileOverride !== null &&
+                      effectiveProfile === defaultProfileOverride ? (
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        disabled={savingDefaultProfile}
+                        onClick={() => void updateClientSettings({ sandboxDefaultProfile: "" })}
+                      >
+                        <T>Reset default</T>
+                      </Button>
+                    ) : null}
+                  </div>
                   {selectedProfileInfo ? (
                     <div className="flex flex-wrap items-center gap-1">
                       <Badge size="sm" variant="outline">
@@ -1047,7 +1116,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                           <span className="flex items-center justify-between gap-2">
                             <span className="truncate font-medium">{profile.name}</span>
                             <span className="text-2xs text-muted-foreground">
-                              {profile.isDefault
+                              {profile.name === defaultProfile
                                 ? gt`${{ provider: profile.provider }} · default`
                                 : profile.provider}
                             </span>
@@ -1172,11 +1241,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
               {onLaunchNow ? (
                 <div className="flex items-center justify-between gap-2 pt-0.5">
                   <span className="text-2xs text-muted-foreground">
-                    {hasDraftContent ? (
-                      <T>Creates sandbox and sends your prompt.</T>
-                    ) : (
-                      <T>Starts on send, or pre-warm now.</T>
-                    )}
+                    <T>Starts on send, or pre-warm now.</T>
                   </span>
                   <div className="flex shrink-0 items-center gap-1.5">
                     {target.mode !== "new" ? (
@@ -1202,14 +1267,11 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                         onChange(nextTarget);
                         setOpen(false);
                         onLaunchNow(nextTarget);
+                        onComposerFocusRequest?.();
                       }}
                     >
                       <PlayIcon className="size-3" aria-hidden="true" />
-                      {launchBusy
-                        ? gt`Launching…`
-                        : hasDraftContent
-                          ? gt`Launch & send`
-                          : gt`Launch now`}
+                      {launchBusy ? gt`Launching…` : gt`Launch now`}
                     </Button>
                   </div>
                 </div>

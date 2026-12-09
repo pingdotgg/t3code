@@ -12110,6 +12110,8 @@
   "3808a7f514fcb30a": "A change here updates this profile for everyone, from their next sandbox on. Reset restores the control plane's defaults.",
   "3257082a81537680": "A change here applies to everyone who uses this profile, from their next sandbox on. Reset puts back what the profile's config file says.",
   "2a2747d2042a873c": "Recent team changes",
+  "4b617a2cf5904cfa": "Set as default profile",
+  "7f3582d7f8af6f55": "Use control plane default",
   "f49e36698fbde6b1": "Remove profile",
   "6957e05b2d9d78f3": "yours",
   "5f143a145763508f": "profile",
@@ -12158,6 +12160,8 @@
   "c92083a7ecb2de41": "Sandboxes are managed through a connected environment. Connect your computer, then come back here.",
   "f23b399f584c9f2c": "Search sandboxes",
   "c28f6f46000ec2b3": "Clear sandbox search",
+  "621084d78ed5589e": "Could not set default profile",
+  "8e34ab913fc0d839": "sbx rejected the default profile.",
   "3be138755f6c4fa3": "Could not sync sessions",
   "1b8575f68cffd90d": "Shared sessions",
   "ec84a10f17acbc3f": ["Shared sessions are not turned on for ", ["host"], "."],
@@ -12212,6 +12216,11 @@
       }
     ]
   ],
+  "2f738945c3fef0a8": "Default profile",
+  "a1d2775efd66601b": ["Control plane (", ["profile"], ")"],
+  "d29f134184d3b261": "Control plane default",
+  "ba30007427030d21": "None",
+  "31f6640060479991": ["Currently ", ["profile"]],
   "7af0441a9655e8f1": "A control plane makes and runs sandboxes for your team, so no machine of yours needs sbxctl or cloud credentials.",
   "8353ba60651988db": ["Actions for ", ["sandbox"]],
   "eff128fb07354e6d": [
@@ -12679,6 +12688,7 @@
   "71f9ecae9e2b676f": "co-authors",
   "b97458947ebf9019": "clone into host folders",
   "050c51bbff65cd50": "sandbox",
+  "095a39744fabb805": "default profile",
   "a56ab7a545764e8d": "control plane",
   "94af70fb6bf74932": "cloud machines",
   "862ab100e564d98c": "shared sessions",

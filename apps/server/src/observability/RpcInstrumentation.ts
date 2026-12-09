@@ -244,6 +244,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.sandboxSetProfileSetting]: "sandbox",
   [WS_METHODS.sandboxCreateProfile]: "sandbox",
   [WS_METHODS.sandboxRemoveProfile]: "sandbox",
+  [WS_METHODS.sandboxSetDefaultProfile]: "sandbox",
   [WS_METHODS.sandboxTeam]: "sandbox",
   [WS_METHODS.sandboxAddTeamMember]: "sandbox",
   [WS_METHODS.sandboxRemoveTeamMember]: "sandbox",

@@ -438,6 +438,7 @@ export interface ChatComposerProps {
   environmentId: EnvironmentId;
   canOperateThread: boolean;
   allowSendWhileSleeping?: boolean | undefined;
+  sandboxCanQueuePrompt?: boolean | undefined;
   attachmentUploadsCapabilityKnown: boolean;
   supportsAttachmentUploads: boolean;
   supportsQuestionAttachments: boolean;
@@ -630,6 +631,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     environmentId,
     canOperateThread,
     allowSendWhileSleeping = false,
+    sandboxCanQueuePrompt = false,
     attachmentUploadsCapabilityKnown,
     supportsAttachmentUploads,
     supportsQuestionAttachments,
@@ -1469,8 +1471,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     !composerDraftHasUserContent(composerDraft) &&
     !messageHasPreparingImages &&
     !isEditingQueuedMessage;
-  const effectiveNoProviderAvailable = allowSendWhileSleeping ? false : noProviderAvailable;
-  const effectiveEnvironmentUnavailable = allowSendWhileSleeping
+  const bypassLocalEnvironmentChecks = allowSendWhileSleeping || sandboxCanQueuePrompt;
+  const effectiveNoProviderAvailable = bypassLocalEnvironmentChecks ? false : noProviderAvailable;
+  const effectiveEnvironmentUnavailable = bypassLocalEnvironmentChecks
     ? false
     : environmentUnavailable !== null;
   const collapsedComposerPrimaryActionDisabled =
@@ -1486,11 +1489,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ? gt`Sending when ready`
     : showResumeAction
       ? gt`Resume thread`
-      : allowSendWhileSleeping
-        ? gt`Wake sandbox and send`
-        : props.resumeCompactionTokens !== null && !props.keepFullHistory
-          ? gt`Open composer to compact and send`
-          : gt`Send message`;
+      : sandboxCanQueuePrompt
+        ? gt`Queue message for sandbox`
+        : allowSendWhileSleeping
+          ? gt`Wake sandbox and send`
+          : props.resumeCompactionTokens !== null && !props.keepFullHistory
+            ? gt`Open composer to compact and send`
+            : gt`Send message`;
   const showMobilePendingAnswerActions =
     isMobileViewport && !isComposerCollapsedMobile && pendingPrimaryAction !== null;
 
@@ -2559,7 +2564,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     if (
       submissionBlocked ||
-      (!allowSendWhileSleeping &&
+      (!bypassLocalEnvironmentChecks &&
         !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
     ) {
       event?.preventDefault();
@@ -4558,7 +4563,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                               : gt`Type your own answer, or leave this blank to use the selected option`
                           : projectSelectionRequired
                             ? gt`Choose a project above to start a thread`
-                            : showProviderUnavailable && !allowSendWhileSleeping
+                            : showProviderUnavailable && !bypassLocalEnvironmentChecks
                               ? gt`Enable a provider in Settings to send a message`
                               : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
                     }
@@ -4683,6 +4688,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     compact={isComposerPrimaryActionsCompact}
                     canOperateThread={canOperateThread}
                     allowSendWhileSleeping={allowSendWhileSleeping}
+                    sandboxCanQueuePrompt={sandboxCanQueuePrompt}
                     pendingAction={pendingPrimaryAction}
                     isRunning={(phase === "running" || phase === "connecting") && !draftRunsLocally}
                     canInterrupt={canInterrupt}

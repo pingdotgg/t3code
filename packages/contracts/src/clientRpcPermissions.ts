@@ -119,6 +119,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.sandboxSetProfileSetting]: AuthOrchestrationOperateScope,
   [WS_METHODS.sandboxCreateProfile]: AuthOrchestrationOperateScope,
   [WS_METHODS.sandboxRemoveProfile]: AuthOrchestrationOperateScope,
+  [WS_METHODS.sandboxSetDefaultProfile]: AuthOrchestrationOperateScope,
   [WS_METHODS.sandboxAddTeamMember]: AuthOrchestrationOperateScope,
   [WS_METHODS.sandboxRemoveTeamMember]: AuthOrchestrationOperateScope,
   // This server's sign-in to a control plane: what every sandbox request from here runs as.

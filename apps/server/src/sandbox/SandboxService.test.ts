@@ -555,4 +555,78 @@ fi
         assert.isFalse(logged.includes("<--base-image>"));
       }),
   );
+
+  it.effect(
+    "setDefaultProfile invokes sbx profile default, validates profile names, and rejects control planes",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tempDir = yield* fs.makeTempDirectoryScoped();
+        const projectDir = path.join(tempDir, "repo");
+        yield* fs.makeDirectory(projectDir, { recursive: true });
+        const argsLog = path.join(tempDir, "default-args.log");
+        const fakeSbx = path.join(tempDir, "sbx");
+        yield* fs.writeFileString(
+          fakeSbx,
+          `#!/bin/sh
+for arg in "$@"; do
+  printf '<%s>\n' "$arg" >> "${argsLog}"
+done
+if [ "$3" = "missing" ]; then
+  printf '%s\n' 'sbx: no profile called missing (see \`sbx profile ls\`)' >&2
+  exit 1
+fi
+echo "sbx: default profile is now $3" >&2
+printf '{"defaultProfile":"%s","changed":true}\n' "$3"
+`,
+        );
+        yield* fs.chmod(fakeSbx, 0o755);
+
+        const sandbox = yield* SandboxService;
+        const env = { PATH: tempDir, SBX_BIN: fakeSbx };
+
+        const ok = yield* sandbox
+          .setDefaultProfile({ profile: "work", projectCwd: projectDir })
+          .pipe(
+            Effect.provideService(HostProcess.HomeDirectory, tempDir),
+            Effect.provideService(HostProcess.Environment, env),
+          );
+        assert.equal(ok.ok, true);
+        assert.equal(ok.message, "default profile is now work");
+
+        const logged = yield* fs.readFileString(argsLog);
+        assert.include(logged, "<profile>\n<default>\n<work>\n<--json>");
+
+        const invalidName = yield* sandbox
+          .setDefaultProfile({ profile: "Bad Name" })
+          .pipe(
+            Effect.flip,
+            Effect.provideService(HostProcess.HomeDirectory, tempDir),
+            Effect.provideService(HostProcess.Environment, env),
+          );
+        assert.include(invalidName.message, "Invalid profile name");
+
+        const controlPlaneRejected = yield* sandbox
+          .setDefaultProfile({
+            profile: "work",
+            controlPlane: { url: "https://sbx.example.com" },
+          })
+          .pipe(
+            Effect.flip,
+            Effect.provideService(HostProcess.HomeDirectory, tempDir),
+            Effect.provideService(HostProcess.Environment, env),
+          );
+        assert.include(controlPlaneRejected.message, "control plane");
+
+        const cliFailed = yield* sandbox
+          .setDefaultProfile({ profile: "missing", projectCwd: projectDir })
+          .pipe(
+            Effect.flip,
+            Effect.provideService(HostProcess.HomeDirectory, tempDir),
+            Effect.provideService(HostProcess.Environment, env),
+          );
+        assert.equal(cliFailed.message, "no profile called missing (see `sbx profile ls`)");
+      }),
+  );
 });

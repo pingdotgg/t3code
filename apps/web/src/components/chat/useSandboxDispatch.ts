@@ -46,6 +46,7 @@ import {
   connectAndPrepareSandboxEnvironment,
   isSandboxCancelledError,
   type PreparedSandboxWorkspace,
+  readSandboxDefaultProfileOverride,
   SandboxCancelledError,
   streamSandboxEnsure,
   tryReuseConnectedSandboxWorkspace,
@@ -381,12 +382,15 @@ async function ensureAndPrepareSandbox(input: {
           resolveSandboxTargetExplicitBranch(sandboxTarget, currentBranch),
         )
       : null;
+  const resolvedProfile =
+    sandboxTarget.profile ||
+    (sandboxTarget.mode === "new" ? readSandboxDefaultProfileOverride() : null);
   const ensureEvent = await streamSandboxEnsure({
     environmentId,
     rpcInput: {
       mode: sandboxTarget.mode,
       ...(sandboxTarget.sandboxName ? { name: sandboxTarget.sandboxName } : {}),
-      ...(sandboxTarget.profile ? { profile: sandboxTarget.profile } : {}),
+      ...(resolvedProfile ? { profile: resolvedProfile } : {}),
       ...(sandboxTarget.mode === "new" && (sandboxTarget.repoUrl ?? repoUrl)
         ? { repo: sandboxTarget.repoUrl ?? repoUrl }
         : {}),

@@ -39,7 +39,7 @@ import { isElectron } from "~/env";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { m } from "~/i18n/messages";
-import { useClientSettings } from "~/hooks/useSettings";
+import { updateClientSettings, useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
 import { readLocalApi } from "~/localApi";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -55,6 +55,7 @@ import {
   SandboxCancelledError,
   streamSandboxEnsure,
   useLastCreatedSandboxName,
+  useSandboxDefaultProfileOverride,
 } from "~/state/sandbox";
 import {
   collectConnectedChatsForSandbox,
@@ -69,6 +70,7 @@ import { buildDraftThreadRouteParams, buildThreadRouteParams } from "~/threadRou
 import { useActiveSandboxDispatches } from "../chat/sandboxDispatchStore";
 import {
   rankSandboxesForProject,
+  resolveEffectiveDefaultProfile,
   resolveEffectiveProfile,
   validateDraftSandboxName,
 } from "../BranchToolbarSandboxSelector.logic";
@@ -411,6 +413,12 @@ export function SandboxesPage({
   const sleepSandbox = useAtomCommand(sandboxEnvironment.sleep, { reportFailure: false });
   const removeSandbox = useAtomCommand(sandboxEnvironment.remove, { reportFailure: false });
   const syncSessions = useAtomCommand(sandboxEnvironment.syncSessions, { reportFailure: false });
+  const setDefaultProfile = useAtomCommand(sandboxEnvironment.setDefaultProfile, {
+    reportFailure: false,
+  });
+  const canSetLocalDefault = useAtomValue(
+    sandboxEnvironment.setDefaultProfile.permissionAtom(hostEnvironmentId),
+  );
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [profileFilter, setProfileFilter] = useState<string>("__all__");
@@ -423,13 +431,19 @@ export function SandboxesPage({
   const [createRepo, setCreateRepo] = useState("");
   const [createBranch, setCreateBranch] = useState("");
   const [mutatingSandbox, setMutatingSandbox] = useState<string | null>(null);
+  const [settingDefaultProfile, setSettingDefaultProfile] = useState<string | null>(null);
   const [syncingSessions, setSyncingSessions] = useState(false);
   const [operation, setOperation] = useState<ActiveSandboxOperation | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
+  const defaultProfileOverride = useSandboxDefaultProfileOverride();
   const profiles = statusData?.profiles ?? [];
   const sandboxes = statusData?.sandboxes ?? [];
-  const defaultProfile = statusData?.defaultProfile ?? null;
+  const defaultProfile = resolveEffectiveDefaultProfile(
+    profiles,
+    statusData?.defaultProfile ?? null,
+    defaultProfileOverride,
+  );
   const effectiveCreateProfile = resolveEffectiveProfile(profiles, defaultProfile, createProfile);
   // Where a new sandbox of that profile can be made: the profile's own provider first.
   const createProviders =
@@ -722,6 +736,39 @@ export function SandboxesPage({
     );
   };
 
+  const handleSetDefaultProfile = async (profileName: string) => {
+    if (settingDefaultProfile !== null) return;
+    if (controlPlaneUrl) {
+      setSettingDefaultProfile(profileName);
+      await updateClientSettings({ sandboxDefaultProfile: profileName });
+      setSettingDefaultProfile(null);
+      return;
+    }
+    if (!hostEnvironmentId || !canSetLocalDefault) return;
+    setSettingDefaultProfile(profileName);
+    const result = await setDefaultProfile({
+      environmentId: hostEnvironmentId,
+      input: { profile: profileName },
+    });
+    setSettingDefaultProfile(null);
+    if (result._tag === "Failure") {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not set default profile`,
+          description: thrownErrorMessage(squashAtomCommandFailure(result), messages) ?? undefined,
+        }),
+      );
+    }
+  };
+
+  const handleResetDefaultProfile = async () => {
+    if (settingDefaultProfile !== null || !controlPlaneUrl) return;
+    setSettingDefaultProfile("");
+    await updateClientSettings({ sandboxDefaultProfile: "" });
+    setSettingDefaultProfile(null);
+  };
+
   const handleCreateSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!effectiveCreateProfile || createNameError || isBusyOpening) return;
@@ -901,7 +948,7 @@ export function SandboxesPage({
                   <SelectPopup matchTriggerWidth>
                     {profiles.map((profile) => (
                       <SelectItem key={profile.name} value={profile.name}>
-                        {profile.isDefault
+                        {profile.name === defaultProfile
                           ? gt`${{ name: profile.name }} (${{ provider: profile.provider }} · default)`
                           : `${profile.name} (${profile.provider})`}
                       </SelectItem>
@@ -1452,51 +1499,82 @@ export function SandboxesPage({
                 <T>Configured profiles</T>
               </h2>
               <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                {profiles.map((profile) => (
-                  <div
-                    key={profile.name}
-                    className="flex items-center justify-between gap-3 rounded-lg border border-border/70 bg-card/35 px-3 py-2.5 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="truncate font-medium text-foreground">{profile.name}</span>
-                        {profile.isDefault ? (
-                          <Badge size="sm" variant="secondary">
-                            <T>Default</T>
-                          </Badge>
+                {profiles.map((profile) => {
+                  const isDefaultProfile = profile.name === defaultProfile;
+                  return (
+                    <div
+                      key={profile.name}
+                      className="flex flex-col gap-1.5 rounded-lg border border-border/70 bg-card/35 px-3 py-2.5 text-xs"
+                    >
+                      <div className="flex min-h-6 items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="truncate font-medium text-foreground">
+                            {profile.name}
+                          </span>
+                          {isDefaultProfile ? (
+                            <Badge size="sm" variant="secondary">
+                              <T>Default</T>
+                            </Badge>
+                          ) : null}
+                        </div>
+                        {!profile.error && !isDefaultProfile ? (
+                          <Button
+                            size="xs"
+                            variant="ghost-muted"
+                            className="shrink-0"
+                            disabled={
+                              settingDefaultProfile !== null ||
+                              (!controlPlaneUrl && !canSetLocalDefault)
+                            }
+                            onClick={() => void handleSetDefaultProfile(profile.name)}
+                          >
+                            <T>Set as default</T>
+                          </Button>
+                        ) : controlPlaneUrl && defaultProfileOverride === profile.name ? (
+                          <Button
+                            size="xs"
+                            variant="ghost-muted"
+                            className="shrink-0"
+                            disabled={settingDefaultProfile !== null}
+                            onClick={() => void handleResetDefaultProfile()}
+                          >
+                            <T>Reset default</T>
+                          </Button>
                         ) : null}
                       </div>
-                      <div className="mt-0.5 text-2xs text-muted-foreground">
-                        {profile.provider} ·{" "}
-                        <T>
-                          <Var>{profile.sandboxCount}</Var> sandboxes
-                        </T>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0 truncate text-2xs text-muted-foreground">
+                          {profile.provider} ·{" "}
+                          <T>
+                            <Var>{profile.sandboxCount}</Var> sandboxes
+                          </T>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {profile.hasS3Plugin ? (
+                            <Badge size="sm" variant="info">
+                              s3
+                            </Badge>
+                          ) : null}
+                          {profile.hasT3Plugin ? (
+                            <Badge size="sm" variant="info">
+                              t3
+                            </Badge>
+                          ) : null}
+                          {profile.hasSshPlugin ? (
+                            <Badge size="sm" variant="secondary">
+                              ssh
+                            </Badge>
+                          ) : null}
+                          {profile.hasTailscalePlugin ? (
+                            <Badge size="sm" variant="secondary">
+                              tailscale
+                            </Badge>
+                          ) : null}
+                        </div>
                       </div>
                     </div>
-                    <div className="flex shrink-0 flex-wrap items-center gap-1">
-                      {profile.hasS3Plugin ? (
-                        <Badge size="sm" variant="info">
-                          s3
-                        </Badge>
-                      ) : null}
-                      {profile.hasT3Plugin ? (
-                        <Badge size="sm" variant="info">
-                          t3
-                        </Badge>
-                      ) : null}
-                      {profile.hasSshPlugin ? (
-                        <Badge size="sm" variant="secondary">
-                          ssh
-                        </Badge>
-                      ) : null}
-                      {profile.hasTailscalePlugin ? (
-                        <Badge size="sm" variant="secondary">
-                          tailscale
-                        </Badge>
-                      ) : null}
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </section>
           ) : null}

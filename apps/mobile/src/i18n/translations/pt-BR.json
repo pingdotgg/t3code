@@ -12279,6 +12279,8 @@
   "3808a7f514fcb30a": "A change here updates this profile for everyone, from their next sandbox on. Reset restores the control plane's defaults.",
   "3257082a81537680": "Uma mudança aqui vale para todos que usam este perfil, a partir do próximo sandbox. Redefinir volta ao que diz o arquivo de configuração do perfil.",
   "2a2747d2042a873c": "Mudanças recentes da equipe",
+  "4b617a2cf5904cfa": "Definir como perfil padrão",
+  "7f3582d7f8af6f55": "Usar padrão do plano de controle",
   "f49e36698fbde6b1": "Remove profile",
   "6957e05b2d9d78f3": "seu",
   "5f143a145763508f": "profile",
@@ -12331,6 +12333,8 @@
   "c92083a7ecb2de41": "Os sandboxes são gerenciados por meio de um ambiente conectado. Conecte seu computador e volte aqui.",
   "f23b399f584c9f2c": "Pesquisar sandboxes",
   "c28f6f46000ec2b3": "Limpar pesquisa de sandboxes",
+  "621084d78ed5589e": "Não foi possível definir o perfil padrão",
+  "8e34ab913fc0d839": "O sbx rejeitou o perfil padrão.",
   "3be138755f6c4fa3": "Não foi possível sincronizar as sessões",
   "1b8575f68cffd90d": "Sessões compartilhadas",
   "ec84a10f17acbc3f": ["As sessões compartilhadas não estão ativadas em ", ["host"], "."],
@@ -12394,6 +12398,11 @@
       }
     ]
   ],
+  "2f738945c3fef0a8": "Perfil padrão",
+  "a1d2775efd66601b": ["Plano de controle (", ["profile"], ")"],
+  "d29f134184d3b261": "Padrão do plano de controle",
+  "ba30007427030d21": "Nenhum",
+  "31f6640060479991": ["Atualmente ", ["profile"]],
   "7af0441a9655e8f1": "Um plano de controle cria e executa sandboxes para sua equipe, então nenhuma máquina sua precisa do sbxctl nem de credenciais de nuvem.",
   "8353ba60651988db": ["Ações de ", ["sandbox"]],
   "eff128fb07354e6d": [
@@ -12866,6 +12875,7 @@
   "71f9ecae9e2b676f": "coautores",
   "b97458947ebf9019": "clonar em pastas por host",
   "050c51bbff65cd50": "sandbox",
+  "095a39744fabb805": "perfil padrão",
   "a56ab7a545764e8d": "plano de controle",
   "94af70fb6bf74932": "máquinas na nuvem",
   "862ab100e564d98c": "sessões compartilhadas",

@@ -182,6 +182,7 @@ const SETTINGS_SEARCH_TERMS = {
     "sbx",
     "sbxctl",
     msg({ context: "settings search keyword" })`sandbox`,
+    msg({ context: "settings search keyword" })`default profile`,
     msg({ context: "settings search keyword" })`control plane`,
     msg({ context: "settings search keyword" })`cloud machines`,
     msg({ context: "settings search keyword" })`shared sessions`,

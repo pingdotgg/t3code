@@ -1606,6 +1606,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("add pair backend host code ssh config agent tunnel saved t3 connect")],
   },
   {
+    id: "sandbox-default-profile",
+    title: msg("Default sandbox profile"),
+    to: "/settings/connections",
+    targetId: "sandbox-control-plane",
+    searchTerms: [msg("sandbox default profile sbx sbxctl control plane modal nitro")],
+  },
+  {
     id: "load-balancing",
     title: msg("Load balancing"),
     to: "/settings/connections",

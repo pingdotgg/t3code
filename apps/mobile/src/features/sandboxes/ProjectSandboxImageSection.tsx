@@ -1,6 +1,7 @@
 import { normalizeSandboxControlPlaneUrl } from "@t3tools/client-runtime/state/sandbox";
 import {
   parseSandboxImageCommandsText,
+  resolveEffectiveDefaultProfile,
   resolveEffectiveProfile,
   validateSandboxImageCommands,
 } from "@t3tools/client-runtime/state/sandbox-logic";
@@ -53,7 +54,8 @@ export function ProjectSandboxImageSection(props: {
   const actions = useSandboxActions(environmentId);
   // With a control plane set, this device asks it for sandboxes itself. It builds no images:
   // that is sbxctl on a computer, which this section then cannot reach.
-  const direct = normalizeSandboxControlPlaneUrl(useSandboxPreferences().controlPlaneUrl) !== null;
+  const { controlPlaneUrl, defaultProfileOverride } = useSandboxPreferences();
+  const direct = normalizeSandboxControlPlaneUrl(controlPlaneUrl) !== null;
   const status = useSandboxStatus(
     direct ? CONTROL_PLANE_SANDBOX_HOST : environmentId,
     direct ? {} : { projectCwd: member.workspaceRoot },
@@ -73,11 +75,12 @@ export function ProjectSandboxImageSection(props: {
   const commandLines = parseSandboxImageCommandsText(commands);
   const invalidCommand = validateSandboxImageCommands(commandLines);
   const profiles = status.data?.profiles ?? [];
-  const profile = resolveEffectiveProfile(
+  const effectiveDefaultProfile = resolveEffectiveDefaultProfile(
     profiles,
     status.data?.defaultProfile ?? null,
-    profileChoice,
+    defaultProfileOverride,
   );
+  const profile = resolveEffectiveProfile(profiles, effectiveDefaultProfile, profileChoice);
 
   const save = (patch: ServerSettingsPatch) =>
     write(targets, planMobileScopedSettingsPatch(targets, true, patch));

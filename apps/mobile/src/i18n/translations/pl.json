@@ -13333,6 +13333,8 @@
   "3808a7f514fcb30a": "A change here updates this profile for everyone, from their next sandbox on. Reset restores the control plane's defaults.",
   "3257082a81537680": "Zmiana tutaj dotyczy wszystkich korzystających z tego profilu, od ich następnej piaskownicy. Resetowanie przywraca wartość z pliku konfiguracyjnego profilu.",
   "2a2747d2042a873c": "Ostatnie zmiany zespołu",
+  "4b617a2cf5904cfa": "Ustaw jako domyślny profil",
+  "7f3582d7f8af6f55": "Użyj domyślnego płaszczyzny sterowania",
   "f49e36698fbde6b1": "Remove profile",
   "6957e05b2d9d78f3": "twoje",
   "5f143a145763508f": "profile",
@@ -13385,6 +13387,8 @@
   "c92083a7ecb2de41": "Sandboxami zarządza się przez połączone środowisko. Połącz swój komputer, a potem wróć tutaj.",
   "f23b399f584c9f2c": "Szukaj sandboxów",
   "c28f6f46000ec2b3": "Wyczyść wyszukiwanie sandboxów",
+  "621084d78ed5589e": "Nie udało się ustawić domyślnego profilu",
+  "8e34ab913fc0d839": "sbx odrzucił domyślny profil.",
   "3be138755f6c4fa3": "Nie udało się zsynchronizować sesji",
   "1b8575f68cffd90d": "Współdzielone sesje",
   "ec84a10f17acbc3f": ["Współdzielone sesje nie są włączone dla ", ["host"], "."],
@@ -13448,6 +13452,11 @@
       }
     ]
   ],
+  "2f738945c3fef0a8": "Domyślny profil",
+  "a1d2775efd66601b": ["Płaszczyzna sterowania (", ["profile"], ")"],
+  "d29f134184d3b261": "Domyślny profil płaszczyzny sterowania",
+  "ba30007427030d21": "Brak",
+  "31f6640060479991": ["Obecnie ", ["profile"]],
   "7af0441a9655e8f1": "Warstwa sterowania tworzy i uruchamia sandboxy dla Twojego zespołu, więc żadna z Twoich maszyn nie potrzebuje sbxctl ani danych uwierzytelniających do chmury.",
   "8353ba60651988db": ["Akcje dla ", ["sandbox"]],
   "eff128fb07354e6d": [
@@ -13927,6 +13936,7 @@
   "71f9ecae9e2b676f": "współautorzy",
   "b97458947ebf9019": "klonuj do folderów hosta",
   "050c51bbff65cd50": "sandbox",
+  "095a39744fabb805": "domyślny profil",
   "a56ab7a545764e8d": "warstwa sterowania",
   "94af70fb6bf74932": "maszyny w chmurze",
   "862ab100e564d98c": "współdzielone sesje",

@@ -12337,6 +12337,8 @@
   "3808a7f514fcb30a": "A change here updates this profile for everyone, from their next sandbox on. Reset restores the control plane's defaults.",
   "3257082a81537680": "Eine Änderung hier gilt für alle, die dieses Profil nutzen, ab ihrer nächsten Sandbox. Zurücksetzen stellt den Wert aus der Konfigurationsdatei des Profils wieder her.",
   "2a2747d2042a873c": "Letzte Team-Änderungen",
+  "4b617a2cf5904cfa": "Als Standardprofil festlegen",
+  "7f3582d7f8af6f55": "Standard der Steuerungsebene verwenden",
   "f49e36698fbde6b1": "Remove profile",
   "6957e05b2d9d78f3": "von dir",
   "5f143a145763508f": "profile",
@@ -12389,6 +12391,8 @@
   "c92083a7ecb2de41": "Sandboxes werden über eine verbundene Umgebung verwaltet. Verbinde deinen Computer und komm dann hierher zurück.",
   "f23b399f584c9f2c": "Sandboxes durchsuchen",
   "c28f6f46000ec2b3": "Sandbox-Suche leeren",
+  "621084d78ed5589e": "Standardprofil konnte nicht festgelegt werden",
+  "8e34ab913fc0d839": "sbx hat das Standardprofil abgelehnt.",
   "3be138755f6c4fa3": "Sitzungen konnten nicht synchronisiert werden",
   "1b8575f68cffd90d": "Geteilte Sitzungen",
   "ec84a10f17acbc3f": ["Geteilte Sitzungen sind für ", ["host"], " nicht aktiviert."],
@@ -12451,6 +12455,11 @@
       }
     ]
   ],
+  "2f738945c3fef0a8": "Standardprofil",
+  "a1d2775efd66601b": ["Steuerungsebene (", ["profile"], ")"],
+  "d29f134184d3b261": "Standard der Steuerungsebene",
+  "ba30007427030d21": "Keins",
+  "31f6640060479991": ["Derzeit ", ["profile"]],
   "7af0441a9655e8f1": "Eine Steuerungsebene erstellt und betreibt Sandboxes für dein Team, sodass keiner deiner Rechner sbxctl oder Cloud-Anmeldedaten braucht.",
   "8353ba60651988db": ["Aktionen für ", ["sandbox"]],
   "eff128fb07354e6d": [
@@ -12924,6 +12933,7 @@
   "71f9ecae9e2b676f": "co-autoren",
   "b97458947ebf9019": "in host-ordner klonen",
   "050c51bbff65cd50": "sandbox",
+  "095a39744fabb805": "standardprofil",
   "a56ab7a545764e8d": "steuerungsebene",
   "94af70fb6bf74932": "cloud-rechner",
   "862ab100e564d98c": "geteilte sitzungen",

@@ -175,6 +175,7 @@ import {
   SandboxRemoveInput,
   SandboxRemoveProfileInput,
   SandboxRemoveTeamMemberInput,
+  SandboxSetDefaultProfileInput,
   SandboxSearchSessionsInput,
   SandboxSearchSessionsResult,
   SandboxShowSessionInput,
@@ -822,6 +823,7 @@ export const WS_METHODS = {
   sandboxSetProfileSetting: "sandbox.setProfileSetting",
   sandboxCreateProfile: "sandbox.createProfile",
   sandboxRemoveProfile: "sandbox.removeProfile",
+  sandboxSetDefaultProfile: "sandbox.setDefaultProfile",
   sandboxTeam: "sandbox.team",
   sandboxAddTeamMember: "sandbox.addTeamMember",
   sandboxRemoveTeamMember: "sandbox.removeTeamMember",
@@ -2149,6 +2151,12 @@ const WsSandboxRemoveProfileRpc = Rpc.make(WS_METHODS.sandboxRemoveProfile, {
   error: Schema.Union([SandboxOperationError, EnvironmentAuthorizationError]),
 });
 
+const WsSandboxSetDefaultProfileRpc = Rpc.make(WS_METHODS.sandboxSetDefaultProfile, {
+  payload: SandboxSetDefaultProfileInput,
+  success: SandboxActionResult,
+  error: Schema.Union([SandboxOperationError, EnvironmentAuthorizationError]),
+});
+
 const WsSandboxTeamRpc = Rpc.make(WS_METHODS.sandboxTeam, {
   payload: SandboxTeamInput,
   success: SandboxTeamResult,
@@ -3070,6 +3078,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsSandboxSetProfileSettingRpc,
   WsSandboxCreateProfileRpc,
   WsSandboxRemoveProfileRpc,
+  WsSandboxSetDefaultProfileRpc,
   WsSandboxTeamRpc,
   WsSandboxAddTeamMemberRpc,
   WsSandboxRemoveTeamMemberRpc,

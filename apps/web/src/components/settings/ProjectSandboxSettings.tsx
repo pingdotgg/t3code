@@ -24,12 +24,16 @@ import {
   isSandboxCancelledError,
   sandboxEnvironment,
   streamSandboxBuildBaseImage,
+  useSandboxDefaultProfileOverride,
 } from "../../state/sandbox";
 import {
   parseSandboxImageCommandsText,
   validateSandboxImageCommands,
 } from "../../state/sandbox.logic";
-import { resolveEffectiveProfile } from "../BranchToolbarSandboxSelector.logic";
+import {
+  resolveEffectiveDefaultProfile,
+  resolveEffectiveProfile,
+} from "../BranchToolbarSandboxSelector.logic";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -198,8 +202,13 @@ export function ProjectSandboxSettings() {
       : NO_SANDBOX_STATUS_ATOM,
   );
   const statusData: SandboxStatusResult | null = selectEnvironmentQueryData(statusResult);
+  const defaultProfileOverride = useSandboxDefaultProfileOverride();
   const profiles = statusData?.profiles ?? [];
-  const defaultProfile = statusData?.defaultProfile ?? null;
+  const defaultProfile = resolveEffectiveDefaultProfile(
+    profiles,
+    statusData?.defaultProfile ?? null,
+    defaultProfileOverride,
+  );
 
   const savedBaseImage = settings.sandboxBaseImage ?? "";
   const [lastSavedBaseImage, setLastSavedBaseImage] = useState(savedBaseImage);

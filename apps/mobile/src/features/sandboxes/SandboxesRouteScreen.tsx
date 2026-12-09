@@ -5,7 +5,10 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { normalizeSandboxControlPlaneUrl } from "@t3tools/client-runtime/state/sandbox";
-import { selectDisconnectedConnectableSandboxes } from "@t3tools/client-runtime/state/sandbox-logic";
+import {
+  resolveEffectiveDefaultProfile,
+  selectDisconnectedConnectableSandboxes,
+} from "@t3tools/client-runtime/state/sandbox-logic";
 import type { EnvironmentId, SandboxEntry, SandboxProfileInfo } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { part, plural, T, useGT, useMessages } from "gt-react-native";
@@ -40,6 +43,7 @@ import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
 import { SettingsRow } from "../settings/components/SettingsRow";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { SettingsSection } from "../settings/components/SettingsSection";
+import { MenuSelectRow } from "./SandboxFormRows";
 import { SandboxOperationCard } from "./SandboxOperationCard";
 import {
   filterSandboxes,
@@ -90,7 +94,7 @@ function HostSandboxes(props: {
   const signedOut = AsyncResult.isSuccess(account) && account.value?.signedIn !== true;
   const actions = useSandboxActions(hostId);
   const connectionOf = useSandboxConnections();
-  const { controlPlaneUrl } = useSandboxPreferences();
+  const { controlPlaneUrl, defaultProfileOverride } = useSandboxPreferences();
   const controlPlane = normalizeSandboxControlPlaneUrl(controlPlaneUrl);
   const catalogEntries = useAtomValue(environmentCatalog.catalogValueAtom).entries;
   const threadShells = useThreadShells();
@@ -99,9 +103,17 @@ function HostSandboxes(props: {
     label: "sandbox sync sessions",
     reportFailure: false,
   });
+  const setDefaultProfile = useAtomCommand(sandboxEnvironment.setDefaultProfile, {
+    label: "sandbox set default profile",
+    reportFailure: false,
+  });
+  const canSetLocalDefault = useAtomValue(
+    sandboxEnvironment.setDefaultProfile.permissionAtom(direct ? null : hostId),
+  );
   const [filter, setFilter] = useState<SandboxStatusFilter>("all");
   const [query, setQuery] = useState("");
   const [syncing, setSyncing] = useState(false);
+  const [settingDefault, setSettingDefault] = useState(false);
   const search = {
     value: query,
     onChangeText: setQuery,
@@ -126,6 +138,40 @@ function HostSandboxes(props: {
         ).length;
 
   const refresh = () => invalidateSandboxStatus(hostId, true);
+  const profiles = status.data?.profiles ?? [];
+  const healthyProfiles = profiles.filter((profile) => !profile.error);
+  const effectiveDefaultProfile = status.data
+    ? resolveEffectiveDefaultProfile(profiles, status.data.defaultProfile, defaultProfileOverride)
+    : null;
+  const onSelectDefaultProfile = async (nextValue: string) => {
+    if (controlPlane !== null) {
+      await savePreferences({
+        sandboxDefaultProfile: nextValue === "__control_plane__" ? "" : nextValue,
+      });
+      return;
+    }
+    if (settingDefault) return;
+    setSettingDefault(true);
+    const result = await setDefaultProfile({
+      environmentId: hostId,
+      input: { profile: nextValue },
+    });
+    setSettingDefault(false);
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        Dialog.alert(gt`Could not set default profile`, String(squashAtomCommandFailure(result)));
+      }
+      return;
+    }
+    if (!result.value.ok) {
+      Dialog.alert(
+        gt`Could not set default profile`,
+        result.value.message || gt`sbx rejected the default profile.`,
+      );
+      return;
+    }
+    invalidateSandboxStatus(hostId, true);
+  };
   const runSyncSessions = async () => {
     if (syncing) return;
     setSyncing(true);
@@ -322,7 +368,7 @@ function HostSandboxes(props: {
                   <ProfileRow
                     key={profile.name}
                     profile={profile}
-                    isDefault={profile.isDefault || profile.name === status.data?.defaultProfile}
+                    isDefault={profile.name === effectiveDefaultProfile}
                     onPress={
                       controlPlane
                         ? () =>
@@ -333,6 +379,58 @@ function HostSandboxes(props: {
                     }
                   />
                 ))}
+                {healthyProfiles.length > 0 ? (
+                  <MenuSelectRow
+                    borderTop
+                    label={gt`Default profile`}
+                    value={
+                      controlPlane !== null
+                        ? (defaultProfileOverride ??
+                          (status.data.defaultProfile
+                            ? gt`Control plane (${{ profile: status.data.defaultProfile }})`
+                            : gt`Control plane default`))
+                        : (effectiveDefaultProfile ?? gt`None`)
+                    }
+                    disabled={settingDefault || (controlPlane === null && !canSetLocalDefault)}
+                    actions={
+                      controlPlane !== null
+                        ? [
+                            {
+                              id: "__control_plane__",
+                              title: gt`Control plane default`,
+                              ...(status.data.defaultProfile
+                                ? {
+                                    subtitle: gt`Currently ${{ profile: status.data.defaultProfile }}`,
+                                  }
+                                : {}),
+                              state:
+                                defaultProfileOverride === null
+                                  ? ("on" as const)
+                                  : ("off" as const),
+                            },
+                            ...healthyProfiles.map((profile) => ({
+                              id: profile.name,
+                              title: profile.name,
+                              subtitle: profile.provider,
+                              state:
+                                defaultProfileOverride === profile.name
+                                  ? ("on" as const)
+                                  : ("off" as const),
+                            })),
+                          ]
+                        : healthyProfiles.map((profile) => ({
+                            id: profile.name,
+                            title: profile.name,
+                            subtitle: profile.provider,
+                            state:
+                              profile.name === effectiveDefaultProfile
+                                ? ("on" as const)
+                                : ("off" as const),
+                          }))
+                    }
+                    onSelect={(nextValue) => void onSelectDefaultProfile(nextValue)}
+                  />
+                ) : null}
               </SettingsSection>
             ) : null}
           </>

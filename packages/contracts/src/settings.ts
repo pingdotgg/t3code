@@ -658,6 +658,8 @@ export const ClientSettingsSchema = Schema.Struct({
   // An sbxctl control plane (`sbx serve`, https://…) to manage sandboxes through, signed in with
   // the S3 account, in place of the `sbx` on this machine. "" uses the local `sbx`.
   sandboxControlPlaneUrl: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  // Preferred sandbox profile name when using a control plane. "" follows the control plane's default.
+  sandboxDefaultProfile: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
 });
 export type ClientSettings = typeof ClientSettingsSchema.Type;
 
@@ -2467,6 +2469,7 @@ export function requiredScopesForProjectMutation(
 
 export const ClientSettingsPatch = Schema.Struct({
   sandboxControlPlaneUrl: Schema.optionalKey(Schema.String),
+  sandboxDefaultProfile: Schema.optionalKey(Schema.String),
   notificationMode: Schema.optionalKey(NotificationMode),
   inAppNotificationsEnabled: Schema.optionalKey(Schema.Boolean),
   diffColorScheme: Schema.optionalKey(DiffColorScheme),

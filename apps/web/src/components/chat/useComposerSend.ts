@@ -1147,9 +1147,16 @@ export function useComposerSend(input: ComposerSendInput) {
           });
         }
       };
+      const latestSandboxTarget = useComposerDraftStore
+        .getState()
+        .getDraftThread(composerDraftTarget)?.sandboxTarget;
+      const resolvedSandboxTarget =
+        latestSandboxTarget && latestSandboxTarget.mode !== "local"
+          ? latestSandboxTarget
+          : (liveSandboxTarget ?? { mode: "local" });
       sendInFlightRef.current = true;
       await onSendToSandbox({
-        sandboxTarget: liveSandboxTarget ?? { mode: "local" },
+        sandboxTarget: resolvedSandboxTarget,
         draftBeforeSend,
         rawMessageText: rawMessageTextForSend,
         outgoingMessageText,
@@ -1165,7 +1172,7 @@ export function useComposerSend(input: ComposerSendInput) {
         interactionMode: DEFAULT_INTERACTION_MODE,
         envMode: sendEnvMode,
         startFromOrigin,
-        sandboxBranch: liveSandboxTarget?.branch?.trim() || null,
+        sandboxBranch: resolvedSandboxTarget.branch?.trim() || null,
         composerClearOnSuccess: () => {
           clearComposerDraftContent(composerDraftTarget);
           if (currentRouteThreadKeyRef.current === routeThreadKey) {

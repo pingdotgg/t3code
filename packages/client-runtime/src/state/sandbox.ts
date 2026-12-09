@@ -8,6 +8,7 @@ import {
   type SandboxRemoveInput,
   type SandboxRemoveProfileInput,
   type SandboxRemoveTeamMemberInput,
+  type SandboxSetDefaultProfileInput,
   type SandboxSetProfileSettingInput,
   type SandboxSleepInput,
   type SandboxStatusInput,
@@ -177,6 +178,14 @@ export function createSandboxEnvironmentAtoms<R, ER>(
         withControlPlane(input).pipe(
           Effect.flatMap((payload) => requestGuarded(WS_METHODS.sandboxRemoveProfile, payload)),
         ),
+      onSuccess: (target, registry) =>
+        Effect.sync(() => invalidateStatus(registry, target.environmentId, true)),
+    }),
+    setDefaultProfile: createEnvironmentRpcCommand(runtime, {
+      label: "sandbox:set-default-profile",
+      tag: WS_METHODS.sandboxSetDefaultProfile,
+      execute: (input: SandboxSetDefaultProfileInput) =>
+        requestGuarded(WS_METHODS.sandboxSetDefaultProfile, input),
       onSuccess: (target, registry) =>
         Effect.sync(() => invalidateStatus(registry, target.environmentId, true)),
     }),
