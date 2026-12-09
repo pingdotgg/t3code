@@ -41,7 +41,9 @@ it and merges it; nothing else is waiting on it. Its description lists every che
 - Copilot's own `/model` is not listed, so the `/` menu has one.
 
 Tested on the owner's Windows machine, signed in, CLI 1.0.120, in a dev server from the branch:
-round 1 at `56ec625726`, round 2 at `b7c18c6535`. All items passed. The numbers worth keeping:
+round 1 at `56ec625726`, round 2 at `b7c18c6535`. All items passed. The four review fixes after that
+(`759ea296c1` onward) were checked with unit tests, `fork-check.ts live` and list-only probes on CLI
+1.0.122; no picked skill was run through them against a real Copilot. The numbers worth keeping:
 
 | Measure                             | Before | After |
 | ----------------------------------- | ------ | ----- |
@@ -52,9 +54,8 @@ round 1 at `56ec625726`, round 2 at `b7c18c6535`. All items passed. The numbers 
 
 Before any of it the first token took 9.2s. The pull request does not change the size of the
 first request: `fork-check.ts live` on CLI 1.0.122 measured 16,121 tokens with on-demand MCP on
-and 41,000 with it off on the base, and 16,133 and 41,010 on this branch. The 22.7k and 65k of
-the signed-in rounds came from the same check on CLI 1.0.120 with more skills and MCP servers in
-the Copilot home; do not compare them with these.
+and 41,000 with it off on the base, and 16,133 and 41,010 on this branch. The 22.7k and 65k of the signed-in rounds came from the same check on CLI 1.0.120 on another
+day. Why they were higher is not known, so do not compare them with these.
 
 Not seen: the `/model` change in a running app (unit test only), and anything on a phone. The
 owner does not care about mobile for this work.
@@ -72,8 +73,8 @@ What a newcomer would get wrong:
   (checked on the 1.0.123 runtime).
 - A failed skill read fails the scan on purpose, so the previous list stays. Returning an empty
   list would be cached for five minutes.
-- A new skill shows up in the `$` menu after at most five minutes. Refresh in Settings >
-  Providers rescans a project's skills only when the model list changed.
+- A new skill shows up in the `$` menu after at most five minutes. By code reading, Refresh in Settings >
+  Providers reloads the provider and rescans a project's skills only when the model list changed.
 - Skills also appear in the `/` menu as `/skill:<name>`. That is the shared composer, not ours.
 
 Left as they are:
