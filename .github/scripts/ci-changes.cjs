@@ -26,6 +26,8 @@ const EXTRA_OWNERS = [
   [/^apps\/desktop\/gnome-extension\//, ["@t3tools/scripts"]],
   [/^native\/browser-secret\//, ["@t3tools/desktop"]],
   [/^native\/kde-snap-shot\//, ["@t3tools/desktop"]],
+  // apps/desktop/scripts/build-computer-use.mjs compiles the computer-use helper.
+  [/^native\/computer-use\//, ["@t3tools/desktop"]],
   [/^native\/libghostty-vt\//, ["@t3tools/web", "@t3tools/mobile-nitro"]],
   // apps/server/src/cloud/ConnectReachability.test.ts checks the guide's headings.
   [/^docs\/user\/t3-connect-troubleshooting\.md$/, ["t3"]],

@@ -22922,6 +22922,38 @@
       }
     ]
   ],
+  "2d6809dde0fc901b": "Computer use stopped",
+  "e76ec9375e6d5841": "Agent computer use",
+  "6e1fa919fa546157": "Allow agents in this project to read and control apps on this Mac. Applies when the agent session next starts.",
+  "1b5aa91afa6525dc": "Allow agents to read and control apps on this Mac, in the background, without moving your pointer. Each app asks you first. Projects can override it.",
+  "db1e08461795dfad": "Reset agent computer use to default",
+  "cf6fa3b5937e24b8": "Computer use needs the T3 Code desktop app on macOS.",
+  "f9b2b1de6e5fba04": "Allowed",
+  "dec7b24c7ec7a478": "Not allowed",
+  "6c5444f4f9b5551c": "Mac permissions",
+  "aa6b13756d891437": "Accessibility lets agents read and press controls. Screen Recording lets them see a window. Turn on T3 Code in each list.",
+  "5005f4b07e62e96f": [
+    "Accessibility: ",
+    ["accessibility"],
+    " · Screen Recording: ",
+    ["screenRecording"]
+  ],
+  "cca16010b259688f": "Always allowed apps",
+  "8e2395080dca8ca5": "Agents use these without asking. Other apps ask the first time in each agent session.",
+  "dd2ec73585369ce1": "Always allow an app",
+  "701feab15a2391e7": "Remove",
+  "e4cb429add8de58c": "Terminal apps",
+  "e553a6f87849b6a1": "Let agents ask to control Terminal, iTerm, Ghostty and other terminals, which can run any command. Passwords, Keychain Access, password managers, System Settings and T3 Code are never allowed.",
+  "7031a0632950656a": "Stop computer use",
+  "72613396e6894578": "Stop",
+  "dcd71a0565f77ad9": "Open Accessibility",
+  "616dbe5c890f1dce": "Open Screen Recording",
+  "ac3999c3561d4b1e": "Allow an app",
+  "b9f29ef128fe959c": "computer use mac apps control click type accessibility agents allow",
+  "3edb3aae9cf6da64": "accessibility screen recording permission privacy computer use",
+  "9baa00340bd623dd": "computer use allow app approve remove",
+  "9aa1388f5b0902e0": "computer use terminal iterm ghostty",
+  "34e35e006995c53c": "computer use stop cancel shortcut emergency",
   "87f24789d04e9698": "Remove",
   "887910b307713a7f": "Always allowed sites",
   "c09cde7bd54e208b": "Agents use these sites in your Chrome without asking. Other sites ask the first time in each agent session.",
@@ -22931,5 +22963,10 @@
   "88a8209e3ae84685": "Block",
   "93446e4b868d647f": "chrome sites allow approve remove extension agents",
   "7a38f0435442aab4": "chrome sites block deny never extension agents",
-  "6458d91973a68559": "Agents stopped"
+  "6458d91973a68559": "Agents stopped",
+  "35e16da5c2ddb527": [
+    "Cancels what agents are doing in your apps, and they ask again before they continue. Shortcut: ",
+    ["shortcut"],
+    ", or Stop Agents in the T3 Code menu."
+  ]
 }

@@ -23216,6 +23216,38 @@
       }
     ]
   ],
+  "2d6809dde0fc901b": "Uso del ordenador detenido",
+  "e76ec9375e6d5841": "Uso del ordenador por agentes",
+  "6e1fa919fa546157": "Permite que los agentes de este proyecto lean y controlen las apps de este Mac. Se aplica la próxima vez que se inicie la sesión del agente.",
+  "1b5aa91afa6525dc": "Permite que los agentes lean y controlen las apps de este Mac en segundo plano, sin mover el puntero. Cada app te lo pregunta antes. Los proyectos pueden anular este ajuste.",
+  "db1e08461795dfad": "Restablecer el uso del ordenador por agentes a su valor predeterminado",
+  "cf6fa3b5937e24b8": "El uso del ordenador requiere la app de escritorio de T3 Code en macOS.",
+  "f9b2b1de6e5fba04": "Permitido",
+  "dec7b24c7ec7a478": "No permitido",
+  "6c5444f4f9b5551c": "Permisos del Mac",
+  "aa6b13756d891437": "Accesibilidad permite a los agentes leer y pulsar controles. Grabación de pantalla les permite ver una ventana. Activa T3 Code en cada lista.",
+  "5005f4b07e62e96f": [
+    "Accesibilidad: ",
+    ["accessibility"],
+    " · Grabación de pantalla: ",
+    ["screenRecording"]
+  ],
+  "cca16010b259688f": "Apps siempre permitidas",
+  "8e2395080dca8ca5": "Los agentes las usan sin preguntar. Las demás apps preguntan la primera vez en cada sesión del agente.",
+  "dd2ec73585369ce1": "Permitir siempre una app",
+  "701feab15a2391e7": "Quitar",
+  "e4cb429add8de58c": "Apps de terminal",
+  "e553a6f87849b6a1": "Permite que los agentes pidan controlar Terminal, iTerm, Ghostty y otras terminales, que pueden ejecutar cualquier comando. Contraseñas, Keychain Access, los gestores de contraseñas, Ajustes del Sistema y T3 Code nunca están permitidos.",
+  "7031a0632950656a": "Detener el uso del ordenador",
+  "72613396e6894578": "Detener",
+  "dcd71a0565f77ad9": "Abrir Accesibilidad",
+  "616dbe5c890f1dce": "Abrir Grabación de pantalla",
+  "ac3999c3561d4b1e": "Permitir una app",
+  "b9f29ef128fe959c": "uso del ordenador mac apps controlar clic escribir accesibilidad agentes permitir computer use control click type accessibility agents allow",
+  "3edb3aae9cf6da64": "accesibilidad grabación de pantalla permiso privacidad uso del ordenador accessibility screen recording permission privacy computer use",
+  "9baa00340bd623dd": "uso del ordenador permitir app aprobar quitar computer use allow approve remove",
+  "9aa1388f5b0902e0": "uso del ordenador terminal iterm ghostty computer use",
+  "34e35e006995c53c": "uso del ordenador detener cancelar atajo emergencia computer use stop cancel shortcut emergency",
   "87f24789d04e9698": "Quitar",
   "887910b307713a7f": "Sitios siempre permitidos",
   "c09cde7bd54e208b": "Los agentes usan estos sitios en tu Chrome sin preguntar. Los demás sitios preguntan la primera vez en cada sesión del agente.",
@@ -23225,5 +23257,10 @@
   "88a8209e3ae84685": "Bloquear",
   "93446e4b868d647f": "chrome sitios permitir aprobar quitar extensión agentes",
   "7a38f0435442aab4": "chrome sitios bloquear denegar nunca extensión agentes",
-  "6458d91973a68559": "Agentes detenidos"
+  "6458d91973a68559": "Agentes detenidos",
+  "35e16da5c2ddb527": [
+    "Cancela lo que los agentes están haciendo en tus apps, y vuelven a preguntar antes de continuar. Atajo: ",
+    ["shortcut"],
+    ", o Detener agentes en el menú de T3 Code."
+  ]
 }

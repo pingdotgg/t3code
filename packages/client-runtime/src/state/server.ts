@@ -2111,6 +2111,13 @@ export function createServerEnvironmentAtoms<R, E>(
       idleTtlMs: 0,
     }),
     // Polled only while Settings shows it, so a permission granted in System Settings shows up.
+    computerUseStatus: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:computer-use-status",
+      tag: WS_METHODS.computerUseGetStatus,
+      staleTimeMs: 3_000,
+      refreshIntervalMs: 3_000,
+      idleTtlMs: 0,
+    }),
     traceDiagnostics: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:trace-diagnostics",
       tag: WS_METHODS.serverGetTraceDiagnostics,

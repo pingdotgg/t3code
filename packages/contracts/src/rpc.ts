@@ -517,6 +517,7 @@ import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
 import { ChromeExtensionSetupStatus, ChromeNativeHostSetupInput } from "./chromeExtension.ts";
 import { AgentControlActivity } from "./agentControl.ts";
+import { ComputerUseSetupStatus } from "./computerUse.ts";
 
 export const WS_METHODS = {
   projectsListEntries: "projects.listEntries",
@@ -686,6 +687,7 @@ export const WS_METHODS = {
   agentControlSubscribeActivity: "agentControl.subscribeActivity",
   chromeExtensionGetStatus: "chromeExtension.getStatus",
   chromeExtensionSetupNativeHost: "chromeExtension.setupNativeHost",
+  computerUseGetStatus: "computerUse.getStatus",
 
   workflowsSubscribe: "workflows.subscribe",
   workflowsCounts: "workflows.counts",
@@ -1326,6 +1328,12 @@ const WsChromeExtensionGetStatusRpc = Rpc.make(WS_METHODS.chromeExtensionGetStat
 const WsChromeExtensionSetupNativeHostRpc = Rpc.make(WS_METHODS.chromeExtensionSetupNativeHost, {
   payload: ChromeNativeHostSetupInput,
   success: ChromeExtensionSetupStatus,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsComputerUseGetStatusRpc = Rpc.make(WS_METHODS.computerUseGetStatus, {
+  payload: Schema.Struct({}),
+  success: ComputerUseSetupStatus,
   error: EnvironmentAuthorizationError,
 });
 
@@ -2818,6 +2826,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsAgentControlSubscribeActivityRpc,
   WsChromeExtensionGetStatusRpc,
   WsChromeExtensionSetupNativeHostRpc,
+  WsComputerUseGetStatusRpc,
   WsWorkflowsSubscribeRpc,
   WsWorkflowsCountsRpc,
   WsWorkflowsGetRpc,

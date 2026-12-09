@@ -125,6 +125,7 @@ import * as McpAppRequests from "../src/mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "../src/mcpApps/McpSignIn.ts";
 import * as OtlpEndpointCheck from "../src/observability/OtlpEndpointCheck.ts";
 import * as ChromeNativeHost from "../src/chromeExtension/ChromeNativeHost.ts";
+import * as ComputerUse from "../src/computerUse/ComputerUse.ts";
 import * as AgentControl from "../src/agentControl/AgentControl.ts";
 import * as CommandOutputHub from "../src/orchestration-v2/CommandOutputHub.ts";
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";
@@ -1342,6 +1343,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(ModelManifest.ModelManifest)({}),
         Layer.mock(OtlpEndpointCheck.OtlpEndpointCheck)({}),
         Layer.mock(ChromeNativeHost.ChromeNativeHost)({}),
+        Layer.mock(ComputerUse.ComputerUse)({ supported: false }),
         Layer.mock(AgentControl.AgentControl)({ activity: Stream.empty }),
         Layer.mock(PairingGrantStore.PairingGrantStore)({}),
         Layer.mock(PeerLinks.PeerLinks)({}),

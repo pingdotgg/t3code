@@ -316,6 +316,7 @@ import * as SourceControlDiscovery from "./sourceControl/SourceControlDiscovery.
 import * as OtlpEndpointCheck from "./observability/OtlpEndpointCheck.ts";
 import * as ChromeNativeHost from "./chromeExtension/ChromeNativeHost.ts";
 import * as AgentControl from "./agentControl/AgentControl.ts";
+import * as ComputerUse from "./computerUse/ComputerUse.ts";
 import * as TextGenerators from "./textGeneration/TextGenerators.ts";
 import * as SourceControlRepositoryService from "./sourceControl/SourceControlRepositoryService.ts";
 import * as SourceControlSignIn from "./sourceControl/SourceControlSignIn.ts";
@@ -2181,6 +2182,7 @@ export const layerWsRpc = (
       const secretCheck = yield* SecretCheck.SecretCheck;
       const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
       const chromeNativeHost = yield* ChromeNativeHost.ChromeNativeHost;
+      const computerUse = yield* ComputerUse.ComputerUse;
       const agentControl = yield* AgentControl.AgentControl;
       const textGenerators = yield* TextGenerators.TextGenerators;
       const sourceControlRepositories =
@@ -3729,6 +3731,7 @@ export const layerWsRpc = (
         [WS_METHODS.chromeExtensionGetStatus]: (_input) => chromeNativeHost.status,
         [WS_METHODS.chromeExtensionSetupNativeHost]: (input) =>
           input.action === "repair" ? chromeNativeHost.repair : chromeNativeHost.remove,
+        [WS_METHODS.computerUseGetStatus]: (_input) => computerUse.setupStatus,
         [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
         [WS_METHODS.serverPrepareTriage]: (input) => triage.prepare(input),
         [WS_METHODS.serverSignalProcess]: (input) => processDiagnostics.signal(input),
@@ -4745,6 +4748,7 @@ export const layer = Layer.unwrap(
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
     const chromeNativeHost = yield* ChromeNativeHost.ChromeNativeHost;
+    const computerUse = yield* ComputerUse.ComputerUse;
     const agentControl = yield* AgentControl.AgentControl;
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
@@ -4862,6 +4866,7 @@ export const layer = Layer.unwrap(
               Layer.provide(
                 Layer.mergeAll(
                   Layer.succeed(ChromeNativeHost.ChromeNativeHost, chromeNativeHost),
+                  Layer.succeed(ComputerUse.ComputerUse, computerUse),
                   Layer.succeed(AgentControl.AgentControl, agentControl),
                 ),
               ),

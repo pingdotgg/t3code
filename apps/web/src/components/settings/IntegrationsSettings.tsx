@@ -64,6 +64,7 @@ import {
 } from "~/components/device/DeviceSetup";
 import { isElectron } from "../../env";
 import { ChromeExtensionSettings } from "./ChromeExtensionSettings";
+import { ComputerUseSettings } from "./ComputerUseSettings";
 
 import { Badge } from "../ui/badge";
 import {
@@ -1713,6 +1714,14 @@ export function BrowserSettingsPanel() {
         </SettingsUnavailableGroup>
       </SettingsSection>
       <ChromeExtensionSettings />
+    </SettingsPageContainer>
+  );
+}
+
+export function ComputerUseSettingsPanel() {
+  return (
+    <SettingsPageContainer>
+      <ComputerUseSettings />
     </SettingsPageContainer>
   );
 }

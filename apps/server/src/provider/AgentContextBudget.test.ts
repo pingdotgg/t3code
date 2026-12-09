@@ -28,6 +28,7 @@ import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { PreviewAutomationBroker } from "../mcp/PreviewAutomationBroker.ts";
 import { ChromeExtensionBroker } from "../chromeExtension/ChromeExtensionBroker.ts";
 import { AgentControl } from "../agentControl/AgentControl.ts";
+import { ComputerUse } from "../computerUse/ComputerUse.ts";
 import {
   CLAUDE_PROVIDER,
   makeClaudeQueryOptions,
@@ -90,6 +91,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(PeerLinks)({}),
   Layer.mock(PreviewAutomationBroker)({}),
   Layer.mock(ChromeExtensionBroker)({}),
+  Layer.mock(ComputerUse)({ supported: false }),
   Layer.mock(AgentControl)({ activity: Stream.empty }),
   Layer.mock(PreviewBrowser)({}),
   Layer.mock(PreviewManager)({}),

@@ -139,6 +139,11 @@ model.
   Tab access (the chat's own group or shared tabs) is enforced in the extension; site approval is
   enforced on the server before each action. The `chrome` capability goes only to a thread's own
   credential, never to outside clients or to a thread a link started below full access.
+- **Computer use runs under the desktop app's macOS permissions.** The helper is spawned from the
+  app bundle, so Accessibility and Screen Recording belong to the app, and only the desktop backend
+  offers it. The `computer` capability is fenced like `chrome`. App refusals and approvals are
+  decided on the server ([`computerUsePolicy.ts`](../../apps/server/src/computerUse/computerUsePolicy.ts))
+  before the helper acts.
 
 ### Desktop frontend selection
 

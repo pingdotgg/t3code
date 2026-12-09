@@ -168,6 +168,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   npmReleaseLookup: Schema.optionalKey(Schema.Boolean),
   /** Server pairs the T3 Code Chrome extension and offers agents chrome_* tools. */
   chromeExtension: Schema.optionalKey(Schema.Boolean),
+  /** Server answers computerUse.* and can offer agents computer_* tools on a Mac desktop host. */
+  computerUse: Schema.optionalKey(Schema.Boolean),
   /** Manual commands must update this install, not the host's default global prefix. */
   serverInstallation: ForwardCompatibleOptional(ServerInstallation),
   serverSelfUpdateProgress: Schema.optionalKey(Schema.Boolean),

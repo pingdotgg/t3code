@@ -128,6 +128,8 @@ import * as ChromeTabRelease from "./chromeExtension/ChromeTabRelease.ts";
 import * as ChromeNativeHost from "./chromeExtension/ChromeNativeHost.ts";
 import * as AgentControl from "./agentControl/AgentControl.ts";
 import * as AgentControlIndicator from "./agentControl/AgentControlIndicator.ts";
+import * as ComputerUse from "./computerUse/ComputerUse.ts";
+import * as ComputerUseHelper from "./computerUse/ComputerUseHelper.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
 import * as PreviewManager from "./preview/Manager.ts";
@@ -596,6 +598,12 @@ const layerDevice = DeviceService.layer.pipe(
   Layer.provide(NetService.layer),
 );
 
+const layerComputerUse = ComputerUse.layer.pipe(
+  Layer.provideMerge(AgentControl.layer),
+  Layer.provide(ComputerUseHelper.layer),
+  Layer.provide(layerServerSettings),
+);
+
 const layerWorkspaceEntries = WorkspaceEntries.layer.pipe(Layer.provide(WorkspacePaths.layer));
 
 const layerWorkspaceFileSystem = WorkspaceFileSystem.layer.pipe(
@@ -836,7 +844,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(layerSourceControlProviderRegistry),
   Layer.provideMerge(layerGit),
   Layer.provideMerge(layerVcs),
-  Layer.provideMerge(Layer.mergeAll(layerTerminal, layerPreview, layerDevice, AgentControl.layer)),
+  Layer.provideMerge(Layer.mergeAll(layerTerminal, layerPreview, layerDevice, layerComputerUse)),
   Layer.provideMerge(layerPersistence),
   Layer.provideMerge(Layer.mergeAll(Keybindings.layer, UsageLimitSources.layer)),
   Layer.provideMerge(ProviderRegistry.layer),

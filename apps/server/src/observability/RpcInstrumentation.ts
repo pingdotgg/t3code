@@ -115,6 +115,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.agentControlSubscribeActivity]: "server",
   [WS_METHODS.chromeExtensionGetStatus]: "server",
   [WS_METHODS.chromeExtensionSetupNativeHost]: "server",
+  [WS_METHODS.computerUseGetStatus]: "server",
   [WS_METHODS.serverListTextGeneratorModels]: "server",
   [WS_METHODS.serverPrepareTriage]: "server",
   [WS_METHODS.serverGetUsageSummary]: "server",

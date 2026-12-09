@@ -129,6 +129,13 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   was unshared or Chrome access was paused, when the native host relays for
   another extension ID, or when work started from a linked environment paired
   below full access reaches the user's Chrome.
+- Computer use acts with the desktop app's macOS Accessibility and Screen
+  Recording grants, so an agent may do in an approved app what the user could.
+  App approvals, the never-allowed apps, and the terminal opt-in are what stand
+  between an agent and that reach. It is a finding when an agent acts in an app
+  without approval, in a never-allowed app, or in a terminal-type app with the
+  terminal setting off, or when work started from a linked environment paired
+  below full access reaches computer use.
 - A custom frontend explicitly selected in the native desktop menu is trusted
   app code, including future edits, until the user clears or replaces it.
   Loading a frontend without that choice, or accepting a different server
@@ -151,6 +158,7 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 - T3 Connect: [`cloud/CloudLink.ts`](apps/server/src/cloud/CloudLink.ts), [`EnvironmentConnector.ts`](infra/relay/src/environments/EnvironmentConnector.ts)
 - Desktop preview isolation: [`preview/WebviewPreferences.ts`](apps/desktop/src/preview/WebviewPreferences.ts)
 - Chrome extension: [`chromeExtension/ChromeExtensionBroker.ts`](apps/server/src/chromeExtension/ChromeExtensionBroker.ts), [`chromeExtension/ChromeNativeHost.ts`](apps/server/src/chromeExtension/ChromeNativeHost.ts), [`chrome-native-host.ts`](apps/server/src/chrome-native-host.ts), tab access in [`apps/chrome-extension/src`](apps/chrome-extension/src), and the fence for linked work in [`ProviderSessionManager.ts`](apps/server/src/orchestration-v2/ProviderSessionManager.ts)
+- Computer use: [`computerUse/computerUsePolicy.ts`](apps/server/src/computerUse/computerUsePolicy.ts), [`computerUse/ComputerUse.ts`](apps/server/src/computerUse/ComputerUse.ts), and the same fence for linked work
 
 ## How to audit and triage
 

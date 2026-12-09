@@ -1,4 +1,6 @@
 import { ReadAloudPreference, ReadAloudSettings } from "./readAloud.ts";
+import { ComputerUseAllowedApp } from "./computerUse.ts";
+
 /** A site in the Chrome allow or block list: an origin, a host, or `*.` and a domain. */
 const ChromeSitePattern = Schema.String.check(Schema.isTrimmed())
   .check(Schema.isNonEmpty())
@@ -1256,6 +1258,7 @@ export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "defaultProjectScripts",
   "enableAgentBrowserAccess",
   "enableAgentDeviceAccess",
+  "enableAgentComputerUse",
   "textGenerationModelSelection",
   "threadTitleInstructions",
   "sourceControlWriterModelSelection",
@@ -1296,6 +1299,7 @@ export const ProjectSettingsOverrides = Schema.Struct({
   defaultProjectScripts: Schema.optionalKey(Schema.Array(ProjectScript)),
   enableAgentBrowserAccess: Schema.optionalKey(Schema.Boolean),
   enableAgentDeviceAccess: Schema.optionalKey(Schema.Boolean),
+  enableAgentComputerUse: Schema.optionalKey(Schema.Boolean),
   textGenerationModelSelection: Schema.optionalKey(ModelSelection),
   threadTitleInstructions: Schema.optionalKey(TrimmedString),
   sourceControlWriterModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
@@ -1541,6 +1545,13 @@ export const ServerSettings = Schema.Struct({
   ),
 
   enableAgentDeviceAccess: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Lets agents control Mac apps; each app still needs the user's approval. */
+  enableAgentComputerUse: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  computerUseAllowedApps: Schema.Array(ComputerUseAllowedApp).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+  /** Terminals can run anything, so agents never control one unless the user opts in here. */
+  computerUseAllowTerminals: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Sites agents use in the user's Chrome without asking: origins such as https://mail.google.com. */
   chromeAllowedSites: Schema.Array(ChromeSitePattern).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
@@ -2272,6 +2283,9 @@ export const ServerSettingsPatch = Schema.Struct({
     ),
   ),
   enableAgentDeviceAccess: Schema.optionalKey(Schema.Boolean),
+  enableAgentComputerUse: Schema.optionalKey(Schema.Boolean),
+  computerUseAllowedApps: Schema.optionalKey(Schema.Array(ComputerUseAllowedApp)),
+  computerUseAllowTerminals: Schema.optionalKey(Schema.Boolean),
   chromeAllowedSites: Schema.optionalKey(Schema.Array(ChromeSitePattern)),
   chromeBlockedSites: Schema.optionalKey(Schema.Array(ChromeSitePattern)),
   enableDeviceSupport: Schema.optionalKey(Schema.Boolean),

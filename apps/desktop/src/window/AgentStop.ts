@@ -6,6 +6,8 @@ import * as DesktopWindow from "./DesktopWindow.ts";
 
 /** The menu action the renderer answers by confirming that agents stopped. */
 export const AGENT_STOP_ACTION = "stop-agents";
+/** Global while computer use is on, so the user can stop agents from inside any app. */
+export const AGENT_STOP_ACCELERATOR = "Control+Option+Command+Escape";
 
 /**
  * Stops agents from the main process, so the stop lands even while no window is open. An open

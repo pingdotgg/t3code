@@ -22,6 +22,7 @@ import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "eff
 import {
   AuthSessionId,
   ChromeExtensionError,
+  ComputerUseError,
   DeviceToolError,
   OrchestratorMcpFailure,
   PreviewAutomationError,
@@ -109,7 +110,14 @@ import {
   ChromeStandardToolkit,
 } from "./toolkits/chrome/tools.ts";
 import * as ChromeExtensionBroker from "../chromeExtension/ChromeExtensionBroker.ts";
+import * as ComputerHandlers from "./toolkits/computer/handlers.ts";
+import {
+  ComputerSnapshotTool,
+  ComputerSnapshotToolkit,
+  ComputerStandardToolkit,
+} from "./toolkits/computer/tools.ts";
 import * as AgentControl from "../agentControl/AgentControl.ts";
+import * as ComputerUse from "../computerUse/ComputerUse.ts";
 import {
   PreviewSnapshotTool,
   PreviewSnapshotToolkit,
@@ -1136,6 +1144,31 @@ const registerChromeSnapshot = Effect.fn("McpHttpServer.registerChromeSnapshot")
   );
 });
 
+const isComputerUseError = Schema.is(ComputerUseError);
+
+const registerComputerSnapshot = Effect.fn("McpHttpServer.registerComputerSnapshot")(function* () {
+  const computerUse = yield* ComputerUse.ComputerUse;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const built = yield* decodeAsAdvertised(ComputerSnapshotToolkit);
+  yield* registerImageTool(
+    ComputerSnapshotTool,
+    (payload) =>
+      built
+        .handle("computer_snapshot", payload)
+        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+    (effect) =>
+      effect.pipe(
+        Effect.provideService(ComputerUse.ComputerUse, computerUse),
+        Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+      ),
+    "snapshot",
+    (error) =>
+      isComputerUseError(error) || isOrchestratorMcpFailure(error)
+        ? error.message
+        : (parameterValidationMessage(error) ?? "Computer snapshot failed."),
+  );
+});
+
 /**
  * Tools that hand work to another thread's agent: they create it, message it,
  * steer it, or move context into it. Their events name the receiving agent too.
@@ -1373,6 +1406,7 @@ const SCREENSHOT_TOOLS: ReadonlySet<string> = new Set([
   "device_screenshot",
   "html_preview",
   "chrome_snapshot",
+  "computer_snapshot",
 ]);
 
 /** A screenshot tool's images and details, in the shape an MCP result takes on a tool item. */
@@ -1633,6 +1667,16 @@ const layerChromeToolkit = Layer.mergeAll(
   imageToolRegistration(registerChromeSnapshot(), ChromeHandlers.layerSnapshot),
 );
 
+const layerComputerToolkit = Layer.mergeAll(
+  toolkitRegistration(ComputerStandardToolkit, ComputerHandlers.layerStandard),
+  // The first snapshot of an app asks the user, so this image tool can answer with a question.
+  Layer.effectDiscard(
+    withToolAnalytics(
+      withToolResultCapture(withToolSpans(withClientInput(registerComputerSnapshot()))),
+    ),
+  ).pipe(Layer.provide(McpToolAccess.HandlersLayer.layer(ComputerHandlers.layerSnapshot))),
+);
+
 export const layerOrchestratorToolkit = toolkitRegistration(
   OrchestratorToolkit,
   OrchestratorHandlers.layer,
@@ -1735,6 +1779,7 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
 export const layerTools = Layer.mergeAll(
   layerPreviewToolkit,
   layerChromeToolkit,
+  layerComputerToolkit,
   layerOrchestratorToolkit,
   layerThreadToolkit,
   layerWorkflowToolkit,

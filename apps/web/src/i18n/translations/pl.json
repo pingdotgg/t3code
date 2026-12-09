@@ -24851,6 +24851,38 @@
       }
     ]
   ],
+  "2d6809dde0fc901b": "Zatrzymano sterowanie komputerem",
+  "e76ec9375e6d5841": "Sterowanie komputerem przez agentów",
+  "6e1fa919fa546157": "Zezwól agentom w tym projekcie na odczytywanie aplikacji na tym Macu i sterowanie nimi. Obowiązuje od następnego uruchomienia sesji agenta.",
+  "1b5aa91afa6525dc": "Zezwól agentom na odczytywanie aplikacji na tym Macu i sterowanie nimi w tle, bez poruszania wskaźnikiem. Każda aplikacja najpierw pyta Cię o zgodę. Projekty mogą to zastąpić.",
+  "db1e08461795dfad": "Przywróć domyślne sterowanie komputerem przez agentów",
+  "cf6fa3b5937e24b8": "Sterowanie komputerem wymaga aplikacji desktopowej T3 Code w systemie macOS.",
+  "f9b2b1de6e5fba04": "Dozwolone",
+  "dec7b24c7ec7a478": "Niedozwolone",
+  "6c5444f4f9b5551c": "Uprawnienia Maca",
+  "aa6b13756d891437": "Dostępność pozwala agentom odczytywać elementy sterujące i je naciskać. Nagrywanie ekranu pozwala im widzieć okno. Włącz T3 Code na każdej liście.",
+  "5005f4b07e62e96f": [
+    "Dostępność: ",
+    ["accessibility"],
+    " · Nagrywanie ekranu: ",
+    ["screenRecording"]
+  ],
+  "cca16010b259688f": "Zawsze dozwolone aplikacje",
+  "8e2395080dca8ca5": "Agenci używają ich bez pytania. Inne aplikacje pytają przy pierwszym użyciu w każdej sesji agenta.",
+  "dd2ec73585369ce1": "Zawsze zezwalaj na aplikację",
+  "701feab15a2391e7": "Usuń",
+  "e4cb429add8de58c": "Aplikacje terminala",
+  "e553a6f87849b6a1": "Pozwól agentom prosić o sterowanie aplikacjami Terminal, iTerm, Ghostty i innymi terminalami, które mogą uruchamiać dowolne polecenia. Hasła, Keychain Access, menedżery haseł, Ustawienia systemowe i T3 Code nigdy nie są dozwolone.",
+  "7031a0632950656a": "Zatrzymaj sterowanie komputerem",
+  "72613396e6894578": "Zatrzymaj",
+  "dcd71a0565f77ad9": "Otwórz Dostępność",
+  "616dbe5c890f1dce": "Otwórz Nagrywanie ekranu",
+  "ac3999c3561d4b1e": "Zezwól na aplikację",
+  "b9f29ef128fe959c": "sterowanie komputerem mac aplikacje kontrola klikanie pisanie dostępność agenci zezwól computer use apps control click type accessibility agents allow",
+  "3edb3aae9cf6da64": "dostępność nagrywanie ekranu uprawnienia prywatność sterowanie komputerem accessibility screen recording permission privacy computer use",
+  "9baa00340bd623dd": "sterowanie komputerem zezwól aplikacja zatwierdź usuń computer use allow app approve remove",
+  "9aa1388f5b0902e0": "sterowanie komputerem terminal iterm ghostty computer use",
+  "34e35e006995c53c": "sterowanie komputerem zatrzymaj anuluj skrót awaryjne computer use stop cancel shortcut emergency",
   "87f24789d04e9698": "Usuń",
   "887910b307713a7f": "Zawsze dozwolone witryny",
   "c09cde7bd54e208b": "Agenci używają tych witryn w Twoim Chrome bez pytania. Inne witryny pytają za pierwszym razem w każdej sesji agenta.",
@@ -24860,5 +24892,10 @@
   "88a8209e3ae84685": "Zablokuj",
   "93446e4b868d647f": "chrome witryny zezwól zatwierdź usuń rozszerzenie agenci",
   "7a38f0435442aab4": "chrome witryny zablokuj odmów nigdy rozszerzenie agenci",
-  "6458d91973a68559": "Agenci zatrzymani"
+  "6458d91973a68559": "Agenci zatrzymani",
+  "35e16da5c2ddb527": [
+    "Anuluje to, co agenci robią w Twoich aplikacjach; przed kontynuowaniem zapytają ponownie. Skrót: ",
+    ["shortcut"],
+    " lub Zatrzymaj agentów w menu T3 Code."
+  ]
 }

@@ -20,7 +20,7 @@ const isIdle = (activity: AgentControlActivity) =>
   activity.controlling.length === 0 && activity.approved.length === 0;
 
 /**
- * Shows a menu-bar pill while agents act in Chrome, or hold a site approval. Its menu
+ * Shows a menu-bar pill while agents act in Mac apps or Chrome, or hold an app or site approval. Its menu
  * names what they control and stops them. A status item never takes focus from the user's app.
  */
 const run = Effect.gen(function* () {

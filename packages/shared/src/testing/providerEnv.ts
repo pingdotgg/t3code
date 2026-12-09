@@ -15,6 +15,8 @@ const KEPT_ENV = new Set([
   "T3CODE_CLIENT_WIRE_BENCHMARK_RESULT_PATH",
   // Opt-in: points the HtmlRender tests at a headless browser, which they skip without.
   "T3CODE_TEST_HEADLESS_SHELL",
+  // Opt-in: drives a real Mac app in the computer use live test, which skips without.
+  "T3CODE_COMPUTER_USE_LIVE",
 ]);
 
 if (process.env.T3CODE_TEST_KEEP_PROVIDER_ENV !== "1") {

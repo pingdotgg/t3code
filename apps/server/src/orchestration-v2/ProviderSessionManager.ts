@@ -58,6 +58,7 @@ import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ComputerUse from "../computerUse/ComputerUse.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
   EMPTY_MCP_PROVIDER_SESSION_TOOLS,
@@ -506,6 +507,10 @@ export const layerWithOptions = (
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
+      const computerUseSupported = Option.match(
+        yield* Effect.serviceOption(ComputerUse.ComputerUse),
+        { onNone: () => false, onSome: (computerUse) => computerUse.supported },
+      );
       const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
       const withEnvironmentReferences = Effect.fn(
         "ProviderSessionManagerV2.withEnvironmentReferences",
@@ -581,6 +586,7 @@ export const layerWithOptions = (
               browser: true,
               chrome,
               device: false,
+              computer: false,
               tools: EMPTY_MCP_PROVIDER_SESSION_TOOLS,
             };
           }
@@ -594,10 +600,14 @@ export const layerWithOptions = (
             const deviceOverridden = entries.some(
               (entry) => entry.enableAgentDeviceAccess !== undefined,
             );
-            // Work a link started below full access never drives the user's Chrome.
+            const computerOverridden = entries.some(
+              (entry) => entry.enableAgentComputerUse !== undefined,
+            );
+            // Work a link started below full access never drives this Mac's apps or the user's Chrome.
             const linkFenced =
               thread.linkOrigin !== undefined && linkOriginIsFenced(thread.linkOrigin);
-            if (browserOverridden || deviceOverridden) {
+            const computerAllowed = computerUseSupported && !linkFenced;
+            if (browserOverridden || deviceOverridden || computerOverridden) {
               const project = Option.isSome(projectService)
                 ? yield* projectService.value.getById(thread.projectId)
                 : Option.none();
@@ -609,6 +619,8 @@ export const layerWithOptions = (
                     settings.enableDeviceSupport &&
                     !deviceOverridden &&
                     settings.enableAgentDeviceAccess,
+                  computer:
+                    computerAllowed && !computerOverridden && settings.enableAgentComputerUse,
                   // Project tool settings are keyed by id, so they apply without the project.
                   tools: yield* withEnvironmentReferences(
                     threadId,
@@ -621,6 +633,7 @@ export const layerWithOptions = (
               browser: effective.enableAgentBrowserAccess,
               chrome: !linkFenced && effective.enableAgentBrowserAccess,
               device: settings.enableDeviceSupport && effective.enableAgentDeviceAccess,
+              computer: computerAllowed && effective.enableAgentComputerUse,
               tools: yield* withEnvironmentReferences(
                 threadId,
                 resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
@@ -648,6 +661,7 @@ export const layerWithOptions = (
                   browser: false,
                   chrome: false,
                   device: false,
+                  computer: false,
                   tools: agentTools([], [...lastKnown, ...threadOff]),
                 };
               }),
@@ -782,6 +796,7 @@ export const layerWithOptions = (
                   browser: browserToolsAvailable,
                   chrome: chromeToolsAvailable,
                   device: deviceToolsAvailable,
+                  computer: computerToolsAvailable,
                   tools,
                 } = yield* agentAccessSettings(threadId);
                 const capabilities = new Set<
@@ -790,6 +805,7 @@ export const layerWithOptions = (
                 if (browserToolsAvailable) capabilities.add("preview");
                 if (chromeToolsAvailable) capabilities.add("chrome");
                 if (deviceToolsAvailable) capabilities.add("device");
+                if (computerToolsAvailable) capabilities.add("computer");
                 const backgroundWait = yield* registry.get(providerInstanceId).pipe(
                   Effect.flatMap((adapter) => adapter.getCapabilities()),
                   Effect.map((adapter) => adapter.tools.supportsBackgroundWait === true),
@@ -824,6 +840,7 @@ export const layerWithOptions = (
                     resolved.capabilities.has("preview") === browserToolsAvailable &&
                     resolved.capabilities.has("chrome") === chromeToolsAvailable &&
                     resolved.capabilities.has("device") === deviceToolsAvailable &&
+                    resolved.capabilities.has("computer") === computerToolsAvailable &&
                     // A failed capability read cannot tell that the live credential is wrong.
                     (Option.isNone(backgroundWait) ||
                       resolved.capabilities.has("background-wait") === backgroundWait.value) &&

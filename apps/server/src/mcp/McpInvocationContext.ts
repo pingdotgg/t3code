@@ -25,6 +25,7 @@ const ALL_MCP_CAPABILITIES = [
   "orchestration",
   "worktree",
   "device",
+  "computer",
   "pull-requests",
   "issues",
   "background-wait",
@@ -240,6 +241,16 @@ export const hiddenWithoutBackgroundWait = (): boolean => {
 };
 
 /**
+ * `McpSchema.EnabledWhen` for computer use: offered only to a thread allowed it here, so the
+ * many sessions that never turn it on spend no context on it.
+ */
+export const hiddenWithoutComputerUse = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope === undefined || (scope.thread !== undefined && scope.capabilities.has("computer"));
+};
+
+/**
  * `McpSchema.EnabledWhen` for the user's own Chrome: offered only to a thread allowed it, so work
  * a link started below full access never sees it.
  */
@@ -335,7 +346,9 @@ export const requireMcpCapability = <const C extends McpCapability>(
     Effect.withSpan("mcp.requireCapability"),
   );
 
-export const requireThreadMcpCapability = <const C extends "preview" | "chrome" | "device">(
+export const requireThreadMcpCapability = <
+  const C extends "preview" | "chrome" | "device" | "computer",
+>(
   capability: C,
 ): Effect.Effect<McpThreadInvocationScope, McpCapabilityError<C>, McpInvocationContext> =>
   McpInvocationContext.pipe(

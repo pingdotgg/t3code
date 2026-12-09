@@ -23323,6 +23323,38 @@
       }
     ]
   ],
+  "2d6809dde0fc901b": "Contrôle de l’ordinateur arrêté",
+  "e76ec9375e6d5841": "Contrôle de l’ordinateur par les agents",
+  "6e1fa919fa546157": "Autorisez les agents de ce projet à lire et à contrôler les apps de ce Mac. S’applique au prochain démarrage de la session de l’agent.",
+  "1b5aa91afa6525dc": "Autorisez les agents à lire et à contrôler les apps de ce Mac, en arrière-plan, sans déplacer votre pointeur. Chaque app vous demande d’abord votre accord. Les projets peuvent le remplacer.",
+  "db1e08461795dfad": "Rétablir la valeur par défaut du contrôle de l’ordinateur par les agents",
+  "cf6fa3b5937e24b8": "Le contrôle de l’ordinateur nécessite l’app de bureau T3 Code sous macOS.",
+  "f9b2b1de6e5fba04": "Autorisé",
+  "dec7b24c7ec7a478": "Non autorisé",
+  "6c5444f4f9b5551c": "Autorisations du Mac",
+  "aa6b13756d891437": "Accessibilité permet aux agents de lire et d’actionner les commandes. Enregistrement de l’écran leur permet de voir une fenêtre. Activez T3 Code dans chaque liste.",
+  "5005f4b07e62e96f": [
+    "Accessibilité : ",
+    ["accessibility"],
+    " · Enregistrement de l’écran : ",
+    ["screenRecording"]
+  ],
+  "cca16010b259688f": "Apps toujours autorisées",
+  "8e2395080dca8ca5": "Les agents les utilisent sans demander. Les autres apps demandent la première fois dans chaque session d’agent.",
+  "dd2ec73585369ce1": "Toujours autoriser une app",
+  "701feab15a2391e7": "Retirer",
+  "e4cb429add8de58c": "Apps de terminal",
+  "e553a6f87849b6a1": "Permettez aux agents de demander à contrôler Terminal, iTerm, Ghostty et d’autres terminaux, qui peuvent exécuter n’importe quelle commande. Mots de passe, Keychain Access, les gestionnaires de mots de passe, Réglages Système et T3 Code ne sont jamais autorisés.",
+  "7031a0632950656a": "Arrêter le contrôle de l’ordinateur",
+  "72613396e6894578": "Arrêter",
+  "dcd71a0565f77ad9": "Ouvrir Accessibilité",
+  "616dbe5c890f1dce": "Ouvrir Enregistrement de l’écran",
+  "ac3999c3561d4b1e": "Autoriser une app",
+  "b9f29ef128fe959c": "contrôle de l’ordinateur mac apps contrôler cliquer saisir accessibilité agents autoriser computer use control click type accessibility allow",
+  "3edb3aae9cf6da64": "accessibilité enregistrement de l’écran autorisation confidentialité contrôle de l’ordinateur accessibility screen recording permission privacy computer use",
+  "9baa00340bd623dd": "contrôle de l’ordinateur autoriser app approuver retirer computer use allow approve remove",
+  "9aa1388f5b0902e0": "contrôle de l’ordinateur terminal iterm ghostty computer use",
+  "34e35e006995c53c": "contrôle de l’ordinateur arrêter annuler raccourci urgence computer use stop cancel shortcut emergency",
   "87f24789d04e9698": "Retirer",
   "887910b307713a7f": "Sites toujours autorisés",
   "c09cde7bd54e208b": "Les agents utilisent ces sites dans votre Chrome sans demander. Les autres sites demandent la première fois dans chaque session d’agent.",
@@ -23332,5 +23364,10 @@
   "88a8209e3ae84685": "Bloquer",
   "93446e4b868d647f": "chrome sites autoriser approuver retirer extension agents",
   "7a38f0435442aab4": "chrome sites bloquer refuser jamais extension agents",
-  "6458d91973a68559": "Agents arrêtés"
+  "6458d91973a68559": "Agents arrêtés",
+  "35e16da5c2ddb527": [
+    "Annule ce que les agents font dans vos apps ; ils redemandent avant de continuer. Raccourci : ",
+    ["shortcut"],
+    ", ou Arrêter les agents dans le menu T3 Code."
+  ]
 }

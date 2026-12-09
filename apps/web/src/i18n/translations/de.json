@@ -23287,6 +23287,38 @@
       }
     ]
   ],
+  "2d6809dde0fc901b": "Computersteuerung gestoppt",
+  "e76ec9375e6d5841": "Computersteuerung durch Agenten",
+  "6e1fa919fa546157": "Erlaube Agenten in diesem Projekt, Apps auf diesem Mac zu lesen und zu steuern. Gilt, sobald die Agentensitzung das nächste Mal startet.",
+  "1b5aa91afa6525dc": "Erlaube Agenten, Apps auf diesem Mac im Hintergrund zu lesen und zu steuern, ohne deinen Mauszeiger zu bewegen. Jede App fragt zuerst bei dir nach. Projekte können das überschreiben.",
+  "db1e08461795dfad": "Computersteuerung durch Agenten auf Standard zurücksetzen",
+  "cf6fa3b5937e24b8": "Die Computersteuerung benötigt die T3-Code-Desktop-App unter macOS.",
+  "f9b2b1de6e5fba04": "Erlaubt",
+  "dec7b24c7ec7a478": "Nicht erlaubt",
+  "6c5444f4f9b5551c": "Mac-Berechtigungen",
+  "aa6b13756d891437": "„Bedienungshilfen“ erlaubt Agenten, Bedienelemente zu lesen und zu drücken. „Bildschirmaufnahme“ erlaubt ihnen, ein Fenster zu sehen. Aktiviere T3 Code in jeder Liste.",
+  "5005f4b07e62e96f": [
+    "Bedienungshilfen: ",
+    ["accessibility"],
+    " · Bildschirmaufnahme: ",
+    ["screenRecording"]
+  ],
+  "cca16010b259688f": "Immer erlaubte Apps",
+  "8e2395080dca8ca5": "Agenten verwenden diese ohne Nachfrage. Andere Apps fragen beim ersten Mal in jeder Agentensitzung nach.",
+  "dd2ec73585369ce1": "Eine App immer erlauben",
+  "701feab15a2391e7": "Entfernen",
+  "e4cb429add8de58c": "Terminal-Apps",
+  "e553a6f87849b6a1": "Agenten dürfen anfragen, Terminal, iTerm, Ghostty und andere Terminals zu steuern, die beliebige Befehle ausführen können. Passwörter, Keychain Access, Passwortmanager, Systemeinstellungen und T3 Code sind nie erlaubt.",
+  "7031a0632950656a": "Computersteuerung stoppen",
+  "72613396e6894578": "Stoppen",
+  "dcd71a0565f77ad9": "Bedienungshilfen öffnen",
+  "616dbe5c890f1dce": "Bildschirmaufnahme öffnen",
+  "ac3999c3561d4b1e": "App erlauben",
+  "b9f29ef128fe959c": "computersteuerung mac apps steuern klicken tippen bedienungshilfen agenten erlauben computer use control click type accessibility agents allow",
+  "3edb3aae9cf6da64": "bedienungshilfen bildschirmaufnahme berechtigung datenschutz computersteuerung accessibility screen recording permission privacy computer use",
+  "9baa00340bd623dd": "computersteuerung erlauben app genehmigen entfernen computer use allow approve remove",
+  "9aa1388f5b0902e0": "computersteuerung terminal iterm ghostty computer use",
+  "34e35e006995c53c": "computersteuerung stoppen abbrechen tastenkürzel notfall computer use stop cancel shortcut emergency",
   "87f24789d04e9698": "Entfernen",
   "887910b307713a7f": "Immer erlaubte Websites",
   "c09cde7bd54e208b": "Agents nutzen diese Websites in deinem Chrome, ohne zu fragen. Andere Websites fragen beim ersten Mal in jeder Agent-Sitzung.",
@@ -23296,5 +23328,10 @@
   "88a8209e3ae84685": "Blockieren",
   "93446e4b868d647f": "chrome websites erlauben genehmigen entfernen erweiterung agents",
   "7a38f0435442aab4": "chrome websites blockieren verweigern nie erweiterung agents",
-  "6458d91973a68559": "Agenten gestoppt"
+  "6458d91973a68559": "Agenten gestoppt",
+  "35e16da5c2ddb527": [
+    "Bricht ab, was Agenten gerade in deinen Apps tun; sie fragen erneut nach, bevor sie fortfahren. Tastenkürzel: ",
+    ["shortcut"],
+    " oder „Agenten stoppen“ im Menü „T3 Code“."
+  ]
 }
