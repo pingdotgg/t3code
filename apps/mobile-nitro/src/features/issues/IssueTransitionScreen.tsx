@@ -41,8 +41,10 @@ export function IssueTransitionScreen() {
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
   const submission = issueTransitionSubmission(transition, drafts);
-  const setDraft = (id: string, value: string | ReadonlyArray<string>) =>
+  const setDraft = (id: string, value: string | ReadonlyArray<string>) => {
     setDrafts((held) => ({ ...held, [id]: value }));
+    setError(null);
+  };
   const submit = async () => {
     setAttempted(true);
     if (inFlight.current || submission.blocked || Object.keys(submission.errors).length > 0) return;
