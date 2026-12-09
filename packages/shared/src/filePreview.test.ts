@@ -90,9 +90,13 @@ describe("workspace file previews", () => {
     expect(filePreviewKind({ name, mimeType: "application/zip" })).toBe("archive");
   });
 
-  it.each(["photo.heic"])("recognizes image preview path %s", (path) => {
+  it.each(["photo.heic", "photo.jfif"])("recognizes image preview path %s", (path) => {
     expect(isWorkspaceImagePreviewPath(path)).toBe(true);
     expect(isWorkspacePreviewEntryPath(path)).toBe(true);
+  });
+
+  it("serves a .jfif photo as JPEG", () => {
+    expect(hostPreviewMimeTypeFromExtension(".JFIF")).toBe("image/jpeg");
   });
 
   it("serves audio in place from the host like video and browser documents", () => {
