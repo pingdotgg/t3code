@@ -104,7 +104,7 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
     [presses, server],
   );
   const toggle = useCallback(
-    async (path: string) => {
+    async (path: string, revision?: string) => {
       if (!supported || !allowed || server === null) return;
       const viewed = !isViewed(path);
       setPresses((current) => ({ ...current, [path]: viewed }));
@@ -112,7 +112,10 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
       const response = await runAtomCommand(
         appAtomRegistry,
         pullRequests.setFilesViewed,
-        { ...target, input: { ...target.input, files: [{ path, viewed }] } },
+        {
+          ...target,
+          input: { ...target.input, files: [{ path, viewed, ...(revision ? { revision } : {}) }] },
+        },
         { reportFailure: false },
       );
       const failure = commandError(response);

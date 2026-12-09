@@ -46,7 +46,8 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
   const serverViewed = (path: string) =>
     query.data?.files.some((file) => file.path === path && file.state === "viewed") ?? false;
   const isViewed = (path: string) => overlay[path] ?? serverViewed(path);
-  const toggle = async (path: string) => {
+  /** `revision` is the file's version in the diff the press was made on, when it names one. */
+  const toggle = async (path: string, revision?: string) => {
     if (!supported || !allowed || !query.data) return;
     const viewed = !isViewed(path);
     const version = (presses[path]?.version ?? 0) + 1;
@@ -61,7 +62,7 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
     }));
     const response = await write({
       ...target,
-      input: { ...target.input, files: [{ path, viewed }] },
+      input: { ...target.input, files: [{ path, viewed, ...(revision ? { revision } : {}) }] },
     });
     // A read completed by the time the write lands may predate it; the next one carries it.
     const readsAtWrite = registry.get(readsAtom);

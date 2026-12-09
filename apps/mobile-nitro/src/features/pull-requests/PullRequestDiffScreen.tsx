@@ -300,7 +300,12 @@ export function PullRequestDiffScreen() {
                     next.delete(fileId);
                     return next;
                   });
-                  void viewed.toggle(file.path);
+                  void viewed.toggle(
+                    file.path,
+                    parsed.kind === "files"
+                      ? parsed.files.find((entry) => entry.id === fileId)?.newObjectId
+                      : undefined,
+                  );
                 },
               }
             : {})}
