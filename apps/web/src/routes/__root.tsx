@@ -195,12 +195,6 @@ function RootRouteBranch() {
   // first-run gate and the event router, whose first navigation would leave the page.
   const appHosts = (
     <>
-      {primaryEnvironmentAuthenticated || localEnvironmentDisabled ? (
-        <>
-          <DesktopAppActivationCoordinator />
-          <DesktopWebLinkCoordinator />
-        </>
-      ) : null}
       {isElectron ? <RunningThreadKeepAlive /> : null}
       <RelayClientInstallDialog />
       <ConnectOnboardingDialog />
@@ -234,6 +228,14 @@ function RootRouteBranch() {
   return (
     <>
       <ChatGptWelcomeCoordinator />
+      {/* Outside the Welcome/app branch: leaving Welcome remounts that subtree, which would drop
+          an activation in flight, such as the one that opens a project from Welcome. */}
+      {primaryEnvironmentAuthenticated || localEnvironmentDisabled ? (
+        <>
+          <DesktopAppActivationCoordinator />
+          <DesktopWebLinkCoordinator />
+        </>
+      ) : null}
       {isWelcome ? (
         <>
           {appHosts}
