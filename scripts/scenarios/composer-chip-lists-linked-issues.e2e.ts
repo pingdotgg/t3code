@@ -7,6 +7,13 @@ test(
   "The composer's linked-items chip shows a linked issue beside its pull requests",
   WEB,
   async ({ t3, app, browser, screen }) => {
+    // The strip only shows on an existing thread when this setting is on.
+    await browser.addInitScript(() => {
+      localStorage.setItem(
+        "t3code:client-settings:v1",
+        JSON.stringify({ persistComposerContextStrip: true }),
+      );
+    });
     const project = await t3.project("demo");
     const thread = await t3.thread({
       project,
@@ -24,7 +31,10 @@ test(
     await option.tap();
 
     await t3.open(thread);
-    const issueChip = browser.locator('button[aria-label^="Issue #42"]').first();
+    // The sidebar row's badge has the same accessible name, so scope to the composer's strip.
+    const issueChip = browser.locator(
+      '[data-slot="composer-context-strip"] button[aria-label^="Issue #42"]',
+    );
     await issueChip.waitFor();
     await expect(issueChip).toBeVisible();
 
