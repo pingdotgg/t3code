@@ -33,3 +33,19 @@ it.effect("tells a follower that fell behind the subscriber backlog where its ga
     assert.strictEqual(first?._tag === "Milestone" ? first.event.id : undefined, "e44");
   }).pipe(Effect.scoped, Effect.provide(MilestoneHub.layer)),
 );
+
+it.effect("treats a malformed cursor of this server as one it never issued", () =>
+  Effect.gen(function* () {
+    const hub = yield* MilestoneHub.MilestoneHub;
+    const [epoch] = (yield* hub.read({ cursor: null, limit: 1 })).cursor.split(".");
+    yield* hub.publish(settled("a"));
+    yield* hub.publish(settled("b"));
+
+    const page = yield* hub.read({ cursor: `${epoch}.1e0`, limit: 10 });
+    assert.deepStrictEqual(
+      { ids: page.events.map(({ event }) => event.id), truncated: page.truncated },
+      { ids: ["a", "b"], truncated: true },
+    );
+    assert.isFalse((yield* hub.read({ cursor: `${epoch}.0`, limit: 10 })).truncated);
+  }).pipe(Effect.provide(MilestoneHub.layer)),
+);

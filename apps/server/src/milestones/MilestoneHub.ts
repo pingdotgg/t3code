@@ -104,9 +104,8 @@ const make = Effect.gen(function* () {
   const epoch = (yield* Clock.currentTimeMillis).toString(36);
   const cursorAt = (at: number) => `${epoch}.${at}`;
   const seqOf = (cursor: string) => {
-    const [cursorEpoch, at] = cursor.split(".");
-    const value = Number(at);
-    return cursorEpoch === epoch && Number.isSafeInteger(value) && value >= 0 && value <= seq
+    const value = Number(cursor.split(".")[1]);
+    return cursor === cursorAt(value) && Number.isSafeInteger(value) && value >= 0 && value <= seq
       ? value
       : undefined;
   };
