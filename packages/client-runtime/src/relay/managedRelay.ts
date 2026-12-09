@@ -449,6 +449,11 @@ export class ManagedRelayClient extends Context.Service<
       readonly clerkToken: string;
       readonly scopes: ReadonlyArray<RelayDpopAccessTokenScope>;
       readonly environmentId: RelayClientEnvironmentRecord["environmentId"];
+      /**
+       * Read right before each status request is sent, an auth retry included. False fails the
+       * call without sending it; the token exchange before it still completes for the cache.
+       */
+      readonly stillWanted?: Effect.Effect<boolean>;
     }) => Effect.Effect<RelayEnvironmentStatusResponse, ManagedRelayClientError>;
     readonly connectEnvironment: (input: {
       readonly clerkToken: string;
@@ -1066,15 +1071,26 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
             target: dpopProofTargets.getEnvironmentStatus(input.environmentId),
           },
           (authorization) =>
-            client.dpopClient
-              .getEnvironmentStatus({
-                headers: dpopHeaders(authorization),
-                params: { environmentId: input.environmentId },
-              })
-              .pipe(
-                Effect.mapError(relayRequestError("get relay environment status")),
-                timeoutRelayRequest("Relay environment status request"),
+            (input.stillWanted ?? Effect.succeed(true)).pipe(
+              Effect.flatMap((wanted) =>
+                wanted
+                  ? client.dpopClient
+                      .getEnvironmentStatus({
+                        headers: dpopHeaders(authorization),
+                        params: { environmentId: input.environmentId },
+                      })
+                      .pipe(
+                        Effect.mapError(relayRequestError("get relay environment status")),
+                        timeoutRelayRequest("Relay environment status request"),
+                      )
+                  : Effect.fail(
+                      new ManagedRelayRequestFailedError({
+                        action: "get relay environment status",
+                        cause: new Error("The status request was no longer wanted."),
+                      }),
+                    ),
               ),
+            ),
         );
       },
       Effect.withSpan("clientRuntime.managedRelay.getEnvironmentStatus"),

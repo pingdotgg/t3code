@@ -297,8 +297,12 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
     clerkToken: string,
     environment: RelayClientEnvironmentRecord,
   ) {
-    // Switched off after its listing started: no request goes out.
-    if ((yield* Ref.get(switchedOff)).has(environment.environmentId)) {
+    // Switched off after its listing started, or while the request is authorized: none goes
+    // out, and the failed call leaves the row unchecked.
+    const stillWanted = Ref.get(switchedOff).pipe(
+      Effect.map((off) => !off.has(environment.environmentId)),
+    );
+    if (!(yield* stillWanted)) {
       return;
     }
     const result = yield* relay
@@ -306,6 +310,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
         clerkToken,
         scopes: [RelayEnvironmentStatusScope, RelayEnvironmentConnectScope],
         environmentId: environment.environmentId,
+        stillWanted,
       })
       .pipe(
         Effect.mapError(mapManagedRelayError),

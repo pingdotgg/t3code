@@ -1,7 +1,9 @@
 import { EnvironmentId, ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
-import type {
-  RelayClientEnvironmentRecord,
-  RelayEnvironmentStatusResponse,
+import {
+  RelayEnvironmentConnectScope,
+  RelayEnvironmentStatusScope,
+  type RelayClientEnvironmentRecord,
+  type RelayEnvironmentStatusResponse,
 } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -16,6 +18,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import * as ManagedRelay from "./managedRelay.ts";
+import * as RpcHttp from "../rpc/http.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import { orchestrationProtocolCompatibilityError } from "../connection/compatibility.ts";
 import * as Connectivity from "../connection/connectivity.ts";
@@ -60,6 +63,73 @@ function status(
   };
 }
 
+/** The real relay client over a scripted `fetch`, as `managedRelay.test.ts` builds it. */
+const layerRealRelay = (fetchFn: typeof globalThis.fetch) =>
+  ManagedRelay.layer({ relayUrl: "https://relay.example.test", clientId: "t3-web" }).pipe(
+    Layer.provide(
+      Layer.succeed(
+        ManagedRelay.ManagedRelayDpopSigner,
+        ManagedRelay.ManagedRelayDpopSigner.of({
+          thumbprint: Effect.succeed("client-thumbprint"),
+          createProof: (input: ManagedRelay.ManagedRelayDpopProofInput) =>
+            Effect.succeed(`proof:${input.url}`),
+        }),
+      ),
+    ),
+    Layer.provide(RpcHttp.layerRemoteHttpClient(fetchFn)),
+  );
+
+/**
+ * A scripted relay: the token exchange numbered `holdExchange` waits for `release`, and the first
+ * status request can be rejected as a bad token, which makes the client exchange again and retry.
+ */
+const scriptedRelay = (host: RelayClientEnvironmentRecord) => {
+  const script = {
+    holdExchange: 0,
+    exchanges: 0,
+    held: Promise.withResolvers<void>(),
+    release: Promise.withResolvers<void>(),
+    rejectFirstStatus: false,
+    statusRequests: 0,
+  };
+  const token = () =>
+    Response.json({
+      access_token: "relay-token",
+      issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+      token_type: "DPoP",
+      expires_in: 1_800,
+      scope: `${RelayEnvironmentStatusScope} ${RelayEnvironmentConnectScope}`,
+    });
+  const fetchFn = ((input) => {
+    const url = String(input);
+    if (url.endsWith("/v1/client/dpop-token")) {
+      script.exchanges += 1;
+      if (script.exchanges !== script.holdExchange) return Promise.resolve(token());
+      script.held.resolve();
+      return script.release.promise.then(token);
+    }
+    if (url.endsWith(`/v1/environments/${host.environmentId}/status`)) {
+      script.statusRequests += 1;
+      if (script.rejectFirstStatus && script.statusRequests === 1) {
+        return Promise.resolve(
+          Response.json(
+            {
+              _tag: "RelayAuthInvalidError",
+              code: "auth_invalid",
+              reason: "invalid_bearer",
+              traceId: "trace-1",
+            },
+            { status: 401 },
+          ),
+        );
+      }
+      return Promise.resolve(Response.json(status(host, "online")));
+    }
+    return Promise.reject(new Error(`Unexpected request: ${url}`));
+  }) satisfies typeof globalThis.fetch;
+  return { script, fetchFn };
+};
+
 interface Gate {
   readonly entered: Deferred.Deferred<void>;
   readonly release: Deferred.Deferred<void>;
@@ -78,7 +148,10 @@ const passGate = (gate: Ref.Ref<Gate | null>) =>
     ),
   );
 
-const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* () {
+const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* (options?: {
+  /** A real relay client's status call, in place of the scripted one. */
+  readonly getEnvironmentStatus?: ManagedRelay.ManagedRelayClient["Service"]["getEnvironmentStatus"];
+}) {
   const networkStatus = yield* SubscriptionRef.make<NetworkStatus>("online");
   const listCalls = yield* Ref.make(0);
   const statusCalls = yield* Ref.make(0);
@@ -135,11 +208,13 @@ const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* () {
         }
         return listed;
       }),
-    getEnvironmentStatus: ({ environmentId }) =>
-      Ref.update(statusCalls, (current) => current + 1).pipe(
-        Effect.andThen(Ref.get(statusRequests)),
-        Effect.flatMap((requests) => Deferred.await(requests.get(environmentId)!)),
-      ),
+    getEnvironmentStatus:
+      options?.getEnvironmentStatus ??
+      (({ environmentId }) =>
+        Ref.update(statusCalls, (current) => current + 1).pipe(
+          Effect.andThen(Ref.get(statusRequests)),
+          Effect.flatMap((requests) => Deferred.await(requests.get(environmentId)!)),
+        )),
     listDevices: () => Effect.die("unused"),
     createEnvironmentLinkChallenge: () => Effect.die("unused"),
     linkEnvironment: () => Effect.die("unused"),
@@ -1388,4 +1463,46 @@ describe("RelayEnvironmentDiscovery", () => {
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
     }),
   );
+  it.effect.each([
+    { name: "while its first token is exchanged", holdExchange: 1, rejectFirstStatus: false },
+    { name: "while a rejected token is exchanged again", holdExchange: 2, rejectFirstStatus: true },
+  ])("a host switched off $name sends no further status request", (scenario) => {
+    const host = environments[0]!;
+    const relay = scriptedRelay(host);
+    relay.script.holdExchange = scenario.holdExchange;
+    relay.script.rejectFirstStatus = scenario.rejectFirstStatus;
+    const sentBeforeOff = scenario.rejectFirstStatus ? 1 : 0;
+    return Effect.gen(function* () {
+      const real = yield* ManagedRelay.ManagedRelayClient;
+      const harness = yield* makeHarness({ getEnvironmentStatus: real.getEnvironmentStatus });
+      yield* Ref.set(harness.listedEnvironments, [host]);
+      yield* Effect.gen(function* () {
+        const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+        const row = SubscriptionRef.get(discovery.state).pipe(
+          Effect.map((state) => state.environments.get(host.environmentId)),
+        );
+        yield* Effect.yieldNow;
+        const listing = yield* Effect.forkChild(discovery.refresh, { startImmediately: true });
+        yield* Effect.promise(() => relay.script.held.promise);
+        yield* discovery.setSwitchedOff(new Set([host.environmentId]));
+        relay.script.release.resolve();
+        yield* Fiber.join(listing);
+        expect(relay.script.statusRequests).toBe(sentBeforeOff);
+        expect((yield* row)?.availability).toBe("unchecked");
+
+        // Switched back on, it is checked once.
+        yield* discovery.setSwitchedOff(new Set());
+        yield* SubscriptionRef.changes(discovery.state).pipe(
+          Stream.filter(
+            (state) => state.environments.get(host.environmentId)?.availability === "online",
+          ),
+          Stream.runHead,
+        );
+        expect(relay.script.statusRequests).toBe(sentBeforeOff + 1);
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => relay.script.release.resolve())),
+      Effect.provide(layerRealRelay(relay.fetchFn)),
+    );
+  });
 });
