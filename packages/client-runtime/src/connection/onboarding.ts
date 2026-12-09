@@ -39,7 +39,7 @@ import {
   SshConnectionRegistration,
 } from "./catalog.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
-import { mapRemoteDpopEnvironmentError, mapRemoteEnvironmentError } from "./errors.ts";
+import { mapPairingCodeExchangeError, mapRemoteEnvironmentError } from "./errors.ts";
 import {
   BearerConnectionTarget,
   ConnectionBlockedError,
@@ -205,14 +205,7 @@ export const preparePairingRegistration = Effect.fn(
       credential: target.credential,
       clientMetadata: presentation.metadata,
       dpopProof: dpopProof.value,
-    }).pipe(
-      // A rejected pairing code carries no DPoP reason; only a reported DPoP failure gets its hint.
-      Effect.mapError((error) =>
-        error._tag === "EnvironmentAuthInvalidError" && error.dpopFailureReason !== undefined
-          ? mapRemoteDpopEnvironmentError(error, "direct")
-          : mapRemoteEnvironmentError(error),
-      ),
-    );
+    }).pipe(Effect.mapError(mapPairingCodeExchangeError));
     return new BearerConnectionRegistration({
       ...route,
       credential: new DpopConnectionCredential({
@@ -225,7 +218,7 @@ export const preparePairingRegistration = Effect.fn(
     httpBaseUrl: target.httpBaseUrl,
     credential: target.credential,
     clientMetadata: presentation.metadata,
-  }).pipe(Effect.mapError(mapRemoteEnvironmentError));
+  }).pipe(Effect.mapError(mapPairingCodeExchangeError));
 
   return new BearerConnectionRegistration({
     ...route,

@@ -13898,5 +13898,6 @@
   ],
   "c868b348e6b2f4b0": "Remove from queue",
   "a8edc9a3b31cf829": "Remove from queue?",
-  "eaf3beb8101eccd9": "None selected"
+  "eaf3beb8101eccd9": "None selected",
+  "d8100bea0fea8b37": "This pairing code has expired, was already used, or is not valid. Create a new pairing code and try again."
 }

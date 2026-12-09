@@ -543,6 +543,65 @@ describe("connection onboarding", () => {
     }).pipe(Effect.provide(layerPairingOnboarding({ failExchange: true }))),
   );
 
+  const deviceKeySigner = Layer.succeed(
+    ManagedRelay.ManagedRelayDpopSigner,
+    ManagedRelay.ManagedRelayDpopSigner.of({
+      thumbprint: Effect.succeed("device-key"),
+      createProof: (proof) => Effect.succeed(`proof:${proof.url}`),
+    }),
+  );
+
+  it.effect.each([
+    { name: "bearer", renews: false },
+    { name: "DPoP", renews: true },
+  ])("says a refused $name pairing code expired, was used, or is not valid", ({ renews }) =>
+    Effect.gen(function* () {
+      const error = yield* preparePairingRegistration({
+        host: "remote.example.test",
+        pairingCode: "expired-pairing-token",
+      }).pipe(Effect.flip);
+
+      expect(error).toMatchObject({
+        _tag: "ConnectionBlockedError",
+        reason: "authentication",
+        hop: "server",
+        traceId: "trace-pairing-test",
+        detail:
+          "This pairing code has expired, was already used, or is not valid. Create a new pairing code and try again.",
+      });
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          layerPairingOnboarding({ failExchange: true, accessTokenRenewal: renews }),
+          deviceKeySigner,
+        ),
+      ),
+    ),
+  );
+
+  it.effect("keeps the DPoP hint when the host rejects the device's proof, not the code", () =>
+    Effect.gen(function* () {
+      const error = yield* preparePairingRegistration({
+        host: "remote.example.test",
+        pairingCode: "pairing-token",
+      }).pipe(Effect.flip);
+
+      expect(error).toMatchObject({ _tag: "ConnectionBlockedError", failureCause: "clock_skew" });
+      expect(error.message).not.toContain("pairing code");
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          layerPairingOnboarding({
+            failExchange: true,
+            failExchangeDpopReason: "time_window",
+            accessTokenRenewal: true,
+          }),
+          deviceKeySigner,
+        ),
+      ),
+    ),
+  );
+
   it.effect("rejects an incompatible server without consuming the pairing credential", () =>
     Effect.gen(function* () {
       const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];

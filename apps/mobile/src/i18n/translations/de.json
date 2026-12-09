@@ -14162,5 +14162,6 @@
   ],
   "c868b348e6b2f4b0": "Aus Warteschlange entfernen",
   "a8edc9a3b31cf829": "Aus Warteschlange entfernen?",
-  "eaf3beb8101eccd9": "Nichts ausgewählt"
+  "eaf3beb8101eccd9": "Nichts ausgewählt",
+  "d8100bea0fea8b37": "Dieser Kopplungscode ist abgelaufen, wurde bereits verwendet oder ist ungültig. Erstelle einen neuen Kopplungscode und versuche es erneut."
 }
