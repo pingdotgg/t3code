@@ -31,6 +31,7 @@ import {
 } from "../../../attachmentStore.ts";
 import { resolveAttachmentRelativePath } from "../../../attachmentPaths.ts";
 import * as ServerConfig from "../../../config.ts";
+import * as PreviewCheckpoint from "../../../vanator/policy/PreviewCheckpoint.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
@@ -113,6 +114,14 @@ const invokeTargeted = <A extends object>(
   );
 };
 
+const gate = Effect.fn("PreviewToolkit.gate")(function* (
+  input: PreviewCheckpoint.PreviewGateInput,
+) {
+  const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
+  const checkpoint = yield* PreviewCheckpoint.PreviewCheckpoint;
+  yield* checkpoint.gate(scope, input);
+});
+
 const decodeActInput = Record.map(PreviewAutomationActInputs, (schema) =>
   Schema.decodeUnknownEffect(schema),
 );
@@ -191,7 +200,9 @@ export const claimPreviewRecording = Effect.fn("PreviewToolkit.claimRecording")(
 
 const handlers = {
   preview_dialog: McpToolAccess.actsAsCaller((input) =>
-    invokeTargeted<PreviewAutomationStatus>("dialog", input),
+    gate({ tool: "preview_dialog", tabId: input.tabId }).pipe(
+      Effect.andThen(invokeTargeted<PreviewAutomationStatus>("dialog", input)),
+    ),
   ),
   preview_status: McpToolAccess.readsAsCaller((input) =>
     invokeTargeted<PreviewAutomationStatus>("status", input ?? {}),
@@ -223,15 +234,21 @@ const handlers = {
   ),
   preview_snapshot: McpToolAccess.readsAsCaller((input) => {
     const { includeImage, save, ...operationInput } = input ?? {};
+    const captures = includeImage === true || save === true;
     // The saved file is for people, so it keeps the resolution the agent's image is capped below.
-    return invokeTargeted<PreviewAutomationSnapshot | PreviewAutomationSnapshotMetadata>(
+    const snapshot = invokeTargeted<PreviewAutomationSnapshot | PreviewAutomationSnapshotMetadata>(
       "snapshot",
       {
         ...operationInput,
         ...(save === true ? { fullScreenshot: true } : {}),
-        ...(includeImage === true || save === true ? {} : { pixelsRequired: false }),
+        ...(captures ? {} : { pixelsRequired: false }),
       },
     );
+    return captures
+      ? gate({ tool: "preview_snapshot", tabId: operationInput.tabId }).pipe(
+          Effect.andThen(snapshot),
+        )
+      : snapshot;
   }),
   preview_act: McpToolAccess.actsAsCaller(({ action, ...input }) =>
     // The flat schema offers modifiers to every action; decoding would silently drop them.
@@ -250,16 +267,21 @@ const handlers = {
         )
     ).pipe(
       Effect.flatMap((decoded) =>
-        invokeTargeted<object>(
-          action,
-          decoded,
-          "timeoutMs" in decoded ? decoded.timeoutMs : undefined,
+        gate({ tool: "preview_act", action, tabId: decoded.tabId }).pipe(
+          Effect.andThen(
+            invokeTargeted<object>(
+              action,
+              decoded,
+              "timeoutMs" in decoded ? decoded.timeoutMs : undefined,
+            ),
+          ),
         ),
       ),
     ),
   ),
   preview_evaluate: McpToolAccess.actsAsCaller(({ tabId, ...input }) =>
-    invoke<unknown>("evaluate", input, undefined, tabId).pipe(
+    gate({ tool: "preview_evaluate", tabId }).pipe(
+      Effect.andThen(invoke<unknown>("evaluate", input, undefined, tabId)),
       Effect.map(({ result, toolIcon }) => ({
         value: result ?? null,
         ...(toolIcon ? { toolIcon } : {}),
@@ -270,7 +292,10 @@ const handlers = {
     invokeTargeted<object>("waitFor", input, input.timeoutMs),
   ),
   preview_recording_start: McpToolAccess.actsAsCaller((input) =>
-    invokeTargeted<PreviewAutomationRecordingStatus>("recordingStart", input ?? {}).pipe(
+    gate({ tool: "preview_recording_start", tabId: input?.tabId }).pipe(
+      Effect.andThen(
+        invokeTargeted<PreviewAutomationRecordingStatus>("recordingStart", input ?? {}),
+      ),
       Effect.map((status) => ({ ...status, maxSizeBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES })),
     ),
   ),
