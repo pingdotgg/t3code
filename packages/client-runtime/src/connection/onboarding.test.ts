@@ -24,6 +24,7 @@ import {
   BearerConnectionRegistration,
   type ConnectionCatalogEntry,
   type ConnectionRegistration,
+  type FocusAllowlist,
   PrimaryConnectionRegistration,
 } from "./catalog.ts";
 import * as Connectivity from "./connectivity.ts";
@@ -819,6 +820,7 @@ describe("pairing directly over T3 Connect", () => {
             Layer.mock(EnvironmentRegistry.EnvironmentRegistry)({
               entries,
               networkStatus: yield* SubscriptionRef.make<NetworkStatus>("online"),
+              focusAllowlist: yield* SubscriptionRef.make<FocusAllowlist>(null),
               run: (_environmentId, effect) =>
                 effect.pipe(
                   Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
