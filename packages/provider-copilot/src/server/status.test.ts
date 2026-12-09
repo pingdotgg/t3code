@@ -13,12 +13,17 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
-import { resolveQuotaResetDate, type CopilotSdkClient } from "./copilotSdkClient.ts";
+import {
+  resolveQuotaResetDate,
+  type CopilotSdkClient,
+  type CopilotSdkSkill,
+} from "./copilotSdkClient.ts";
 import { GitHubCopilotSettings } from "../settings.ts";
 import {
   checkGitHubCopilotProviderStatus,
   gitHubCopilotAuth,
   gitHubCopilotModels,
+  gitHubCopilotSkills,
   gitHubCopilotSlashCommands,
   gitHubCopilotUsageLimits,
   readGitHubCopilotAccount,
@@ -101,6 +106,44 @@ it("says what the long context window costs only when it costs more than Default
   );
   assert.isUndefined(longOption({ inputPrice: 2, longContext: { inputPrice: 4 } }));
   assert.isUndefined(longOption({ longContext: { maxPromptTokens: 1_000_000 } }));
+});
+
+it("lists skills under the name a thread runs them by", () => {
+  const skill = (overrides: Partial<CopilotSdkSkill>) =>
+    ({
+      name: "s",
+      description: "Does a thing.",
+      source: "project",
+      userInvocable: true,
+      enabled: true,
+      ...overrides,
+    }) as CopilotSdkSkill;
+  assert.deepEqual(
+    gitHubCopilotSkills([
+      skill({ name: "grilling", source: "personal-copilot", path: "/home/me/grilling/SKILL.md" }),
+      skill({ name: "csharp-expert", commandName: "dotnet:csharp-expert", source: "plugin" }),
+      skill({ name: "pr-stack", source: "builtin", userInvocable: false, description: " " }),
+    ]),
+    [
+      {
+        name: "grilling",
+        description: "Does a thing.",
+        path: "/home/me/grilling/SKILL.md",
+        scope: "personal",
+        enabled: true,
+        userInvocable: true,
+      },
+      {
+        name: "dotnet:csharp-expert",
+        description: "Does a thing.",
+        path: "dotnet:csharp-expert",
+        scope: "plugin",
+        enabled: true,
+        userInvocable: true,
+      },
+      { name: "pr-stack", path: "pr-stack", scope: "system", enabled: true, userInvocable: false },
+    ],
+  );
 });
 
 it("lists only usable models, each with its own reasoning levels and advertised Auto tiers", () => {

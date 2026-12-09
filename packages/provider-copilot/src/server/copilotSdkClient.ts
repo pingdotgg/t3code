@@ -76,6 +76,10 @@ export interface CopilotSdkCommand {
   readonly input?: { readonly hint: string };
 }
 
+export type CopilotSdkSkill = Awaited<
+  ReturnType<CopilotClient["rpc"]["skills"]["discover"]>
+>["skills"][number];
+
 export type CopilotSdkCommandResult = Awaited<
   ReturnType<CopilotSession["rpc"]["commands"]["invoke"]>
 >;
@@ -168,6 +172,8 @@ export interface CopilotSdkClient {
   }>;
   readonly getQuota: () => Promise<CopilotSdkQuotaResult>;
   readonly serverCommands: () => Promise<ReadonlyArray<CopilotSdkCommand>>;
+  /** The skills a thread in `cwd` would load, read without opening a session. */
+  readonly discoverSkills: (cwd: string) => Promise<ReadonlyArray<CopilotSdkSkill>>;
   readonly listModels: () => Promise<CopilotSdkModelCatalog>;
   readonly createSession: (config: CopilotSdkSessionConfig) => Promise<CopilotSdkSession>;
   readonly resumeSession: (
@@ -488,6 +494,8 @@ export function makeCopilotSdkClient(input: {
       return { ...quota, quotaSnapshots };
     },
     serverCommands: async () => (await client.rpc.commands.list()).commands,
+    discoverSkills: async (cwd) =>
+      (await client.rpc.skills.discover({ projectPaths: [cwd] })).skills,
     listModels: () => client.rpc.models.list({}),
     createSession: async (config) => wrapSession(await client.createSession(config)),
     resumeSession: async (sessionId, config) =>

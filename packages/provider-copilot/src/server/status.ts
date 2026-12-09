@@ -4,6 +4,7 @@ import {
   type ServerProvider,
   type ServerProviderAuth,
   type ServerProviderModel,
+  type ServerProviderSkill,
   type ServerProviderSlashCommand,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
@@ -59,6 +60,7 @@ import {
   type CopilotSdkCommand,
   type CopilotSdkModelCatalog,
   type CopilotSdkQuotaResult,
+  type CopilotSdkSkill,
 } from "./copilotSdkClient.ts";
 import {
   copilotContextTiers,
@@ -218,6 +220,34 @@ export function gitHubCopilotSlashCommands(
         ...(command.input === undefined ? {} : { input: { hint: command.input.hint } }),
       })),
   ];
+}
+
+const SKILL_SCOPES: Record<string, string> = {
+  "personal-copilot": "personal",
+  "personal-agents": "personal",
+  "personal-claude": "personal",
+  builtin: "system",
+};
+
+export function gitHubCopilotSkills(
+  skills: ReadonlyArray<CopilotSdkSkill>,
+): ReadonlyArray<ServerProviderSkill> {
+  return skills.flatMap((skill) => {
+    // A thread runs a skill by its command name, which carries the plugin prefix.
+    const name = (skill.commandName ?? skill.name).trim();
+    const description = skill.description.trim();
+    if (name === "") return [];
+    return [
+      {
+        name,
+        ...(description === "" ? {} : { description }),
+        path: skill.path?.trim() || name,
+        scope: SKILL_SCOPES[skill.source] ?? skill.source,
+        enabled: skill.enabled,
+        userInvocable: skill.userInvocable,
+      },
+    ];
+  });
 }
 
 const snapshot = (
@@ -480,6 +510,26 @@ export const checkGitHubCopilotUsageLimits = Effect.fn("checkGitHubCopilotUsageL
     return makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" });
   }
   return gitHubCopilotUsageLimits(quota, checkedAt);
+});
+
+/** The skills for a project's composer. A failed read lists none, so the composer still opens. */
+export const checkGitHubCopilotSkills = Effect.fn("checkGitHubCopilotSkills")(function* (
+  settings: GitHubCopilotSettings,
+  environment: NodeJS.ProcessEnv,
+  cwd: string,
+  makeClient: typeof makeCopilotSdkClient = makeCopilotSdkClient,
+): Effect.fn.Return<ReadonlyArray<ServerProviderSkill>, never, FileSystem.FileSystem | Path.Path> {
+  const launch = yield* resolveCopilotLaunch(settings, environment);
+  const skills = yield* withCopilotSdkProbe(
+    makeClient({ command: launch, args: [], env: environment }),
+    async (sdk) => {
+      await sdk.start();
+      return sdk.discoverSkills(cwd);
+    },
+  ).pipe(Effect.result);
+  return Result.isFailure(skills) || Option.isNone(skills.success)
+    ? []
+    : gitHubCopilotSkills(skills.success.value);
 });
 
 /** Adds the newest published version and how to update to it, as other CLI providers do. */

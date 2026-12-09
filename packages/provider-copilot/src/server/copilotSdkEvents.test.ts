@@ -174,6 +174,10 @@ it("reads a slash command from behind T3's instruction prefix", () => {
       input: undefined,
     },
   );
+  assert.deepEqual(copilotSlashCommand("$dotnet:csharp-expert tidy this file"), {
+    name: "dotnet:csharp-expert",
+    input: "tidy this file",
+  });
   assert.isUndefined(copilotSlashCommand("use /usage please"));
   assert.isUndefined(copilotSlashCommand("/etc/hosts is a file"));
 });
