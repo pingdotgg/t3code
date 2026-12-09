@@ -166,7 +166,34 @@ describe("threadOutbox pending issue links", () => {
     const environmentsAtom = Atom.make([
       { environmentId: EnvironmentId.make("env"), connectionState: "connected" },
     ]).pipe(Atom.keepAlive);
+    type PersistedOutbox = {
+      readonly chats?: ReadonlyArray<unknown>;
+      readonly pendingIssueLinks?: ReadonlyArray<{ readonly commandId: string }>;
+    };
     const writes: Array<string> = [];
+    const writeWaiters = new Set<() => void>();
+    const nextWriteMatching = (
+      predicate: (payload: PersistedOutbox) => boolean,
+    ): Promise<PersistedOutbox> => {
+      const readMatch = (): PersistedOutbox | undefined => {
+        const latest = writes.at(-1);
+        if (latest === undefined) return undefined;
+        const parsed = JSON.parse(latest) as PersistedOutbox;
+        return predicate(parsed) ? parsed : undefined;
+      };
+      const existing = readMatch();
+      if (existing !== undefined) return Promise.resolve(existing);
+      return new Promise((resolve) => {
+        const notify = () => {
+          const matched = readMatch();
+          if (matched !== undefined) {
+            writeWaiters.delete(notify);
+            resolve(matched);
+          }
+        };
+        writeWaiters.add(notify);
+      });
+    };
     const linkIssueCommand = Symbol("linkIssue");
     const startTurnCommand = Symbol("startTurn");
     const runAtomCommand = vi.fn();
@@ -181,6 +208,7 @@ describe("threadOutbox pending issue links", () => {
         readCacheFile: async () => undefined,
         writeCacheFile: async (_file: string, contents: string) => {
           writes.push(contents);
+          for (const notify of writeWaiters) notify();
         },
         randomBytes: (length: number) => new Uint8Array(length),
       }),
@@ -246,6 +274,7 @@ describe("threadOutbox pending issue links", () => {
       registry,
       operateAtom,
       writes,
+      nextWriteMatching,
       runAtomCommand,
       linkIssueCommand,
       startTurnCommand,
@@ -255,7 +284,7 @@ describe("threadOutbox pending issue links", () => {
   }
 
   it("keeps pending issue links intact when enqueue synchronously finishes an already-created thread", async () => {
-    const { registry, writes, runAtomCommand, linkIssueCommand, outbox, chat } =
+    const { registry, nextWriteMatching, runAtomCommand, linkIssueCommand, outbox, chat } =
       await loadOutboxHarness({
         initialShells: [
           { environmentId: EnvironmentId.make("env"), id: ThreadId.make("thread-1") },
@@ -273,24 +302,21 @@ describe("threadOutbox pending issue links", () => {
     const outcome = await outbox.enqueueNewChat(chat);
     expect(outcome).toEqual({ _tag: "Delivered" });
     expect(registry.get(outbox.threadOutboxAtom)).toEqual([]);
-    const persistedWhileLinking = JSON.parse(writes.at(-1) ?? "{}") as {
-      chats?: unknown[];
-      pendingIssueLinks?: Array<{ commandId: string }>;
-    };
+    const persistedWhileLinking = await nextWriteMatching(
+      (payload) => payload.chats?.length === 0 && (payload.pendingIssueLinks?.length ?? 0) === 1,
+    );
     expect(persistedWhileLinking.chats).toEqual([]);
     expect(persistedWhileLinking.pendingIssueLinks?.map((link) => link.commandId)).toEqual([
       "command-1:link-issue",
     ]);
 
+    const clearedWrite = nextWriteMatching(
+      (payload) => payload.chats?.length === 0 && payload.pendingIssueLinks === undefined,
+    );
     finishLink.resolve({ _tag: "Success", value: {} });
-    await vi.waitFor(() => {
-      const latest = JSON.parse(writes.at(-1) ?? "{}") as {
-        chats?: unknown[];
-        pendingIssueLinks?: unknown[];
-      };
-      expect(latest.chats).toEqual([]);
-      expect(latest.pendingIssueLinks).toBeUndefined();
-    });
+    const latest = await clearedWrite;
+    expect(latest.chats).toEqual([]);
+    expect(latest.pendingIssueLinks).toBeUndefined();
     expect(runAtomCommand).toHaveBeenCalledTimes(1);
     registry.dispose();
   });
@@ -299,7 +325,7 @@ describe("threadOutbox pending issue links", () => {
     const {
       registry,
       operateAtom,
-      writes,
+      nextWriteMatching,
       runAtomCommand,
       startTurnCommand,
       linkIssueCommand,
@@ -310,41 +336,44 @@ describe("threadOutbox pending issue links", () => {
       message: "Operate scope required",
       requiredScope: AuthOrchestrationOperateScope,
     });
+    const firstAttemptSettled = Promise.withResolvers<void>();
+    const secondAttempt = Promise.withResolvers<void>();
     let linkAttempts = 0;
-    runAtomCommand.mockImplementation(async (_reg, command) => {
-      if (command === startTurnCommand) return { _tag: "Success", value: {} };
+    runAtomCommand.mockImplementation((_reg, command) => {
+      if (command === startTurnCommand) return Promise.resolve({ _tag: "Success", value: {} });
       if (command === linkIssueCommand) {
         linkAttempts += 1;
         if (linkAttempts === 1) {
           registry.set(operateAtom, false);
-          return { _tag: "Failure", cause: Cause.fail(authError) };
+          const failure = Promise.resolve({ _tag: "Failure", cause: Cause.fail(authError) });
+          void failure.then(() => queueMicrotask(() => firstAttemptSettled.resolve()));
+          return failure;
         }
-        return { _tag: "Success", value: {} };
+        secondAttempt.resolve();
+        return Promise.resolve({ _tag: "Success", value: {} });
       }
       throw new Error("Unexpected command");
     });
 
     const outcome = await outbox.enqueueNewChat(chat);
     expect(outcome).toEqual({ _tag: "Delivered" });
-    await vi.waitFor(() => expect(linkAttempts).toBe(1));
+    await firstAttemptSettled.promise;
+    expect(linkAttempts).toBe(1);
 
-    const persistedWhileRevoked = JSON.parse(writes.at(-1) ?? "{}") as {
-      chats?: unknown[];
-      pendingIssueLinks?: Array<{ commandId: string }>;
-    };
+    const persistedWhileRevoked = await nextWriteMatching(
+      (payload) => payload.chats?.length === 0 && (payload.pendingIssueLinks?.length ?? 0) === 1,
+    );
     expect(persistedWhileRevoked.chats).toEqual([]);
     expect(persistedWhileRevoked.pendingIssueLinks?.map((link) => link.commandId)).toEqual([
       "command-1:link-issue",
     ]);
 
+    const clearedWrite = nextWriteMatching((payload) => payload.pendingIssueLinks === undefined);
     registry.set(operateAtom, true);
-    await vi.waitFor(() => expect(linkAttempts).toBe(2));
-    await vi.waitFor(() => {
-      const latest = JSON.parse(writes.at(-1) ?? "{}") as {
-        pendingIssueLinks?: unknown[];
-      };
-      expect(latest.pendingIssueLinks).toBeUndefined();
-    });
+    await secondAttempt.promise;
+    expect(linkAttempts).toBe(2);
+    const latest = await clearedWrite;
+    expect(latest.pendingIssueLinks).toBeUndefined();
     registry.dispose();
   });
 });

@@ -203,15 +203,22 @@ const reference = {
   key: "7",
 };
 
-function setComments(comments: IssueDetail["comments"]) {
-  state.openLink.mockClear();
-  (detail as { comments: unknown }).comments = comments;
+function setup() {
+  state.canOperate = true;
+  state.operateByEnv = {};
+  state.serverConfigs = new Map();
+  state.linkedThreadsAtoms.clear();
+  appAtomRegistry.set(state.connectedEnvironmentIdsAtom, [EnvironmentId.make("env-1")]);
+  state.openLink.mockReset().mockResolvedValue(undefined);
+  state.newThread.mockReset().mockResolvedValue(null);
+  state.comment.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  state.update.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  (detail as { comments: unknown }).comments = [];
 }
 
 describe("IssueDetailPanel", () => {
   it("returns focus to Edit title after submitting the title", async () => {
-    setComments([]);
-    state.update.mockClear();
+    setup();
     await using _screen = await render(
       <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
     );
@@ -235,9 +242,9 @@ describe("IssueDetailPanel", () => {
   });
 
   it("leaves focus alone when it moved elsewhere while the title saved", async () => {
-    setComments([]);
+    setup();
     const saved = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
-    state.update.mockClear().mockImplementationOnce(() => saved.promise);
+    state.update.mockImplementationOnce(() => saved.promise);
     await using _screen = await render(
       <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
     );
@@ -258,7 +265,7 @@ describe("IssueDetailPanel", () => {
   });
 
   it("keeps an unsent draft and its audience across issues until it posts", async () => {
-    state.comment.mockClear();
+    setup();
     state.comment.mockResolvedValueOnce(AsyncResult.failure(Cause.fail("Try again")));
     const panel = (key: string) => (
       <IssueDetailPanel
@@ -301,14 +308,14 @@ describe("IssueDetailPanel", () => {
   });
 
   it("starts a new draft thread with issue prompt and linked issue when clicking Work on issue", async () => {
-    state.canOperate = true;
+    setup();
     const environmentId = EnvironmentId.make("env-1");
     const projectId = ProjectId.make("project-1");
     const draftId = DraftId.make("draft-work-on-issue");
     const threadId = ThreadId.make("thread-work-on-issue");
     const store = useComposerDraftStore.getState();
     store.clearDraftThread(draftId);
-    state.newThread.mockReset().mockImplementation(async (_projectRef, options) => {
+    state.newThread.mockImplementation(async (_projectRef, options) => {
       useComposerDraftStore
         .getState()
         .setProjectDraftThreadId(scopeProjectRef(environmentId, projectId), draftId, { threadId });
@@ -318,31 +325,34 @@ describe("IssueDetailPanel", () => {
       return { draftId };
     });
 
-    await using screen = await render(
-      <IssueDetailPanel environmentId={environmentId} reference={reference} />,
-    );
-    await screen.getByRole("button", { name: "Work on issue" }).click();
+    try {
+      await using screen = await render(
+        <IssueDetailPanel environmentId={environmentId} reference={reference} />,
+      );
+      await screen.getByRole("button", { name: "Work on issue" }).click();
 
-    await vi.waitFor(() => expect(state.newThread).toHaveBeenCalledOnce());
-    const draft = useComposerDraftStore.getState().getComposerDraft(draftId);
-    const session = useComposerDraftStore.getState().getDraftSession(draftId);
-    expect(draft?.prompt).toContain("[#7](https://github.com/owner/repo/issues/7)");
-    expect(draft?.prompt).toContain("read_issue");
-    expect(session?.linkedIssue).toMatchObject({
-      tracker: "github",
-      host: "github.com",
-      scope: "owner/repo",
-      key: "7",
-      projectId,
-      url: "https://github.com/owner/repo/issues/7",
-      displayKey: "#7",
-      title: "Something is broken",
-    });
-    useComposerDraftStore.getState().clearDraftThread(draftId);
+      await vi.waitFor(() => expect(state.newThread).toHaveBeenCalledOnce());
+      const draft = useComposerDraftStore.getState().getComposerDraft(draftId);
+      const session = useComposerDraftStore.getState().getDraftSession(draftId);
+      expect(draft?.prompt).toContain("[#7](https://github.com/owner/repo/issues/7)");
+      expect(draft?.prompt).toContain("read_issue");
+      expect(session?.linkedIssue).toMatchObject({
+        tracker: "github",
+        host: "github.com",
+        scope: "owner/repo",
+        key: "7",
+        projectId,
+        url: "https://github.com/owner/repo/issues/7",
+        displayKey: "#7",
+        title: "Something is broken",
+      });
+    } finally {
+      useComposerDraftStore.getState().clearDraftThread(draftId);
+    }
   });
 
   it("adds an issue reference to the active composer and hides actions without operate scope", async () => {
-    state.canOperate = true;
+    setup();
     const environmentId = EnvironmentId.make("env-1");
     const projectId = ProjectId.make("project-1");
     const draftId = DraftId.make("draft-add-to-composer");
@@ -352,72 +362,102 @@ describe("IssueDetailPanel", () => {
     store.setProjectDraftThreadId(scopeProjectRef(environmentId, projectId), draftId, { threadId });
     store.setPrompt(draftId, "Investigate");
 
-    await using screen = await render(
-      <IssueDetailPanel
-        environmentId={environmentId}
-        reference={reference}
-        composerDraftTarget={draftId}
-      />,
-    );
-    await screen.getByRole("button", { name: "Add to composer" }).click();
-
-    expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt).toBe(
-      "Investigate [#7](https://github.com/owner/repo/issues/7) ",
-    );
-    expect(useComposerDraftStore.getState().getDraftSession(draftId)?.linkedIssue).toMatchObject({
-      key: "7",
-      displayKey: "#7",
-    });
-
-    state.canOperate = false;
-    await screen.rerender(
-      <IssueDetailPanel
-        environmentId={environmentId}
-        reference={reference}
-        composerDraftTarget={draftId}
-      />,
-    );
-    await expect
-      .element(screen.getByRole("button", { name: "Add to composer" }))
-      .not.toBeInTheDocument();
-    state.canOperate = true;
-    useComposerDraftStore.getState().clearDraftThread(draftId);
-  });
-
-  it("checks operate scope on the composer target's environment rather than the issue surface's environment", async () => {
-    const issueEnv = EnvironmentId.make("env-issue");
-    const composerEnv = EnvironmentId.make("env-composer");
-    const composerTarget = scopeThreadRef(composerEnv, ThreadId.make("thread-other-env"));
-    state.operateByEnv = { [issueEnv]: false, [composerEnv]: true };
     try {
       await using screen = await render(
         <IssueDetailPanel
-          environmentId={issueEnv}
+          environmentId={environmentId}
           reference={reference}
-          composerDraftTarget={composerTarget}
+          composerDraftTarget={draftId}
         />,
       );
-      await expect.element(screen.getByRole("button", { name: "Add to composer" })).toBeVisible();
+      await screen.getByRole("button", { name: "Add to composer" }).click();
 
-      state.operateByEnv = { [issueEnv]: true, [composerEnv]: false };
+      expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt).toBe(
+        "Investigate [#7](https://github.com/owner/repo/issues/7) ",
+      );
+      expect(useComposerDraftStore.getState().getDraftSession(draftId)?.linkedIssue).toMatchObject({
+        key: "7",
+        displayKey: "#7",
+      });
+
+      // When the URL is already in the prompt without linkedIssue metadata, attach it without duplicating text.
+      store.setDraftThreadContext(draftId, { linkedIssue: null });
+      store.setPrompt(draftId, "Investigate https://github.com/owner/repo/issues/7");
+      await screen.getByRole("button", { name: "Add to composer" }).click();
+      expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt).toBe(
+        "Investigate https://github.com/owner/repo/issues/7",
+      );
+      expect(useComposerDraftStore.getState().getDraftSession(draftId)?.linkedIssue).toMatchObject({
+        key: "7",
+        displayKey: "#7",
+      });
+
+      // Do not clobber an existing different linkedIssue when the URL is already present.
+      store.setDraftThreadContext(draftId, {
+        linkedIssue: {
+          tracker: "github" as never,
+          host: "github.com",
+          scope: "owner/repo",
+          key: "99",
+          projectId,
+          url: "https://github.com/owner/repo/issues/99",
+          displayKey: "#99",
+          title: "Other issue",
+        },
+      });
+      await screen.getByRole("button", { name: "Add to composer" }).click();
+      expect(useComposerDraftStore.getState().getDraftSession(draftId)?.linkedIssue).toMatchObject({
+        key: "99",
+        displayKey: "#99",
+      });
+
+      state.canOperate = false;
       await screen.rerender(
         <IssueDetailPanel
-          environmentId={issueEnv}
+          environmentId={environmentId}
           reference={reference}
-          composerDraftTarget={composerTarget}
+          composerDraftTarget={draftId}
         />,
       );
       await expect
         .element(screen.getByRole("button", { name: "Add to composer" }))
         .not.toBeInTheDocument();
     } finally {
-      state.operateByEnv = {};
+      useComposerDraftStore.getState().clearDraftThread(draftId);
     }
   });
 
+  it("checks operate scope on the composer target's environment rather than the issue surface's environment", async () => {
+    setup();
+    const issueEnv = EnvironmentId.make("env-issue");
+    const composerEnv = EnvironmentId.make("env-composer");
+    const composerTarget = scopeThreadRef(composerEnv, ThreadId.make("thread-other-env"));
+    state.operateByEnv = { [issueEnv]: false, [composerEnv]: true };
+    await using screen = await render(
+      <IssueDetailPanel
+        environmentId={issueEnv}
+        reference={reference}
+        composerDraftTarget={composerTarget}
+      />,
+    );
+    await expect.element(screen.getByRole("button", { name: "Add to composer" })).toBeVisible();
+
+    state.operateByEnv = { [issueEnv]: true, [composerEnv]: false };
+    await screen.rerender(
+      <IssueDetailPanel
+        environmentId={issueEnv}
+        reference={reference}
+        composerDraftTarget={composerTarget}
+      />,
+    );
+    await expect
+      .element(screen.getByRole("button", { name: "Add to composer" }))
+      .not.toBeInTheDocument();
+  });
+
   it("keeps Work on issue enabled during background refreshes and guards double-clicks", async () => {
+    setup();
     const environmentId = EnvironmentId.make("env-1");
-    state.canOperate = true;
     state.serverConfigs = new Map([
       [environmentId, { environment: { capabilities: { issueLinkedThreads: true } } }],
     ]);
@@ -432,50 +472,45 @@ describe("IssueDetailPanel", () => {
     appAtomRegistry.set(state.connectedEnvironmentIdsAtom, [environmentId]);
 
     const openDeferred = Promise.withResolvers<{ readonly draftId: DraftId } | null>();
-    state.newThread.mockReset().mockImplementation(() => openDeferred.promise);
+    state.newThread.mockImplementation(() => openDeferred.promise);
 
-    try {
-      await using screen = await render(
-        <AppAtomRegistryProvider>
-          <IssueDetailPanel environmentId={environmentId} reference={reference} />
-        </AppAtomRegistryProvider>,
-      );
-      const workButton = screen.getByRole("button", { name: "Work on issue" });
-      // Initial load for this issue keeps the button disabled.
-      await expect.element(workButton).toBeDisabled();
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <IssueDetailPanel environmentId={environmentId} reference={reference} />
+      </AppAtomRegistryProvider>,
+    );
+    const workButton = screen.getByRole("button", { name: "Work on issue" });
+    // Initial load for this issue keeps the button disabled.
+    await expect.element(workButton).toBeDisabled();
 
-      // Once loaded with 0 threads, the button is enabled.
-      await act(() => appAtomRegistry.set(issue7Linked, AsyncResult.success({ threads: [] })));
-      await expect.element(workButton).toBeEnabled();
+    // Once loaded with 0 threads, the button is enabled.
+    await act(() => appAtomRegistry.set(issue7Linked, AsyncResult.success({ threads: [] })));
+    await expect.element(workButton).toBeEnabled();
 
-      // A background refresh (waiting: true, or even a temporary reset) keeps it enabled.
-      await act(() =>
-        appAtomRegistry.set(issue7Linked, AsyncResult.success({ threads: [] }, { waiting: true })),
-      );
-      await expect.element(workButton).toBeEnabled();
-      await act(() => appAtomRegistry.set(issue7Linked, AsyncResult.initial(true)));
-      await expect.element(workButton).toBeEnabled();
+    // A background refresh (waiting: true, or even a temporary reset) keeps it enabled.
+    await act(() =>
+      appAtomRegistry.set(issue7Linked, AsyncResult.success({ threads: [] }, { waiting: true })),
+    );
+    await expect.element(workButton).toBeEnabled();
+    await act(() => appAtomRegistry.set(issue7Linked, AsyncResult.initial(true)));
+    await expect.element(workButton).toBeEnabled();
 
-      // Double-clicking before newThread resolves calls newThread only once.
-      const buttonEl = workButton.element() as HTMLButtonElement;
-      buttonEl.click();
-      buttonEl.click();
-      expect(state.newThread).toHaveBeenCalledOnce();
-      await act(async () => openDeferred.resolve(null));
+    // Double-clicking before newThread resolves calls newThread only once.
+    const buttonEl = workButton.element() as HTMLButtonElement;
+    buttonEl.click();
+    buttonEl.click();
+    expect(state.newThread).toHaveBeenCalledOnce();
+    await act(async () => openDeferred.resolve(null));
 
-      // Switching to a different issue disables while its first read is pending.
-      await screen.rerender(
-        <AppAtomRegistryProvider>
-          <IssueDetailPanel
-            environmentId={environmentId}
-            reference={{ ...reference, tracker: "jira" as never, scope: "SUP", key: "SUP-13" }}
-          />
-        </AppAtomRegistryProvider>,
-      );
-      await expect.element(screen.getByRole("button", { name: "Work on issue" })).toBeDisabled();
-    } finally {
-      state.serverConfigs = new Map();
-      state.linkedThreadsAtoms.clear();
-    }
+    // Switching to a different issue disables while its first read is pending.
+    await screen.rerender(
+      <AppAtomRegistryProvider>
+        <IssueDetailPanel
+          environmentId={environmentId}
+          reference={{ ...reference, tracker: "jira" as never, scope: "SUP", key: "SUP-13" }}
+        />
+      </AppAtomRegistryProvider>,
+    );
+    await expect.element(screen.getByRole("button", { name: "Work on issue" })).toBeDisabled();
   });
 });

@@ -2143,11 +2143,15 @@ export function retargetNewTaskDraft(
     ) {
       return current;
     }
-    const { workspaceSelection, linkedIssue: _linkedIssue, ...retained } = normalizeDraft(existing);
+    const { workspaceSelection, linkedIssue, ...retained } = normalizeDraft(existing);
     // The PR checkout is recreated on the target machine, so only the old local path is dropped.
     const keptWorkspaceSelection =
       options?.keepPullRequestWorkspace && workspaceSelection?.pullRequestReference !== undefined
         ? { ...workspaceSelection, worktreePath: null }
+        : undefined;
+    const keptLinkedIssue =
+      options?.keepPullRequestWorkspace && linkedIssue !== undefined
+        ? { ...linkedIssue, projectId: project.projectId }
         : undefined;
     // Keep bytes across environment moves but drop server-specific upload stamps.
     const attachments = retained.attachments.map((attachment) =>
@@ -2161,6 +2165,7 @@ export function retargetNewTaskDraft(
       [draftKey]: {
         ...retained,
         ...(keptWorkspaceSelection ? { workspaceSelection: keptWorkspaceSelection } : {}),
+        ...(keptLinkedIssue ? { linkedIssue: keptLinkedIssue } : {}),
         attachments,
         project: {
           environmentId: project.environmentId,

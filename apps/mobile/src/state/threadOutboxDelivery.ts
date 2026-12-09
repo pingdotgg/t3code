@@ -899,7 +899,7 @@ type ThreadDeliveryStep =
  * failure, and otherwise waits until an input changes (outbox, locks, shells, projects,
  * configs, connections, scopes).
  */
-export function createThreadOutboxDelivery(): {
+export function createThreadOutboxDelivery(options?: { readonly onDrain?: () => void }): {
   readonly drain: () => void;
   readonly dispose: () => void;
 } {
@@ -1902,7 +1902,10 @@ export function createThreadOutboxDelivery(): {
   );
 
   return {
-    drain: wakeThreads,
+    drain: () => {
+      options?.onDrain?.();
+      wakeThreads();
+    },
     dispose: () => {
       disposed = true;
       stopDelivering();
@@ -1926,7 +1929,9 @@ export function createThreadOutboxDelivery(): {
   };
 }
 
-function loadThreadOutbox(isActive: () => boolean): void {
+const PENDING_ISSUE_LINKS_LOAD_BACKOFF_ATTEMPTS = 3;
+
+function loadThreadOutbox(isActive: () => boolean, onRetry?: () => void): void {
   void threadOutboxManager.load().then((loaded) => {
     if (loaded || !isActive()) return;
     Dialog.alert(
@@ -1938,20 +1943,123 @@ function loadThreadOutbox(isActive: () => boolean): void {
       ),
       [
         { text: m(msg("Dismiss")), style: "cancel" },
-        { text: m(msg("Retry")), onPress: () => loadThreadOutbox(isActive) },
+        {
+          text: m(msg("Retry")),
+          onPress: () => {
+            onRetry?.();
+            loadThreadOutbox(isActive, onRetry);
+          },
+        },
       ],
     );
   });
 }
 
+function installPendingIssueLinksLoad(isActive: () => boolean): {
+  readonly retry: () => void;
+  readonly dispose: () => void;
+} {
+  let wake: Latch.Latch | null = null;
+  let fiber: Fiber.Fiber<void, never> | null = null;
+  let stopWatchingConnections: (() => void) | null = null;
+  let retryRequested = false;
+  let disposed = false;
+
+  const isRunning = () => !disposed && isActive();
+
+  const stopRetry = () => {
+    stopWatchingConnections?.();
+    stopWatchingConnections = null;
+    const currentFiber = fiber;
+    fiber = null;
+    wake = null;
+    if (currentFiber !== null) Effect.runFork(Fiber.interrupt(currentFiber));
+  };
+
+  const startRetry = () => {
+    if (!isRunning() || fiber !== null) return;
+    const retryWake = Latch.makeUnsafe(retryRequested);
+    retryRequested = false;
+    wake = retryWake;
+    let connectedIds = new Set(
+      appAtomRegistry
+        .get(workspaceConnections.environmentsAtom)
+        .filter((environment) => environment.connectionState === "connected")
+        .map((environment) => environment.environmentId),
+    );
+    stopWatchingConnections = appAtomRegistry.subscribe(
+      workspaceConnections.environmentsAtom,
+      (environments) => {
+        const nextConnectedIds = new Set(
+          environments
+            .filter((environment) => environment.connectionState === "connected")
+            .map((environment) => environment.environmentId),
+        );
+        const reconnected = [...nextConnectedIds].some((id) => !connectedIds.has(id));
+        connectedIds = nextConnectedIds;
+        if (reconnected) retryWake.openUnsafe();
+      },
+    );
+    const retryFiber = Effect.runFork(
+      Effect.gen(function* () {
+        let attempt = 0;
+        while (isRunning()) {
+          attempt += 1;
+          if (attempt <= PENDING_ISSUE_LINKS_LOAD_BACKOFF_ATTEMPTS) {
+            yield* retryWake.await.pipe(
+              Effect.timeoutOrElse({
+                duration: threadOutboxRetryDelayMs(attempt),
+                orElse: () => Effect.void,
+              }),
+            );
+          } else {
+            yield* retryWake.await;
+          }
+          yield* retryWake.close;
+          if (!isRunning()) return;
+          const loaded = yield* Effect.promise(() => pendingIssueLinksManager.load());
+          if (loaded) return;
+        }
+      }),
+    );
+    fiber = retryFiber;
+    retryFiber.addObserver(() => {
+      if (fiber !== retryFiber) return;
+      stopWatchingConnections?.();
+      stopWatchingConnections = null;
+      fiber = null;
+      wake = null;
+    });
+  };
+
+  void pendingIssueLinksManager.load().then((loaded) => {
+    if (!loaded && isRunning()) {
+      startRetry();
+    }
+  });
+
+  return {
+    retry: () => {
+      if (!isRunning()) return;
+      if (wake !== null) wake.openUnsafe();
+      else retryRequested = true;
+    },
+    dispose: () => {
+      disposed = true;
+      stopRetry();
+    },
+  };
+}
+
 /** App-lifetime: loads the persisted outbox and delivers queued messages. */
 export function installThreadOutboxDelivery(): () => void {
   let active = true;
-  loadThreadOutbox(() => active);
-  void pendingIssueLinksManager.load();
-  const delivery = createThreadOutboxDelivery();
+  const pendingIssueLinksLoad = installPendingIssueLinksLoad(() => active);
+  loadThreadOutbox(() => active, pendingIssueLinksLoad.retry);
+  const delivery = createThreadOutboxDelivery({ onDrain: pendingIssueLinksLoad.retry });
   return () => {
     active = false;
+    pendingIssueLinksLoad.dispose();
     delivery.dispose();
   };
 }

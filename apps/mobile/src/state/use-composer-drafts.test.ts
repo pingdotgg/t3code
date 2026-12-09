@@ -1468,7 +1468,12 @@ describe("mobile composer drafts", () => {
     };
     updateComposerDraftSettings(key, { linkedIssue });
     expect(getComposerDraftSnapshot(key).linkedIssue).toEqual(linkedIssue);
-    retargetNewTaskDraft(key, from);
+    retargetNewTaskDraft(key, from, { keepPullRequestWorkspace: true });
+    expect(getComposerDraftSnapshot(key).linkedIssue).toEqual({
+      ...linkedIssue,
+      projectId: from.projectId,
+    });
+    retargetNewTaskDraft(key, to);
     expect(getComposerDraftSnapshot(key).linkedIssue).toBeUndefined();
   });
 

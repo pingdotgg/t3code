@@ -32,6 +32,7 @@ const state = vi.hoisted(() => ({
   linkIssue: vi.fn(),
   prepare: vi.fn(),
   checkout: vi.fn(),
+  onReadScope: null as ((environmentId: string, granted: boolean) => void) | null,
   removeStoredMessage: vi.fn(async () => {}),
   pendingTaskConfirm: vi.fn<(request: { onConfirm: () => void }) => void>(),
   // Delivery runs commands as Effects; tests steer them with the settled results the mocks return.
@@ -86,8 +87,11 @@ vi.mock("./session", async () => {
   return {
     environmentSession: { sessionStateAtom },
     sessionHasScope,
-    readEnvironmentScope: (environmentId: string, scope: string) =>
-      sessionHasScope(appAtomRegistry.get(sessionStateAtom(environmentId)), scope),
+    readEnvironmentScope: (environmentId: string, scope: string) => {
+      const granted = sessionHasScope(appAtomRegistry.get(sessionStateAtom(environmentId)), scope);
+      state.onReadScope?.(environmentId, granted);
+      return granted;
+    },
   };
 });
 vi.mock("./projects", async () => {
@@ -294,6 +298,7 @@ beforeEach(() => {
   setOperateGrant("secondary", false);
   state.draftText = "Keep this draft separate";
   state.config.shellThreadFamilies = false;
+  state.onReadScope = null;
   state.modelUnavailable.mockReset().mockReturnValue(false);
   state.familyMount.mockReset().mockReturnValue(() => {});
   appAtomRegistry.set(state.threadShells, [state.thread]);
@@ -588,17 +593,35 @@ describe("queued task launches", () => {
     title: "Fix bug",
   };
 
+  async function waitForPendingIssueLinksEmpty(): Promise<void> {
+    if (pendingIssueLinks().length === 0) return;
+    const empty = Promise.withResolvers<void>();
+    const unsubscribe = appAtomRegistry.subscribe(
+      state.pendingIssueLinks.linksAtom,
+      (links) => {
+        if (links.length === 0) empty.resolve();
+      },
+      { immediate: true },
+    );
+    await empty.promise.finally(unsubscribe);
+  }
+
   it("decouples pending issue links from the thread outbox so follow-ups are not blocked and retries only linkIssue", async () => {
     const connected = [{ environmentId: "secondary", connectionState: "connected" }];
     state.cleanups.push(() => appAtomRegistry.set(environments, connected));
     setOperateGrant("secondary", true);
     await state.manager.enqueue(queuedTask({ linkedIssue }));
+    const firstLinkAttempt = Promise.withResolvers<void>();
     state.linkIssue
-      .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Socket is not connected"))))
+      .mockImplementationOnce(async () => {
+        firstLinkAttempt.resolve();
+        return AsyncResult.failure(Cause.fail(new Error("Socket is not connected")));
+      })
       .mockResolvedValueOnce(AsyncResult.success({}));
 
     await runDrain();
-    await vi.waitFor(() => expect(state.linkIssue).toHaveBeenCalledOnce());
+    await firstLinkAttempt.promise;
+    expect(state.linkIssue).toHaveBeenCalledOnce();
     expect(state.start).toHaveBeenCalledOnce();
     expect(remaining()).toEqual([]);
     expect(pendingIssueLinks()).toHaveLength(1);
@@ -631,11 +654,13 @@ describe("queued task launches", () => {
     expect(remaining()).toEqual([]);
     expect(pendingIssueLinks()).toHaveLength(1);
 
+    const linksCleared = waitForPendingIssueLinksEmpty();
     appAtomRegistry.set(environments, [
       { environmentId: "secondary", connectionState: "disconnected" },
     ]);
     appAtomRegistry.set(environments, connected);
-    await vi.waitFor(() => expect(pendingIssueLinks()).toEqual([]));
+    await linksCleared;
+    expect(pendingIssueLinks()).toEqual([]);
 
     expect(state.start).toHaveBeenCalledTimes(2);
     expect(state.linkIssue).toHaveBeenCalledTimes(2);
@@ -655,11 +680,17 @@ describe("queued task launches", () => {
       commandId: CommandId.make("persisted:link-issue"),
       linkedIssue,
     });
+    const persistedCleared = waitForPendingIssueLinksEmpty();
     startDelivery();
-    await vi.waitFor(() => expect(pendingIssueLinks()).toEqual([]));
+    await persistedCleared;
+    expect(pendingIssueLinks()).toEqual([]);
     expect(state.start).not.toHaveBeenCalled();
     expect(state.linkIssue).toHaveBeenCalledOnce();
 
+    const authLossHandled = Promise.withResolvers<void>();
+    state.onReadScope = (environmentId, granted) => {
+      if (environmentId === "secondary" && !granted) authLossHandled.resolve();
+    };
     state.linkIssue
       .mockImplementationOnce(async () => {
         setOperateGrant("secondary", false);
@@ -679,19 +710,25 @@ describe("queued task launches", () => {
       }),
     );
     await runDrain();
-    await vi.waitFor(() => expect(state.linkIssue).toHaveBeenCalledTimes(2));
+    await authLossHandled.promise;
+    state.onReadScope = null;
+    expect(state.linkIssue).toHaveBeenCalledTimes(2);
     expect(remaining()).toEqual([]);
     expect(pendingIssueLinks()).toHaveLength(1);
 
+    const relinkCleared = waitForPendingIssueLinksEmpty();
     setOperateGrant("secondary", true);
-    await vi.waitFor(() => expect(pendingIssueLinks()).toEqual([]));
+    await relinkCleared;
+    expect(pendingIssueLinks()).toEqual([]);
     expect(state.linkIssue).toHaveBeenCalledTimes(3);
 
-    state.linkIssue.mockResolvedValueOnce(
-      AsyncResult.failure(
+    const refusedAttempt = Promise.withResolvers<void>();
+    state.linkIssue.mockImplementationOnce(async () => {
+      refusedAttempt.resolve();
+      return AsyncResult.failure(
         Cause.fail(new OrchestrationDispatchCommandError({ message: "Thread not found" })),
-      ),
-    );
+      );
+    });
     await state.manager.enqueue(
       message({
         threadId: ThreadId.make("refused-thread"),
@@ -710,7 +747,9 @@ describe("queued task launches", () => {
       }),
     );
     await runDrain();
-    await vi.waitFor(() => expect(pendingIssueLinks()).toEqual([]));
+    await refusedAttempt.promise;
+    await waitForPendingIssueLinksEmpty();
+    expect(pendingIssueLinks()).toEqual([]);
     expect(state.start).toHaveBeenCalledTimes(2);
     expect(state.linkIssue).toHaveBeenCalledTimes(4);
     expect(remaining()).toEqual([]);

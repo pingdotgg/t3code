@@ -1530,6 +1530,19 @@ export function useComposerSend(input: ComposerSendInput) {
     const sentDraftThreadRef = isLocalDraftThread
       ? scopeThreadRef(environmentId, threadIdForSend)
       : null;
+    // Capture draft link metadata before clearing the composer or awaiting uploads so edits made
+    // while attachments upload cannot retarget this send; the draft stays intact for retries.
+    const draftSessionAtSend =
+      isLocalDraftThread && draftId !== null
+        ? useComposerDraftStore.getState().getDraftSession(draftId)
+        : null;
+    const checkoutPullRequestUrl = checkoutPullRequestUrlToLink(draftSessionAtSend);
+    const draftLinkedIssue =
+      draftSessionAtSend?.linkedIssue !== undefined &&
+      draftSessionAtSend.environmentId === environmentId &&
+      draftSessionAtSend.linkedIssue.projectId === activeProject.id
+        ? draftSessionAtSend.linkedIssue
+        : null;
     // Keep new-thread flows from reusing this draft while attachments and worktree setup settle.
     if (sentDraftThreadRef) markPromotedDraftThreadByRef(sentDraftThreadRef);
     clearComposerDraftContent(composerDraftTarget);
@@ -1646,19 +1659,6 @@ export function useComposerSend(input: ComposerSendInput) {
       const backgroundThreadRef =
         submissionIntent === "background" && isLocalDraftThread
           ? scopeThreadRef(environmentId, threadIdForSend)
-          : null;
-      // Read the live session, not the render snapshot: the draft is finalized away once the
-      // thread exists.
-      const draftSessionAtSend =
-        isLocalDraftThread && draftId !== null
-          ? useComposerDraftStore.getState().getDraftSession(draftId)
-          : null;
-      const checkoutPullRequestUrl = checkoutPullRequestUrlToLink(draftSessionAtSend);
-      const draftLinkedIssue =
-        draftSessionAtSend?.linkedIssue !== undefined &&
-        draftSessionAtSend.environmentId === environmentId &&
-        draftSessionAtSend.linkedIssue.projectId === activeProject.id
-          ? draftSessionAtSend.linkedIssue
           : null;
       if (backgroundThreadRef) beginBackgroundDraftSubmissionByRef(backgroundThreadRef);
       const startPromise = startThreadTurn({

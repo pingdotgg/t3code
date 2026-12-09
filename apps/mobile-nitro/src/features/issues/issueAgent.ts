@@ -13,6 +13,7 @@ import {
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
+import { useState } from "react";
 
 import { m as mNow } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -40,9 +41,9 @@ export function useIssueAgent(params: IssueParams, detail: IssueDetail | null) {
       (environment) => environment.environmentId === params.environmentId,
     )?.issueLinkedThreads === true;
   const host = params.host ?? detail?.host ?? null;
-  const relations = useAtomValue(
+  const reference =
     detail && listsThreads && host !== null
-      ? issues.linkedThreads({
+      ? {
           environmentId: params.environmentId,
           input: {
             tracker: target.input.tracker,
@@ -50,9 +51,20 @@ export function useIssueAgent(params: IssueParams, detail: IssueDetail | null) {
             scope: target.input.scope,
             key: target.input.key,
           },
-        })
-      : NO_THREADS,
-  );
+        }
+      : null;
+  const key = reference ? JSON.stringify(reference) : "";
+  const relations = useAtomValue(reference ? issues.linkedThreads(reference) : NO_THREADS);
+  const relationsData = AsyncResult.getOrElse(relations, () => null);
+  const [lastRelations, setLastRelations] = useState({ key, data: relationsData });
+  if (
+    relationsData !== null &&
+    (lastRelations.key !== key || relationsData !== lastRelations.data)
+  ) {
+    setLastRelations({ key, data: relationsData });
+  }
+  const hasLoadedRelations =
+    AsyncResult.isSuccess(relations) || (lastRelations.key === key && lastRelations.data !== null);
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const hidingAnywhere = useAtomValue(environmentThreadShells.anyEnvironmentHidingAtom);
   const loadedThreadRefs = useAtomValue(
@@ -60,7 +72,7 @@ export function useIssueAgent(params: IssueParams, detail: IssueDetail | null) {
   );
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const threads = visibleLinkedThreads(
-    AsyncResult.getOrElse(relations, () => null)?.threads ?? [],
+    (relationsData ?? (lastRelations.key === key ? lastRelations.data : null))?.threads ?? [],
     params.environmentId,
     loadedThreadRefs,
     hiddenKeys,
@@ -69,7 +81,7 @@ export function useIssueAgent(params: IssueParams, detail: IssueDetail | null) {
   const connected = useIssueConnected(params.environmentId);
   const canOperate = useEnvironmentScope(params.environmentId, AuthOrchestrationOperateScope);
   const canAsk = !connected || canOperate;
-  const loading = connected && listsThreads && relations.waiting && threads.length === 0;
+  const loading = connected && listsThreads && relations.waiting && !hasLoadedRelations;
   const disabled = detail === null || loading;
   const hasActiveThread = threads.some((thread) => !thread.settled && thread.archivedAt === null);
 

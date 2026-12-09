@@ -68,9 +68,14 @@ export function useIssueAgentActions(params: IssueParams, detail: IssueDetail | 
     reference && listsThreads && focused ? issueEnvironment.linkedThreads(reference) : null,
   );
   const [lastRelations, setLastRelations] = useState({ key, data: relations.data });
-  if (relations.data && (lastRelations.key !== key || relations.data !== lastRelations.data)) {
+  if (
+    relations.data !== null &&
+    (lastRelations.key !== key || relations.data !== lastRelations.data)
+  ) {
     setLastRelations({ key, data: relations.data });
   }
+  const hasLoadedRelations =
+    relations.isSuccess || (lastRelations.key === key && lastRelations.data !== null);
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const hidingAnywhere = useAtomValue(environmentThreadShells.anyEnvironmentHidingAtom);
   const loadedThreadRefs = useAtomValue(
@@ -135,7 +140,7 @@ export function useIssueAgentActions(params: IssueParams, detail: IssueDetail | 
   };
 
   const disabled =
-    busy || !detail || (connected && listsThreads && relations.isPending && threads.length === 0);
+    busy || !detail || (connected && listsThreads && relations.isPending && !hasLoadedRelations);
 
   const start = (threadId?: string) => {
     if (disabled) return;

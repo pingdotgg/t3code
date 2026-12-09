@@ -15,18 +15,15 @@ import { createModelSelection } from "@t3tools/shared/model";
 import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import {
   EnvironmentId,
-  IssueTrackerKind,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
-  ThreadId,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
-import { useMultipleModelSend } from "./useMultipleModelSend";
 import { appAtomRegistry, AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 import { draftFanoutSelectionsAtom } from "./chatViewSend";
 
@@ -45,10 +42,6 @@ const resources = vi.hoisted(() => ({
     >(),
   pickedEnvironmentId: null as EnvironmentId | null,
   refreshSelection: vi.fn<(ids: readonly EnvironmentId[]) => Promise<EnvironmentId | null>>(),
-  startTurn: vi.fn(async () => AsyncResult.success({})),
-}));
-vi.mock("../../state/use-orchestration-command", () => ({
-  useOrchestrationCommand: () => resources.startTurn,
 }));
 vi.mock("../../hooks/useLoadBalancedEnvironment", () => ({
   useLoadBalancedEnvironment: () => ({
@@ -502,113 +495,4 @@ it("keeps a workspace the user picked when the draft switches machine by hand", 
   await screen.getByRole("button", { name: `Switch to ${b}` }).click();
   await expect.element(screen.getByText(b)).toBeInTheDocument();
   expect(store.getDraftSession(draftId)?.envMode).toBe("local");
-});
-
-it("clears draft linkedIssue after multi-model fanout succeeds so later sends do not inherit it", async () => {
-  const environmentId = EnvironmentId.make("machine-a");
-  const projectId = ProjectId.make("project-fanout");
-  const draftId = DraftId.make("draft-fanout-issue");
-  const threadId = ThreadId.make("thread-fanout-issue");
-  const routeThreadKey = scopedThreadKey(scopeThreadRef(environmentId, threadId));
-  const codex = ProviderInstanceId.make("codex");
-  const selection = createModelSelection(codex, "gpt-5.4");
-  const linkedIssue = {
-    tracker: IssueTrackerKind.make("github"),
-    host: "github.com",
-    scope: "acme/widgets",
-    key: "7",
-    projectId,
-    url: "https://github.com/acme/widgets/issues/7",
-    displayKey: "#7",
-    title: "Fix issue",
-  };
-  const store = useComposerDraftStore.getState();
-  store.clearDraftThread(draftId);
-  store.setProjectDraftThreadId(scopeProjectRef(environmentId, projectId), draftId, {
-    threadId,
-    linkedIssue,
-  });
-  store.setPrompt(draftId, "Work on #7");
-  resources.startTurn.mockReset().mockResolvedValue(AsyncResult.success({}));
-  const linkDraftIssue = vi.fn();
-
-  function MultiSendProbe() {
-    const send = useMultipleModelSend({
-      environmentId,
-      routeThreadKey,
-      currentRouteThreadKeyRef: { current: routeThreadKey },
-      draftId,
-      composerDraftTarget: draftId,
-      composerRef: { current: null },
-      promptRef: { current: "Work on #7" },
-      runtimeMode: "full-access",
-      startFromOrigin: false,
-      worktreeRepositories: undefined,
-      resetLocalDispatch: () => {},
-      setThreadError: () => {},
-      linkDraftIssue,
-    });
-    return (
-      <button
-        type="button"
-        onClick={() =>
-          void send({
-            threadId,
-            project: {
-              id: projectId,
-              environmentId,
-              title: "Project",
-              workspaceRoot: "/repo",
-              defaultModelSelection: null,
-              scripts: [],
-              createdAt: "2026-10-01T00:00:00.000Z",
-              updatedAt: "2026-10-01T00:00:00.000Z",
-            },
-            branch: "main",
-            selections: [selection],
-            targets: [{ selection, text: "Work on #7" }],
-            sendSnapshot: {
-              draftText: "Work on #7",
-              messageText: "Work on #7",
-              images: [],
-              files: [],
-              attachments: [],
-              terminalContexts: [],
-              reviewComments: [],
-              threadContexts: [],
-              environmentContexts: [],
-              previewAnnotations: [],
-              replyTo: null,
-            },
-            createdAt: "2026-10-01T00:00:00.000Z",
-            attachmentsPromise: Promise.resolve([]),
-            usesAttachmentUploads: false,
-            readFileBlockReason: () => null,
-            buildOutgoingMessageContext: () => undefined,
-            isCurrentSend: () => true,
-            draftChangedDuringPreparation: () => false,
-          })
-        }
-      >
-        Send fanout
-      </button>
-    );
-  }
-
-  try {
-    await using screen = await render(
-      <AppAtomRegistryProvider>
-        <MultiSendProbe />
-      </AppAtomRegistryProvider>,
-    );
-    await screen.getByRole("button", { name: "Send fanout" }).click();
-    await vi.waitFor(() => expect(linkDraftIssue).toHaveBeenCalledOnce());
-    expect(linkDraftIssue).toHaveBeenCalledWith(
-      expect.objectContaining({ environmentId }),
-      linkedIssue,
-    );
-    expect(useComposerDraftStore.getState().getDraftSession(draftId)?.linkedIssue).toBeUndefined();
-  } finally {
-    store.clearDraftThread(draftId);
-  }
 });

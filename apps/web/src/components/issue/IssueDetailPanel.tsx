@@ -717,26 +717,30 @@ export function IssueDetailPanel({
   const addToComposer = () => {
     if (composerDraftTarget === undefined || !canOperate) return;
     const store = useComposerDraftStore.getState();
+    const draftId = typeof composerDraftTarget === "string" ? composerDraftTarget : null;
+    const draftSession = draftId !== null ? store.getDraftSession(draftId) : null;
+    const matchesDraftProject =
+      draftSession !== null &&
+      draftSession.environmentId === environmentId &&
+      draftSession.projectId === reference.projectId;
     const currentPrompt = store.getComposerDraft(composerDraftTarget)?.prompt ?? "";
     const nextPrompt = appendIssueReferenceToComposer(currentPrompt, detail);
     if (nextPrompt === currentPrompt) {
+      if (draftId !== null && matchesDraftProject && draftSession.linkedIssue === undefined) {
+        store.setDraftThreadContext(draftId, {
+          linkedIssue: draftLinkedIssueFromDetail(reference, detail),
+        });
+      }
       toastManager.add({
         type: "info",
         title: m(msg("Already in the composer")),
       });
       return;
     }
-    if (typeof composerDraftTarget === "string") {
-      const draftSession = store.getDraftSession(composerDraftTarget);
-      if (
-        draftSession !== null &&
-        draftSession.environmentId === environmentId &&
-        draftSession.projectId === reference.projectId
-      ) {
-        store.setDraftThreadContext(composerDraftTarget, {
-          linkedIssue: draftLinkedIssueFromDetail(reference, detail),
-        });
-      }
+    if (draftId !== null && matchesDraftProject) {
+      store.setDraftThreadContext(draftId, {
+        linkedIssue: draftLinkedIssueFromDetail(reference, detail),
+      });
     }
     store.setPrompt(composerDraftTarget, nextPrompt);
     toastManager.add({
