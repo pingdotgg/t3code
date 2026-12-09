@@ -24,6 +24,7 @@ import * as DateTime from "effect/DateTime";
 import { mFallback, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+import { isScratchProject } from "./projects.ts";
 import { formatSubagentDisplayTitle } from "./subagentDisplay.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 
@@ -190,20 +191,25 @@ function threadRunStatusIsActive(status: ThreadRuntimeSummary["status"]): boolea
   );
 }
 
-export function isThreadIdleForWorktreePromotion(
-  thread: Pick<
-    EnvironmentThreadShell,
-    | "worktreePath"
-    | "archivedAt"
-    | "deletedAt"
-    | "lineage"
-    | "handoff"
-    | "runtime"
-    | "hasPendingApprovals"
-    | "hasPendingUserInput"
-    | "pendingBackgroundTasks"
-  >,
-): boolean {
+type WorktreePromotionThread = Pick<
+  EnvironmentThreadShell,
+  | "worktreePath"
+  | "archivedAt"
+  | "deletedAt"
+  | "lineage"
+  | "handoff"
+  | "runtime"
+  | "hasPendingApprovals"
+  | "hasPendingUserInput"
+  | "pendingBackgroundTasks"
+>;
+
+type WorktreePromotionProject = Pick<
+  EnvironmentProject,
+  "workspaceRoot" | "archivedAt" | "isScratch"
+>;
+
+export function isThreadIdleForWorktreePromotion(thread: WorktreePromotionThread): boolean {
   if (
     thread.worktreePath !== null ||
     thread.archivedAt !== null ||
@@ -218,6 +224,41 @@ export function isThreadIdleForWorktreePromotion(
   }
   const status = thread.runtime?.status;
   return status === undefined || !threadRunStatusIsActive(status);
+}
+
+export function supportsThreadWorktreePromotion(input: {
+  readonly thread: Pick<EnvironmentThreadShell, "worktreePath"> | null | undefined;
+  readonly project: WorktreePromotionProject | null | undefined;
+  readonly serverSupportsWorktreePromotion: boolean;
+  readonly scratchWorkspaceRoot?: string | null | undefined;
+  readonly worktreePath?: string | null | undefined;
+}): boolean {
+  const effectiveWorktreePath =
+    input.worktreePath !== undefined ? input.worktreePath : (input.thread?.worktreePath ?? null);
+  return (
+    input.serverSupportsWorktreePromotion &&
+    input.thread != null &&
+    effectiveWorktreePath === null &&
+    input.project != null &&
+    input.project.archivedAt == null &&
+    !isScratchProject(input.project, input.scratchWorkspaceRoot)
+  );
+}
+
+export function canPromoteThreadToWorktree(input: {
+  readonly thread: WorktreePromotionThread | null | undefined;
+  readonly project: WorktreePromotionProject | null | undefined;
+  readonly serverSupportsWorktreePromotion: boolean;
+  readonly canOperateThread: boolean;
+  readonly scratchWorkspaceRoot?: string | null | undefined;
+  readonly worktreePath?: string | null | undefined;
+}): boolean {
+  return (
+    input.canOperateThread &&
+    supportsThreadWorktreePromotion(input) &&
+    input.thread != null &&
+    isThreadIdleForWorktreePromotion(input.thread)
+  );
 }
 
 export interface EnvironmentThreadShell {

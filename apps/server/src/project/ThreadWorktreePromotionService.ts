@@ -20,17 +20,19 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import { OrchestratorDispatchError } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
+import { userFacingDatabaseErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as ProjectService from "./ProjectService.ts";
 import * as ProjectSetupScriptRunner from "./ProjectSetupScriptRunner.ts";
+import * as WorktreeSetupTracker from "./WorktreeSetupTracker.ts";
 
 const ThreadWorktreePromotionErrorCode = Schema.Literals([
   "thread_not_found",
@@ -91,25 +93,82 @@ export class ThreadWorktreePromotionService extends Context.Service<
   }
 >()("t3/project/ThreadWorktreePromotionService") {}
 
+const isPromotionError = Schema.is(ThreadWorktreePromotionError);
 const isTaskFolderError = Schema.is(TaskFolderError);
 const isGitCommandError = Schema.is(GitCommandError);
 const isDispatchError = Schema.is(OrchestratorDispatchError);
 
-function rawErrorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  if (typeof error === "object" && error !== null && "message" in error) {
-    return String((error as { message: unknown }).message);
+function gitFailureReasonMessage(reason: GitCommandError["reason"]): string | undefined {
+  switch (reason) {
+    case "branch_already_exists":
+      return "The branch already exists. Choose a different branch name.";
+    case "branch_checked_out_in_worktree":
+      return "That branch is already checked out in another worktree. Choose a different branch name.";
+    case "ref_name_conflict":
+      return "That branch name conflicts with an existing Git ref. Choose a different branch name.";
+    case "ref_not_found":
+      return "The requested base ref was not found.";
+    case "path_already_exists":
+      return "The target worktree path already exists.";
+    case "not_a_repository":
+      return "The project workspace is not a git repository.";
+    case "authentication_failed":
+      return "Git authentication failed while preparing the worktree.";
+    case "host_key_unverified":
+      return "Git could not verify the remote host key.";
+    case "remote_unreachable":
+      return "Could not reach the Git remote.";
+    case "config_locked":
+      return "Git's configuration is locked. Try again once the other Git operation finishes.";
+    default:
+      return undefined;
   }
-  return String(error);
 }
 
-function userFacingOperationReason(prefix: string, error: unknown): string {
-  if (isTaskFolderError(error)) return error.detail;
-  if (isGitCommandError(error)) return error.detail;
+function operationFailureReason(prefix: string, error: unknown): string {
+  if (isGitCommandError(error)) {
+    return gitFailureReasonMessage(error.reason) ?? `${prefix}.`;
+  }
+  if (isTaskFolderError(error)) {
+    if (isGitCommandError(error.cause)) {
+      return gitFailureReasonMessage(error.cause.reason) ?? `${prefix}.`;
+    }
+    if (error.cause === undefined) {
+      return error.detail;
+    }
+    return `${prefix}.`;
+  }
+  if (Predicate.isTagged(error, "OrchestratorThreadMovedError")) {
+    return "This thread was moved to another machine.";
+  }
   if (isDispatchError(error)) {
-    return userFacingDispatchErrorMessage(error.cause) ?? `${prefix}.`;
+    const dbMessage = userFacingDatabaseErrorMessage(error.cause);
+    if (dbMessage !== undefined) return dbMessage;
+    if (typeof error.cause === "string" && error.cause.trim().length > 0) {
+      return error.cause.trim();
+    }
+    if (Predicate.isTagged(error.cause, "OrchestratorThreadMovedError")) {
+      return "This thread was moved to another machine.";
+    }
+    return `${prefix}.`;
   }
   return `${prefix}.`;
+}
+
+function setupFailureReason(error: unknown): string {
+  if (Predicate.isTagged(error, "ProjectSetupScriptUnsupportedShellError")) {
+    return "Setup script completion is not supported in this shell.";
+  }
+  if (Predicate.isTagged(error, "ProjectSetupScriptProjectNotFoundError")) {
+    return "Could not find the project for the setup script.";
+  }
+  if (Predicate.isTagged(error, "ProjectSetupScriptOperationError")) {
+    return (error as ProjectSetupScriptRunner.ProjectSetupScriptOperationError).operation ===
+      "openTerminal"
+      ? "Could not open the setup script terminal."
+      : "Could not start the setup script.";
+  }
+  return "Could not start the setup script.";
 }
 
 function failure(
@@ -129,6 +188,7 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
   const setupScriptRunner = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
+  const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
   const vcsStatusBroadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
   const taskFolders = yield* TaskFolders.TaskFolders;
   // The administrator's limit, fixed for the server's life as it is where turns start.
@@ -137,29 +197,23 @@ const make = Effect.gen(function* () {
   // Serialize promotions and MCP handoffs per thread to avoid creating and orphaning two worktrees.
   const threadsInFlight = new Set<string>();
 
-  const asOperationFailed = (caller: ThreadWorktreePromotionCaller, prefix: string) =>
+  const asOperationFailed = (prefix: string) =>
     Effect.mapError((error: unknown) =>
-      failure(
-        "operation_failed",
-        caller.kind === "agent"
-          ? `${prefix}: ${rawErrorMessage(error)}`
-          : userFacingOperationReason(prefix, error),
-        error,
-      ),
+      failure("operation_failed", operationFailureReason(prefix, error), error),
     );
 
   const mapThreadLoadError =
     (threadId: ThreadId, caller: ThreadWorktreePromotionCaller) => (error: unknown) =>
-      typeof error === "object" &&
-      error !== null &&
-      "_tag" in error &&
-      error._tag === "OrchestratorProjectionError"
+      Predicate.isTagged(error, "OrchestratorProjectionError")
         ? failure("thread_not_found", `Thread '${threadId}' was not found.`, error)
         : failure(
             "operation_failed",
-            caller.kind === "agent"
-              ? `Unable to read thread ${threadId}: ${rawErrorMessage(error)}`
-              : "Could not read the thread.",
+            operationFailureReason(
+              caller.kind === "agent"
+                ? `Unable to read thread ${threadId}`
+                : "Could not read the thread",
+              error,
+            ),
             error,
           );
 
@@ -192,7 +246,6 @@ const make = Effect.gen(function* () {
   ) =>
     projects.getById(projectId).pipe(
       asOperationFailed(
-        caller,
         caller.kind === "agent" ? `Unable to read project ${projectId}` : "Could not read project",
       ),
       Effect.flatMap(
@@ -209,16 +262,13 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const readDefaultStartFromOrigin = (
-    projectId: ProjectId,
-    caller: ThreadWorktreePromotionCaller,
-  ) =>
+  const readDefaultStartFromOrigin = (projectId: ProjectId) =>
     serverSettings.getSettings.pipe(
       Effect.map(
         (settings) =>
           resolveProjectSettings(settings, projectId).settings.newWorktreesStartFromOrigin,
       ),
-      asOperationFailed(caller, "Unable to read server settings"),
+      asOperationFailed("Unable to read server settings"),
     );
 
   const allocateCommandIds = (caller: ThreadWorktreePromotionCaller) =>
@@ -272,7 +322,7 @@ const make = Effect.gen(function* () {
     }
     const blocker = yield* threadManagement
       .getWorkspaceMoveBlocker(projection)
-      .pipe(asOperationFailed({ kind: "user" }, "Could not read the thread's activity"));
+      .pipe(asOperationFailed("Could not read the thread's activity"));
     if (blocker !== null) {
       return yield* failure(
         "invalid_request",
@@ -320,10 +370,10 @@ const make = Effect.gen(function* () {
     const projectCwd = project.workspaceRoot;
 
     // For agents, re-check the thread's modes when each piece is about to run since the fetch
-    // in between can take a while. User-initiated promotions always run approved project commands.
+    // in between can take a while. User promotions still respect a fenced linkOrigin.
     const projectCommandsNow: Effect.Effect<TaskFolders.ProjectCommands> =
       caller.kind === "user"
-        ? Effect.succeed("permitted" as const)
+        ? Effect.succeed(TaskFolders.projectCommandsForLink(projection.thread.linkOrigin))
         : loadAgentThread(threadId, caller).pipe(
             Effect.map(({ thread }) =>
               TaskFolders.projectCommandsForAgent(thread.linkOrigin, thread, maxRuntimeMode),
@@ -336,14 +386,14 @@ const make = Effect.gen(function* () {
     // not be a repository, and a worktree of each tracked one.
     const taskPlan = yield* taskFolders
       .plan({ projectId: project.id })
-      .pipe(asOperationFailed(caller, "Unable to read the project's repositories"));
+      .pipe(asOperationFailed("Unable to read the project's repositories"));
     yield* TaskFolders.requireSomeRepository(taskPlan).pipe(
       Effect.mapError((error) => failure("invalid_request", error.detail, error)),
     );
     const projectIsRepository = taskPlan === null || taskPlan.projectIsRepository;
     const localStatus = yield* gitWorkflow
       .localStatus({ cwd: projectCwd })
-      .pipe(asOperationFailed(caller, "Unable to read git status"));
+      .pipe(asOperationFailed("Unable to read git status"));
     if (projectIsRepository && !localStatus.isRepo) {
       return yield* failure(
         "invalid_request",
@@ -354,7 +404,7 @@ const make = Effect.gen(function* () {
     const localBranchNames = projectIsRepository
       ? yield* gitWorkflow
           .listLocalBranchNames(projectCwd)
-          .pipe(asOperationFailed(caller, "Unable to list branches"))
+          .pipe(asOperationFailed("Unable to list branches"))
       : [];
     let requestedBranch: GitRefNameValue;
     if (input.branch !== undefined) {
@@ -396,10 +446,34 @@ const make = Effect.gen(function* () {
         );
       }
       baseRef = GitRefName.make(localStatus.refName);
+    } else if (!projectIsRepository && taskPlan !== null && !taskPlan.laysOutFolder) {
+      const wanted = baseRef.replace(/^refs\/heads\//, "").replace(/^origin\//, "");
+      if (wanted !== "" && wanted !== "HEAD") {
+        const missingRepos: Array<string> = [];
+        for (const repository of taskPlan.repositories) {
+          const hasLocal = yield* gitWorkflow
+            .hasCommit({ cwd: repository.path, refName: `refs/heads/${wanted}` })
+            .pipe(asOperationFailed("Unable to inspect repository refs"));
+          const hasRemote =
+            hasLocal ||
+            (yield* gitWorkflow
+              .hasCommit({ cwd: repository.path, refName: `refs/remotes/origin/${wanted}` })
+              .pipe(asOperationFailed("Unable to inspect repository refs")));
+          if (!hasRemote) {
+            missingRepos.push(repository.name);
+          }
+        }
+        if (missingRepos.length > 0) {
+          return yield* failure(
+            "invalid_request",
+            `Base ref '${baseRef}' was not found in ${missingRepos.join(", ")}. Omit baseRef to use each repository's default branch.`,
+          );
+        }
+      }
     }
 
     const startFromOrigin =
-      input.startFromOrigin ?? (yield* readDefaultStartFromOrigin(project.id, caller));
+      input.startFromOrigin ?? (yield* readDefaultStartFromOrigin(project.id));
 
     let worktreeBaseRef: string = baseRef;
     let baseRefName: string = baseRef;
@@ -409,7 +483,7 @@ const make = Effect.gen(function* () {
     if (startFromOrigin && projectIsRepository) {
       const resolvedRemoteBase = yield* gitWorkflow
         .fetchWorktreeBaseCommit({ cwd: projectCwd, refName: baseRef })
-        .pipe(asOperationFailed(caller, `Unable to fetch the remote base of '${baseRef}'`));
+        .pipe(asOperationFailed(`Unable to fetch the remote base of '${baseRef}'`));
       if (resolvedRemoteBase !== null) {
         worktreeBaseRef = resolvedRemoteBase.commitSha;
         baseRefName = `refs/remotes/${resolvedRemoteBase.remoteRefName}`;
@@ -467,18 +541,22 @@ const make = Effect.gen(function* () {
                         };
                       }),
                     ),
-          ).pipe(asOperationFailed(caller, "Unable to create the worktree")),
+          ).pipe(asOperationFailed("Unable to create the worktree")),
         );
         const worktreePath = worktree.path;
         const worktreeBranch = GitRefName.make(worktree.refName);
 
         const reportFailed = (logMessage: string) =>
           Effect.catchCause((cause: Cause.Cause<unknown>) => {
-            const detail = rawErrorMessage(Cause.squash(cause));
+            if (Cause.hasInterruptsOnly(cause)) {
+              return Effect.failCause(cause as Cause.Cause<never>);
+            }
+            const detail = setupFailureReason(Cause.squash(cause));
             return Effect.logWarning(logMessage, {
               threadId,
               worktreePath,
-              detail,
+              reason: detail,
+              cause,
             }).pipe(Effect.as({ status: "failed", detail } as const));
           });
 
@@ -506,135 +584,213 @@ const make = Effect.gen(function* () {
                   projectCommands: projectCommandsNow,
                   deleteBranch: worktree.refName,
                 }),
-        ).pipe(Effect.ignoreCause({ log: true }));
-
-        const recheckAndBind = Effect.gen(function* () {
-          // A concurrent binding or new run may have landed during git work; do not orphan a second worktree.
-          const userRecheck = caller.kind === "user" ? yield* loadUserThread(threadId) : null;
-          const recheck =
-            userRecheck !== null ? userRecheck : yield* loadAgentThread(threadId, caller);
-          if (recheck.thread.worktreePath !== null) {
-            return yield* alreadyInWorktree(recheck.thread.worktreePath);
-          }
-          if (recheck.thread.archivedAt !== null) {
-            return yield* failure(
-              "invalid_request",
-              caller.kind === "agent"
-                ? `Thread '${threadId}' was archived while the worktree was being created; the handoff was rolled back.`
-                : "Thread was archived while the worktree was being created; the move was rolled back.",
-            );
-          }
-          if (userRecheck !== null) {
-            yield* requireUserIdle(userRecheck);
-          }
-          return yield* threadManagement
-            .dispatch({
-              type: "thread.metadata.update",
-              commandId: ids.commandId,
+        ).pipe(
+          Effect.as(true),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("worktree promotion rollback cleanup failed", {
               threadId,
-              branch: worktreeBranch,
               worktreePath,
-              expectedWorktreePath: null,
-              ...(caller.kind === "user" ? { expectedIdle: true } : {}),
-              // Binding detaches the session and ends the caller; a later send could lose the race.
-              ...(input.continuationPrompt === undefined
-                ? {}
-                : {
-                    continuation: {
-                      messageId: ids.continuationMessageId,
-                      text: input.continuationPrompt,
-                    },
-                  }),
-            })
-            .pipe(
-              Effect.catchCause((cause) => {
-                if (Cause.hasInterruptsOnly(cause)) {
-                  return Effect.failCause(cause as Cause.Cause<never>);
-                }
-                const squashed = Cause.squash(cause);
-                return Effect.fail(
-                  failure(
-                    "operation_failed",
-                    caller.kind === "agent"
-                      ? `Unable to re-point the thread at the worktree: ${rawErrorMessage(squashed)}`
-                      : userFacingOperationReason(
-                          "Unable to re-point the thread at the worktree",
-                          squashed,
-                        ),
-                    squashed,
-                  ),
-                );
-              }),
-            );
-        }).pipe(
-          // Do not remove on interruption alone; the thread binding may already have committed.
-          Effect.onError((cause) =>
-            Cause.hasInterruptsOnly(cause) ? Effect.void : removeCreatedWorktree,
+              cause,
+            }).pipe(Effect.as(false)),
           ),
         );
 
-        const bound = yield* recheckAndBind;
-        const continuation: WorktreeMcpContinuationStatus =
-          input.continuationPrompt === undefined
-            ? { status: "skipped" }
-            : {
-                status: "scheduled",
-                delivery: bound.storedEvents.some(
-                  ({ event }) => event.type === "run.created" && event.payload.status !== "queued",
-                )
-                  ? "started"
-                  : "queued",
-              };
+        // Hold the workspace through binding and any blocking setup script for user promotions.
+        const releaseWorkspace =
+          caller.kind === "user"
+            ? yield* worktreeSetupTracker.holdWorkspace(threadId)
+            : Effect.void;
 
-        yield* vcsStatusBroadcaster
-          .refreshStatus(worktreePath)
-          .pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach);
-
-        let setupScript: WorktreeMcpSetupScriptStatus = { status: "skipped" };
-        const setupPermission = input.runSetupScript === false ? null : yield* projectCommandsNow;
-        if (setupPermission === "permitted") {
-          setupScript = yield* setupScriptRunner
-            .runForThread({
-              threadId,
-              projectId: projection.thread.projectId,
-              projectCwd,
-              worktreePath,
-              canWriteCommand: projectCommandsNow.pipe(
-                Effect.map((policy) => policy === "permitted"),
-              ),
-              project: {
-                id: project.id,
-                workspaceRoot: project.workspaceRoot,
-                scripts: project.scripts,
-              },
-            })
-            .pipe(
-              Effect.map((result): WorktreeMcpSetupScriptStatus =>
-                result.status === "started"
-                  ? {
-                      status: "started",
-                      scriptName: result.scriptName,
-                      terminalId: result.terminalId,
+        return yield* Effect.gen(function* () {
+          let archivedDuringCreate = false;
+          const recheckAndBind = Effect.gen(function* () {
+            // A concurrent binding or new run may have landed during git work; do not orphan a second worktree.
+            const userRecheck = caller.kind === "user" ? yield* loadUserThread(threadId) : null;
+            const recheck =
+              userRecheck !== null ? userRecheck : yield* loadAgentThread(threadId, caller);
+            if (recheck.thread.worktreePath !== null) {
+              return yield* alreadyInWorktree(recheck.thread.worktreePath);
+            }
+            if (recheck.thread.archivedAt !== null) {
+              archivedDuringCreate = true;
+              return yield* failure(
+                "invalid_request",
+                caller.kind === "agent"
+                  ? `Thread '${threadId}' was archived while the worktree was being created.`
+                  : "Thread was archived while the worktree was being created.",
+              );
+            }
+            if (userRecheck !== null) {
+              yield* requireUserIdle(userRecheck);
+            }
+            return yield* threadManagement
+              .dispatch({
+                type: "thread.metadata.update",
+                commandId: ids.commandId,
+                threadId,
+                branch: worktreeBranch,
+                worktreePath,
+                expectedWorktreePath: null,
+                ...(caller.kind === "user" ? { expectedIdle: true } : {}),
+                // Binding detaches the session and ends the caller; a later send could lose the race.
+                ...(input.continuationPrompt === undefined
+                  ? {}
+                  : {
+                      continuation: {
+                        messageId: ids.continuationMessageId,
+                        text: input.continuationPrompt,
+                      },
+                    }),
+              })
+              .pipe(
+                Effect.catchCause((cause) => {
+                  if (Cause.hasInterruptsOnly(cause)) {
+                    return Effect.failCause(cause as Cause.Cause<never>);
+                  }
+                  const squashed = Cause.squash(cause);
+                  return Effect.fail(
+                    failure(
+                      "operation_failed",
+                      operationFailureReason(
+                        "Unable to re-point the thread at the worktree",
+                        squashed,
+                      ),
+                      squashed,
+                    ),
+                  );
+                }),
+              );
+          }).pipe(
+            Effect.catchCause((cause) => {
+              // Do not remove on interruption alone; the thread binding may already have committed.
+              if (Cause.hasInterruptsOnly(cause)) {
+                return Effect.failCause(cause as Cause.Cause<never>);
+              }
+              return removeCreatedWorktree.pipe(
+                Effect.flatMap((cleanedUp) => {
+                  if (archivedDuringCreate) {
+                    return Effect.fail(
+                      failure(
+                        "invalid_request",
+                        cleanedUp
+                          ? caller.kind === "agent"
+                            ? `Thread '${threadId}' was archived while the worktree was being created; the new worktree was removed.`
+                            : "Thread was archived while the worktree was being created; the new worktree was removed."
+                          : caller.kind === "agent"
+                            ? `Thread '${threadId}' was archived while the worktree was being created, and the new worktree at '${worktreePath}' could not be removed automatically.`
+                            : "Thread was archived while the worktree was being created, and the new worktree could not be removed automatically.",
+                      ),
+                    );
+                  }
+                  if (!cleanedUp) {
+                    const squashed = Cause.squash(cause);
+                    if (isPromotionError(squashed)) {
+                      return Effect.fail(
+                        failure(
+                          squashed.code,
+                          `${squashed.reason} The new worktree could not be removed automatically.`,
+                          squashed.cause,
+                        ),
+                      );
                     }
-                  : result.status === "skipped-for-link"
-                    ? { status: "skipped" }
-                    : { status: "no-script" },
-              ),
-              reportFailed("worktree promotion setup script failed"),
-            );
-        }
+                  }
+                  return Effect.failCause(cause);
+                }),
+              );
+            }),
+          );
 
-        const outcome: PromoteThreadToWorktreeOutcome = {
-          worktreePath,
-          branch: worktreeBranch,
-          baseRef,
-          startedFromOrigin,
-          setupScript,
-          continuation,
-          setupBlockedByAccessMode: setupPermission === "agent-below-full-access",
-          leftOutDetail,
-        };
-        return outcome;
+          const bound = yield* recheckAndBind;
+          const continuation: WorktreeMcpContinuationStatus =
+            input.continuationPrompt === undefined
+              ? { status: "skipped" }
+              : {
+                  status: "scheduled",
+                  delivery: bound.storedEvents.some(
+                    ({ event }) =>
+                      event.type === "run.created" && event.payload.status !== "queued",
+                  )
+                    ? "started"
+                    : "queued",
+                };
+
+          yield* vcsStatusBroadcaster
+            .refreshStatus(worktreePath)
+            .pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach);
+
+          let setupScript: WorktreeMcpSetupScriptStatus = { status: "skipped" };
+          const setupPermission = input.runSetupScript === false ? null : yield* projectCommandsNow;
+          if (setupPermission === "permitted") {
+            setupScript = yield* setupScriptRunner
+              .runForThread({
+                threadId,
+                projectId: projection.thread.projectId,
+                projectCwd,
+                worktreePath,
+                canWriteCommand: projectCommandsNow.pipe(
+                  Effect.map((policy) => policy === "permitted"),
+                ),
+                ...(caller.kind === "user" ? { observeCompletion: {} } : {}),
+                project: {
+                  id: project.id,
+                  workspaceRoot: project.workspaceRoot,
+                  scripts: project.scripts,
+                },
+              })
+              .pipe(
+                Effect.flatMap(
+                  Effect.fnUntraced(
+                    function* (result): Effect.fn.Return<WorktreeMcpSetupScriptStatus> {
+                      if (result.status === "skipped-for-link") return { status: "skipped" };
+                      if (result.status !== "started") return { status: "no-script" };
+                      if (caller.kind === "user" && result.completion !== undefined) {
+                        if (result.async) {
+                          yield* result.completion.pipe(
+                            Effect.ignoreCause({ log: true }),
+                            Effect.forkDetach,
+                          );
+                        } else {
+                          const completion = yield* restore(result.completion);
+                          if (completion.skipped) return { status: "skipped" };
+                          if (completion.exitCode !== 0) {
+                            const detail =
+                              completion.exitCode === null
+                                ? "Setup script stopped before completing."
+                                : `Setup script exited with code ${completion.exitCode}.`;
+                            yield* Effect.logWarning("worktree promotion setup script failed", {
+                              threadId,
+                              worktreePath,
+                              exitCode: completion.exitCode,
+                              reason: detail,
+                            });
+                            return { status: "failed", detail };
+                          }
+                        }
+                      }
+                      return {
+                        status: "started",
+                        scriptName: result.scriptName,
+                        terminalId: result.terminalId,
+                      };
+                    },
+                  ),
+                ),
+                reportFailed("worktree promotion setup script failed"),
+              );
+          }
+
+          const outcome: PromoteThreadToWorktreeOutcome = {
+            worktreePath,
+            branch: worktreeBranch,
+            baseRef,
+            startedFromOrigin,
+            setupScript,
+            continuation,
+            setupBlockedByAccessMode: setupPermission === "agent-below-full-access",
+            leftOutDetail,
+          };
+          return outcome;
+        }).pipe(Effect.ensuring(releaseWorkspace));
       }),
     );
   });
@@ -675,6 +831,7 @@ export const layer: Layer.Layer<
   | ServerSettings.ServerSettingsService
   | GitWorkflowService.GitWorkflowService
   | ProjectSetupScriptRunner.ProjectSetupScriptRunner
+  | WorktreeSetupTracker.WorktreeSetupTracker
   | VcsStatusBroadcaster.VcsStatusBroadcaster
   | TaskFolders.TaskFolders
 > = Layer.effect(ThreadWorktreePromotionService, make);
