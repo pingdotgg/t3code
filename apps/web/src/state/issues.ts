@@ -1,3 +1,4 @@
+import { linkedIssueBadgeState } from "@t3tools/client-runtime/issue-presentation";
 import {
   createIssueEnvironmentAtoms,
   createMergedIssueCandidatesAtoms,
@@ -71,14 +72,7 @@ export function useSidebarLinkedIssueState(
                 ),
               )?.state,
           );
-          const open = states.find((state) => state?.category === "open");
-          if (open !== undefined) return open;
-          if (states.includes(undefined)) return null;
-          return (
-            states.find((state) => state?.closeReason && state.closeReason !== "completed") ??
-            states[0] ??
-            null
-          );
+          return linkedIssueBadgeState(states);
         })
       : emptySidebarIssueState;
   return useAtomValue(aggregate);

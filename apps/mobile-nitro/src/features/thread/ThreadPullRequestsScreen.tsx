@@ -24,6 +24,7 @@ import {
   AuthOrchestrationOperateScope,
   type ScopedThreadRef,
   type ThreadPullRequestLink,
+  threadIssueKeyOf,
 } from "@t3tools/contracts";
 import { msg, select } from "gt-i18n";
 import { useState } from "react";
@@ -49,6 +50,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { copyText, prompt, showAlert } from "../../ui/uikit.ts";
+import { threadIssueBadgeIcon } from "../home/threadPrBadge.ts";
 import { PullRequestAvatar } from "../pull-requests/PullRequestListRow.tsx";
 import {
   changeRequestTermKind,
@@ -163,6 +165,7 @@ export function ThreadPullRequestsScreen() {
     thread?.pullRequests,
   );
   const lines = openFirstPullRequestListLines(capabilities === undefined ? [] : pullRequests);
+  const issues = thread?.issues ?? [];
   const openCount = lines.filter((line) => isOpenLink(line.link)).length;
 
   const setLinked = (
@@ -309,9 +312,12 @@ export function ThreadPullRequestsScreen() {
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{
-          text: m(
-            msg`${select({ term }, { mr: "Linked merge requests", cr: "Linked change requests", other: "Linked pull requests" })}`,
-          ),
+          text:
+            issues.length > 0
+              ? m(msg("Linked items"))
+              : m(
+                  msg`${select({ term }, { mr: "Linked merge requests", cr: "Linked change requests", other: "Linked pull requests" })}`,
+                ),
         }}
         {...(canEdit
           ? {
@@ -331,7 +337,40 @@ export function ThreadPullRequestsScreen() {
           : {})}
       />
       <ScrollPage paddingHorizontal={8} paddingBottom={24}>
-        {lines.length === 0 ? (
+        {issues.map((issue) => (
+          <Pressable
+            key={threadIssueKeyOf(issue)}
+            onPress={() =>
+              navigation.replace("Issue", {
+                environmentId: threadRef.environmentId,
+                projectId: issue.projectId,
+                tracker: issue.tracker,
+                host: issue.host,
+                scope: issue.scope,
+                issueKey: issue.key,
+                title: issue.title,
+              })
+            }
+            layout={{ flexDirection: "row", gap: 12, paddingLeft: 16 }}
+          >
+            <View layout={{ paddingTop: 12 }}>
+              <Icon name={threadIssueBadgeIcon(issue, null)} size={18} color={theme.iconMuted} />
+            </View>
+            <View layout={{ flex: 1, gap: 4, paddingTop: 10, paddingBottom: 10 }}>
+              <Text fontSize={12} color={theme.muted}>
+                {issue.displayKey}
+              </Text>
+              <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={2}>
+                {issue.title}
+              </Text>
+              <View
+                layout={{ height: 1, marginTop: 6 }}
+                style={{ background: theme.borderSubtle }}
+              />
+            </View>
+          </Pressable>
+        ))}
+        {lines.length === 0 && issues.length > 0 ? null : lines.length === 0 ? (
           <Text
             key="empty"
             fontSize={14}

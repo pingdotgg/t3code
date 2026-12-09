@@ -1,3 +1,14 @@
+import { useAtomValue } from "@effect/atom-react";
+import { linkedIssueBadgeState } from "@t3tools/client-runtime/issue-presentation";
+import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId, IssueState, ThreadIssueLink } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
+import { useMemo } from "react";
+
+import { issues } from "../../state/forge.ts";
+import { environmentServerConfigsAtom } from "../../state/threadList.ts";
+import { issueStatus } from "../issues/issuePresentation.ts";
+
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   resolveThreadCurrentPullRequestLink,
@@ -37,6 +48,7 @@ function presentThreadPrBadge(pullRequests: BadgeThread["pullRequests"]) {
     isDraft,
     /** A stack or several linked pull requests open the thread's list, like apps/mobile's. */
     opensList: multiple,
+    count: pullRequests?.length ?? 0,
     label:
       badge.kind === "stack"
         ? String(badge.layers)
@@ -61,4 +73,45 @@ export function threadPrBadge(thread: BadgeThread) {
   return presentThreadPrBadge(
     reconciledThreadPullRequests(thread.environmentId, thread.pullRequests),
   );
+}
+
+const emptyIssueState = Atom.make<IssueState | null>(null);
+
+export function useThreadIssueBadgeState(
+  environmentId: EnvironmentId,
+  links: ReadonlyArray<ThreadIssueLink> | undefined,
+) {
+  const supported = useAtomValue(
+    environmentServerConfigsAtom,
+    (configs) => configs.get(environmentId)?.environment.capabilities.issues === true,
+  );
+  const aggregate = useMemo(
+    () =>
+      links?.length && supported
+        ? Atom.make((get) =>
+            linkedIssueBadgeState(
+              links.map(
+                ({ projectId, tracker, host, scope, key }) =>
+                  selectEnvironmentQueryData(
+                    get(
+                      issues.detail({
+                        environmentId,
+                        input: { projectId, tracker, host, scope, key },
+                      }),
+                    ),
+                  )?.state,
+              ),
+            ),
+          )
+        : emptyIssueState,
+    [environmentId, links, supported],
+  );
+  return useAtomValue(aggregate);
+}
+
+export function threadIssueBadgeIcon(link: ThreadIssueLink, state: IssueState | null) {
+  if (link.tracker === "jira" || link.tracker === "linear") {
+    return `sourcecontrol.tracker-${link.tracker}`;
+  }
+  return state === null ? "git.issue" : issueStatus(state).icon;
 }
