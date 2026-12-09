@@ -159,10 +159,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         const linkRequest = yield* fs
           .readFileString(`${baseDir}/userdata/secrets/${CLOUD_CLI_LINK_REQUEST_SECRET}.bin`)
           .pipe(Effect.orElseSucceed(() => null));
+        const desiredMode = yield* fs
+          .readFileString(`${baseDir}/userdata/secrets/${CLOUD_CLI_DESIRED_LINK_SECRET}.bin`)
+          .pipe(Effect.orElseSucceed(() => null));
         return {
           requests,
           warnings,
           linkRequest,
+          desiredMode,
           printed: (yield* TestConsole.logLines).join("\n"),
         };
       }).pipe(
@@ -202,25 +206,42 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       }),
     );
 
-    it.effect("publish does not call a spent request pending", () =>
+    const cliToken = JSON.stringify({
+      accessToken: "access_test",
+      refreshToken: "refresh_test",
+      expiresAtEpochMs: 4_102_444_800_000,
+    });
+
+    it.effect.each([
+      {
+        // A first managed link POST whose result is unknown may have linked on the relay.
+        name: "keeps an unfinished managed link and asks to link again",
+        secrets: {
+          [CLOUD_CLI_DESIRED_LINK_SECRET]: "managed",
+          [CLOUD_CLI_LINK_REQUEST_SECRET]: "none",
+        },
+        printed: "connect link",
+        linkRequest: "none",
+        desiredMode: "managed",
+      },
+      {
+        name: "requests an activity-only link on first setup",
+        secrets: {},
+        printed: "Restart T3 to finish authorizing",
+        linkRequest: "publish_only",
+        desiredMode: "publish_only",
+      },
+    ])("publish on an unlinked host $name", (row) =>
       Effect.gen(function* () {
-        // A first managed link whose POST failed: the mode is kept, its request is spent.
-        const { printed, linkRequest } = yield* runConnect(deadPid, {
+        const { printed, linkRequest, desiredMode } = yield* runConnect(deadPid, {
           command: "publish",
-          secrets: {
-            [CLOUD_CLI_DESIRED_LINK_SECRET]: "managed",
-            [CLOUD_CLI_LINK_REQUEST_SECRET]: "none",
-            "cloud-cli-oauth-token": JSON.stringify({
-              accessToken: "access_test",
-              refreshToken: "refresh_test",
-              expiresAtEpochMs: 4_102_444_800_000,
-            }),
-          },
+          secrets: { ...row.secrets, "cloud-cli-oauth-token": cliToken },
         });
 
         assert.notInclude(printed, "already pending");
-        assert.include(printed, "Restart T3 to finish authorizing");
-        assert.equal(linkRequest, "publish_only");
+        assert.include(printed, row.printed);
+        assert.equal(linkRequest, row.linkRequest);
+        assert.equal(desiredMode, row.desiredMode);
       }),
     );
 

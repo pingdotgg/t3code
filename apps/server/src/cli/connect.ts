@@ -799,11 +799,21 @@ const connectPublishCommand = Command.make("publish", {
           );
           return;
         }
-        // A pending request already covers publishing; a managed one must not be downgraded. A
-        // desired mode with no pending request (its link POST failed) is not pending.
+        // A pending request already covers publishing; a managed one must not be downgraded.
         if ((yield* CliState.readCliLinkRequest) !== null) {
           yield* Console.log(
             "A T3 Connect link is already pending. Start T3 to finish provisioning it; publishing starts once it links.",
+          );
+          return;
+        }
+        // A spent managed request may have linked on the relay; an activity-only link would replace it.
+        if (
+          (yield* CliState.readCliDesiredCloudLink) &&
+          (yield* CliState.readCliDesiredLinkMode) === "managed"
+        ) {
+          const linkCommand = yield* resolveHostCliHint("connect link", flags.baseDir);
+          yield* Console.log(
+            `The last T3 Connect link attempt did not finish. Run \`${linkCommand}\` again to finish it; publishing starts once it links.`,
           );
           return;
         }
