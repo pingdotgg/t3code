@@ -23,6 +23,7 @@ export function usePaneCommands(commands: CommandHandlers, options: PaneCommandO
   });
   const readContext = useEffectEvent(() => options.context?.() ?? {});
   const readKeybindings = useEffectEvent(() => options.keybindings ?? []);
+  const readEnabled = useEffectEvent(() => options.enabled !== false);
   const names = (Object.keys(commands) as KeybindingCommand[])
     .filter((name) => commands[name] !== undefined)
     .toSorted()
@@ -41,7 +42,7 @@ export function usePaneCommands(commands: CommandHandlers, options: PaneCommandO
     }
     return registerCommands(handlers, {
       capture,
-      when: () => ownsRef.current,
+      when: () => readEnabled() && ownsRef.current,
       context: () => readContext(),
       ...(hasKeybindings ? { keybindings: () => readKeybindings() } : {}),
     });
