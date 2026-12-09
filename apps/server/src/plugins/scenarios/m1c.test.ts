@@ -12,7 +12,6 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
-import { openPluginThread } from "../../../../web/src/plugins/openThread.ts";
 import { PLUGIN_FIXTURES } from "../fixtures/index.ts";
 import { mcpClient, withHost } from "../host/host.testkit.ts";
 import { pluginConfigPath, pluginDataDir } from "../paths.ts";
@@ -908,10 +907,7 @@ describe("M1c scenarios index", () => {
       },
       { captureReplayMcp: true },
     ));
-
-  it.fails("S10: openThread resolves true for a known thread", async () => {
-    await expect(openPluginThread("fixture-thread")).resolves.toBe(true);
-  });
 });
 
+// S10 runs in the Web browser test suite: apps/web/src/plugins/plugins.browser.test.tsx.
 // S11 runs on the delivery commit through baseline/checkUpstreamBaseline.ts.

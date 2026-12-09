@@ -133,4 +133,21 @@ those entry points are available. Other clients see updates when their next sess
 
 ## `openThread`
 
-This section will document how a plugin slot opens a native thread.
+Every Web and Desktop plugin slot (`sidebar`, `main`, `config`) receives `openThread(threadId: string): Promise<boolean>` on `PluginSlotProps`.
+
+- Resolves `threadId` in the plugin host's currently connected environment and navigates to the native thread view.
+- Side-chat threads follow Refresh's native routing rule: Refresh navigates to the parent thread and opens the side chat as a tab in the right panel.
+- Resolves to `true` when the thread exists and navigation completes.
+- When the thread does not exist or has been deleted, displays a non-blocking top-right toast, leaves the current page in place, and resolves to `false`.
+
+```tsx
+export const slots = {
+  main({ openThread }) {
+    return (
+      <button type="button" onClick={() => void openThread(threadId)}>
+        Open thread
+      </button>
+    );
+  },
+};
+```

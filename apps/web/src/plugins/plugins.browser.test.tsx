@@ -6,7 +6,8 @@ import {
   Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
-import type { PluginStatus } from "@t3tools/contracts";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId, type PluginStatus } from "@t3tools/contracts";
 import { useEffect, useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -16,6 +17,7 @@ import { SidebarProvider } from "../components/ui/sidebar";
 import { SettingsSidebarNav } from "../components/settings/SettingsSidebarNav";
 import { AboutSettingsNotice } from "../components/settings/AboutSettingsNotice";
 import { ToastProvider } from "../components/ui/toast";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
 import { act, render } from "../../test/render";
 import { resetPluginKeepAliveForTests } from "./keepAlive";
 import { PluginMainPage } from "./PluginMainPage";
@@ -27,6 +29,7 @@ import {
 } from "./pluginHostStore";
 import { PluginsSettingsPanel } from "./PluginsSettingsPanel";
 import { SidebarPluginsSection } from "./SidebarPluginsSection";
+import type { PluginSlotProps } from "./types";
 
 function createPluginTestRouter(
   initialPath = "/",
@@ -78,7 +81,21 @@ function createPluginTestRouter(
     ),
   });
 
-  const routeTree = rootRoute.addChildren([indexRoute, pluginMainRoute, settingsPluginsRoute]);
+  const threadRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/$environmentId/$threadId",
+    component: function TestThreadRoute() {
+      const { environmentId, threadId } = threadRoute.useParams();
+      return <div data-testid="native-thread-view">{`${environmentId}/${threadId}`}</div>;
+    },
+  });
+
+  const routeTree = rootRoute.addChildren([
+    indexRoute,
+    pluginMainRoute,
+    settingsPluginsRoute,
+    threadRoute,
+  ]);
   return createRouter({
     routeTree,
     history: createMemoryHistory({ initialEntries: [initialPath] }),
@@ -664,6 +681,161 @@ describe("Refresh web plugin host", () => {
     await expect.element(screen.getByText("Enabled", { exact: true })).toBeVisible();
     await expect.element(toggle).toBeChecked();
     expect(status).toBe("enabled");
+  });
+
+  it("S10: opens known and side-chat threads from a plugin main slot and toasts on deleted or missing threads", async () => {
+    using _scope = pluginTestScope();
+    useRightPanelStore.setState(useRightPanelStore.getInitialState());
+
+    const environmentId = EnvironmentId.make("env-plugin");
+    const knownThreadId = ThreadId.make("thread-known");
+    const sideChatThreadId = ThreadId.make("thread-side-chat");
+    const deletedThreadId = ThreadId.make("thread-deleted");
+    const missingThreadId = ThreadId.make("thread-missing");
+    const results: Array<{ readonly threadId: string; readonly opened: boolean }> = [];
+
+    const shells = new Map<
+      string,
+      {
+        readonly deletedAt: string | null;
+        readonly lineage: {
+          readonly sideChat: boolean;
+          readonly parentThreadId: ThreadId | null;
+        };
+      }
+    >([
+      [
+        knownThreadId,
+        {
+          deletedAt: null,
+          lineage: { sideChat: false, parentThreadId: null },
+        },
+      ],
+      [
+        sideChatThreadId,
+        {
+          deletedAt: null,
+          lineage: { sideChat: true, parentThreadId: knownThreadId },
+        },
+      ],
+      [
+        deletedThreadId,
+        {
+          deletedAt: "2026-12-09T00:00:00.000Z",
+          lineage: { sideChat: false, parentThreadId: null },
+        },
+      ],
+    ]);
+
+    function OpenThreadMainSlot({ openThread }: PluginSlotProps) {
+      const trigger = (threadId: string) => {
+        void openThread(threadId).then((opened) => {
+          results.push({ threadId, opened });
+        });
+      };
+      return (
+        <div
+          data-testid="open-thread-main-slot"
+          className="flex flex-col items-start gap-2 p-6 pt-40"
+        >
+          <button
+            type="button"
+            data-testid="open-known-thread"
+            onClick={() => trigger(knownThreadId)}
+          >
+            Open known thread
+          </button>
+          <button
+            type="button"
+            data-testid="open-side-chat-thread"
+            onClick={() => trigger(sideChatThreadId)}
+          >
+            Open side chat thread
+          </button>
+          <button
+            type="button"
+            data-testid="open-deleted-thread"
+            onClick={() => trigger(deletedThreadId)}
+          >
+            Open deleted thread
+          </button>
+          <button
+            type="button"
+            data-testid="open-missing-thread"
+            onClick={() => trigger(missingThreadId)}
+          >
+            Open missing thread
+          </button>
+        </div>
+      );
+    }
+
+    setPluginHostOverridesForTests({
+      environmentId,
+      fetchPlugins: async () => ({
+        hostVersion: "0.1.15",
+        plugins: [
+          {
+            pluginId: "fixture.open-thread",
+            title: "Open Thread Fixture Plugin",
+            clientUrl: "/api/plugins/fixture.open-thread/client/client.mjs",
+            slots: ["main"],
+            status: "enabled",
+          },
+        ],
+      }),
+      importModule: async () => ({
+        slots: {
+          main: OpenThreadMainSlot,
+        },
+      }),
+      readThreadShell: (ref) =>
+        ref.environmentId === environmentId ? ((shells.get(ref.threadId) ?? null) as never) : null,
+    });
+
+    const router = createPluginTestRouter("/plugins/fixture.open-thread", { withToast: true });
+    await using screen = await render(<RouterProvider router={router} />, { router: false });
+
+    await expect.element(screen.getByTestId("open-thread-main-slot")).toBeVisible();
+
+    await screen.getByTestId("open-deleted-thread").click();
+    await vi.waitFor(() => expect(results).toHaveLength(1));
+    expect(results[0]).toEqual({ threadId: deletedThreadId, opened: false });
+    expect(router.state.location.pathname).toBe("/plugins/fixture.open-thread");
+    await expect.element(page.getByText("Thread does not exist or has been deleted")).toBeVisible();
+
+    await screen.getByTestId("open-missing-thread").click();
+    await vi.waitFor(() => expect(results).toHaveLength(2));
+    expect(results[1]).toEqual({ threadId: missingThreadId, opened: false });
+    expect(router.state.location.pathname).toBe("/plugins/fixture.open-thread");
+
+    await screen.getByTestId("open-known-thread").click();
+    await vi.waitFor(() => expect(results).toHaveLength(3));
+    expect(results[2]).toEqual({ threadId: knownThreadId, opened: true });
+    expect(router.state.location.pathname).toBe(`/${environmentId}/${knownThreadId}`);
+    await expect
+      .element(screen.getByTestId("native-thread-view"))
+      .toHaveTextContent(`${environmentId}/${knownThreadId}`);
+
+    await act(async () => {
+      await router.navigate({
+        to: "/plugins/$pluginId",
+        params: { pluginId: "fixture.open-thread" },
+      });
+    });
+    await expect.element(screen.getByTestId("open-thread-main-slot")).toBeVisible();
+
+    await screen.getByTestId("open-side-chat-thread").click();
+    await vi.waitFor(() => expect(results).toHaveLength(4));
+    expect(results[3]).toEqual({ threadId: sideChatThreadId, opened: true });
+    expect(router.state.location.pathname).toBe(`/${environmentId}/${knownThreadId}`);
+    expect(
+      selectActiveRightPanelSurface(
+        useRightPanelStore.getState().byThreadKey,
+        scopeThreadRef(environmentId, knownThreadId),
+      )?.id,
+    ).toBe(`thread:${sideChatThreadId}`);
+    useRightPanelStore.setState(useRightPanelStore.getInitialState());
   });
 });
 
