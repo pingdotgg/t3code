@@ -5,6 +5,7 @@ import {
   ProviderThreadId,
   ProviderSessionId,
   ProviderDriverKind,
+  ProviderInstanceId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
