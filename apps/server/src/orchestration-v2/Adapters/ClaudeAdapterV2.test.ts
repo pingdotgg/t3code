@@ -3041,7 +3041,7 @@ describe("ClaudeAdapterV2 native fork", () => {
   );
 });
 
-function makeFakeClaudeCli(answerSetServers = true) {
+function makeFakeClaudeCli(answerSetServers = true, honorsHookOnFailure = true) {
   const spawns: Array<SpawnOptions> = [];
   const controlRequests: Array<object> = [];
   const stdins: Array<NodeStream.PassThrough> = [];
@@ -3074,7 +3074,11 @@ function makeFakeClaudeCli(answerSetServers = true) {
         const response = {
           subtype: "success",
           request_id: frame.request_id,
-          response: setServers ? { added: [], removed: [], errors: {} } : {},
+          response: setServers
+            ? { added: [], removed: [], errors: {} }
+            : frame.request.subtype === "initialize"
+              ? { hook_on_failure_supported: honorsHookOnFailure }
+              : {},
         };
         stdout.write(`${JSON.stringify({ type: "control_response", response })}\n`);
       }
@@ -3145,6 +3149,19 @@ describe("ClaudeAdapterV2 MCP credential channel", () => {
       assert.notInclude(spawned, "--title");
       assert.notInclude(spawned, "--mcp-config");
       assert.notInclude(spawned, "dummy-mcp-credential");
+    }),
+  );
+
+  it.effect("refuses a Claude Code that would not block on a failed delete guard", () =>
+    Effect.gen(function* () {
+      const cli = makeFakeClaudeCli(true, false);
+      yield* Effect.exit(openWith(cli));
+
+      assert.isTrue(cli.closed());
+      assert.notDeepInclude(cli.controlRequests, {
+        subtype: "mcp_set_servers",
+        servers: { "t3-code": t3McpServer },
+      });
     }),
   );
 });
