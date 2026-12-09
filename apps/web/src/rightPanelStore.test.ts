@@ -317,7 +317,13 @@ describe("rightPanelStore", () => {
     expect(store.openProactive(refA, { kind: "subagents", key: "c1,c2" }, rev())).toBe(false);
     expect(activePanel()).toBeNull();
     // A follow-up joins its child's entry, which was offered under its spawn record id.
-    expect(store.openProactive(refA, { kind: "subagents", key: "c1|c4,c2,c3" }, rev())).toBe(false);
+    expect(
+      store.openProactive(refA, { kind: "subagents", key: "c1|c4|thread:k1,c2,c3" }, rev()),
+    ).toBe(false);
+    // Its child stays seen once the spawn record drops out of the loaded window.
+    expect(store.openProactive(refA, { kind: "subagents", key: "c4|thread:k1" }, rev())).toBe(
+      false,
+    );
     expect(activePanel()).toBeNull();
   });
 

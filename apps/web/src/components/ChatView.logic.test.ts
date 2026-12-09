@@ -1122,10 +1122,10 @@ describe("deriveProactiveSubagentsKey", () => {
       ],
       childSubagentShells: [],
     });
-    expect(spawned.key).toBe("remote-1,task-1");
+    expect(spawned.key).toBe("remote-1|remote:env-remote:remote-thread,task-1|thread:child-1");
     expect(followedUp).toEqual({
-      key: "remote-1|remote-2,task-1|task-2",
-      activeKey: "task-1|task-2",
+      key: "remote-1|remote-2|remote:env-remote:remote-thread,task-1|task-2|thread:child-1",
+      activeKey: "task-1|task-2|thread:child-1",
     });
   });
 });

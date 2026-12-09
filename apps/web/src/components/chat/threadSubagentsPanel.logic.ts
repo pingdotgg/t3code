@@ -126,8 +126,8 @@ export function hasActiveFamilySubagents(input: {
 /**
  * Stable key and active-id key representing the thread's subagents for proactive panel tracking.
  * Excludes workflow member threads (covered by their workflow id) and idle non-projected shells.
- * Records for the same child (its spawn plus each follow-up) share one `|`-joined entry, which
- * counts as already offered when any of its record ids was.
+ * A child's key and its records (spawn plus each follow-up) share one `|`-joined entry, which
+ * counts as already offered when any of its members was.
  */
 export function deriveProactiveSubagentsKey(input: {
   readonly subagents: ReadonlyArray<
@@ -164,10 +164,14 @@ export function deriveProactiveSubagentsKey(input: {
       isOrchestrationV2WorkActive(subagent.status) ||
       shellActive ||
       input.reopenedRemoteTaskIds?.has(subagent.id) === true;
-    const childKey = subagentChildKey(subagent) ?? subagent.id;
-    const records = childRecords.get(childKey);
+    const childKey = subagentChildKey(subagent);
+    const groupKey = childKey ?? subagent.id;
+    const records = childRecords.get(groupKey);
     if (records === undefined) {
-      childRecords.set(childKey, { ids: [subagent.id], active });
+      childRecords.set(groupKey, {
+        ids: childKey === null ? [subagent.id] : [childKey, subagent.id],
+        active,
+      });
     } else {
       records.ids.push(subagent.id);
       records.active ||= active;
