@@ -129,7 +129,7 @@ export function hasActiveFamilySubagents(input: {
  */
 export function deriveProactiveSubagentsKey(input: {
   readonly subagents: ReadonlyArray<
-    Pick<OrchestrationV2Subagent, "id" | "childThreadId" | "status" | "workflow">
+    Pick<OrchestrationV2Subagent, "id" | "childThreadId" | "remoteChild" | "status" | "workflow">
   >;
   readonly childSubagentShells: ReadonlyArray<
     Pick<OrchestrationV2ThreadShell, "id" | "activityRunStatus" | "status">
@@ -145,8 +145,14 @@ export function deriveProactiveSubagentsKey(input: {
   const activeShellIds = new Set(
     input.childSubagentShells.filter(isSubagentShellActive).map((shell) => shell.id),
   );
+  // A follow-up in a child records another subagent for the same child; key it as the first
+  // (projection subagents arrive in start order) so the follow-up is not a new subagent.
+  const firstIdByChild = new Map<string, NodeId>();
   for (const subagent of input.subagents) {
-    keys.add(subagent.id);
+    const child = subagentChildKey(subagent);
+    const id = child === null ? subagent.id : (firstIdByChild.get(child) ?? subagent.id);
+    if (child !== null) firstIdByChild.set(child, id);
+    keys.add(id);
     if (subagent.childThreadId !== null) projectedChildThreadIds.add(subagent.childThreadId);
     const workflowAgents = subagent.workflow?.agents ?? [];
     for (const agent of workflowAgents) {
@@ -163,7 +169,7 @@ export function deriveProactiveSubagentsKey(input: {
       shellActive ||
       input.reopenedRemoteTaskIds?.has(subagent.id) === true
     ) {
-      activeIds.add(subagent.id);
+      activeIds.add(id);
     }
   }
   for (const shell of input.childSubagentShells) {
@@ -177,4 +183,12 @@ export function deriveProactiveSubagentsKey(input: {
     key: keys.size === 0 ? null : [...keys].sort().join(","),
     activeKey: activeIds.size === 0 ? null : [...activeIds].sort().join(","),
   };
+}
+
+function subagentChildKey(
+  subagent: Pick<OrchestrationV2Subagent, "childThreadId" | "remoteChild">,
+): string | null {
+  if (subagent.childThreadId !== null) return `thread:${subagent.childThreadId}`;
+  const remote = subagent.remoteChild;
+  return remote === undefined ? null : `remote:${remote.environmentId}:${remote.threadId}`;
 }
