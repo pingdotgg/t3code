@@ -704,7 +704,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
       name: "relinks a host its account removed after an explicit link",
       stored: true,
       challengeSub: "user-123",
-      listings: ["absent", "absent"],
+      listings: ["unavailable", "absent"],
       explicitLink: true,
       expected: "relinked",
     },
@@ -793,16 +793,17 @@ describe("releaseManagedTunnelOnShutdown", () => {
       const link = yield* CloudLink.CloudLink;
       const reconcile = link.reconcileDesiredLinkIfStillDesired("http://127.0.0.1:3773");
       if ("explicitLink" in row) {
-        expect(yield* reconcile).toBeNull();
-        // What `t3 connect link` does before the next start.
-        yield* CliState.checkStoredCloudLink({
+        // What `t3 connect link` does before the next start. A failed check fails the command.
+        const check = CliState.checkStoredCloudLink({
           relayUrl: "https://relay.example.test",
           accessToken: "cli-access-token",
           environmentId: "env_123",
         });
+        expect(CloudLink.shouldRetryCloudLink(yield* Effect.flip(check))).toBe(true);
+        expect(values.has(CLOUD_LINK_REVOKED)).toBe(false);
+        expect(yield* check).toBe("removed");
         yield* CliState.dropRevokedCloudLink;
-      }
-      if (listings[0] === "unavailable") {
+      } else if (listings[0] === "unavailable") {
         const failed = yield* Effect.flip(reconcile);
         expect(CloudLink.shouldRetryCloudLink(failed)).toBe(true);
         expect(values.has(CLOUD_LINK_REVOKED)).toBe(false);

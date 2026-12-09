@@ -921,19 +921,12 @@ const make = Effect.gen(function* () {
     );
 
   const reconcileDesiredCloudLinkWith = Effect.fn("environment.cloud.reconcileDesiredLinkWith")(
-    function* (localOrigin: string) {
+    // The token is the one whose account the caller checked, so the link acts as that account.
+    function* (localOrigin: string, token: CliTokenManager.PersistedToken) {
       const parsedOrigin = yield* Effect.try({
         try: () => parseManagedEndpointLocalOrigin(localOrigin),
         catch: () => new CloudLinkOriginInvalidError({ origin: "local" }),
       });
-      const token = yield* cliTokenManager.getExisting.pipe(
-        Effect.flatMap(
-          Option.match({
-            onNone: () => Effect.fail(new CloudLinkAuthorizationMissingError({})),
-            onSome: Effect.succeed,
-          }),
-        ),
-      );
       const mode = yield* readCliDesiredLinkMode.pipe(withSecrets);
       const managedTunnelsEnabled = mode !== "publish_only";
       const relayUrl = yield* requireRelayUrl;
@@ -1042,13 +1035,10 @@ const make = Effect.gen(function* () {
           );
           return null;
         }
+        if (Option.isNone(token)) return yield* new CloudLinkAuthorizationMissingError({});
         // Without its own account confirming the link, a relink could move this host to another one.
-        if (stored === "unconfirmed") {
-          return yield* Option.isNone(token)
-            ? new CloudLinkAuthorizationMissingError({})
-            : new CloudLinkAccountMismatchError({});
-        }
-        return yield* reconcileDesiredCloudLinkWith(localOrigin);
+        if (stored === "unconfirmed") return yield* new CloudLinkAccountMismatchError({});
+        return yield* reconcileDesiredCloudLinkWith(localOrigin, token.value);
       }),
     );
   });
