@@ -189,6 +189,8 @@ const SEND_SIZE = 40;
  */
 export function CommentComposer(props: {
   readonly placeholder: string;
+  /** Retain the draft while the issue's Properties view is selected. */
+  readonly hidden?: boolean;
   /** Defaults to the bottom safe area. */
   readonly bottomInset?: number;
   readonly onSend: (body: string) => Promise<string | null>;
@@ -218,6 +220,7 @@ export function CommentComposer(props: {
     });
   };
 
+  if (props.hidden === true) return <View layout={{ height: 0 }} />;
   return (
     <View
       layout={{
