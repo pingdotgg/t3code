@@ -342,8 +342,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             switch action {
             case .archive(let archive):
                 try await commands.setArchived(threadID: thread.id, archived: archive)
-                if archive { self?.recentTools.removeAll { $0.tools.context?.target == .thread(thread.id) } }
-                if archive, self?.chat?.threadID == thread.id { self?.showPlaceholder(); self?.recordSelection(nil) }
+                if archive { self?.closeThread(thread.id) }
             case .pin(let value): try await self?.pin(thread, pinned: value)
             case .settle(let value): try await commands.setSettled(thread, settled: value)
             case .snooze(let until): try await commands.snooze(threadID: thread.id, until: until)
@@ -368,6 +367,31 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         catch {
             if pendingPin?.id == thread.id { pendingPin = nil }
             throw error
+        }
+    }
+
+    private func closeThread(_ id: String) {
+        recentTools.removeAll { $0.tools.context?.target == .thread(id) }
+        if chat?.threadID == id { showPlaceholder(); recordSelection(nil) }
+    }
+
+    func deleteThread(_ id: String) async throws {
+        let key = environment.id + "/thread/" + id
+        guard let draft = ComposerDrafts.readIfValid(key), draft.pendingSend == nil, draft.outbox == nil else {
+            throw ComposerProblem("Check the previous send before changing this draft.")
+        }
+        try await commands.deleteThread(id)
+        closeThread(id)
+        recentText.removeAll { $0.id == id }
+        bookmarks[id] = nil
+        bookmarks[find: id] = nil
+        sessions?.forgetThread(id, in: environment.id)
+        HomeShortcuts.removeThread(id, in: environment.id)
+        sidebar.removeSearchResults([id])
+        // Replies typed during deletion are still recoverable under local drafts.
+        if !draft.hasContent, ComposerDrafts.readIfValid(key) == draft {
+            ComposerDrafts.save(.init(), for: key)
+            ComposerDrafts.persist()
         }
     }
 

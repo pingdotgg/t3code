@@ -263,6 +263,10 @@ struct ChatCommands: Sendable {
         try await dispatch("thread.metadata.update", threadID, ["branch": .string(branch)])
     }
 
+    func deleteThread(_ id: String) async throws {
+        try await dispatch("thread.delete", id)
+    }
+
     func setArchived(threadID: String, archived: Bool) async throws {
         try await dispatch(archived ? "thread.archive" : "thread.unarchive", threadID)
     }

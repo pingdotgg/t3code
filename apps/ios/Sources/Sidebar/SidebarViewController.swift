@@ -999,6 +999,12 @@ extension SidebarViewController {
         return applyChanges(changes, undoable: undo.begin(action, machine: machine), undo: undo, allowed: allowed)
     }
 
+    func removeSearchResults(_ ids: Set<String>) {
+        // A retained message hit can put an archived or deleted thread back into the list.
+        if filter.query.count >= 2 { searchRemote(afterArchive: ids) }
+        onArchiveChange?(ids)
+    }
+
     private func applyChanges(_ changes: [SidebarUndo.Change], undoable request: SidebarUndo.Request?,
                               undo: SidebarUndo, allowed: @escaping () -> Bool) -> Task<Void, Never>? {
         guard canWrite, allowed(), let onTriage else { return nil }
@@ -1009,11 +1015,7 @@ extension SidebarViewController {
             var failures: [String] = []
             var archives: Set<String> = []
             defer {
-                if !archives.isEmpty, let self {
-                    // The active shell drops archived rows. A retained message hit could put one back.
-                    if filter.query.count >= 2 { searchRemote(afterArchive: archives) }
-                    onArchiveChange?(archives)
-                }
+                if !archives.isEmpty { self?.removeSearchResults(archives) }
             }
             for change in changes {
                 let inverse = request?.action.inverse(for: change.thread, now: Date()) ?? []

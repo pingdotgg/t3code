@@ -59,6 +59,26 @@ extension WorkspaceController {
                 guard let presenter, let current = current() else { return }
                 self?.renameThread(current, from: presenter)
             })
+            items.append(UIAction(title: String(localized: "Delete thread…"), image: UIImage(systemName: "trash"),
+                                  attributes: .destructive) { [weak self, weak presenter] _ in
+                guard let self, let presenter, let row = current(), row.id == thread.id, canOperate,
+                      let socketID else { return }
+                let title = row.title.isEmpty ? String(localized: "Untitled thread") : row.title
+                let warning = String(localized: "This permanently deletes the thread, its side chats, scheduled tasks and terminal history.")
+                let alert = UIAlertController(title: String(localized: "Delete “\(title)”?"),
+                                              message: environment.name + "\n\n" + warning, preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+                alert.addAction(UIAlertAction(title: String(localized: "Delete"), style: .destructive) { [weak self, weak presenter] _ in
+                    presenter?.performAction {
+                        guard let self, self.canOperate, self.socketID == socketID, let latest = current(),
+                              latest.id == row.id, latest.projectId == row.projectId, latest.title == row.title else {
+                            throw WorkspaceError.unavailable
+                        }
+                        try await self.deleteThread(row.id)
+                    }
+                })
+                presenter.present(alert, animated: true)
+            })
         }
         return items
     }

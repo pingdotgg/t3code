@@ -142,7 +142,7 @@ final class TokenUsageViewController: SettingsList {
         }
     }
 
-private func fetch(refresh: Bool = false) {
+    private func fetch(refresh: Bool = false) {
         for task in loads { task.cancel() }
         loads.removeAll()
         merge?.cancel()
@@ -163,7 +163,7 @@ private func fetch(refresh: Bool = false) {
                 do {
                     guard await host.rpc.connectedSocketID != nil else { throw URLError(.notConnectedToInternet) }
                     if showingLimits {
-                        guard host.canReadProviders else { throw URLError(.noPermissionsToReadFile) }
+                        guard host.canReadProviders else { throw ComposerProblem("No permission to read usage limits.") }
                         let events = try await host.rpc.stream("subscribeServerConfig", [
                             "omitKeybindings": true, "usageLimitSources": true,
                             "workspaceSnapshotsOnDemand": true, "providerCatalogsOnDemand": true,
@@ -214,7 +214,10 @@ private func fetch(refresh: Bool = false) {
 
     private func update(_ host: Machine, window: UsageWindow) {
         pending.remove(host.id)
-        if pending.isEmpty { refreshControl?.endRefreshing() }
+        if pending.isEmpty {
+            refreshControl?.endRefreshing()
+            configureMachines()
+        }
         if showingLimits { showLimits(); return }
         merge?.cancel()
         merge = Task { [weak self, summaries] in
@@ -257,7 +260,7 @@ private func fetch(refresh: Bool = false) {
                 guard let id = item["instanceId"].string else { continue }
                 let windows = ServerSettingsViewController.windows(item["usageLimits"])
                 if windows.isEmpty { continue }
-                rows.append(providerRow(host, id: id, name: item["displayName"].string ?? id,
+                rows.append(providerRow(host, id: id, name: item["displayName"].string ?? host.labels[id] ?? UsageProvider.name(id),
                                         detail: item["auth"]["email"].string ?? item["auth"]["label"].string))
                 rows += windows
             }
@@ -316,7 +319,7 @@ private func fetch(refresh: Bool = false) {
         if !status.isEmpty { result.append(Section(nil, status)) }
         let requests = report.records.access.compactMap { access -> Row? in
             guard let host = machines.first(where: { $0.id == access.machine }) else { return nil }
-            return providerRow(host, id: access.instance, name: host.labels[access.instance] ?? access.instance,
+            return providerRow(host, id: access.instance, name: host.labels[access.instance] ?? UsageProvider.name(access.instance),
                                detail: host.name)
         }
         if !requests.isEmpty { result.append(Section(String(localized: "Review usage access"), requests)) }

@@ -309,6 +309,7 @@
 "Copy address" = "Kopiera adress";
 "Copy All" = "Kopiera allt";
 "Copy as Markdown" = "Kopiera som Markdown";
+"Delete thread…" = "Radera tråd…";
 "Drag code" = "Dra kod";
 "Copy checkout path" = "Kopiera sökvägen till utcheckningen";
 "Copy code" = "Kopiera kod";
@@ -825,6 +826,7 @@
 "No open terminals." = "Inga terminalsessioner";
 "No output" = "Inga utdata";
 "No permission to read threads" = "Behörighet att läsa trådar saknas";
+"No permission to read usage limits." = "Du saknar behörighet att läsa användningsgränser.";
 "No preview available" = "Ingen förhandsvisning";
 "No project" = "Inget projekt";
 "No projects found on %@." = "Inga projekt hittades i %@.";
@@ -1471,6 +1473,7 @@
 "This link has no prompt." = "Den här länken har ingen prompt.";
 "This link will stop working." = "Länken slutar fungera.";
 "This machine cannot accept one of the files. Deselect it or choose another machine." = "Den här datorn kan inte ta emot en av filerna. Avmarkera filen eller välj en annan dator.";
+"This permanently deletes the thread, its side chats, scheduled tasks and terminal history." = "Tråden, dess sidokonversationer, schemalagda uppgifter och terminalhistorik raderas permanent.";
 "This project cannot create a worktree. Choose a workspace before sending." = "Det går inte att skapa en worktree för det här projektet. Välj en arbetsyta innan du skickar.";
 "This project only" = "Endast det här projektet";
 "This prompt is longer than 8,000 characters." = "Instruktionen är längre än 8 000 tecken.";

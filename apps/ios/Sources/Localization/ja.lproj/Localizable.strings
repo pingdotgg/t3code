@@ -309,6 +309,7 @@
 "Copy address" = "アドレスをコピー";
 "Copy All" = "すべてコピー";
 "Copy as Markdown" = "Markdown としてコピー";
+"Delete thread…" = "スレッドを削除…";
 "Drag code" = "コードをドラッグ";
 "Copy checkout path" = "チェックアウトのパスをコピー";
 "Copy code" = "コードをコピー";
@@ -825,6 +826,7 @@
 "No open terminals." = "ターミナルセッションはありません";
 "No output" = "出力はありません";
 "No permission to read threads" = "スレッドの閲覧権限がありません";
+"No permission to read usage limits." = "使用上限を表示する権限がありません。";
 "No preview available" = "プレビューなし";
 "No project" = "プロジェクトなし";
 "No projects found on %@." = "%@ にプロジェクトが見つかりません。";
@@ -1471,6 +1473,7 @@
 "This link has no prompt." = "このリンクにはプロンプトがありません。";
 "This link will stop working." = "このリンクは使えなくなります。";
 "This machine cannot accept one of the files. Deselect it or choose another machine." = "このマシンで受け取れないファイルがあります。そのファイルの選択を解除するか、別のマシンを選んでください。";
+"This permanently deletes the thread, its side chats, scheduled tasks and terminal history." = "スレッド、サイドチャット、スケジュール済みのタスク、ターミナル履歴を完全に削除します。";
 "This project cannot create a worktree. Choose a workspace before sending." = "このプロジェクトではワークツリーを作成できません。送信前にワークスペースを選択してください。";
 "This project only" = "このプロジェクトのみ";
 "This prompt is longer than 8,000 characters." = "このプロンプトは8,000文字を超えています。";

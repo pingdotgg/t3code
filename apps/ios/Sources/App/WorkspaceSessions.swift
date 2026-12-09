@@ -132,6 +132,11 @@ final class WorkspaceSessions {
         recentThreads.removeAll()
     }
 
+    func forgetThread(_ id: String, in environmentID: String) {
+        recentThreads.removeAll { $0.machine == environmentID && $0.target == .thread(id) }
+        active?.visibleWorkspace.chat?.viewIfLoaded?.setNeedsLayout()
+    }
+
     func finishDraft(_ id: String, sentTo thread: String? = nil) {
         guard let index = recentThreads.firstIndex(where: { $0.target == .draft(id) }) else { return }
         let draft = recentThreads.remove(at: index)

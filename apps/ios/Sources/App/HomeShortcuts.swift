@@ -22,6 +22,13 @@ enum HomeShortcuts {
         app.shortcutItems = [new] + recent.prefix(3)
     }
 
+    static func removeThread(_ id: String, in environmentID: String) {
+        UIApplication.shared.shortcutItems?.removeAll { item in
+            guard let target = target(item) else { return false }
+            return target.host == environmentID && target.thread == id
+        }
+    }
+
     static func target(_ item: UIApplicationShortcutItem) -> (host: String, thread: String)? {
         guard item.type.hasPrefix("thread."), let host = item.userInfo?["host"] as? String, !host.isEmpty,
               let thread = item.userInfo?["thread"] as? String, !thread.isEmpty else { return nil }

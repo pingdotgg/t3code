@@ -309,6 +309,7 @@
 "Copy address" = "Копировать адрес";
 "Copy All" = "Копировать всё";
 "Copy as Markdown" = "Копировать как Markdown";
+"Delete thread…" = "Удалить ветку…";
 "Drag code" = "Перетащить код";
 "Copy checkout path" = "Копировать путь к рабочей копии";
 "Copy code" = "Копировать код";
@@ -825,6 +826,7 @@
 "No open terminals." = "Нет сеансов терминала";
 "No output" = "Нет вывода";
 "No permission to read threads" = "Нет прав на чтение тредов";
+"No permission to read usage limits." = "Нет прав на просмотр лимитов использования.";
 "No preview available" = "Предпросмотр недоступен";
 "No project" = "Без проекта";
 "No projects found on %@." = "На %@ нет проектов.";
@@ -1471,6 +1473,7 @@
 "This link has no prompt." = "В этой ссылке нет промпта.";
 "This link will stop working." = "Эта ссылка перестанет работать.";
 "This machine cannot accept one of the files. Deselect it or choose another machine." = "Этот компьютер не может принять один из файлов. Снимите с него отметку или выберите другой компьютер.";
+"This permanently deletes the thread, its side chats, scheduled tasks and terminal history." = "Ветка, её боковые чаты, запланированные задачи и история терминала будут удалены навсегда.";
 "This project cannot create a worktree. Choose a workspace before sending." = "В этом проекте нельзя создать рабочее дерево. Перед отправкой выберите рабочую область.";
 "This project only" = "Только этот проект";
 "This prompt is longer than 8,000 characters." = "В запросе больше 8 000 символов.";

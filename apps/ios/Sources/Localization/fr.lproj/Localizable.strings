@@ -309,6 +309,7 @@
 "Copy address" = "Copier l’adresse";
 "Copy All" = "Tout copier";
 "Copy as Markdown" = "Copier en Markdown";
+"Delete thread…" = "Supprimer le fil…";
 "Drag code" = "Faire glisser le code";
 "Copy checkout path" = "Copier le chemin du checkout";
 "Copy code" = "Copier le code";
@@ -825,6 +826,7 @@
 "No open terminals." = "Aucune session de terminal";
 "No output" = "Aucune sortie";
 "No permission to read threads" = "Lecture des fils non autorisée";
+"No permission to read usage limits." = "Vous n’avez pas accès aux limites d’utilisation.";
 "No preview available" = "Aucun aperçu disponible";
 "No project" = "Aucun projet";
 "No projects found on %@." = "Aucun projet trouvé sur %@.";
@@ -1471,6 +1473,7 @@
 "This link has no prompt." = "Ce lien ne contient aucun prompt.";
 "This link will stop working." = "Ce lien cessera de fonctionner.";
 "This machine cannot accept one of the files. Deselect it or choose another machine." = "Cette machine ne peut pas accepter l’un des fichiers. Désélectionnez-le ou choisissez une autre machine.";
+"This permanently deletes the thread, its side chats, scheduled tasks and terminal history." = "Le fil, ses discussions annexes, ses tâches planifiées et son historique du terminal seront supprimés définitivement.";
 "This project cannot create a worktree. Choose a workspace before sending." = "Impossible de créer un worktree pour ce projet. Choisissez un espace de travail avant l’envoi.";
 "This project only" = "Ce projet uniquement";
 "This prompt is longer than 8,000 characters." = "Cette demande dépasse 8 000 caractères.";

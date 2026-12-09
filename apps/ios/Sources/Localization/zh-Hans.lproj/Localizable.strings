@@ -309,6 +309,7 @@
 "Copy address" = "复制地址";
 "Copy All" = "全部复制";
 "Copy as Markdown" = "复制为 Markdown";
+"Delete thread…" = "删除对话…";
 "Drag code" = "拖动代码";
 "Copy checkout path" = "复制工作副本路径";
 "Copy code" = "复制代码";
@@ -825,6 +826,7 @@
 "No open terminals." = "没有终端";
 "No output" = "没有输出";
 "No permission to read threads" = "无权读取会话";
+"No permission to read usage limits." = "无权查看使用限额。";
 "No preview available" = "无法预览";
 "No project" = "无项目";
 "No projects found on %@." = "在 %@ 上找不到项目。";
@@ -1471,6 +1473,7 @@
 "This link has no prompt." = "此链接不包含提示词。";
 "This link will stop working." = "此链接将失效。";
 "This machine cannot accept one of the files. Deselect it or choose another machine." = "这台机器无法接收其中一个文件。请取消选择该文件或选择其他机器。";
+"This permanently deletes the thread, its side chats, scheduled tasks and terminal history." = "这将永久删除该对话及其分支聊天、定时任务和终端历史记录。";
 "This project cannot create a worktree. Choose a workspace before sending." = "此项目无法创建工作树。请先选择工作区，再发送。";
 "This project only" = "仅此项目";
 "This prompt is longer than 8,000 characters." = "提示词超过 8,000 个字符。";
