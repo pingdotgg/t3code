@@ -76,6 +76,15 @@ export const make = Effect.gen(function* () {
       });
     }
 
+    // Under WSL2 NAT, <hostname>.local resolves to the Windows host, not the distro.
+    // Services started by systemd lack the WSL env vars; the kernel release does not.
+    const env = yield* HostProcess.Environment;
+    const isWsl =
+      env.WSL_DISTRO_NAME !== undefined ||
+      env.WSL_INTEROP !== undefined ||
+      (yield* HostProcess.KernelRelease).toLowerCase().includes("microsoft");
+    if (isWsl) return targets;
+
     // hostname() may be an FQDN; mDNS always uses <first-label>.local.
     const hostname = yield* HostProcess.Hostname;
     const shortHostname = hostname.split(".")[0]?.trim();

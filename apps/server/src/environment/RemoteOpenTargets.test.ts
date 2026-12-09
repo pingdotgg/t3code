@@ -83,11 +83,15 @@ const resolveTargets = (input: {
   readonly tailscale: { readonly status: CommandResult; readonly prefs: CommandResult };
   readonly hostname: string;
   readonly username?: string | null;
+  readonly environment?: NodeJS.ProcessEnv;
+  readonly kernelRelease?: string;
 }) => {
   const resolve = Effect.flatMap(RemoteOpenTargets.RemoteOpenTargets, (service) =>
     service.resolveTargets(),
   ).pipe(
     Effect.provideService(HostProcess.Hostname, input.hostname),
+    Effect.provideService(HostProcess.Environment, input.environment ?? {}),
+    Effect.provideService(HostProcess.KernelRelease, input.kernelRelease ?? "6.8.0-generic"),
     Effect.provide(
       RemoteOpenTargets.layer.pipe(
         Layer.provide(Layer.mergeAll(layerNet(input.sshd), layerSpawner(input.tailscale))),
@@ -174,13 +178,24 @@ describe("RemoteOpenTargets", () => {
         tailscale: { status: { exitCode: 1, stdout: "" }, prefs: { exitCode: 1, stdout: "" } },
         hostname: "win-pc",
         username: "t3-user",
-      }).pipe(
-        Effect.provideService(HostProcess.Environment, {
-          WSL_DISTRO_NAME: "Ubuntu",
-          WSL_INTEROP: "/run/WSL/1_interop",
-        }),
-      );
+        environment: { WSL_DISTRO_NAME: "Ubuntu", WSL_INTEROP: "/run/WSL/1_interop" },
+      });
       expect(targets.map((target) => target.kind)).not.toContain("mdns");
+    }),
+  );
+
+  it.effect("does not advertise the mDNS name from a WSL service without WSL env vars", () =>
+    Effect.gen(function* () {
+      const targets = yield* resolveTargets({
+        sshd: { ipv4: true, ipv6: true },
+        tailscale: TAILSCALE_UP,
+        hostname: "win-pc",
+        username: "t3-user",
+        kernelRelease: "6.6.87.2-microsoft-standard-WSL2",
+      });
+      expect(targets).toEqual([
+        { kind: "tailscale", host: "bb-1.tail1234.ts.net", username: "t3-user" },
+      ]);
     }),
   );
 });
