@@ -1518,21 +1518,21 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         set((state) =>
           automaticUpdate(state, scopedThreadKey(ref), (current) => activated(current, surfaceId)),
         ),
-      closeSurface: (ref, surfaceId) => get().closeSurfaces(ref, [surfaceId]),
-      closeSurfaces: (ref, surfaceIds) => {
-        const closing = new Set(surfaceIds);
+      closeSurface: (ref, surfaceId) =>
         set((state) =>
           closeAction(state, scopedThreadKey(ref), (current) => {
-            const next = withoutSurfaces(current, closing);
-            if (next === current || next.surfaces.length > 0) return next;
-            const closedFiles = current.surfaces.filter(showsExplorer);
-            const closed =
-              closedFiles.find((surface) => surface.id === current.activeSurfaceId) ??
-              closedFiles.at(-1);
-            if (!closed) return next;
+            const closed = current.surfaces.find((surface) => surface.id === surfaceId);
+            if (current.surfaces.length !== 1 || !closed || !showsExplorer(closed)) {
+              return withoutSurfaces(current, new Set([surfaceId]));
+            }
             const files = { ...singletonSurface("files"), selectedPath: closed.relativePath };
             return { ...current, surfaces: [files], activeSurfaceId: files.id };
           }),
+        ),
+      closeSurfaces: (ref, surfaceIds) => {
+        const closing = new Set(surfaceIds);
+        set((state) =>
+          closeAction(state, scopedThreadKey(ref), (current) => withoutSurfaces(current, closing)),
         );
       },
       closeOtherSurfaces: (ref, surfaceId) =>
