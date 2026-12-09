@@ -33,9 +33,11 @@ import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
 import {
   cloneFile,
   exchangeFiles,
+  type ExchangePlatform,
+  hasExtendedAttributes,
   FileExchangeUnsupported,
   isFileExchangeUnsupported,
-} from "./macFileExchange.ts";
+} from "./fileExchange.ts";
 import { toHostDrivePath } from "./hostDrivePath.ts";
 import { withWorkspaceLease } from "./workspaceLease.ts";
 
@@ -227,6 +229,7 @@ class SaveRecoveryError extends Schema.TaggedError<SaveRecoveryError>()("SaveRec
 const isSaveRecoveryError = Schema.is(SaveRecoveryError);
 
 async function exchangeCheckedFile(
+  platform: ExchangePlatform,
   handle: NodeFSP.FileHandle,
   stat: NodeFS.BigIntStats,
   filePath: string,
@@ -236,22 +239,26 @@ async function exchangeCheckedFile(
 ) {
   const parent = NodePath.dirname(filePath);
   const name = NodePath.basename(filePath);
-  // Both paths are canonical. Darwin's O_NOFOLLOW_ANY also checks ancestors.
-  const noFollowAny = 0x20000000;
-  await using directory = await NodeFSP.open(
-    parent,
-    NodeFS.constants.O_DIRECTORY | noFollowAny | NodeFS.constants.O_RDONLY,
-  );
-  const folder = await NodeFSP.mkdtemp(NodePath.join(parent, ".t3-save-"));
-  const stage = NodePath.join(folder, name);
-  const relative = NodePath.join(NodePath.basename(folder), name);
-  const exchange = () => exchangeFiles(directory.fd, relative, name);
+  // Darwin's O_NOFOLLOW_ANY also checks ancestors. On Linux anchor staging in the open directory.
+  const noFollow = platform === "darwin" ? 0x20000000 : NodeFS.constants.O_NOFOLLOW;
+  const directoryFlags = NodeFS.constants.O_DIRECTORY | noFollow | NodeFS.constants.O_RDONLY;
+  await using directory = await NodeFSP.open(parent, directoryFlags);
+  const root = platform === "linux" ? `/proc/self/fd/${directory.fd}` : parent;
+  const folder = await NodeFSP.mkdtemp(NodePath.join(root, ".t3-save-"));
+  // Pass only basenames to the swap. A moved staging folder must never redirect it.
+  await using staging = await NodeFSP.open(folder, directoryFlags);
+  const stage = NodePath.join(platform === "linux" ? `/proc/self/fd/${staging.fd}` : folder, name);
+  const exchange = () => exchangeFiles(platform, staging.fd, directory.fd, name);
   let phase: "staging" | "exchanged" | "removed" = "staging";
   try {
-    await cloneFile(handle.fd, directory.fd, relative);
+    if (platform === "darwin") await cloneFile(handle.fd, staging.fd, name);
     await using draft = await NodeFSP.open(
       stage,
-      NodeFS.constants.O_RDWR | noFollowAny | NodeFS.constants.O_NONBLOCK,
+      NodeFS.constants.O_RDWR |
+        noFollow |
+        NodeFS.constants.O_NONBLOCK |
+        (platform === "linux" ? NodeFS.constants.O_CREAT | NodeFS.constants.O_EXCL : 0),
+      0o600,
     );
     const cloned = await draft.stat({ bigint: true });
     if (!cloned.isFile() || cloned.dev !== stat.dev || cloned.ino === stat.ino) {
@@ -274,12 +281,26 @@ async function exchangeCheckedFile(
         current.mtimeNs === version.mtimeNs &&
         current.size === BigInt(expected.length) &&
         (await readBytes(file, expected.length)).equals(expected) &&
+        (platform !== "linux" || !(await hasExtendedAttributes(file.fd))) &&
         (await matchesFileVersion(path, current))
       );
     };
     try {
-      if (!(await matches(draft, stage, bytes, cloned))) return false;
-      await draft.truncate(0);
+      if (platform === "darwin") {
+        if (!(await matches(draft, stage, bytes, cloned))) return false;
+        await draft.truncate(0);
+      } else {
+        if (
+          cloned.uid !== stat.uid ||
+          cloned.gid !== stat.gid ||
+          (stat.mode & 0o7000n) !== 0n ||
+          (await hasExtendedAttributes(handle.fd)) ||
+          (await hasExtendedAttributes(draft.fd))
+        ) {
+          throw new FileExchangeUnsupported({ cause: undefined });
+        }
+        await draft.chmod(Number(stat.mode & 0o777n));
+      }
       await draft.writeFile(next);
       await draft.sync();
       const ready = await draft.stat({ bigint: true });
@@ -317,13 +338,23 @@ async function exchangeCheckedFile(
       }
     }
   } catch (cause) {
-    if (phase === "exchanged") throw new SaveRecoveryError({ recoveryPath: stage, cause });
+    if (phase === "exchanged") {
+      throw new SaveRecoveryError({
+        recoveryPath: NodePath.join(parent, NodePath.basename(folder), name),
+        cause,
+      });
+    }
     throw cause;
   } finally {
     // A failed rollback may have left the only copy of an outside edit here.
-    await NodeFSP.rmdir(folder).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== "ENOTEMPTY") throw error;
-    });
+    if (
+      phase !== "exchanged" &&
+      (await matchesFileVersion(folder, await staging.stat({ bigint: true })))
+    ) {
+      await NodeFSP.rmdir(folder).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOTEMPTY" && error.code !== "ENOENT") throw error;
+      });
+    }
   }
 }
 
@@ -332,7 +363,7 @@ async function writeExisting(
   filePath: string,
   requestedPath: string,
   request: Exclude<ProjectWriteFileInput, { create: object }>,
-  platform: NodeJS.Platform,
+  platform: ExchangePlatform | undefined,
 ) {
   // Recheck after taking the lease. The preceding save may have changed the file.
   const stat = await handle.stat({ bigint: true });
@@ -372,17 +403,10 @@ async function writeExisting(
   const output = hasBom && !contents.startsWith(UTF8_BOM) ? UTF8_BOM + contents : contents;
   const next = savedTextBytes(output);
   if (next.equals(bytes)) return stillNamesFile(requestedPath, filePath, stat);
-  if (platform === "darwin" && stat.nlink === 1n) {
-    try {
-      return await exchangeCheckedFile(handle, stat, filePath, requestedPath, bytes, next);
-    } catch (cause) {
-      // A failed rollback is a SaveRecoveryError. Only an unsupported operation
-      // before the first swap may fall back for a legacy conditional write.
-      if (request.exchange || !isFileExchangeUnsupported(cause)) throw cause;
-    }
-  } else if (request.exchange) {
-    throw new FileExchangeUnsupported({ cause: undefined });
+  if (platform && stat.nlink === 1n && (platform === "darwin" || request.exchange)) {
+    return exchangeCheckedFile(platform, handle, stat, filePath, requestedPath, bytes, next);
   }
+  if (request.exchange) throw new FileExchangeUnsupported({ cause: undefined });
   const stillMatches = async (expected: Uint8Array, start = 0, fileSize = expected.length) => {
     const current = await handle.stat({ bigint: true });
     if (current.size !== BigInt(fileSize)) return false;
@@ -443,6 +467,10 @@ async function startsWithUtf8Bom(filePath: string): Promise<boolean> {
 /** @public */
 export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
+  const exchangePlatform =
+    platform === "darwin" || (platform === "linux" && (yield* HostProcess.LinuxLibc) === "gnu")
+      ? platform
+      : undefined;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
@@ -748,7 +776,7 @@ export const make = Effect.gen(function* () {
           const capabilities = {
             supportsConditionalWrite: true,
             supportsCreateOnly: true,
-            supportsFileExchange: platform === "darwin" && stat.nlink === 1n,
+            supportsFileExchange: exchangePlatform !== undefined && stat.nlink === 1n,
           };
           const fileBytes = yield* Effect.tryPromise({
             try: () => readBytes(handle, Math.min(byteLength, PROJECT_READ_FILE_MAX_BYTES)),
@@ -1059,7 +1087,8 @@ export const make = Effect.gen(function* () {
         return yield* withWorkspaceLease(
           `file:${stat.dev}:${stat.ino}`,
           Effect.tryPromise({
-            try: () => writeExisting(handle, realTargetPath, requestedPath, input, platform),
+            try: () =>
+              writeExisting(handle, realTargetPath, requestedPath, input, exchangePlatform),
             catch: writeError,
           }).pipe(Effect.uninterruptible),
         );

@@ -21,10 +21,15 @@ import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "./WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
-import * as MacFiles from "./macFileExchange.ts";
+import * as Exchange from "./fileExchange.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { vi } from "vite-plus/test";
+
+const nativeExchange =
+  HostProcess.Platform.defaultValue() === "darwin" ||
+  (HostProcess.Platform.defaultValue() === "linux" &&
+    HostProcess.LinuxLibc.defaultValue() === "gnu");
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeFSP>();
@@ -315,7 +320,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           byteLength: 26,
           truncated: false,
           supportsConditionalWrite: true,
-          supportsFileExchange: HostProcess.Platform.defaultValue() === "darwin",
+          supportsFileExchange: nativeExchange,
           supportsCreateOnly: true,
         });
 
@@ -382,7 +387,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           byteLength: Buffer.byteLength(contents),
           truncated: false,
           supportsConditionalWrite: true,
-          supportsFileExchange: HostProcess.Platform.defaultValue() === "darwin",
+          supportsFileExchange: nativeExchange,
           supportsCreateOnly: true,
         });
       }),
@@ -976,15 +981,40 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         }),
     );
 
-    describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")("Mac file exchange", () => {
+    describe.skipIf(!nativeExchange)("checked file exchange", () => {
+      it.effect("refuses replacement if the volume rejects the swap", () =>
+        Effect.gen(function* () {
+          const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+          const fs = yield* FileSystem.FileSystem;
+          const cwd = yield* makeTempDir;
+          yield* writeTextFile(cwd, "file", "original");
+          const swap = vi
+            .spyOn(Exchange, "exchangeFiles")
+            .mockRejectedValue(new Exchange.FileExchangeUnsupported({ cause: undefined }));
+          yield* Effect.addFinalizer(() => Effect.sync(() => swap.mockRestore()));
+          const { relativePath, ...exchange } = conditionalSave;
+          const input =
+            HostProcess.Platform.defaultValue() === "darwin"
+              ? { cwd, ...conditionalSave }
+              : { cwd, relativePath, exchange };
+          const error = yield* files.writeFile(input).pipe(Effect.flip);
+          expect(error).toMatchObject({
+            _tag: "WorkspaceFileSystemOperationError",
+            operation: "exchange-file",
+          });
+          expect(yield* fs.readFileString(`${cwd}/file`)).toBe("original");
+          expect(yield* fs.readDirectory(cwd)).toEqual(["file"]);
+        }),
+      );
+
       const race = Effect.fn("race")(function* (editPublished = false) {
         const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
         const fs = yield* FileSystem.FileSystem;
         const cwd = yield* makeTempDir;
         yield* writeTextFile(cwd, "file", "original");
         const target = yield* fs.realPath(`${cwd}/file`);
-        const exchange = MacFiles.exchangeFiles;
-        const swap = vi.spyOn(MacFiles, "exchangeFiles").mockImplementationOnce(async (...args) => {
+        const exchange = Exchange.exchangeFiles;
+        const swap = vi.spyOn(Exchange, "exchangeFiles").mockImplementationOnce(async (...args) => {
           await NodeFSP.writeFile(target, "external");
           await exchange(...args);
           if (editPublished) await NodeFSP.writeFile(target, "newer");
@@ -1150,23 +1180,21 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         }),
     );
 
-    it.effect(
-      "never falls back to an in-place write when a second name appears before exchange",
-      () =>
-        Effect.gen(function* () {
-          const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-          const fs = yield* FileSystem.FileSystem;
-          const cwd = yield* makeTempDir;
-          const { relativePath, ...exchange } = conditionalSave;
-          yield* writeTextFile(cwd, relativePath, "original");
-          yield* fs.link(`${cwd}/file`, `${cwd}/alias`);
-          const error = yield* files.writeFile({ cwd, relativePath, exchange }).pipe(Effect.flip);
-          expect(error).toMatchObject({
-            _tag: "WorkspaceFileSystemOperationError",
-            operation: "exchange-file",
-          });
-          expect(yield* fs.readFileString(`${cwd}/alias`)).toBe("original");
-        }),
+    it.effect("refuses a checked exchange of a file with multiple hard links", () =>
+      Effect.gen(function* () {
+        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* makeTempDir;
+        const { relativePath, ...exchange } = conditionalSave;
+        yield* writeTextFile(cwd, relativePath, "original");
+        yield* fs.link(`${cwd}/file`, `${cwd}/alias`);
+        const error = yield* files.writeFile({ cwd, relativePath, exchange }).pipe(Effect.flip);
+        expect(error).toMatchObject({
+          _tag: "WorkspaceFileSystemOperationError",
+          operation: "exchange-file",
+        });
+        expect(yield* fs.readFileString(`${cwd}/alias`)).toBe("original");
+      }),
     );
 
     it.effect("accepts only one competing save through different hard links to the same file", () =>
