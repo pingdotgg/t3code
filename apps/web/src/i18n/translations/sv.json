@@ -23046,5 +23046,9 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % använt över ", ["accounts"], " konton"],
   "39b83a62239554fc": "Återställ riktning för användningsgränsstaplar till standard",
   "1d28859f957f9a4b": "Använt",
-  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"]
+  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"],
+  "e30497c950f38258": "Exportera tråd",
+  "1f3b9ed4e387e618": "Markdown (.md)",
+  "d168024fe0b14299": "JSON (.json)",
+  "3b106ff14765d4c6": "Det gick inte att exportera tråden"
 }

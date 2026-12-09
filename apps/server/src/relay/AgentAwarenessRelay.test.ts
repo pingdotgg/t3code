@@ -242,6 +242,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     getCheckpointContext: unused,
     getThreadSnapshot: unused,
     getThreadTranscript: unused,
+    exportThread: unused,
     getThreadSnapshotWindow: unused,
     getProjectThreadRecords: () => Effect.die("unused project record read"),
     listProjectThreads: unused,

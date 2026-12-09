@@ -30,8 +30,9 @@ import {
   type OrchestrationV2CreationSource,
   type OrchestrationV2LinkedSender,
   type OrchestrationV2Run,
-  type OrchestrationV2ThreadShellSnapshot,
+  type OrchestrationV2ThreadExport,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadShellSnapshot,
   type OrchestrationV2ThreadTranscript,
   type OrchestrationV2TurnItem,
   ProjectId,
@@ -41,12 +42,14 @@ import {
   resolveProjectProviderInstanceEnabled,
   RunId,
   type ScheduledTaskId,
+  type ThreadExportFormat,
   ThreadId,
   type TurnItemId,
 } from "@t3tools/contracts";
 import { delegatedTaskProgress } from "@t3tools/provider-core/server/subagentProjection";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { latestUnheldRun, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import { formatThreadExport } from "@t3tools/shared/threadExport";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as Clock from "effect/Clock";
@@ -253,6 +256,15 @@ export class ThreadTranscriptTooLargeError extends Schema.TaggedError<ThreadTran
 ) {
   override get message(): string {
     return "The thread transcript exceeds the file attachment limit.";
+  }
+}
+
+export class ThreadExportTooLargeError extends Schema.TaggedError<ThreadExportTooLargeError>()(
+  "ThreadExportTooLargeError",
+  { threadId: ThreadId },
+) {
+  override get message(): string {
+    return "The thread export exceeds the HTTP size limit. Use `t3 thread export` from the CLI instead.";
   }
 }
 
@@ -468,6 +480,14 @@ export interface ThreadManagementServiceShape {
     OrchestrationV2ThreadTranscript,
     Orchestrator.OrchestratorV2Error | ThreadTranscriptTooLargeError,
     ServerEnvironment.ServerEnvironmentIdentity
+  >;
+  readonly exportThread: (input: {
+    readonly threadId: ThreadId;
+    readonly format: ThreadExportFormat;
+    readonly includeTools?: boolean;
+  }) => Effect.Effect<
+    OrchestrationV2ThreadExport,
+    Orchestrator.OrchestratorV2Error | ThreadExportTooLargeError
   >;
   readonly getThreadSnapshotWindow: Orchestrator.OrchestratorV2["Service"]["getThreadSnapshotWindow"];
   readonly getProjectThreadRecords: <K extends ProjectionRecordField>(
@@ -786,6 +806,33 @@ const make = Effect.gen(function* () {
         }
       }
       return transcript;
+    },
+    transcriptExportPermits.withPermits(1),
+  );
+  const exportThread = Effect.fn("orchestrationV2.threadManagement.exportThread")(
+    function* (input: {
+      readonly threadId: ThreadId;
+      readonly format: ThreadExportFormat;
+      readonly includeTools?: boolean;
+    }) {
+      const includeTools = input.includeTools === true;
+      yield* ensureProjectionTranscript(input.threadId);
+      const source = yield* orchestrator.getThreadExportProjection(input.threadId, {
+        includeTools,
+        format: input.format,
+        maxBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+      });
+      if (source._tag === "too_large") {
+        return yield* new ThreadExportTooLargeError({ threadId: input.threadId });
+      }
+      const exported = formatThreadExport(source, {
+        format: input.format,
+        includeTools,
+      });
+      if (Buffer.byteLength(exported.content, "utf8") > PROVIDER_SEND_TURN_MAX_FILE_BYTES) {
+        return yield* new ThreadExportTooLargeError({ threadId: input.threadId });
+      }
+      return exported;
     },
     transcriptExportPermits.withPermits(1),
   );
@@ -2178,6 +2225,7 @@ const make = Effect.gen(function* () {
     getCheckpointContext,
     getThreadSnapshot,
     getThreadTranscript,
+    exportThread,
     getThreadSnapshotWindow,
     getProjectThreadRecords,
     getAgentAwarenessSnapshot: orchestrator.getAgentAwarenessSnapshot,

@@ -54,6 +54,7 @@ const isInvalidThreadHistoryCursorError = Schema.is(InvalidThreadHistoryCursorEr
 const isThreadTranscriptTooLargeError = Schema.is(
   ThreadManagementService.ThreadTranscriptTooLargeError,
 );
+const isThreadExportTooLargeError = Schema.is(ThreadManagementService.ThreadExportTooLargeError);
 
 const encodeBoundedThreadSnapshotJson = Schema.encodeEffect(
   Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadBoundedSnapshot)),
@@ -272,6 +273,36 @@ export const layer = HttpApiBuilder.group(
               }),
             ),
           );
+        }),
+      )
+      .handle(
+        "threadExport",
+        Effect.fn("environment.orchestration.threadExport")(function* (args) {
+          yield* annotateEnvironmentRequest(args.endpoint.name);
+          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          return yield* threadManagement
+            .exportThread({
+              threadId: args.params.threadId,
+              format: args.query.format ?? "md",
+              includeTools: args.query.includeTools === "1",
+            })
+            .pipe(
+              traceLocalHandlerWork,
+              Effect.catch(
+                Effect.fnUntraced(function* (error) {
+                  if (isThreadExportTooLargeError(error)) {
+                    return yield* failEnvironmentInvalidRequest("thread_export_too_large");
+                  }
+                  if (isThreadNotFound(error)) {
+                    return yield* failEnvironmentNotFound("thread_not_found");
+                  }
+                  return yield* failEnvironmentInternal(
+                    "orchestration_thread_export_failed",
+                    error,
+                  );
+                }),
+              ),
+            );
         }),
       )
       .handle(

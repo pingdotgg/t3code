@@ -2573,6 +2573,19 @@ export const OrchestrationV2ThreadTranscript = Schema.Struct({
 });
 export type OrchestrationV2ThreadTranscript = typeof OrchestrationV2ThreadTranscript.Type;
 
+export const ThreadExportFormat = Schema.Literals(["md", "json"]);
+export type ThreadExportFormat = typeof ThreadExportFormat.Type;
+
+export const OrchestrationV2ThreadExport = Schema.Struct({
+  threadId: ThreadId,
+  title: Schema.String,
+  format: ThreadExportFormat,
+  filename: Schema.String,
+  mimeType: Schema.String,
+  content: Schema.String,
+});
+export type OrchestrationV2ThreadExport = typeof OrchestrationV2ThreadExport.Type;
+
 export const OrchestrationV2ShellThreadStatus = Schema.Union([
   Schema.Literal("idle"),
   OrchestrationV2RunStatus,

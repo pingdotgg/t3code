@@ -124,6 +124,10 @@ vi.mock("../components/Sidebar.snooze", () => ({
 vi.mock("./useCopyToClipboard", () => ({
   useCopyToClipboard: () => ({ copyToClipboard: () => recordEffect("copy") }),
 }));
+vi.mock("./useExportThread", () => ({
+  useExportThread: () => async (_threadRef: unknown, format: string) =>
+    recordEffect(`export:${format}`),
+}));
 vi.mock("./useHandleNewThread", () => ({
   useNewThreadHandler: () => async () => recordEffect("draft"),
 }));
@@ -193,5 +197,17 @@ describe("thread menu permissions", () => {
     choice.resolve(action);
     await state.completed.promise;
     expect(state.effects).toEqual([]);
+  });
+
+  it.each([
+    ["export-markdown", "export:md"],
+    ["export-json", "export:json"],
+  ] as const)("allows %s without operate permission", async (action, expectedEffect) => {
+    const choice = deferred<ThreadActionMenuId | null>();
+    state.show.mockReturnValue(choice.promise);
+    createMenu().openMenu(position);
+    choice.resolve(action);
+    await state.completed.promise;
+    expect(state.effects).toEqual([expectedEffect]);
   });
 });

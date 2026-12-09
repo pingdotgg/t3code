@@ -829,6 +829,32 @@ const make = Effect.gen(function* () {
   });
 });
 
+export const hasPendingLegacyTranscript = Effect.fn(
+  "LegacyV1ThreadImporter.hasPendingLegacyTranscript",
+)(function* (threadId: ThreadId) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly pending: number }>`
+    SELECT 1 AS pending
+    FROM orchestration_v2_legacy_imports
+    WHERE thread_id = ${threadId}
+      AND transcript_imported_at IS NULL
+    UNION
+    SELECT 1 AS pending
+    FROM projection_threads AS thread
+    WHERE thread.thread_id = ${threadId}
+      AND NOT EXISTS (
+        SELECT 1
+        FROM orchestration_events AS event INDEXED BY orchestration_events_v2_created_threads_idx
+        WHERE event.application_event_version = 2
+          AND event.aggregate_kind = 'thread'
+          AND event.stream_id = thread.thread_id
+          AND event.event_type = 'thread.created'
+      )
+    LIMIT 1
+  `.pipe(NodeSqliteClient.readOnly);
+  return rows.length > 0;
+});
+
 export const layer: Layer.Layer<
   LegacyV1ThreadImporter,
   never,

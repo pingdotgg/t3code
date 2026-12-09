@@ -202,6 +202,7 @@ function layerProjectionStore(
       getRecoveryThreadIds: () => Effect.die("unused getRecoveryThreadIds"),
       getUnreadableThreadIds: () => Effect.die("unused getUnreadableThreadIds"),
       getThreadSnapshot: () => Effect.die("unused getThreadSnapshot"),
+      getThreadExportProjection: () => Effect.die("unused getThreadExportProjection"),
       getThreadSnapshotWindow: () => Effect.die("unused getThreadSnapshotWindow"),
       getPullRequestSnapshot: () => Effect.die("unused getPullRequestSnapshot"),
     }),

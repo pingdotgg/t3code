@@ -77,4 +77,18 @@ describe("buildThreadActionMenuItems", () => {
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
   });
+
+  it("includes Markdown and JSON export actions even without operate permission", () => {
+    const items = buildThreadActionMenuItems({
+      ...baseState,
+      canOperate: false,
+    });
+    const exportMenu = items.find((item) => item.id === "export");
+    expect(exportMenu?.disabled).not.toBe(true);
+    expect(exportMenu?.children?.map((child) => child.id)).toEqual([
+      "export-markdown",
+      "export-json",
+    ]);
+    expect(exportMenu?.children?.every((child) => child.disabled !== true)).toBe(true);
+  });
 });
