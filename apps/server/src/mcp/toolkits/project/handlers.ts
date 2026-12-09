@@ -330,7 +330,7 @@ const launchesThread = McpToolAccess.startsThreads(
                       }),
                     ),
                   onSome: (project) =>
-                    project.archivedAt == null
+                    replaying || project.archivedAt == null
                       ? Effect.succeed(project)
                       : Effect.fail(
                           new OrchestratorMcpFailure({

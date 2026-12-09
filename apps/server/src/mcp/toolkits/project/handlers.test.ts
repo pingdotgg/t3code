@@ -56,7 +56,8 @@ const clientLaunchHarness = (input: {
   readonly overrideScripts?: readonly ProjectScript[];
   readonly launched: Array<ThreadLaunch.ThreadLaunchInput>;
   readonly workspaceRoot?: string;
-  readonly projectArchivedAt?: string;
+  /** Read on every lookup, so a test can archive the project between launches. */
+  readonly project?: { archivedAt?: string };
   readonly checkWorktreeBase?: ThreadLaunch.ThreadLaunchService["Service"]["checkWorktreeBase"];
   readonly hostedAppUrl?: string;
   /** The orchestrator refuses the new thread's mode, as under a managed ceiling. */
@@ -188,7 +189,7 @@ const clientLaunchHarness = (input: {
                 id,
                 workspaceRoot: input.workspaceRoot ?? "/projects/client-target",
                 defaultModelSelection: projectDefaults.model,
-                archivedAt: input.projectArchivedAt ?? null,
+                archivedAt: input.project?.archivedAt ?? null,
               } as unknown as ProjectRecord)
             : Option.none(),
         ),
@@ -449,7 +450,7 @@ it.effect("a launch into an archived project creates no thread", () =>
     const { projectId, modelSelection, dependencies } = clientLaunchHarness({
       runtimeModeCeiling: "full-access",
       launched,
-      projectArchivedAt: "2026-01-01T00:00:00.000Z",
+      project: { archivedAt: "2026-01-01T00:00:00.000Z" },
     });
     const toolkit = yield* ProjectToolkit.pipe(
       Effect.provide(
@@ -701,11 +702,13 @@ it.effect("a launch binds only an existing checkout that is one of the project's
     yield* fileSystem.makeDirectory(outside);
 
     const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const project: { archivedAt?: string } = {};
     const { projectId, modelSelection, dependencies } = clientLaunchHarness({
       runtimeModeCeiling: "auto",
       launched,
       workspaceRoot: repo,
       linked: true,
+      project,
     });
     const git = yield* GitVcsDriver.GitVcsDriver.pipe(Effect.provide(dependencies));
     for (const args of [
@@ -736,6 +739,15 @@ it.effect("a launch binds only an existing checkout that is one of the project's
     expect((yield* launchInto(outside, "existing-checkout")).at(-1)?.result).toMatchObject({
       code: "invalid_request",
     });
+    // An accepted launch still replays after its project is archived; a new one is refused.
+    project.archivedAt = "2026-01-01T00:00:00.000Z";
+    expect((yield* launchInto(worktree, "existing-checkout")).at(-1)?.result).toMatchObject({
+      projectId,
+    });
+    expect((yield* launchInto(worktree)).at(-1)?.result).toMatchObject({
+      code: "invalid_request",
+    });
+    delete project.archivedAt;
     expect((yield* launchInto(repo)).at(-1)?.result).toMatchObject({ projectId });
     for (const elsewhere of [outside, path.join(worktree, "..", "outside"), "/"]) {
       expect((yield* launchInto(elsewhere)).at(-1)?.result).toMatchObject({
@@ -746,6 +758,7 @@ it.effect("a launch binds only an existing checkout that is one of the project's
     yield* Effect.promise(() => NodeFSP.symlink(worktree, alias, "junction"));
     expect((yield* launchInto(alias)).at(-1)?.result).toMatchObject({ projectId });
     expect(launched.map((launch) => launch.workspaceStrategy)).toEqual([
+      { type: "existing_worktree", worktreePath: worktree },
       { type: "existing_worktree", worktreePath: worktree },
       { type: "existing_worktree", worktreePath: repo },
       { type: "existing_worktree", worktreePath: worktree },
