@@ -2221,6 +2221,65 @@ it.effect("replays a thread.create receipt without changing the thread", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("an offline reply cannot run under permissions changed by another client", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:offline-reply");
+    const expectedThread = {
+      projectId: ProjectId.make("project:offline-reply"),
+      modelSelection,
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      branch: "main",
+      worktreePath: null,
+    } as const;
+    yield* orchestrator.dispatch({
+      ...expectedThread,
+      type: "thread.create",
+      commandId: CommandId.make("create:offline-reply"),
+      title: "Review changes",
+      threadId,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const reply = {
+      type: "message.dispatch",
+      commandId: CommandId.make("send:offline-reply"),
+      threadId,
+      expectedThread,
+      messageId: MessageId.make("offline-reply"),
+      text: "Edit the file",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "user",
+      creationSource: "mobile",
+    } as const;
+    yield* orchestrator.dispatch({
+      type: "thread.runtime-mode.set",
+      commandId: CommandId.make("change:offline-reply"),
+      threadId,
+      runtimeMode: "full-access",
+    });
+    const error = yield* orchestrator.dispatch(reply).pipe(Effect.flip);
+    assert.equal(error._tag, "OrchestratorCommandRejectedError");
+    const current = { ...expectedThread, runtimeMode: "full-access" } as const;
+    const retry = yield* orchestrator
+      .dispatch({ ...reply, expectedThread: current })
+      .pipe(Effect.flip);
+    assert.equal(retry._tag, "OrchestratorCommandPreviouslyRejectedError");
+    const unchanged = yield* projections.getThreadProjection(threadId);
+    assert.equal(unchanged.thread.runtimeMode, "full-access");
+    assert.isEmpty(unchanged.runs);
+    yield* orchestrator.dispatch({
+      ...reply,
+      commandId: CommandId.make("send-after-review"),
+      expectedThread: current,
+    });
+    assert.lengthOf((yield* projections.getThreadProjection(threadId)).runs, 1);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("queued settle cannot clear a newer pin, even on retry", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

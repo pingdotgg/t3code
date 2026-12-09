@@ -880,6 +880,8 @@ export const OrchestrationV2ThreadLaunchWorkspaceStrategy = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("root"),
     branch: Schema.optional(GitRefName),
+    /** Check this checkout before accepting the launch and releasing the run. */
+    expectedBranch: Schema.optional(GitRefName),
   }),
   Schema.Struct({
     type: Schema.Literal("existing_worktree"),
@@ -3983,6 +3985,17 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("message.dispatch"),
+    /** A saved reply can wait through provider output, but must not follow a change of target. */
+    expectedThread: Schema.optional(
+      Schema.Struct({
+        projectId: ProjectId,
+        branch: OrchestrationV2AppThread.fields.branch,
+        worktreePath: OrchestrationV2AppThread.fields.worktreePath,
+        runtimeMode: RuntimeMode,
+        interactionMode: ProviderInteractionMode,
+        modelSelection: ModelSelection,
+      }),
+    ),
     notification: Schema.optional(OrchestrationV2Notification),
     /** Sends this pending guest message; the server uses the guest's text, not `text`. */
     guestMessageId: Schema.optional(GuestMessageId),
@@ -5033,6 +5046,8 @@ export class OrchestrationV2DispatchCommandError extends Schema.TaggedError<Orch
   {
     commandId: CommandId,
     commandType: Schema.String,
+    /** The host recorded a refusal for this command id. Retrying it cannot commit. */
+    rejected: Schema.optionalKey(Schema.Literal(true)),
     message: Schema.String,
     detail: Schema.optional(Schema.String),
     cause: Schema.optional(Schema.Defect()),

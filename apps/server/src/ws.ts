@@ -2727,6 +2727,10 @@ export const layerWsRpc = (
                     return new OrchestrationV2DispatchCommandError({
                       commandId: command.commandId,
                       commandType: command.type,
+                      ...(cause._tag === "OrchestratorCommandPreviouslyRejectedError" ||
+                      cause._tag === "OrchestratorCommandRejectedError"
+                        ? { rejected: true as const }
+                        : {}),
                       message: detail ?? "Failed to dispatch orchestration V2 command",
                       ...(detail === undefined ? {} : { detail }),
                       cause,
