@@ -61,10 +61,14 @@ export const resolveInstallHome = Effect.fn("PluginInstaller.resolveHome")(funct
 ) {
   const home = yield* resolveBaseDir(baseDir);
   const devUrl = Option.getOrUndefined(yield* Config.option(Config.URL("VITE_DEV_SERVER_URL")));
-  const { stateDir } = yield* ServerConfig.deriveServerPaths(home.baseDir, devUrl, {
-    baseDirIsExplicit: home.isExplicit,
-  });
-  return { home, stateDir };
+  const { stateDir, serverRuntimeStatePath } = yield* ServerConfig.deriveServerPaths(
+    home.baseDir,
+    devUrl,
+    {
+      baseDirIsExplicit: home.isExplicit,
+    },
+  );
+  return { home, stateDir, serverRuntimeStatePath };
 });
 
 export const acquirePluginInstallLock = Effect.fn("PluginInstaller.acquireLock")(function* (

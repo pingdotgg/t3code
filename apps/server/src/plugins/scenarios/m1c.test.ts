@@ -15,7 +15,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { openPluginThread } from "../../../../web/src/plugins/openThread.ts";
 import { PLUGIN_FIXTURES } from "../fixtures/index.ts";
 import { mcpClient, withHost } from "../host/host.testkit.ts";
-import { pluginDataDir } from "../paths.ts";
+import { pluginConfigPath, pluginDataDir } from "../paths.ts";
 
 const fixture = { directory: PLUGIN_FIXTURES.m1c, id: "fixture.m1c" };
 const route = (suffix: string) => `/api/plugins/${fixture.id}/${suffix}`;
@@ -128,12 +128,25 @@ describe("M1c scenarios index", () => {
       },
     ));
 
-  it.fails("S1: activation reads filtered config with defaults", () =>
-    withHost("0.1.0", [{ ...fixture, config: { limit: 5, stray: 1 } }], async ({ get }) => {
-      expect(await (await get(route("read-config"))).json()).toEqual({
-        result: { region: "cn", limit: 5 },
-      });
-    }));
+  it("S1: activation reads filtered, frozen config with defaults", () =>
+    withHost(
+      "0.1.0",
+      [
+        {
+          ...fixture,
+          config: { limit: 5, stray: 1, region: "invalid" },
+          scenario: { probeConfig: true },
+        },
+      ],
+      async ({ get }) => {
+        const response = await get(route("read-config"));
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({ result: { region: "cn", limit: 5 } });
+        expect(await (await get(route("config-mutation"))).json()).toEqual({
+          result: { error: expect.stringContaining("read only") },
+        });
+      },
+    ));
 
   it("S1: activation publishes within timeout", () =>
     withHost("0.1.0", [fixture], async ({ get }) => {
@@ -143,19 +156,101 @@ describe("M1c scenarios index", () => {
       });
     }));
 
-  it.fails("S2: saving config reactivates the plugin with the new values", () =>
-    withHost("0.1.0", [fixture], async ({ get, post }) => {
-      await post(configEndpoint, { values: { limit: 9 } });
-      expect(await (await get(route("read-config"))).json()).toMatchObject({
-        result: { limit: 9 },
-      });
-    }));
+  it("S2: saving config reactivates the plugin with the new values", () =>
+    withHost(
+      "0.1.0",
+      [{ ...fixture, config: { limit: 5 }, scenario: { probeActivation: true } }],
+      async (host) => {
+        const { get, post, stateDir } = host;
+        const readConfig = async () => (await get(route("read-config"))).json();
+        const { endpoint, authorization } = await replayMcpConnection(host);
+        const rpc = await mcpClient(endpoint, authorization);
+        const toolNames = async () =>
+          (await rpc("tools/list")).result!.tools!.map(({ name }) => name);
+        const activationTool = "plugin_fixture_m1c_echo";
 
-  it.fails("S3: a failed reactivation withdraws the previous route", () =>
-    withHost("0.1.0", [{ ...fixture, scenario: { rejectLimit: -1 } }], async ({ get, post }) => {
-      await post(configEndpoint, { values: { limit: -1 } });
-      expect((await get(route("read-config"))).status).toBe(404);
-    }));
+        expect(await readConfig()).toEqual({ result: { region: "cn", limit: 5 } });
+        expect(await toolNames()).toContain(activationTool);
+        expect((await post(configEndpoint, { values: { limit: 9 } })).status).toBe(200);
+        expect(await readConfig()).toEqual({ result: { region: "cn", limit: 9 } });
+        expect(await toolNames()).toContain(activationTool);
+        expect(await (await get("/api/plugins")).json()).toMatchObject({
+          plugins: [{ pluginId: fixture.id, status: "enabled" }],
+        });
+        expect(
+          await NodeFSP.readFile(
+            NodePath.join(pluginDataDir(stateDir, fixture.id), "disposed"),
+            "utf8",
+          ),
+        ).toBe("disposed\n");
+      },
+      { captureReplayMcp: true },
+    ));
+
+  it("S3: failed reactivation and disablement withdraw routes and tools", () => {
+    const other = { ...fixture, id: "fixture.other" };
+    return withHost(
+      "0.1.0",
+      [{ ...fixture, scenario: { rejectLimit: -1 } }, other],
+      async (host) => {
+        const { get, post, stateDir } = host;
+        const otherRoute = `/api/plugins/${other.id}`;
+        const name = "plugin_fixture_m1c_add_entry";
+        const otherName = "plugin_fixture_other_add_entry";
+        expect(await (await post(route("register"), toolDefinition)).json()).toEqual({
+          result: { exposedName: name },
+        });
+        expect(await (await post(`${otherRoute}/register`, toolDefinition)).json()).toEqual({
+          result: { exposedName: otherName },
+        });
+        const { endpoint, authorization } = await replayMcpConnection(host);
+        const rpc = await mcpClient(endpoint, authorization);
+        const toolNames = async () =>
+          (await rpc("tools/list")).result!.tools!.map(({ name }) => name);
+        expect(await toolNames()).toEqual(expect.arrayContaining([name, otherName]));
+        expect((await get(route("read-config"))).status).toBe(200);
+        expect((await get(`${otherRoute}/read-config`)).status).toBe(200);
+
+        const values = { limit: -1 };
+        expect((await post(configEndpoint, { values })).status).toBe(200);
+        expect(await (await get("/api/plugins")).json()).toMatchObject({
+          plugins: [
+            {
+              pluginId: fixture.id,
+              status: "safe_disabled",
+              failureStage: "activation",
+              lastError: "Fixture rejected the configured limit.",
+            },
+            { pluginId: other.id, status: "enabled" },
+          ],
+        });
+        expect((await get(route("read-config"))).status).toBe(404);
+        const remainingTools = await toolNames();
+        expect(remainingTools).not.toContain(name);
+        expect(remainingTools).toContain(otherName);
+        expect(
+          JSON.parse(await NodeFSP.readFile(pluginConfigPath(stateDir, fixture.id), "utf8")),
+        ).toEqual(values);
+
+        expect((await post(pluginHostActionPath(other.id, "disable"))).status).toBe(204);
+        expect((await get(`${otherRoute}/read-config`)).status).toBe(404);
+        expect(await toolNames()).not.toContain(otherName);
+        expect(
+          await NodeFSP.readFile(
+            NodePath.join(pluginDataDir(stateDir, other.id), "disposed"),
+            "utf8",
+          ),
+        ).toBe("disposed\n");
+
+        expect(await (await get(configEndpoint)).json()).toEqual({ pluginId: fixture.id, values });
+        expect((await post(configEndpoint, { values: { limit: 5 } })).status).toBe(200);
+        expect(await (await get(route("read-config"))).json()).toEqual({
+          result: { region: "cn", limit: 5 },
+        });
+      },
+      { captureReplayMcp: true },
+    );
+  });
 
   it("S4: publishes within a custom deadline and discards a timed-out activation", () => {
     const slow = { ...fixture, scenario: { activationDelayMs: 8_000 } };

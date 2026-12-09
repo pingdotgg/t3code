@@ -17,7 +17,6 @@ import * as Mime from "effect/http/Mime";
 import * as ServerConfig from "../../config.ts";
 import { authenticateRawRouteWithScope } from "../../http.ts";
 import * as PluginHost from "../host/PluginHost.ts";
-import { removeInstalledPlugin } from "../installer/remove.ts";
 
 class PluginHandlerError extends Schema.TaggedError<
   PluginHandlerError,
@@ -92,12 +91,17 @@ const manageConfig = Effect.fn("PluginHost.manageConfig")(function* (write: bool
     ? yield* HttpServerRequest.schemaBodyJson(PluginConfigWriteRequest).pipe(Effect.option)
     : Option.none();
   if (write && Option.isNone(body)) return HttpServerResponse.empty({ status: 400 });
-  const values = yield* host
-    .config(pluginId, Option.getOrUndefined(body)?.values)
-    .pipe(Effect.catchTags({ InvalidPluginConfig: () => Effect.succeed(null) }));
-  if (values === null) return HttpServerResponse.empty({ status: 400 });
-  if (values === undefined) return notFound;
-  return HttpServerResponse.jsonUnsafe({ pluginId, values }, { headers: contentHeaders });
+  return yield* host.config(pluginId, Option.getOrUndefined(body)?.values).pipe(
+    Effect.map((values) =>
+      values === undefined
+        ? notFound
+        : HttpServerResponse.jsonUnsafe({ pluginId, values }, { headers: contentHeaders }),
+    ),
+    Effect.catchTags({
+      InvalidPluginConfig: () => Effect.succeed(HttpServerResponse.empty({ status: 400 })),
+      PluginStateBusyError: (error) => Effect.succeed(conflict(error.message)),
+    }),
+  );
 });
 
 const setEnabled = Effect.fn("PluginHost.manageEnablement")(function* (enabled: boolean) {
@@ -134,13 +138,8 @@ const uninstall = Effect.gen(function* () {
   const { pluginId } = yield* HttpRouter.params;
   if (pluginId === undefined) return notFound;
   const host = yield* PluginHost.PluginHost;
-  const { baseDir, stateDir } = yield* ServerConfig.ServerConfig;
-  return yield* removeInstalledPlugin(pluginId, {
-    baseDir,
-    stateDir,
-    disable: (id) => host.setEnabled(id, false),
-  }).pipe(
-    Effect.andThen(host.refresh),
+  const { baseDir } = yield* ServerConfig.ServerConfig;
+  return yield* host.uninstall(pluginId, baseDir).pipe(
     Effect.as(HttpServerResponse.empty({ status: 204 })),
     Effect.catchTags({
       InvalidPluginIdError: () => Effect.succeed(notFound),

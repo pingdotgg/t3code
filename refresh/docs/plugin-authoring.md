@@ -2,7 +2,16 @@
 
 ## `ctx.config`
 
-This section will document the configuration snapshot available during activation.
+Declare settings in the manifest's `configSchema`. Each call to `activate(ctx)` gets a
+frozen `ctx.config` snapshot. The host keeps saved values that match the declared types and
+enum options, discards undeclared or invalid entries, and fills missing settings with their
+declared defaults. A setting without a saved value or a default is absent. Assigning to the
+snapshot throws.
+
+Saving configuration replaces the previous saved values and reactivates the plugin. Refresh
+withdraws the old routes and tools and runs the registered cleanup callbacks before calling
+`activate(ctx)` with the new snapshot. If activation fails or times out, Refresh pauses the
+plugin in safe mode and keeps the saved configuration.
 
 ## Route patterns
 

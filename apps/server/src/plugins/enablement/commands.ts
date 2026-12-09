@@ -19,9 +19,14 @@ export class PluginEnablementError extends Schema.TaggedError<
   }
 }
 
-const Command = Schema.Struct({ pluginId: Schema.String, enabled: Schema.Boolean });
+const EnablementCommand = Schema.Struct({ pluginId: Schema.String, enabled: Schema.Boolean });
+const Command = Schema.Union([
+  EnablementCommand,
+  Schema.Struct({ pluginId: Schema.String, uninstall: Schema.Literal(true) }),
+]);
 const Reply = Schema.Union([
   Schema.Struct({ ok: Schema.Literal(true), record: PluginInstallRecord }),
+  Schema.Struct({ ok: Schema.Literal(true), dataDirPreserved: Schema.String }),
   Schema.Struct({ ok: Schema.Literal(false), reason: Schema.String }),
 ]);
 const decodeCommand = Schema.decodeUnknownEffect(Schema.fromJsonString(Command));
@@ -32,7 +37,7 @@ const requestSuffix = ".request";
 const requestDirectory = "enablement";
 const replyFile = "reply.json";
 
-export const requestEnablement = Effect.fn("PluginEnablement.request")(function* (
+const requestPluginCommand = Effect.fn("PluginHost.requestCommand")(function* (
   stateDir: string,
   command: typeof Command.Type,
 ) {
@@ -60,12 +65,32 @@ export const requestEnablement = Effect.fn("PluginEnablement.request")(function*
         ),
     }),
   );
-  const reply = yield* fs
-    .readFileString(path.join(exchange, replyFile))
-    .pipe(Effect.flatMap(decodeReply));
-  if (!reply.ok) return yield* new PluginEnablementError({ reason: reply.reason });
-  return reply.record;
+  return yield* fs.readFileString(path.join(exchange, replyFile)).pipe(Effect.flatMap(decodeReply));
 }, Effect.scoped);
+
+export const requestEnablement = Effect.fn("PluginEnablement.request")(function* (
+  stateDir: string,
+  command: typeof EnablementCommand.Type,
+) {
+  const reply = yield* requestPluginCommand(stateDir, command);
+  if (!reply.ok) return yield* new PluginEnablementError({ reason: reply.reason });
+  if ("record" in reply) return reply.record;
+  return yield* new PluginEnablementError({ reason: "Unexpected reply to plugin enablement." });
+});
+
+export const requestUninstall = Effect.fn("PluginHost.requestUninstall")(function* (
+  stateDir: string,
+  pluginId: string,
+) {
+  const reply = yield* requestPluginCommand(stateDir, { pluginId, uninstall: true });
+  if (!reply.ok) return yield* new PluginEnablementError({ reason: reply.reason });
+  if ("dataDirPreserved" in reply) {
+    return { removed: true, dataDirPreserved: reply.dataDirPreserved } as const;
+  }
+  return yield* new PluginEnablementError({ reason: "Unexpected reply to plugin uninstall." });
+});
+
+type PluginCommandResult = { record: PluginInstallRecord } | { dataDirPreserved: string };
 
 export const watchEnablementRequests = Effect.fn("PluginEnablement.watchRequests")(function* <
   R,
@@ -74,7 +99,7 @@ export const watchEnablementRequests = Effect.fn("PluginEnablement.watchRequests
   },
 >(
   stateDir: string,
-  apply: (command: typeof Command.Type) => Effect.Effect<PluginInstallRecord, E, R>,
+  apply: (command: typeof Command.Type) => Effect.Effect<PluginCommandResult, E, R>,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -95,7 +120,7 @@ export const watchEnablementRequests = Effect.fn("PluginEnablement.watchRequests
       Effect.flatMap(decodeCommand),
       Effect.flatMap(apply),
       Effect.match({
-        onSuccess: (record) => ({ ok: true, record }) satisfies typeof Reply.Type,
+        onSuccess: (result) => ({ ok: true, ...result }) satisfies typeof Reply.Type,
         onFailure: (error) => ({ ok: false, reason: error.message }) satisfies typeof Reply.Type,
       }),
     );

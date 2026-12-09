@@ -4,6 +4,7 @@ import * as NodeTimersPromises from "node:timers/promises";
 
 const defaultRoutes = {
   "/read-config": "config",
+  "/config-mutation": "configMutation",
   "/start": "start",
   "/send": "send",
   "/interrupt": "interrupt",
@@ -66,12 +67,18 @@ export async function activate(ctx) {
 
   ctx.onDispose(() => NodeFSP.appendFile(NodePath.join(ctx.dataDir, "disposed"), "disposed\n"));
   if (scenario.hangDispose) ctx.onDispose(() => new Promise(() => {}));
+  const configMutation = scenario.probeConfig
+    ? await capture(() => {
+        ctx.config.limit = 99;
+      })
+    : undefined;
   if (scenario.rejectLimit !== undefined && ctx.config.limit === scenario.rejectLimit) {
     throw new Error("Fixture rejected the configured limit.");
   }
 
   const handlers = {
     config: () => ctx.config,
+    configMutation: () => configMutation,
     start: async (request) => ctx.threads.start(await request.json()),
     send: async (request) => {
       const { threadId, ...input } = await request.json();
