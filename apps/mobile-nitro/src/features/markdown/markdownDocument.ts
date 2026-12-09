@@ -1,5 +1,5 @@
 import { mediaMimeType, mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
-import { fileBasename } from "@t3tools/shared/path";
+import { fileBasename, isWindowsAbsolutePath } from "@t3tools/shared/path";
 import {
   markdownCodeRanges,
   markdownLinkLabelRanges,
@@ -613,7 +613,7 @@ function parseMarkdownImageAt(
   if (definitions.size > 0 && text[pos] === "[") {
     const refStart = pos + 1;
     let refClose = refStart;
-    while (refClose < text.length && text[refClose] !== "]") {
+    while (refClose < text.length && text[refClose] !== "]" && text[refClose] !== "[") {
       refClose += text[refClose] === "\\" && refClose + 1 < text.length ? 2 : 1;
     }
     if (text[refClose] === "]") {
@@ -955,7 +955,11 @@ function rewriteImageUrls(
         const parsed = parseMarkdownImageAt(line, pos, definitions);
         if (parsed !== null) {
           const decodedUrl =
-            parsed.destStart < 0 ? parsed.image.url : decodeMarkdownDestination(parsed.image.url);
+            parsed.destStart < 0
+              ? parsed.image.url
+              : isWindowsAbsolutePath(parsed.image.url)
+                ? decodeHtmlAttr(parsed.image.url)
+                : decodeMarkdownDestination(parsed.image.url);
           const nativeUrl = decodedUrl.startsWith("//") ? `https:${decodedUrl}` : decodedUrl;
           const fileLabel = normalizeForNative
             ? fileImageLabel(decodedUrl, parsed.image.alt)

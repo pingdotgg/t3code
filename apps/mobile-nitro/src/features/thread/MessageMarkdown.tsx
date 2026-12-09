@@ -590,17 +590,18 @@ function InlineResolvedMarkdown(props: {
     });
   }, []);
 
-  const { rewrittenText, hrefByRenderedUrl } = useMemo(() => {
+  const { rewrittenText, hrefByRenderedUrl, hrefBySerializedUrl } = useMemo(() => {
     const hrefByRenderedUrl = new Map<string, string>();
+    const hrefBySerializedUrl = new Map<string, string>();
     const rewrittenText = rewriteInlineMarkdownImageUrls(
       props.text,
       signedByHref,
       (href, url, markdownUrl) => {
         if (!hrefByRenderedUrl.has(url)) hrefByRenderedUrl.set(url, href);
-        if (!hrefByRenderedUrl.has(markdownUrl)) hrefByRenderedUrl.set(markdownUrl, href);
+        if (!hrefBySerializedUrl.has(markdownUrl)) hrefBySerializedUrl.set(markdownUrl, href);
       },
     );
-    return { rewrittenText, hrefByRenderedUrl };
+    return { rewrittenText, hrefByRenderedUrl, hrefBySerializedUrl };
   }, [props.text, signedByHref]);
   const {
     onImagePress: handleImagePress,
@@ -629,19 +630,19 @@ function InlineResolvedMarkdown(props: {
     [handleLinkMenuAction, hrefByRenderedUrl],
   );
   const onImagePress = useCallback(
-    (url: string) => handleImagePress(hrefByRenderedUrl.get(url) ?? url),
-    [hrefByRenderedUrl, handleImagePress],
+    (url: string) => handleImagePress(hrefBySerializedUrl.get(url) ?? url),
+    [hrefBySerializedUrl, handleImagePress],
   );
   const renderImage = useCallback(
     (image: MarkdownImage, index: number) =>
       renderOriginalImage(
         {
           ...image,
-          url: hrefByRenderedUrl.get(image.url) ?? image.url,
+          url: hrefBySerializedUrl.get(image.url) ?? image.url,
         },
         index,
       ),
-    [hrefByRenderedUrl, renderOriginalImage],
+    [hrefBySerializedUrl, renderOriginalImage],
   );
 
   return (
