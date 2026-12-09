@@ -176,9 +176,49 @@ from the old branch; `live` rechecks all rows but auto-accept edits.
 
 ## Open work
 
-1. **Three checks have never passed:** `skill`, `request` and `app` in
-   [VERIFY.md](.agents/skills/fork-update/VERIFY.md). The first two cost Copilot requests and the
-   third needs the owner at the installed app, so ask before running any of them.
+### 1. The owner tests pull request 2 in the client, then it merges
+
+Three checks in [VERIFY.md](.agents/skills/fork-update/VERIFY.md) have never passed. The owner
+does them by hand in the client and pastes the results into a new session.
+
+| Check     | Where                                                 | Gates the merge                                       |
+| --------- | ----------------------------------------------------- | ----------------------------------------------------- |
+| `skill`   | A dev server from this branch, or the installed build | Yes. No picked skill has run through the review fixes |
+| `request` | The same, once on `1562e1cbe6` and once on the branch | No. It gives two numbers and the owner judges them    |
+| `app`     | The installed Windows build only                      | No. The owner decides whether to build first          |
+
+- Do not run `fork-check.ts live` for this. It is not owed, cannot see skills and costs nine
+  Copilot turns.
+- Results to bring back: the commit tested, the date, the Copilot CLI version from Settings >
+  Providers, the skill picked and whether Copilot followed it, and the two context meter
+  readings.
+- With those: record the rows (rule 6 in VERIFY.md), then rewrite the pull request's
+  description, which predates the review fixes and the checklist.
+- Merge only when the owner says so, with a merge commit. A squash or a rebase replaces the
+  commits the rows name, and every check would read as owed.
+
+### 2. After the merge: what the audit found
+
+The working branch was audited against Microsoft's SDK 2.0.10 on 2026-12-08, at `1562e1cbe6`.
+The provider's calls match the SDK. Four findings are rated High, none is fixed, pull request 2
+touches none of them, and none was reproduced against a running Copilot:
+
+- **H1.** A model or context window switch is recorded as done without reading the result. When
+  Copilot refuses it (the conversation is larger than the target window), the picker shows the
+  new choice and turns keep running on the old one. sensslen's code for the model, ours (merged
+  there) for the context window.
+- **H2.** Any `session.idle` ends the turn. In Autopilot mode a turn can end while Copilot keeps
+  working. sensslen's code.
+- **H3.** A turn shows as running until every background agent and attached shell has ended.
+  sensslen's code.
+- **H5.** Starting a thread has no time limit, so a Binary path that never answers leaves the
+  thread starting forever. sensslen's code.
+
+The owner has not asked for any of these to be fixed. A fix to sensslen's code goes to them first
+(`FORK.md`, "Our fixes and sensslen"). The full report, with the Medium and Low findings and the
+line numbers, is `t3code-copilot-audit-2026-12-08.md` in the owner's Documents folder on the
+Windows machine, outside the repository. The two reviews of pull request 2 are next to it in
+`t3code-pr2-review`.
 
 ### Declined or parked
 

@@ -75,9 +75,10 @@ re-test upstream's own changes.
 - **`skill`**: no script. In a dev build or the installed app, start a new Copilot thread, pick a
   skill from the `$` menu as the first message and send it. It passes when Copilot follows the
   skill.
-- **`request`**: no script. Send the same first message in a new thread on a build of the
-  release-plus-provider base and on the branch, in a Copilot home that has skills, and compare
-  the context meter.
+- **`request`**: no script. Send the same first message in a new thread twice, in a Copilot home
+  that has skills: once on `1562e1cbe6`, the last commit before threads loaded the user's
+  Copilot config, and once on the branch. Read the context meter after each. There is no pass
+  mark: record both readings and the owner judges them.
 - **`app`**: on the Windows machine, build with `vp run dist:desktop:win:x64` and install it
   (`HANDOVER.md`, "Windows check for the next build", has the precautions). Then look at:
   - Settings > Providers shows the installed CLI's version and the on-demand switch;
