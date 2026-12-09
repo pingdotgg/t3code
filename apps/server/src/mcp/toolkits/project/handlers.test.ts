@@ -1076,3 +1076,156 @@ it.effect("an agent cannot delete the built-in scratch project, even with force"
     });
   }),
 );
+
+it.effect("t3_thread_launch resolves project titles and lists available projects on errors", () =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const stackId = ProjectId.make("project:heyditto-stack");
+    const backendId = ProjectId.make("project:backend");
+    const appWebId = ProjectId.make("project:ditto-web");
+    const appMobileId = ProjectId.make("project:ditto-mobile");
+    const scratchId = ProjectId.make("project:scratch");
+    const archivedId = ProjectId.make("project:archived");
+    const modelSelection = {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-opus",
+    };
+
+    const records = new Map<ProjectId, ProjectRecord>([
+      [
+        stackId,
+        {
+          id: stackId,
+          title: "heyditto-stack",
+          workspaceRoot: "/projects/heyditto-stack",
+          defaultModelSelection: modelSelection,
+          archivedAt: null,
+        } as unknown as ProjectRecord,
+      ],
+      [
+        backendId,
+        {
+          id: backendId,
+          title: "Backend API",
+          workspaceRoot: "/projects/backend",
+          defaultModelSelection: modelSelection,
+          archivedAt: null,
+        } as unknown as ProjectRecord,
+      ],
+      [
+        appWebId,
+        {
+          id: appWebId,
+          title: "Ditto Web",
+          workspaceRoot: "/projects/ditto-web",
+          defaultModelSelection: modelSelection,
+          archivedAt: null,
+        } as unknown as ProjectRecord,
+      ],
+      [
+        appMobileId,
+        {
+          id: appMobileId,
+          title: "Ditto Mobile",
+          workspaceRoot: "/projects/ditto-mobile",
+          defaultModelSelection: modelSelection,
+          archivedAt: null,
+        } as unknown as ProjectRecord,
+      ],
+      [
+        scratchId,
+        {
+          id: scratchId,
+          title: "Scratch",
+          workspaceRoot: "/projects/scratch",
+          defaultModelSelection: modelSelection,
+          archivedAt: null,
+        } as unknown as ProjectRecord,
+      ],
+      [
+        archivedId,
+        {
+          id: archivedId,
+          title: "Archived Project",
+          workspaceRoot: "/projects/archived",
+          defaultModelSelection: modelSelection,
+          archivedAt: "2026-01-01T00:00:00.000Z",
+        } as unknown as ProjectRecord,
+      ],
+    ]);
+
+    const harness = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched,
+    });
+    const dependencies = Layer.merge(
+      harness.dependencies,
+      Layer.mergeAll(
+        Layer.mock(Project.ProjectService)({
+          getById: (id) => Effect.succeed(Option.fromUndefinedOr(records.get(id))),
+          listShells: () => Effect.succeed(Array.from(records.values()) as never),
+          workspaceScanDirectory: Effect.succeed,
+        }),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/projects",
+          isScratchProject: (projectId) => Effect.succeed(projectId === scratchId),
+        }),
+      ),
+    );
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const call = (args: Parameters<typeof toolkit.handle<"t3_thread_launch">>[1]) =>
+      toolkit
+        .handle("t3_thread_launch", args)
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+
+    // Omitted projectId outside a thread lists active non-scratch projects.
+    const missing = (yield* call({ title: "Fix" })).at(-1)?.result;
+    expect(missing).toMatchObject({ code: "target_required" });
+    const missingMessage = (missing as { message: string }).message;
+    expect(missingMessage).toContain('"heyditto-stack" (id: project:heyditto-stack)');
+    expect(missingMessage).toContain('"Backend API" (id: project:backend)');
+    expect(missingMessage).toContain("scratch: true");
+    expect(missingMessage).not.toContain("project:scratch");
+    expect(missingMessage).not.toContain("project:archived");
+
+    // Passing a project title resolves to the canonical projectId.
+    const byTitle = (yield* call({
+      title: "Launch by title",
+      projectId: ProjectId.make("HEYDITTO-STACK"),
+      clientRequestId: "req-title-1",
+    })).at(-1)?.result;
+    expect(byTitle).toMatchObject({ projectId: stackId });
+    expect(launched).toHaveLength(1);
+    expect(launched[0]?.projectId).toBe(stackId);
+
+    // Retrying with the same clientRequestId and title replays cleanly.
+    const replayByTitle = (yield* call({
+      title: "Launch by title",
+      projectId: ProjectId.make("heyditto-stack"),
+      clientRequestId: "req-title-1",
+    })).at(-1)?.result;
+    expect(replayByTitle).toMatchObject({ projectId: stackId });
+
+    // Ambiguous title fails with matching options.
+    const ambiguous = (yield* call({ title: "Ambiguous", projectId: ProjectId.make("Ditto") })).at(
+      -1,
+    )?.result;
+    expect(ambiguous).toMatchObject({ code: "invalid_request" });
+    expect((ambiguous as { message: string }).message).toContain("ambiguous");
+    expect((ambiguous as { message: string }).message).toContain("project:ditto-web");
+    expect((ambiguous as { message: string }).message).toContain("project:ditto-mobile");
+
+    // Unknown project fails with available project options.
+    const unknown = (yield* call({
+      title: "Unknown",
+      projectId: ProjectId.make("nonexistent"),
+    })).at(-1)?.result;
+    expect(unknown).toMatchObject({ code: "invalid_request" });
+    expect((unknown as { message: string }).message).toContain('"heyditto-stack"');
+    expect((unknown as { message: string }).message).not.toContain("project:archived");
+  }),
+);
