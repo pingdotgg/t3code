@@ -1182,6 +1182,33 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
 
   // process.env enumeration costs O(N) getenv scans per key, so each copy is O(N²) in its size.
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "skips a Snap-confined agy on PATH",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs
+          .makeTempDirectoryScoped({ prefix: "t3-agy-snap-test-" })
+          .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+        const script = `#!/bin/sh\ncase "$1" in\n--version) printf '%s\\n' '1.5.18';;\nacp) exit 0;;\n*) exit 1;;\nesac\n`;
+        const snapDirectory = path.join(baseDir, "snap-bin");
+        const agyDirectory = path.join(baseDir, "bin");
+        yield* fs.makeDirectory(snapDirectory);
+        yield* fs.makeDirectory(agyDirectory);
+        yield* fs.writeFileString(path.join(baseDir, "snap"), script, { mode: 0o755 });
+        yield* fs.symlink(path.join(baseDir, "snap"), path.join(snapDirectory, "agy"));
+        yield* fs.writeFileString(path.join(agyDirectory, "agy"), script, { mode: 0o755 });
+        const { installation } = yield* makeHarness({ baseDir, platform: "linux" });
+        expect(
+          yield* installation.resolve(undefined, {
+            PATH: [snapDirectory, agyDirectory].join(":"),
+            HOME: baseDir,
+          }),
+        ).toMatchObject({ source: "path", executablePath: path.join(agyDirectory, "agy") });
+      }),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     "does not copy the process environment once per PATH entry when resolving PATH agy",
     () =>
       Effect.gen(function* () {
