@@ -165,9 +165,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
           // The folder sidebar's header button always opens the picker.
           scopedProjectGroups: settings.boringSidebarEnabled
             ? []
-            : pickableProjectGroups(groups).filter((group) =>
-                scopeKeys.includes(group.projectKey),
-              ),
+            : pickableProjectGroups(groups).filter((group) => scopeKeys.includes(group.projectKey)),
           viewed: activeThread ?? activeDraftThread,
         });
         if (scopedProjectRef) {
