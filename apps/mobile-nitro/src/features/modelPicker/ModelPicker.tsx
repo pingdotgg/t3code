@@ -680,11 +680,10 @@ function ModelPickerContent() {
   const favorites = resolveModelPreferences(config?.settings ?? DEFAULT_SERVER_SETTINGS).favorites;
   const providers = config?.providers ?? [];
   // A favorite saved under an alias sits on its catalog row.
-  const favoriteKeys = new Set(
-    favorites.map(
-      (favorite) => `${favorite.provider}:${resolveModelFavoriteSlug(providers, favorite)}`,
-    ),
+  const favoriteKeyOrder = favorites.map(
+    (favorite) => `${favorite.provider}:${resolveModelFavoriteSlug(providers, favorite)}`,
   );
+  const favoriteKeys = new Set(favoriteKeyOrder);
   const groups = groupByProvider(options);
   const validRailChoice =
     railChoice !== null &&
@@ -697,11 +696,18 @@ function ModelPickerContent() {
       ? "favorites"
       : (current?.providerKey ?? groups[0]?.providerKey ?? "favorites"));
   const searching = query.trim().length > 0;
-  const inRail = options.filter(
+  const railOptions = options.filter(
     (option) =>
       searching ||
       (rail === "favorites" ? favoriteKeys.has(option.key) : option.providerKey === rail),
   );
+  // Favorites list in the order the user saved them.
+  const inRail =
+    !searching && rail === "favorites"
+      ? railOptions.toSorted(
+          (a, b) => favoriteKeyOrder.indexOf(a.key) - favoriteKeyOrder.indexOf(b.key),
+        )
+      : railOptions;
   // As on web, a provider lists its older models last, behind "Show more"; a favorite is never
   // older, the selected model always shows, and search and Favorites stay flat.
   const isOlder = (option: ModelOption) =>
