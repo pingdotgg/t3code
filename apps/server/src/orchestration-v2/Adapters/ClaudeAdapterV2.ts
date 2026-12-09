@@ -76,6 +76,8 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- the SDK takes a Node ChildProcess for the CLI.
 import * as NodeChildProcess from "node:child_process";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- synchronous PreToolUse hook uses realpathSync.native for symlink/junction checks.
+import * as NodeFS from "node:fs";
 import * as NodeUtil from "node:util";
 import { parseCliArgs } from "@t3tools/shared/cliArgs";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
@@ -2699,7 +2701,18 @@ To delete files or directories outside the workspace, use the \`files_trash\` MC
 function makeDeleteGuardHook(
   roots: ReadonlyArray<string>,
   platform: NodeJS.Platform,
+  filesTrashAvailable: boolean,
 ): HookCallback {
+  const realPath =
+    platform === HostProcess.Platform.defaultValue()
+      ? (candidate: string): string | undefined => {
+          try {
+            return NodeFS.realpathSync.native(candidate);
+          } catch {
+            return undefined;
+          }
+        }
+      : undefined;
   return (hookInput) => {
     if (hookInput.hook_event_name !== "PreToolUse") return Promise.resolve({});
     const command =
@@ -2717,6 +2730,7 @@ function makeDeleteGuardHook(
       hookCwd: hookInput.cwd,
       roots,
       platform,
+      ...(realPath === undefined ? {} : { realPath }),
     });
     if (verdict.kind !== "deny") return Promise.resolve({});
     return Promise.resolve({
@@ -2725,7 +2739,9 @@ function makeDeleteGuardHook(
         permissionDecision: "deny" as const,
         permissionDecisionReason:
           `Delete guard blocked this command (${verdict.reason}). ` +
-          "Use the `files_trash` MCP tool for deletes outside the workspace (moves files to the Recycle Bin with approval). " +
+          (filesTrashAvailable
+            ? "Use the `files_trash` MCP tool for deletes outside the workspace (moves files to the Recycle Bin with approval). "
+            : "Deletes outside the workspace are blocked; ask the user to delete those files or confirm how to proceed. ") +
           "If deleting files inside the workspace, re-run with explicit literal paths inside the workspace.",
       },
     });
@@ -2867,6 +2883,7 @@ export function makeClaudeQueryOptions(input: {
   const deleteGuardHook = makeDeleteGuardHook(
     deleteGuardRoots,
     input.platform ?? HostProcess.Platform.defaultValue(),
+    filesTrashInstructions,
   );
   const agentFeedback = input.mcpServers === undefined ? "off" : (input.agentFeedback ?? "off");
   const options: ClaudeAgentSdkQueryOptions = {
