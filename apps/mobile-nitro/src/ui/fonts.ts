@@ -70,15 +70,14 @@ function registerAssetOnce(asset: FontAsset | undefined): void {
 }
 
 /** Lazily registers bundled custom fonts with CoreText so native markdown/diff/terminal views resolve them. */
-export function ensureFontsRegistered(fontId: MobileFontId, monoFontId: MobileMonoFontId): void {
+export function ensureFontsRegistered(fontId: MobileFontId): void {
   if (fontId === "dm-sans") {
     registerAssetOnce(dmSansRegular);
     registerAssetOnce(dmSansMedium);
     registerAssetOnce(dmSansBold);
   }
-  if (monoFontId === "meslo") {
-    registerAssetOnce(mesloRegular);
-  }
+  // Registered for every mono font: the native terminal draws Nerd Font icons with it.
+  registerAssetOnce(mesloRegular);
 }
 
 export interface AppearanceTypography {
@@ -102,7 +101,7 @@ export const appearanceTypographyAtom = Atom.make((get): AppearanceTypography =>
   const appearance = resolveAppearance(preferences);
   const fontId = resolveMobileFontId(preferences.fontId, Platform.OS);
   const monoFontId = preferences.monoFontId;
-  ensureFontsRegistered(fontId, monoFontId);
+  ensureFontsRegistered(fontId);
   const key = `${appearance.baseFontSize}:${appearance.codeFontSize}:${appearance.terminalFontSize}:${appearance.codeWordBreak ? 1 : 0}:${fontId}:${monoFontId}`;
   return {
     appearance,
