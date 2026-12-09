@@ -54,6 +54,8 @@ export function markdownLinkPill(label: string): NonNullable<MarkdownLinkEntry["
 
 /** Two `linksJson` arrays as one, `first`'s entries in front; neither is parsed. */
 export function joinLinksJson(first: string, second: string): string {
+  first = first.trim();
+  second = second.trim();
   if (first === "" || /^\s*\[\s*\]\s*$/.test(first)) return second;
   if (second === "" || /^\s*\[\s*\]\s*$/.test(second)) return first;
   return `${first.slice(0, -1)},${second.slice(1)}`;
@@ -125,8 +127,12 @@ const multilineFileLinks = cached((markdown: string) => {
   }
   if (fence !== null) fencedRanges.push([fenceStart, markdown.length]);
 
-  const inFence = (index: number) =>
-    fencedRanges.some(([start, end]) => index >= start && index < end);
+  let fenceIndex = 0;
+  const fenceAt = (index: number) => {
+    while (fencedRanges[fenceIndex] && fencedRanges[fenceIndex]![1] <= index) fenceIndex++;
+    const range = fencedRanges[fenceIndex];
+    return range && range[0] <= index ? range : undefined;
+  };
 
   const collapsedRanges: Array<readonly [number, number]> = [];
   let out = "";
@@ -135,9 +141,9 @@ const multilineFileLinks = cached((markdown: string) => {
   while (pos < markdown.length) {
     const tickStart = markdown.indexOf("`", pos);
     if (tickStart < 0) break;
-    if (inFence(tickStart)) {
-      const range = fencedRanges.find(([start, end]) => tickStart >= start && tickStart < end);
-      pos = range ? range[1] : tickStart + 1;
+    const range = fenceAt(tickStart);
+    if (range) {
+      pos = range[1];
       continue;
     }
     let ticks = 1;
@@ -162,7 +168,7 @@ const multilineFileLinks = cached((markdown: string) => {
     }
     const raw = markdown.slice(tickStart + ticks, close);
     const spanEnd = close + ticks;
-    if (/[\r\n]/.test(raw) && !inFence(close)) {
+    if (/[\r\n]/.test(raw) && !fenceAt(close)) {
       const code = raw.replace(INLINE_CODE_SOURCE_CONTINUATION, " ").trim();
       if (
         isInlineCodeFileLink(code) &&
@@ -501,30 +507,31 @@ interface ParsedImageToken {
   readonly image: MarkdownImage;
 }
 
+function imageLabelEnds(text: string): ReadonlyMap<number, number> {
+  const ends = new Map<number, number>();
+  const stack: number[] = [];
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index];
+    if (char === "\\") index++;
+    else if (char === "[") stack.push(index);
+    else if (char === "]" && stack.length > 0) ends.set(stack.pop()!, index);
+  }
+  return ends;
+}
+
 /** Parses one `![alt](dest "title")` or `![alt][ref]` starting at `start` (where `text[start] === '!'`). */
 function parseMarkdownImageAt(
   text: string,
   start: number,
   definitions: ReadonlyMap<string, string>,
+  labelEnds: ReadonlyMap<number, number>,
 ): ParsedImageToken | null {
   if (text[start] !== "!" || text[start + 1] !== "[") return null;
   if (isEscapedAt(text, start)) return null;
 
-  // Parse alt text inside [...], handling escapes and balanced brackets.
-  let pos = start + 2;
-  let bracketDepth = 1;
-  while (pos < text.length && bracketDepth > 0) {
-    const ch = text[pos]!;
-    if (ch === "\\" && pos + 1 < text.length) {
-      pos += 2;
-      continue;
-    }
-    if (ch === "[") bracketDepth += 1;
-    else if (ch === "]") bracketDepth -= 1;
-    pos += 1;
-  }
-  if (bracketDepth !== 0) return null;
-  const altEnd = pos - 1;
+  const altEnd = labelEnds.get(start + 1);
+  if (altEnd === undefined) return null;
+  let pos = altEnd + 1;
   const rawAlt = text.slice(start + 2, altEnd);
   const alt = unescapeMarkdownText(rawAlt);
 
@@ -691,6 +698,7 @@ function findLineImages(
   lineStart: number,
 ): ReadonlyArray<LineImageToken> {
   const tokens: LineImageToken[] = [];
+  const labelEnds = imageLabelEnds(line);
   let pos = 0;
   while (pos < line.length) {
     const codeEnd = skipCode(lineStart + pos);
@@ -701,7 +709,7 @@ function findLineImages(
     const ch = line[pos]!;
     // Skip linked images [![alt](img)](href): RN keeps linked images inline rather than block slots.
     if (ch === "[" && line[pos + 1] === "!" && line[pos + 2] === "[" && !isEscapedAt(line, pos)) {
-      const inner = parseMarkdownImageAt(line, pos + 1, definitions);
+      const inner = parseMarkdownImageAt(line, pos + 1, definitions, labelEnds);
       if (inner !== null && line[inner.end] === "]" && line[inner.end + 1] === "(") {
         const closeHref = line.indexOf(")", inner.end + 2);
         if (closeHref > inner.end + 1) {
@@ -711,7 +719,7 @@ function findLineImages(
       }
     }
     if (ch === "!" && line[pos + 1] === "[") {
-      const parsed = parseMarkdownImageAt(line, pos, definitions);
+      const parsed = parseMarkdownImageAt(line, pos, definitions, labelEnds);
       if (parsed !== null) {
         tokens.push({ start: parsed.start, end: parsed.end, image: parsed.image });
         pos = parsed.end;
@@ -941,6 +949,7 @@ function rewriteImageUrls(
         : 1);
     if (!line.includes("![") && !/<img(?=[\s/>])/i.test(line)) return line;
 
+    const labelEnds = imageLabelEnds(line);
     let out = "";
     let cursor = 0;
     let pos = 0;
@@ -952,7 +961,7 @@ function rewriteImageUrls(
       }
       const ch = line[pos]!;
       if (ch === "!" && line[pos + 1] === "[") {
-        const parsed = parseMarkdownImageAt(line, pos, definitions);
+        const parsed = parseMarkdownImageAt(line, pos, definitions, labelEnds);
         if (parsed !== null) {
           const decodedUrl =
             parsed.destStart < 0

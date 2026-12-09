@@ -437,6 +437,24 @@ function htmlCodeRanges(content: string, tags: RegExpExecArray[]) {
       fences.push(index);
     }
   }
+  // Inline code can span paragraph lines, but never a blank line or a new block.
+  const inlineBoundaries: number[] = [];
+  let lineOffset = 0;
+  for (const line of content.split(/\r\n|[\r\n]/)) {
+    if (
+      /^[ \t]*(?:$|#{1,6}(?:[ \t]|$)|(?:[-+*]|\d{1,9}[.)])[ \t]|(?:[-*_][ \t]*){3,}$|[-=]+[ \t]*$)/.test(
+        line,
+      )
+    ) {
+      inlineBoundaries.push(lineOffset, lineOffset + line.length);
+    }
+    lineOffset +=
+      line.length +
+      (content[lineOffset + line.length] === "\r" && content[lineOffset + line.length + 1] === "\n"
+        ? 2
+        : 1);
+  }
+  let boundaryIndex = 0;
   const inlineCursors = new Map<number, number>();
   let fenceCursor = 0;
   let tagIndex = 0;
@@ -462,16 +480,23 @@ function htmlCodeRanges(content: string, tags: RegExpExecArray[]) {
     const fenceEnd = fenced ? containerFenceEnd(content, opening, openingLayout) : content.length;
     let closingIndex = -1;
     if (!fenced) {
-      const matches = backticksByLength.get(opener.length);
+      while (
+        inlineBoundaries[boundaryIndex] !== undefined &&
+        inlineBoundaries[boundaryIndex]! <= openerStart
+      )
+        boundaryIndex++;
+      const paragraphEnd = inlineBoundaries[boundaryIndex] ?? content.length;
+      const matches = backticksByLength.get(opener.length) ?? [];
       let cursor = inlineCursors.get(opener.length) ?? 0;
-      while (matches && matches[cursor] !== undefined && matches[cursor]! <= index) {
+      while (matches[cursor] !== undefined && matches[cursor]! <= index) {
         cursor += 1;
       }
       inlineCursors.set(opener.length, cursor);
       while (fences[fenceCursor] !== undefined && fences[fenceCursor]! <= index) fenceCursor += 1;
-      const match = matches?.[cursor];
+      const match = matches[cursor];
       if (
         match !== undefined &&
+        delimiters[match]!.index < paragraphEnd &&
         (fences[fenceCursor] === undefined || match < fences[fenceCursor]!)
       )
         closingIndex = match;

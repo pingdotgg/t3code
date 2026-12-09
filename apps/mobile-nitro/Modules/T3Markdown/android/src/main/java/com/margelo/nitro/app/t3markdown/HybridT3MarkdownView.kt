@@ -1520,8 +1520,11 @@ private constructor(
         val rowStart = markdown.lastIndexOf('\n', textEnd - 1) + 1
         if (isTableRow(markdown, rowStart, textEnd)) {
           val previousEnd = rowStart - 1
-          val previousIsRow = previousEnd > 0 &&
-            isTableRow(markdown, markdown.lastIndexOf('\n', previousEnd - 1) + 1, previousEnd)
+          val previousStart = markdown.lastIndexOf('\n', previousEnd - 1) + 1
+          val previousIsRow = previousEnd > 0 && (
+            isTableRow(markdown, previousStart, previousEnd) ||
+              TABLE_SEP_RE.matches(markdown.substring(previousStart, previousEnd).trim().trimStart('>', ' '))
+            )
           if (!previousIsRow) end = rowStart
         }
       }

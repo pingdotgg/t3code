@@ -34,6 +34,7 @@ function AssetVideoPreview(
   const isBlocked = blocked !== null;
   const [observedState, setState] = useState<AssetUrlState>({ _tag: "Loading" });
   const [pinnedUrl, setPinnedUrl] = useState<string | null>(null);
+  if (isBlocked && pinnedUrl !== null) setPinnedUrl(null);
   const state = blocked ?? observedState;
   const url = isBlocked ? null : pinnedUrl;
   useEffect(() => {

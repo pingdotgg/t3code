@@ -77,6 +77,28 @@ describe("markdownParts", () => {
   });
 
   it("keeps HTML-contained fenced examples literal across blank lines", () => {
+    for (const ending of ["\n", "\r\n", "\r"]) {
+      for (const boundary of ["# Heading", "", "---", "- Item"]) {
+        const source = [
+          "<details>",
+          "Example `",
+          boundary,
+          '<img src="./visible.png">',
+          "Closing `",
+          "</details>",
+        ].join(ending);
+        expect(extractInlineMarkdownImageUrls(source)).toEqual(["./visible.png"]);
+      }
+      const paragraph = [
+        "<details>",
+        "Example `",
+        '<img src="./literal.png">',
+        "Closing `",
+        "</details>",
+      ].join(ending);
+      expect(extractInlineMarkdownImageUrls(paragraph)).toEqual([]);
+    }
+
     {
       const source =
         "Intro\r<details>\n\n- Results\n  Plot\n  | --- |\n  ![Plot](./plot.png)\n\n~~~md\nexample\n~~~";
@@ -154,6 +176,15 @@ describe("markdownParts", () => {
             { url: "t3-video:0:0", destination: url + prepared },
           ]);
         }
+        const caller = ' \n[{"url":"https://example.com","color":"#0096af"}]\n ';
+        expect(JSON.parse(joinLinksJson(android.embeddedLinksJson, caller))).toEqual([
+          ...JSON.parse(android.embeddedLinksJson),
+          ...JSON.parse(caller),
+        ]);
+        expect(JSON.parse(joinLinksJson(caller, android.embeddedLinksJson))).toEqual([
+          ...JSON.parse(caller),
+          ...JSON.parse(android.embeddedLinksJson),
+        ]);
         expect(android.text).toContain("[Demo](<t3-video:0:0>)");
       }
       const collision = nativeMarkdownDocument(
