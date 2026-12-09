@@ -2,6 +2,7 @@ import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contract
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../test/render";
+import { useClosedViewStore } from "../closedViewStore";
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useRightPanelSurfaceClose } from "./useRightPanelSurfaceClose";
@@ -22,6 +23,7 @@ vi.mock("../components/ChatView.logic", () => ({
 }));
 vi.mock("../previewStateStore", () => ({
   useThreadPreviewState: () => ({ sessions: fixture.previewSessions, desktopByTabId: {} }),
+  readThreadPreviewState: () => ({ sessions: fixture.previewSessions, desktopByTabId: {} }),
   setActivePreviewTab: () => {},
   beginPreviewSessionClose: () => {},
   cancelPreviewSessionClose: () => {},
@@ -157,3 +159,27 @@ it.each([
     ).toHaveLength(1);
   },
 );
+
+it("remembers the page a browser reached while close all was confirming", async () => {
+  const { original, Harness, resolve } = setup("all");
+  useClosedViewStore.setState({ entries: [] });
+  useRightPanelStore.getState().openBrowser(original, "tab-1");
+  const page = (url: string) => ({
+    threadId: original.threadId,
+    tabId: "tab-1",
+    navStatus: { _tag: "Success", url, title: url },
+    canGoBack: false,
+    canGoForward: false,
+    updatedAt: "2026-12-09T00:00:00.000Z",
+  });
+  fixture.previewSessions = { "tab-1": page("http://localhost:3000/before") };
+  await using screen = await render(<Harness threadRef={original} />);
+  await screen.getByRole("button").click();
+  fixture.previewSessions = { "tab-1": page("http://localhost:3000/after") };
+  await act(async () => {
+    resolve(true);
+  });
+  expect(useClosedViewStore.getState().entries).toMatchObject([
+    { kind: "browser", snapshot: { navStatus: { url: "http://localhost:3000/after" } } },
+  ]);
+});
