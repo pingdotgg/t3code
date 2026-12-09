@@ -23205,5 +23205,15 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % usado entre ", ["accounts"], " cuentas"],
   "39b83a62239554fc": "Restablecer la dirección de las barras de límites de uso al valor predeterminado",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"]
+  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"],
+  "cb6e80b32c4159b4": "En cola",
+  "a49146194dd37d55": "Espera a que termine el turno actual y luego inicia un turno nuevo.",
+  "db00c929f2ff47c0": "Redirigir o iniciar",
+  "8f978068b714399f": "Redirige el turno actual cuando puede recibir nuevas instrucciones. Si no, funciona como «En cola», que inicia un turno nuevo cuando el hilo está inactivo.",
+  "59d9c903ef654530": "Solo redirigir",
+  "2749811b5f261fac": "Redirige el turno actual, como al redirigir desde el cuadro de mensaje. Si no hay ningún turno que redirigir, no se envía nada y la ejecución falla. La primera ejecución inicia el hilo.",
+  "0b6bdf8ad971a35b": "Reiniciar",
+  "4a48d9f96b887c5c": "Detiene el turno actual y empieza de nuevo con este prompt, como al reiniciar desde el cuadro de mensaje. Si no hay ningún turno que reiniciar, no se envía nada y la ejecución falla. La primera ejecución inicia el hilo.",
+  "7434809c62781474": "En cola",
+  "bbf04c5214fca9bb": "Entrega"
 }

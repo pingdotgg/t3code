@@ -24838,5 +24838,15 @@
   "ca834f7ebabb9f37": [["label"], ": wykorzystano ", ["used"], "% na ", ["accounts"], " kontach"],
   "39b83a62239554fc": "Zresetuj kierunek pasków limitów użycia do domyślnego",
   "1d28859f957f9a4b": "Wykorzystano",
-  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"]
+  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"],
+  "cb6e80b32c4159b4": "Kolejkuj",
+  "a49146194dd37d55": "Czeka na zakończenie bieżącej tury, a potem rozpoczyna nową turę.",
+  "db00c929f2ff47c0": "Steruj lub rozpocznij",
+  "8f978068b714399f": "Steruje bieżącą turą, gdy może ona przyjąć nowe dane. W przeciwnym razie działa jak Kolejkuj, czyli rozpoczyna nową turę, gdy wątek jest bezczynny.",
+  "59d9c903ef654530": "Tylko steruj",
+  "2749811b5f261fac": "Steruje bieżącą turą, tak jak sterowanie z kompozytora. Gdy nie ma tury do sterowania, nic nie zostaje wysłane, a uruchomienie kończy się niepowodzeniem. Pierwsze uruchomienie rozpoczyna wątek.",
+  "0b6bdf8ad971a35b": "Uruchom ponownie",
+  "4a48d9f96b887c5c": "Zatrzymuje bieżącą turę i zaczyna od nowa z tym promptem, tak jak ponowne uruchomienie z kompozytora. Gdy nie ma tury do ponownego uruchomienia, nic nie zostaje wysłane, a uruchomienie kończy się niepowodzeniem. Pierwsze uruchomienie rozpoczyna wątek.",
+  "7434809c62781474": "W kolejce",
+  "bbf04c5214fca9bb": "Dostarczanie"
 }

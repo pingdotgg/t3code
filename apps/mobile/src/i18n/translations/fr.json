@@ -14145,5 +14145,14 @@
       "v": "v"
     },
     " % utilisé à ce stade"
-  ]
+  ],
+  "bbf04c5214fca9bb": "Envoi",
+  "cb6e80b32c4159b4": "File d’attente",
+  "a49146194dd37d55": "Attend la fin du tour en cours, puis démarre un nouveau tour.",
+  "db00c929f2ff47c0": "Réorienter ou démarrer",
+  "8f978068b714399f": "Réoriente le tour en cours lorsqu’il peut recevoir de nouvelles instructions. Sinon, fonctionne comme « File d’attente », qui démarre un nouveau tour lorsque le fil est inactif.",
+  "59d9c903ef654530": "Réorienter uniquement",
+  "2749811b5f261fac": "Réoriente le tour en cours, comme une réorientation depuis la zone de saisie. S’il n’y a aucun tour à réorienter, rien n’est envoyé et l’exécution échoue. La première exécution démarre le fil.",
+  "0b6bdf8ad971a35b": "Redémarrer",
+  "4a48d9f96b887c5c": "Arrête le tour en cours et recommence avec ce prompt, comme un redémarrage depuis la zone de saisie. S’il n’y a aucun tour à redémarrer, rien n’est envoyé et l’exécution échoue. La première exécution démarre le fil."
 }
