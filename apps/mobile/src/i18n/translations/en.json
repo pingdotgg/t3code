@@ -13783,5 +13783,6 @@
   "2d650bc66d6bd19d": "Voice transcription does not support this language.",
   "3f7ea66514384614": "Dictation language",
   "a104573531035ff1": "Device language",
-  "d2289acf43e749e1": "Voice input transcribes on this device. The first use of a language downloads it."
+  "d2289acf43e749e1": "Voice input transcribes on this device. The first use of a language downloads it.",
+  "23c17a1cc75ca487": "dictation language"
 }
