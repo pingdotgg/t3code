@@ -12,7 +12,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     var onOpenURL: ((URL) -> Void)?
     var fileMenu: ((URL) -> UIMenu?)?
     var onSelectItem: ((TimelineItem) -> Void)?
-    var onRetry: ((TimelineItem) -> Void)?
+    var retryAction: ((TimelineItem) -> UIAction?)?
     var canRewind: ((TimelineItem) -> Bool)?
     var onRewind: ((TimelineItem) -> Void)?
     var onOpenAttachment: ((JSON, [JSON]) -> Void)?
@@ -1038,9 +1038,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
                     present(sheet, animated: true)
                 })
             }
-            if item.status == "failed", let retry = self?.onRetry {
-                actions.append(UIAction(title: String(localized: "Retry"), image: UIImage(systemName: "arrow.clockwise")) { _ in retry(item) })
-            }
+            if let action = self?.retryAction?(item) { actions.append(action) }
             if let action = self?.forkAction?(item) { actions.append(action) }
             if item.kind == .user, self?.canRewind?(item) == true, let rewind = self?.onRewind {
                 actions.append(UIAction(title: String(localized: "Edit from here"), image: UIImage(systemName: "arrow.uturn.backward")) { _ in rewind(item) })

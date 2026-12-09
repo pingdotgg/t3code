@@ -10,9 +10,14 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
     let data: WorkspaceData
     private(set) var thread: ThreadSummary?
     var reviewOrigin: ReviewItem?
+    var mergingBack = false
     var threadID: String? { thread?.id }
     var cwd: String {
-        if let thread { return thread.worktreePath ?? project.workspaceRoot }
+        if let thread {
+            // A scratch chat can move before the new project reaches the inbox.
+            if thread.projectId != project.id, let directory = composer.cwd { return directory }
+            return thread.worktreePath ?? project.workspaceRoot
+        }
         return composer.selectedWorkspace?["worktreePath"].string ?? project.workspaceRoot
     }
     var canWrite: Bool { workspace?.canWrite == true }
@@ -27,7 +32,7 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
         return state != "departing" && state != "departed"
     }
     var activeSubscription: RPCSubscription? {
-        guard let workspace, workspace.shellReady, let source = detail?.subscription,
+        guard let workspace, workspace.shellReady, thread?.projectId == project.id, let source = detail?.subscription,
               source.socketID == workspace.socketID else { return nil }
         return source
     }
@@ -524,10 +529,7 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
             AttachmentPreview.present(item, siblings: siblings, rpc: rpc, machine: machineName, from: self)
         }
         prompts.onRedirectChange = { [weak self] in self?.refreshComposer() }
-        timeline.onRetry = { [weak self] item in
-            guard let self, let previous = detail?.items.last(where: { $0.kind == .user && $0.runId == item.runId }) else { return }
-            insert(previous.text)
-        }
+        timeline.retryAction = { [weak self] item in self?.retryAction(item) }
         prompts.upload = { [rpc] in try await ComposerAttachment.upload($0, rpc: rpc) }
         prompts.onImplementPlan = { [weak self] threadID, planID, text in
             guard let self, let thread, thread.id == threadID, let commands = liveCommands else { throw WorkspaceError.unavailable }
@@ -715,15 +717,18 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
     private func apply(_ next: ThreadDetail) {
         let old = detail
         let wasWritable = canCompose
+        let moved = thread?.projectId != next.thread.projectId
+        if next.isCached, moved { return }
         detail = next
         thread = next.thread
+        if moved, let destination = workspace?.project(next.thread.projectId) { project = destination }
         let subscriptionChanged = old?.subscription != next.subscription
-        if subscriptionChanged || old?.isCached != next.isCached { updateBanner() }
+        if moved || subscriptionChanged || old?.isCached != next.isCached { updateBanner() }
         let runningChanged = old?.thread.isRunning != next.thread.isRunning
-        if subscriptionChanged || runningChanged || old?.thread.title != next.thread.title || old?.thread.branch != next.thread.branch {
+        if moved || subscriptionChanged || runningChanged || old?.thread.title != next.thread.title || old?.thread.branch != next.thread.branch {
             updateHeading()
         }
-        if subscriptionChanged || wasWritable != canCompose || runningChanged || old?.stopRequest != next.stopRequest ||
+        if moved || subscriptionChanged || wasWritable != canCompose || runningChanged || old?.stopRequest != next.stopRequest ||
             old?.supportsSteer != next.supportsSteer || old?.isCached != next.isCached ||
             old?.thread.modelSelection != next.thread.modelSelection || old?.thread.runtimeMode != next.thread.runtimeMode ||
             old?.thread.interactionMode != next.thread.interactionMode || old?.thread.archivedAt != next.thread.archivedAt ||
@@ -859,9 +864,10 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     func updateProject() {
-        if let value = workspace?.project(project.id), project != value {
+        if let value = workspace?.project(thread?.projectId ?? project.id), project != value {
             project = value
             updateHeading()
+            if isViewLoaded { updateBanner() }
         }
         // A draft stays readable when its project disappears. Refresh Send
         // even if the same project returns without any changes.

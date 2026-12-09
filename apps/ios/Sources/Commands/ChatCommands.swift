@@ -238,6 +238,14 @@ struct ChatCommands: Sendable {
         try await dispatch("queue.resume", threadID)
     }
 
+    func startQueued(threadID: String, runID: String) async throws {
+        try await dispatch("queued-run.start", threadID, ["runId": .string(runID)])
+    }
+
+    func retryPreparation(threadID: String, runID: String) async throws {
+        try await dispatch("prepared-run.retry", threadID, ["runId": .string(runID)])
+    }
+
     func steerQueued(threadID: String, runID: String, targetRunID: String) async throws {
         try await dispatch("queued-message.promote-to-steer", threadID,
                            ["queuedRunId": .string(runID), "targetRunId": .string(targetRunID)])

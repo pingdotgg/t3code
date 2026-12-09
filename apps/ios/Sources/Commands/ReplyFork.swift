@@ -38,3 +38,39 @@ struct ReplyFork: Sendable {
         })
     }
 }
+
+struct ThreadMergeBack: Equatable, Sendable {
+    let source: String
+    let target: String
+    let run: String
+
+    init?(_ detail: ThreadDetail) {
+        let thread = detail.thread
+        guard !detail.isCached, thread.raw["lineage"]["relationshipToParent"] == "fork",
+              let parent = thread.parentThreadId, parent != thread.id else { return nil }
+        let fork = thread.raw["forkedFrom"]
+        guard fork["type"] != "run" || fork["threadId"].string == parent else { return nil }
+        // A waiting run has finished its provider turn. A newer active turn blocks
+        // merging older history, but a queued or failed one does not.
+        let latest = detail.rewindRuns.values.lazy.filter { run in
+            switch run["status"].string {
+            case "preparing", "starting", "running", "waiting", "completed": true
+            default: false
+            }
+        }.max { ($0["ordinal"].int ?? -1) < ($1["ordinal"].int ?? -1) }
+        guard let latest, latest["status"] == "waiting" || latest["status"] == "completed",
+              let id = latest["id"].string else { return nil }
+        source = thread.id
+        target = parent
+        run = id
+    }
+
+    var command: JSON {
+        [
+            "type": "thread.merge_back", "commandId": .string(UUID().uuidString),
+            "createdBy": "user", "creationSource": "mobile",
+            "sourceThreadId": .string(source), "targetThreadId": .string(target),
+            "sourcePoint": ["type": "run", "runId": .string(run)]
+        ]
+    }
+}

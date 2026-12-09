@@ -82,6 +82,7 @@ extension ChatController {
             })
         }
         if showingCache { return items + [common] }
+        if let retry = setupRetryAction() { items.insert(retry, at: 0) }
         var threads: [UIMenuElement] = []
         if let thread {
             if workspace.canStartOnSameCheckout(thread) {
@@ -116,6 +117,10 @@ extension ChatController {
                 threads.append(UIAction(title: String(localized: "Start side chat"), image: UIImage(systemName: "bubble.left")) { [weak self] _ in
                     self?.fork(thread.id, sideChat: true)
                 })
+                if let merge = mergeBackAction() { threads.append(merge) }
+                if let promote = workspace.scratchProjectAction(thread, from: self, current: { [weak self] in self?.thread }) {
+                    threads.append(promote)
+                }
                 threads.append(UIAction(title: thread.isPinned ? String(localized: "Unpin") : String(localized: "Pin"), image: UIImage(systemName: thread.isPinned ? "pin.slash" : "pin")) { [weak self] _ in
                     self?.performAction { try await self?.workspace?.pin(thread, pinned: !thread.isPinned) }
                 })
@@ -179,7 +184,7 @@ extension ChatController {
                 performAction { [weak self] in
                     let name = paths.full.split { $0 == "/" || $0 == "\\" }.last.map(String.init) ?? relative
                     let asset = try await AttachmentPreview.download(files.resource(path: relative), name: name, mime: nil, rpc: files.rpc)
-                    guard let self, workspace?.chat === self, viewIfLoaded?.window != nil,
+                    guard let self, workspace?.chat === self, isChatVisible,
                           cwd.utf8.elementsEqual(directory.utf8), presentedViewController == nil else { return }
                     asset.share(from: self, anchor: nil)
                 }
@@ -305,35 +310,97 @@ extension ChatController {
         }
     }
 
+    private func mergeBackAction() -> UIAction? {
+        guard canCompose, !composer.isRewinding, let subscription = activeSubscription, let detail,
+              let merge = ThreadMergeBack(detail), merge.source == threadID else { return nil }
+        let title = String(localized: "Merge back to source")
+        return UIAction(title: title, subtitle: String(localized: "Bring this thread's latest turn into its source"),
+                        image: UIImage(systemName: "arrow.triangle.merge"), attributes: mergingBack ? .disabled : []) { [weak self] _ in
+            self?.performAction { [weak self] in
+                guard let self, !mergingBack else { return }
+                mergingBack = true
+                defer { mergingBack = false }
+                guard let latest = await data.liveThread(merge.source, on: subscription),
+                      activeSubscription == subscription else { throw RPCSubscription.changed }
+                guard workspace?.chat === self, isChatVisible, threadID == merge.source else { return }
+                guard canCompose, !composer.isRewinding, ThreadMergeBack(latest) == merge else {
+                    throw RPCError(String(localized: "The thread changed. Select \(title) again when the thread is idle."))
+                }
+                _ = try await rpc.call("orchestration.dispatchCommand", merge.command, whileActive: subscription)
+                guard workspace?.chat === self, isChatVisible, activeSubscription == subscription else { return }
+                workspace?.openThread(merge.target)
+            }
+        }
+    }
+
+    func retryAction(_ item: TimelineItem) -> UIAction? {
+        guard let runID = item.runId, canCompose else { return nil }
+        if item.isPreparationStep || item.isPreparationFailure || item.raw["type"] == "run_interrupt_result" {
+            return setupRetryAction(for: runID)
+        }
+        guard item.status == "failed", let previous = detail?.items.last(where: { $0.kind == .user && $0.runId == runID }) else { return nil }
+        return UIAction(title: String(localized: "Retry"), image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
+            self?.insert(previous.text)
+        }
+    }
+
+    private func setupRetryAction(for runID: String? = nil) -> UIAction? {
+        guard canCompose, !composer.isRewinding, let commands = liveCommands, let detail,
+              let target = detail.retryableSetup(for: runID) else { return nil }
+        let id = detail.thread.id
+        return UIAction(title: String(localized: "Retry setup"), image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
+            guard let self, canCompose, !composer.isRewinding, activeSubscription == commands.subscription,
+                  threadID == id, self.detail?.retryableSetup(for: runID) == target else { return }
+            performAction { try await commands.retryPreparation(threadID: id, runID: target) }
+        }
+    }
+
     func updateQueue(_ button: UIButton, detail: ThreadDetail) {
         button.isHidden = detail.queuedRuns.isEmpty || !canCompose
         button.isEnabled = liveCommands != nil
-        guard let commands = liveCommands else { return }
+        guard button.isEnabled else { return }
         composer.updateQueuedRuns(detail.queuedRuns)
         guard !button.isHidden else { return }
-        let id = detail.thread.id
         var config = UIButton.Configuration.plain()
         config.image = UIImage(systemName: "list.number")
         config.imagePadding = 8
         config.title = String(localized: "\(detail.queuedRuns.count) queued")
         button.configuration = config
+        if button.menu == nil {
+            button.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
+                done(self?.queueActions() ?? [])
+            }])
+        }
+    }
+
+    private func queueActions() -> [UIMenuElement] {
+        guard canCompose, let commands = liveCommands, let detail else { return [] }
+        let id = detail.thread.id
+        let canStart = !composer.isRewinding && detail.canStartQueuedRun
         var entries: [UIMenuElement] = []
-        if !detail.thread.isRunning {
+        if canStart, composer.editingQueuedRunID == nil, detail.queuedRuns.contains(where: { $0["queueHeld"] == true }) {
             entries.append(UIAction(title: String(localized: "Resume queue"), image: UIImage(systemName: "play")) { [weak self, commands] _ in
-                self?.performAction { try await commands.resumeQueue(threadID: id) }
+                self?.startQueue(commands, threadID: id)
             })
+        } else if let retry = setupRetryAction() {
+            entries.append(retry)
         }
         for run in detail.queuedRuns {
             guard let runID = run["id"].string else { continue }
             let item = detail.queuedItems.first { $0["runId"].string == runID }
-            let text = item?["text"].string ?? ""
+            let text = item?["context"]["guest"]["text"].string ?? item?["text"].string ?? ""
+            let editing = composer.editingQueuedRunID == runID
             var actions: [UIMenuElement] = []
-            if let active = detail.thread.activeRunId, detail.supportsSteer {
+            if canStart, !editing {
+                actions.append(UIAction(title: String(localized: "Send now"), image: UIImage(systemName: "arrow.up.circle")) { [weak self] _ in
+                    self?.startQueue(commands, threadID: id, run: run, item: item)
+                })
+            } else if !editing, let active = detail.thread.activeRunId, detail.supportsSteer {
                 actions.append(UIAction(title: String(localized: "Steer now"), image: UIImage(systemName: "arrow.turn.left.up")) { [weak self, commands] _ in
                     self?.performAction { try await commands.steerQueued(threadID: id, runID: runID, targetRunID: active) }
                 })
             }
-            if let item {
+            if !editing, let item, item["context"]["guest"] == .null {
                 actions.append(UIAction(title: String(localized: "Edit"), image: UIImage(systemName: "pencil")) { [weak self] _ in
                     self?.composer.editQueued(run: run, item: item)
                 })
@@ -343,9 +410,133 @@ extension ChatController {
             })
             entries.append(UIMenu(title: text.isEmpty ? String(localized: "Queued message") : String(text.prefix(80)), children: actions))
         }
-        button.menu = UIMenu(children: entries)
+        return entries
     }
 
+    private func startQueue(_ commands: ChatCommands, threadID id: String, run: JSON? = nil, item: JSON? = nil) {
+        performAction { [weak self] in
+            guard let self, threadID == id, activeSubscription == commands.subscription else { return }
+            let directory = cwd
+            // The directory can be restored without a thread event. Only recheck a reported failure.
+            if let row = workspace?.snapshot.threads.first(where: { $0.id == id }),
+               row.raw["lastErrorCode"] == "t3_workspace_missing", environment.permissions.contains("filesystem:read"),
+               let metadata = try? await rpc.call("filesystem.getMetadata", ["paths": [.string(directory)]], whileActive: commands.subscription),
+               metadata["entries"][0]["kind"] != "directory" {
+                throw RPCError(row.raw["lastError"].string ?? WorkspaceError.unavailable.localizedDescription)
+            }
+            let changed = RPCError(String(localized: "The chat changed. Select the message again."))
+            guard canCompose, !composer.isRewinding, threadID == id, activeSubscription == commands.subscription,
+                  directory.utf8.elementsEqual(cwd.utf8), let detail, detail.canStartQueuedRun else { throw changed }
+            if let run {
+                guard let runID = run["id"].string, composer.editingQueuedRunID != runID, detail.queuedRuns.contains(run),
+                      detail.queuedItems.first(where: { $0["runId"].string == runID }) == item else { throw changed }
+                try await commands.startQueued(threadID: id, runID: runID)
+            } else {
+                guard composer.editingQueuedRunID == nil, detail.queuedRuns.contains(where: { $0["queueHeld"] == true }) else { throw changed }
+                try await commands.resumeQueue(threadID: id)
+            }
+        }
+    }
+}
+
+extension WorkspaceController {
+    func scratchProjectAction(_ thread: ThreadSummary, from presenter: UIViewController,
+                              current: @escaping () -> ThreadSummary?) -> UIAction? {
+        guard let socketID, let folder = scratchFolder(for: thread) else { return nil }
+        let chat = presenter as? ChatController
+        let subscription = chat?.activeSubscription
+        if let chat, subscription == nil || !chat.canCompose || chat.composer.isRewinding { return nil }
+        let enabled = !promotingScratchThread && (chat?.detail?.canMoveProject ?? !thread.isRunning)
+        let title = String(localized: "Turn into project")
+        return UIAction(title: title, image: UIImage(systemName: "folder.badge.plus"),
+                        attributes: enabled ? [] : .disabled) { [weak self, weak presenter] _ in
+            presenter?.performAction { [weak self, weak presenter] in
+                guard let self, let presenter, !promotingScratchThread else { return }
+                promotingScratchThread = true
+                defer { promotingScratchThread = false }
+                let latest: ThreadSummary
+                if let subscription {
+                    guard let detail = await data.liveThread(thread.id, on: subscription),
+                          let chat = presenter as? ChatController, chat.activeSubscription == subscription else {
+                        throw RPCSubscription.changed
+                    }
+                    guard self.chat === chat, chat.isChatVisible else { return }
+                    guard chat.canCompose, !chat.composer.isRewinding, detail.canMoveProject else {
+                        throw WorkspaceError.unavailable
+                    }
+                    latest = detail.thread
+                } else {
+                    latest = try await data.lookupThread(thread.id)
+                }
+                guard presenter.viewIfLoaded?.window != nil, self.socketID == socketID else { throw RPCSubscription.changed }
+                guard let row = current(), row.id == thread.id, row.projectId == thread.projectId,
+                      row.worktreePath?.utf8.elementsEqual(folder.utf8) == true,
+                      latest.id == thread.id, latest.projectId == thread.projectId, !latest.isRunning,
+                      scratchFolder(for: latest)?.utf8.elementsEqual(folder.utf8) == true else {
+                    throw RPCError(String(localized: "The thread changed. Select \(title) again when the thread is idle."))
+                }
+                UIImpactFeedbackGenerator(style: .light, view: presenter.view).impactOccurred()
+                try await rpc.promoteScratchThread(thread.id, on: socketID, subscription: subscription)
+            }
+        }
+    }
+
+    private func scratchFolder(for thread: ThreadSummary) -> String? {
+        guard canOperate, catalogReady, let catalog, catalog.supportsProjectFromScratch,
+              let project = project(thread.projectId), project.isScratch(root: catalog.scratchWorkspaceRoot),
+              let folder = thread.worktreePath, !folder.isEmpty else { return nil }
+        return folder
+    }
+}
+
+private extension RPCClient {
+    func promoteScratchThread(_ id: String, on socket: Int, subscription: RPCSubscription?) async throws {
+        guard connectedSocketID == socket else { throw RPCSubscription.changed }
+        _ = try await call("projects.createFromThread", ["threadId": .string(id)], whileActive: subscription)
+    }
+}
+
+private extension TimelineItem {
+    var isPreparationStep: Bool { raw["type"] == "command_execution" && raw["input"] == "Preparing workspace" }
+    var isPreparationFailure: Bool { raw["type"] == "error" && raw["failure"]["code"] == "workspace_preparation_failed" }
+}
+
+extension ThreadDetail {
+    var canMoveProject: Bool {
+        !isCached && pendingRequests.isEmpty && !rewindRuns.values.contains {
+            ThreadSummary.liveStatuses.contains($0["status"].string ?? "")
+        }
+    }
+
+    private func needsPreparedCheckout(_ run: JSON) -> Bool {
+        let strategy = run["workspacePreparation"]
+        return strategy["type"] == "worktree" || (strategy["type"] == "root" && strategy["expectedBranch"].string != nil)
+    }
+
+    private var canStartRun: Bool {
+        !isCached && !thread.isRunning && thread.activeRunId == nil && thread.archivedAt == nil && thread.raw["deletedAt"] == .null
+    }
+
+    var canStartQueuedRun: Bool {
+        // Failed setup must not send a queued message in a different checkout.
+        canStartRun && (thread.worktreePath != nil || !rewindRuns.values.contains { run in
+            needsPreparedCheckout(run) && run["startedAt"] == .null &&
+                (run["status"] == "failed" || run["status"] == "interrupted")
+        })
+    }
+
+    func retryableSetup(for runID: String? = nil) -> String? {
+        guard canStartRun else { return nil }
+        // The thread menu must not offer an old setup error after later turns have run.
+        let target = runID ?? rewindRuns.lazy.filter { $0.value["status"] != "queued" }
+            .max { ($0.value["ordinal"].int ?? 0) < ($1.value["ordinal"].int ?? 0) }?.key
+        guard let id = target, let run = rewindRuns[id], run["workspacePreparation"] != .null else { return nil }
+        if run["status"] == "failed",
+           items.contains(where: { $0.runId == id && $0.status == "failed" && $0.isPreparationFailure }) { return id }
+        if run["status"] == "interrupted", run["startedAt"] == .null, needsPreparedCheckout(run),
+           items.contains(where: { $0.runId == id && $0.status == "interrupted" && $0.isPreparationStep }) { return id }
+        return nil
+    }
 }
 
 struct WorkspaceLink: Equatable {

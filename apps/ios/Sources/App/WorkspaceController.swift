@@ -33,6 +33,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     var inbox: MachinesViewController? { primaryNavigation.viewControllers.first as? MachinesViewController }
     private(set) var inboxDestination: ThreadDestination?
     private var incomingChat: ChatController?
+    var promotingScratchThread = false
 
     // The shared inbox moves with the window root. Attach it before pushing
     // the selected chat, including when this machine last showed another chat.
