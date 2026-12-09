@@ -2197,7 +2197,9 @@ describe("MessagesTimeline citations", () => {
     const cite = page.getByRole("button", { name: "Cite selection in composer" });
     await expect.element(cite).toBeVisible();
     const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
-    await userEvent.keyboard(`{${mod}>}'{/${mod}}`);
+    await userEvent.keyboard(`{${mod}>}c{/${mod}}`);
+    expect(onCiteAssistantText).not.toHaveBeenCalled();
+    await userEvent.keyboard("c");
     expect(onCiteAssistantText).toHaveBeenCalledOnce();
     expect(onCiteAssistantText).toHaveBeenCalledWith(
       expect.objectContaining({ text }),
