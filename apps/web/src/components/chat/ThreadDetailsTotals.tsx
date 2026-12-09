@@ -4,6 +4,8 @@ import { keptProviderTurns } from "@t3tools/client-runtime/state/context-window"
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useEffect, useState, type ReactNode } from "react";
 
+import { ChevronDownIcon } from "lucide-react";
+
 import { cn } from "../../lib/utils";
 import { useChildThreadInputs, useQuietThreadProjection } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
@@ -460,14 +462,30 @@ function AgentBreakdown({
   readonly prices: PriceTable | null;
 }) {
   const gt = useGT();
+  const [expanded, setExpanded] = useState(false);
   const hasOther = totals.otherInputTokens + totals.otherOutputTokens > 0;
   if (!hasOther && subagents.length === 0) return null;
   const total = totalUsd;
   const mainUsd = cost ? cost.usd - cost.otherUsd : 0;
+  const agentCount = 1 + (hasOther ? 1 : 0) + subagents.length;
   return (
     <div className="border-t border-border/50 pt-2.5">
-      <Label>{gt`Agents`}</Label>
-      <div className="flex flex-col gap-2">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}
+        className="-mx-1 flex w-[calc(100%+0.5rem)] items-center gap-2 rounded-md px-1 py-0.5 text-left text-2xs font-medium text-muted-foreground select-none hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none"
+      >
+        <span className="flex-1">{gt`Agents`}</span>
+        <span className="font-normal tabular-nums">{agentCount}</span>
+        <span className="text-xs font-normal text-foreground tabular-nums">{formatUsd(total)}</span>
+        <ChevronDownIcon
+          aria-hidden
+          className={cn("size-3.5 shrink-0 transition-transform", !expanded && "-rotate-90")}
+        />
+      </button>
+      {/* Rows stay mounted while collapsed: they hand their totals to the spend figure above. */}
+      <div className={cn("mt-2 flex flex-col gap-2", !expanded && "hidden")}>
         <CostRow
           name={gt`This agent`}
           detail={gt`${{ count: compact.format(totals.totalTokens - totals.otherInputTokens - totals.otherOutputTokens) }} tok`}
@@ -477,8 +495,8 @@ function AgentBreakdown({
         />
         {hasOther ? (
           <CostRow
-            name={gt`Subagents`}
-            hint={gt`Subagents and compaction, priced at this thread's average rate`}
+            name={gt`Inline subagents`}
+            hint={gt`Subagents and compaction the provider ran inside this thread's own turns. It reports only token totals, so they are priced at this thread's average rate.`}
             detail={gt`${{ count: compact.format(totals.otherInputTokens + totals.otherOutputTokens) }} tok`}
             usd={cost?.otherUsd ?? 0}
             share={total > 0 && cost ? (cost.otherUsd / total) * 100 : 0}
