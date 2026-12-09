@@ -160,3 +160,38 @@ describe("buildPendingUserInputAnswers", () => {
     ).toBeNull();
   });
 });
+
+describe("multi-select questions with a typed note", () => {
+  const areasQuestion = {
+    id: "areas",
+    header: "Areas",
+    question: "Which areas should the test cover?",
+    options: [
+      { label: "Responsive", description: "Viewport sizes" },
+      { label: "Design system", description: "Shared components" },
+      { label: "Accessibility", description: "Keyboard and screen readers" },
+    ],
+    multiSelect: true,
+  } as const;
+
+  it("keeps the ticked options and the typed text in the draft, in either order", () => {
+    let draft = togglePendingUserInputOptionSelection(areasQuestion, undefined, "Responsive");
+    draft = togglePendingUserInputOptionSelection(areasQuestion, draft, "Design system");
+    draft = setPendingUserInputCustomAnswer(areasQuestion, draft, "test RTL text too");
+
+    expect(isPendingUserInputOptionSelected(areasQuestion, draft, "Responsive")).toBe(true);
+    expect(isPendingUserInputOptionSelected(areasQuestion, draft, "Design system")).toBe(true);
+
+    draft = togglePendingUserInputOptionSelection(areasQuestion, draft, "Accessibility");
+    expect(draft.customAnswer).toBe("test RTL text too");
+  });
+
+  it("submits the ticked options when text is also typed", () => {
+    expect(
+      resolvePendingUserInputAnswer(areasQuestion, {
+        selectedOptionValues: ["Responsive", "Design system"],
+        customAnswer: "test RTL text too",
+      }),
+    ).toEqual(expect.arrayContaining(["Responsive", "Design system"]));
+  });
+});
