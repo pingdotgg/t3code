@@ -206,11 +206,13 @@ export function collectExternalUsageLinks(
           provider.displayName ?? provider.instanceId,
           presentation.entry.target.label,
         );
-        links.set(external.url, {
+        const key = `${provider.driver}\0${external.url}`;
+        const existing = links.get(key);
+        links.set(key, {
           ...external,
           driver: provider.driver,
-          message: provider.usageLimits?.unavailable?.message,
-          accounts: [...new Set([...(links.get(external.url)?.accounts ?? []), account])],
+          message: existing?.message ?? provider.usageLimits?.unavailable?.message,
+          accounts: [...new Set([...(existing?.accounts ?? []), account])],
         });
       }
     }

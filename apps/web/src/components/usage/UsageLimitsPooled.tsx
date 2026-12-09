@@ -651,8 +651,8 @@ type ExternalUsageLink = ReturnType<typeof collectExternalUsageLinks>[number];
 function ExternalUsageMessage({ link }: { readonly link: ExternalUsageLink }) {
   return link.url === CHATGPT_USAGE_URL ? (
     <T>
-      T3 Code cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use an
-      existing Codex CLI login to see limits here.
+      T3 Code cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex
+      CLI subscription login to see limits here.
     </T>
   ) : (
     (link.message ?? null)
@@ -683,7 +683,13 @@ function ExternalUsageInfo({ link }: { readonly link: ExternalUsageLink }) {
       >
         <InfoIcon className="size-3.5" />
       </PopoverTrigger>
-      <PopoverPopup side="bottom" align="start" width="md" padding="compact">
+      <PopoverPopup
+        side="bottom"
+        align="start"
+        width="md"
+        padding="compact"
+        aria-label={link.label}
+      >
         <div className="flex flex-col items-start gap-1.5 text-xs">
           <p className="text-foreground">
             <ExternalUsageMessage link={link} />
@@ -725,7 +731,7 @@ function PoolSection({
           {label}
         </h2>
         {links.map((link) => (
-          <ExternalUsageInfo key={link.url} link={link} />
+          <ExternalUsageInfo key={`${link.driver}:${link.url}`} link={link} />
         ))}
       </div>
       {windows.map((window) => {
@@ -825,7 +831,7 @@ export function UsageLimitsPooled({
       ))}
       {unplacedLinks.map((link) => (
         <section
-          key={link.url}
+          key={`${link.driver}:${link.url}`}
           className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4"
         >
           <div className="flex min-w-0 flex-1 items-center gap-3">

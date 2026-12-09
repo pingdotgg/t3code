@@ -10,6 +10,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   type LimitAccount,
+  collectExternalUsageLinks,
   collectProviderUsageLimits,
   sameUsageLimitCommandCoverage,
   withUsageLimitsCommands,
@@ -1223,5 +1224,75 @@ describe("sameUsageLimitCommandCoverage", () => {
     ];
     expect(sameUsageLimitCommandCoverage(withCodex, withCodexLater)).toBe(true);
     expect(sameUsageLimitCommandCoverage(withCodex, [{ ...base, accounts: [] }])).toBe(false);
+  });
+});
+
+describe("collectExternalUsageLinks", () => {
+  it("groups accounts by driver and URL without merging distinct drivers sharing a URL", () => {
+    const sharedUrl = "https://example.com/usage";
+    const codexA = provider({
+      instanceId: ProviderInstanceId.make("codex-a"),
+      displayName: "ChatGPT A",
+      usageLimits: {
+        checkedAt: "2026-09-03T11:00:00.000Z",
+        windows: [],
+        unavailable: { reason: "unsupported", message: "Codex notice" },
+        externalUsage: { label: "Shared usage", url: sharedUrl },
+      },
+    });
+    const codexB = provider({
+      instanceId: ProviderInstanceId.make("codex-b"),
+      displayName: "ChatGPT B",
+      usageLimits: {
+        checkedAt: "2026-09-03T11:00:00.000Z",
+        windows: [],
+        externalUsage: { label: "Shared usage", url: sharedUrl },
+      },
+    });
+    const claude = provider({
+      instanceId: ProviderInstanceId.make("claude-a"),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      displayName: "Claude A",
+      usageLimits: {
+        checkedAt: "2026-09-03T11:00:00.000Z",
+        windows: [],
+        unavailable: { reason: "unsupported", message: "Claude notice" },
+        externalUsage: { label: "Shared usage", url: sharedUrl },
+      },
+    });
+    const env = (providers: ServerProvider[]) =>
+      new Map([
+        [
+          EnvironmentId.make("env-1"),
+          { entry: { target: { label: "corex" } }, serverConfig: { providers } },
+        ],
+      ]);
+
+    const forward = collectExternalUsageLinks(env([codexA, codexB, claude]));
+    const reversed = collectExternalUsageLinks(env([claude, codexB, codexA]));
+
+    expect(forward).toEqual([
+      {
+        label: "Shared usage",
+        url: sharedUrl,
+        driver: ProviderDriverKind.make("codex"),
+        message: "Codex notice",
+        accounts: ["ChatGPT A on corex", "ChatGPT B on corex"],
+      },
+      {
+        label: "Shared usage",
+        url: sharedUrl,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        message: "Claude notice",
+        accounts: ["Claude A on corex"],
+      },
+    ]);
+    expect(reversed.map((link) => link.driver)).toEqual([
+      ProviderDriverKind.make("claudeAgent"),
+      ProviderDriverKind.make("codex"),
+    ]);
+    expect(reversed.find((link) => link.driver === ProviderDriverKind.make("codex"))?.message).toBe(
+      "Codex notice",
+    );
   });
 });
