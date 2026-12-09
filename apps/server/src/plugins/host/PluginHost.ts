@@ -312,8 +312,8 @@ const make = Effect.fn("PluginHost.make")(function* (
       registerHttpRoute(pattern, handler) {
         if (!registering) return;
         const route = compileRoute(pattern);
-        if (routes.some(({ path }) => path === route.path)) {
-          throw new Error(`Duplicate plugin HTTP route: ${pattern}`);
+        if (routes.some(({ key }) => key === route.key)) {
+          throw new Error(`Duplicate plugin HTTP route (路由重复): ${pattern}`);
         }
         routes.push({ ...route, handler });
       },

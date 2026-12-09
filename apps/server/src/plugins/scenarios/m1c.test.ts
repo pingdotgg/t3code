@@ -74,14 +74,55 @@ describe("M1c scenarios index", () => {
     expect(manifest.ok).toBe(false);
   });
 
-  it.fails("S5: a wildcard route captures the remaining path", () =>
+  it("S5: dispatches plugin route patterns and rejects equivalent registrations", () =>
     withHost(
       "0.1.0",
-      [{ ...fixture, scenario: { routes: { "/files/*": "match" } } }],
+      [
+        {
+          ...fixture,
+          scenario: {
+            routes: {
+              items: "match",
+              "items/:id": "match",
+              "items/special": "match",
+              "files/*": "match",
+            },
+          },
+        },
+        {
+          ...fixture,
+          id: "fixture.duplicate-routes",
+          scenario: { routes: { "items/:id": "match", "items/:key": "match" } },
+        },
+      ],
       async ({ get }) => {
-        const response = await get(route("files/a/b.txt"));
-        expect(response.status).toBe(200);
-        expect(await response.json()).toMatchObject({ result: { params: {}, rest: "a/b.txt" } });
+        for (const [path, match] of [
+          ["items", { params: {} }],
+          ["items/42", { params: { id: "42" } }],
+          ["items/special", { params: {} }],
+          ["files/a/b.txt", { params: {}, rest: "a/b.txt" }],
+        ] as const) {
+          const response = await get(route(path));
+          expect(response.status, path).toBe(200);
+          expect(await response.json(), path).toEqual({
+            result: { ...match, authorization: null, cookie: null, dpop: null },
+          });
+        }
+        expect((await get(route("items/42/x"))).status).toBe(404);
+        expect((await get(route("items/42"), false)).status).toBe(401);
+        expect((await get("/api/plugins/fixture.unknown/items/42")).status).toBe(404);
+
+        expect(await (await get("/api/plugins")).json()).toMatchObject({
+          plugins: expect.arrayContaining([
+            expect.objectContaining({
+              pluginId: "fixture.duplicate-routes",
+              status: "safe_disabled",
+              failureStage: "activation",
+              lastError: expect.stringContaining("路由重复"),
+            }),
+          ]),
+        });
+        expect((await get("/api/plugins/fixture.duplicate-routes/items/42")).status).toBe(404);
       },
     ));
 
