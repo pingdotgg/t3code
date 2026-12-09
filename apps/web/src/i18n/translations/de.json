@@ -24034,5 +24034,12 @@
   "c92bbabf1eecd3d7": "Beitrittsanfragen für T3 Connect",
   "af82430ae1f4707a": "Benachrichtigen, wenn eine Maschine beitreten möchte. Wenn du die Benachrichtigung schließt oder die Anfrage ablehnst, erhältst du 24 Stunden lang keine neuen Benachrichtigungen.",
   "01a419e11bbdf6df": "Maschine hinzufügen",
-  "db97f5806fa2df30": "Gemeldeter Name"
+  "db97f5806fa2df30": "Gemeldeter Name",
+  "7e575efdbedef7d7": "System-Titelleiste verwenden",
+  "7c6aadb714440c1f": "Verwendet den Fensterrahmen und die Schaltflächen deines Desktops statt der von T3 Code. Aktiviere dies, wenn dein Fenstermanager eine eigene Titelleiste hinzufügt.",
+  "1d6958d44256a220": "System-Titelleiste deaktivieren?",
+  "841b98648941d776": "System-Titelleiste aktivieren?",
+  "7eee6fe31c92483b": "T3 Code wird neu gestartet, um diese Änderung zu übernehmen. Alle Agenten und Terminals, die auf diesem Computer laufen, werden beendet.",
+  "4c0fe26a3113568e": "Jetzt neu starten",
+  "68731b52a6f89257": "Fensterrahmen Dekorationen nativ Titelleiste Schaltflächen kde kwin gnome linux"
 }
