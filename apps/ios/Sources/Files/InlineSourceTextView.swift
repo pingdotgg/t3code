@@ -61,6 +61,12 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
 
     func updateKeyboard() {
         keys?.update()
+        // When editing resumes after Find, the keyboard can shorten the view
+        // without moving TextKit's drawing surfaces to the new line positions.
+        if followedSelection != nil, isFirstResponder, let viewport = textLayoutManager?.textViewportLayoutController,
+           bounds.height > 0, viewport.viewportBounds.height > bounds.height + 1 {
+            viewport.layoutViewport()
+        }
         // UIKit can shrink the editor again after its last text layout when
         // the keyboard moves to the cover. The saved line may only fit now.
         finishAutomaticScroll()
