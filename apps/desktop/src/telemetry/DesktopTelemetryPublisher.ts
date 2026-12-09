@@ -361,16 +361,22 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
       case "revealItemInFolder":
         return shell.showItemInFolder(message.path);
       case "openFolder":
-        return Effect.promise(() => openWindowsFolder(message.path).catch(() => false)).pipe(
-          Effect.flatMap((opened) =>
-            opened
-              ? Effect.void
-              : Effect.logWarning("Native folder open failed; using PowerShell", {
-                  path: message.path,
-                }).pipe(
-                  Effect.andThen(Effect.sync(() => openWindowsFolderWithPowerShell(message.path))),
-                ),
-          ),
+        // Detached so a slow shell handler cannot hold up the control messages behind it.
+        return Effect.promise(() => openWindowsFolder(message.path)).pipe(
+          Effect.flatMap((result) => {
+            if (result === "opened") return Effect.void;
+            // A timed-out open may still finish; starting PowerShell too could open it twice.
+            if (result === "timed-out") {
+              return Effect.logWarning("Opening the folder timed out", { path: message.path });
+            }
+            return Effect.logWarning("Native folder open failed; using PowerShell", {
+              path: message.path,
+            }).pipe(
+              Effect.andThen(Effect.sync(() => openWindowsFolderWithPowerShell(message.path))),
+            );
+          }),
+          Effect.forkDetach,
+          Effect.asVoid,
         );
       case "serverReady":
         return Effect.void;
