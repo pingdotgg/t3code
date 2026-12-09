@@ -553,6 +553,8 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     return {
       clientName: "t3-code",
       workingDirectory: options.cwd,
+      // Without this the runtime skips the user's own skills and the hooks in their Copilot home.
+      enableConfigDiscovery: true,
       ...(options.systemInstructions === undefined
         ? {}
         : { systemMessage: { mode: "append" as const, content: options.systemInstructions } }),

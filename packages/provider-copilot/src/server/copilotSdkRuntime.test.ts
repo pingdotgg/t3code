@@ -606,6 +606,7 @@ it.effect("appends T3 system instructions and exposes Fusion tier on auto/fusion
       mode: "append",
       content: "Follow T3 instructions.",
     });
+    assert.isTrue(fakes.sessionConfig().enableConfigDiscovery);
     const options = yield* runtime.getConfigOptions;
     const tierOption = options.find((option) => option.id === "auto_tier");
     assert.strictEqual(tierOption?.type, "select");

@@ -61,6 +61,9 @@ T3 Code reads your Copilot account quota and reset dates directly from the Copil
 T3 Code session instructions are appended via the Copilot SDK `systemMessage` hook rather than
 prepended to the first user message.
 
+Your own Copilot skills and the hooks in your Copilot home (`~/.copilot/skills`, `~/.copilot/hooks`)
+load in T3 Code threads, as do a project's skills and hooks.
+
 ## Rewind, forks, compaction, and commands
 
 - **Edit from here** rewinds the conversation, and Copilot forgets the turns you removed.

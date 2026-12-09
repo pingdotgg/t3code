@@ -91,6 +91,7 @@ export type CopilotSdkSessionConfig = Pick<
   SessionOptionsBase,
   | "clientName"
   | "workingDirectory"
+  | "enableConfigDiscovery"
   | "systemMessage"
   | "events"
   | "mcp"
