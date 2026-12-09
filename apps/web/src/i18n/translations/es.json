@@ -10683,8 +10683,8 @@
   "f98692d4248cd7c5": "No se pudo convertir en un hilo normal",
   "7f7d9cafe0ef59ce": "Convertir en hilo normal",
   "25acf871e04fd9e1": ["Se moverá a ", ["machine"], " cuando termine este turno"],
-  "baf64071cc2e04c5": "Si envías un mensaje, se queda aquí.",
   "64e89360436e3b17": "Los mensajes que pongas en cola se van con él y se ejecutan allí.",
+  "baf64071cc2e04c5": "Si envías un mensaje, se queda aquí.",
   "a7035bda0397843c": "No se pudo cancelar el traslado",
   "7741c39a6118bd1b": "Dejarlo aquí",
   "9fc74d4e879282e0": ["Moviendo a ", ["machine"], "…"],
@@ -10799,12 +10799,20 @@
   "261dc1d79b08bab9": ["No se pudo reenviar el puerto ", ["port"]],
   "b59db11faa0ed7ac": "No se puede abrir la vista previa",
   "db2ab9179ba7afa9": "No se pudo detener el servidor",
+  "ea7757dea8751393": "Enlace público copiado",
+  "ffe2a1b67e10a9ea": "No se pudo copiar el enlace público",
+  "dad4aa1a4acf21c0": ["No se pudo compartir localhost:", ["port"]],
+  "850ba6fd38377f70": "No se pudo dejar de compartir",
   "09592a930d28bb13": "Servidores",
+  "0a06bc4362679bf2": ["Público en ", ["host"]],
   "df16ec348abc57fe": ["Reenviado a :", ["port"]],
   "7e061a21f32d4640": "Agente",
   "96dbbbeda9fe9308": "Terminal",
   "934e34d29c3f289b": ["Dejar de reenviar localhost:", ["port"]],
   "91c91cc1064bd723": ["Reenviar localhost:", ["port"], " a este equipo"],
+  "dae6f31022758d0d": ["Copiar el enlace público de localhost:", ["port"]],
+  "37081c858d970959": ["Dejar de compartir localhost:", ["port"]],
+  "b9ece7cadf9f0349": ["Compartir localhost:", ["port"], " públicamente"],
   "09756246b4f00416": ["Detener localhost:", ["port"]],
   "e6724ed783ed298b": [
     "Abrir en el panel del navegador. ",
@@ -10823,6 +10831,16 @@
     " en este equipo. Haz clic para detenerlo."
   ],
   "92347683e33e9f02": "Reenviar a este equipo, para cualquier app aquí",
+  "56165ac6a361e78b": "Copiar enlace público",
+  "7bb29b555038c859": "Compartir públicamente a través de NetBird hasta que el servidor se detenga",
+  "08f17fda8df39e08": [
+    "Público en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Haz clic para dejar de compartir."
+  ],
   "3c7763243445b28d": "Detener servidor",
   "98221e86b713e652": "Comprobando…",
   "82bae19370780d87": "Volver a comprobar",
