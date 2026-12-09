@@ -97,6 +97,7 @@ it("toggles enableAgentDesktopAccess and saves trimmed allowlist and sensitive-a
       level: "read",
       allowlist: ["notepad"],
       sensitiveApps: ["1password"],
+      sensitiveOrigins: ["intranet.corp"],
       screenshotConsent: false,
       runtime: { state: "stopped" },
     },
@@ -124,6 +125,11 @@ it("toggles enableAgentDesktopAccess and saves trimmed allowlist and sensitive-a
   await userEvent.clear(sensitive);
   await userEvent.type(sensitive, "keepass\nbitwarden");
 
+  const sensitiveWebsites = screen.getByRole("textbox", { name: "Sensitive websites" });
+  await expect.element(sensitiveWebsites).toHaveValue("intranet.corp");
+  await userEvent.clear(sensitiveWebsites);
+  await userEvent.type(sensitiveWebsites, "https://Mail.Example.com/inbox\n*.bank.test");
+
   await userEvent.click(screen.getByRole("button", { name: "Save lists" }));
 
   expect(state.setLists).toHaveBeenCalledTimes(1);
@@ -132,6 +138,7 @@ it("toggles enableAgentDesktopAccess and saves trimmed allowlist and sensitive-a
     input: {
       allowlist: ["notepad", "calc"],
       sensitiveApps: ["keepass", "bitwarden"],
+      sensitiveOrigins: ["https://Mail.Example.com/inbox", "*.bank.test"],
     },
   });
 });
