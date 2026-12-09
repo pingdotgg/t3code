@@ -123,6 +123,9 @@ interface KanbanStoreState {
   setProjectBaseBranch: (projectKey: string, branch: string | null) => void;
   /** Worktrees the user kept or removed after their card was archived or merged: no more asking. */
   readonly settledWorktrees: Readonly<Record<string, true>>;
+  /** Worktrees whose merged request was already announced, so it is announced once. */
+  readonly announcedMerges: Readonly<Record<string, true>>;
+  announceMerges: (worktreePaths: ReadonlyArray<string>) => void;
   settleWorktree: (worktreePath: string) => void;
   /** To review shows only requests with one of these labels; none shows them all. */
   readonly reviewLabels: ReadonlyArray<string>;
@@ -285,7 +288,7 @@ function decodeCardSteps(value: unknown): Record<string, KanbanStep> {
   );
 }
 
-export type KanbanActivityKind = "feedback" | "done" | "needs-you" | "failed" | "moved";
+export type KanbanActivityKind = "feedback" | "done" | "needs-you" | "failed" | "moved" | "merged";
 
 export interface KanbanActivityEntry {
   readonly id: string;
@@ -301,7 +304,14 @@ export interface KanbanActivityEntry {
 }
 
 const MAX_ACTIVITY = 200;
-const ACTIVITY_KINDS: ReadonlyArray<string> = ["feedback", "done", "needs-you", "failed", "moved"];
+const ACTIVITY_KINDS: ReadonlyArray<string> = [
+  "feedback",
+  "done",
+  "needs-you",
+  "failed",
+  "moved",
+  "merged",
+];
 
 function decodeActivity(value: unknown): KanbanActivityEntry[] {
   if (!Array.isArray(value)) return [];
@@ -540,6 +550,7 @@ export const useKanbanStore = create<KanbanStoreState>()(
       coordinator: null,
       baseBranchByProject: {},
       settledWorktrees: {},
+      announcedMerges: {},
       reviewLabels: [],
       reviewPromptTemplate: null,
       reviewScreenshots: true,
@@ -617,6 +628,13 @@ export const useKanbanStore = create<KanbanStoreState>()(
           const kept = Object.entries(rest).slice(-(MAX_MERGE_REQUEST_SUMMARIES - 1));
           return { mergeRequestSummaries: { ...Object.fromEntries(kept), [url]: summary } };
         }),
+      announceMerges: (worktreePaths) =>
+        set((state) => ({
+          announcedMerges: {
+            ...state.announcedMerges,
+            ...Object.fromEntries(worktreePaths.map((path) => [path, true as const])),
+          },
+        })),
       settleWorktree: (worktreePath) =>
         set((state) => ({
           settledWorktrees: { ...state.settledWorktrees, [worktreePath]: true },
@@ -748,6 +766,7 @@ export const useKanbanStore = create<KanbanStoreState>()(
           coordinator: decodeCoordinator(value.coordinator),
           baseBranchByProject: decodeBaseBranches(value.baseBranchByProject),
           settledWorktrees: decodeSettledWorktrees(value.settledWorktrees),
+          announcedMerges: decodeSettledWorktrees(value.announcedMerges),
           reviewLabels: decodeReviewLabels(value.reviewLabels),
           reviewPromptTemplate: decodeTemplate(value.reviewPromptTemplate),
           reviewScreenshots: value.reviewScreenshots !== false,
@@ -774,6 +793,7 @@ export const useKanbanStore = create<KanbanStoreState>()(
           coordinator: decodeCoordinator(value.coordinator),
           baseBranchByProject: decodeBaseBranches(value.baseBranchByProject),
           settledWorktrees: decodeSettledWorktrees(value.settledWorktrees),
+          announcedMerges: decodeSettledWorktrees(value.announcedMerges),
           reviewLabels: decodeReviewLabels(value.reviewLabels),
           reviewPromptTemplate: decodeTemplate(value.reviewPromptTemplate),
           reviewScreenshots: value.reviewScreenshots !== false,
@@ -797,6 +817,7 @@ export const useKanbanStore = create<KanbanStoreState>()(
         coordinator,
         baseBranchByProject,
         settledWorktrees,
+        announcedMerges,
         reviewLabels,
         reviewPromptTemplate,
         reviewScreenshots,
@@ -817,6 +838,7 @@ export const useKanbanStore = create<KanbanStoreState>()(
         coordinator,
         baseBranchByProject,
         settledWorktrees,
+        announcedMerges,
         reviewLabels,
         reviewPromptTemplate,
         reviewScreenshots,

@@ -8,7 +8,7 @@ export type ActivityRecap = {
   }>;
 };
 
-const RECAP_KINDS = ["feedback", "failed", "needs-you", "done"] as const;
+const RECAP_KINDS = ["feedback", "failed", "needs-you", "done", "merged"] as const;
 
 /**
  * What moved since the last visit on an earlier day, or since yesterday morning without one:

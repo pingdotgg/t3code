@@ -12,6 +12,7 @@ import {
 import { useState } from "react";
 
 import { cn } from "~/lib/utils";
+import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { RelativeTime } from "../RelativeTime";
 import { HandleFeedbackButton } from "./HandleFeedbackButton";
 import { activityRecap } from "./kanbanActivityRecap.logic";
@@ -24,6 +25,7 @@ const KIND_ICON = {
   "needs-you": MessageCircleQuestionIcon,
   failed: CircleAlertIcon,
   moved: ArrowRightLeftIcon,
+  merged: PullRequestGlyph.merged,
 } satisfies Record<KanbanActivityKind, unknown>;
 
 const KIND_TONE: Record<KanbanActivityKind, string> = {
@@ -32,6 +34,7 @@ const KIND_TONE: Record<KanbanActivityKind, string> = {
   "needs-you": "text-warning-foreground",
   failed: "text-destructive-foreground",
   moved: "text-muted-foreground",
+  merged: "text-success-foreground",
 };
 
 /** Count of entries the user has not seen on the Activity tab. */
@@ -48,6 +51,7 @@ const RECAP_LABEL = {
   failed: msg("Failed"),
   "needs-you": msg("Waiting for you"),
   done: msg("Finished"),
+  merged: msg("Merged"),
 } as const;
 
 /** What moved since the last visit on an earlier day; the user can fold it away. */
