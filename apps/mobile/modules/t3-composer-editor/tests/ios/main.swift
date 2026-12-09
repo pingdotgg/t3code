@@ -310,7 +310,9 @@ screenshotEditor.onPasteImages = { urls in
   check(urls.count == 1, "One file-backed screenshot must attach exactly once")
   let file = URL(string: urls[0])!
   let data = try! Data(contentsOf: file)
-  check(UIImage(data: data)?.cgImage?.width == image.cgImage?.width,
+  let decoded = UIImage(data: data)
+  check(decoded?.cgImage?.width == image.cgImage?.width &&
+        decoded?.cgImage?.height == image.cgImage?.height,
         "The file-backed attachment must contain the screenshot")
   try? FileManager.default.removeItem(at: file)
   try? FileManager.default.removeItem(at: screenshotURL)
