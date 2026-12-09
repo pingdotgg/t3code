@@ -866,7 +866,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --animate-step-in: step-in 180ms ease-out;
   --animate-step-ping: step-ping 520ms ease-out;
   --animate-check-draw: check-draw 200ms ease-out;
-  --color-warning-foreground: light-dark(
+  --color-warning-foreground: var(--warning-foreground);
+  --text-color-warning-foreground: light-dark(
     oklch(from var(--warning-foreground) min(l, var(--text-ceiling, 0.5)) c h),
     oklch(
       from var(--warning-foreground) max(l, var(--text-floor, 0.78)) min(c, var(--text-chroma, 0.4))
@@ -875,7 +876,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   );
   --color-warning: var(--warning);
   --color-warning-surface: var(--warning-surface);
-  --color-error-foreground: light-dark(
+  --color-error-foreground: var(--error-foreground);
+  --text-color-error-foreground: light-dark(
     oklch(from var(--error-foreground) min(l, var(--text-ceiling, 0.5)) c h),
     oklch(
       from var(--error-foreground) max(l, var(--text-floor, 0.78)) min(c, var(--text-chroma, 0.4)) h
@@ -885,7 +887,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-error: var(--error);
   --color-update-foreground: var(--update-foreground);
   --color-update: var(--update);
-  --color-success-foreground: light-dark(
+  --color-success-foreground: var(--success-foreground);
+  --text-color-success-foreground: light-dark(
     oklch(from var(--success-foreground) min(l, var(--text-ceiling, 0.5)) c h),
     oklch(
       from var(--success-foreground) max(l, var(--text-floor, 0.78)) min(c, var(--text-chroma, 0.4))
@@ -897,7 +900,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-diff-deletion: var(--diff-deletion);
   --color-diff-addition-foreground: var(--diff-addition-foreground);
   --color-diff-deletion-foreground: var(--diff-deletion-foreground);
-  --color-info-foreground: light-dark(
+  --color-info-foreground: var(--info-foreground);
+  --text-color-info-foreground: light-dark(
     oklch(from var(--info-foreground) min(l, var(--text-ceiling, 0.5)) c h),
     oklch(
       from var(--info-foreground) max(l, var(--text-floor, 0.78)) min(c, var(--text-chroma, 0.4)) h
@@ -907,7 +911,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-guest: var(--guest);
   --color-guest-foreground: var(--guest-foreground);
   --color-guest-surface: var(--guest-surface);
-  --color-destructive-foreground: light-dark(
+  --color-destructive-foreground: var(--destructive-foreground);
+  --text-color-destructive-foreground: light-dark(
     oklch(from var(--destructive-foreground) min(l, var(--text-ceiling, 0.5)) c h),
     oklch(
       from var(--destructive-foreground) max(l, var(--text-floor, 0.78))
@@ -929,7 +934,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     color-mix(in srgb, var(--accent) var(--appearance-contrast-base), transparent),
     var(--foreground) var(--appearance-contrast-border-boost)
   );
-  --color-muted-foreground: color-mix(
+  --color-muted-foreground: var(--contrast-muted-foreground);
+  --text-color-muted-foreground: color-mix(
     in oklab,
     var(--contrast-muted-foreground),
     var(--contrast-foreground) var(--muted-lift, 0%)
@@ -944,7 +950,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-settings-icon-fill: var(--settings-icon-fill);
   --color-settings-inactive-dot: var(--settings-inactive-dot);
   --color-merged: var(--merged);
-  --color-merged-foreground: light-dark(
+  --color-merged-foreground: var(--merged-foreground);
+  --text-color-merged-foreground: light-dark(
     oklch(from var(--merged-foreground) min(l, var(--text-ceiling, 0.5)) c h),
     oklch(
       from var(--merged-foreground) max(l, var(--text-floor, 0.78)) min(c, var(--text-chroma, 0.4))

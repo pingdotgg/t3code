@@ -75,7 +75,8 @@ theme CSS a user imports. A component token that a theme or style must still rep
 `palette`, as in [`settingsShell.css`](../../apps/web/src/components/settings/settingsShell.css).
 
 Colored labels (`text-primary`, `text-destructive` and the status `text-*-foreground` colors) clamp
-their lightness where they are used: below `--text-ceiling` in light, above `--text-floor` in dark.
+their lightness in their `--text-color-*` keys, so fills and borders keep the theme's color: below
+`--text-ceiling` in light, above `--text-floor` in dark.
 A surface that lifts off the canvas raises the floor instead of re-declaring the colors.
 
 ## Handlers in large components
