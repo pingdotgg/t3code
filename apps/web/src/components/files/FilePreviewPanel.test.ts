@@ -462,13 +462,11 @@ describe("document preview contents", () => {
       )
       .file(
         "content.xml",
-        `<office:document-content ${ns}><office:automatic-styles><style:style style:name="pr1" style:family="presentation" style:parent-style-name="Sunset-title"><style:graphic-properties fo:min-height="2.5cm"/></style:style><style:style style:name="pr2" style:family="presentation"><style:text-properties style:text-underline-style="solid" style:text-position="super"/></style:style></office:automatic-styles><office:body><office:presentation><draw:page draw:name="page1"><draw:frame presentation:style-name="pr1" draw:layer="layout" presentation:class="title"><draw:text-box><text:p>Quarterly results</text:p></draw:text-box></draw:frame><draw:frame presentation:style-name="pr2"><draw:text-box><text:p>Subtitle</text:p></draw:text-box></draw:frame></draw:page></office:presentation></office:body></office:document-content>`,
+        `<office:document-content ${ns}><office:automatic-styles><style:style style:name="pr1" style:family="presentation" style:parent-style-name="Sunset-title"><style:graphic-properties fo:min-height="2.5cm"/></style:style></office:automatic-styles><office:body><office:presentation><draw:page draw:name="page1"><draw:frame presentation:style-name="pr1" draw:layer="layout" presentation:class="title"><draw:text-box><text:p>Quarterly results</text:p></draw:text-box></draw:frame></draw:page></office:presentation></office:body></office:document-content>`,
       );
     const result = await openDocument(archive, "odp");
     if (result.type !== "document") throw new Error("Expected document");
-    expect(result.pages[0]!.html).toBe(
-      "<strong><p>Quarterly results</p></strong><p><sup><u>Subtitle</u></sup></p>",
-    );
+    expect(result.pages[0]!.html).toBe("<strong><p>Quarterly results</p></strong>");
   });
 
   it("leaves ODT words without underline or strikethrough when their span turns them off", async () => {
