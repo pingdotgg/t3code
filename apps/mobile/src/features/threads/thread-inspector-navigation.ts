@@ -60,6 +60,17 @@ export function useReturnToThread() {
     );
 }
 
+/** Goes back to `thread` when it is the nearest thread route, so it is not stacked twice. */
+export function useOpenThread() {
+  const navigation = useNavigation();
+  return (thread: { readonly environmentId: string; readonly threadId: string }) =>
+    navigation.dispatch(
+      isNearestThreadRoute(navigation.getState(), thread)
+        ? StackActions.popTo("Thread", thread, { merge: true })
+        : StackActions.push("Thread", thread),
+    );
+}
+
 // `Thread` has no `getId`, so `popTo("Thread")` lands on the nearest one whatever thread it shows.
 function isNearestThreadRoute(
   state:

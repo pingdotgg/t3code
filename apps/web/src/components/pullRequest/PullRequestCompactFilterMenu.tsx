@@ -39,9 +39,9 @@ export function PullRequestCompactFilterMenu<Value extends string>({
     <Menu>
       <MenuTrigger
         aria-label={
-          triggerLabel || iconOnly ? gt("{label}: {value}", { label, value: current.label }) : label
+          triggerLabel || iconOnly ? gt`${{ label }}: ${{ value: current.label }}` : label
         }
-        title={iconOnly ? gt("{label}: {value}", { label, value: current.label }) : undefined}
+        title={iconOnly ? gt`${{ label }}: ${{ value: current.label }}` : undefined}
         render={
           outlined ? (
             <Button variant="outline" size={iconOnly ? "icon" : "default"} />

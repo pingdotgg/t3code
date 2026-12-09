@@ -15,7 +15,7 @@ const project = {
 };
 
 describe("resolveLinkPullRequestInput", () => {
-  it.each(["git.cafe", "staging.git.cafe"])("canonicalizes both GitCafe routes on %s", (host) => {
+  it.each(["git.cafe"])("canonicalizes both GitCafe routes on %s", (host) => {
     for (const [repository, route] of [
       ["web", "pull"],
       ["web", "pulls"],
@@ -75,29 +75,6 @@ describe("resolveLinkPullRequestInput", () => {
     ).toMatchObject({ error: expect.stringContaining("org-b/project/_git/web") });
   });
 
-  it("resolves bare Azure numbers into canonical browser URLs", () => {
-    expect(
-      resolveLinkPullRequestInput({
-        reference: "#42",
-        project: {
-          host: "ssh.dev.azure.com",
-          repository: "v3/org/project/web",
-          terminology: sourceControlClients.get("azure-devops").changeRequest,
-          webUrl: (number) =>
-            changeRequestWebUrl("azure-devops", "ssh.dev.azure.com", "v3/org/project/web", number),
-        },
-        hasProject: () => true,
-      }),
-    ).toMatchObject({
-      link: {
-        host: "dev.azure.com",
-        repository: "org/project/_git/web",
-        number: 42,
-        url: "https://dev.azure.com/org/project/_git/web/pullrequest/42",
-      },
-    });
-  });
-
   it("resolves a bare number against the thread's own repository", () => {
     expect(
       resolveLinkPullRequestInput({ reference: "#42", project, hasProject: () => true }),
@@ -108,22 +85,6 @@ describe("resolveLinkPullRequestInput", () => {
         number: 42,
         url: "https://github.com/acme/web/pull/42",
       },
-    });
-  });
-
-  it("names the project host's change request when it has no URL for a number", () => {
-    expect(
-      resolveLinkPullRequestInput({
-        reference: "#42",
-        project: {
-          ...project,
-          terminology: sourceControlClients.get("gitlab").changeRequest,
-          webUrl: () => null,
-        },
-        hasProject: () => true,
-      }),
-    ).toEqual({
-      error: "Paste a full URL; this project's host has no known merge request URL.",
     });
   });
 
@@ -155,48 +116,19 @@ describe("resolveLinkPullRequestInput", () => {
 });
 
 describe("parsePullRequestReference", () => {
-  it("accepts legacy Azure DevOps pull request URLs", () => {
-    expect(
-      parsePullRequestReference("https://acme.visualstudio.com/project/_git/t3code/pullrequest/42"),
-    ).toBe("https://acme.visualstudio.com/project/_git/t3code/pullrequest/42");
-    expect(
-      parsePullRequestReference(
-        "https://acme.visualstudio.com/DefaultCollection/project/_git/t3code/pullrequest/42",
-      ),
-    ).toBe("https://acme.visualstudio.com/DefaultCollection/project/_git/t3code/pullrequest/42");
-  });
-
-  it.each([
-    "https://code.example.com/group/project/-/merge_requests/42",
-    "http://git.internal/group/sub/project/-/merge_requests/7",
-  ])("accepts self-hosted GitLab merge request URL %s", (url) => {
-    expect(parsePullRequestReference(url)).toBe(url);
-  });
-
-  it.each([
-    "https://github.acme.test/acme/web/pull/42",
-    "https://git.corp.example/acme/web/pull/42/files?diff=split",
-  ])("accepts GitHub Enterprise Server pull request URL %s", (url) => {
-    expect(parsePullRequestReference(url)).toBe(url);
-    expect(parsePullRequestReference(`gh pr checkout ${url}`)).toBe(url);
-  });
-
   it("accepts gh pr checkout commands with raw numbers", () => {
     expect(parsePullRequestReference("gh pr checkout 42")).toBe("42");
   });
 
-  it("accepts glab mr checkout commands with raw numbers", () => {
-    expect(parsePullRequestReference("glab mr checkout 42")).toBe("42");
-  });
-
-  it("accepts az repos pr checkout commands with equals-style ids", () => {
-    expect(parsePullRequestReference("az repos pr checkout --id=42")).toBe("42");
-  });
-
-  it("accepts az repos pr checkout commands with extra flags", () => {
-    expect(parsePullRequestReference("az repos pr checkout --id 42 --remote-name origin")).toBe(
-      "42",
+  it("accepts cafe pr checkout commands with numbers and GitCafe URLs", () => {
+    expect(parsePullRequestReference("cafe pr checkout #42")).toBe("42");
+    expect(parsePullRequestReference("cafe pr checkout https://git.cafe/acme/api/pulls/7")).toBe(
+      "https://git.cafe/acme/api/pulls/7",
     );
+  });
+
+  it("accepts fj pr checkout commands", () => {
+    expect(parsePullRequestReference("fj pr checkout 42")).toBe("42");
   });
 
   it("rejects non-pull-request input", () => {

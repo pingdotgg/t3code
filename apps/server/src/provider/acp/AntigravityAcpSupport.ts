@@ -9,10 +9,13 @@ import {
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { FetchHttpClient, HttpBody, HttpClient, HttpClientResponse } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
+import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -30,6 +33,7 @@ import {
   type AcpRuntimePolicy,
 } from "@t3tools/provider-acp/server/clientPolicy";
 import type { AcpSessionModeState } from "@t3tools/provider-acp/server/runtimeModel";
+import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
 import packageJson from "../../../package.json" with { type: "json" };
 import { TOOL_CALL, TOOL_SEARCH } from "../../mcp/McpToolExposure.ts";
@@ -123,6 +127,8 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
       authenticateEagerly: true,
       resumeMethod: "resume",
       cancelBehavior: "wait-for-prompt",
+      // agy 1.5.22 advertises no mcpCapabilities but accepts the user's HTTP MCP servers.
+      acceptsUnadvertisedHttpMcp: true,
       clientInfo: { name: "t3-code", title: "T3 Code", version: packageJson.version },
       sessionMeta: (initializeResult) =>
         antigravitySessionMeta(initializeResult, input.sessionSystemPromptAppend),
@@ -271,15 +277,12 @@ export function antigravityThinkingConfig(
 }
 
 /**
- * Runtime 1.4 lists `gemini-3.8-flash` where 1.3 listed `gemini-3.8-flash-high`. The agent
- * still accepts the old IDs, so pass them through; the current model may have no thinking option.
+ * The listed model a runtime 1.3 ID belongs to: 1.4 lists `gemini-3.8-flash` where 1.3 listed
+ * `gemini-3.8-flash-high`. The agent still accepts a saved old ID, so pass it through; the
+ * current model may have no thinking option.
  */
-function legacyAntigravityFamily(
-  configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
-  model: string,
-) {
-  return antigravityModelOptions(configOptions)
-    .map((option) => option.value)
+export function legacyAntigravityFamily(listed: ReadonlyArray<string>, model: string) {
+  return listed
     .filter((family) => model.startsWith(`${family}-`))
     .toSorted((left, right) => right.length - left.length)[0];
 }
@@ -292,12 +295,14 @@ function resolveAntigravityModel(input: {
   const modelConfig = input.configOptions.find((option) => option.id === "model");
   const current = modelConfig?.type === "select" ? modelConfig.currentValue : undefined;
   if (input.model && input.model !== ANTIGRAVITY_DEFAULT_MODEL) return input.model;
-  const options = antigravityModelOptions(input.configOptions);
-  return input.defaultModel &&
-    (options.some((option) => option.value === input.defaultModel) ||
-      legacyAntigravityFamily(input.configOptions, input.defaultModel) !== undefined)
-    ? input.defaultModel
-    : current;
+  if (!input.defaultModel) return current;
+  const listed = antigravityModelOptions(input.configOptions).map((option) => option.value);
+  // A 1.3 ID also sets a thinking level, so the alias selects the family the picker shows.
+  return (
+    (listed.includes(input.defaultModel)
+      ? input.defaultModel
+      : legacyAntigravityFamily(listed, input.defaultModel)) ?? current
+  );
 }
 
 /** Never replace a saved selection with the default returned by a cold resume. */
@@ -321,17 +326,17 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
     });
     const explicit = Boolean(input.model) && input.model !== ANTIGRAVITY_DEFAULT_MODEL;
     if (resolved === undefined || (!explicit && resolved === current)) return current;
-    const options = antigravityModelOptions(configOptions);
-    const legacyFamily = options.some((option) => option.value === resolved)
+    const listed = antigravityModelOptions(configOptions).map((option) => option.value);
+    const legacyFamily = listed.includes(resolved)
       ? undefined
-      : legacyAntigravityFamily(configOptions, resolved);
+      : legacyAntigravityFamily(listed, resolved);
     if (legacyFamily !== undefined) {
       yield* input.runtime
         .setConfigOption("model", resolved, { allowUnlistedValue: true })
         .pipe(Effect.mapError(input.mapError));
       return legacyFamily;
     }
-    if (!options.some((option) => option.value === resolved)) {
+    if (!listed.includes(resolved)) {
       return yield* Effect.fail(
         input.mapError(
           EffectAcpErrors.AcpRequestError.invalidParams(
@@ -530,7 +535,11 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
       );
     }
     if (image) {
-      blocks.push({ type: "image", data: Buffer.from(bytes).toString("base64"), mimeType });
+      blocks.push({
+        type: "image",
+        data: Buffer.from(bytes).toString("base64"),
+        mimeType: imageMimeTypeFromBytes(bytes) ?? mimeType,
+      });
     } else if (audio) {
       blocks.push({ type: "audio", data: Buffer.from(bytes).toString("base64"), mimeType });
     } else {
@@ -558,3 +567,126 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
   }
   return blocks;
 });
+
+const decodeAntigravityMcpConfig = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      mcpServers: Schema.Record(
+        Schema.String,
+        Schema.Struct({ disabled: Schema.optional(Schema.Boolean) }),
+      ),
+    }),
+  ),
+);
+
+const decodeAntigravityPluginPreferences = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      plugins: Schema.optional(
+        Schema.Record(Schema.String, Schema.Struct({ enabled: Schema.optional(Schema.Boolean) })),
+      ),
+    }),
+  ),
+);
+
+const readEnabledMcpNames = Effect.fn("readEnabledMcpNames")(function* (configFile: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const config = yield* fs
+    .readFileString(configFile)
+    .pipe(Effect.flatMap(decodeAntigravityMcpConfig), Effect.option);
+  if (Option.isNone(config)) return [];
+  return Object.entries(config.value.mcpServers)
+    .filter(([, server]) => server.disabled !== true)
+    .map(([name]) => name);
+});
+
+export const readAntigravityProfileMcpNames = Effect.fn("readAntigravityProfileMcpNames")(
+  function* (profileDirectory: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const configDirectory = path.join(profileDirectory, "config");
+    const names = yield* readEnabledMcpNames(path.join(configDirectory, "mcp_config.json"));
+
+    const pluginsDirectory = path.join(configDirectory, "plugins");
+    const plugins = yield* fs
+      .readDirectory(pluginsDirectory)
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    if (plugins.length === 0) return names;
+    const preferences = yield* fs
+      .readFileString(path.join(configDirectory, "config.json"))
+      .pipe(Effect.flatMap(decodeAntigravityPluginPreferences), Effect.option);
+    const pluginPreferences = Option.isSome(preferences) ? preferences.value.plugins : undefined;
+    for (const plugin of plugins.toSorted()) {
+      if (pluginPreferences?.[plugin]?.enabled === false) continue;
+      // agy reports a plugin's server as `<plugin>_<server>` in GetMcpServerStates.
+      const pluginNames = yield* readEnabledMcpNames(
+        path.join(pluginsDirectory, plugin, "mcp_config.json"),
+      );
+      names.push(...pluginNames.map((name) => `${plugin}_${name}`));
+    }
+    return names;
+  },
+);
+
+const AntigravityMcpStates = Schema.Struct({
+  states: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        spec: Schema.Struct({ serverName: Schema.String }),
+        status: Schema.String,
+      }),
+    ),
+  ),
+});
+
+const terminalProfileMcpStatuses = new Set([
+  "MCP_SERVER_STATUS_READY",
+  "MCP_SERVER_STATUS_ERROR",
+  "MCP_SERVER_STATUS_DISABLED_BY_ADMIN",
+]);
+
+// agy registers profile MCP tools asynchronously. The language server in this process knows
+// which servers have settled; the shared schema cache belongs to the whole profile.
+export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravityProfileMcpServers")(
+  function* (profileDirectory: string, logFile: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const names = yield* readAntigravityProfileMcpNames(profileDirectory);
+    if (names.length === 0) return;
+
+    const log = yield* fs.readFileString(logFile).pipe(Effect.option);
+    if (Option.isNone(log)) return;
+    const port = Number(
+      /^I.* server\.go:\d+\] Language server listening on random port at (\d+) for HTTP\r?$/m.exec(
+        log.value,
+      )?.[1],
+    );
+    if (!Number.isInteger(port) || port < 1 || port > 65_535) return;
+
+    const settled = HttpClient.post(
+      `http://127.0.0.1:${port}/exa.language_server_pb.LanguageServerService/GetMcpServerStates`,
+      {
+        headers: { "Connect-Protocol-Version": "1" },
+        body: HttpBody.text("{}", "application/json"),
+      },
+    ).pipe(
+      Effect.flatMap(HttpClientResponse.filterStatusOk),
+      Effect.flatMap(HttpClientResponse.schemaBodyJson(AntigravityMcpStates)),
+      Effect.map(({ states = [] }) => {
+        const complete = new Set(
+          states
+            .filter(({ status }) => terminalProfileMcpStatuses.has(status))
+            .map(({ spec }) => spec.serverName),
+        );
+        return names.every((name) => complete.has(name));
+      }),
+      Effect.orElseSucceed(() => true),
+    );
+    yield* settled.pipe(
+      Effect.repeat({ schedule: Schedule.spaced("250 millis"), while: (ready) => !ready }),
+      Effect.timeoutOption("10 seconds"),
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+      Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+      Effect.provide(FetchHttpClient.layer),
+    );
+  },
+);
