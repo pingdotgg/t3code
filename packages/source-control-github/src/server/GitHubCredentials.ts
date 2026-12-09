@@ -41,7 +41,7 @@ export interface GitHubCredential {
   readonly host: string;
   readonly token: Redacted.Redacted<string>;
   readonly source: GitHubCredentialSource;
-  /** The login the token belongs to, when T3 asked for that account by name. */
+  /** The gh login the token belongs to, when gh named it. */
   readonly account?: string;
   readonly fingerprint: string;
 }
@@ -234,6 +234,32 @@ export const make = Effect.gen(function* () {
         ),
       );
 
+  /** The login gh uses for `host` when none is asked for, read from its config without a request. */
+  const activeAccount = (host: string) =>
+    process
+      .run({
+        operation: "GitHubCredentials.activeAccount",
+        command: "gh",
+        args: ["config", "get", "user", "--host", host],
+        cwd: workingDirectory,
+        env: { GH_DEBUG: "", GH_PROMPT_DISABLED: "1" },
+        timeoutMs: 3_000,
+        concurrency: GH_PROCESS_CONCURRENCY,
+      })
+      .pipe(
+        Effect.map((output) => output.stdout.trim() || undefined),
+        // Only an error names it, so a gh that cannot say leaves the credential usable.
+        Effect.orElseSucceed(() => undefined),
+      );
+
+  /** The active login's token, then its name: the token is what requests need. */
+  const fromActive = (host: string) =>
+    fromGh(host, undefined).pipe(
+      Effect.flatMap((token) =>
+        activeAccount(host).pipe(Effect.map((account) => ({ token, account }))),
+      ),
+    );
+
   const readSettings = (settings: ServerSettings) =>
     readSourceControlHostSettings(
       GitHubClient.settings,
@@ -268,17 +294,12 @@ export const make = Effect.gen(function* () {
     const { token, account } =
       fromEnv !== null
         ? { token: fromEnv, account: undefined }
-        : yield* fromGh(host, choice).pipe(
-            Effect.map((token) => ({ token, account: choice })),
-            Effect.catchTags({
-              GitHubNotSignedInError: (error) =>
-                choice === undefined
-                  ? Effect.fail(error)
-                  : fromGh(host, undefined).pipe(
-                      Effect.map((token) => ({ token, account: undefined })),
-                    ),
-            }),
-          );
+        : choice === undefined
+          ? yield* fromActive(host)
+          : yield* fromGh(host, choice).pipe(
+              Effect.map((token) => ({ token, account: choice as string | undefined })),
+              Effect.catchTags({ GitHubNotSignedInError: () => fromActive(host) }),
+            );
     return {
       host,
       token: Redacted.make(token),

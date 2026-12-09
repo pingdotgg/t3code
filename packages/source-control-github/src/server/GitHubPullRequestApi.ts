@@ -1939,6 +1939,7 @@ export const make = Effect.gen(function* () {
         return yield* new GitHubRequestPolicy.GitHubApiNotFoundError({
           host: input.host,
           operation: "getPullRequestSummary",
+          ...(result.repository == null ? {} : { repositoryVisible: true }),
         });
       }
       return toPullRequestSummary(pullRequest);
@@ -3102,7 +3103,7 @@ export const make = Effect.gen(function* () {
               }),
               // Sign-in and rate-limit failures fail the call; the rest are this check's.
               Effect.catchTags({
-                GitHubApiNotFoundError: (error) => missingLog(check, jobId, error.message),
+                GitHubApiNotFoundError: (error) => missingLog(check, jobId, error.withinRepository),
                 GitHubApiResponseError: (error) => missingLog(check, jobId, error.message),
               }),
             );
@@ -3127,7 +3128,7 @@ export const make = Effect.gen(function* () {
               Effect.map((job) => ({ check, jobId, runId: job.run_id, detail: null })),
               Effect.catchTags({
                 GitHubApiNotFoundError: (error) =>
-                  Effect.succeed({ check, jobId, runId: null, detail: error.message }),
+                  Effect.succeed({ check, jobId, runId: null, detail: error.withinRepository }),
                 GitHubApiResponseError: (error) =>
                   Effect.succeed({ check, jobId, runId: null, detail: error.message }),
                 SchemaError: () => Effect.succeed({ check, jobId, runId: null, detail: NOT_A_JOB }),
@@ -3146,7 +3147,7 @@ export const make = Effect.gen(function* () {
         api.rest({ host: input.host, operation: "rerunChecks", method: "POST", path }).pipe(
           Effect.as<string | null>(null),
           Effect.catchTags({
-            GitHubApiNotFoundError: (error) => Effect.succeed(error.message),
+            GitHubApiNotFoundError: (error) => Effect.succeed(error.withinRepository),
             GitHubApiResponseError: (error) => Effect.succeed(error.message),
           }),
         );

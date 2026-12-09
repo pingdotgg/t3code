@@ -75,25 +75,37 @@ export class GitHubApiNotFoundError extends Schema.TaggedError<GitHubApiNotFound
     credential: Schema.optionalKey(GitHubCredentials.GitHubCredentialSource),
     /** The login that credential belongs to, when known. */
     account: Schema.optionalKey(Schema.String),
+    /** GitHub read the repository and missed something in it, so the credential is not why. */
+    repositoryVisible: Schema.optionalKey(Schema.Boolean),
   },
 ) {
-  /** Which credential was refused and where to change it. */
-  get accessHint(): string {
-    return GitHubCredentials.credentialAccessHint({
-      host: this.host,
-      source: this.credential,
-      account: this.account,
-    });
+  /** Which credential was refused and where to change it; none when it read the repository. */
+  get accessHint(): string | undefined {
+    return this.repositoryVisible === true
+      ? undefined
+      : GitHubCredentials.credentialAccessHint({
+          host: this.host,
+          source: this.credential,
+          account: this.account,
+        });
+  }
+
+  /** What is missing, for a caller that knows the credential can read the repository. */
+  get withinRepository(): string {
+    return `GitHub could not find the requested resource.${this.said}`;
+  }
+
+  private get said(): string {
+    return this.githubErrors !== undefined && this.githubErrors.length > 0
+      ? ` GitHub said: ${this.githubErrors.join("; ")}`
+      : "";
   }
 
   override get message(): string {
-    const missing =
-      "GitHub could not find the requested resource, or the credential cannot see it.";
-    const said =
-      this.githubErrors !== undefined && this.githubErrors.length > 0
-        ? ` GitHub said: ${this.githubErrors.join("; ")}`
-        : "";
-    return `${missing}${said} ${this.accessHint}`;
+    const hint = this.accessHint;
+    return hint === undefined
+      ? this.withinRepository
+      : `GitHub could not find the requested resource, or the credential cannot see it.${this.said} ${hint}`;
   }
 }
 

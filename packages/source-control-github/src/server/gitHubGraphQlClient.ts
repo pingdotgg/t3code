@@ -24,13 +24,21 @@ const CREDENTIAL_SOURCE_HEADER = "x-t3code-credential-source";
 const CREDENTIAL_ACCOUNT_HEADER = "x-t3code-credential-account";
 const isCredentialSource = Schema.is(GitHubCredentials.GitHubCredentialSource);
 
-/** The credential a refused answer was given to, as the not-found error records it. */
+/**
+ * The credential a refused answer was given to, as the not-found error records it, and whether
+ * every miss is under `repository`: GitHub then read the repository with that credential.
+ */
 export const refusedCredential = (
   error: GraphQLClientError.GraphQLClientError,
 ): {
   readonly credential?: GitHubCredentials.GitHubCredentialSource;
   readonly account?: string;
+  readonly repositoryVisible?: true;
 } => {
+  const errors = error.reason._tag === "ResponseError" ? error.reason.errors : [];
+  const repositoryVisible =
+    errors.length > 0 &&
+    errors.every(({ path }) => path !== undefined && path.length > 1 && path[0] === "repository");
   const headers =
     (error.reason._tag === "ResponseError" ? error.reason.headers : undefined) ?? Headers.empty;
   const credential = Option.filter(
@@ -41,6 +49,7 @@ export const refusedCredential = (
   return {
     ...(Option.isSome(credential) ? { credential: credential.value } : {}),
     ...(Option.isSome(account) ? { account: account.value } : {}),
+    ...(repositoryVisible ? { repositoryVisible } : {}),
   };
 };
 

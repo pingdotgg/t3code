@@ -429,7 +429,11 @@ function fromGitHubApiError(
         "rate-limited",
       );
     case "GitHubApiNotFoundError":
-      return failure(`${notFound} ${error.accessHint}`, error, "not-found");
+      return failure(
+        error.accessHint === undefined ? notFound : `${notFound} ${error.accessHint}`,
+        error,
+        "not-found",
+      );
     case "GitHubApiResponseError":
       return failure(
         error.message.trim() || "GitHub request failed.",
