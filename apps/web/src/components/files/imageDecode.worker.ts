@@ -123,7 +123,7 @@ async function validateTiffStrips(bytes: ArrayBuffer, image: import("tiff").Tiff
   const height = image.tiled ? image.tileHeight! : Math.min(image.rowsPerStrip, image.height);
   dimensions(width, height);
   const limit = width * height * image.components * (image.bitsPerSample / 8);
-  // RowsPerStrip may be fractional; at least one row per strip keeps this within the image height.
+  // A malformed RowsPerStrip can be fractional; counting at least one row per strip caps strips at the image height.
   const max = image.tiled ? 2048 : Math.ceil(image.height / Math.max(1, height));
   if (!offsets?.length || offsets.length > max || counts?.length !== offsets.length)
     throw new PreviewError({ code: "tiff-strip-layout" });
