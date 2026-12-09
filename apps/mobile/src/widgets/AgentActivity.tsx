@@ -228,7 +228,11 @@ function AgentActivity(
       ? props.pendingCount === 0
       : activeCount === 0 && (unreadCount === 0 || unreadCount === null);
   const hasRows = activities.length > 0;
-  const doneLabel = failedRow ? (text?.failed ?? "Failed") : hasRows ? (text?.done ?? "Done") : "Idle";
+  const doneLabel = failedRow
+    ? (text?.failed ?? "Failed")
+    : hasRows
+      ? (text?.done ?? "Done")
+      : "Idle";
   const outcomeLabel = failedRow
     ? (text?.workFailed ?? "Agent work failed")
     : hasRows
@@ -249,7 +253,8 @@ function AgentActivity(
   const agentsLabel = countLabel;
   const attentionSuffix =
     !isSystemStale && attentionCount !== null && attentionCount > 0
-      ? (text?.needYou[String(attentionCount)] ?? `${attentionCount} need${attentionCount === 1 ? "s" : ""} you`)
+      ? (text?.needYou[String(attentionCount)] ??
+        `${attentionCount} need${attentionCount === 1 ? "s" : ""} you`)
       : "";
   const doneSuffix = unreadCount !== null && unreadCount > 0 ? `${unreadCount} done` : "";
   const currentLabel = allDone
@@ -389,6 +394,21 @@ function AgentActivity(
 
   // Compact card for the watchOS Smart Stack + CarPlay (the `.small` family)
   // and lock-screen accessory widgets.
+  const moreThreadLabel = totalCount !== null ? `${totalCount - 4} more threads · Open T3` : "";
+  const compactStatus = attentionRow
+    ? attentionRow.phase === "waiting_for_approval"
+      ? (text?.approval ?? "Approval")
+      : attentionRow.phase === "woke"
+        ? "Woke"
+        : (text?.input ?? "Input")
+    : failedRow
+      ? (text?.failed ?? "Failed")
+      : doneSuffix || activeLabel;
+  const expandedStatus = isSystemStale
+    ? (text?.outOfDate ?? "Out of date")
+    : allDone
+      ? doneLabel
+      : summary;
   const renderCompactLayout = () => (
     <VStack
       alignment="leading"
@@ -494,7 +514,7 @@ function AgentActivity(
       {row3 ? renderCompactRow(row3) : null}
       {totalCount !== null && totalCount > 5 ? (
         <Text modifiers={[font({ size: 11 }), foregroundStyle(secondaryForeground), lineLimit(1)]}>
-          {`${totalCount - 4} more threads · Open T3`}
+          {moreThreadLabel}
         </Text>
       ) : row4 ? (
         renderCompactRow(row4)
@@ -529,15 +549,7 @@ function AgentActivity(
           ...linkModifiers,
         ]}
       >
-        {attentionRow
-          ? attentionRow.phase === "waiting_for_approval"
-            ? (text?.approval ?? "Approval")
-            : attentionRow.phase === "woke"
-              ? "Woke"
-              : (text?.input ?? "Input")
-          : failedRow
-            ? (text?.failed ?? "Failed")
-            : doneSuffix || activeLabel}
+        {compactStatus}
       </Text>
     ),
     minimal: heroRow
@@ -547,7 +559,7 @@ function AgentActivity(
       <HStack spacing={5} alignment="center" modifiers={[padding({ leading: 4, vertical: 4 })]}>
         {renderLogo(15, tint)}
         <Text modifiers={[font({ weight: "bold", size: 13 }), foregroundStyle(tint)]}>
-          {isSystemStale ? (text?.outOfDate ?? "Out of date") : allDone ? doneLabel : summary}
+          {expandedStatus}
         </Text>
       </HStack>
     ),

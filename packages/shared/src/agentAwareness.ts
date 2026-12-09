@@ -122,20 +122,20 @@ export interface ProjectThreadAwarenessV2Input {
   > &
     Pick<
       OrchestrationV2ThreadShell,
-    | "activityRunStatus"
-    | "delegatedFrom"
-    | "id"
-    | "lineage"
-    | "latestRunBackgroundWake"
-    | "latestRunStopRequested"
-    | "modelSelection"
-    | "pendingBackgroundTasks"
-    | "pendingRuntimeRequest"
-    | "settledOverride"
-    | "status"
-    | "title"
-    | "updatedAt"
-  >;
+      | "activityRunStatus"
+      | "delegatedFrom"
+      | "id"
+      | "lineage"
+      | "latestRunBackgroundWake"
+      | "latestRunStopRequested"
+      | "modelSelection"
+      | "pendingBackgroundTasks"
+      | "pendingRuntimeRequest"
+      | "settledOverride"
+      | "status"
+      | "title"
+      | "updatedAt"
+    >;
   /** What a live subagent below this thread is waiting on the user for. */
   readonly pendingSubagentRequest?: SubagentRequestAwareness | null;
 }

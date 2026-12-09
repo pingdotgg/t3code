@@ -200,6 +200,26 @@ function shouldUpdateLiveActivity(input: {
 }
 
 // Aggregate rows may belong to unrelated threads; fallback pushes use the published state.
+function notificationForAggregate(input: {
+  readonly target: LiveActivities.TargetRow;
+  readonly aggregate: RelayAgentActivityAggregateState | null;
+  readonly nowMs: number;
+}): ApnsNotificationPayload | null {
+  if (!input.target.push_token || input.aggregate === null) {
+    return null;
+  }
+  const preferences = parsePreferences(input.target.preferences_json);
+  if (!preferences?.notificationsEnabled) {
+    return null;
+  }
+  const activity = input.aggregate.activities[0];
+  if (!activity) {
+    return null;
+  }
+  if (!shouldAlertForActivity({ ...activity, preferences, nowMs: input.nowMs })) return null;
+  return notificationForActivity(activity);
+}
+
 function notificationForState(input: {
   readonly target: LiveActivities.TargetRow;
   readonly state?: RelayAgentActivityState | null;
@@ -504,6 +524,10 @@ export class ApnsDeliveries extends Context.Service<
       readonly nowMs: number;
       readonly replay?: boolean;
       readonly replayThread?: ApnsDeliveryJobPayload["replayThread"];
+    }) => Effect.Effect<RelayDeliveryResult | null, ApnsDeliveryError>;
+    readonly sendPushNotificationForTarget: (input: {
+      readonly target: LiveActivities.TargetRow;
+      readonly aggregate: RelayAgentActivityAggregateState | null;
     }) => Effect.Effect<RelayDeliveryResult | null, ApnsDeliveryError>;
     readonly sendLiveActivity: (
       input: SendLiveActivityDeliveryInput,
@@ -1078,12 +1102,32 @@ const make = Effect.gen(function* () {
     sendPushNotification,
     processSignedJob,
     processBatch,
+    sendPushNotificationForTarget: Effect.fnUntraced(function* (input) {
+      if (!config.apns) return null;
+      const now = yield* DateTime.now;
+      const notification = notificationForAggregate({
+        target: input.target,
+        aggregate: input.aggregate,
+        nowMs: now.epochMilliseconds,
+      });
+      const token = input.target.push_token;
+      return yield* notification && token
+        ? deliveryQueue.enqueuePushNotification({
+            userId: input.target.user_id,
+            deviceId: input.target.device_id,
+            token,
+            bundleId: input.target.bundle_id,
+            apsEnvironment: input.target.aps_environment,
+            notification,
+          })
+        : Effect.succeed(null);
+    }),
     sendForTarget: Effect.fnUntraced(function* (input) {
       if (!config.apns) return null;
       const delivery = chooseDelivery({
         target: input.target,
         aggregate: input.aggregate,
-        state: input.state,
+        ...(input.state === undefined ? {} : { state: input.state }),
         nowMs: input.nowMs,
         replay: input.replay ?? false,
         threadReplay: input.replayThread !== undefined,

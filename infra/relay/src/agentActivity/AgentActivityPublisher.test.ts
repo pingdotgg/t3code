@@ -160,6 +160,7 @@ function makeApnsDeliveries(
         apnsReason: null,
         apnsId: "apns-id",
       }),
+    sendPushNotificationForTarget: () => Effect.die("Unexpected notification"),
     ...overrides,
   };
 }
@@ -255,7 +256,10 @@ describe("AgentActivityPublisher", () => {
               Layer.succeed(EnvironmentLinks.EnvironmentLinks, makeEnvironmentLinks()),
               Layer.succeed(
                 LiveActivities.LiveActivities,
-                makeLiveActivities({ listTargets: () => Effect.succeed([target("ios")]) }),
+                makeLiveActivities({
+                  listTargets: () =>
+                    Effect.succeed([{ ...target("ios"), activity_push_token: "activity-token" }]),
+                }),
               ),
               Layer.succeed(
                 ApnsDeliveries.ApnsDeliveries,
@@ -281,7 +285,7 @@ describe("AgentActivityPublisher", () => {
 
   it.effect("routes Android publication and registration replay to FCM alongside iOS", () => {
     const android = { ...target("android"), platform: "android" as const, ios_major_version: null };
-    const ios = target("ios");
+    const ios = { ...target("ios"), activity_push_token: "activity-token" };
     const fcmCalls: Array<Parameters<FcmDeliveries.FcmDeliveries["Service"]["enqueue"]>[0]> = [];
     const appleDevices: string[] = [];
     return Effect.gen(function* () {

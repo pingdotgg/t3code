@@ -5,6 +5,7 @@ import * as NodeCrypto from "node:crypto";
 import { beforeEach, vi } from "vite-plus/test";
 import { describe, expect, it } from "@effect/vitest";
 import Constants from "expo-constants";
+import { makeRelayDeviceRegistrationRequest } from "./registrationPayload";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Exit from "effect/Exit";
@@ -406,7 +407,10 @@ describe("makeRelayDeviceRegistrationRequest", () => {
     return Effect.gen(function* () {
       yield* runBackgroundOperations();
       if (unread) {
-        expect(widgetMocks.start).toHaveBeenCalledWith(aggregate, expect.any(Date));
+        expect(widgetMocks.start).toHaveBeenCalledWith(
+          expect.objectContaining(aggregate),
+          expect.any(Date),
+        );
       } else {
         expect(widgetMocks.start).not.toHaveBeenCalled();
       }

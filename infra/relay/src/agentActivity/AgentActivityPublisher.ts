@@ -96,30 +96,63 @@ const make = Effect.gen(function* () {
             nowMs: input.nowMs,
           })
         : null;
-    return yield* Effect.forEach(
+    const notificationOnlyAggregate =
+      !input.replay &&
+      input.deliveryUser.notificationsEnabled &&
+      input.state !== null &&
+      (!input.deliveryUser.liveActivitiesEnabled ||
+        !liveActivityAggregate?.activities.some(
+          (row) =>
+            row.environmentId === input.state?.environmentId &&
+            row.threadId === input.state.threadId,
+        ))
+        ? makeAggregateState({
+            activeStates: isTerminalPhase(input.state) ? [] : [input.state],
+            terminalState: isTerminalPhase(input.state) ? input.state : null,
+            nowMs: input.nowMs,
+          })
+        : null;
+    const deliveriesByTarget = yield* Effect.forEach(
       targets,
       Effect.fnUntraced(function* (target) {
         if (target.platform === "android") {
-          return yield* fcmDeliveries.enqueue({ target, state: input.state, replay: input.replay ?? false });
+          return [
+            yield* fcmDeliveries.enqueue({
+              target,
+              state: input.state,
+              replay: input.replay ?? false,
+            }),
+          ];
         }
-        return yield* apnsDeliveries.sendForTarget({
-          target,
-          aggregate: liveActivityAggregate,
-          state: input.deliveryUser.notificationsEnabled ? input.state : null,
-          nowMs: input.nowMs,
-          ...(input.replay && input.state
-            ? {
-                replayThread: {
-                  environmentId: input.state.environmentId,
-                  threadId: input.state.threadId,
-                },
-              }
-            : {}),
-          replay: input.replay ?? false,
-        });
+        return yield* Effect.all(
+          [
+            apnsDeliveries.sendForTarget({
+              target,
+              aggregate: liveActivityAggregate,
+              ...(input.replay && input.state
+                ? {
+                    replayThread: {
+                      environmentId: input.state.environmentId,
+                      threadId: input.state.threadId,
+                    },
+                  }
+                : {}),
+              nowMs: input.nowMs,
+              replay: input.replay ?? false,
+            }),
+            notificationOnlyAggregate === null
+              ? Effect.succeed(null)
+              : apnsDeliveries.sendPushNotificationForTarget({
+                  target,
+                  aggregate: notificationOnlyAggregate,
+                }),
+          ],
+          { concurrency: 2 },
+        );
       }),
       { concurrency: 4 },
     );
+    return deliveriesByTarget.flat();
   });
 
   return AgentActivityPublisher.of({

@@ -189,7 +189,10 @@ const CLEARED_PUBLISH_IDENTITY = agentAwarenessPublishIdentity(null);
 
 // A published tombstone stays recorded so repeats are skipped, but it is not live state.
 function hasLivePublishedState(
-  publishedStateByThread: ReadonlyMap<ThreadId, { identity: string; state: RelayAgentActivityState | null }>,
+  publishedStateByThread: ReadonlyMap<
+    ThreadId,
+    { identity: string; state: RelayAgentActivityState | null }
+  >,
   threadId: ThreadId,
 ): boolean {
   const identity = publishedStateByThread.get(threadId)?.identity;
@@ -560,7 +563,7 @@ export const make = Effect.gen(function* () {
   const snoozeWakeups = new Map<ThreadId, { deadline: number; timer: Fiber.Fiber<void> }>();
   let enqueueSnoozeWakeup: (threadId: ThreadId) => Effect.Effect<void> = () => Effect.void;
   const scheduleSnoozeWakeup = Effect.fn("AgentAwarenessRelay.scheduleSnoozeWakeup")(function* (
-    thread: OrchestrationV2ThreadShell,
+    thread: AgentAwarenessThread,
     nowMs: number,
   ) {
     const deadline = thread.snoozedUntil?.epochMilliseconds;
@@ -709,7 +712,7 @@ export const make = Effect.gen(function* () {
     const replay =
       (snapshot.state?.phase === "completed" || snapshot.state?.phase === "failed") &&
       (sameCompletion ||
-        (!publishedStateByThread.has(threadId) &&
+        (!hasLivePublishedState(publishedStateByThread, threadId) &&
           Option.isSome(thread) &&
           !terminalWorkSinceStart(thread.value, startedAt)));
     if (
@@ -732,8 +735,7 @@ export const make = Effect.gen(function* () {
     // Confirm completion: a run can end moments before its continuation starts, and the relay
     // alerts on every move into completed.
     const requiresConfirmation =
-      (snapshot.state === null && previous?.identity !== agentAwarenessPublishIdentity(null)) ||
-      (snapshot.state?.phase === "completed" && !replay);
+      snapshot.state === null || (snapshot.state?.phase === "completed" && !replay);
     if (requiresConfirmation) {
       if (snapshot.state?.phase === "completed") heldCompletions.add(threadId);
       const nowMs = (yield* DateTime.now).epochMilliseconds;
@@ -771,6 +773,7 @@ export const make = Effect.gen(function* () {
               environmentId,
               thread: Option.some({ ...thread.value, settledOverride: null }),
               project,
+              now: nowMs,
               pendingSubagentRequest: null,
             })
           : null;
@@ -788,7 +791,10 @@ export const make = Effect.gen(function* () {
         heldCompletions.delete(threadId);
         publishConfirmDeadlines.set(threadId, nowMs + 5_000);
         yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
-          new Map(publishedStates).set(threadId, agentAwarenessPublishIdentity(completion)),
+          new Map(publishedStates).set(threadId, {
+            identity: agentAwarenessPublishIdentity(completion),
+            state: completion,
+          }),
         );
         yield* schedulePublishConfirm(threadId);
         return;
@@ -1018,9 +1024,13 @@ export const make = Effect.gen(function* () {
       includeRetainedResults: true,
     });
     const nowMs = (yield* DateTime.now).epochMilliseconds;
-    yield* Effect.forEach(activitySnapshot.threads, (thread) => scheduleSnoozeWakeup(thread, nowMs), {
-      discard: true,
-    });
+    yield* Effect.forEach(
+      activitySnapshot.threads,
+      (thread) => scheduleSnoozeWakeup(thread, nowMs),
+      {
+        discard: true,
+      },
+    );
     const activeThreadIds = resolveAgentAwarenessRelayActiveThreadIds({
       environmentId,
       startedAt,

@@ -114,7 +114,6 @@ function waitingChild(
   });
 }
 
-const PublishPayload = Schema.Struct({ state: Schema.NullOr(RelayAgentActivityState) });
 const PublishPayload = Schema.Struct({
   state: Schema.NullOr(RelayAgentActivityState),
   replay: Schema.optional(Schema.Boolean),
@@ -277,7 +276,10 @@ const makeTestRelay = Effect.fnUntraced(function* (
       threadId === undefined
         ? Effect.sync(() => {
             catchUp.activitySnapshotReads += 1;
-            return { threads: options.catchUpThreads ?? (options.backfillThread ? [options.backfillThread] : []) };
+            return {
+              threads:
+                options.catchUpThreads ?? (options.backfillThread ? [options.backfillThread] : []),
+            };
           })
         : Effect.sync(() => shellReads.push(threadId)).pipe(
             Effect.andThen(options.readShell?.(threadId) ?? Ref.get(currentShell)),
@@ -785,6 +787,8 @@ describe("AgentAwarenessRelay", () => {
           payload: { ...terminal, lastVisitedAt: null, settledAt: null },
         });
         yield* Queue.take(pulls);
+        yield* relay.drain;
+        yield* TestClock.adjust("5 seconds");
         yield* relay.drain;
         assert.equal(publications.at(-1)?.state?.phase, status);
       }).pipe(Effect.scoped),
