@@ -1,10 +1,12 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+  buildT3CodeOrchestrationInstructions,
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
   t3AcpPromptWithInstructions,
+  t3CodeOrchestrationSections,
   t3OrchestrationPrompt,
   t3OrchestrationSystemPrompt,
 } from "./orchestrationInstructions.ts";
@@ -124,5 +126,45 @@ describe("T3 device instructions", () => {
     assert.include(withProxy, "including `delegate_task`");
     assert.include(withProxy, "tool_call({ name, arguments })");
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
+  });
+
+  it("tailors orchestration sections by harness, role, linked environments, and browser access", () => {
+    const claudeParent = buildT3CodeOrchestrationInstructions({
+      harness: "claude",
+      isChild: false,
+      linkedEnvironments: false,
+      browserToolsAvailable: false,
+      toolSearchHints: true,
+    });
+    assert.include(claudeParent, "Claude `Agent`");
+    assert.notInclude(claudeParent, "spawn_agent");
+    assert.notInclude(claudeParent, "As a subagent or child");
+    assert.notInclude(claudeParent, "t3_environment_links");
+    assert.include(claudeParent, "Settings → Labs → Linked environments");
+    assert.notInclude(claudeParent, "`preview_*`");
+    assert.include(claudeParent, "`html_preview`");
+    assert.include(claudeParent, "select:mcp__t3-code__request_secret");
+    assert.notInclude(claudeParent, "T3 tools may load late");
+
+    const claudeChild = buildT3CodeOrchestrationInstructions({
+      harness: "claude",
+      isChild: true,
+      linkedEnvironments: false,
+      browserToolsAvailable: false,
+      toolSearchHints: true,
+    });
+    assert.include(claudeChild, "As a subagent or child");
+    assert.notInclude(claudeChild, "orchestrator_capabilities");
+    assert.notInclude(claudeChild, "create_threads");
+
+    const codexParent = t3CodeOrchestrationSections({
+      harness: "codex",
+      isChild: false,
+      browserToolsAvailable: true,
+    }).join("\n\n");
+    assert.include(codexParent, "Codex `spawn_agent`, then wait");
+    assert.notInclude(codexParent, "Claude `Agent`");
+    assert.include(codexParent, "`preview_*`");
+    assert.notInclude(codexParent, "ToolSearch");
   });
 });

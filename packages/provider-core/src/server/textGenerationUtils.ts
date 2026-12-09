@@ -56,6 +56,17 @@ export function sanitizePrTitle(raw: string): string {
 
 const MAX_THREAD_TITLE_CHARS = 120;
 
+// Pure conversational greetings carry no task subject to title or turn into a git branch name.
+const NON_DESCRIPTIVE_GREETING_MESSAGE =
+  /^(?:hi+|hey+|hello+|yo+|hola|howdy|sup|gm|good\s+(?:morning|afternoon|evening)|thanks?|thank\s+you|thx|ok(?:ay)?|ping)[!.?]*$/iu;
+
+export function isNonDescriptiveGreeting(text: string): boolean {
+  const trimmed = text.trim();
+  return (
+    trimmed.length > 0 && trimmed.length <= 32 && NON_DESCRIPTIVE_GREETING_MESSAGE.test(trimmed)
+  );
+}
+
 export function sanitizeThreadTitle(raw: string): string {
   // Unwrap a JSON-formatted title before truncation can cut off the closing brace.
   const decoded = decodeJsonThreadTitle(raw);

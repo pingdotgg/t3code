@@ -1,11 +1,17 @@
-import { OrchestratorMcpFailure, TrimmedNonEmptyString, WorkflowHook } from "@t3tools/contracts";
+import {
+  OrchestratorMcpFailure,
+  TrimmedNonEmptyString,
+  WorkflowHook,
+  WorkflowRun,
+  WorkflowRunStatus,
+  WorkflowStep,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as Workflows from "../../../workflows/Workflows.ts";
-import { WorkflowRun, WorkflowRunStatus, WorkflowStep } from "../../../workflows/WorkflowStore.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 export const WORKFLOW_READ_ACTIONS = ["list", "read", "questions", "store"] as const;

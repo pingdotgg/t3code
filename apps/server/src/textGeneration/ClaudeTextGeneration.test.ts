@@ -186,6 +186,8 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
             },
           }),
           cwdMustNotBe: process.cwd(),
+          argsMustContain:
+            '--effort low --settings {"disableAllHooks":true,"alwaysThinkingEnabled":false} --name t3 --system-prompt Return only valid JSON matching the schema. --tools  --setting-sources  --disable-slash-commands',
           stdinMustContain: "/call-script",
         },
         (textGeneration) =>

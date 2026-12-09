@@ -2937,7 +2937,7 @@ it.effect(
     }),
 );
 
-it.effect("starts the agent of a new worktree thread only after its branch is renamed", () =>
+it.effect("starts the agent immediately while branch naming completes in the background", () =>
   Effect.gen(function* () {
     const branchNameStarted = yield* Deferred.make<void>();
     const allowBranchName = yield* Deferred.make<void>();
@@ -2970,19 +2970,15 @@ it.effect("starts the agent of a new worktree thread only after its branch is re
         .pipe(Effect.orDie);
       const launched = yield* launches.launch(input);
       yield* Deferred.await(branchNameStarted);
+      // Preparation completes and releases the agent run before branch naming resolves.
       yield* tracker.stream(launched.threadId).pipe(
-        Stream.filter(
-          (snapshot) =>
-            snapshot?.stages.some(
-              (stage) => stage.id === "setup-script" && stage.status === "skipped",
-            ) === true,
-        ),
+        Stream.filter((snapshot) => snapshot?.phase === "done"),
         Stream.runHead,
       );
       yield* Deferred.succeed(allowBranchName, undefined);
-      assert.isFalse(
+      assert.isTrue(
         yield* Deferred.await(releasedAtRename),
-        "the agent's run was released while its branch still had the temporary name",
+        "the agent's run should be released without blocking on branch naming",
       );
     }).pipe(Effect.provide(harness.layer));
   }),
@@ -3052,9 +3048,17 @@ it.effect("starts the agent on the temporary branch when branch naming hangs", (
         }),
       );
       yield* Deferred.await(branchNameStarted);
-      yield* TestClock.adjust("20 seconds");
       yield* tracker.stream(launched.threadId).pipe(
         Stream.filter((snapshot) => snapshot?.phase === "done"),
+        Stream.runHead,
+      );
+      yield* TestClock.adjust("20 seconds");
+      yield* threads.streamStoredEventsFrom({ threadId: launched.threadId }).pipe(
+        Stream.filter(
+          (stored) =>
+            stored.event.type === "turn-item.updated" &&
+            stored.event.payload.type === "system_notice",
+        ),
         Stream.runHead,
       );
       assert.equal(harness.renameBranch.mock.calls.length, 0);

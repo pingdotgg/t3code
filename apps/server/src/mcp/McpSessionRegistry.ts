@@ -1,4 +1,4 @@
-import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { type ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -17,6 +17,8 @@ import { routineSpan } from "@t3tools/shared/observability";
 export interface McpCredentialRequest {
   readonly threadId: ThreadId;
   readonly providerInstanceId: ProviderInstanceId;
+  /** Optional project identity for provisional draft-prewarmed sessions before thread persistence. */
+  readonly projectId?: ProjectId;
   /** False omits the preview capability wherever the token is honored. Defaults to full access. */
   readonly browserToolsAvailable?: boolean;
   readonly capabilities?: ReadonlySet<McpInvocationContext.McpCapability>;
@@ -33,6 +35,12 @@ export interface McpSessionRegistryShape {
     rawToken: string,
   ) => Effect.Effect<McpInvocationContext.McpThreadInvocationScope | undefined>;
   readonly touch: (threadId: ThreadId) => Effect.Effect<void>;
+  /** Atomically rebinds an issued provider session credential to its real persisted threadId and providerSessionId. */
+  readonly rebindThread?: (input: {
+    readonly providerSessionId: string;
+    readonly threadId: ThreadId;
+    readonly nextProviderSessionId?: string;
+  }) => Effect.Effect<boolean>;
   readonly revokeProviderSession: (providerSessionId: string) => Effect.Effect<void>;
   readonly revokeThread: (threadId: ThreadId) => Effect.Effect<void>;
   readonly revokeAll: Effect.Effect<void>;
@@ -150,6 +158,9 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
         next.set(tokenHash, { tokenHash, scope, lastAlive: issuedAlive, expired: false });
         return { records: next };
       });
+      if (request.projectId !== undefined) {
+        provisionalProjectIds.set(providerSessionId, request.projectId);
+      }
       return {
         config: {
           environmentId,
@@ -200,28 +211,77 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
     },
   );
 
+  const rebindThread: NonNullable<McpSessionRegistryShape["rebindThread"]> = Effect.fn(
+    "McpSessionRegistry.rebindThread",
+  )(function* ({ providerSessionId, threadId, nextProviderSessionId }) {
+    const alive = yield* currentAliveMark;
+    const nextThreadId = ThreadId.make(threadId);
+    const boundProviderSessionId = nextProviderSessionId ?? providerSessionId;
+    const updated = yield* SynchronizedRef.modify(state, ({ records }) => {
+      let matched = false;
+      const next = new Map(records);
+      for (const [tokenHash, record] of records) {
+        if (record.scope.thread.providerSessionId === providerSessionId) {
+          next.set(tokenHash, {
+            ...record,
+            lastAlive: alive,
+            expired: false,
+            scope: {
+              ...record.scope,
+              requestNamespace: boundProviderSessionId,
+              thread: {
+                ...record.scope.thread,
+                threadId: nextThreadId,
+                providerSessionId: boundProviderSessionId,
+              },
+            },
+          });
+          matched = true;
+        }
+      }
+      return [matched, { records: next }] as const;
+    });
+    if (updated) {
+      provisionalProjectIds.delete(providerSessionId);
+    }
+    return updated;
+  });
+
   const revokeWhere = (predicate: (record: CredentialRecord) => boolean) =>
-    SynchronizedRef.update(state, ({ records }) => ({
-      records: new Map(Array.from(records).filter(([, record]) => !predicate(record))),
-    }));
+    SynchronizedRef.update(state, ({ records }) => {
+      const next = new Map<string, CredentialRecord>();
+      for (const [tokenHash, record] of records) {
+        if (predicate(record)) {
+          provisionalProjectIds.delete(record.scope.thread.providerSessionId);
+        } else {
+          next.set(tokenHash, record);
+        }
+      }
+      return { records: next };
+    });
 
   return McpSessionRegistry.of({
     issue,
     resolve,
     touch,
+    rebindThread,
     revokeProviderSession: Effect.fn("McpSessionRegistry.revokeProviderSession")(
       function* (providerSessionId) {
+        provisionalProjectIds.delete(providerSessionId);
         yield* revokeWhere((record) => record.scope.thread.providerSessionId === providerSessionId);
       },
     ),
     revokeThread: Effect.fn("McpSessionRegistry.revokeThread")(function* (threadId) {
       yield* revokeWhere((record) => record.scope.thread.threadId === threadId);
     }),
-    revokeAll: SynchronizedRef.set(state, { records: new Map() }),
+    revokeAll: Effect.sync(() => {
+      provisionalProjectIds.clear();
+    }).pipe(Effect.andThen(SynchronizedRef.set(state, { records: new Map() }))),
   });
 });
 
 let activeMcpSessionRegistry: McpSessionRegistryShape | undefined;
+const provisionalProjectIds = new Map<string, ProjectId>();
 
 const make = Effect.acquireRelease(
   makeWithOptions().pipe(
@@ -235,6 +295,7 @@ const make = Effect.acquireRelease(
     Effect.sync(() => {
       if (activeMcpSessionRegistry === registry) {
         activeMcpSessionRegistry = undefined;
+        provisionalProjectIds.clear();
       }
     }),
 );
@@ -243,6 +304,33 @@ export const layer = Layer.effect(McpSessionRegistry, make);
 
 export const touchActiveMcpThread = (threadId: ThreadId): Effect.Effect<void> =>
   activeMcpSessionRegistry ? activeMcpSessionRegistry.touch(threadId) : Effect.void;
+
+export const issueActiveMcpCredential = (
+  request: McpCredentialRequest,
+): Effect.Effect<McpIssuedCredential | undefined> =>
+  activeMcpSessionRegistry ? activeMcpSessionRegistry.issue(request) : Effect.undefined;
+
+export const rebindActiveMcpThread = (
+  providerSessionId: string,
+  threadId: ThreadId,
+  nextProviderSessionId?: string,
+): Effect.Effect<boolean> =>
+  activeMcpSessionRegistry?.rebindThread
+    ? activeMcpSessionRegistry.rebindThread({
+        providerSessionId,
+        threadId,
+        ...(nextProviderSessionId === undefined ? {} : { nextProviderSessionId }),
+      })
+    : Effect.succeed(false);
+
+export const revokeActiveMcpProviderSession = (providerSessionId: string): Effect.Effect<void> =>
+  activeMcpSessionRegistry
+    ? activeMcpSessionRegistry.revokeProviderSession(providerSessionId)
+    : Effect.void;
+
+export const projectIdForActiveMcpProviderSession = (
+  providerSessionId: string,
+): ProjectId | undefined => provisionalProjectIds.get(providerSessionId);
 
 export const __testing = {
   make: makeWithOptions,

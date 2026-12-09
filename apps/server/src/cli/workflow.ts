@@ -1,4 +1,4 @@
-import { WorkflowHook, WorkflowRunStatus } from "@t3tools/contracts";
+import { WorkflowHook, WorkflowRun, WorkflowRunStatus, WorkflowStep } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -7,7 +7,6 @@ import * as Schema from "effect/Schema";
 import { Argument, Command, Flag } from "effect/cli";
 
 import * as Workflows from "../workflows/Workflows.ts";
-import { WorkflowRun, WorkflowStep } from "../workflows/WorkflowStore.ts";
 import { projectLocationFlags } from "./config.ts";
 import {
   jsonFlag,

@@ -915,7 +915,7 @@ export const layer: Layer.Layer<
                   const key = `${input.providerInstanceId}:${providerTurn.id}`;
                   if (completedTurnAnalytics.has(key)) return;
                   completedTurnAnalytics.add(key);
-                  if (completedTurnAnalytics.size > 4096) {
+                  if (completedTurnAnalytics.size > 512) {
                     const oldest = completedTurnAnalytics.values().next().value;
                     if (oldest !== undefined) completedTurnAnalytics.delete(oldest);
                   }

@@ -42,6 +42,84 @@ const BASELINE_CAPTURE_BUDGET = "5 seconds";
 // Git processes are already capped server-wide; this keeps one thread from taking every slot.
 const REPOSITORY_SCOPE_CONCURRENCY = 6;
 
+const FRESH_CLEAN_WORKTREE_TTL_MS = 60_000;
+const MAX_FRESH_CLEAN_WORKTREES = 128;
+
+interface FreshCleanWorktreeRecord {
+  readonly headSha: string | null;
+  readonly singleRepo: boolean;
+  readonly recordedAtMs: number;
+  consumed: boolean;
+}
+
+const freshCleanWorktrees = new Map<string, FreshCleanWorktreeRecord>();
+
+function normalizeFreshWorktreeKey(cwd: string): string {
+  return cwd.length > 1 ? cwd.replace(/[/\\]+$/, "") : cwd;
+}
+
+/**
+ * Notes a brand-new, clean worktree whose base commit SHA is already known so its ordinal-0
+ * baseline can write the checkpoint ref directly from `headSha` without walking the worktree.
+ */
+export function markFreshCleanWorktree(
+  cwd: string,
+  headSha: string | null,
+  options?: { readonly singleRepo?: boolean },
+): void {
+  const key = normalizeFreshWorktreeKey(cwd);
+  freshCleanWorktrees.delete(key);
+  freshCleanWorktrees.set(key, {
+    headSha,
+    singleRepo: options?.singleRepo === true,
+    recordedAtMs: performance.now(),
+    consumed: false,
+  });
+  while (freshCleanWorktrees.size > MAX_FRESH_CLEAN_WORKTREES) {
+    const oldest = freshCleanWorktrees.keys().next().value;
+    if (oldest === undefined) break;
+    freshCleanWorktrees.delete(oldest);
+  }
+}
+
+export function isFreshCleanWorktree(cwd: string | undefined): boolean {
+  if (typeof cwd !== "string") return false;
+  const key = normalizeFreshWorktreeKey(cwd);
+  const record = freshCleanWorktrees.get(key);
+  if (record === undefined) return false;
+  if (performance.now() - record.recordedAtMs > FRESH_CLEAN_WORKTREE_TTL_MS) {
+    freshCleanWorktrees.delete(key);
+    return false;
+  }
+  return record.headSha !== null;
+}
+
+function isFreshCleanSingleRepoWorktree(cwd: string | undefined): boolean {
+  if (typeof cwd !== "string") return false;
+  const key = normalizeFreshWorktreeKey(cwd);
+  const record = freshCleanWorktrees.get(key);
+  if (record === undefined) return false;
+  if (performance.now() - record.recordedAtMs > FRESH_CLEAN_WORKTREE_TTL_MS) {
+    freshCleanWorktrees.delete(key);
+    return false;
+  }
+  return !record.consumed && record.singleRepo && record.headSha !== null;
+}
+
+function consumeFreshCleanWorktree(cwd: string | undefined): FreshCleanWorktreeRecord | undefined {
+  if (typeof cwd !== "string") return undefined;
+  const key = normalizeFreshWorktreeKey(cwd);
+  const record = freshCleanWorktrees.get(key);
+  if (record === undefined) return undefined;
+  if (performance.now() - record.recordedAtMs > FRESH_CLEAN_WORKTREE_TTL_MS) {
+    freshCleanWorktrees.delete(key);
+    return undefined;
+  }
+  if (record.consumed) return undefined;
+  record.consumed = true;
+  return record;
+}
+
 export class CheckpointRootScopePrepareError extends Schema.TaggedError<CheckpointRootScopePrepareError>()(
   "CheckpointRootScopePrepareError",
   {
@@ -490,6 +568,51 @@ export const layer: Layer.Layer<
       return true;
     });
 
+    // Deferred ordinal-0 baselines for freshly claimed clean standby worktrees. The base commit
+    // SHA and observation timestamp are immutable, so writing the Git ref can wait until a
+    // checkpoint is materialized, captured, copied, or restored, keeping turn start free of Git
+    // subprocesses.
+    const pendingCleanBaselines = new Map<
+      CheckpointRef,
+      {
+        readonly headSha: string;
+        readonly seenAt: number;
+      }
+    >();
+    const notePendingCleanBaseline = (
+      checkpointRef: CheckpointRef,
+      headSha: string,
+      seenAt: number,
+    ) => {
+      pendingCleanBaselines.delete(checkpointRef);
+      pendingCleanBaselines.set(checkpointRef, { headSha, seenAt });
+      while (pendingCleanBaselines.size > MAX_FRESH_CLEAN_WORKTREES) {
+        const oldest = pendingCleanBaselines.keys().next().value;
+        if (oldest === undefined) break;
+        pendingCleanBaselines.delete(oldest);
+      }
+    };
+    const flushPendingCleanBaseline = Effect.fnUntraced(function* (
+      cwd: string,
+      checkpointRef: CheckpointRef,
+    ) {
+      const pending = pendingCleanBaselines.get(checkpointRef);
+      if (pending === undefined) return false;
+      pendingCleanBaselines.delete(checkpointRef);
+      return yield* checkpointStore
+        .captureHeadCheckpoint({
+          cwd,
+          checkpointRef,
+          head: pending.headSha,
+          seenAt: pending.seenAt,
+        })
+        .pipe(
+          Effect.timeout(BASELINE_CAPTURE_BUDGET),
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        );
+    });
+
     const captureScopeBaselineLocked = (input: {
       readonly scope: OrchestrationV2CheckpointScope;
       readonly ordinalWithinScope: number;
@@ -499,14 +622,33 @@ export const layer: Layer.Layer<
       withWorkspaceLock(
         input.scope.cwd,
         Effect.gen(function* () {
-          if (!(yield* checkpointStore.isGitRepository(input.scope.cwd))) {
-            return;
-          }
-
           const checkpointRef = yield* checkpointRefFor({
             scopeId: input.scope.id,
             ordinalWithinScope: input.ordinalWithinScope,
           });
+          // Fast-path: a freshly claimed clean standby worktree is already verified as a Git
+          // repository on a known immutable headSha; defer writing the ordinal-0 checkpoint ref
+          // until materialization or post-turn capture so turn startup spawns zero Git processes.
+          const freshClean =
+            input.ordinalWithinScope === 0 &&
+            input.sourceOrdinalWithinScope === undefined &&
+            input.excludePaths === undefined
+              ? consumeFreshCleanWorktree(input.scope.cwd)
+              : undefined;
+          if (freshClean !== undefined && freshClean.headSha !== null) {
+            const seenAt = Math.floor((yield* Clock.currentTimeMillis) / 1000);
+            notePendingCleanBaseline(checkpointRef, freshClean.headSha, seenAt);
+            return;
+          }
+
+          if (yield* flushPendingCleanBaseline(input.scope.cwd, checkpointRef)) {
+            return;
+          }
+
+          if (!(yield* checkpointStore.isGitRepository(input.scope.cwd))) {
+            return;
+          }
+
           const exists = yield* checkpointStore.hasCheckpointRef({
             cwd: input.scope.cwd,
             checkpointRef,
@@ -514,15 +656,22 @@ export const layer: Layer.Layer<
           if (exists) {
             return;
           }
+          const sourceCheckpointRef =
+            input.sourceOrdinalWithinScope === undefined
+              ? undefined
+              : yield* checkpointRefFor({
+                  scopeId: input.scope.id,
+                  ordinalWithinScope: input.sourceOrdinalWithinScope,
+                });
+          if (sourceCheckpointRef !== undefined) {
+            yield* flushPendingCleanBaseline(input.scope.cwd, sourceCheckpointRef);
+          }
           const copied =
-            input.sourceOrdinalWithinScope !== undefined &&
+            sourceCheckpointRef !== undefined &&
             (yield* checkpointStore
               .copyCheckpointRef({
                 cwd: input.scope.cwd,
-                fromCheckpointRef: yield* checkpointRefFor({
-                  scopeId: input.scope.id,
-                  ordinalWithinScope: input.sourceOrdinalWithinScope,
-                }),
+                fromCheckpointRef: sourceCheckpointRef,
                 toCheckpointRef: checkpointRef,
               })
               .pipe(
@@ -615,26 +764,36 @@ export const layer: Layer.Layer<
               scopeId: input.scope.id,
               ordinalWithinScope: input.ordinalWithinScope,
             });
-            const repository =
-              input.forceMissing === true ? "missing" : yield* probeRepository(input.scope);
-            const status =
-              repository === "repository"
-                ? yield* checkpointStore
-                    .hasCheckpointRef({
-                      cwd: input.scope.cwd,
-                      checkpointRef,
-                    })
-                    .pipe(
-                      Effect.map((exists) => (exists ? ("ready" as const) : ("missing" as const))),
-                      Effect.catch((cause) =>
-                        Effect.logWarning("orchestration V2 baseline ref lookup failed", {
-                          scopeId: input.scope.id,
-                          checkpointRef,
-                          cause: String(cause),
-                        }).pipe(Effect.as("error" as const)),
-                      ),
-                    )
-                : repository;
+            let status: OrchestrationV2Checkpoint["status"];
+            if (
+              input.forceMissing !== true &&
+              (yield* flushPendingCleanBaseline(input.scope.cwd, checkpointRef))
+            ) {
+              status = "ready";
+            } else {
+              const repository =
+                input.forceMissing === true ? "missing" : yield* probeRepository(input.scope);
+              status =
+                repository === "repository"
+                  ? yield* checkpointStore
+                      .hasCheckpointRef({
+                        cwd: input.scope.cwd,
+                        checkpointRef,
+                      })
+                      .pipe(
+                        Effect.map((exists) =>
+                          exists ? ("ready" as const) : ("missing" as const),
+                        ),
+                        Effect.catch((cause) =>
+                          Effect.logWarning("orchestration V2 baseline ref lookup failed", {
+                            scopeId: input.scope.id,
+                            checkpointRef,
+                            cause: String(cause),
+                          }).pipe(Effect.as("error" as const)),
+                        ),
+                      )
+                  : repository;
+            }
             return makeCheckpoint({
               id: checkpointId,
               scope: input.scope,
@@ -686,6 +845,9 @@ export const layer: Layer.Layer<
             scopeId: input.scope.id,
             ordinalWithinScope: Math.max(0, input.ordinalWithinScope - 1),
           });
+          if (input.forceMissing !== true && input.ordinalWithinScope > 0) {
+            yield* flushPendingCleanBaseline(input.scope.cwd, previousCheckpointRef);
+          }
 
           const repository =
             input.forceMissing === true ? "missing" : yield* probeRepository(input.scope);
@@ -896,6 +1058,12 @@ export const layer: Layer.Layer<
           if (target.checkpoint.status !== "ready") {
             return yield* Effect.flip(
               failed(target, `Checkpoint status is ${target.checkpoint.status}.`),
+            );
+          }
+          if (pendingCleanBaselines.has(target.checkpoint.ref)) {
+            yield* withWorkspaceLock(
+              target.scope.cwd,
+              flushPendingCleanBaseline(target.scope.cwd, target.checkpoint.ref),
             );
           }
           const exists = yield* checkpointStore
@@ -1202,8 +1370,14 @@ export const layer: Layer.Layer<
     const captureBaseline: CheckpointServiceV2Shape["captureBaseline"] = Effect.fn(
       "CheckpointService.captureBaseline",
     )(function* (input) {
+      // A freshly claimed single-repo standby worktree was already verified to have no tracked
+      // nested repositories or submodules, so skip repositoryScopes discovery on ordinal 0.
+      const skipRepositoryDiscovery =
+        input.ordinalWithinScope === 0 &&
+        input.sourceOrdinalWithinScope === undefined &&
+        isFreshCleanSingleRepoWorktree(input.scope.cwd);
       const repositories =
-        input.thread === undefined
+        input.thread === undefined || skipRepositoryDiscovery
           ? []
           : yield* repositoryScopes({ rootScope: input.scope, ...input.thread });
       if (repositories.length === 0) {
@@ -1229,10 +1403,18 @@ export const layer: Layer.Layer<
     const deleteStaleRefs: CheckpointServiceV2Shape["deleteStaleRefs"] = (input) =>
       withWorkspaceLock(
         input.scope.cwd,
-        checkpointStore.deleteCheckpointRefs({
-          cwd: input.scope.cwd,
-          checkpointRefs: input.checkpoints.map((checkpoint) => checkpoint.ref),
-        }),
+        Effect.sync(() => {
+          for (const checkpoint of input.checkpoints) {
+            pendingCleanBaselines.delete(checkpoint.ref);
+          }
+        }).pipe(
+          Effect.andThen(
+            checkpointStore.deleteCheckpointRefs({
+              cwd: input.scope.cwd,
+              checkpointRefs: input.checkpoints.map((checkpoint) => checkpoint.ref),
+            }),
+          ),
+        ),
       ).pipe(
         Effect.mapError(
           (cause) =>

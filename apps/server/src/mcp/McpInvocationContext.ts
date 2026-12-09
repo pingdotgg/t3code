@@ -237,6 +237,12 @@ export const hiddenWithoutBackgroundWait = (): boolean => {
   );
 };
 
+export const isPreviewCapabilityAvailable = (scope: McpInvocationScope | undefined): boolean =>
+  scope === undefined || (scope.thread !== undefined && scope.capabilities.has("preview"));
+
+export const isDeviceCapabilityAvailable = (scope: McpInvocationScope | undefined): boolean =>
+  scope === undefined || (scope.thread !== undefined && scope.capabilities.has("device"));
+
 /** `McpSchema.EnabledWhen` for tools only a client outside a thread drives, such as the CLI. */
 export const hiddenFromThreads = (): boolean => {
   const fiber = Fiber.getCurrent();

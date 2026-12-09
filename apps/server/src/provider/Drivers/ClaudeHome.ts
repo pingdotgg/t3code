@@ -68,6 +68,8 @@ const CLAUDE_HOST_SESSION_VARIABLES = [
 
 /**
  * Base env for the Claude processes T3 Code runs, before `makeClaudeEnvironment`.
+ * Leave `CLAUDE_CODE_ENTRYPOINT` unset by default so `@anthropic-ai/claude-agent-sdk` uses `"sdk-ts"`,
+ * while preserving explicit host, instance, or settings overrides.
  * Claude Code reads its entrypoint from the process env, not its settings `env`, so T3 Code applies that override itself.
  */
 export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnvironment")(function* (
@@ -75,11 +77,14 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
   instanceEnvironment: ProviderInstanceEnvironment | undefined,
   hostEnvironment: NodeJS.ProcessEnv,
 ) {
-  const baseEnvironment: NodeJS.ProcessEnv = {
-    ...hostEnvironment,
-    CLAUDE_CODE_ENTRYPOINT: "t3-code",
-  };
+  const fromClaudeHostSession = CLAUDE_HOST_SESSION_VARIABLES.some(
+    (name) => hostEnvironment[name] !== undefined,
+  );
+  const baseEnvironment: NodeJS.ProcessEnv = { ...hostEnvironment };
   for (const name of CLAUDE_HOST_SESSION_VARIABLES) delete baseEnvironment[name];
+  // Strip an entrypoint inherited from a launching Claude Code / Desktop session, while keeping
+  // an explicit manual CLAUDE_CODE_ENTRYPOINT override from a regular host environment.
+  if (fromClaudeHostSession) delete baseEnvironment.CLAUDE_CODE_ENTRYPOINT;
   // The desktop runs the server as Node through Electron. Commands Claude runs inherit its env, so
   // an Electron app they start (T3 Code itself, VS Code) would run as Node and exit.
   delete baseEnvironment.ELECTRON_RUN_AS_NODE;

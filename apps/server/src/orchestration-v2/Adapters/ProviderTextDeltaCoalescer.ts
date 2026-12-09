@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
@@ -48,8 +49,17 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
   }): Effect.fn.Return<ProviderTextDeltaCoalescer, never, Scope.Scope> {
     const buffered = yield* Ref.make(new Map<string, BufferedProviderText>());
     const flushScheduled = yield* Ref.make(false);
+    const lastFlushAtByKey = new Map<string, number>();
     const flushLock = yield* Semaphore.make(1);
     const coalescerScope = yield* Effect.scope;
+    const recordFlushAt = (key: string, now: number) => {
+      lastFlushAtByKey.delete(key);
+      lastFlushAtByKey.set(key, now);
+      if (lastFlushAtByKey.size > 512) {
+        const oldest = lastFlushAtByKey.keys().next().value;
+        if (oldest !== undefined) lastFlushAtByKey.delete(oldest);
+      }
+    };
 
     const drain = (options: {
       readonly predicate: (message: BufferedProviderText) => boolean;
@@ -79,6 +89,16 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
           yield* options.releaseSchedule === true
             ? emitUpdates.pipe(Effect.ensuring(Ref.set(flushScheduled, false)))
             : emitUpdates;
+          if (!options.completed && updates.length > 0) {
+            const now = yield* Clock.currentTimeMillis;
+            for (const update of updates) {
+              // Leading whitespace-only chunks are held downstream before first paint; only start
+              // the steady-state throttle window once visible non-whitespace text has flushed.
+              if (update.text.trim().length > 0) {
+                recordFlushAt(providerTextBufferKey(update.turnId, update.itemId), now);
+              }
+            }
+          }
           yield* Ref.update(buffered, (current) => {
             const next = new Map(current);
             for (const [key, message] of current) {
@@ -87,6 +107,7 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
               }
               if (options.completed) {
                 next.delete(key);
+                lastFlushAtByKey.delete(key);
               } else {
                 next.set(key, { ...message, dirty: false });
               }
@@ -109,10 +130,10 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
           ? Effect.void
           : Effect.uninterruptible(
               Effect.gen(function* () {
-                const shouldSchedule = yield* flushLock.withPermit(
+                const key = providerTextBufferKey(turnId, itemId);
+                const plan = yield* flushLock.withPermit(
                   Effect.gen(function* () {
                     yield* Ref.update(buffered, (current) => {
-                      const key = providerTextBufferKey(turnId, itemId);
                       const existing = current.get(key);
                       const next = new Map(current);
                       next.set(key, {
@@ -123,15 +144,34 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
                       });
                       return next;
                     });
-                    return yield* Ref.modify(flushScheduled, (scheduled) => [!scheduled, true]);
+                    const shouldSchedule = yield* Ref.modify(flushScheduled, (scheduled) => [
+                      !scheduled,
+                      true,
+                    ]);
+                    if (!shouldSchedule) {
+                      return { schedule: false as const, delayMs: 0 };
+                    }
+                    const previousFlushAt = lastFlushAtByKey.get(key);
+                    const intervalMs = Math.max(1, input.flushIntervalMs);
+                    if (previousFlushAt === undefined) {
+                      return { schedule: true as const, delayMs: 0 };
+                    }
+                    const now = yield* Clock.currentTimeMillis;
+                    const elapsedMs = Math.max(0, now - previousFlushAt);
+                    return {
+                      schedule: true as const,
+                      delayMs: elapsedMs < intervalMs ? Math.max(1, intervalMs - elapsedMs) : 0,
+                    };
                   }),
                 );
-                if (shouldSchedule) {
-                  yield* Effect.sleep(Duration.millis(Math.max(1, input.flushIntervalMs))).pipe(
-                    Effect.andThen(flushDirty),
-                    Effect.interruptible,
-                    Effect.forkIn(coalescerScope),
-                  );
+                if (plan.schedule) {
+                  const flushEffect =
+                    plan.delayMs === 0
+                      ? flushDirty
+                      : Effect.sleep(Duration.millis(plan.delayMs)).pipe(
+                          Effect.andThen(flushDirty),
+                        );
+                  yield* flushEffect.pipe(Effect.interruptible, Effect.forkIn(coalescerScope));
                 }
               }),
             ),
@@ -149,6 +189,7 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
               next.delete(key);
               return next;
             });
+            lastFlushAtByKey.delete(key);
             return text;
           }),
         ),
