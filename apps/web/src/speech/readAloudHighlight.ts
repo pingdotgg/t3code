@@ -101,6 +101,9 @@ export function returnToReadAloud() {
   }
 }
 
+/** Not `instanceof Text`: a popped-out thread's document makes text nodes of its own window. */
+const isText = (node: Node): node is Text => node.nodeType === Node.TEXT_NODE;
+
 const supported = () =>
   typeof CSS !== "undefined" && "highlights" in CSS && typeof Highlight !== "undefined";
 
@@ -344,7 +347,7 @@ function wordAtPoint(id: string, event: MouseEvent) {
   const root = roots.get(id);
   // A popped-out thread renders in another window's document, which owns its own coordinates.
   const caret = root && caretAt(root.ownerDocument, event.clientX, event.clientY);
-  if (!caret || !(caret.node instanceof Text) || !root?.contains(caret.node)) return null;
+  if (!caret || !isText(caret.node) || !root?.contains(caret.node)) return null;
   const { start, end } = spokenWordAt(caret.node.data, caret.offset);
   if (start === end) return null;
   const word = document.createRange();
@@ -452,7 +455,7 @@ function spokenText(block: HTMLElement): SpokenText {
   let previous: Element | null = null;
   const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (!(node instanceof Text)) continue;
+    if (!isText(node)) continue;
     for (const [index, part] of spokenParts(node, block).entries()) {
       // Table cells and blocks render apart but hold no whitespace between them, which would run
       // "Edit" and "edit" together into one word no spoken word matches.
