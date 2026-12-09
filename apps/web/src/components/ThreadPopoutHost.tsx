@@ -93,7 +93,10 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
   };
   return createPortal(
     // The attribute is how the embedded chat knows the keyboard is meant for it.
-    <div data-side-chat-pane className="flex h-dvh min-h-0 flex-col bg-background text-foreground">
+    <div
+      data-side-chat-pane
+      className="flex h-dvh min-h-0 flex-col bg-(--background) surface-grain text-foreground"
+    >
       {/* React moves a title to the head of the document it is drawn in: the native window's name. */}
       <title>{shell?.title}</title>
       <OwnerWindowContext value={popout.window}>
