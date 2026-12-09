@@ -3,6 +3,8 @@ import {
   ThreadTriageOutboxStorageError,
 } from "@t3tools/client-runtime/platform";
 import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 
 const KEY = "t3code:thread-triage-outbox";
 
@@ -15,4 +17,16 @@ export const browserThreadTriageOutboxStore = makeThreadTriageOutboxStore((next)
     },
     catch: (cause) => new ThreadTriageOutboxStorageError({ cause }),
   }),
+  Stream.callback<void>((queue) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const listener = (event: StorageEvent) => {
+          if (event.key === KEY || event.key === null) Queue.offerUnsafe(queue, undefined);
+        };
+        window.addEventListener("storage", listener);
+        return listener;
+      }),
+      (listener) => Effect.sync(() => window.removeEventListener("storage", listener)),
+    ).pipe(Effect.asVoid),
+  ),
 );
