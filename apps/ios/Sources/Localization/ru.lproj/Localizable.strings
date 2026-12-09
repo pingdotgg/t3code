@@ -49,6 +49,7 @@
 "Changes in preview (%lld)" = "Изменения в области просмотра (%lld)";
 "Could not read this response." = "Не удалось прочитать этот ответ.";
 "Jump to current" = "К текущему месту";
+"Linked machine" = "Связанный компьютер";
 "On the other machine, turn on Linked environments in Settings → Labs." = "На другом компьютере включите «Связанные окружения» в разделе «Настройки → Labs».";
 "Pause reading" = "Приостановить чтение";
 "Play in background" = "Воспроизводить в фоне";
@@ -58,6 +59,7 @@
 "Read code blocks in this reply?" = "Прочитать блоки кода в этом ответе?";
 "Read from here" = "Читать отсюда";
 "Reading aloud" = "Чтение вслух";
+"Remove some references before sending." = "Удалите часть ссылок перед отправкой.";
 "Resume reading" = "Продолжить чтение";
 "Skip code blocks" = "Пропускать блоки кода";
 "Skip compaction and send" = "Пропустить сжатие и отправить";

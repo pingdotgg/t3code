@@ -285,7 +285,7 @@ extension ChatController {
         guard let created = try await family(newID).first(where: { $0.id == newID }) else { throw WorkspaceError.unavailable }
         guard activeSubscription == commands.subscription, canCompose else { throw RPCSubscription.changed }
         try await commands.send(thread: created, text: submission.text, selection: submission.selection,
-                                attachments: submission.attachments)
+                                attachments: submission.attachments, context: submission.context)
         if view.window != nil { workspace?.open(created, linked: true) }
     }
 
@@ -340,7 +340,7 @@ extension ChatController {
         }
         guard item.status == "failed", let previous = detail?.items.last(where: { $0.kind == .user && $0.runId == runID }) else { return nil }
         return UIAction(title: String(localized: "Retry"), image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
-            self?.insert(previous.text)
+            self?.composer.insert(previous.userInput, context: previous.raw["context"])
         }
     }
 
@@ -388,7 +388,8 @@ extension ChatController {
         for run in detail.queuedRuns {
             guard let runID = run["id"].string else { continue }
             let item = detail.queuedItems.first { $0["runId"].string == runID }
-            let text = item?["context"]["guest"]["text"].string ?? item?["text"].string ?? ""
+            let text = item?["context"]["guest"]["text"].string
+                ?? ComposerReference.display(item?["text"].string ?? "", context: item?["context"] ?? .null)
             let editing = composer.editingQueuedRunID == runID
             // A menu can stay open while another client edits or removes the message.
             let current = { [weak self] () throws -> ChatController in

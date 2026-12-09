@@ -27,7 +27,7 @@ final class ComposerStack: UIStackView {
     }
 }
 
-final class ComposerViewController: UIViewController, UITextViewDelegate {
+final class ComposerViewController: UIViewController, UITextViewDelegate, NSTextStorageDelegate {
     var onSubmit: ((DraftSubmission) async throws -> Void)?
     var onSideChat: ((ComposerSubmission) async throws -> Void)?
     var onOpenAttachment: ((JSON, [JSON]) -> Void)?
@@ -118,6 +118,8 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
     private let rewindNotice = UILabel()
     private let picker = AttachmentPicker()
     private let editor = ComposerEditor()
+    private var restoringText = false
+    private var refreshReferenceColor = false
     private let input = UIView()
     private var inlineLayout: [NSLayoutConstraint] = []
     private var expandedLayout: [NSLayoutConstraint] = []
@@ -167,7 +169,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         let edit = ComposerDrafts.read(draftID + "/edit")
         draft = edit.edit == nil ? ComposerDrafts.read(draftID) : edit
         lastDefault = draft.modelHint
-        editor.text = draft.text
+        displayDraftText()
         editor.selectedRange = NSRange(location: draft.text.utf16.count, length: 0)
         editor.undoManager?.removeAllActions(withTarget: editor)
         error(draft.pendingSend == nil || queuedForDelivery ? nil : String(localized: "Send was not confirmed. Tap Send to check and retry."))
@@ -284,7 +286,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         draft = value
         if editor.text != draft.text {
             let caret = editor.selectedRange
-            editor.text = draft.text
+            displayDraftText()
             editor.selectedRange = NSRange(location: min(draft.text.utf16.count, caret.location), length: 0)
         }
         renderFiles()
@@ -337,6 +339,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         guard let key = draftKey, let chat = parent as? ChatController, let selection,
               offline, !sendBusy, draft.hasContent, draft.pendingSend == nil, draft.queue.first?.paused != true,
               chat.thread?.archivedAt == nil, offlineProblem == nil, ComposerDrafts.readIfValid(key) == draft else { return }
+        guard validateReferences(in: draft.message.wire) else { return }
         let launch = chat.thread == nil
         if launch { draft.workspace = offlineWorkspace(in: chat) }
         let id = chat.threadID ?? draft.queue.first?.attempt.threadID ?? UUID().uuidString
@@ -375,7 +378,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         // A cold preview omits provider options. Keep following the live thread on reconnect.
         if !draft.hasContent && send.cachedModelFingerprint == nil { draft.choice = send.selection }
         if message.freshContext { draft.freshContext = true }
-        draft.text = [message.text, draft.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        draft.appendText(message.text, references: message.references, first: true)
         draft.attachments = message.attachments + draft.attachments
         error(nil)
         showDraft()
@@ -524,7 +527,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         ComposerDrafts.removeUnused(submitted.attachments)
         if editor.text != draft.text {
             let caret = editor.selectedRange
-            editor.text = draft.text
+            displayDraftText()
             let offset = max(0, caret.location - submitted.text.utf16.count)
             editor.selectedRange = NSRange(location: min(offset, draft.text.utf16.count), length: 0)
         }
@@ -654,10 +657,24 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         if editor.isFirstResponder {
             editor.insertText(text)
         } else {
-            editor.text = (editor.text as NSString).replacingCharacters(in: range, with: text)
+            let updated = (editor.text as NSString).replacingCharacters(in: range, with: text)
+            draft.adjustReferences(replacing: range, delta: text.utf16.count - range.length)
+            draft.text = updated
+            displayDraftText()
             editor.selectedRange = NSRange(location: range.location + text.utf16.count, length: 0)
+            textViewDidChange(editor)
         }
         if draft.text != editor.text { textViewDidChange(editor) }
+    }
+
+    func insert(_ text: String, context: JSON) {
+        guard !savingEdit, !isRewinding else { return }
+        let insertion = ComposerReference.decode(text, context: context)
+        guard let references = insertion.references else { insert(text); return }
+        focus()
+        let offset = editor.selectedRange.location
+        insert(insertion.text)
+        bind(references, at: offset)
     }
 
     func prefill(_ text: String, selection: ChatSelection? = nil) throws {
@@ -698,7 +715,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
 
     private func showDraft(focusEditor: Bool = true) {
         save()
-        editor.text = draft.text
+        displayDraftText()
         editor.selectedRange = NSRange(location: draft.text.utf16.count, length: 0)
         renderFiles()
         renderControls()
@@ -712,10 +729,12 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         try ComposerAttachment.validate(draft.attachments + attachments)
     }
 
-    func restoreMessage(_ text: String, attachments: [ComposerAttachment]) {
+    func restoreMessage(_ text: String, attachments: [ComposerAttachment], context: JSON = .null) {
         draft.attachments = attachments + draft.attachments
-        editor.text = [text, draft.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
-        editor.selectedRange = NSRange(location: text.utf16.count, length: 0)
+        let restored = ComposerReference.decode(text, context: context)
+        draft.appendText(restored.text, references: restored.references, first: true)
+        displayDraftText()
+        editor.selectedRange = NSRange(location: restored.text.utf16.count, length: 0)
         textViewDidChange(editor)
         renderFiles()
         focus()
@@ -727,6 +746,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        editor.textStorage.delegate = self
         view.backgroundColor = .black
         editor.delegate = self
         editor.completions = suggestions
@@ -962,14 +982,64 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         }
     }
 
+    private func displayDraftText() {
+        restoringText = true
+        defer { restoringText = false }
+        editor.textColor = .label
+        editor.text = draft.text
+        colorReferences()
+    }
+
+    private func colorReferences() {
+        let storage = editor.textStorage
+        if refreshReferenceColor || draft.references != nil {
+            storage.beginEditing()
+            storage.addAttribute(.foregroundColor, value: UIColor.label, range: NSRange(location: 0, length: storage.length))
+            for ref in draft.references ?? [] where NSMaxRange(ref.range) <= storage.length {
+                storage.addAttribute(.foregroundColor, value: UIColor.systemBlue, range: ref.range)
+            }
+            storage.endEditing()
+            editor.typingAttributes[.foregroundColor] = UIColor.label
+        }
+        refreshReferenceColor = false
+    }
+
+    private func bind(_ references: [ComposerReference], at offset: Int) {
+        var all = draft.references ?? []
+        for var ref in references {
+            ref.range.location += offset
+            guard let range = Range(ref.range, in: draft.text),
+                  String(draft.text[range]) == ComposerReference.label(ref.record) else { continue }
+            all.append(ref)
+        }
+        draft.references = all.isEmpty ? nil : all.sorted { $0.range.location < $1.range.location }
+        colorReferences()
+        save()
+        suggest(force: true)
+    }
+
+    func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorage.EditActions,
+                     range editedRange: NSRange, changeInLength delta: Int) {
+        guard !restoringText, editedMask.contains(.editedCharacters), let before = draft.references?.count else { return }
+        let old = NSRange(location: editedRange.location, length: editedRange.length - delta)
+        draft.adjustReferences(replacing: old, delta: delta)
+        if draft.references?.count != before { refreshReferenceColor = true }
+    }
+
     func textViewDidChange(_ textView: UITextView) {
         draft.text = editor.text
+        if refreshReferenceColor, editor.markedTextRange == nil { colorReferences() }
         save()
         updateSend()
         suggest()
     }
 
-    func textViewDidChangeSelection(_ textView: UITextView) { suggest() }
+    func textViewDidChangeSelection(_ textView: UITextView) {
+        if textView.selectedRange.length == 0, textView.typingAttributes[.foregroundColor] as? UIColor == .systemBlue {
+            textView.typingAttributes[.foregroundColor] = UIColor.label
+        }
+        suggest()
+    }
 
     func textViewDidEndEditing(_ textView: UITextView) {
         activeTrigger = nil
@@ -988,10 +1058,13 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
             }) { [weak self] in
                 guard let self, !savingEdit else { return }
                 if let edit = draft.edit {
-                    let revised = edit.removingReferences(to: file, from: draft.text)
-                    if revised != draft.text {
-                        editor.text = revised
-                        draft.text = revised
+                    let wire = draft.message.wire
+                    let revised = edit.removingReferences(to: file, from: wire.text)
+                    if revised != wire.text {
+                        let updated = ComposerReference.decode(revised, context: wire.context ?? .null)
+                        draft.text = updated.text
+                        draft.references = updated.references
+                        displayDraftText()
                     }
                 }
                 draft.edit?.files.removeAll { $0["id"] == file["id"] }
@@ -1305,8 +1378,21 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         updateInputLayout()
     }
 
+    private func validateReferences(in wire: (text: String, context: JSON?)) -> Bool {
+        if wire.text.utf16.count > ComposerDraft.maxInputLength {
+            error(String(localized: "Messages can contain up to 120,000 characters."))
+            return false
+        }
+        if (wire.context?["records"].array?.count ?? 0) > 200 {
+            error(String(localized: "Remove some references before sending."))
+            return false
+        }
+        return true
+    }
+
     private func prepareText() -> (text: String, side: Bool)? {
-        let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let wire = draft.message.wire
+        let text = wire.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let command = SlashInput(text) else { return (text, false) }
         if command.name == "feedback" && provider?.machineCommands["driver"].string == "codex" {
             error(String(localized: "Submit Codex feedback on desktop."))
@@ -1328,7 +1414,10 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
             }
             return (command.arguments, true)
         }
-        editor.text = command.arguments
+        let arguments = ComposerReference.decode(command.arguments, context: wire.context ?? .null)
+        draft.text = arguments.text
+        draft.references = arguments.references
+        displayDraftText()
         textViewDidChange(editor)
         runLocal(command.name)
         guard ["plan", "default"].contains(command.name), draft.hasContent else { return nil }
@@ -1351,7 +1440,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         let subscription = activeSubscription
         let delivery = preferences.action(running: running && !side, supportsSteer: supportsSteer,
                                           redirectingApproval: redirectingApproval, override: intent)?.delivery ?? .auto
-        guard text.utf16.count <= ComposerDraft.maxInputLength else { error(String(localized: "Messages can contain up to 120,000 characters.")); return }
+        guard validateReferences(in: (text, submitted.message.context)) else { return }
         sending.insert(target.id)
         error(nil)
         updateSend()
@@ -1371,7 +1460,8 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
                     guard let onSideChat else { throw WorkspaceError.unavailable }
                     let uploads = try await upload(submitted.attachments)
                     guard enabled, subscription == activeSubscription else { throw RPCSubscription.changed }
-                    try await onSideChat(ComposerSubmission(text: text, attachments: uploads, selection: selection))
+                    try await onSideChat(ComposerSubmission(text: text, attachments: uploads, selection: selection,
+                                                           context: submitted.message.context))
                     try acknowledge(submitted.message, clearPending: false)
                 } else {
                     guard let onSubmit else { throw WorkspaceError.unavailable }
@@ -1419,8 +1509,10 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
 
 private extension ComposerViewController {
     func suggest(force: Bool = false) {
-        let next = editor.isFirstResponder && editor.markedTextRange == nil
-            ? ComposerTrigger(text: editor.text, selection: editor.selectedRange) : nil
+        let caret = editor.selectedRange
+        let inReference = draft.references?.contains { $0.range.location < caret.location && NSMaxRange($0.range) >= caret.location } == true
+        let next = editor.isFirstResponder && !inReference && editor.markedTextRange == nil
+            ? ComposerTrigger(text: editor.text, selection: caret) : nil
         guard force || next != activeTrigger else { return }
         activeTrigger = next
         search?.cancel()
@@ -1440,29 +1532,118 @@ private extension ComposerViewController {
                 guard !Task.isCancelled else { return }
                 self?.showCommands(catalog, for: trigger)
             }
-        } else if let cwd, let rpc = target?.rpc {
+        } else {
             suggestions.show([])
             search = Task { [weak self] in
-                do {
-                    try await Task.sleep(for: .milliseconds(120))
-                    let result = try await rpc.call("projects.searchEntries", [
-                        "cwd": .string(cwd), "query": .string(trigger.query), "limit": 12,
-                    ])
-                    guard !Task.isCancelled, let self else { return }
-                    let entries = result["entries"].array ?? []
-                    let files = entries.compactMap { entry -> UIButton? in
-                        guard let path = entry["path"].string else { return nil }
-                        let name = (path as NSString).lastPathComponent
-                        let folder = (path as NSString).deletingLastPathComponent
-                        let symbol = entry["kind"].string == "directory" ? "folder" : "doc"
-                        return self.suggestion(name, detail: folder.isEmpty ? nil : folder, image: UIImage(systemName: symbol),
-                                               path: true) { [weak self] in
-                            self?.replace(trigger, with: ComposerTrigger.link(path))
-                        }
-                    }
-                    suggestions.show(files + modelMentions(trigger))
-                } catch { return }
+                do { try await Task.sleep(for: .milliseconds(trigger.marker == "#" ? 180 : 120)) }
+                catch { return }
+                await self?.suggestReferences(trigger)
             }
+        }
+    }
+
+    func suggestReferences(_ trigger: ComposerTrigger) async {
+        guard let target, let chat = parent as? ChatController, let host = chat.workspace,
+              host.environment.id == environmentID, !host.requiresSignIn else { return }
+        let project = chat.project
+        let socket = host.socketID
+        let permissions = host.environment.permissions
+        let read = permissions.contains("orchestration:read")
+        let query = ThreadSearchQuery.trim(trigger.query)
+        func current() -> Bool {
+            !Task.isCancelled && activeTrigger == trigger && self.target?.id == target.id &&
+                chat.workspace === host && host.socketID == socket && chat.project.id == project.id && !host.requiresSignIn
+        }
+        if trigger.marker == "#" {
+            guard read else { return }
+            let entries = await ComposerMatches.pullRequests(query, project: project,
+                links: chat.thread?.raw["pullRequests"].array ?? [], rpc: host.shellReady ? target.rpc : nil)
+            guard current() else { return }
+            guard ComposerMatches.repository(chat.project) == ComposerMatches.repository(project) else {
+                suggest(force: true)
+                return
+            }
+            suggestions.show(entries.compactMap { entry in
+                guard let record = ComposerReference.pullRequest(entry), let title = entry["title"].string,
+                      let label = record["label"].string else { return nil }
+                return suggestion(label + " " + title, detail: entry["repository"].string,
+                                  image: UIImage(systemName: "arrow.triangle.pull")) { [weak self] in
+                    self?.chooseReference(record, for: trigger)
+                }
+            })
+            return
+        }
+        let path = host.shellReady && permissions.contains("filesystem:read") ? cwd : nil
+        async let paths = ComposerMatches.paths(query, cwd: path, rpc: target.rpc)
+        var links: [String: String] = [:]
+        if read, !query.isEmpty, host.catalogReady, host.catalog?.supportsHandoff == true,
+           let result = try? await target.rpc.call("peerLinks.names") {
+            links = ComposerMatches.links(result, excluding: host.environment.id)
+        }
+        guard current() else { return }
+        let machines = [host] + (host.sessions?.machines ?? []).filter { links[$0.environment.id] != nil && $0.shellReady }
+        let sources = machines.compactMap { machine -> ComposerMatches.Source? in
+            guard machine.environment.permissions.contains("orchestration:read"), !machine.requiresSignIn else { return nil }
+            return .init(id: machine.environment.id, name: links[machine.environment.id],
+                         shell: machine.snapshot, tags: machine.sidebar.tagVisibility)
+        }
+        let threads = await ComposerMatches.threads(sources, query: query, excluding: threadID)
+        let entries = await paths
+        guard current() else { return }
+        let projects = read ? ComposerMatches.projects(host.snapshot.projects, query: query,
+                                                       scratchRoot: host.sidebar.scratchWorkspaceRoot) : []
+        let threadButtons = threads.map { match in
+            let record = ComposerReference.thread(match.thread, on: match.machine)
+            return suggestion(match.thread.title, detail: match.detail, image: UIImage(systemName: "bubble.left")) { [weak self] in
+                self?.chooseReference(record, for: trigger)
+            }
+        }
+        let linked = links.filter { $0.value.localizedStandardContains(query) }.sorted { $0.value < $1.value }
+        let machineButtons = linked.prefix(5).map { id, name in
+            suggestion(name, detail: String(localized: "Linked machine"), image: UIImage(systemName: "desktopcomputer")) { [weak self] in
+                self?.chooseReference(ComposerReference.machine(id, name: name), for: trigger)
+            }
+        }
+        let projectButtons = projects.map { project in
+            suggestion(project.title, detail: project.workspaceRoot, image: UIImage(systemName: "folder"), path: true) { [weak self] in
+                self?.replace(trigger, with: ComposerTrigger.link(project.workspaceRoot))
+            }
+        }
+        let files = entries.compactMap { entry -> UIButton? in
+            guard let path = entry["path"].string else { return nil }
+            let name = (path as NSString).lastPathComponent
+            let folder = (path as NSString).deletingLastPathComponent
+            let symbol = entry["kind"].string == "directory" ? "folder" : "doc"
+            return suggestion(name, detail: folder.isEmpty ? nil : folder, image: UIImage(systemName: symbol), path: true) { [weak self] in
+                self?.replace(trigger, with: ComposerTrigger.link(path))
+            }
+        }
+        suggestions.show(threadButtons + machineButtons + modelMentions(trigger) + projectButtons + files)
+    }
+
+    func chooseReference(_ record: JSON, for trigger: ComposerTrigger) {
+        guard let label = ComposerReference.label(record), let target,
+              let chat = parent as? ChatController, let host = chat.workspace, !host.requiresSignIn else { return }
+        let socket = host.socketID
+        let project = chat.project.id
+        func accept() {
+            guard self.target?.id == target.id, activeTrigger == trigger, chat.project.id == project,
+                  host.socketID == socket, !host.requiresSignIn else { return }
+            let ref = ComposerReference(range: NSRange(location: 0, length: label.utf16.count), record: record)
+            replace(trigger, with: label + " ", reference: ref)
+        }
+        guard let machine = record["environmentId"].string, machine != host.environment.id else { accept(); return }
+        // An unlink can land while a suggestion is visible. Never insert it into a different draft.
+        search?.cancel()
+        search = Task { [weak self] in
+            let names = try? await target.rpc.call("peerLinks.names")
+            guard !Task.isCancelled, let self else { return }
+            guard host.catalogReady, host.catalog?.supportsHandoff == true,
+                  ComposerMatches.links(names ?? .null, excluding: host.environment.id)[machine] != nil else {
+                suggest(force: true)
+                return
+            }
+            accept()
         }
     }
 
@@ -1538,7 +1719,7 @@ private extension ComposerViewController {
             result.font = .preferredFont(forTextStyle: .subheadline)
             return result
         }
-        button.configuration?.titleLineBreakMode = .byTruncatingHead
+        button.configuration?.titleLineBreakMode = path ? .byTruncatingHead : .byTruncatingTail
         button.configuration?.baseForegroundColor = .label
         button.configuration?.contentInsets = .init(top: 1, leading: 8, bottom: 1, trailing: 8)
         if let detail {
@@ -1556,11 +1737,13 @@ private extension ComposerViewController {
             button.configuration?.imagePadding = 6
         }
         button.widthAnchor.constraint(lessThanOrEqualToConstant: 250).isActive = true
-        button.addAction(UIAction { _ in run() }, for: .touchUpInside)
+        button.addAction(UIAction { [weak self, draftIdentity] _ in
+            if self?.draftIdentity == draftIdentity { run() }
+        }, for: .touchUpInside)
         return button
     }
 
-    func replace(_ trigger: ComposerTrigger, with text: String) {
+    func replace(_ trigger: ComposerTrigger, with text: String, reference: ComposerReference? = nil) {
         guard ComposerTrigger(text: editor.text, selection: editor.selectedRange) == trigger,
               let replacement = trigger.replacement(in: editor.text, with: text) else { return }
         editor.selectedRange = replacement.range
@@ -1570,6 +1753,7 @@ private extension ComposerViewController {
             let skipSeparator = text.hasSuffix(" ") && !replacement.text.hasSuffix(" ")
             editor.selectedRange = NSRange(location: offset + (skipSeparator ? 1 : 0), length: 0)
             if draft.text != editor.text { textViewDidChange(editor) }
+            if let reference { bind([reference], at: replacement.range.location) }
         }
     }
 }
@@ -1605,7 +1789,8 @@ extension ComposerViewController {
             return
         }
         save()
-        draft = ComposerDraft(text: edit.originalText, choice: choice, edit: edit)
+        let original = ComposerReference.decode(edit.originalText, context: edit.context)
+        draft = ComposerDraft(text: original.text, references: original.references, choice: choice, edit: edit)
         error(nil)
         showDraft()
     }
@@ -1642,7 +1827,7 @@ extension ComposerViewController {
                 original.choice = draft.choice
                 original.modelHint = draft.modelHint
             }
-            original.text = [original.text, draft.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
+            original.appendText(draft.text, references: draft.references)
             original.attachments += draft.attachments
         }
         ComposerDrafts.save(.init(), for: target.id + "/edit")
@@ -1671,7 +1856,8 @@ extension ComposerViewController {
                 recoverFinishedEdit()
             }
             do {
-                var text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let wire = draft.message.wire
+                var text = wire.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if let command = SlashInput(text), let provider, let cwd {
                     guard !ComposerCommands.reserved.contains(command.name) else {
                         throw ComposerProblem("Run this command outside the queued message.")
@@ -1682,7 +1868,9 @@ extension ComposerViewController {
                 guard text.utf16.count <= ComposerDraft.maxInputLength else { throw ComposerProblem("Messages can contain up to 120,000 characters.") }
                 let uploads = try await ComposerAttachment.upload(draft.attachments, rpc: target.rpc)
                 guard enabled, subscription == activeSubscription else { throw RPCSubscription.changed }
-                let payload = edit.command(threadID: threadID, text: text, choice: draft.choice, uploads: uploads)
+                let payload = edit.command(threadID: threadID, text: text, choice: draft.choice, uploads: uploads,
+                                           references: wire.context)
+                guard validateReferences(in: (text, payload["context"])) else { return }
                 _ = try await target.rpc.call("orchestration.dispatchCommand", payload, whileActive: subscription)
                 finishEdit()
             } catch {

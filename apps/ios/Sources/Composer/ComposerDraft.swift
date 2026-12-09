@@ -4,6 +4,7 @@ struct ComposerSubmission: Sendable {
     let text: String
     let attachments: [JSON]
     let selection: ChatSelection
+    var context: JSON?
 }
 
 struct DraftSubmission: Sendable {
@@ -18,6 +19,10 @@ struct DraftMessage: Codable, Equatable, Sendable {
     let text: String
     let attachments: [ComposerAttachment]
     let freshContext: Bool
+    var references: [ComposerReference]?
+
+    var wire: (text: String, context: JSON?) { ComposerReference.encode(text, references: references) }
+    var context: JSON? { wire.context }
 }
 
 // Remember what the user saw without freezing the host's default permissions or model options.
@@ -36,6 +41,7 @@ struct ComposerDraft: Codable, Equatable {
     static let maxInputLength = 120_000
 
     var text = ""
+    var references: [ComposerReference]?
     var attachments: [ComposerAttachment] = []
     var choice: ChatSelection?
     // A send can finish before the chat reports its new model, even across a relaunch.
@@ -62,7 +68,7 @@ struct ComposerDraft: Codable, Equatable {
     }
 
     var message: DraftMessage {
-        DraftMessage(text: text, attachments: attachments, freshContext: freshContext == true)
+        DraftMessage(text: text, attachments: attachments, freshContext: freshContext == true, references: references)
     }
     var hasContent: Bool {
         !attachments.isEmpty || edit?.files.isEmpty == false || text.rangeOfCharacter(from: .whitespacesAndNewlines.inverted) != nil
@@ -115,7 +121,7 @@ struct ComposerDraft: Codable, Equatable {
     }
 
     mutating func mergeAfterLaunch(_ source: ComposerDraft) {
-        text = [text, source.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        appendText(source.text, references: source.references)
         attachments += source.attachments
         if choice == nil {
             if source.choice != nil || modelHint == nil { modelHint = source.modelHint }
@@ -127,10 +133,42 @@ struct ComposerDraft: Codable, Equatable {
     }
 
     mutating func acknowledge(_ submitted: DraftMessage) {
-        if text.hasPrefix(submitted.text) { text.removeFirst(submitted.text.count) }
+        let length = submitted.text.utf16.count
+        if text.hasPrefix(submitted.text),
+           (references ?? []).filter({ $0.range.location < length }) == submitted.references ?? [] {
+            text.removeFirst(submitted.text.count)
+            adjustReferences(replacing: NSRange(location: 0, length: length), delta: -length)
+        }
         if submitted.freshContext { freshContext = nil }
         let sent = Set(submitted.attachments.map(\.id))
         attachments.removeAll { sent.contains($0.id) }
+    }
+
+    mutating func appendText(_ value: String, references additions: [ComposerReference]?, first: Bool = false) {
+        guard !value.isEmpty else { return }
+        let separator = text.isEmpty ? "" : "\n\n"
+        let offset = (first ? value : text).utf16.count + separator.utf16.count
+        let shifted = (first ? references : additions)?.map { ref in
+            var next = ref
+            next.range.location += offset
+            return next
+        }
+        text = first ? value + separator + text : text + separator + value
+        let all = ((first ? additions : references) ?? []) + (shifted ?? [])
+        references = all.isEmpty ? nil : all
+    }
+
+    // Editing a label turns it back into ordinary text. Edits before it move the binding.
+    mutating func adjustReferences(replacing range: NSRange, delta: Int) {
+        guard let references else { return }
+        let next = references.compactMap { ref -> ComposerReference? in
+            if NSMaxRange(ref.range) <= range.location { return ref }
+            guard ref.range.location >= NSMaxRange(range) else { return nil }
+            var moved = ref
+            moved.range.location += delta
+            return moved
+        }
+        self.references = next.isEmpty ? nil : next
     }
 }
 
@@ -214,8 +252,8 @@ struct ComposerDraft: Codable, Equatable {
 
 extension DraftMessage {
     // Sending or discarding either draft must leave the other draft's files intact.
-    @concurrent func independentDraft() async throws -> ComposerDraft {
-        var copy = ComposerDraft(text: text)
+    @concurrent func independentDraft(includeReferences: Bool = true) async throws -> ComposerDraft {
+        var copy = ComposerDraft(text: text, references: includeReferences ? references : nil)
         do {
             for file in attachments {
                 let next = ComposerAttachment(id: UUID(), name: file.name, mimeType: file.mimeType,

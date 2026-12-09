@@ -49,6 +49,7 @@
 "Changes in preview (%lld)" = "Ändringar i förhandsvisningen (%lld)";
 "Could not read this response." = "Det gick inte att läsa upp det här svaret.";
 "Jump to current" = "Gå till aktuell plats";
+"Linked machine" = "Länkad dator";
 "On the other machine, turn on Linked environments in Settings → Labs." = "På den andra datorn aktiverar du Länkade miljöer i Inställningar → Labs.";
 "Pause reading" = "Pausa uppläsningen";
 "Play in background" = "Spela i bakgrunden";
@@ -58,6 +59,7 @@
 "Read code blocks in this reply?" = "Läs upp kodblocken i det här svaret?";
 "Read from here" = "Läs upp härifrån";
 "Reading aloud" = "Läser upp";
+"Remove some references before sending." = "Ta bort några referenser innan du skickar.";
 "Resume reading" = "Fortsätt läsa upp";
 "Skip code blocks" = "Hoppa över kodblock";
 "Skip compaction and send" = "Hoppa över komprimering och skicka";

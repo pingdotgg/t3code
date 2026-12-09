@@ -615,8 +615,9 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
             created = thread == nil ? try await data.lookupThread(pending.threadID) : nil
         } else {
             let message = submission.message
+            let context = message.context
             guard activeSubscription == commands.subscription else { throw RPCSubscription.changed }
-            if try await prompts.handleApprovalBeforeSend(text: submission.text, hasAttachments: !message.attachments.isEmpty) {
+            if try await prompts.handleApprovalBeforeSend(text: submission.text, hasAttachments: !message.attachments.isEmpty || context != nil) {
                 try composer.acknowledge(message)
                 return
             }
@@ -640,13 +641,14 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
             attempt = try composer.beginSend(message, threadID: threadID, workspace: target, selection: submission.selection)
             if let thread {
                 try await commands.send(thread: thread, text: submission.text, selection: submission.selection,
-                    attachments: uploads, delivery: submission.delivery, freshContext: message.freshContext, messageID: attempt.messageID)
+                    attachments: uploads, context: context, delivery: submission.delivery, freshContext: message.freshContext,
+                    messageID: attempt.messageID)
                 created = nil
             } else if let target {
                 updateDirectory()
                 updateWorkspaceTitle()
                 let id = try await commands.launch(projectID: project.id, text: submission.text, selection: submission.selection,
-                    attachments: uploads, workspace: target, threadID: attempt.threadID, messageID: attempt.messageID,
+                    attachments: uploads, context: context, workspace: target, threadID: attempt.threadID, messageID: attempt.messageID,
                     generateTitle: submission.selection.instanceId != "devReplay", socketID: workspace?.catalog?.synchronizedSocketID)
                 guard id == attempt.threadID else { throw WorkspaceError.unavailable }
                 created = attempt.launchedThread(projectID: project.id, text: submission.text, selection: submission.selection)

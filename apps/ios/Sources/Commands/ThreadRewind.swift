@@ -69,7 +69,7 @@ import UIKit
             let updates = await data.thread(target.threadID)
             let skipped = try await commands.rewind(item, target: target, catalog: catalog,
                                                    restoreFiles: restoreFiles, updates: updates)
-            composer.restoreMessage(prompt.text, attachments: files)
+            composer.restoreMessage(prompt.userInput, attachments: files, context: prompt.raw["context"])
             if !skipped.isEmpty {
                 show(String(localized: "These repositories kept their changes"), skipped.joined(separator: "\n"), from: host)
             }

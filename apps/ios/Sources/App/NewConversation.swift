@@ -221,7 +221,7 @@ struct SidebarDraft: Equatable, Sendable {
               project: Project) async throws -> String {
         let choices = messages
         guard canCopy, choices.indices.contains(index) else { throw WorkspaceError.unavailable }
-        let copy = try await choices[index].independentDraft()
+        let copy = try await choices[index].independentDraft(includeReferences: source.environment.id == target.environment.id)
         // The draft, its visibility and the selected project can change while files copy.
         guard !Task.isCancelled, source.draftRoute(preview.id) != nil, ComposerDrafts.readIfValid(preview.id) == draft,
               let current = target.draftProject(project.id), current.workspaceRoot.utf8.elementsEqual(project.workspaceRoot.utf8),

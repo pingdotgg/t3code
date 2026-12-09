@@ -327,6 +327,35 @@ final class ComposerTests: XCTestCase {
         XCTAssertEqual(draft, previous)
     }
 
+    func testThreadReferencesKeepTheirMachineThroughDraftRestoreAndQueueEdits() throws {
+        let thread = ThreadSummary(id: "shared", projectId: "maps", title: "Route")
+        let text = "Compare @Route to @Route"
+        let draft = ComposerDraft(text: text, references: [
+            ComposerReference(range: (text as NSString).range(of: "@Route"),
+                              record: ComposerReference.thread(thread, on: "studio")),
+            ComposerReference(range: (text as NSString).range(of: "@Route", options: .backwards),
+                              record: ComposerReference.thread(thread, on: "laptop"))
+        ])
+        let saved = try JSONEncoder().encode(draft)
+        let wire = try JSONDecoder().decode(ComposerDraft.self, from: saved).message.wire
+        let context = try XCTUnwrap(wire.context)
+        let decoded = ComposerReference.decode(wire.text, context: context)
+        XCTAssertEqual(decoded.text, text)
+        let refs = try XCTUnwrap(decoded.references)
+        XCTAssertEqual(refs.map { $0.record["environmentId"] }, ["studio", "laptop"])
+
+        let item: JSON = ["text": .string(wire.text), "context": context]
+        let edit = try XCTUnwrap(QueuedEdit(run: ["id": "q"], item: item, selection: nil))
+        var revised = ComposerDraft(text: text, references: refs)
+        let first = try XCTUnwrap(refs.first?.range)
+        revised.text = (text as NSString).replacingCharacters(in: first, with: "this")
+        revised.adjustReferences(replacing: first, delta: 4 - first.length)
+        let update = revised.message.wire
+        let command = edit.command(threadID: "active", text: update.text, choice: nil, uploads: [], references: update.context)
+        XCTAssertEqual(command["context"]["records"].array?.map { $0["environmentId"] }, ["laptop"])
+        XCTAssertEqual(ComposerReference.display(update.text, context: command["context"]), "Compare this to @Route")
+    }
+
     func testQueuedEditOnlyReplacesChangedFieldsAndRemovesStaleContext() throws {
         let original = ChatSelection(instanceId: "one", model: "alpha")
         let kept: JSON = ["id": "one", "name": "one.png"]

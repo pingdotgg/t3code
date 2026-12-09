@@ -32,11 +32,15 @@ struct QueuedEdit: Codable, Equatable {
     }
 
     func changed(_ draft: ComposerDraft) -> Bool {
-        draft.text != originalText || draft.choice?.modelSelection != originalSelection?.modelSelection ||
-            files != originalFiles || !draft.attachments.isEmpty
+        let wire = draft.message.wire
+        if wire.text != originalText || draft.choice?.modelSelection != originalSelection?.modelSelection ||
+            files != originalFiles || !draft.attachments.isEmpty { return true }
+        // Two linked machines can have the same thread ID and title.
+        let original = context["records"].array ?? []
+        return wire.context?["records"].array?.contains { !original.contains($0) } == true
     }
 
-    func command(threadID: String, text: String, choice: ChatSelection?, uploads: [JSON]) -> JSON {
+    func command(threadID: String, text: String, choice: ChatSelection?, uploads: [JSON], references: JSON? = nil) -> JSON {
         var payload: JSON = [
             "type": "queued-run.edit", "commandId": .string(UUID().uuidString),
             "threadId": .string(threadID), "runId": .string(runID),
@@ -49,13 +53,16 @@ struct QueuedEdit: Codable, Equatable {
         if files != originalFiles || !uploads.isEmpty {
             payload["attachments"] = .array(files + uploads)
         }
-        if files != originalFiles, let records = context["records"].array {
-            let kept = Set(files.compactMap { $0["id"].string })
-            var updated = context
-            updated["records"] = .array(records.filter { record in
-                guard let id = record["attachmentId"].string else { return true }
-                return kept.contains(id)
-            })
+        let records = context["records"].array ?? []
+        let kept = Set(files.compactMap { $0["id"].string })
+        let selected = references?["records"].array ?? []
+        let revised = records.filter { record in
+            if let id = record["attachmentId"].string { return kept.contains(id) }
+            return ComposerReference.label(record) == nil || selected.contains(record)
+        } + selected.filter { !records.contains($0) }
+        if revised != records {
+            var updated: JSON = context == .null ? ["version": 1] : context
+            updated["records"] = .array(revised)
             payload["context"] = updated
         }
         return payload

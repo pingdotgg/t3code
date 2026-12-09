@@ -49,6 +49,7 @@
 "Changes in preview (%lld)" = "Cambios en la vista previa (%lld)";
 "Could not read this response." = "No se pudo leer esta respuesta.";
 "Jump to current" = "Ir a la posición actual";
+"Linked machine" = "Máquina vinculada";
 "On the other machine, turn on Linked environments in Settings → Labs." = "En el otro equipo, activa Entornos vinculados en Ajustes → Labs.";
 "Pause reading" = "Pausar lectura";
 "Play in background" = "Reproducir en segundo plano";
@@ -58,6 +59,7 @@
 "Read code blocks in this reply?" = "¿Leer los bloques de código de esta respuesta?";
 "Read from here" = "Leer desde aquí";
 "Reading aloud" = "Leyendo en voz alta";
+"Remove some references before sending." = "Quita algunas referencias antes de enviar.";
 "Resume reading" = "Reanudar lectura";
 "Skip code blocks" = "Omitir bloques de código";
 "Skip compaction and send" = "Omitir la compactación y enviar";

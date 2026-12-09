@@ -7,7 +7,8 @@ struct PendingSend: Codable, Equatable, Sendable {
     let message: DraftMessage
 
     func launchedThread(projectID: String, text: String, selection: ChatSelection) -> ThreadSummary {
-        var summary = ThreadSummary(id: threadID, projectId: projectID, title: String(text.prefix(70)))
+        let title = ComposerReference.display(text, context: message.context ?? .null)
+        var summary = ThreadSummary(id: threadID, projectId: projectID, title: String(title.prefix(70)))
         summary.modelSelection = selection.modelSelection
         summary.runtimeMode = selection.runtimeMode
         summary.interactionMode = selection.interactionMode

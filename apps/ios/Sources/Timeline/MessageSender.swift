@@ -1,5 +1,13 @@
 import Foundation
 
+extension TimelineItem {
+    var userInput: String {
+        guard sender == nil, raw["context"]["records"].array?.isEmpty == false,
+              let original = raw["text"].string, original != ChatTurn.attachmentPrompt else { return text }
+        return original
+    }
+}
+
 // Most timeline items have no sender. Keep the payload out of the item in that case.
 indirect enum MessageSender: Equatable, Sendable {
     case agent(AgentThread?)
@@ -28,7 +36,7 @@ indirect enum MessageSender: Equatable, Sendable {
             }
         }
         let body = text == ChatTurn.attachmentPrompt && row["attachments"].array?.isEmpty == false ? "" : text
-        guard agent else { return (body, nil) }
+        guard agent else { return (ComposerReference.display(body, context: row["context"]), nil) }
         if row["creationSource"] == "server" { return (body, .t3Code) }
         let linked = row["linkedSender"]
         if linked != .null {

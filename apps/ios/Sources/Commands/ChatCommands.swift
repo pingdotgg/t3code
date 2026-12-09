@@ -20,17 +20,21 @@ struct ChatTurn: Sendable {
     let text: String
     let selection: ChatSelection
     var attachments: [JSON] = []
+    var context: JSON?
 
     private var title: String {
-        let words = text.prefix(240).split(whereSeparator: \.isWhitespace)
+        let title = context.map { ComposerReference.display(text, context: $0) } ?? text
+        let words = title.prefix(240).split(whereSeparator: \.isWhitespace)
         if !words.isEmpty { return String(words.joined(separator: " ").prefix(120)) }
         return attachments.first?["name"].string ?? String(localized: "New thread")
     }
 
     private var message: JSON {
         let needsPrompt = !attachments.isEmpty && text.allSatisfy(\.isWhitespace)
-        return ["messageId": .string(messageID), "text": .string(needsPrompt ? Self.attachmentPrompt : text),
-                "attachments": .array(attachments)]
+        var payload: JSON = ["messageId": .string(messageID), "text": .string(needsPrompt ? Self.attachmentPrompt : text),
+                             "attachments": .array(attachments)]
+        if let context { payload["context"] = context }
+        return payload
     }
 
     func launch(projectID: String, threadID: String, workspace: JSON, generateTitle: Bool) -> JSON {
@@ -143,19 +147,19 @@ struct ChatCommands: Sendable {
         return catalog.worktreeBase(project: project, refs: refs)
     }
 
-    func launch(projectID: String, text: String, selection: ChatSelection, attachments: [JSON] = [],
+    func launch(projectID: String, text: String, selection: ChatSelection, attachments: [JSON] = [], context: JSON? = nil,
                 workspace: JSON = ["type": "root"], threadID: String = UUID().uuidString,
                 messageID: String = UUID().uuidString, generateTitle: Bool = true, socketID: Int? = nil) async throws -> String {
-        let turn = ChatTurn(messageID: messageID, text: text, selection: selection, attachments: attachments)
+        let turn = ChatTurn(messageID: messageID, text: text, selection: selection, attachments: attachments, context: context)
         let payload = turn.launch(projectID: projectID, threadID: threadID, workspace: workspace, generateTitle: generateTitle)
         let result = try await rpc.launchThread(payload, on: socketID)
         return result["threadId"].string ?? threadID
     }
 
     func send(thread: ThreadSummary, text: String, selection: ChatSelection,
-              attachments: [JSON] = [], delivery: MessageDelivery? = .auto,
+              attachments: [JSON] = [], context: JSON? = nil, delivery: MessageDelivery? = .auto,
               freshContext: Bool = false, messageID: String = UUID().uuidString, planID: String? = nil) async throws {
-        let turn = ChatTurn(messageID: messageID, text: text, selection: selection, attachments: attachments)
+        let turn = ChatTurn(messageID: messageID, text: text, selection: selection, attachments: attachments, context: context)
         try await applyModes(thread: thread, selection: selection, commandID: messageID)
         let payload = turn.dispatch(threadID: thread.id, delivery: delivery, planID: planID, freshContext: freshContext)
         _ = try await rpc.call("orchestration.dispatchCommand", payload, whileActive: subscription)

@@ -95,8 +95,9 @@ struct OfflineSend: Codable, Equatable, Sendable {
 
     func command(for thread: ThreadSummary, choice: ChatSelection, attachments: [JSON]) -> JSON {
         let message = attempt.message
-        let turn = ChatTurn(messageID: attempt.messageID, text: message.text.trimmingCharacters(in: .whitespacesAndNewlines),
-                            selection: choice, attachments: attachments)
+        let wire = message.wire
+        let turn = ChatTurn(messageID: attempt.messageID, text: wire.text.trimmingCharacters(in: .whitespacesAndNewlines),
+                            selection: choice, attachments: attachments, context: wire.context)
         var command = turn.dispatch(threadID: thread.id, delivery: .queue, freshContext: message.freshContext)
         command["expectedThread"] = [
             "directory": .string(directory),
@@ -185,9 +186,10 @@ extension WorkspaceController {
             if error is ComposerProblem { throw OfflineSend.PauseReason.checkout }
             throw error
         }
-        let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let wire = message.wire
+        let text = wire.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let id = try await commands.launch(projectID: send.projectID, text: text, selection: send.selection,
-            attachments: files, workspace: workspace, threadID: attempt.threadID, messageID: attempt.messageID,
+            attachments: files, context: wire.context, workspace: workspace, threadID: attempt.threadID, messageID: attempt.messageID,
             generateTitle: send.selection.instanceId != "devReplay", socketID: socketID)
         guard id == attempt.threadID else { throw WorkspaceError.unavailable }
         let created: ThreadSummary
