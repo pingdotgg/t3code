@@ -11,6 +11,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
+import { protoFields } from "./AntigravityChildWork.ts";
 import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
 
 // CORTEX_STEP_TYPE_ERROR_MESSAGE in the native trajectory.
@@ -212,48 +213,17 @@ function verificationErrorInfo(text: string) {
   return undefined;
 }
 
-// Unlike protoFields, accepts a message cut short by MAX_ERROR_PAYLOAD_BYTES:
-// a cut field keeps the bytes it has and ends the read.
-function prefixFields(bytes: Uint8Array): ReadonlyArray<readonly [number, Uint8Array]> {
-  const fields: Array<readonly [number, Uint8Array]> = [];
-  let offset = 0;
-  const varint = () => {
-    let value = 0;
-    for (let shift = 0; shift < 64; shift += 7) {
-      const byte = bytes[offset++];
-      if (byte === undefined) break;
-      value += (byte & 0x7f) * 2 ** shift;
-      if (byte < 0x80) return value;
-    }
-    return undefined;
-  };
-  while (offset < bytes.length) {
-    const key = varint();
-    if (key === undefined || key < 8) break;
-    const wire = key % 8;
-    if (wire === 0) {
-      if (varint() === undefined) break;
-    } else if (wire === 1) offset += 8;
-    else if (wire === 5) offset += 4;
-    else if (wire === 2) {
-      const length = varint();
-      if (length === undefined) break;
-      fields.push([Math.floor(key / 8), bytes.subarray(offset, offset + length)]);
-      offset += length;
-    } else break;
-  }
-  return fields;
-}
-
 const fieldsAt = (bytes: Uint8Array, field: number) =>
-  prefixFields(bytes).flatMap(([number, value]) => (number === field ? [value] : []));
+  protoFields(bytes, { partial: true }).flatMap(([number, value]) =>
+    number === field ? [value] : [],
+  );
 
 // The error's strings, one per line: a newline stops STATUS_ERROR at the edge of a field.
 // Any other payload reads as text.
 function errorStepText(payload: Uint8Array) {
   const strings = fieldsAt(payload, STEP_ERROR_MESSAGE)
     .flatMap((message) => fieldsAt(message, ERROR_MESSAGE_ERROR))
-    .flatMap((error) => prefixFields(error))
+    .flatMap((error) => protoFields(error, { partial: true }))
     .map(([, value]) => utf8.decode(value));
   return strings.length > 0 ? strings.join("\n") : utf8.decode(payload);
 }
