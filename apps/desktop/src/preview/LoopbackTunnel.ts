@@ -176,6 +176,15 @@ class LoopbackTunnelExternalDialError extends Schema.TaggedError<LoopbackTunnelE
   }
 }
 
+class LoopbackTunnelProxyAuthError extends Schema.TaggedError<LoopbackTunnelProxyAuthError>()(
+  "LoopbackTunnelProxyAuthError",
+  {},
+) {
+  override get message(): string {
+    return "HTTP proxy CONNECT requires authentication.";
+  }
+}
+
 type SystemProxyDirective =
   | { readonly kind: "direct" }
   | { readonly kind: "http" | "https"; readonly host: string; readonly port: number }
@@ -337,6 +346,7 @@ const sendHttpConnect = Effect.fnUntraced(function* (
   const statusLine = headerBlock.split("\r\n", 1)[0] ?? "";
   const statusMatch = /^HTTP\/\d+\.\d+\s+(\d{3})(?:\s|$)/i.exec(statusLine);
   const statusCode = statusMatch ? Number(statusMatch[1]) : null;
+  if (statusCode === 407) return yield* new LoopbackTunnelProxyAuthError();
   if (statusCode === null || statusCode < 200 || statusCode >= 300) {
     return yield* new LoopbackTunnelExternalDialError({
       reason:
@@ -465,6 +475,8 @@ const dialHttpProxy = Effect.fn("LoopbackTunnel.dialHttpProxy")(function* (
         LoopbackTunnelExternalDialError: (cause) =>
           Effect.fail(new Socket.SocketError({ reason: new Socket.SocketWriteError({ cause }) })),
         TimeoutError: (cause) =>
+          Effect.fail(new Socket.SocketError({ reason: new Socket.SocketWriteError({ cause }) })),
+        LoopbackTunnelProxyAuthError: (cause) =>
           Effect.fail(new Socket.SocketError({ reason: new Socket.SocketWriteError({ cause }) })),
       }),
     );
@@ -939,7 +951,8 @@ const make = Effect.gen(function* () {
   const dialExternal = Effect.fn("LoopbackTunnel.dialExternal")(function* (target: ExternalTarget) {
     const scope = yield* Effect.scope;
     const proxyList = yield* browserSession.resolveSystemProxy(resolveProxyUrl(target));
-    for (const directive of parseSystemProxyChain(proxyList)) {
+    const hops = [...parseSystemProxyChain(proxyList)];
+    for (const directive of hops) {
       const attemptScope = yield* Scope.fork(scope);
       const outcome = yield* dialDirective(directive, target).pipe(
         Effect.timeout(CONNECT_TIMEOUT),
@@ -948,6 +961,14 @@ const make = Effect.gen(function* () {
       );
       if (Result.isSuccess(outcome)) return outcome.success;
       yield* Scope.close(attemptScope, Exit.void);
+      // This client cannot answer a proxy's auth challenge (Chromium does NTLM/Negotiate), so once
+      // the other hops fail, try DIRECT as the preview did before it followed the system proxy.
+      if (
+        outcome.failure._tag === "LoopbackTunnelProxyAuthError" &&
+        !hops.some((hop) => hop.kind === "direct")
+      ) {
+        hops.push({ kind: "direct" });
+      }
     }
     return yield* new LoopbackTunnelExternalDialError({
       reason: "All resolved system proxy hops failed.",

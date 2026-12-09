@@ -685,7 +685,8 @@ it.effect.each([{ case: "the environment reports nothing on the probe port", ref
 
 /**
  * Local HTTP forward proxy, like Squid's default: it answers absolute-form requests, refuses
- * CONNECT to port 80, and echoes tunnelled bytes behind 0xc0. Records each request line.
+ * CONNECT to port 80, wants credentials for `auth.test`, and echoes tunnelled bytes behind 0xc0.
+ * Records each request line.
  */
 const listenHttpProxy = Effect.acquireRelease(
   Effect.promise(
@@ -711,6 +712,10 @@ const listenHttpProxy = Effect.acquireRelease(
               requests.push(requestLine);
               if (/^CONNECT \S+:80 /.test(requestLine)) {
                 socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+                return;
+              }
+              if (requestLine.startsWith("CONNECT auth.test:")) {
+                socket.end("HTTP/1.1 407 Proxy Authentication Required\r\n\r\n");
                 return;
               }
               if (requestLine.startsWith("CONNECT ")) {
@@ -806,16 +811,22 @@ it.effect(
       expect(http.reply[1]).toBe(0);
       yield* exchangeOnSocket(http.socket, "GET /a?b HTTP/1.1\r\nHost: example.test\r\n\r\n");
       yield* exchangeOnSocket(http.socket, "GET /c HTTP/1.1\r\nHost: example.test\r\n\r\n");
+      // A proxy that wants credentials this client cannot give falls back to DIRECT.
+      const lookup = yield* resolveToLoopback("auth.test");
+      expect((yield* socksConnect(listenerPort, "auth.test", 443)).reply[1]).not.toBe(0);
+      expect(lookup.mock.calls.map(([host]) => host)).toContain("auth.test");
       expect(resolvedUrls).toEqual([
         "https://example.test/",
         "http://[2001:db8::1]:8443/",
         "http://example.test/",
+        "https://auth.test/",
       ]);
       expect(httpProxy.requests).toEqual([
         "CONNECT example.test:443 HTTP/1.1",
         "CONNECT [2001:db8::1]:8443 HTTP/1.1",
         "GET http://example.test/a?b HTTP/1.1",
         "GET http://example.test/c HTTP/1.1",
+        "CONNECT auth.test:443 HTTP/1.1",
       ]);
       expect(endpoint.requests).toEqual([]);
     }),

@@ -62,7 +62,8 @@ through `/api/preview/tunnel` on the environment's own origin:
   bypass the listener. Loopback goes through the tunnel and never falls back directly (a failed or
   disabled tunnel must error rather than silently load the reviewer's own localhost); everything
   else is dialled through the proxy chain Electron resolves for the default session, so a required
-  system proxy keeps working.
+  system proxy keeps working. That client cannot answer proxy authentication, so a CONNECT that
+  gets a 407 falls back to DIRECT once the other hops fail.
 - **Media tickets and local-owner check.** Desktop main holds no environment credentials, so the
   renderer supplies a media ticket per connection (also tracking route switches). Because Chromium
   cannot authenticate to SOCKS5 and a forwarded port is a plain local port, on Linux and macOS both
