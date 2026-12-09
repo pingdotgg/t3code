@@ -28,6 +28,9 @@ final class ChatColumns: UIViewController, UIGestureRecognizerDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        // Both child controllers have flexible widths. Autoresizing would
+        // collapse the hidden chat to zero before layoutColumns sees the cover.
+        view.autoresizesSubviews = false
         guard inspector is ThreadTools else { return }
         let touches = UITapGestureRecognizer()
         touches.delegate = self
