@@ -3284,6 +3284,7 @@ it.effect(
             removeIfTaskFolder: (input) =>
               Effect.sync(() => seen.push(input.projectCommands)).pipe(Effect.as(true)),
           }),
+          Layer.mock(ProjectStore.ProjectStoreV2)({ listShells: () => Effect.succeed([]) }),
           Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({
             refreshStatus: () => Effect.die("unused"),
           }),

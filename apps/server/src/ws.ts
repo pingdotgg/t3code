@@ -2210,40 +2210,39 @@ export const layerWsRpc = (
           : "request-not-permitted";
       // Clients compare project roots as written; a project added through a symbolic link into
       // the worktree only shows up once its real path is resolved here.
-      const assertNoProjectInWorktree = Effect.fn("ws.assertNoProjectInWorktree")(function* (input: {
-        readonly cwd: string;
-        readonly path: string;
-      }) {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const realPath = (value: string) =>
-          fileSystem.realPath(value).pipe(Effect.orElseSucceed(() => value));
-        const worktreePath = yield* realPath(path.resolve(input.cwd, input.path));
-        const projects = yield* projectStore.listShells().pipe(
-          Effect.mapError(
-            (cause) =>
-              new GitCommandError({
+      const assertNoProjectInWorktree = Effect.fn("ws.assertNoProjectInWorktree")(
+        function* (input: { readonly cwd: string; readonly path: string }) {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const realPath = (value: string) =>
+            fileSystem.realPath(value).pipe(Effect.orElseSucceed(() => value));
+          const worktreePath = yield* realPath(path.resolve(input.cwd, input.path));
+          const projects = yield* projectStore.listShells().pipe(
+            Effect.mapError(
+              (cause) =>
+                new GitCommandError({
+                  operation: "GitWorkflowService.removeWorktree",
+                  command: "git worktree remove",
+                  cwd: input.cwd,
+                  detail: `Could not check which projects use the worktree: ${cause.message}`,
+                }),
+            ),
+          );
+          for (const project of projects) {
+            if (isWslSharePath(project.workspaceRoot)) continue;
+            const projectRoot = yield* realPath(path.resolve(project.workspaceRoot));
+            if (isSameOrInsideProjectPath(worktreePath, projectRoot)) {
+              return yield* new GitCommandError({
                 operation: "GitWorkflowService.removeWorktree",
                 command: "git worktree remove",
                 cwd: input.cwd,
-                detail: `Could not check which projects use the worktree: ${cause.message}`,
-              }),
-          ),
-        );
-        for (const project of projects) {
-          if (isWslSharePath(project.workspaceRoot)) continue;
-          const projectRoot = yield* realPath(path.resolve(project.workspaceRoot));
-          if (isSameOrInsideProjectPath(worktreePath, projectRoot)) {
-            return yield* new GitCommandError({
-              operation: "GitWorkflowService.removeWorktree",
-              command: "git worktree remove",
-              cwd: input.cwd,
-              detail: `The worktree is still used by the project "${project.title}".`,
-            });
+                detail: `The worktree is still used by the project "${project.title}".`,
+              });
+            }
           }
-        }
-      });
-      const authorizeEffect =<A, E, R>(
+        },
+      );
+      const authorizeEffect = <A, E, R>(
         requiredScope: AuthEnvironmentScope,
         effect: Effect.Effect<A, E, R>,
       ): Effect.Effect<A, E | EnvironmentAuthorizationError, R> =>
@@ -4321,7 +4320,9 @@ export const layerWsRpc = (
                   ),
                 ),
             ),
-            Effect.flatMap((removed) => (removed ? Effect.void : gitWorkflow.removeWorktree(input))),
+            Effect.flatMap((removed) =>
+              removed ? Effect.void : gitWorkflow.removeWorktree(input),
+            ),
             // No project-root refresh here: the client awaits vcs.refreshStatus right after, and a
             // second refresh would queue behind this one and reread an unchanged repository.
             // Subscribers of the removed checkout learn it is no longer a repository.
