@@ -544,6 +544,23 @@ index 51580e66246f5ea95e3b413670181c6a99f0ae7e..607eb8bfeac6b46120e2e62bd90e4148
      guard removedCount > 0 else { return }
      notifyPop(removedCount)
    }
+diff --git a/Sources/NitroUINavigation/HybridNavigationTabs.swift b/Sources/NitroUINavigation/HybridNavigationTabs.swift
+index 261bc62209f17ba4ab25d13182aa0fde731b2ac1..45b05c36a1fb943c33f4b8358cdd56d82b6173b6 100644
+--- a/Sources/NitroUINavigation/HybridNavigationTabs.swift
++++ b/Sources/NitroUINavigation/HybridNavigationTabs.swift
+@@ -28,6 +28,12 @@ final class HybridNavigationTabs: HybridNavigationTabsSpec {
+ 
+   func attachTo(parent: any HybridViewControllerSpec) throws {
+     let parentController = parent.viewController
++    // T3 Code draws its own tab bar on iPad (T3UIKit's ComposeTab) and hides this one, but only
++    // once it finds the controller. A split view that appears under the bar first keeps the bar's
++    // height in its columns' safe area, and tabs remounted on screen appear before that.
++    if #available(iOS 18.0, *), UIDevice.current.userInterfaceIdiom == .pad {
++      tabBarController.setTabBarHidden(true, animated: false)
++    }
+     parentController.addChild(tabBarController)
+     tabBarController.view.frame = view.bounds
+     tabBarController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt b/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt
 new file mode 100644
 index 0000000000000000000000000000000000000000..407f4130da3c80e923e03b513c44984088ac4a28
