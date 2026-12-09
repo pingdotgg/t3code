@@ -1,4 +1,8 @@
-import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts";
+import {
+  type ServerSettings,
+  type ServerSettingsPatch,
+  textGeneratorForSelection,
+} from "@t3tools/contracts";
 import { isModelSelectionProviderEnabled } from "@t3tools/shared/serverSettings";
 import * as Struct from "effect/Struct";
 
@@ -40,12 +44,16 @@ export function splitSharedServerPatch(patch: ServerSettingsPatch): {
 export function filterSharedServerPatch(
   patch: ServerSettingsPatch,
   settings?: ServerSettings,
-  sourceSettings = settings,
+  sourceSettings?: ServerSettings,
   targetIsSource = false,
 ): ServerSettingsPatch {
   const instanceId =
     patch.textGenerationModelSelection?.instanceId ??
     sourceSettings?.textGenerationModelSelection.instanceId;
+  const generatorOn = (on?: ServerSettings) =>
+    on && instanceId !== undefined ? textGeneratorForSelection(on, instanceId) : undefined;
+  const sourceGenerator = generatorOn(sourceSettings);
+  const targetGenerator = generatorOn(settings);
   if (
     !targetIsSource &&
     patch.textGenerationModelSelection &&
@@ -53,6 +61,9 @@ export function filterSharedServerPatch(
       (instanceId !== undefined &&
         (sourceSettings?.providerInstances[instanceId]?.driver ?? instanceId) !==
           (settings.providerInstances[instanceId]?.driver ?? instanceId)) ||
+      // Only the source's model list was checked, so a generator here must reach the same API.
+      targetGenerator?.kind !== sourceGenerator?.kind ||
+      targetGenerator?.baseUrl !== sourceGenerator?.baseUrl ||
       !isModelSelectionProviderEnabled(settings, {
         ...settings.textGenerationModelSelection,
         ...patch.textGenerationModelSelection,
