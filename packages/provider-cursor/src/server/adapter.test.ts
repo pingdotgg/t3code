@@ -2677,6 +2677,53 @@ describe("CursorAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.live("offers subagents defined in the user's Cursor agents folder", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-user-agents-" });
+      const workspace = path.join(home, "repo");
+      const agents = path.join(home, ".cursor", "agents");
+      yield* fileSystem.makeDirectory(workspace);
+      yield* fileSystem.makeDirectory(agents, { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(agents, "comment-sicko.md"),
+        "---\nname: comment-sicko\ndescription: Reviews comments in a diff.\n---\nUser subagent fixture.",
+      );
+      const backend = yield* fakeCursorBackend;
+      yield* scopedProcessEnv({
+        HOME: home,
+        USERPROFILE: home,
+        CURSOR_CONFIG_DIR: path.join(home, ".cursor"),
+      });
+      const agent = yield* Effect.acquireRelease(
+        Effect.promise(() =>
+          Agent.create(
+            makeCursorAgentOptions({
+              apiKey: "synthetic-cursor-api-key",
+              modelSelection: {
+                instanceId: ProviderInstanceId.make("cursor"),
+                model: "composer-2",
+              },
+              runtimePolicy: {
+                runtimeMode: "full-access",
+                interactionMode: "default",
+                cwd: workspace,
+              },
+              threadId: ThreadId.make("cursor-user-agents-thread"),
+              platform: "linux",
+            }),
+          ),
+        ),
+        (agent) => Effect.sync(() => agent.close()),
+      );
+      yield* Effect.promise(() => agent.send("Run the comment-sicko subagent."));
+
+      const context = yield* Deferred.await(backend.requestContext);
+      assert.isTrue(context.includes("comment-sicko"));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.live("opens a model added to the account after its workspace already ran an agent", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
