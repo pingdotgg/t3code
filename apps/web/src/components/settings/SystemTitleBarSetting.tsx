@@ -3,6 +3,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useMessages, T, useGT } from "gt-react";
 import { useState } from "react";
 
+import { getSystemTitleBarSetter } from "../../systemTitleBar";
 import { Switch } from "../ui/switch";
 import { RestartConfirmDialog } from "./RestartConfirmDialog";
 import { SettingsRow } from "./settingsLayout";
@@ -13,9 +14,8 @@ export function SystemTitleBarSetting() {
   const m = useMessages();
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
-  const bridge = window.desktopBridge;
-  const setEnabled = bridge?.getClientPlatform() === "linux" ? bridge.setSystemTitleBar : undefined;
-  const [enabled] = useState(() => bridge?.getSystemTitleBar?.() === true);
+  const setEnabled = getSystemTitleBarSetter();
+  const [enabled] = useState(() => window.desktopBridge?.getSystemTitleBar?.() === true);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [isUpdating, setIsUpdating] = useState(false);
   const [error, setError] = useState<string | null>(null);

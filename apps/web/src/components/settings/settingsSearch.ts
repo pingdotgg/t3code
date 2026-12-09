@@ -1,11 +1,7 @@
 import { HOSTED_APP_CHANNEL } from "~/branding";
 import { isElectron } from "~/env";
-import {
-  isLinuxPlatform,
-  isMacPlatform,
-  isWindowsPlatform,
-  normalizeSearchText,
-} from "~/lib/utils";
+import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
+import { getSystemTitleBarSetter } from "~/systemTitleBar";
 import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
@@ -67,7 +63,7 @@ export interface SettingsSearchItem {
   readonly desktopOnly?: boolean;
   readonly macOnly?: boolean;
   readonly windowsOnly?: boolean;
-  readonly linuxOnly?: boolean;
+  readonly systemTitleBarOnly?: boolean;
   readonly releaseChannelOnly?: boolean;
   readonly secretProvidersOnly?: boolean;
   /** Shown when Tools is available on a connected environment. */
@@ -411,7 +407,7 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/appearance",
     searchTerms: [msg("window frame decorations native titlebar buttons kde kwin gnome linux")],
     desktopOnly: true,
-    linuxOnly: true,
+    systemTitleBarOnly: true,
   },
   {
     id: "diff-color-scheme",
@@ -1949,7 +1945,7 @@ export function settingsForThisPlatform(
       (!item.releaseChannelOnly || isElectron || HOSTED_APP_CHANNEL !== null) &&
       (!item.macOnly || isMacPlatform(platform)) &&
       (!item.windowsOnly || isWindowsPlatform(platform)) &&
-      (!item.linuxOnly || isLinuxPlatform(platform)),
+      (!item.systemTitleBarOnly || getSystemTitleBarSetter() !== undefined),
   );
 }
 
