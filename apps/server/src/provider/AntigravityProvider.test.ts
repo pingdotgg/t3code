@@ -142,7 +142,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
     readonly usageAccess?: Effect.Effect<boolean>;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
-    readonly rememberedMetadata?: AntigravityProviderOptions["rememberedMetadata"];
+    readonly rememberedMetadata?: Pick<ServerProvider, "version" | "slashCommands" | "models">;
   } = {},
 ) {
   const savedRuntimeModes = yield* Ref.make<ReadonlyArray<ReadonlyArray<RuntimeMode>>>([]);
@@ -1057,20 +1057,16 @@ it.layer(makeLayerTest(true))("Antigravity periodic health checks", (it) => {
 
   it.effect("restores cached models from rememberedMetadata on startup", () =>
     Effect.gen(function* () {
-      const cachedModels = [
+      const cachedModels: ServerProvider["models"] = [
         {
           slug: "gemini-4-neon-high",
           name: "Gemini 4 Neon (High)",
           isCustom: false,
-          supportsReasoning: true,
+          capabilities: null,
         },
-      ] as const;
+      ];
       const harness = yield* makeHarness({
-        rememberedMetadata: {
-          version: "1.5.25",
-          slashCommands: [],
-          models: [...cachedModels],
-        },
+        rememberedMetadata: { version: "1.5.25", slashCommands: [], models: cachedModels },
       });
       yield* harness.initialize;
 
