@@ -22,6 +22,7 @@ export function summarizeChangedFiles(
 }
 
 const GENERATED_FILES = new Set([
+  ".terraform.lock.hcl",
   "bun.lock",
   "bun.lockb",
   "cargo.lock",
@@ -34,7 +35,9 @@ const GENERATED_FILES = new Set([
   "mix.lock",
   "npm-shrinkwrap.json",
   "package-lock.json",
+  "package.resolved",
   "packages.lock.json",
+  "pdm.lock",
   "pipfile.lock",
   "pnpm-lock.yaml",
   "podfile.lock",
@@ -44,7 +47,7 @@ const GENERATED_FILES = new Set([
   "yarn.lock",
 ]);
 const GENERATED_NAME =
-  /(\.generated\.|\.gen\.|\.g\.dart$|\.pb\.go$|_pb2(_grpc)?\.py$|\.pb\.(cc|h)$|\.min\.(js|css)$|\.([cm]?js|jsx|d\.[cm]?ts|css)\.map$)/i;
+  /(\.generated\.|\.gen\.|\.g\.dart$|\.pb\.go$|_pb2(_grpc)?\.py$|_pb\.(js|ts|d\.ts)$|\.pb\.(cc|h)$|\.min\.(js|css)$|\.([cm]?js|jsx|d\.[cm]?ts|css)\.map$)/i;
 const GENERATED_DIRS = new Set(["__generated__", "_generated", "generated"]);
 
 const MOCK_NAME = /(\.snap$|\.(mocks?|fixtures?|stubs?|fakes?)\.[^.]+$)/i;

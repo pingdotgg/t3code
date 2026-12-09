@@ -951,9 +951,9 @@ const make = Effect.gen(function* () {
       return yield* settled(parentThreadId, taskId);
     }
     if (!isTerminal(waited.status)) return false;
-    // A later run's answer there may be another open follow-up's, or its restart, which no run id
-    // here names; concurrent sends may record here out of their order there. Then this task's
-    // answer is its own run's latest restart, the one waited on.
+    // A peer without `runScopedThreadWait` names the thread's latest answer, which may be another
+    // open follow-up's run or its restart, and no run id here names a restart. While another task
+    // shares the thread, this task's answer is then its own run's latest restart, the one waited on.
     const sharedThread =
       waited.resultRun !== undefined &&
       waited.resultRun.runId !== waited.runId &&
@@ -971,7 +971,11 @@ const make = Effect.gen(function* () {
                 DateTime.isGreaterThan(other.completedAt, recordedAt)),
           );
         }),
-      ));
+      )) &&
+      // A lookup that fails is retried with the wait rather than read as an older peer.
+      !(yield* links
+        .resolve(remote.environmentId)
+        .pipe(Effect.map((peer) => peer.capabilities.runScopedThreadWait === true)));
     const resultRun =
       waited.resultRun !== undefined && !sharedThread
         ? waited.resultRun

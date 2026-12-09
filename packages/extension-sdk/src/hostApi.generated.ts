@@ -3408,6 +3408,7 @@ export type ServerSettings = {
   readonly workflowSkippedRunsKept?: number | undefined;
   readonly promptSuggestionsEnabled?: Wire7;
   readonly mcpGatewayEnabled?: Wire7;
+  readonly dismissedMcpSignIns?: globalThis.ReadonlyArray<string> | undefined;
   readonly sidebarAutoSettleKeepPullRequests?: Wire7;
   readonly sidebarAutoSettleOnMerge?: Wire7;
   readonly backgroundActivity?:
@@ -3610,6 +3611,7 @@ export type ServerSettingsPatch = {
   readonly workflowSkippedRunsKept?: number;
   readonly promptSuggestionsEnabled?: boolean;
   readonly mcpGatewayEnabled?: boolean;
+  readonly dismissedMcpSignIns?: globalThis.ReadonlyArray<string>;
   readonly backgroundActivity?: {
     readonly schemaVersion?: 1;
     readonly profile?: Wire167;
