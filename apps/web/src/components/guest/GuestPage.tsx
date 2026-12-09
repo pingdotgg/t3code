@@ -238,7 +238,13 @@ export function GuestPage() {
         (): GuestAccess => (credential !== null ? "name" : "session"),
       )
       .then((next) => {
-        if (live) setAccess(next);
+        if (!live) return;
+        // This browser already joined, so the invite is spent and must not outlive the session.
+        if (next === "session" && credential !== null) {
+          capturedEntry = { credential: null, shareId };
+          writeStoredInvite(null);
+        }
+        setAccess(next);
       });
     return () => {
       live = false;
