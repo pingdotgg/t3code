@@ -200,6 +200,10 @@ export function subagentCardDetail(detail: string | null | undefined): string | 
       .replace(/!?\[([^\]]+)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")
       .replace(/`/g, "")
       .replace(/^[ \t]*[-*][ \t]+/gm, "")
+      // Heading markers may follow text when the caller already collapsed newlines.
+      .replace(/(^|\s)#{1,6}(?=\s)/g, "$1")
+      .replace(/(\*\*|__)(?=\S)(.+?)(?<=\S)\1/g, "$2")
+      .replace(/(^|[^\w*])([*_])(?=\S)([^*_]+?)(?<=\S)\2(?![\w*])/g, "$1$3")
       .replace(/\s+/g, " ")
       .trim() || null
   );

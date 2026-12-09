@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { subagentDetailPreview } from "./subagentDisplay.js";
+import { subagentCardDetail, subagentDetailPreview } from "./subagentDisplay.js";
 
 describe("subagentDetailPreview", () => {
   it("prefers progress for live work and results for settled work", () => {
@@ -22,5 +22,15 @@ describe("subagentDetailPreview", () => {
     expect(preview("a".repeat(278), "🇺🇸")).toBe(`${"a".repeat(278)}…`);
     expect(preview("a".repeat(276), "👩‍💻")).toBe(`${"a".repeat(276)}…`);
     expect(preview("a".repeat(279), "e\u0301")).toBe(`${"a".repeat(279)}…`);
+  });
+});
+
+describe("subagentCardDetail", () => {
+  it("drops heading and emphasis markers, including after collapsed newlines", () => {
+    const result = "## Done\n**Result:** fixed _all_ of `snake_case` in a*b*c\n## Next";
+    expect(subagentCardDetail(result)).toBe("Done Result: fixed all of snake_case in a*b*c Next");
+    expect(subagentCardDetail(subagentDetailPreview({ status: "completed", result }))).toBe(
+      "Done Result: fixed all of snake_case in a*b*c Next",
+    );
   });
 });
