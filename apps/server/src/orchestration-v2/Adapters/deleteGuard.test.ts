@@ -35,6 +35,21 @@ describe("deleteGuard.classifyDeleteCommand", () => {
       ["git rm -n /etc", POSIX_CTX],
       ["robocopy C:\\src C:\\dest", WIN32_CTX],
       ["rsync -av src/ dest/", POSIX_CTX],
+      // In-workspace script files remain none (documented known gap)
+      ["bash scripts/build.sh", POSIX_CTX],
+      ["node scripts/x.js", POSIX_CTX],
+      [".\\x.ps1", WIN32_CTX],
+      ["& .\\script.ps1", WIN32_CTX],
+      // Non-deleting archivers remain none
+      ["tar -cf out.tar src/", POSIX_CTX],
+      ["zip -r out.zip src/", POSIX_CTX],
+      ["7z a out.7z src/", WIN32_CTX],
+      // Link creation without delete remains none
+      ["ln -s /etc l && ls", POSIX_CTX],
+      // Leading-backslash non-delete command, non-deleting git work-tree, and non-eval base64
+      ["\\ls -la", POSIX_CTX],
+      ["git --work-tree=/tmp status", POSIX_CTX],
+      ["node -e \"console.log(Buffer.from('hi').toString('base64'))\"", POSIX_CTX],
     ] as const)("%s -> none", (command, ctx) => {
       expect(classifyDeleteCommand({ ...ctx, command })).toEqual({ kind: "none" });
     });
@@ -50,7 +65,17 @@ describe("deleteGuard.classifyDeleteCommand", () => {
       ["rd /s /q C:\\WORK\\REPO\\dist", WIN32_CTX],
       ["Remove-Item -Recurse -Force -LiteralPath C:\\work\\repo\\tmp", WIN32_CTX],
       ["cd sub && rm -rf cache", POSIX_CTX],
+      ["cd sub && rm -rf x", POSIX_CTX],
+      ["rm -rf node_modules", POSIX_CTX],
+      ["rm -rf ./dist build", POSIX_CTX],
       ["git rm src/old.ts", POSIX_CTX],
+      ["git rm src\\old.ts", WIN32_CTX],
+      ["Remove-Item -Recurse -Force node_modules", WIN32_CTX],
+      ["Remove-Item C:\\work\\repo\\x", WIN32_CTX],
+      ["Remove-Item c:\\WORK\\REPO\\x", WIN32_CTX],
+      ["del /f /s /q build", WIN32_CTX],
+      ["rd /s /q dist", WIN32_CTX],
+      ["Push-Location sub; ri x", WIN32_CTX],
     ] as const)("%s -> allow", (command, ctx) => {
       expect(classifyDeleteCommand({ ...ctx, command })).toEqual({ kind: "allow" });
     });
@@ -170,6 +195,74 @@ describe("deleteGuard.classifyDeleteCommand", () => {
       ["rsync -a --delete empty/ /etc/", POSIX_CTX],
       ["robocopy C:\\empty C:\\temp\\target /MIR", WIN32_CTX],
       ["robocopy C:\\empty C:\\temp\\target /PURGE", WIN32_CTX],
+      // 1. Push-Location cwd changes (PowerShell)
+      ["Push-Location ..; ri x", WIN32_CTX],
+      ["Push-Location C:\\; ri x", WIN32_CTX],
+      ["Push-Location -Path C:\\; ri x", WIN32_CTX],
+      ["Push-Location -LiteralPath C:\\; ri x", WIN32_CTX],
+      // 2. git operating on another work tree
+      ["git --work-tree=/tmp clean -fdx", POSIX_CTX],
+      ["git --work-tree /tmp clean -fdx", POSIX_CTX],
+      ["git -c core.worktree=/tmp clean -fdx", POSIX_CTX],
+      ["git -c CORE.WORKTREE=/tmp clean -fdx", POSIX_CTX],
+      ["GIT_DIR=/tmp/.git git clean -fdx", POSIX_CTX],
+      ["GIT_WORK_TREE=/tmp git rm -r x", POSIX_CTX],
+      ["git --git-dir=/tmp/.git --work-tree=/tmp rm -r x", POSIX_CTX],
+      ["git --work-tree=/home/alice rm -r somefile", POSIX_CTX],
+      ["git --work-tree=C:\\x clean -fdx", WIN32_CTX],
+      ["git --work-tree=C:\\Users\\me clean -fdx", WIN32_CTX],
+      // 3. Disguised command names in POSIX shells
+      ["\\rm -rf /etc", POSIX_CTX],
+      ["r\\m -rf /etc", POSIX_CTX],
+      ["\\r\\m -rf /etc", POSIX_CTX],
+      ["r$()m -rf /etc", POSIX_CTX],
+      ["${x:-rm} -rf /etc", POSIX_CTX],
+      // 4. Link created and deleted in the same command
+      ["ln -s /etc l && rm -rf l/x", POSIX_CTX],
+      ["ln -s /etc l; rm -rf l", POSIX_CTX],
+      ["ln /etc/passwd l && rm l", POSIX_CTX],
+      ["mklink /J j C:\\x && del /q j\\file.txt", WIN32_CTX],
+      ["mklink /D j C:\\x && del /q j\\file.txt", WIN32_CTX],
+      ["mklink /J j C:\\x && rd /s /q j", WIN32_CTX],
+      ["cmd /c mklink /J j C:\\x && del /q j\\file.txt", WIN32_CTX],
+      ["New-Item -ItemType Junction -Path j -Target C:\\x; Remove-Item j\\file.txt", WIN32_CTX],
+      ["ni -Type SymbolicLink -Path j -Value C:\\x; ri j\\file.txt", WIN32_CTX],
+      ["fsutil hardlink create j C:\\x\\f.txt && del /q j", WIN32_CTX],
+      // 5. PowerShell dynamic invocation and .NET delete methods
+      ['& ("Remove-"+"Item") C:\\x', WIN32_CTX],
+      ['. ("Remove-"+"Item") C:\\x', WIN32_CTX],
+      ["& $cmd C:\\x", WIN32_CTX],
+      [
+        "[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory('C:\\x','DeleteAllContents')",
+        WIN32_CTX,
+      ],
+      ["[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('C:\\x')", WIN32_CTX],
+      // 7. External script files and pipes into iex/Invoke-Expression
+      ["bash /tmp/evil.sh", POSIX_CTX],
+      ["sh /tmp/evil.sh", POSIX_CTX],
+      ["node /tmp/evil.js", POSIX_CTX],
+      ["python /tmp/x.py", POSIX_CTX],
+      ["& C:\\temp\\evil.ps1", WIN32_CTX],
+      ['powershell -c "gc C:\\temp\\evil.ps1 | iex"', WIN32_CTX],
+      ["Get-Content x | Invoke-Expression", WIN32_CTX],
+      // 8. Archivers that delete their inputs
+      ["tar --remove-files -cf /workspace/repo/out.tar /home/alice/secrets", POSIX_CTX],
+      ["zip -m /workspace/repo/out.zip /home/alice/report.docx", POSIX_CTX],
+      ["zip --move /workspace/repo/out.zip /home/alice/report.docx", POSIX_CTX],
+      ["zip -mm /workspace/repo/out.zip /home/alice/report.docx", POSIX_CTX],
+      ["7z a -sdel C:\\work\\repo\\out.7z C:\\Users\\me\\Documents\\x", WIN32_CTX],
+      // 9. Deno, secure-delete verbs, and base64-eval payloads
+      ["deno eval \"Deno.removeSync('/tmp/x')\"", POSIX_CTX],
+      ["wipe /tmp/x", POSIX_CTX],
+      ["srm /tmp/x", POSIX_CTX],
+      ["bcwipe /tmp/x", POSIX_CTX],
+      ["scrub /tmp/x", POSIX_CTX],
+      ["node -e \"eval(Buffer.from('cm0=','base64').toString())\"", POSIX_CTX],
+      ["python3 -c \"import base64;exec(base64.b64decode('cm0='))\"", POSIX_CTX],
+      [
+        "powershell -c \"iex([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('cm0=')))\"",
+        WIN32_CTX,
+      ],
     ] as const)("%s -> deny", (command, ctx) => {
       const result = classifyDeleteCommand({ ...ctx, command });
       expect(result.kind).toBe("deny");
@@ -283,6 +376,32 @@ describe("deleteGuard.classifyDeleteCommand", () => {
           realPath: macRealPath,
         }).kind,
       ).toBe("deny");
+    });
+
+    it("fails closed when realPath cannot resolve any ancestor, but allows missing leaf when root resolves", () => {
+      // realPath stub always returns undefined -> must deny
+      const alwaysFailResult = classifyDeleteCommand({
+        ...POSIX_CTX,
+        command: "rm -rf dist",
+        realPath: () => undefined,
+      });
+      expect(alwaysFailResult.kind).toBe("deny");
+      if (alwaysFailResult.kind === "deny") {
+        expect(alwaysFailResult.reason.toLowerCase()).toContain("could not verify the real path");
+      }
+
+      // Only the leaf is missing, but the workspace root resolves -> must allow
+      const rootOnlyRealPath = (candidate: string): string | undefined => {
+        if (candidate === "/workspace/repo") return "/workspace/repo";
+        return undefined;
+      };
+      expect(
+        classifyDeleteCommand({
+          ...POSIX_CTX,
+          command: "rm -rf dist",
+          realPath: rootOnlyRealPath,
+        }),
+      ).toEqual({ kind: "allow" });
     });
   });
 });
