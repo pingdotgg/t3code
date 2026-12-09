@@ -538,9 +538,17 @@ export const DesktopTelemetryRevealItemInFolder = Schema.Struct({
   path: Schema.NonEmptyString,
 });
 
+/** Opens a Windows folder with its default shell verb, which a replacement file manager may own. */
+export const DesktopTelemetryOpenFolder = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("openFolder"),
+  path: Schema.NonEmptyString,
+});
+
 export const DesktopTelemetryControlMessage = Schema.Union([
   DesktopTelemetryServerReady,
   DesktopTelemetryRevealItemInFolder,
+  DesktopTelemetryOpenFolder,
   DesktopTelemetrySetDiagnosticsDemand,
   DesktopTelemetrySetHostPowerIntervals,
   DesktopTelemetryRequestDesktopUpdate,
