@@ -299,6 +299,7 @@ export function renderGhosttySnapshot(options: {
   }
 
   context.textBaseline = "alphabetic";
+  let cursorLink = false;
   for (const rowIndex of rowsToDraw) {
     const row = snapshot.rowData[rowIndex];
     if (!row) continue;
@@ -406,6 +407,7 @@ export function renderGhosttySnapshot(options: {
         (rowIndex > hoveredLinkRange.start.y || column >= hoveredLinkRange.start.x) &&
         (rowIndex < hoveredLinkRange.end.y || column <= hoveredLinkRange.end.x);
       if (!cell.underline && !cell.strikethrough && !cell.overline && !hoveredLink) continue;
+      if (rowIndex === snapshot.cursorY && column === snapshot.cursorX) cursorLink = hoveredLink;
       const left = padding + column * metrics.width;
       const underline = cell.underline || hoveredLink;
       if (underline && cell.underlineColor) {
@@ -460,17 +462,22 @@ export function renderGhosttySnapshot(options: {
         } else {
           context.font = fontForCell(cell, fontSize, fontFamily);
           context.textAlign = wide ? "center" : "start";
+          context.save();
+          context.beginPath();
+          context.rect(left, top, width, height);
+          context.clip();
           context.fillText(
             cell.text,
             wide ? left + metrics.width : left,
             top + metrics.baseline,
             width,
           );
+          context.restore();
           context.textAlign = "start";
         }
       }
       if (cell && !cell.invisible) {
-        fillCellDecorations(context, cell, cell.underline, left, top, width, metrics);
+        fillCellDecorations(context, cell, cell.underline || cursorLink, left, top, width, metrics);
       }
     }
   }
