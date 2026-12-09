@@ -1050,20 +1050,23 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
               hostLabel: host.label,
               reason: "Device support was turned off while the device was opening.",
             });
-          yield* publish((current) => ({
-            ...current,
-            sessions: [
-              ...current.sessions.filter(
-                (existing) =>
-                  !(
-                    existing.threadId === session.threadId &&
-                    existing.hostId === session.hostId &&
-                    existing.deviceId === session.deviceId
-                  ),
-              ),
-              session,
-            ],
-          }));
+          yield* publish((current) => {
+            const replaced = current.sessions.find(
+              (existing) =>
+                existing.threadId === session.threadId &&
+                existing.hostId === session.hostId &&
+                existing.deviceId === session.deviceId,
+            );
+            // Reopening by the booted id keeps the id the device was first opened as.
+            const openedAs = session.openedAs ?? replaced?.openedAs;
+            return {
+              ...current,
+              sessions: [
+                ...current.sessions.filter((existing) => existing !== replaced),
+                openedAs === undefined ? session : { ...session, openedAs },
+              ],
+            };
+          });
         }),
       );
       return session;

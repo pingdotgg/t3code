@@ -534,6 +534,7 @@ describe("Simlock device host", () => {
       expect((yield* service.state).sessions).toHaveLength(2);
 
       yield* service.close({ threadId, deviceId: DeviceId.make("lease-2"), shutdown: true });
+      yield* service.open({ ...open, deviceId: DeviceId.make("lease-1") });
       const located = yield* service.locateSession({ threadId, deviceId });
       expect(Option.getOrUndefined(located)?.deviceId).toBe("lease-1");
       yield* service.close({ threadId, deviceId, shutdown: true });
