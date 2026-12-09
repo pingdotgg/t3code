@@ -1,0 +1,51 @@
+name: Release slop3 (fast)
+
+# The whole S3 Code release (server darwin-arm64 + linux-arm64, desktop, iOS to TestFlight)
+# on the team's self-hosted Mac, with warm caches and no EAS: scripts/release-local/release.sh.
+# Unlike release-slop3.yml it does not build linux-x64.
+# Only people with write access can start it. Nothing else may use the `slop3-release` label:
+# the runner holds the signing keys.
+on:
+  workflow_dispatch:
+    inputs:
+      ios:
+        description: Build the iOS app and upload it to TestFlight
+        type: boolean
+        default: true
+      dry_run:
+        description: Build and sign everything, but publish, upload and tag nothing
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Shared with release-slop3.yml, so two releases never take the same -s3.N version.
+concurrency:
+  group: release-slop3
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Release
+    runs-on: [self-hosted, slop3-release]
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: scripts/release-local
+
+      # The runner's own .env (next to run.sh) sets SLOP3_RELEASE_WORKTREE, a warm worktree
+      # reused across releases, and the secrets stay in ~/.config/slop3-release on that Mac.
+      - name: Release
+        shell: bash
+        env:
+          IOS: ${{ inputs.ios }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          args=(--ref "$GITHUB_SHA")
+          if [ "$IOS" != "true" ]; then args+=(--no-ios); fi
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          scripts/release-local/release.sh "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/release.log"
+          grep -E '^\S*\[[0-9:]+\]|Desktop:|iOS:' "$RUNNER_TEMP/release.log" | sed 's/\x1b\[[0-9;]*m//g; s/^/    /' >> "$GITHUB_STEP_SUMMARY"
