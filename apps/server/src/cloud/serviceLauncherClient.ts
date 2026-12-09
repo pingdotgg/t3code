@@ -13,6 +13,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import packageJson from "../../package.json" with { type: "json" };
+import { boundServiceLog, SERVICE_LOG_CHECK_INTERVAL_MS } from "../serviceLauncher.ts";
 import { bootServiceUnitPath } from "./bootService.ts";
 import {
   generatedWindowsShimTarget,
@@ -33,7 +34,6 @@ import {
   type ServiceLauncherParentMessage,
   type SupportedLauncherProtocol,
 } from "./serviceProtocol.ts";
-import { boundServiceLog, SERVICE_LOG_CHECK_INTERVAL_MS } from "./serviceLog.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
 
 export class ServiceLauncherClientError extends Schema.TaggedError<ServiceLauncherClientError>()(

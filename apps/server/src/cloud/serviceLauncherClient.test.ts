@@ -10,8 +10,8 @@ import * as Layer from "effect/Layer";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as ProcessRunner from "../processRunner.ts";
+import { SERVICE_LOG_MAX_BYTES } from "../serviceLauncher.ts";
 import { BOOT_SERVICE_PLIST_FILE } from "./bootService.ts";
-import { SERVICE_LOG_MAX_BYTES } from "./serviceLog.ts";
 import {
   SERVICE_LAUNCHER_CONTEXT_ENV,
   SERVICE_LAUNCHER_PROTOCOL,
