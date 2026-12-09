@@ -329,7 +329,15 @@ const launchesThread = McpToolAccess.startsThreads(
                         message: "The project was not found.",
                       }),
                     ),
-                  onSome: Effect.succeed,
+                  onSome: (project) =>
+                    project.archivedAt == null
+                      ? Effect.succeed(project)
+                      : Effect.fail(
+                          new OrchestratorMcpFailure({
+                            code: "invalid_request",
+                            message: "The project is archived.",
+                          }),
+                        ),
                 }),
               ),
             );
