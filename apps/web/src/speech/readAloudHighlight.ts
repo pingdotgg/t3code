@@ -321,7 +321,12 @@ export function readAloudSourceAt(id: string, markdown: string, node: Node, offs
       : null;
   const text = spokenText(root);
   const at = textOffset(text, node, offset);
-  const from = at === null ? null : readAloudSourceAtShown(markdown, text.value, at);
+  const from =
+    at === null
+      ? null
+      : readAloudSourceAtShown(markdown, text.value, at, {
+          math: root.querySelector(MATH_SELECTOR) !== null,
+        });
   if (!own) return from;
   return from !== null && from >= own.start && from < own.end ? from : own.start;
 }
