@@ -9,7 +9,7 @@ import type {
 } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 import { useRef, useState } from "react";
-import { Pressable, ScrollView, type TextInputInstance, View } from "react-native";
+import { Pressable, type TextInputInstance, View } from "react-native";
 
 import { AppText as Text } from "../../../components/ui/AppText";
 import { SymbolView } from "../../../components/ui/AppSymbol";
@@ -21,6 +21,7 @@ import { SearchField } from "../../../components/ui/SearchField";
 import { Sheet } from "../../../components/ui/Sheet";
 import { ThemedSwitch } from "../../../components/ui/ThemedSwitch";
 import { uuidv4 } from "../../../lib/uuid";
+import { NativeScrollView } from "../../../native/NativeScrollViewMarker";
 import { issueTrackerEnvironment } from "../../../state/issueTrackers";
 import { useDebouncedValue } from "../../../state/queries";
 import { useEnvironmentQuery } from "../../../state/query";
@@ -99,7 +100,7 @@ export function IssueAutomationSection({
     >
       {adding ? (
         <Sheet title={addLabel} onClose={() => setAdding(false)}>
-          <ScrollView
+          <NativeScrollView
             contentInsetAdjustmentBehavior="automatic"
             keyboardShouldPersistTaps="handled"
           >
@@ -176,7 +177,7 @@ export function IssueAutomationSection({
                 />
               ) : null}
             </View>
-          </ScrollView>
+          </NativeScrollView>
         </Sheet>
       ) : null}
       {query.error ? (
