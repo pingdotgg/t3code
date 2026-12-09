@@ -156,8 +156,9 @@ function splitAtScriptPunctuation(node: RootContent, source: string) {
     // remarkKeepAutolinkSuffixes restores `_` and `~`.
     const text = label.value.slice(0, at);
     let length = text.search(/[!"'),*.:;?_~]*$/);
+    const opens = text.split("(").length - 1;
     let closes = text.slice(0, length).split(")").length - 1;
-    while (text[length] === ")" && closes < text.split("(").length - 1) {
+    while (text[length] === ")" && closes < opens) {
       length++;
       closes++;
     }
