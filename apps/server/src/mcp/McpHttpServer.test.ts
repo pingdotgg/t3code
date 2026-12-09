@@ -74,6 +74,7 @@ import { PreviewToolkit } from "./toolkits/preview/tools.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
+import * as PreviewCheckpoint from "../vanator/policy/PreviewCheckpoint.ts";
 
 const environmentId = EnvironmentId.make("environment-mcp-test");
 const threadId = ThreadId.make("thread-mcp-test");
@@ -103,8 +104,25 @@ const client = McpSchema.McpServerClient.of({
   },
   getClient: Effect.die("unused"),
 });
+const previewGateCalls: Array<string> = [];
+let declinePreviewGate = false;
 const layerTest = McpHttpServer.layerPreviewToolkit.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+  Layer.provide(
+    Layer.succeed(PreviewCheckpoint.PreviewCheckpoint, {
+      gate: (_scope, input) => {
+        previewGateCalls.push(input.tool);
+        return declinePreviewGate
+          ? Effect.fail(
+              new PreviewCheckpoint.PreviewCheckpointError({
+                code: "policy_denied",
+                reason: "Declined by user.",
+              }),
+            )
+          : Effect.void;
+      },
+    }),
+  ),
   Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
   Layer.provideMerge(PreviewAutomationBroker.layer),
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-http-server-test-" })),
@@ -391,6 +409,29 @@ it.effect("saves the uncapped screenshot while the agent sees the capped one", (
         mimeType: "image/png",
         data: new Uint8Array(Buffer.from(capped, "base64")),
       });
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("gates only image snapshots and tells the agent why one was declined", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const inputs = yield* serveSnapshots("mcp-gate-client", snapshotResult);
+      previewGateCalls.length = 0;
+      declinePreviewGate = true;
+      const textOnly = yield* callTool("preview_snapshot", { tabId: alternateTabId });
+      const image = yield* callTool("preview_snapshot", {
+        tabId: alternateTabId,
+        includeImage: true,
+      });
+      declinePreviewGate = false;
+      expect(textOnly.isError).toBe(false);
+      expect(previewGateCalls).toEqual(["preview_snapshot"]);
+      expect(inputs).toHaveLength(1);
+      expect(image.isError).toBe(true);
+      expect(image.content).toEqual([
+        { type: "text", text: "Preview snapshot failed: Declined by user." },
+      ]);
     }),
   ).pipe(Effect.provide(layerTest)),
 );
