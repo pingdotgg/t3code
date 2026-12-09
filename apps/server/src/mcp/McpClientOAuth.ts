@@ -6,8 +6,8 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Base64Url from "effect/encoding/Base64Url";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import * as Layer from "effect/Layer";
@@ -108,10 +108,10 @@ const MAX_RESPONSE_BYTES = 256 * 1024;
 const TERMINAL_OAUTH_ERRORS: ReadonlySet<string> = new Set(["invalid_grant"]);
 const REQUEST_TIMEOUT = "15 seconds";
 /**
- * Unauthenticated GETs to a Streamable HTTP MCP endpoint may open an SSE stream and never send
- * headers. Cap the challenge probe below `McpSignIn`'s status budget so `answers()` still runs.
+ * Below `McpSignIn`'s status budget: a GET to a Streamable HTTP MCP endpoint may open an event
+ * stream and never send headers, and `status()` must still answer from HEAD in time.
  */
-const CHALLENGE_TIMEOUT = "7 seconds";
+const STATUS_DISCOVERY_TIMEOUT = "9 seconds";
 
 const stringOf = (value: unknown) => (typeof value === "string" ? value : undefined);
 
@@ -328,31 +328,20 @@ const make = Effect.gen(function* () {
    * A server may name its resource metadata only in the challenge to an unauthenticated request
    * (MCP authorization, RFC 9728 §5.1). Only an address on the server's own origin is followed.
    */
-  const challengedMetadata = (resource: URL, timeout: Duration.Input) =>
+  const challengedMetadata = (resource: URL) =>
     http.execute(HttpClientRequest.get(resource.toString())).pipe(
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
       Effect.provideService(HttpClient.TracerPropagationEnabled, false),
       Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
-      Effect.timeoutOption(timeout),
-      Effect.map((timed) => {
-        if (Option.isNone(timed)) return { timedOut: true, url: undefined };
-        const response = timed.value;
+      Effect.timeout(REQUEST_TIMEOUT),
+      Effect.map((response) => {
         const challenge = response.headers["www-authenticate"] ?? "";
         const named = /resource_metadata="([^"]+)"/i.exec(challenge)?.[1];
         const url = named === undefined ? undefined : parseCredentialDestination(named);
-        return {
-          timedOut: false,
-          url: response.status === 401 && url?.origin === resource.origin ? url : undefined,
-        };
+        return response.status === 401 && url?.origin === resource.origin ? url : undefined;
       }),
-      Effect.orElseSucceed(() => ({ timedOut: false, url: undefined })),
-      Effect.flatMap(({ timedOut, url }) =>
-        url === undefined
-          ? Effect.succeed({ timedOut, metadata: undefined })
-          : metadata(url.toString()).pipe(
-              Effect.map((doc) => ({ timedOut: false, metadata: doc })),
-            ),
-      ),
+      Effect.orElseSucceed(() => undefined),
+      Effect.flatMap((url) => (url === undefined ? Effect.undefined : metadata(url.toString()))),
     );
 
   const metadata = (url: string) =>
@@ -362,24 +351,17 @@ const make = Effect.gen(function* () {
     );
 
   /** RFC 9728 resource metadata, then RFC 8414 server metadata; null when it takes no OAuth. */
-  const discover = Effect.fn("McpClientOAuth.discover")(function* (
-    url: string,
-    challengeTimeout: Duration.Input = REQUEST_TIMEOUT,
-  ) {
+  const discover = Effect.fn("McpClientOAuth.discover")(function* (url: string) {
     const now = yield* Clock.currentTimeMillis;
     const cached = discovered.get(url);
     if (cached !== undefined && now - cached.at < DISCOVERY_TTL_MS) return cached.value;
     const resource = parseCredentialDestination(url);
     if (resource === undefined) return null;
     const resourcePath = resource.pathname === "/" ? "" : resource.pathname;
-    const wellKnownProtectedResource =
+    const protectedResource =
       (yield* metadata(`${resource.origin}/.well-known/oauth-protected-resource${resourcePath}`)) ??
-      (yield* metadata(`${resource.origin}/.well-known/oauth-protected-resource`));
-    const challenged =
-      wellKnownProtectedResource === undefined
-        ? yield* challengedMetadata(resource, challengeTimeout)
-        : { timedOut: false, metadata: wellKnownProtectedResource };
-    const protectedResource = challenged.metadata;
+      (yield* metadata(`${resource.origin}/.well-known/oauth-protected-resource`)) ??
+      (yield* challengedMetadata(resource));
     // A resource document naming another resource describes some other server (RFC 9728 §3.3).
     const named = stringOf(protectedResource?.resource);
     if (named !== undefined && !sameIdentifier(named, url)) {
@@ -400,8 +382,7 @@ const make = Effect.gen(function* () {
         ? undefined
         : yield* metadata(`${issuer.origin}${issuerPath}/.well-known/openid-configuration`));
     const value = discoveryFrom(issuer.toString(), protectedResource, authServer);
-    // An unanswered challenge proves nothing; a later attempt may still read it.
-    if (!challenged.timedOut) discovered.set(url, { at: now, value });
+    discovered.set(url, { at: now, value });
     return value;
   });
 
@@ -776,8 +757,19 @@ const make = Effect.gen(function* () {
     const url = urlOf(server);
     if (url === undefined) return undefined;
     if ((yield* freshToken(server)) !== undefined) return "signedIn" as const;
-    if ((yield* discover(url, CHALLENGE_TIMEOUT)) !== null) return "signedOut" as const;
-    if (yield* answers(url)) return "noSignIn" as const;
+    const now = yield* Clock.currentTimeMillis;
+    const cached = discovered.get(url);
+    if (cached !== undefined && now - cached.at < DISCOVERY_TTL_MS && cached.value !== null) {
+      return "signedOut" as const;
+    }
+    // Discovery that runs out of time caches nothing, so the next check asks again.
+    const reachable = yield* Effect.forkChild(answers(url));
+    const discovery = yield* discover(url).pipe(Effect.timeoutOption(STATUS_DISCOVERY_TIMEOUT));
+    if (Option.isSome(discovery) && discovery.value !== null) {
+      yield* Fiber.interrupt(reachable);
+      return "signedOut" as const;
+    }
+    if (yield* Fiber.join(reachable)) return "noSignIn" as const;
     // Asked again next time, rather than reporting a server that's back as having no sign-in.
     discovered.delete(url);
     return "unreachable" as const;

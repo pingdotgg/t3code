@@ -6,6 +6,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import type { ResolvedMcpServer } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
@@ -458,9 +459,9 @@ it.effect("authenticates a confidential client with Basic when the server lists 
 
 /**
  * What `status` reports within its budget for a server with no well-known metadata, whose GET
- * either never answers or sends its sign-in challenge after five seconds.
+ * either never answers or sends its sign-in challenge after a delay.
  */
-const statusWhenGet = (get: "hangs" | "slowChallenge") =>
+const statusWhenGet = (challengeAfter: "never" | Duration.Input) =>
   Effect.gen(function* () {
     const getReceived = yield* Deferred.make<void>();
     const json = (request: HttpClientRequest.HttpClientRequest, status: number, body?: unknown) =>
@@ -489,7 +490,7 @@ const statusWhenGet = (get: "hangs" | "slowChallenge") =>
       }
       if (path === "/mcp" && request.method === "GET") {
         return Deferred.succeed(getReceived, undefined).pipe(
-          Effect.andThen(get === "hangs" ? Effect.never : Effect.sleep("5 seconds")),
+          Effect.andThen(challengeAfter === "never" ? Effect.never : Effect.sleep(challengeAfter)),
           Effect.andThen(json(request, 401)),
         );
       }
@@ -526,10 +527,7 @@ const statusWhenGet = (get: "hangs" | "slowChallenge") =>
 
 it.effect("reports a status within its budget whether the GET hangs or challenges slowly", () =>
   Effect.gen(function* () {
-    assert.deepStrictEqual(yield* statusWhenGet("hangs"), Option.some("noSignIn" as const));
-    assert.deepStrictEqual(
-      yield* statusWhenGet("slowChallenge"),
-      Option.some("signedOut" as const),
-    );
+    assert.deepStrictEqual(yield* statusWhenGet("never"), Option.some("noSignIn" as const));
+    assert.deepStrictEqual(yield* statusWhenGet("8 seconds"), Option.some("signedOut" as const));
   }),
 );
