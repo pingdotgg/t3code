@@ -1,6 +1,7 @@
 "%@ (shared)" = "%@ (delad)";
 "%@ cores" = "%@ kärnor";
 "%@ left for T3 Code data and worktrees." = "%@ kvar för data och arbetsträd i T3 Code.";
+"%@ left" = "%@ kvar";
 "%@\n\nRun %@ in a terminal on %@." = "%@\n\nKör %@ i en terminal på %@.";
 "%@ (guest)" = "%@ (gäst)";
 "%@ (suggested)" = "%@ (förslag)";
@@ -29,6 +30,7 @@
 "%lld attempts" = "%lld försök";
 "%lld days" = "%lld dagar";
 "%lld left" = "%lld kvar";
+"%lld messages queued" = "%lld meddelanden i kö";
 "%lld of %lld" = "%lld av %lld";
 "%lld of %lld passed" = "%lld av %lld godkända";
 "%lld of %lld viewed" = "%lld av %lld sedda";
@@ -43,7 +45,9 @@
 "1 hour" = "1 timme";
 "1 token" = "1 token";
 "CPU overload" = "Överbelastad processor";
+"Cancel send" = "Avbryt sändning";
 "Changes in preview (%lld)" = "Ändringar i förhandsvisningen (%lld)";
+"Tap to enable in T3 settings." = "Tryck för att aktivera i T3-inställningarna.";
 "The machine status changed. Check the thread before trying again." = "Datorns status har ändrats. Kontrollera tråden innan du försöker igen.";
 "The server did not confirm that the agent stopped." = "Servern bekräftade inte att agenten stannade.";
 "The server file contains unreadable bytes. Your draft is still here." = "Filen på servern innehåller oläsbara byte. Ditt utkast finns kvar här.";
@@ -83,6 +87,7 @@
 "Added" = "Tillagd";
 "Adding this project creates the folder if needed." = "När projektet läggs till skapas mappen om det behövs.";
 "After each turn" = "Efter varje tur";
+"Agent activity" = "Agentaktivitet";
 "Agent" = "Agent";
 "Agent tools" = "Agentverktyg";
 "Agents and builds are waiting for a free CPU." = "Agenter och byggen väntar på en ledig processor.";
@@ -132,6 +137,7 @@
 "Approval closed" = "Godkännande avslutat";
 "Approval from %@" = "Godkännande från %@";
 "Approval request" = "Begäran om godkännande";
+"Approval" = "Godkännande";
 "Approve" = "Godkänn";
 "Approve only if the device you are connecting shows this code.\n\n%@" = "Godkänn bara om enheten du ansluter visar den här koden.\n\n%@";
 "Approve this device in Sharing & access on the host." = "Godkänn den här enheten under Delning och åtkomst på värddatorn.";
@@ -210,6 +216,8 @@
 "ChatGPT usage limit reached" = "Användningsgränsen för ChatGPT har nåtts";
 "Check device tool versions" = "Kontrollera enhetsverktygens versioner";
 "Check for provider updates" = "Sök efter leverantörsuppdateringar";
+"Check remaining usage and upcoming resets." = "Se återstående kvot och nästa nollställning.";
+"Check send" = "Kontrollera sändning";
 "Check sign-in or pairing" = "Kontrollera inloggning eller parkoppling";
 "Check the latest limits." = "Kontrollera aktuella gränser.";
 "Check the previous send before changing this draft." = "Kontrollera att det förra meddelandet skickades innan du ändrar utkastet.";
@@ -347,6 +355,7 @@
 "Cost by type" = "Kostnad per typ";
 "Costs use provider reports or model prices. They can differ from your bill." = "Kostnaderna bygger på leverantörens rapporter eller modellpriser. Fakturan kan skilja sig åt.";
 "Could not access the device Keychain. Unlock your device and try again." = "Det gick inte att öppna nyckelringen. Lås upp enheten och försök igen.";
+"Could not apply %@. Check the thread." = "Det gick inte att utföra ”%@”. Kontrollera tråden.";
 "Could not clear all selected previews. Try again." = "Det gick inte att rensa alla valda förhandsvisningar. Försök igen.";
 "Could not clone repository." = "Det gick inte att klona arkivet.";
 "Could not complete request" = "Det gick inte att slutföra begäran";
@@ -699,6 +708,7 @@
 "Link current thread" = "Länka aktuell tråd";
 "Link request closed" = "Länkningsbegäran avslutad";
 "Linked thread · Read only" = "Länkad tråd · Skrivskyddad";
+"Live Activities" = "Liveaktiviteter";
 "Live" = "Interaktiv";
 "Load earlier comments" = "Läs in äldre kommentarer";
 "Load earlier messages" = "Läs in tidigare meddelanden";
@@ -734,6 +744,7 @@
 "Low disk space" = "Ont om diskutrymme";
 "Low memory" = "Ont om minne";
 "Machine linked" = "Datorn har länkats";
+"Machine unavailable" = "Datorn är inte tillgänglig";
 "Machine warning" = "Datorvarning";
 "Machine warnings" = "Datorvarningar";
 "Machines" = "Datorer";
@@ -772,6 +783,7 @@
 "Monthly spend limit is zero." = "Månadens utgiftsgräns är noll.";
 "More branches" = "Fler grenar";
 "More replies" = "Fler svar";
+"Move message %lld to draft" = "Flytta meddelande %lld till utkastet";
 "Move" = "Flytta";
 "Move accepted" = "Flytten godkändes";
 "Move declined" = "Flytten avvisades";
@@ -787,6 +799,7 @@
 "Moving thread" = "Flyttar tråd";
 "Names" = "Namn";
 "Needs attention" = "Behöver åtgärdas";
+"Needs input" = "Behöver svar";
 "Needs you" = "Behöver dig";
 "Never" = "Aldrig";
 "New" = "Ny";
@@ -820,6 +833,7 @@
 "Next run" = "Nästa körning";
 "Next run %@" = "Nästa körning %@";
 "Next stop" = "Nästa avsnitt";
+"No active agents" = "Inga aktiva agenter";
 "No active connection" = "Ingen aktiv anslutning";
 "No active threads" = "Inga aktiva trådar";
 "No active warnings" = "Inga aktiva varningar";
@@ -875,10 +889,12 @@
 "Not responding to Stop · Force stop" = "Inget svar · Tvinga stopp";
 "Not responding to Stop" = "Svarar inte på stopp";
 "Not saved offline" = "Inte sparat offline";
+"Not sent · Review message" = "Inte skickat · Granska meddelande";
 "Not sent. Review the draft." = "Inte skickat. Granska utkastet.";
 "Not signed in" = "Inte inloggad";
 "Nothing needs your attention." = "Inget kräver din uppmärksamhet.";
 "Nothing to reset." = "Inget att återställa just nu.";
+"Off in iOS Settings" = "Av i iOS-inställningarna";
 "Off" = "Av";
 "Offline" = "Offline";
 "Offline delivery" = "Offlineleverans";
@@ -893,6 +909,7 @@
 "One person can use this link to read the full thread, including command output and reasoning, for 24 hours." = "En person kan använda länken för att läsa hela tråden i 24 timmar, inklusive kommandoutdata och resonemang.";
 "Only people with access to this environment can open the thread link." = "Bara personer med åtkomst till miljön kan öppna trådlänken.";
 "Only the first results are shown. Refine your search to see more." = "Fler sökresultat finns. Förfina sökningen för att se dem.";
+"Open T3 to refresh" = "Öppna T3 för att uppdatera";
 "Open" = "Öppna";
 "Open a writable draft first." = "Öppna först ett redigerbart utkast.";
 "Open file" = "Öppna fil";
@@ -924,6 +941,7 @@
 "Or write your own answer" = "Eller skriv ett eget svar";
 "Other" = "Övrigt";
 "Other previews" = "Andra förhandsvisningar";
+"Out of date" = "Inaktuellt";
 "Outdated guide" = "Inaktuell guide";
 "Output" = "Utdata";
 "Page settings" = "Sidinställningar";
@@ -988,6 +1006,8 @@
 "Questions to consider" = "Frågor att fundera på";
 "Queue" = "Kö";
 "Queue next" = "Lägg i kö";
+"Queued for delivery" = "I kö för att skickas";
+"Queued · %@" = "I kö · %@";
 "Queued · Cancel send" = "I kö · Avbryt sändning";
 "Queued" = "I kö";
 "Queued message" = "Köat meddelande";
@@ -1006,6 +1026,9 @@
 "Recent deliveries" = "Senaste leveranser";
 "Recent threads" = "Senaste trådar";
 "Recently updated" = "Nyligen uppdaterade";
+"Reconnect to check the model before sending." = "Anslut igen för att kontrollera modellen innan du skickar.";
+"Reconnect to check the workspace before sending." = "Anslut igen för att kontrollera arbetsytan innan du skickar.";
+"Reconnect to run a command." = "Anslut igen för att köra ett kommando.";
 "Reconnect" = "Anslut igen";
 "Reconnect %@" = "Anslut till %@ igen";
 "Reconnect to load messages" = "Anslut igen för att läsa in meddelanden";
@@ -1085,6 +1108,7 @@
 "Resets %@." = "Återställs %@.";
 "Resolve discussion" = "Markera diskussionen som löst";
 "Resolving deltas" = "Löser deltan";
+"Respond to the request before queuing a reply." = "Besvara förfrågan innan du lägger ett svar i kön.";
 "Restart" = "Starta om";
 "Restore saved filters" = "Återställ sparade filter";
 "Result" = "Resultat";
@@ -1111,6 +1135,7 @@
 "Return to %@" = "Tillbaka till %@";
 "Return to draft" = "Tillbaka till utkastet";
 "Return to project folder" = "Tillbaka till projektmappen";
+"Review changes" = "Granska ändringar";
 "Review" = "Granskning";
 "Review again" = "Granska igen";
 "Review approval" = "Granska begäran";
@@ -1144,6 +1169,7 @@
 "Risk" = "Risk";
 "Rotate device" = "Rotera enhet";
 "Row details" = "Radinformation";
+"Run tests" = "Kör tester";
 "Run" = "Körning";
 "Run at" = "Kör kl.";
 "Run now" = "Kör nu";
@@ -1155,6 +1181,7 @@
 "Runs use the destination thread’s model and permissions. Deleting the thread also deletes this task." = "Körningar använder måltrådens modell och behörigheter. Om du tar bort tråden tas även uppgiften bort.";
 "Same repository" = "Samma repo";
 "Same repository path" = "Samma sökväg till repo";
+"Save the current text before restoring this message." = "Spara den nuvarande texten innan du återställer meddelandet.";
 "Save" = "Spara";
 "Save a Copy" = "Spara en kopia";
 "Save a Copy…" = "Spara en kopia…";
@@ -1207,6 +1234,7 @@
 "Search threads and messages" = "Sök i trådar och meddelanden";
 "Search workspace" = "Sök i arbetsytan";
 "Searching messages…" = "Söker i meddelanden…";
+"See working agents and requests that need attention." = "Se aktiva agenter och förfrågningar som väntar på svar.";
 "Select a model to continue." = "Välj en modell för att fortsätta.";
 "Select a thread" = "Välj en tråd";
 "Select all" = "Markera allt";
@@ -1219,6 +1247,7 @@
 "Select threads" = "Välj trådar";
 "Select Tokens to see activity." = "Välj Token för att se aktiviteten.";
 "Select up to 128 additional folders." = "Välj högst 128 ytterligare mappar.";
+"Send unconfirmed · Check send" = "Ej bekräftat · Kontrollera sändning";
 "Send when connected" = "Skicka vid anslutning";
 "Send" = "Skicka";
 "Send approval feedback as text without attachments." = "Skicka svaret på begäran som text utan bilagor.";
@@ -1239,6 +1268,7 @@
 "Server resources" = "Serverresurser";
 "Server settings" = "Serverinställningar";
 "Server time" = "Servertid";
+"Session" = "Session";
 "Sessions" = "Sessioner";
 "Settings" = "Inställningar";
 "Settle" = "Markera som klar";
@@ -1299,6 +1329,9 @@
 "Site data" = "Webbplatsdata";
 "Skills" = "Färdigheter";
 "Skip" = "Hoppa över";
+"Skipped %@. The thread changed." = "Hoppade över ”%@”. Tråden har ändrats.";
+"Skipped %@. Update the host to use offline actions." = "Hoppade över ”%@”. Uppdatera värden för att använda offlineåtgärder.";
+"Skipped Snooze. The wake time passed." = "Hoppade över att pausa. Tiden för återupptagning har passerat.";
 "Skipped" = "Överhoppat";
 "Sleep" = "Tidsfördröjning";
 "Sleeping" = "Väntar på att tiden ska gå ut";
@@ -1359,6 +1392,7 @@
 "Submit Codex feedback on desktop." = "Skicka synpunkter på Codex i datorappen.";
 "Submit review" = "Skicka granskning";
 "Submodules" = "Submoduler";
+"Subscription usage" = "Användning av abonnemang";
 "Supervised" = "Övervakat";
 "Switch" = "Växla";
 "Switch T3 Connect accounts?" = "Byta T3 Connect-konto?";
@@ -1668,12 +1702,15 @@
 "Webhook" = "Webhook";
 "Webhook settings" = "Webhookinställningar";
 "Weekdays" = "Vardagar";
+"Weekly" = "Veckovis";
 "What happened" = "Vad som hände";
 "What should we plan?" = "Vad ska vi planera?";
 "When on, this thread follows your auto-settle settings." = "När detta är på följer tråden dina inställningar för automatisk klarmarkering.";
 "While the agent is running" = "Medan agenten arbetar";
 "Whole Words" = "Hela ord";
 "Why did you choose this answer?" = "Varför valde du det här svaret?";
+"Widgets and Live Activities can show machine and thread names on the Home Screen and Lock Screen. Open T3 to refresh them." = "Widgetar och liveaktiviteter kan visa dator- och trådnamn på hemskärmen och låsskärmen. Öppna T3 för att uppdatera dem.";
+"Widgets and Live Activities" = "Widgetar och liveaktiviteter";
 "Withdrawn" = "Återtagen";
 "Work log" = "Arbetslogg";
 "Workaround" = "Tillfällig lösning";

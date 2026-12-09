@@ -1,6 +1,7 @@
 "%@ (shared)" = "%@（共享）";
 "%@ cores" = "%@ 核";
 "%@ left for T3 Code data and worktrees." = "T3 Code 数据和工作树可用空间还剩 %@。";
+"%@ left" = "剩余 %@";
 "%@\n\nRun %@ in a terminal on %@." = "%1$@\n\n请在 %3$@ 的终端中运行 %2$@。";
 "%@ (guest)" = "%@（访客）";
 "%@ (suggested)" = "%@（建议）";
@@ -29,6 +30,7 @@
 "%lld attempts" = "尝试 %lld 次";
 "%lld days" = "%lld 天";
 "%lld left" = "剩余 %lld";
+"%lld messages queued" = "%lld 条消息等待发送";
 "%lld of %lld" = "%lld/%lld";
 "%lld of %lld passed" = "已通过 %lld/%lld";
 "%lld of %lld viewed" = "已查看 %lld/%lld";
@@ -43,7 +45,9 @@
 "1 hour" = "1 小时";
 "1 token" = "1 token";
 "CPU overload" = "CPU 过载";
+"Cancel send" = "取消发送";
 "Changes in preview (%lld)" = "预览中的更改（%lld 处）";
+"Tap to enable in T3 settings." = "轻点以在 T3 设置中启用。";
 "The machine status changed. Check the thread before trying again." = "主机状态已更改。请检查会话后重试。";
 "The server did not confirm that the agent stopped." = "服务器未确认智能体已停止。";
 "The server file contains unreadable bytes. Your draft is still here." = "服务器文件包含无法读取的字节。草稿仍保留在此设备上。";
@@ -83,6 +87,7 @@
 "Added" = "已添加";
 "Adding this project creates the folder if needed." = "添加项目时会按需创建文件夹。";
 "After each turn" = "每轮结束后";
+"Agent activity" = "智能体活动";
 "Agent" = "智能体";
 "Agent tools" = "智能体工具";
 "Agents and builds are waiting for a free CPU." = "智能体和构建任务正在等待可用的 CPU。";
@@ -132,6 +137,7 @@
 "Approval closed" = "审批已结束";
 "Approval from %@" = "来自 %@ 的审批";
 "Approval request" = "审批请求";
+"Approval" = "审批";
 "Approve" = "批准";
 "Approve only if the device you are connecting shows this code.\n\n%@" = "仅当要连接的设备显示以下代码时才批准。\n\n%@";
 "Approve this device in Sharing & access on the host." = "请在主机的“共享与访问”中批准此设备。";
@@ -210,6 +216,8 @@
 "ChatGPT usage limit reached" = "已达到 ChatGPT 用量上限";
 "Check device tool versions" = "检查设备工具版本";
 "Check for provider updates" = "检查提供方更新";
+"Check remaining usage and upcoming resets." = "查看剩余额度和下次重置时间。";
+"Check send" = "检查发送状态";
 "Check sign-in or pairing" = "检查登录或配对状态";
 "Check the latest limits." = "查看最新限额。";
 "Check the previous send before changing this draft." = "修改草稿前，请确认上一条消息是否已发送。";
@@ -347,6 +355,7 @@
 "Cost by type" = "按类型统计的费用";
 "Costs use provider reports or model prices. They can differ from your bill." = "费用按提供商报告或模型价格计算，可能与账单不符。";
 "Could not access the device Keychain. Unlock your device and try again." = "无法访问钥匙串。请解锁设备后重试。";
+"Could not apply %@. Check the thread." = "无法执行“%@”。请检查对话。";
 "Could not clear all selected previews. Try again." = "未能清除所有选中的预览。请重试。";
 "Could not clone repository." = "无法克隆仓库。";
 "Could not complete request" = "无法完成请求";
@@ -699,6 +708,7 @@
 "Link current thread" = "关联当前会话";
 "Link request closed" = "关联请求已关闭";
 "Linked thread · Read only" = "关联会话 · 只读";
+"Live Activities" = "实时活动";
 "Live" = "交互";
 "Load earlier comments" = "加载较早的评论";
 "Load earlier messages" = "加载更早的消息";
@@ -734,6 +744,7 @@
 "Low disk space" = "磁盘空间不足";
 "Low memory" = "内存不足";
 "Machine linked" = "机器已关联";
+"Machine unavailable" = "设备不可用";
 "Machine warning" = "主机警告";
 "Machine warnings" = "主机警告";
 "Machines" = "机器";
@@ -772,6 +783,7 @@
 "Monthly spend limit is zero." = "每月支出上限为零。";
 "More branches" = "更多分支";
 "More replies" = "更多回复";
+"Move message %lld to draft" = "将第 %lld 条消息移到草稿";
 "Move" = "移动";
 "Move accepted" = "已接受迁移";
 "Move declined" = "已拒绝迁移";
@@ -787,6 +799,7 @@
 "Moving thread" = "正在迁移会话";
 "Names" = "名称";
 "Needs attention" = "需要处理";
+"Needs input" = "等待输入";
 "Needs you" = "等你处理";
 "Never" = "从不";
 "New" = "新";
@@ -820,6 +833,7 @@
 "Next run" = "下次运行";
 "Next run %@" = "下次运行 %@";
 "Next stop" = "下一小节";
+"No active agents" = "没有运行中的智能体";
 "No active connection" = "没有活动连接";
 "No active threads" = "没有活跃会话";
 "No active warnings" = "暂无警告";
@@ -875,10 +889,12 @@
 "Not responding to Stop · Force stop" = "未响应停止请求 · 强制停止";
 "Not responding to Stop" = "未响应停止请求";
 "Not saved offline" = "未离线保存";
+"Not sent · Review message" = "未发送 · 检查消息";
 "Not sent. Review the draft." = "未发送。请检查草稿。";
 "Not signed in" = "未登录";
 "Nothing needs your attention." = "没有待处理事项。";
 "Nothing to reset." = "当前没有可重置的内容。";
+"Off in iOS Settings" = "已在 iOS 设置中关闭";
 "Off" = "关闭";
 "Offline" = "离线";
 "Offline delivery" = "离线投递";
@@ -893,6 +909,7 @@
 "One person can use this link to read the full thread, including command output and reasoning, for 24 hours." = "一人可通过此链接在 24 小时内阅读完整会话，包括命令输出和推理过程。";
 "Only people with access to this environment can open the thread link." = "只有能访问此环境的人才能打开会话链接。";
 "Only the first results are shown. Refine your search to see more." = "还有更多搜索结果。请细化搜索以查看。";
+"Open T3 to refresh" = "打开 T3 以刷新";
 "Open" = "打开";
 "Open a writable draft first." = "请先打开可编辑的草稿。";
 "Open file" = "打开文件";
@@ -924,6 +941,7 @@
 "Or write your own answer" = "或自行输入回答";
 "Other" = "其他";
 "Other previews" = "其他预览";
+"Out of date" = "数据已过期";
 "Outdated guide" = "导览已过时";
 "Output" = "输出";
 "Page settings" = "页面设置";
@@ -988,6 +1006,8 @@
 "Questions to consider" = "值得思考的问题";
 "Queue" = "队列";
 "Queue next" = "加入队列";
+"Queued for delivery" = "已加入发送队列";
+"Queued · %@" = "待发送 · %@";
 "Queued · Cancel send" = "已排队 · 取消发送";
 "Queued" = "排队中";
 "Queued message" = "排队消息";
@@ -1006,6 +1026,9 @@
 "Recent deliveries" = "最近投递";
 "Recent threads" = "最近的会话";
 "Recently updated" = "按更新时间从晚到早";
+"Reconnect to check the model before sending." = "请重新连接，确认模型后再发送。";
+"Reconnect to check the workspace before sending." = "请重新连接，确认工作区后再发送。";
+"Reconnect to run a command." = "请重新连接以运行命令。";
 "Reconnect" = "重新连接";
 "Reconnect %@" = "重新连接到 %@";
 "Reconnect to load messages" = "重新连接以加载消息";
@@ -1085,6 +1108,7 @@
 "Resets %@." = "%@ 重置。";
 "Resolve discussion" = "将讨论标为已解决";
 "Resolving deltas" = "正在解析增量";
+"Respond to the request before queuing a reply." = "请先处理请求，再将回复加入队列。";
 "Restart" = "重新开始";
 "Restore saved filters" = "恢复已保存的筛选条件";
 "Result" = "结果";
@@ -1111,6 +1135,7 @@
 "Return to %@" = "返回 %@";
 "Return to draft" = "返回草稿";
 "Return to project folder" = "返回项目文件夹";
+"Review changes" = "审查更改";
 "Review" = "待审查";
 "Review again" = "重新检查";
 "Review approval" = "审核批准请求";
@@ -1144,6 +1169,7 @@
 "Risk" = "风险";
 "Rotate device" = "旋转设备";
 "Row details" = "行详情";
+"Run tests" = "运行测试";
 "Run" = "运行";
 "Run at" = "运行时间";
 "Run now" = "立即运行";
@@ -1155,6 +1181,7 @@
 "Runs use the destination thread’s model and permissions. Deleting the thread also deletes this task." = "运行时使用目标会话的模型和权限。删除该会话也会删除此任务。";
 "Same repository" = "同一仓库";
 "Same repository path" = "相同的仓库路径";
+"Save the current text before restoring this message." = "请先保存当前文本，再恢复此消息。";
 "Save" = "保存";
 "Save a Copy" = "保存副本";
 "Save a Copy…" = "保存副本…";
@@ -1207,6 +1234,7 @@
 "Search threads and messages" = "搜索会话和消息";
 "Search workspace" = "搜索工作区";
 "Searching messages…" = "正在搜索消息…";
+"See working agents and requests that need attention." = "查看正在工作的智能体和需要处理的请求。";
 "Select a model to continue." = "请选择模型以继续。";
 "Select a thread" = "选择一个会话";
 "Select all" = "全选";
@@ -1219,6 +1247,7 @@
 "Select threads" = "选择会话";
 "Select Tokens to see activity." = "选择“token”查看活动。";
 "Select up to 128 additional folders." = "最多可额外选择 128 个文件夹。";
+"Send unconfirmed · Check send" = "发送未确认 · 检查发送状态";
 "Send when connected" = "连接后发送";
 "Send" = "发送";
 "Send approval feedback as text without attachments." = "请以纯文本发送审批反馈，不要添加附件。";
@@ -1239,6 +1268,7 @@
 "Server resources" = "服务器资源";
 "Server settings" = "服务器设置";
 "Server time" = "服务器时间";
+"Session" = "会话";
 "Sessions" = "会话";
 "Settings" = "设置";
 "Settle" = "搞定";
@@ -1299,6 +1329,9 @@
 "Site data" = "网站数据";
 "Skills" = "技能";
 "Skip" = "跳过";
+"Skipped %@. The thread changed." = "对话已更改，已跳过“%@”。";
+"Skipped %@. Update the host to use offline actions." = "已跳过“%@”。请更新主机以使用离线操作。";
+"Skipped Snooze. The wake time passed." = "唤醒时间已过，已跳过稍后提醒。";
 "Skipped" = "已跳过";
 "Sleep" = "定时等待";
 "Sleeping" = "定时等待中";
@@ -1359,6 +1392,7 @@
 "Submit Codex feedback on desktop." = "请在桌面端提交 Codex 反馈。";
 "Submit review" = "提交审查";
 "Submodules" = "子模块";
+"Subscription usage" = "订阅用量";
 "Supervised" = "需审批";
 "Switch" = "切换";
 "Switch T3 Connect accounts?" = "切换 T3 Connect 账户？";
@@ -1668,12 +1702,15 @@
 "Webhook" = "Webhook";
 "Webhook settings" = "Webhook 设置";
 "Weekdays" = "周一至周五";
+"Weekly" = "每周";
 "What happened" = "经过";
 "What should we plan?" = "要规划什么？";
 "When on, this thread follows your auto-settle settings." = "开启后，此会话会按你的设置自动标为已搞定。";
 "While the agent is running" = "智能体运行时";
 "Whole Words" = "全词匹配";
 "Why did you choose this answer?" = "为什么选择此答案？";
+"Widgets and Live Activities can show machine and thread names on the Home Screen and Lock Screen. Open T3 to refresh them." = "小组件和实时活动可能会在主屏幕和锁定屏幕上显示设备名和对话名。打开 T3 即可刷新。";
+"Widgets and Live Activities" = "小组件与实时活动";
 "Withdrawn" = "已撤回";
 "Work log" = "工作日志";
 "Workaround" = "临时解决办法";

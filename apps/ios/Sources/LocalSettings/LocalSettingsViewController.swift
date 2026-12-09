@@ -21,6 +21,7 @@ extension RPCClient.Status {
 }
 
 final class LocalSettingsViewController: SettingsList {
+    private weak var widgets: WorkspaceWidgets?
     private let saved: [SavedEnvironment]
     private let environment: SavedEnvironment?
     private let rpc: RPCClient?
@@ -31,7 +32,8 @@ final class LocalSettingsViewController: SettingsList {
     private enum StorageAction { case refresh, clear(environmentID: String?) }
     private var action: StorageAction?
 
-    init(workspace: WorkspaceController?, saved: [SavedEnvironment]) {
+    init(workspace: WorkspaceController?, saved: [SavedEnvironment], widgets: WorkspaceWidgets? = nil) {
+        self.widgets = widgets
         self.saved = saved
         environment = workspace?.environment
         rpc = workspace?.rpc
@@ -68,7 +70,19 @@ final class LocalSettingsViewController: SettingsList {
                 if !opened { self?.failure(String(localized: "Open Settings to change the app language.")) }
             }
         }
-        sections = [Section(nil, [languageRow]), storageSection(), connectionSection(), aboutSection()]
+        var result = [Section(nil, [languageRow])]
+        if let widgets {
+            let rows = WorkspaceWidgets.Surface.allCases.map { surface in
+                let on = widgets.enabled.contains(surface)
+                let detail = surface == .live && !widgets.liveAvailable ? String(localized: "Off in iOS Settings") : nil
+                return Row(surface.title, detail: detail, accessory: .toggle(on) { [weak widgets] value in
+                    widgets?.set(surface, enabled: value)
+                })
+            }
+            let info = String(localized: "Widgets and Live Activities can show machine and thread names on the Home Screen and Lock Screen. Open T3 to refresh them.")
+            result.append(Section(String(localized: "Widgets and Live Activities"), rows, footer: info))
+        }
+        sections = result + [storageSection(), connectionSection(), aboutSection()]
     }
 
     private func connectionSection() -> Section {

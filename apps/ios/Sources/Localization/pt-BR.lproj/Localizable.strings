@@ -1,6 +1,7 @@
 "%@ (shared)" = "%@ (compartilhado)";
 "%@ cores" = "%@ núcleos";
 "%@ left for T3 Code data and worktrees." = "Restam %@ para dados e árvores de trabalho do T3 Code.";
+"%@ left" = "Restam %@";
 "%@\n\nRun %@ in a terminal on %@." = "%@\n\nExecute %@ em um terminal de %@.";
 "%@ (guest)" = "%@ (convidado)";
 "%@ (suggested)" = "%@ (sugerido)";
@@ -29,6 +30,7 @@
 "%lld attempts" = "%lld tentativas";
 "%lld days" = "%lld dias";
 "%lld left" = "Restam %lld";
+"%lld messages queued" = "%lld mensagens na fila";
 "%lld of %lld" = "%lld de %lld";
 "%lld of %lld passed" = "%lld de %lld aprovadas";
 "%lld of %lld viewed" = "%lld de %lld visualizados";
@@ -43,7 +45,9 @@
 "1 hour" = "1 hora";
 "1 token" = "1 token";
 "CPU overload" = "CPU sobrecarregada";
+"Cancel send" = "Cancelar envio";
 "Changes in preview (%lld)" = "Alterações na prévia (%lld)";
+"Tap to enable in T3 settings." = "Toque para ativar nos ajustes do T3.";
 "The machine status changed. Check the thread before trying again." = "O estado da máquina mudou. Confira a conversa antes de tentar de novo.";
 "The server did not confirm that the agent stopped." = "O servidor não confirmou a parada do agente.";
 "The server file contains unreadable bytes. Your draft is still here." = "O arquivo no servidor contém bytes ilegíveis. Seu rascunho continua aqui.";
@@ -83,6 +87,7 @@
 "Added" = "Adicionado";
 "Adding this project creates the folder if needed." = "Adicionar o projeto cria a pasta, se necessário.";
 "After each turn" = "Após cada turno";
+"Agent activity" = "Atividade dos agentes";
 "Agent" = "Agente";
 "Agent tools" = "Ferramentas do agente";
 "Agents and builds are waiting for a free CPU." = "Agentes e compilações aguardam a liberação da CPU.";
@@ -132,6 +137,7 @@
 "Approval closed" = "Aprovação encerrada";
 "Approval from %@" = "Aprovação de %@";
 "Approval request" = "Solicitação de aprovação";
+"Approval" = "Aprovação";
 "Approve" = "Aprovar";
 "Approve only if the device you are connecting shows this code.\n\n%@" = "Aprove apenas se o dispositivo que você está conectando mostrar este código.\n\n%@";
 "Approve this device in Sharing & access on the host." = "No host, aprove este dispositivo em “Compartilhamento e acesso”.";
@@ -210,6 +216,8 @@
 "ChatGPT usage limit reached" = "Limite de uso do ChatGPT atingido";
 "Check device tool versions" = "Verificar versões das ferramentas do dispositivo";
 "Check for provider updates" = "Verificar atualizações dos provedores";
+"Check remaining usage and upcoming resets." = "Veja quanto ainda pode usar e quando o limite será renovado.";
+"Check send" = "Verificar envio";
 "Check sign-in or pairing" = "Confira o login ou o pareamento";
 "Check the latest limits." = "Verifique os limites atuais.";
 "Check the previous send before changing this draft." = "Antes de alterar o rascunho, confira se a mensagem anterior foi enviada.";
@@ -347,6 +355,7 @@
 "Cost by type" = "Custo por tipo";
 "Costs use provider reports or model prices. They can differ from your bill." = "Os custos usam dados do provedor ou preços do modelo. A fatura pode ter outro valor.";
 "Could not access the device Keychain. Unlock your device and try again." = "Não foi possível acessar as Chaves. Desbloqueie o dispositivo e tente novamente.";
+"Could not apply %@. Check the thread." = "Não foi possível aplicar “%@”. Confira a thread.";
 "Could not clear all selected previews. Try again." = "Não foi possível apagar todas as pré-visualizações selecionadas. Tente novamente.";
 "Could not clone repository." = "Não foi possível clonar o repositório.";
 "Could not complete request" = "Não foi possível concluir a solicitação";
@@ -699,6 +708,7 @@
 "Link current thread" = "Vincular thread atual";
 "Link request closed" = "Solicitação de vínculo encerrada";
 "Linked thread · Read only" = "Thread vinculada · Somente leitura";
+"Live Activities" = "Atividades ao Vivo";
 "Live" = "Interativa";
 "Load earlier comments" = "Carregar comentários mais antigos";
 "Load earlier messages" = "Carregar mensagens anteriores";
@@ -734,6 +744,7 @@
 "Low disk space" = "Pouco espaço em disco";
 "Low memory" = "Pouca memória";
 "Machine linked" = "Máquina vinculada";
+"Machine unavailable" = "Máquina indisponível";
 "Machine warning" = "Aviso da máquina";
 "Machine warnings" = "Avisos das máquinas";
 "Machines" = "Máquinas";
@@ -772,6 +783,7 @@
 "Monthly spend limit is zero." = "O limite de gastos mensais é zero.";
 "More branches" = "Mais branches";
 "More replies" = "Mais respostas";
+"Move message %lld to draft" = "Mover mensagem %lld para o rascunho";
 "Move" = "Mover";
 "Move accepted" = "Transferência aceita";
 "Move declined" = "Transferência recusada";
@@ -787,6 +799,7 @@
 "Moving thread" = "Movendo thread";
 "Names" = "Nomes";
 "Needs attention" = "Precisa de atenção";
+"Needs input" = "Aguarda resposta";
 "Needs you" = "Precisam de você";
 "Never" = "Nunca";
 "New" = "Novo";
@@ -820,6 +833,7 @@
 "Next run" = "Próxima execução";
 "Next run %@" = "Próxima execução %@";
 "Next stop" = "Próxima parada";
+"No active agents" = "Nenhum agente ativo";
 "No active connection" = "Nenhuma conexão ativa";
 "No active threads" = "Nenhuma thread ativa";
 "No active warnings" = "Nenhum aviso ativo";
@@ -875,10 +889,12 @@
 "Not responding to Stop · Force stop" = "Sem resposta · Forçar parada";
 "Not responding to Stop" = "Sem resposta ao pedido de parada";
 "Not saved offline" = "Não salvo para uso offline";
+"Not sent · Review message" = "Não enviada · Revisar mensagem";
 "Not sent. Review the draft." = "Não enviado. Revise o rascunho.";
 "Not signed in" = "Sessão não iniciada";
 "Nothing needs your attention." = "Nada requer sua atenção.";
 "Nothing to reset." = "Nada para redefinir no momento.";
+"Off in iOS Settings" = "Desativado nos Ajustes do iOS";
 "Off" = "Desligado";
 "Offline" = "Offline";
 "Offline delivery" = "Entrega offline";
@@ -893,6 +909,7 @@
 "One person can use this link to read the full thread, including command output and reasoning, for 24 hours." = "Este link permite que uma pessoa leia toda a thread por 24 horas, inclusive a saída dos comandos e o raciocínio.";
 "Only people with access to this environment can open the thread link." = "Só quem tem acesso a este ambiente pode abrir o link da thread.";
 "Only the first results are shown. Refine your search to see more." = "Há mais resultados de pesquisa. Refine sua pesquisa para vê-los.";
+"Open T3 to refresh" = "Abra o T3 para atualizar";
 "Open" = "Abrir";
 "Open a writable draft first." = "Primeiro, abra um rascunho editável.";
 "Open file" = "Abrir arquivo";
@@ -924,6 +941,7 @@
 "Or write your own answer" = "Ou escreva sua resposta";
 "Other" = "Outros";
 "Other previews" = "Outras pré-visualizações";
+"Out of date" = "Desatualizado";
 "Outdated guide" = "Guia desatualizado";
 "Output" = "Saída";
 "Page settings" = "Configurações da página";
@@ -988,6 +1006,8 @@
 "Questions to consider" = "Perguntas a considerar";
 "Queue" = "Fila";
 "Queue next" = "Enfileirar";
+"Queued for delivery" = "Na fila para envio";
+"Queued · %@" = "Na fila · %@";
 "Queued · Cancel send" = "Na fila · Cancelar envio";
 "Queued" = "Na fila";
 "Queued message" = "Mensagem na fila";
@@ -1006,6 +1026,9 @@
 "Recent deliveries" = "Entregas recentes";
 "Recent threads" = "Threads recentes";
 "Recently updated" = "Atualizadas recentemente";
+"Reconnect to check the model before sending." = "Reconecte para verificar o modelo antes de enviar.";
+"Reconnect to check the workspace before sending." = "Reconecte para verificar o espaço de trabalho antes de enviar.";
+"Reconnect to run a command." = "Reconecte para executar um comando.";
 "Reconnect" = "Reconectar";
 "Reconnect %@" = "Reconectar a %@";
 "Reconnect to load messages" = "Reconecte-se para carregar as mensagens";
@@ -1085,6 +1108,7 @@
 "Resets %@." = "Redefine %@.";
 "Resolve discussion" = "Resolver discussão";
 "Resolving deltas" = "Resolvendo deltas";
+"Respond to the request before queuing a reply." = "Responda à solicitação antes de colocar uma resposta na fila.";
 "Restart" = "Reiniciar";
 "Restore saved filters" = "Restaurar filtros salvos";
 "Result" = "Resultado";
@@ -1111,6 +1135,7 @@
 "Return to %@" = "Voltar para %@";
 "Return to draft" = "Voltar ao rascunho";
 "Return to project folder" = "Voltar à pasta do projeto";
+"Review changes" = "Revisar alterações";
 "Review" = "Revisão";
 "Review again" = "Revisar de novo";
 "Review approval" = "Revisar aprovação";
@@ -1144,6 +1169,7 @@
 "Risk" = "Risco";
 "Rotate device" = "Girar dispositivo";
 "Row details" = "Detalhes da linha";
+"Run tests" = "Executar testes";
 "Run" = "Execução";
 "Run at" = "Executar às";
 "Run now" = "Executar agora";
@@ -1155,6 +1181,7 @@
 "Runs use the destination thread’s model and permissions. Deleting the thread also deletes this task." = "As execuções usam o modelo e as permissões da thread de destino. Excluir a thread também exclui esta tarefa.";
 "Same repository" = "Mesmo repositório";
 "Same repository path" = "Mesmo caminho do repositório";
+"Save the current text before restoring this message." = "Salve o texto atual antes de restaurar esta mensagem.";
 "Save" = "Salvar";
 "Save a Copy" = "Salvar uma cópia";
 "Save a Copy…" = "Salvar uma cópia…";
@@ -1207,6 +1234,7 @@
 "Search threads and messages" = "Buscar threads e mensagens";
 "Search workspace" = "Pesquisar no workspace";
 "Searching messages…" = "Pesquisando mensagens…";
+"See working agents and requests that need attention." = "Veja os agentes ativos e as solicitações pendentes.";
 "Select a model to continue." = "Selecione um modelo para continuar.";
 "Select a thread" = "Selecione uma thread";
 "Select all" = "Selecionar tudo";
@@ -1219,6 +1247,7 @@
 "Select threads" = "Selecionar threads";
 "Select Tokens to see activity." = "Selecione “Tokens” para ver a atividade.";
 "Select up to 128 additional folders." = "Selecione até 128 pastas adicionais.";
+"Send unconfirmed · Check send" = "Envio não confirmado · Verificar";
 "Send when connected" = "Enviar ao reconectar";
 "Send" = "Enviar";
 "Send approval feedback as text without attachments." = "Envie o comentário de aprovação como texto sem anexos.";
@@ -1239,6 +1268,7 @@
 "Server resources" = "Recursos do servidor";
 "Server settings" = "Configurações do servidor";
 "Server time" = "Hora do servidor";
+"Session" = "Sessão";
 "Sessions" = "Sessões";
 "Settings" = "Configurações";
 "Settle" = "Concluir";
@@ -1299,6 +1329,9 @@
 "Site data" = "Dados dos sites";
 "Skills" = "Skills";
 "Skip" = "Ignorar";
+"Skipped %@. The thread changed." = "“%@” ignorado. A thread mudou.";
+"Skipped %@. Update the host to use offline actions." = "“%@” ignorado. Atualize o host para usar ações offline.";
+"Skipped Snooze. The wake time passed." = "Adiamento ignorado. O horário de retomar já passou.";
 "Skipped" = "Ignorada";
 "Sleep" = "Espera programada";
 "Sleeping" = "Em espera programada";
@@ -1359,6 +1392,7 @@
 "Submit Codex feedback on desktop." = "Envie comentários sobre o Codex pelo aplicativo para computador.";
 "Submit review" = "Enviar revisão";
 "Submodules" = "Submódulos";
+"Subscription usage" = "Uso da assinatura";
 "Supervised" = "Supervisionado";
 "Switch" = "Mudar";
 "Switch T3 Connect accounts?" = "Trocar de conta do T3 Connect?";
@@ -1668,12 +1702,15 @@
 "Webhook" = "Webhook";
 "Webhook settings" = "Configurações do webhook";
 "Weekdays" = "Dias úteis";
+"Weekly" = "Semanal";
 "What happened" = "O que aconteceu";
 "What should we plan?" = "O que vamos planejar?";
 "When on, this thread follows your auto-settle settings." = "Quando ativado, esta thread segue suas configurações de conclusão automática.";
 "While the agent is running" = "Enquanto o agente está em execução";
 "Whole Words" = "Somente palavras inteiras";
 "Why did you choose this answer?" = "Por que você escolheu esta resposta?";
+"Widgets and Live Activities can show machine and thread names on the Home Screen and Lock Screen. Open T3 to refresh them." = "Widgets e Atividades ao Vivo podem mostrar nomes de máquinas e conversas nas telas de Início e Bloqueada. Abra o T3 para atualizar.";
+"Widgets and Live Activities" = "Widgets e Atividades ao Vivo";
 "Withdrawn" = "Retirada";
 "Work log" = "Registro de trabalho";
 "Workaround" = "Solução alternativa";

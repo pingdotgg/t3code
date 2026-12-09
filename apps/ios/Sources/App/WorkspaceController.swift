@@ -162,6 +162,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     func isMainRoot(_ page: ChatController) -> Bool { detailNavigation.viewControllers.first === page }
 
     private var tasks: [Task<Void, Never>] = []
+    private var configurationTask: Task<Void, Never>?
     var offlineSends: [String: Task<Void, Never>] = [:]
     var forceStopping = Set<String>() {
         didSet {
@@ -733,7 +734,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         lastReview = (project, showInspector(review))
     }
 
-    func showUsage(across workspaces: [WorkspaceController]? = nil) {
+    func showUsage(across workspaces: [WorkspaceController]? = nil, limits: Bool = false) {
         let hosts = (workspaces ?? [self]).filter { $0.environment.permissions.contains("diagnostics:read") }
         guard !hosts.isEmpty else { return }
         let environments = hosts.map(\.environment)
@@ -744,10 +745,13 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         }
         if let lastUsage, lastUsage.viewControllers.count == 1,
            let usage = lastUsage.topViewController as? TokenUsageViewController, usage.matches(machines) {
+            if limits { usage.showAllLimits() }
             presentInspector(lastUsage)
             return
         }
-        lastUsage = showInspector(TokenUsageViewController(machines: machines))
+        let usage = TokenUsageViewController(machines: machines)
+        if limits { usage.showAllLimits() }
+        lastUsage = showInspector(usage)
     }
 
     @discardableResult
@@ -904,37 +908,49 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
                     self?.shellError = error.localizedDescription
                     self?.updateStatus()
                 }
-            },
-            Task { [weak self, commands] in
-                do {
-                    for try await update in commands.configurationUpdates() {
-                        guard !Task.isCancelled, let self else { return }
-                        let value = update.catalog
-                        let catalogChanged = value != catalog
-                        let pressureChanged = configuration?.pressure != update.pressure
-                        configuration = update
-                        if pressureChanged || update.pressure != nil { updatePressure() }
-                        guard catalogChanged else { continue }
-                        deliverOfflineSends()
-                        sidebar.scratchWorkspaceRoot = value.scratchWorkspaceRoot
-                        sidebar.hiddenTags = value.hiddenThreadTags
-                        sidebar.deliverTriage()
-                        sidebar.tagSettingsUnavailable = false
-                        sessions?.changed(self)
-                        restoreIfNeeded()
-                        linkReview?.update(projects: projects, threads: snapshot.threads, catalog: value)
-                        sharedItems?.workspaceChanged()
-                        chat?.refreshComposer()
-                    }
-                } catch {
-                    guard !Task.isCancelled else { return }
-                    self?.catalogError = error.localizedDescription
-                    self?.sidebar.tagSettingsUnavailable = true
-                    self?.restoreIfNeeded()
-                    self?.updateStatus()
-                }
             }
         ]
+        subscribeToConfiguration()
+    }
+
+    func subscribeToConfiguration() {
+        guard !stopped, !tasks.isEmpty else { return }
+        let usage = sessions?.widgets?.enabled.contains(.usage) == true &&
+            environment.permissions.isSuperset(of: ["diagnostics:read", "orchestration:read"])
+        configurationTask?.cancel()
+        configurationTask = Task { [weak self, commands] in
+            do {
+                for try await update in commands.configurationUpdates(includeUsage: usage) {
+                    guard !Task.isCancelled, let self else { return }
+                    let value = update.catalog
+                    let catalogChanged = value != catalog || catalogError != nil
+                    catalogError = nil
+                    let pressureChanged = configuration?.pressure != update.pressure
+                    let usageChanged = configuration?.usage != update.usage
+                    configuration = update
+                    if usageChanged { sessions?.widgets?.changed() }
+                    if pressureChanged || update.pressure != nil { updatePressure() }
+                    guard catalogChanged else { continue }
+                    deliverOfflineSends()
+                    sidebar.scratchWorkspaceRoot = value.scratchWorkspaceRoot
+                    sidebar.hiddenTags = value.hiddenThreadTags
+                    sidebar.deliverTriage()
+                    sidebar.tagSettingsUnavailable = false
+                    if let target = pendingThread, target.fromWidget, shellReady, catalogReady { openThread(target) }
+                    sessions?.changed(self)
+                    restoreIfNeeded()
+                    linkReview?.update(projects: projects, threads: snapshot.threads, catalog: value)
+                    sharedItems?.workspaceChanged()
+                    chat?.refreshComposer()
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self?.catalogError = error.localizedDescription
+                self?.sidebar.tagSettingsUnavailable = true
+                self?.restoreIfNeeded()
+                self?.updateStatus()
+            }
+        }
     }
 
     private func restoreIfNeeded() {
@@ -1003,6 +1019,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         sidebar.statusMessage = transportError ?? shellError ?? catalogError ?? cachedMessage
         sessions?.changed(self, status: true)
         chat?.setConnectionMessage(connectionMessage)
+        if let target = pendingThread, target.fromWidget, shellReady, catalogReady { openThread(target) }
         if !wasWritable && canOperate { chat?.markVisited() }
         if canOperate {
             sidebar.deliverTriage()
@@ -1056,6 +1073,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         if let child = presentedViewController as? WorkspaceController, child.sessions == nil { child.stop() }
         cancelOpening()
         tasks.forEach { $0.cancel() }
+        configurationTask?.cancel()
         for page in openChats { page.stop() }
         Task { [rpc] in await rpc.close() }
     }

@@ -1,6 +1,7 @@
 "%@ (shared)" = "%@ (общий)";
 "%@ cores" = "Ядра: %@";
 "%@ left for T3 Code data and worktrees." = "Осталось %@ для данных и рабочих деревьев T3 Code.";
+"%@ left" = "Осталось %@";
 "%@\n\nRun %@ in a terminal on %@." = "%@\n\nВыполните %@ в терминале на %@.";
 "%@ (guest)" = "%@ (гость)";
 "%@ (suggested)" = "%@ (рекомендуется)";
@@ -29,6 +30,7 @@
 "%lld attempts" = "Попыток: %lld";
 "%lld days" = "Дней: %lld";
 "%lld left" = "Осталось: %lld";
+"%lld messages queued" = "Сообщений в очереди — %lld";
 "%lld of %lld" = "%lld из %lld";
 "%lld of %lld passed" = "Пройдено %lld из %lld";
 "%lld of %lld viewed" = "Просмотрено %lld из %lld";
@@ -43,7 +45,9 @@
 "1 hour" = "1 час";
 "1 token" = "1 токен";
 "CPU overload" = "Процессор перегружен";
+"Cancel send" = "Отменить отправку";
 "Changes in preview (%lld)" = "Изменения в области просмотра (%lld)";
+"Tap to enable in T3 settings." = "Нажмите, чтобы включить в настройках T3.";
 "The machine status changed. Check the thread before trying again." = "Состояние компьютера изменилось. Проверьте ветку и повторите попытку.";
 "The server did not confirm that the agent stopped." = "Сервер не подтвердил остановку агента.";
 "The server file contains unreadable bytes. Your draft is still here." = "Файл на сервере содержит нечитаемые байты. Ваш черновик по-прежнему доступен.";
@@ -83,6 +87,7 @@
 "Added" = "Добавлено";
 "Adding this project creates the folder if needed." = "При добавлении проекта папка будет создана при необходимости.";
 "After each turn" = "После каждого хода";
+"Agent activity" = "Активность агентов";
 "Agent" = "Агент";
 "Agent tools" = "Инструменты агента";
 "Agents and builds are waiting for a free CPU." = "Агенты и сборки ждут освобождения процессора.";
@@ -132,6 +137,7 @@
 "Approval closed" = "Запрос на одобрение закрыт";
 "Approval from %@" = "Подтверждение от %@";
 "Approval request" = "Запрос на одобрение";
+"Approval" = "Подтверждение";
 "Approve" = "Подтвердить";
 "Approve only if the device you are connecting shows this code.\n\n%@" = "Подтвердите, только если на подключаемом устройстве виден этот код.\n\n%@";
 "Approve this device in Sharing & access on the host." = "Подтвердите устройство в разделе «Общий доступ» на хосте.";
@@ -210,6 +216,8 @@
 "ChatGPT usage limit reached" = "Достигнут лимит использования ChatGPT";
 "Check device tool versions" = "Проверить версии инструментов устройства";
 "Check for provider updates" = "Проверять обновления провайдеров";
+"Check remaining usage and upcoming resets." = "Проверьте остаток лимита и время его обновления.";
+"Check send" = "Проверить отправку";
 "Check sign-in or pairing" = "Проверьте вход в аккаунт или сопряжение";
 "Check the latest limits." = "Проверьте текущие лимиты.";
 "Check the previous send before changing this draft." = "Перед изменением черновика проверьте, отправилось ли предыдущее сообщение.";
@@ -347,6 +355,7 @@
 "Cost by type" = "Стоимость по типу";
 "Costs use provider reports or model prices. They can differ from your bill." = "Стоимость рассчитана по отчётам провайдера или ценам модели. Сумма в счёте может отличаться.";
 "Could not access the device Keychain. Unlock your device and try again." = "Не удалось открыть связку ключей. Разблокируйте устройство и попробуйте ещё раз.";
+"Could not apply %@. Check the thread." = "Не удалось выполнить «%@». Проверьте ветку.";
 "Could not clear all selected previews. Try again." = "Не удалось удалить все выбранные превью. Повторите попытку.";
 "Could not clone repository." = "Не удалось клонировать репозиторий.";
 "Could not complete request" = "Не удалось выполнить запрос";
@@ -699,6 +708,7 @@
 "Link current thread" = "Привязать текущий тред";
 "Link request closed" = "Запрос на привязку закрыт";
 "Linked thread · Read only" = "Связанный тред · Только чтение";
+"Live Activities" = "Эфир активности";
 "Live" = "Интерактив";
 "Load earlier comments" = "Загрузить старые комментарии";
 "Load earlier messages" = "Загрузить предыдущие сообщения";
@@ -734,6 +744,7 @@
 "Low disk space" = "Мало места на диске";
 "Low memory" = "Мало памяти";
 "Machine linked" = "Компьютер привязан";
+"Machine unavailable" = "Машина недоступна";
 "Machine warning" = "Предупреждение компьютера";
 "Machine warnings" = "Предупреждения компьютеров";
 "Machines" = "Машины";
@@ -772,6 +783,7 @@
 "Monthly spend limit is zero." = "Месячный лимит расходов равен нулю.";
 "More branches" = "Другие ветки";
 "More replies" = "Другие ответы";
+"Move message %lld to draft" = "Переместить сообщение %lld в черновик";
 "Move" = "Переместить";
 "Move accepted" = "Перенос принят";
 "Move declined" = "Перенос отклонён";
@@ -787,6 +799,7 @@
 "Moving thread" = "Перенос треда";
 "Names" = "Имена";
 "Needs attention" = "Требует внимания";
+"Needs input" = "Нужен ответ";
 "Needs you" = "Ждут вас";
 "Never" = "Никогда";
 "New" = "Новая";
@@ -820,6 +833,7 @@
 "Next run" = "Следующий запуск";
 "Next run %@" = "Следующий запуск %@";
 "Next stop" = "Следующий пункт";
+"No active agents" = "Нет активных агентов";
 "No active connection" = "Нет активного подключения";
 "No active threads" = "Нет активных тредов";
 "No active warnings" = "Нет активных предупреждений";
@@ -875,10 +889,12 @@
 "Not responding to Stop · Force stop" = "Нет ответа · Остановить принудительно";
 "Not responding to Stop" = "Нет ответа на запрос остановки";
 "Not saved offline" = "Не сохранено для работы офлайн";
+"Not sent · Review message" = "Не отправлено · Проверить сообщение";
 "Not sent. Review the draft." = "Не отправлено. Проверьте черновик.";
 "Not signed in" = "Вход не выполнен";
 "Nothing needs your attention." = "Ничего не требует внимания.";
 "Nothing to reset." = "Сейчас нечего сбрасывать.";
+"Off in iOS Settings" = "Отключено в настройках iOS";
 "Off" = "Выкл.";
 "Offline" = "Не в сети";
 "Offline delivery" = "Доставка офлайн";
@@ -893,6 +909,7 @@
 "One person can use this link to read the full thread, including command output and reasoning, for 24 hours." = "По этой ссылке один человек сможет 24 часа читать весь тред, включая вывод команд и рассуждения.";
 "Only people with access to this environment can open the thread link." = "Ссылку на тред могут открыть только пользователи с доступом к окружению.";
 "Only the first results are shown. Refine your search to see more." = "Есть ещё результаты поиска. Уточните запрос, чтобы увидеть их.";
+"Open T3 to refresh" = "Откройте T3 для обновления";
 "Open" = "Открыть";
 "Open a writable draft first." = "Сначала откройте доступный для записи черновик.";
 "Open file" = "Открыть файл";
@@ -924,6 +941,7 @@
 "Or write your own answer" = "Или напишите свой ответ";
 "Other" = "Другое";
 "Other previews" = "Другие превью";
+"Out of date" = "Данные устарели";
 "Outdated guide" = "Гид устарел";
 "Output" = "Вывод";
 "Page settings" = "Настройки страницы";
@@ -988,6 +1006,8 @@
 "Questions to consider" = "Вопросы для размышления";
 "Queue" = "Очередь";
 "Queue next" = "В очередь";
+"Queued for delivery" = "В очереди на отправку";
+"Queued · %@" = "В очереди · %@";
 "Queued · Cancel send" = "В очереди · Отменить отправку";
 "Queued" = "В очереди";
 "Queued message" = "Сообщение в очереди";
@@ -1006,6 +1026,9 @@
 "Recent deliveries" = "Последние доставки";
 "Recent threads" = "Недавние треды";
 "Recently updated" = "Недавно обновлённые";
+"Reconnect to check the model before sending." = "Подключитесь снова, чтобы проверить модель перед отправкой.";
+"Reconnect to check the workspace before sending." = "Подключитесь снова, чтобы проверить рабочую область перед отправкой.";
+"Reconnect to run a command." = "Подключитесь снова, чтобы выполнить команду.";
 "Reconnect" = "Подключиться снова";
 "Reconnect %@" = "Снова подключиться к %@";
 "Reconnect to load messages" = "Подключитесь снова, чтобы загрузить сообщения";
@@ -1085,6 +1108,7 @@
 "Resets %@." = "Сброс %@.";
 "Resolve discussion" = "Отметить обсуждение решённым";
 "Resolving deltas" = "Разрешение дельт";
+"Respond to the request before queuing a reply." = "Ответьте на запрос перед добавлением сообщения в очередь.";
 "Restart" = "Перезапустить";
 "Restore saved filters" = "Восстановить сохранённые фильтры";
 "Result" = "Результат";
@@ -1111,6 +1135,7 @@
 "Return to %@" = "Вернуться к %@";
 "Return to draft" = "Вернуться к черновику";
 "Return to project folder" = "Вернуться в папку проекта";
+"Review changes" = "Проверить изменения";
 "Review" = "Нужно ревью";
 "Review again" = "Проверить снова";
 "Review approval" = "Проверить запрос";
@@ -1144,6 +1169,7 @@
 "Risk" = "Риск";
 "Rotate device" = "Повернуть устройство";
 "Row details" = "Сведения в строке";
+"Run tests" = "Запустить тесты";
 "Run" = "Запуск";
 "Run at" = "Запускать в";
 "Run now" = "Запустить сейчас";
@@ -1155,6 +1181,7 @@
 "Runs use the destination thread’s model and permissions. Deleting the thread also deletes this task." = "При запуске используются модель и права целевого треда. При удалении треда удалится и задача.";
 "Same repository" = "Тот же репозиторий";
 "Same repository path" = "Тот же путь к репозиторию";
+"Save the current text before restoring this message." = "Сохраните текущий текст перед восстановлением сообщения.";
 "Save" = "Сохранить";
 "Save a Copy" = "Сохранить копию";
 "Save a Copy…" = "Сохранить копию…";
@@ -1207,6 +1234,7 @@
 "Search threads and messages" = "Поиск по тредам и сообщениям";
 "Search workspace" = "Поиск в рабочей области";
 "Searching messages…" = "Поиск по сообщениям…";
+"See working agents and requests that need attention." = "Следите за работой агентов и ожидающими запросами.";
 "Select a model to continue." = "Выберите модель, чтобы продолжить.";
 "Select a thread" = "Выберите тред";
 "Select all" = "Выбрать все";
@@ -1219,6 +1247,7 @@
 "Select threads" = "Выбрать треды";
 "Select Tokens to see activity." = "Выберите «Токены», чтобы увидеть активность.";
 "Select up to 128 additional folders." = "Выберите не более 128 дополнительных папок.";
+"Send unconfirmed · Check send" = "Нет подтверждения · Проверить отправку";
 "Send when connected" = "Отправить при подключении";
 "Send" = "Отправить";
 "Send approval feedback as text without attachments." = "Отправьте отзыв по запросу текстом без вложений.";
@@ -1239,6 +1268,7 @@
 "Server resources" = "Ресурсы сервера";
 "Server settings" = "Настройки сервера";
 "Server time" = "Время сервера";
+"Session" = "Сеанс";
 "Sessions" = "Сеансы";
 "Settings" = "Настройки";
 "Settle" = "Разобрать";
@@ -1299,6 +1329,9 @@
 "Site data" = "Данные сайтов";
 "Skills" = "Навыки";
 "Skip" = "Пропустить";
+"Skipped %@. The thread changed." = "Действие «%@» пропущено. Ветка изменилась.";
+"Skipped %@. Update the host to use offline actions." = "Действие «%@» пропущено. Обновите сервер для работы офлайн.";
+"Skipped Snooze. The wake time passed." = "Отложить не удалось. Время возобновления прошло.";
 "Skipped" = "Пропущено";
 "Sleep" = "Таймер";
 "Sleeping" = "Ожидание по таймеру";
@@ -1359,6 +1392,7 @@
 "Submit Codex feedback on desktop." = "Отправьте отзыв о Codex в настольном приложении.";
 "Submit review" = "Отправить ревью";
 "Submodules" = "Подмодули";
+"Subscription usage" = "Расход по подписке";
 "Supervised" = "Под контролем";
 "Switch" = "Переключиться";
 "Switch T3 Connect accounts?" = "Сменить аккаунт T3 Connect?";
@@ -1668,12 +1702,15 @@
 "Webhook" = "Вебхук";
 "Webhook settings" = "Настройки вебхука";
 "Weekdays" = "По будням";
+"Weekly" = "За неделю";
 "What happened" = "Что произошло";
 "What should we plan?" = "Что запланировать?";
 "When on, this thread follows your auto-settle settings." = "Если включено, к этому треду применяются ваши настройки автоматического разбора.";
 "While the agent is running" = "Пока агент работает";
 "Whole Words" = "Только слова целиком";
 "Why did you choose this answer?" = "Почему вы выбрали этот ответ?";
+"Widgets and Live Activities can show machine and thread names on the Home Screen and Lock Screen. Open T3 to refresh them." = "Виджеты и Эфир активности могут показывать названия машин и веток на экране «Домой» и экране блокировки. Для обновления откройте T3.";
+"Widgets and Live Activities" = "Виджеты и Эфир активности";
 "Withdrawn" = "Вопрос отозван";
 "Work log" = "Журнал работы";
 "Workaround" = "Обходной путь";

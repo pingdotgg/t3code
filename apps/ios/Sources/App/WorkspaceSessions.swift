@@ -19,6 +19,7 @@ struct RecentChatID: Hashable {
 @MainActor
 final class WorkspaceSessions {
     private let defaults: UserDefaults
+    var widgets: WorkspaceWidgets?
     private var disabled: Set<String>
     private(set) var saved: [SavedEnvironment] = []
     private(set) var machines: [WorkspaceController] = []
@@ -26,6 +27,7 @@ final class WorkspaceSessions {
     var sceneActive = false {
         didSet {
             for machine in machines { machine.updateRetryPriority() }
+            widgets?.restartRefresh()
         }
     }
     private(set) var recentThreads: [RecentChatID] = []
@@ -135,6 +137,7 @@ final class WorkspaceSessions {
             for chat in machine.openChats where chat.isViewLoaded { chat.updateHeading() }
         }
         updateInbox()
+        widgets?.reset()
         onStatus?()
     }
 
@@ -145,6 +148,7 @@ final class WorkspaceSessions {
         for machine in machines { machine.stop() }
         machines.removeAll()
         recentThreads.removeAll()
+        widgets = nil
     }
 
     func forgetThread(_ id: String, in environmentID: String) {
@@ -216,6 +220,7 @@ final class WorkspaceSessions {
     }
 
     func changed(_ machine: WorkspaceController, status: Bool = false) {
+        widgets?.changed()
         active?.inbox?.machineChanged(machine)
         updatePicker()
         if status {

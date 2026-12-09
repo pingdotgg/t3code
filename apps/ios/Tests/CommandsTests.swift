@@ -2,6 +2,25 @@ import XCTest
 @testable import T3Code
 
 final class CommandsTests: XCTestCase {
+    func testDiscoverySnapshotsKeepStreamedLimitsAndPressureOnlyOnTheirConnection() {
+        var config = ServerConfiguration()
+        let first = RPCSubscription(requestID: 9, socketID: 1)
+        let second = RPCSubscription(requestID: 9, socketID: 2)
+        let snapshot: JSON = ["type": "snapshot", "config": ["providers": []]]
+        let warning: JSON = ["type": "hostPressureUpdated", "payload": ["memory": "severe"]]
+        let limits: JSON = ["type": "usageLimitSourcesUpdated", "payload": ["sources": [["id": "proxy"]]]]
+        XCTAssertTrue(config.apply(snapshot, from: first))
+        XCTAssertTrue(config.apply(warning, from: first))
+        XCTAssertTrue(config.apply(limits, from: first))
+        XCTAssertTrue(config.apply(snapshot, from: first))
+        XCTAssertEqual(config.value["usageLimitSources"], limits["payload"]["sources"])
+        XCTAssertEqual(config.value["hostPressure"], warning["payload"])
+
+        XCTAssertFalse(config.apply(warning, from: second))
+        XCTAssertTrue(config.apply(snapshot, from: second))
+        XCTAssertEqual(config.value, snapshot["config"])
+    }
+
     func testAutomaticModelWaitsForACPDiscoveryEvenWithCachedModels() {
         var provider: JSON = [
             "instanceId": "work", "driver": "acpRegistry", "status": "ready",

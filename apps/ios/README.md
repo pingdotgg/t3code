@@ -9,13 +9,21 @@ If you run the server from this prototype branch, use a separate T3 home directo
 1. Open [T3Code.xcodeproj](T3Code.xcodeproj) in **Xcode 27.1 or later**. Let Swift Package Manager resolve the pinned packages. In Xcode Settings, install the separate iPhone Duo simulator runtime. For Xcode 27.2, check that `xcrun simctl list runtimes` includes `iOS-27-2-iPhone19-4`.
 2. Choose a scheme and destination.
    - **Simulator** — Use **T3Code** on Apple silicon.
-   - **iPhone, simplest setup** — Use **T3CodePersonal**. Select your team under **Signing & Capabilities** on the matching target. If the bundle ID is unavailable, choose a unique one. This scheme omits the share extension and needs no App Group.
-   - **iPhone with the share sheet** — Use **T3Code**. Select your team on both **T3Code** and **ShareExtension**. Use an app bundle ID your team owns and append `.share` for the extension. Set the `T3_SHARE_GROUP` build setting on both targets to the same registered App Group. Check that both signing profiles include it. The two schemes use the same app ID by default and replace each other.
+   - **iPhone, simplest setup** — Use **T3CodePersonal**. Select your team under **Signing & Capabilities** on the matching target. If the bundle ID is unavailable, choose a unique one. This scheme omits the extensions and needs no App Group.
+   - **iPhone with sharing, widgets and Live Activities** — Use **T3Code**. Select your team on **T3Code**, **ShareExtension** and **WidgetExtension**. Use an app bundle ID your team owns and append `.share` and `.widgets` for the extensions. Set `T3_SHARE_GROUP` to the same registered App Group on all three targets. Check that all three profiles include it. The two schemes use the same app ID by default and replace each other.
 3. Press Command-R. Run uses Release for scrolling performance. For breakpoints, change **Run → Build Configuration** to **Debug** and enable **Debug executable** in the scheme.
 4. On the desktop host, open **Settings → Sharing & access**, sign in and enable **T3 Connect**. For a CLI host, run `t3 up` and follow the sign-in link. Keep the host running.
 5. On your iPhone, tap **Sign in with T3 Connect**. Use the same account. Turn on each machine you want to use. If a host requests approval, compare the code in **Sharing & access**, approve the device there and tap **Continue** on the phone. Tap **Done**. For a direct connection, choose **Pair with a link** and paste a fresh link from the host.
 
 The prototype uses the T3 Connect service and the [development mobile callback](../../docs/operations/02_connect-setup.md). The system browser handles sign-in. The full account callback still needs verification with a real account.
+
+## Widgets and Live Activities
+
+In the **T3Code** scheme, open **Settings → This device**. Turn on **Agent activity**, **Subscription usage** or **Live Activities**. All three start off. To add a widget to the Home Screen or Lock Screen, select **T3 Native** in the widget gallery.
+
+Agent activity shows machine and thread names. Tap a row to open its conversation. The app excludes hidden threads and checks visibility again before opening a link. Subscription usage shows remaining limits across enabled machines. Tap it to see **Usage → Limits**.
+
+Open the app to update these views. The phone marks data as out of date after ten minutes. A Live Activity can stay visible after you leave the app. Turn it off in **This device** to end it. iOS controls when widgets refresh.
 
 ## Use several machines
 
@@ -137,7 +145,7 @@ Open **Settings → This device** to check the connection, change the app langua
 
 On iPhone Duo, the app uses the fold to place columns and keep the composer clear of the hinge and keyboard. Full-screen support requires the [iOS 27.1 SDK or later](https://developer.apple.com/iphone-duo/prepare/). Both app targets check the SDK when you archive. Xcode 26 can run local tests but omits the Duo APIs. To check a packaged build, run `plutil -extract DTSDKName raw path/to/App.app/Info.plist` and verify `iphoneos27.1` or later. Test folding, keyboard placement and frame pacing on hardware before release.
 
-Camera capture, voice input, push notifications, Live Activities and widgets are outside this prototype. MCP apps open full screen. Viewing attachments from a linked machine requires a saved connection to that machine. The existing app still ships for iOS and Android. Both iOS clients share the native terminal and its text selection sheet.
+Camera capture, voice input and push notifications are outside this prototype. MCP apps open full screen. Viewing attachments from a linked machine requires a saved connection to that machine. The existing app still ships for iOS and Android. Both iOS clients share the native terminal and its text selection sheet.
 
 ## Verify changes
 

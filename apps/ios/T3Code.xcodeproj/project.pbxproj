@@ -12,13 +12,18 @@
 		309F30DEAF94B21035BAD9F0 /* TerminalTextSelectionViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF559DB1DACED294A66C4D5F /* TerminalTextSelectionViewController.swift */; };
 		44744B01E611DD00DE2E02A6 /* ghostty-vt.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 63119D8B7501D5ABCF6BACF1 /* ghostty-vt.xcframework */; };
 		517BC3102D7F4452F4C3A9AA /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A54801C33EDEAED454102CF9 /* Assets.xcassets */; };
+		594279FC43533BB7114FF410 /* AgentStatusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 556B4D707C2AFA9A19F0473F /* AgentStatusView.swift */; };
 		61BA4F51292D920853EFAC4D /* t3-black-web-icon-512x512.png in Resources */ = {isa = PBXBuildFile; fileRef = FD7E42B1CD08328E7E642EEC /* t3-black-web-icon-512x512.png */; };
 		70CFF573FABC2CEDA0458519 /* VTTerminalViewport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28C451E7378EEF6B0F5B4F15 /* VTTerminalViewport.swift */; };
 		81020F9D5736A8306A1F4F4C /* TerminalTextSelectionViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF559DB1DACED294A66C4D5F /* TerminalTextSelectionViewController.swift */; };
 		898E85CF7D88CCBF22205647 /* t3-black-web-icon-512x512.png in Resources */ = {isa = PBXBuildFile; fileRef = FD7E42B1CD08328E7E642EEC /* t3-black-web-icon-512x512.png */; };
 		8BE51E30F337CDC2CA963E93 /* VTTerminalViewport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28C451E7378EEF6B0F5B4F15 /* VTTerminalViewport.swift */; };
+		A240A80B20C33E83FAE98BCE /* LiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F34844028DEF8E311A127FA /* LiveActivity.swift */; };
 		A2C74D2DADEE3C976EFFEA8E /* ClerkKit in Frameworks */ = {isa = PBXBuildFile; productRef = 30B95289916206D383796EC1 /* ClerkKit */; };
 		A3922F197E91FE59C957B7DE /* ghostty-vt.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 63119D8B7501D5ABCF6BACF1 /* ghostty-vt.xcframework */; };
+		B221E3D1232941AFD4CF5866 /* SubscriptionWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CB2EE7CBA5222240ACFC656 /* SubscriptionWidget.swift */; };
+		B563B3DD5ABA490A97D33DB6 /* WidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 01C5FBBFC74828CBD89E34EA /* WidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		BC45C602B09124EBC430791F /* Widgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 320E4CC8C341D4F1AD29EEA9 /* Widgets.swift */; };
 		C23007FAA655E6508483257E /* ClerkKit in Frameworks */ = {isa = PBXBuildFile; productRef = 184A5866DDA81202E430D949 /* ClerkKit */; };
 		E22881838CD458296090E0DE /* ShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 280C8804CB2EB270F4D0B166 /* ShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
@@ -38,6 +43,13 @@
 			remoteGlobalIDString = 6A28137574E5FE8053FC045F;
 			remoteInfo = T3Code;
 		};
+		E43F996AA591BBED661C53A5 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A060CA24E5DB388234972713 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A56F24EF853659BB307E5876;
+			remoteInfo = WidgetExtension;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -48,6 +60,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				E22881838CD458296090E0DE /* ShareExtension.appex in Embed Foundation Extensions */,
+				B563B3DD5ABA490A97D33DB6 /* WidgetExtension.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -55,10 +68,15 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		01C5FBBFC74828CBD89E34EA /* WidgetExtension.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = WidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		280C8804CB2EB270F4D0B166 /* ShareExtension.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = ShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		28C451E7378EEF6B0F5B4F15 /* VTTerminalViewport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VTTerminalViewport.swift; sourceTree = "<group>"; };
+		320E4CC8C341D4F1AD29EEA9 /* Widgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Widgets.swift; sourceTree = "<group>"; };
+		4F34844028DEF8E311A127FA /* LiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivity.swift; sourceTree = "<group>"; };
+		556B4D707C2AFA9A19F0473F /* AgentStatusView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentStatusView.swift; sourceTree = "<group>"; };
 		63119D8B7501D5ABCF6BACF1 /* ghostty-vt.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = "ghostty-vt.xcframework"; path = "../mobile/modules/t3-terminal/Vendor/libghostty-vt/ghostty-vt.xcframework"; sourceTree = "<group>"; };
 		6C2E439D4294F9ADBAAFF849 /* T3Code.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = T3Code.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		8CB2EE7CBA5222240ACFC656 /* SubscriptionWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubscriptionWidget.swift; sourceTree = "<group>"; };
 		A54801C33EDEAED454102CF9 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		AA4C5728CFFBAF7D9BDD43F1 /* T3CodeTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = T3CodeTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		AC416987D26CF26968D15432 /* T3CodePersonal.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = T3CodePersonal.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -84,6 +102,15 @@
 			explicitFolders = (
 			);
 			path = Sources/Localization;
+			sourceTree = "<group>";
+		};
+		6DCFB6B6E9421BAE07BDF101 /* Sources/Widgets/Shared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFileTypes = {
+			};
+			explicitFolders = (
+			);
+			path = Sources/Widgets/Shared;
 			sourceTree = "<group>";
 		};
 		9F98890FD2C896400BF26A51 /* Tests */ = {
@@ -144,6 +171,17 @@
 			path = ShareExtension;
 			sourceTree = "<group>";
 		};
+		606D82141009FD6A9B387109 /* WidgetExtension */ = {
+			isa = PBXGroup;
+			children = (
+				556B4D707C2AFA9A19F0473F /* AgentStatusView.swift */,
+				4F34844028DEF8E311A127FA /* LiveActivity.swift */,
+				8CB2EE7CBA5222240ACFC656 /* SubscriptionWidget.swift */,
+				320E4CC8C341D4F1AD29EEA9 /* Widgets.swift */,
+			);
+			path = WidgetExtension;
+			sourceTree = "<group>";
+		};
 		6AFFBC4EE7E09EBB4022914C /* prod */ = {
 			isa = PBXGroup;
 			children = (
@@ -160,6 +198,7 @@
 				6C2E439D4294F9ADBAAFF849 /* T3Code.app */,
 				AC416987D26CF26968D15432 /* T3CodePersonal.app */,
 				AA4C5728CFFBAF7D9BDD43F1 /* T3CodeTests.xctest */,
+				01C5FBBFC74828CBD89E34EA /* WidgetExtension.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -184,7 +223,9 @@
 				46CFABC4C4FC80619921335F /* ShareExtension */,
 				F7C98985A2C6A7BDF8DDC10B /* Sources */,
 				32322F6606D783A07A34C484 /* Sources/Localization */,
+				6DCFB6B6E9421BAE07BDF101 /* Sources/Widgets/Shared */,
 				9F98890FD2C896400BF26A51 /* Tests */,
+				606D82141009FD6A9B387109 /* WidgetExtension */,
 				0B723E0A440BC325A611E311 /* Frameworks */,
 				7CFE6D09F5A2F799372594F8 /* Products */,
 			);
@@ -215,6 +256,7 @@
 			);
 			dependencies = (
 				5D001B5A9EB5BF68396139B8 /* PBXTargetDependency */,
+				0AF007652931677B0EE116A0 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				1DA59966E252C4B34E886E08 /* Shared */,
@@ -227,6 +269,28 @@
 			productName = T3Code;
 			productReference = 6C2E439D4294F9ADBAAFF849 /* T3Code.app */;
 			productType = "com.apple.product-type.application";
+		};
+		A56F24EF853659BB307E5876 /* WidgetExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D0FF37AD660E7520D7D3C9AB /* Build configuration list for PBXNativeTarget "WidgetExtension" */;
+			buildPhases = (
+				DD88A3852202C5D737271D67 /* Sources */,
+				96FDF30F8B06E9C9FB1D9B94 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				32322F6606D783A07A34C484 /* Sources/Localization */,
+				6DCFB6B6E9421BAE07BDF101 /* Sources/Widgets/Shared */,
+			);
+			name = WidgetExtension;
+			packageProductDependencies = (
+			);
+			productName = WidgetExtension;
+			productReference = 01C5FBBFC74828CBD89E34EA /* WidgetExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 		AFAB080F69F230CB7547CA0B /* ShareExtension */ = {
 			isa = PBXNativeTarget;
@@ -333,6 +397,7 @@
 			targets = (
 				6A28137574E5FE8053FC045F /* T3Code */,
 				E8CF2139E98D59796EDFF885 /* T3CodePersonal */,
+				A56F24EF853659BB307E5876 /* WidgetExtension */,
 				AFAB080F69F230CB7547CA0B /* ShareExtension */,
 				FB0FF8FC43E209BC11A39290 /* T3CodeTests */,
 			);
@@ -362,6 +427,13 @@
 			files = (
 				517BC3102D7F4452F4C3A9AA /* Assets.xcassets in Resources */,
 				61BA4F51292D920853EFAC4D /* t3-black-web-icon-512x512.png in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		96FDF30F8B06E9C9FB1D9B94 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -449,9 +521,25 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		DD88A3852202C5D737271D67 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				594279FC43533BB7114FF410 /* AgentStatusView.swift in Sources */,
+				A240A80B20C33E83FAE98BCE /* LiveActivity.swift in Sources */,
+				B221E3D1232941AFD4CF5866 /* SubscriptionWidget.swift in Sources */,
+				BC45C602B09124EBC430791F /* Widgets.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		0AF007652931677B0EE116A0 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A56F24EF853659BB307E5876 /* WidgetExtension */;
+			targetProxy = E43F996AA591BBED661C53A5 /* PBXContainerItemProxy */;
+		};
 		5D001B5A9EB5BF68396139B8 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = AFAB080F69F230CB7547CA0B /* ShareExtension */;
@@ -465,6 +553,25 @@
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
+		283091E9A4E48E0825F9A7E4 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Resources/Sharing.entitlements;
+				INFOPLIST_FILE = WidgetExtension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.t3code.native.widgets;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				T3_SHARE_GROUP = group.com.t3tools.t3code.native;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 		284C8969EDDE081E5BCE286E /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -529,7 +636,9 @@
 					"$(inherited)",
 					"\"../mobile/modules/t3-terminal/Vendor/libghostty-vt\"",
 				);
+				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Resources/Info.plist;
+				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -601,6 +710,25 @@
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
+		};
+		AFCF7A631391877FFF4EB19A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Resources/Sharing.entitlements;
+				INFOPLIST_FILE = WidgetExtension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.t3code.native.widgets;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				T3_SHARE_GROUP = group.com.t3tools.t3code.native;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
 		};
 		BAC2CD38FEAD700C54168141 /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -721,7 +849,9 @@
 					"$(inherited)",
 					"\"../mobile/modules/t3-terminal/Vendor/libghostty-vt\"",
 				);
+				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Resources/Info.plist;
+				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -798,6 +928,15 @@
 			buildConfigurations = (
 				E089DF6F2B0288236809E09D /* Debug */,
 				6345FB3D1FF125DCAFD164CE /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		D0FF37AD660E7520D7D3C9AB /* Build configuration list for PBXNativeTarget "WidgetExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AFCF7A631391877FFF4EB19A /* Debug */,
+				283091E9A4E48E0825F9A7E4 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

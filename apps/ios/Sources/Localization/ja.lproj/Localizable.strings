@@ -1,6 +1,7 @@
 "%@ (shared)" = "%@（共有）";
 "%@ cores" = "%@ コア";
 "%@ left for T3 Code data and worktrees." = "T3 Code のデータとワークツリーに使える残り容量は %@ です。";
+"%@ left" = "残り%@";
 "%@\n\nRun %@ in a terminal on %@." = "%1$@\n\n%3$@ のターミナルで %2$@ を実行してください。";
 "%@ (guest)" = "%@（ゲスト）";
 "%@ (suggested)" = "%@（推奨）";
@@ -29,6 +30,7 @@
 "%lld attempts" = "%lld 回試行";
 "%lld days" = "%lld日";
 "%lld left" = "残り%lld";
+"%lld messages queued" = "%lld件のメッセージが送信待ち";
 "%lld of %lld" = "%lld/%lld";
 "%lld of %lld passed" = "%2$lld 件中 %1$lld 件成功";
 "%lld of %lld viewed" = "%2$lld 件中 %1$lld 件を確認済み";
@@ -43,7 +45,9 @@
 "1 hour" = "1 時間";
 "1 token" = "1 トークン";
 "CPU overload" = "CPU の過負荷";
+"Cancel send" = "送信をキャンセル";
 "Changes in preview (%lld)" = "プレビューの変更箇所（%lld 件）";
+"Tap to enable in T3 settings." = "タップしてT3の設定で有効にします。";
 "The machine status changed. Check the thread before trying again." = "マシンの状態が変わりました。スレッドを確認してから再試行してください。";
 "The server did not confirm that the agent stopped." = "サーバーからエージェントの停止を確認できませんでした。";
 "The server file contains unreadable bytes. Your draft is still here." = "サーバー上のファイルに読み取れないバイトが含まれています。下書きはここに残っています。";
@@ -83,6 +87,7 @@
 "Added" = "追加";
 "Adding this project creates the folder if needed." = "プロジェクトの追加時に必要に応じてフォルダを作成します。";
 "After each turn" = "ターンごと";
+"Agent activity" = "エージェントの状況";
 "Agent" = "エージェント";
 "Agent tools" = "エージェントのツール";
 "Agents and builds are waiting for a free CPU." = "エージェントとビルドが CPU の空きを待っています。";
@@ -132,6 +137,7 @@
 "Approval closed" = "承認受付終了";
 "Approval from %@" = "%@ からの承認";
 "Approval request" = "承認リクエスト";
+"Approval" = "承認";
 "Approve" = "承認";
 "Approve only if the device you are connecting shows this code.\n\n%@" = "接続するデバイスにこのコードが表示されている場合のみ承認してください。\n\n%@";
 "Approve this device in Sharing & access on the host." = "ホストの「共有とアクセス」でこのデバイスを承認してください。";
@@ -210,6 +216,8 @@
 "ChatGPT usage limit reached" = "ChatGPT の使用量の上限に達しました";
 "Check device tool versions" = "デバイスツールのバージョンを確認";
 "Check for provider updates" = "プロバイダーの更新を確認";
+"Check remaining usage and upcoming resets." = "残りの使用量と次のリセット時刻を確認できます。";
+"Check send" = "送信を確認";
 "Check sign-in or pairing" = "ログインまたはペアリングを確認してください";
 "Check the latest limits." = "最新の上限を確認します。";
 "Check the previous send before changing this draft." = "下書きを変更する前に、前のメッセージが送信されたか確認してください。";
@@ -347,6 +355,7 @@
 "Cost by type" = "種類別の費用";
 "Costs use provider reports or model prices. They can differ from your bill." = "費用はプロバイダーの報告またはモデル料金に基づきます。実際の請求額とは異なる場合があります。";
 "Could not access the device Keychain. Unlock your device and try again." = "キーチェーンにアクセスできません。デバイスのロックを解除して再試行してください。";
+"Could not apply %@. Check the thread." = "「%@」を適用できませんでした。スレッドを確認してください。";
 "Could not clear all selected previews. Try again." = "選択したプレビューの一部を削除できませんでした。もう一度お試しください。";
 "Could not clone repository." = "リポジトリをクローンできませんでした。";
 "Could not complete request" = "リクエストを完了できませんでした";
@@ -699,6 +708,7 @@
 "Link current thread" = "現在のスレッドをリンク";
 "Link request closed" = "リンクリクエスト終了";
 "Linked thread · Read only" = "リンク先のスレッド · 読み取り専用";
+"Live Activities" = "ライブアクティビティ";
 "Live" = "ライブ";
 "Load earlier comments" = "以前のコメントを読み込む";
 "Load earlier messages" = "過去のメッセージを読み込む";
@@ -734,6 +744,7 @@
 "Low disk space" = "ディスク容量不足";
 "Low memory" = "メモリ不足";
 "Machine linked" = "マシンをリンクしました";
+"Machine unavailable" = "マシンが利用できません";
 "Machine warning" = "マシンの警告";
 "Machine warnings" = "マシンの警告";
 "Machines" = "マシン";
@@ -772,6 +783,7 @@
 "Monthly spend limit is zero." = "月間の利用額上限はゼロです。";
 "More branches" = "他のブランチ";
 "More replies" = "その他の返信";
+"Move message %lld to draft" = "メッセージ%lldを下書きに戻す";
 "Move" = "移動";
 "Move accepted" = "移動を承認しました";
 "Move declined" = "移動を拒否しました";
@@ -787,6 +799,7 @@
 "Moving thread" = "スレッドを移動中";
 "Names" = "名前";
 "Needs attention" = "対応が必要";
+"Needs input" = "入力待ち";
 "Needs you" = "要対応";
 "Never" = "しない";
 "New" = "新規";
@@ -820,6 +833,7 @@
 "Next run" = "次の実行";
 "Next run %@" = "次の実行 %@";
 "Next stop" = "次の項目へ";
+"No active agents" = "実行中のエージェントなし";
 "No active connection" = "接続していません";
 "No active threads" = "アクティブなスレッドなし";
 "No active warnings" = "現在、警告はありません";
@@ -875,10 +889,12 @@
 "Not responding to Stop · Force stop" = "停止要求に応答なし · 強制停止";
 "Not responding to Stop" = "停止要求に応答していません";
 "Not saved offline" = "オフライン用に未保存";
+"Not sent · Review message" = "未送信 · メッセージを確認";
 "Not sent. Review the draft." = "未送信です。下書きを確認してください。";
 "Not signed in" = "サインインしていません";
 "Nothing needs your attention." = "対応が必要な項目はありません。";
 "Nothing to reset." = "現在リセットするものはありません。";
+"Off in iOS Settings" = "iOSの設定でオフ";
 "Off" = "オフ";
 "Offline" = "オフライン";
 "Offline delivery" = "オフライン配信";
@@ -893,6 +909,7 @@
 "One person can use this link to read the full thread, including command output and reasoning, for 24 hours." = "このリンクで1人が24時間、コマンド出力や推論を含むスレッド全体を閲覧できます。";
 "Only people with access to this environment can open the thread link." = "この環境にアクセスできる人だけがスレッドのリンクを開けます。";
 "Only the first results are shown. Refine your search to see more." = "他にも検索結果があります。表示するには検索を絞り込んでください。";
+"Open T3 to refresh" = "T3を開いて更新";
 "Open" = "開く";
 "Open a writable draft first." = "先に編集可能な下書きを開いてください。";
 "Open file" = "ファイルを開く";
@@ -924,6 +941,7 @@
 "Or write your own answer" = "または自分で回答を入力";
 "Other" = "その他";
 "Other previews" = "その他のプレビュー";
+"Out of date" = "更新が必要です";
 "Outdated guide" = "ガイドが古くなっています";
 "Output" = "出力";
 "Page settings" = "ページ設定";
@@ -988,6 +1006,8 @@
 "Questions to consider" = "検討すべき質問";
 "Queue" = "キュー";
 "Queue next" = "次の処理としてキューに追加";
+"Queued for delivery" = "送信待ちに追加しました";
+"Queued · %@" = "送信待ち · %@";
 "Queued · Cancel send" = "送信待ち · 送信を取り消す";
 "Queued" = "待機中";
 "Queued message" = "キュー内のメッセージ";
@@ -1006,6 +1026,9 @@
 "Recent deliveries" = "最近の配信";
 "Recent threads" = "最近のスレッド";
 "Recently updated" = "更新日が新しい順";
+"Reconnect to check the model before sending." = "再接続してからモデルを確認して送信してください。";
+"Reconnect to check the workspace before sending." = "再接続してからワークスペースを確認して送信してください。";
+"Reconnect to run a command." = "コマンドを実行するには再接続してください。";
 "Reconnect" = "再接続";
 "Reconnect %@" = "%@ に再接続";
 "Reconnect to load messages" = "再接続してメッセージを読み込む";
@@ -1085,6 +1108,7 @@
 "Resets %@." = "%@ にリセットされます。";
 "Resolve discussion" = "議論を解決済みにする";
 "Resolving deltas" = "差分を解決しています";
+"Respond to the request before queuing a reply." = "返信をキューに入れる前にリクエストに回答してください。";
 "Restart" = "やり直す";
 "Restore saved filters" = "保存した絞り込み条件に戻す";
 "Result" = "結果";
@@ -1111,6 +1135,7 @@
 "Return to %@" = "%@に戻る";
 "Return to draft" = "下書きに戻る";
 "Return to project folder" = "プロジェクトフォルダに戻る";
+"Review changes" = "変更をレビュー";
 "Review" = "要レビュー";
 "Review again" = "再確認";
 "Review approval" = "承認リクエストを確認";
@@ -1144,6 +1169,7 @@
 "Risk" = "リスク";
 "Rotate device" = "デバイスを回転";
 "Row details" = "行の詳細";
+"Run tests" = "テストを実行";
 "Run" = "実行";
 "Run at" = "実行時刻";
 "Run now" = "今すぐ実行";
@@ -1155,6 +1181,7 @@
 "Runs use the destination thread’s model and permissions. Deleting the thread also deletes this task." = "実行には移動先のスレッドのモデルと権限を使います。スレッドを削除するとこのタスクも削除されます。";
 "Same repository" = "同じリポジトリ";
 "Same repository path" = "同じリポジトリパス";
+"Save the current text before restoring this message." = "このメッセージを復元する前に、現在のテキストを保存してください。";
 "Save" = "保存";
 "Save a Copy" = "コピーを保存";
 "Save a Copy…" = "コピーを保存…";
@@ -1207,6 +1234,7 @@
 "Search threads and messages" = "スレッドとメッセージを検索";
 "Search workspace" = "ワークスペースを検索";
 "Searching messages…" = "メッセージを検索しています…";
+"See working agents and requests that need attention." = "実行中のエージェントや対応が必要なリクエストを確認できます。";
 "Select a model to continue." = "続けるにはモデルを選択してください。";
 "Select a thread" = "スレッドを選択";
 "Select all" = "すべて選択";
@@ -1219,6 +1247,7 @@
 "Select threads" = "スレッドを選択";
 "Select Tokens to see activity." = "利用状況を表示するには「トークン」を選択してください。";
 "Select up to 128 additional folders." = "追加で選択できるフォルダは 128 個までです。";
+"Send unconfirmed · Check send" = "送信未確認 · 送信を確認";
 "Send when connected" = "再接続時に送信";
 "Send" = "送信";
 "Send approval feedback as text without attachments." = "承認へのフィードバックは添付ファイルなしのテキストで送信してください。";
@@ -1239,6 +1268,7 @@
 "Server resources" = "サーバーのリソース";
 "Server settings" = "サーバー設定";
 "Server time" = "サーバー時刻";
+"Session" = "セッション";
 "Sessions" = "セッション";
 "Settings" = "設定";
 "Settle" = "対応済みにする";
@@ -1299,6 +1329,9 @@
 "Site data" = "サイトデータ";
 "Skills" = "スキル";
 "Skip" = "スキップ";
+"Skipped %@. The thread changed." = "スレッドが変更されたため、「%@」をスキップしました。";
+"Skipped %@. Update the host to use offline actions." = "「%@」をスキップしました。オフライン操作にはホストの更新が必要です。";
+"Skipped Snooze. The wake time passed." = "解除時刻を過ぎたため、スヌーズをスキップしました。";
 "Skipped" = "スキップ済み";
 "Sleep" = "時間指定の待機";
 "Sleeping" = "指定時間まで待機中";
@@ -1359,6 +1392,7 @@
 "Submit Codex feedback on desktop." = "Codex へのフィードバックはデスクトップアプリから送信してください。";
 "Submit review" = "レビューを送信";
 "Submodules" = "サブモジュール";
+"Subscription usage" = "サブスクリプションの使用状況";
 "Supervised" = "要承認";
 "Switch" = "切り替える";
 "Switch T3 Connect accounts?" = "T3 Connect のアカウントを切り替えますか？";
@@ -1668,12 +1702,15 @@
 "Webhook" = "Webhook";
 "Webhook settings" = "Webhook 設定";
 "Weekdays" = "平日";
+"Weekly" = "週間";
 "What happened" = "経過";
 "What should we plan?" = "何を計画しますか？";
 "When on, this thread follows your auto-settle settings." = "オンにすると、このスレッドにも自動で対応済みにする設定が適用されます。";
 "While the agent is running" = "エージェントの実行中";
 "Whole Words" = "単語単位で一致";
 "Why did you choose this answer?" = "この回答を選んだ理由は何ですか？";
+"Widgets and Live Activities can show machine and thread names on the Home Screen and Lock Screen. Open T3 to refresh them." = "ウィジェットとライブアクティビティには、ホーム画面やロック画面にマシン名やスレッド名が表示されることがあります。T3を開くと更新されます。";
+"Widgets and Live Activities" = "ウィジェットとライブアクティビティ";
 "Withdrawn" = "取り下げ済み";
 "Work log" = "作業ログ";
 "Workaround" = "回避策";

@@ -45,6 +45,16 @@ final class TokenUsageViewController: SettingsList {
         title = String(localized: "Usage")
     }
 
+    func showAllLimits() {
+        guard !showingLimits || !selected.isEmpty else { return }
+        selected.removeAll()
+        overview.metric.selectedSegmentIndex = 2
+        if isViewLoaded {
+            configureMachines()
+            fetch()
+        }
+    }
+
     func matches(_ hosts: [Machine]) -> Bool {
         machines.count == hosts.count && zip(machines, hosts).allSatisfy { $0.rpc === $1.rpc && $0.name == $1.name }
     }
@@ -185,20 +195,15 @@ final class TokenUsageViewController: SettingsList {
                         "omitKeybindings": true, "usageLimitSources": true,
                         "workspaceSnapshotsOnDemand": true, "providerCatalogsOnDemand": true,
                         "providerCatalogDigests": true
-                    ])
+                    ]) { ($0, $1) }
                     if refresh {
                         _ = try await host.rpc.call("server.refreshProviders", ["limitsOnly": true, "omitProviders": true])
                     }
-                    var config: JSON = [:]
-                    for try await event in events {
+                    var config = ServerConfiguration()
+                    for try await (event, source) in events {
                         guard !Task.isCancelled, let self else { return }
-                        switch event["type"].string {
-                        case "snapshot": config = event["config"]
-                        case "providerStatuses": config["providers"] = event["payload"]["providers"]
-                        case "usageLimitSourcesUpdated": config["usageLimitSources"] = event["payload"]["sources"]
-                        default: continue
-                        }
-                        limits[host.id] = config
+                        guard config.apply(event, from: source) else { continue }
+                        limits[host.id] = config.value
                         update(host, window: window)
                     }
                 } else {

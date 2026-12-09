@@ -49,16 +49,12 @@ final class ServerSettingsViewController: SettingsList {
                     "omitKeybindings": true, "usageLimitSources": true,
                     "workspaceSnapshotsOnDemand": true, "providerCatalogsOnDemand": true,
                     "providerCatalogDigests": true
-                ])
-                for try await event in events {
+                ]) { ($0, $1) }
+                var current = ServerConfiguration()
+                for try await (event, source) in events {
                     guard !Task.isCancelled, let self else { return }
-                    switch event["type"].string {
-                    case "snapshot": config = event["config"]
-                    case "settingsUpdated": config["settings"] = event["payload"]["settings"]
-                    case "providerStatuses": config["providers"] = event["payload"]["providers"]
-                    case "usageLimitSourcesUpdated": config["usageLimitSources"] = event["payload"]["sources"]
-                    default: continue
-                    }
+                    guard current.apply(event, from: source) else { continue }
+                    config = current.value
                     if event["type"].string != "usageLimitSourcesUpdated" {
                         let next = await Self.readProviders(config)
                         guard !Task.isCancelled else { return }

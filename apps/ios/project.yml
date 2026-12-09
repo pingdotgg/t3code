@@ -54,13 +54,35 @@ targets:
     templates: [NativeApp]
     settings:
       base:
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_NSSupportsLiveActivities: YES
         T3_SHARE_GROUP: group.com.t3tools.t3code.native
         CODE_SIGN_ENTITLEMENTS: Resources/Sharing.entitlements
     dependencies:
       - target: ShareExtension
         embed: true
+      - target: WidgetExtension
+        embed: true
   T3CodePersonal:
     templates: [NativeApp]
+  WidgetExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: WidgetExtension
+        excludes: [Info.plist]
+      - path: Sources/Widgets/Shared
+        type: syncedFolder
+      - path: Sources/Localization
+        type: syncedFolder
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.t3tools.t3code.native.widgets
+        INFOPLIST_FILE: WidgetExtension/Info.plist
+        T3_SHARE_GROUP: group.com.t3tools.t3code.native
+        CODE_SIGN_ENTITLEMENTS: Resources/Sharing.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
   ShareExtension:
     type: app-extension
     platform: iOS

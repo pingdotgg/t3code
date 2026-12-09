@@ -81,44 +81,32 @@ struct ChatCommands: Sendable {
         let catalog: ProviderCatalog
         let subscription: RPCSubscription
         var pressure: HostPressure?
+        var usage: [SubscriptionStatus.Window]?
     }
 
-    func configurationUpdates() -> AsyncThrowingStream<Configuration, Error> {
+    func configurationUpdates(includeUsage: Bool = false) -> AsyncThrowingStream<Configuration, Error> {
         AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             let task = Task {
                 do {
                     let stream = try await rpc.stream("subscribeServerConfig", [
                         "omitKeybindings": true, "workspaceSnapshotsOnDemand": true,
-                        "providerCatalogsOnDemand": true, "hostPressure": true
+                        "providerCatalogsOnDemand": true, "hostPressure": true, "usageLimitSources": .bool(includeUsage)
                     ]) { ($0, $1) }
-                    var config: JSON = [:]
+                    var config = ServerConfiguration()
                     var previous: Configuration?
                     for try await (event, subscription) in stream {
-                        // A replacement socket must supply its own settings and policy before any deltas.
-                        guard event["type"] == "snapshot" || previous?.subscription == subscription else { continue }
-                        var pressure = previous?.pressure
-                        switch event["type"].string {
-                        case "snapshot":
-                            let snapshot = event["config"]
-                            pressure = HostPressure(snapshot["hostPressure"])
-                            config = ["providers": snapshot["providers"], "settings": snapshot["settings"],
-                                      "environment": snapshot["environment"],
-                                      "managedPolicy": snapshot["managedPolicy"], "newProjectsRoot": snapshot["newProjectsRoot"],
-                                      "scratchWorkspaceRoot": snapshot["scratchWorkspaceRoot"]]
-                        case "providerStatuses": config["providers"] = event["payload"]["providers"]
-                        case "settingsUpdated": config["settings"] = event["payload"]["settings"]
-                        case "hostPressureUpdated":
-                            let value = HostPressure(event["payload"])
-                            if var next = previous, next.pressure != value {
-                                next.pressure = value
-                                previous = next
-                                continuation.yield(next)
-                            }
+                        guard config.apply(event, from: subscription) else { continue }
+                        if var next = previous, event["type"] == "hostPressureUpdated" {
+                            next.pressure = HostPressure(config.value["hostPressure"])
+                            if next.pressure != previous?.pressure { previous = next; continuation.yield(next) }
                             continue
-                        default: continue
                         }
-                        let catalog = ProviderCatalog(config: config, synchronizedSocketID: subscription.socketID)
-                        let next = Configuration(catalog: catalog, subscription: subscription, pressure: pressure)
+                        let catalog: ProviderCatalog
+                        if let previous, event["type"] == "usageLimitSourcesUpdated" { catalog = previous.catalog }
+                        else { catalog = ProviderCatalog(config: config.value, synchronizedSocketID: subscription.socketID) }
+                        let usage = includeUsage ? SubscriptionStatus.windows(config.value, catalog: catalog) : nil
+                        let next = Configuration(catalog: catalog, subscription: subscription,
+                                                 pressure: HostPressure(config.value["hostPressure"]), usage: usage)
                         if previous != next {
                             previous = next
                             continuation.yield(next)

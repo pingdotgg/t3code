@@ -6,6 +6,7 @@ struct ThreadDestination {
     var text: String?
     var search: (query: String, messageID: String?)?
     var linked = false
+    var fromWidget = false
 }
 
 enum WorkspaceRoute {
@@ -566,7 +567,21 @@ extension WorkspaceController {
         let unavailable = RPCError(String(localized: "This thread is no longer available."))
         let local = shell.threads.first(where: { $0.id == id }) ??
             destination.alternate.flatMap { other in shell.threads.first { $0.id == other } }
-        if fromList {
+        if destination.fromWidget {
+            guard shellReady, catalogReady else {
+                pendingThread = destination
+                return
+            }
+            guard let local, local.archivedAt == nil, let tags = catalog?.hiddenThreadTags else {
+                fail(unavailable)
+                return
+            }
+            let visibility = SidebarTags(environmentID: environment.id, hidden: tags)
+            guard !visibility.hiddenIDs(in: shell.threads, isCached: false).contains(id) else {
+                fail(unavailable)
+                return
+            }
+        } else if fromList {
             guard receivedShell, !shell.isCached || local != nil else {
                 fail(unavailable)
                 return

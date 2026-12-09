@@ -1,3 +1,4 @@
+"%@ left" = "%@ left";
 "%@\n\nRun %@ in a terminal on %@." = "%@\n\nRun %@ in a terminal on %@.";
 "%@ (guest)" = "%@ (guest)";
 "%@ (shared)" = "%@ (shared)";
@@ -29,6 +30,7 @@
 "%lld attempts" = "%lld attempts";
 "%lld days" = "%lld days";
 "%lld left" = "%lld left";
+"%lld messages queued" = "%lld messages queued";
 "%lld of %lld" = "%lld of %lld";
 "%lld of %lld passed" = "%lld of %lld passed";
 "%lld of %lld viewed" = "%lld of %lld viewed";
@@ -59,6 +61,7 @@
 "Connect to %@" = "Connect to %@";
 "Continue with %@" = "Continue with %@";
 "Copy saved: %@" = "Copy saved: %@";
+"Could not apply %@. Check the thread." = "Could not apply %@. Check the thread.";
 "Could not convert %@." = "Could not convert %@.";
 "Could not move the thread to %@. %@" = "Could not move the thread to %@. %@";
 "Could not read %@." = "Could not read %@.";
@@ -91,6 +94,7 @@
 "Message %@…" = "Message %@…";
 "Message from %@" = "Message from %@";
 "Model, %@" = "Model, %@";
+"Move message %lld to draft" = "Move message %lld to draft";
 "Move this thread to %@?" = "Move this thread to %@?";
 "Move to %@" = "Move to %@";
 "Moving this thread to %@." = "Moving this thread to %@.";
@@ -105,6 +109,7 @@
 "Preparing triage on %@…" = "Preparing triage on %@…";
 "Pull into %@?" = "Pull into %@?";
 "Push %@?" = "Push %@?";
+"Queued · %@" = "Queued · %@";
 "Read a resource from %@?" = "Read a resource from %@?";
 "Reconnect %@" = "Reconnect %@";
 "Remove %@" = "Remove %@";
@@ -132,6 +137,8 @@
 "Saved %@" = "Saved %@";
 "Select at least %lld" = "Select at least %lld";
 "Send this message from %@?" = "Send this message from %@?";
+"Skipped %@. The thread changed." = "Skipped %@. The thread changed.";
+"Skipped %@. Update the host to use offline actions." = "Skipped %@. Update the host to use offline actions.";
 "Some settings are managed by %@." = "Some settings are managed by %@.";
 "Started in %@" = "Started in %@";
 "Stop %@" = "Stop %@";

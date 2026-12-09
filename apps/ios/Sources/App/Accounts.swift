@@ -1,6 +1,7 @@
 import UIKit
 
 final class AccountsViewController: UITableViewController {
+    weak var widgets: WorkspaceWidgets?
     var onSaved: ((SavedEnvironment) -> Void)?
     var onCloudReset: (([SavedEnvironment]) -> Void)?
     var isEnabled: ((String) -> Bool)?
@@ -228,7 +229,7 @@ final class AccountsViewController: UITableViewController {
                 }
                 present(UINavigationController(rootViewController: page), animated: true)
                 return
-            default: next = LocalSettingsViewController(workspace: workspace, saved: saved)
+            default: next = LocalSettingsViewController(workspace: workspace, saved: saved, widgets: widgets)
             }
         case .server:
             guard let workspace else { return }

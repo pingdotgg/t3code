@@ -63,6 +63,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             window.makeKeyAndVisible()
             return
         }
+        sessions.widgets = WorkspaceWidgets(sessions: sessions)
         incomingURL = connectionOptions.urlContexts.first?.url
         sessions.configure = { [weak self] in self?.configure($0) }
         sessions.onActivate = { [weak self] target, done in self?.activate(target, then: done) }
@@ -147,6 +148,17 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     private func handle(_ url: URL) {
+        if url == WidgetSnapshot.settingsURL, let widgets = sessions.widgets {
+            if let navigation = settings?.navigationController ?? (window?.rootViewController as? UINavigationController) {
+                if navigation.topViewController is LocalSettingsViewController { return }
+                navigation.pushViewController(LocalSettingsViewController(workspace: workspace, saved: sessions.saved, widgets: widgets),
+                                              animated: true)
+            } else if let workspace {
+                showSettings(for: workspace, widgets: true)
+            }
+            return
+        }
+        if sessions.widgets?.open(url) == true { return }
         if url.scheme == "t3code-native", url.host == "pair" {
             presentPairing(url)
             return
@@ -191,10 +203,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         activate(sessions.machine(environment.id))
     }
 
-    private func showSettings(for source: WorkspaceController?, reconnect: Bool? = nil) {
+    private func showSettings(for source: WorkspaceController?, reconnect: Bool? = nil, widgets: Bool = false) {
         guard let workspace = source ?? workspace else { return }
         let accounts = accounts(for: workspace)
         let nav = SettingsNavigation(rootViewController: accounts)
+        if widgets {
+            let device = LocalSettingsViewController(workspace: workspace, saved: sessions.saved, widgets: sessions.widgets)
+            nav.setViewControllers([accounts, device], animated: false)
+        }
         workspace.placeSheet(nav)
         nav.onClose = { [weak self] in
             guard let self, let rootWorkspace,
@@ -246,6 +262,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                     } catch { self.window?.rootViewController?.reportFailure(error) }
                 }
             })
+        page.widgets = sessions.widgets
         page.onCloudReset = { [weak self] direct in
             guard let self else { return }
             // Settings stays up during cleanup. A stopped workspace can still be visible behind it.
