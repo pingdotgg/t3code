@@ -71,20 +71,28 @@ export function formatCpuPercent(value: number): string {
 }
 
 export function formatCpuTime(seconds: number, resolve: MessageResolver = m): string {
-  const format = (value: number) => value.toFixed(value >= 10 ? 1 : 2).replace(/\.0+$/, "");
+  const format = (value: number, digits: number) =>
+    formatFixed(value, Number.isInteger(value) ? 0 : digits);
   // Pick the unit after rounding so 59.97 seconds never renders as "60s".
-  const shortSeconds = format(seconds);
-  if (Number(shortSeconds) < 60) {
-    return resolve(msg({ context: "CPU time in seconds" })`${{ value: shortSeconds }}s`);
+  const secondDigits = seconds >= 10 ? 1 : 2;
+  const shortSeconds = Number(seconds.toFixed(secondDigits));
+  if (shortSeconds < 60) {
+    return resolve(
+      msg({ context: "CPU time in seconds" })`${{ value: format(shortSeconds, secondDigits) }}s`,
+    );
   }
-  const shortMinutes = format(seconds / 60);
-  if (Number(shortMinutes) < 60) {
-    return resolve(msg({ context: "CPU time in minutes" })`${{ value: shortMinutes }}m`);
+  const minutes = seconds / 60;
+  const minuteDigits = minutes >= 10 ? 1 : 2;
+  const shortMinutes = Number(minutes.toFixed(minuteDigits));
+  if (shortMinutes < 60) {
+    return resolve(
+      msg({ context: "CPU time in minutes" })`${{ value: format(shortMinutes, minuteDigits) }}m`,
+    );
   }
   return resolve(
     msg({
       context: "CPU time in hours",
-    })`${{ value: (seconds / 3_600).toFixed(2).replace(/\.0+$/, "") }}h`,
+    })`${{ value: format(Number((seconds / 3_600).toFixed(2)), 2) }}h`,
   );
 }
 
