@@ -1,12 +1,15 @@
 import type { OrchestrationV2Run, OrchestrationV2ThreadProjection } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
+const isAutomaticDelivery = (message: OrchestrationV2ThreadProjection["messages"][number]) =>
+  message.delegatedCompletion !== undefined || message.notification !== undefined;
+
 export function isAutomaticCompletionRun(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
   run: OrchestrationV2Run,
 ): boolean {
   return projection.messages.some(
-    (message) => message.id === run.userMessageId && message.delegatedCompletion !== undefined,
+    (message) => message.id === run.userMessageId && isAutomaticDelivery(message),
   );
 }
 
@@ -14,9 +17,7 @@ export function queuedRunsInDeliveryOrder(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
 ): ReadonlyArray<OrchestrationV2Run> {
   const automaticCompletionMessageIds = new Set(
-    projection.messages
-      .filter((message) => message.delegatedCompletion !== undefined)
-      .map((message) => message.id),
+    projection.messages.filter(isAutomaticDelivery).map((message) => message.id),
   );
   const queued = projection.runs
     .filter((run) => run.status === "queued")
