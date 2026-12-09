@@ -10,12 +10,14 @@ final class OutputPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var document: String?
     private var initial = true
     private var frameStarted = false
+    private var suspended = false
     var onLoad: (() -> Void)?
     var onError: ((String) -> Void)?
 
     init(data: Data, interactive: Bool, actions: OutputActions, host: MCPAppHost? = nil) async throws {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
+        config.preferences.inactiveSchedulingPolicy = .suspend
         config.ignoresViewportScaleLimits = true
         config.defaultWebpagePreferences.allowsContentJavaScript = interactive
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
@@ -102,6 +104,24 @@ final class OutputPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         resize()
     }
 
+    // Only retain local documents with no request in flight. Detaching lets WebKit
+    // suspend scripts and layout. Block the bridge immediately, before WebKit idles.
+    func suspendForText() -> Bool {
+        guard interactive, !initial, !web.isLoading, host?.canSuspend != false else { return false }
+        suspended = true
+        web.findInteraction?.dismissFindNavigator()
+        web.setAllMediaPlaybackSuspended(true)
+        web.removeFromSuperview()
+        return true
+    }
+
+    func resume(inline: Bool) {
+        setInline(inline)
+        suspended = false
+        web.setAllMediaPlaybackSuspended(false)
+        host?.sendContext()
+    }
+
     func stop() {
         host?.stop()
         actions.cancel()
@@ -125,7 +145,7 @@ final class OutputPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     private func post(_ message: JSON) {
-        guard let data = try? JSONEncoder().encode(message) else { return }
+        guard !suspended, let data = try? JSONEncoder().encode(message) else { return }
         web.callAsyncJavaScript(
             "window.sendToApp?.(JSON.parse(json))", arguments: ["json": String(decoding: data, as: UTF8.self)],
             in: nil, in: .defaultClient, completionHandler: nil)
@@ -137,13 +157,17 @@ final class OutputPage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     fileprivate func receive(_ message: WKScriptMessage) {
         guard message.webView === web, message.frameInfo.isMainFrame, let text = message.body as? String else { return }
-        if host == nil {
-            guard interactive, text.utf8.count <= 8192, let url = MCPApp.link(text) else { return }
-            Task { [weak self] in try? await self?.actions.open(url) }
+        if host != nil, text == "unavailable" {
+            unavailable()
             return
         }
-        if text == "unavailable" {
-            unavailable()
+        guard !suspended else { return }
+        if host == nil {
+            guard interactive, text.utf8.count <= 8192, let url = MCPApp.link(text) else { return }
+            Task { [weak self] in
+                guard let self, !suspended, web.navigationDelegate === self else { return }
+                try? await actions.open(url)
+            }
             return
         }
         guard text.utf8.count <= 256 * 1024, let value = try? JSON(data: Data(text.utf8)) else { return }

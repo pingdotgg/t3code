@@ -17,6 +17,8 @@ final class MCPAppHost {
     var close: (() -> Void)?
     weak var inlineOutput: InlineOutput?
 
+    var canSuspend: Bool { ready && requests.isEmpty && network.origins.isEmpty }
+
     init(
         app: MCPApp, rpc: RPCClient, canOperate: Bool, conversation: OutputConversation?,
         network: OutputNetwork, actions: OutputActions
@@ -99,6 +101,10 @@ final class MCPAppHost {
         post?(["jsonrpc": "2.0", "method": .string(method), "params": params])
     }
 
+    func sendContext() {
+        notify("ui/notifications/host-context-changed", context)
+    }
+
     private func reply(_ id: JSON, _ result: JSON) {
         post?(["jsonrpc": "2.0", "id": id, "result": result])
     }
@@ -128,7 +134,7 @@ final class MCPAppHost {
                 ready = true
                 notify("ui/notifications/tool-input", ["arguments": app.input])
                 if let result = app.result { notify("ui/notifications/tool-result", result) }
-                notify("ui/notifications/host-context-changed", context)
+                sendContext()
             }
             return
         }

@@ -117,6 +117,12 @@ final class InlineOutput {
     }
 }
 
+private final class OutputModePicker: UISegmentedControl {
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        bounds.insetBy(dx: 0, dy: min(0, (bounds.height - 44) / 2)).contains(point)
+    }
+}
+
 private final class OutputViewController: UIViewController {
     private enum Mode {
         case interactive, result, preview, source
@@ -145,6 +151,7 @@ private final class OutputViewController: UIViewController {
     private var task: Task<Void, Never>?
     private var download: Task<LocalAsset, Error>?
     private var page: OutputPage?
+    private var suspendedPage: OutputPage?
     private lazy var actions = OutputActions(self)
     weak var inlineOutput: InlineOutput?
     private let expand = UIButton(type: .system)
@@ -169,7 +176,7 @@ private final class OutputViewController: UIViewController {
             resultRequest = nil
             modes = file["htmlRender"] == true ? [.interactive, .preview, .source] : [.preview, .interactive, .source]
         }
-        picker = UISegmentedControl(items: modes.map(\.title))
+        picker = OutputModePicker(items: modes.map(\.title))
         super.init(nibName: nil, bundle: nil)
         title = name
     }
@@ -193,7 +200,18 @@ private final class OutputViewController: UIViewController {
         task?.cancel()
         download?.cancel()
         page?.stop()
+        discardSuspendedPage()
         actions.cancel()
+    }
+
+    override func didReceiveMemoryWarning() {
+        super.didReceiveMemoryWarning()
+        discardSuspendedPage()
+    }
+
+    private func discardSuspendedPage() {
+        suspendedPage?.stop()
+        suspendedPage = nil
     }
 
     func updateDisplayMode() {
@@ -302,17 +320,27 @@ private final class OutputViewController: UIViewController {
 
     @objc private func showMode() {
         task?.cancel()
-        page?.stop()
-        page = nil
         actions.cancel()
-        text.removeFromSuperview()
         let mode = modes[picker.selectedSegmentIndex]
+        if mode == .preview { discardSuspendedPage() }
+        if mode == .result || mode == .source, let page, page.suspendForText() {
+            suspendedPage = page
+        } else {
+            page?.stop()
+        }
+        page = nil
+        text.findInteraction?.dismissFindNavigator()
+        text.removeFromSuperview()
         navigationItem.prompt = mode == .preview ? String(localized: "Static preview. Scripts are off.") : nil
-        var loading = UIContentUnavailableConfiguration.empty()
-        loading.text = String(localized: "Loading output…")
-        loading.textProperties.font = .preferredFont(forTextStyle: .subheadline)
-        loading.textProperties.color = .secondaryLabel
-        body.contentUnavailableConfiguration = loading
+        if mode == .interactive, let saved = suspendedPage {
+            suspendedPage = nil
+            page = saved
+            body.contentUnavailableConfiguration = nil
+            display(saved.web)
+            saved.resume(inline: inlineOutput?.fullscreen == false)
+            return
+        }
+        showLoading()
         task = Task { [weak self] in
             do {
                 try await self?.load(mode)
@@ -320,6 +348,19 @@ private final class OutputViewController: UIViewController {
                 if !Task.isCancelled { self?.showError(error.localizedDescription) }
             }
         }
+    }
+
+    private func showLoading(result: String? = nil) {
+        var loading = UIContentUnavailableConfiguration.empty()
+        loading.text = String(localized: "Loading output…")
+        loading.textProperties.font = .preferredFont(forTextStyle: .subheadline)
+        loading.textProperties.color = .secondaryLabel
+        if let result {
+            loading.secondaryText = String(result.prefix(180))
+            loading.secondaryTextProperties.color = .label
+            loading.secondaryTextProperties.numberOfLines = 3
+        }
+        body.contentUnavailableConfiguration = loading
     }
 
     private func load(_ mode: Mode) async throws {
@@ -339,6 +380,9 @@ private final class OutputViewController: UIViewController {
                 return
             }
             guard let app = MCPApp(attachment: file, item: item) else { throw CocoaError(.fileReadUnknown) }
+            if let block = app.result?["content"][0], block["type"] == "text", let text = block["text"].string {
+                showLoading(result: text)
+            }
             if !app.network.origins.isEmpty {
                 do {
                     try await actions.confirm(
@@ -384,8 +428,10 @@ private final class OutputViewController: UIViewController {
             body.contentUnavailableConfiguration = nil
         }
         page.onError = { [weak self, weak page] message in
-            guard let self, self.page === page else { return }
-            page?.stop()
+            guard let self, let page else { return }
+            if suspendedPage === page { discardSuspendedPage(); return }
+            guard self.page === page else { return }
+            page.stop()
             self.page = nil
             showError(message)
         }
