@@ -68,7 +68,31 @@ const ENV_ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const CD_MENTION_RE =
   /(?<![A-Za-z0-9_-])(?:cd|chdir|pushd|popd|set-location|push-location|pop-location|sl)(?![A-Za-z0-9_-])/i;
 const RSYNC_DELETE_FLAG_RE = /^--delete(?:-[a-z-]+)?$|^--del$/i;
-const ROBOCOPY_DELETE_SWITCH_RE = /^\/(?:mir|purge|mov|move)$/i;
+// Git Bash (MSYS) rewrites `//x` to `/x` for native programs, so both spellings count.
+const ROBOCOPY_DELETE_SWITCH_RE = /^\/\/?(?:mir|purge|mov|move)$/i;
+const GIT_READ_ONLY_SUBCOMMANDS = new Set([
+  "status",
+  "log",
+  "diff",
+  "show",
+  "rev-parse",
+  "ls-files",
+  "ls-tree",
+  "branch",
+  "fetch",
+  "describe",
+  "blame",
+  "grep",
+  "config",
+  "remote",
+  "tag",
+  "cat-file",
+  "rev-list",
+  "shortlog",
+  "reflog",
+  "version",
+  "help",
+]);
 // Text that can point git at another work tree through persisted config.
 const GIT_WORKTREE_CONFIG_TEXT_RE = /core\.worktree|\.git[\\/]+config\b/i;
 const SCRIPT_HOST_VERBS = new Set(["wscript", "cscript", "mshta"]);
@@ -223,7 +247,7 @@ const DELETE_SYNTAX_BACKSTOP_RE = new RegExp(
     String.raw`(?<![A-Za-z0-9_-])(?:--delete(?:-[a-z-]+)?|--del|-delete|--remove-files|[-/]sdel)(?![A-Za-z0-9_-])`,
     String.raw`\bzip\s+(?:[^\s;|&]+\s+)*(?:--move|-[A-Za-z0-9]*m[A-Za-z0-9]*)(?![A-Za-z0-9_-])`,
     String.raw`\|\s*(?:iex|invoke-expression)(?![A-Za-z0-9_-])`,
-    String.raw`(?:^|[\s'"(])\/(?:mir|purge|mov|move)(?=$|[\s;'")])`,
+    String.raw`(?:^|[\s'"(])\/\/?(?:mir|purge|mov|move)(?=$|[\s;'")])`,
     String.raw`\bremove_(?:tree|dir|entry)(?:_secure)?\b`,
     String.raw`\bFileUtils\.(?:remove\w*|rmdir|rm_\w+)\b`,
     String.raw`\bwmic\b[^|;&\n]*\bdelete\b`,
@@ -965,7 +989,7 @@ function validateScriptsInPayload(
   validateScriptPath: (scriptPath: string, stepRaw: string) => DeleteGuardResult | null,
 ): DeleteGuardResult | null {
   for (const tok of tokenizeStep(text)) {
-    const candidate = tok.value.replace(/^[&.]+(?=[^.\\/])/, "");
+    const candidate = tok.value.replace(/^[&.(]+(?=[^.\\/])/, "").replace(/[;|&)]+$/, "");
     if (!SCRIPT_FILE_EXT_RE.test(candidate)) continue;
     const verdict = validateScriptPath(candidate, stepRaw);
     if (verdict !== null) return verdict;
@@ -1122,9 +1146,12 @@ function classifyNestedInterpreter(
 
   if (verb === "cmd") {
     const slashCIndex = args.findIndex(
-      (tok) => tok.quoted === "none" && /^[/-][ck]$/i.test(tok.value),
+      (tok) => tok.quoted === "none" && /^(?:\/\/?|-)[ck]$/i.test(tok.value),
     );
-    if (slashCIndex < 0 && (receivedPipe || parseRedirections(args).hasStdinRedirect)) {
+    if (
+      (slashCIndex < 0 || slashCIndex === args.length - 1) &&
+      (receivedPipe || parseRedirections(args).hasStdinRedirect)
+    ) {
       return {
         kind: "deny",
         reason: 'Piped or redirected script into "cmd" is opaque and blocked by the delete guard',
@@ -2037,7 +2064,8 @@ function classifyDeleteCommandUnguarded(input: DeleteGuardInput): DeleteGuardRes
           /^\$[A-Za-z_][A-Za-z0-9_:]*$/.test(cmdTok.value)) ||
           /^\$[A-Za-z_][A-Za-z0-9_:]*=/.test(cmdTok.value));
       if (!isPowerShellVarAssign) {
-        if (!powerShellSyntax && (cmdTok.value.includes("\\", 1) || cmdTok.raw.includes("\\", 1))) {
+        // A backslash inside quotes is literal in Git Bash (`"C:\Program Files\...\node.exe"`).
+        if (!powerShellSyntax && cmdTok.quoted === "none" && cmdTok.raw.includes("\\", 1)) {
           return {
             kind: "deny",
             reason: `Disguised command name "${cmdTok.raw}" containing backslash escape is opaque and blocked`,
@@ -2277,6 +2305,7 @@ function classifyDeleteCommandUnguarded(input: DeleteGuardInput): DeleteGuardRes
           (tok) => tok.quoted === "none" && GIT_TREE_ENV_RE.test(tok.value),
         );
         const gitDirOverrides: Array<string> = [];
+        let hasInlineGitAlias = false;
         let subIndex = 0;
         while (subIndex < args.length) {
           const arg = args[subIndex]!.value;
@@ -2301,6 +2330,7 @@ function classifyDeleteCommandUnguarded(input: DeleteGuardInput): DeleteGuardRes
             continue;
           }
           if (arg === "-c" && subIndex + 1 < args.length) {
+            if (/^alias./i.test(args[subIndex + 1]!.value)) hasInlineGitAlias = true;
             if (GIT_CORE_WORKTREE_CONFIG_RE.test(args[subIndex + 1]!.value)) {
               hasUnsafeGitTreeOverride = true;
             }
@@ -2308,6 +2338,7 @@ function classifyDeleteCommandUnguarded(input: DeleteGuardInput): DeleteGuardRes
             continue;
           }
           if (arg.startsWith("-c") && arg.length > 2) {
+            if (/^alias./i.test(arg.slice(2))) hasInlineGitAlias = true;
             if (GIT_CORE_WORKTREE_CONFIG_RE.test(arg.slice(2))) {
               hasUnsafeGitTreeOverride = true;
             }
@@ -2332,6 +2363,24 @@ function classifyDeleteCommandUnguarded(input: DeleteGuardInput): DeleteGuardRes
           break;
         }
         const subcommand = args[subIndex]?.value.toLowerCase();
+        if (hasInlineGitAlias) {
+          return {
+            kind: "deny",
+            reason: "git -c alias.* is opaque and blocked by the delete guard",
+            offender: trimmed,
+          };
+        }
+        // A work-tree override plus a subcommand git might resolve through a persisted alias.
+        if (
+          (hasUnsafeGitTreeOverride || sawGitEnvOverride) &&
+          (subcommand === undefined || !GIT_READ_ONLY_SUBCOMMANDS.has(subcommand))
+        ) {
+          return {
+            kind: "deny",
+            reason: "git work-tree or git-dir override is blocked outside read-only git commands",
+            offender: trimmed,
+          };
+        }
         const resolveGitBase = ():
           | { readonly kind: "ok"; readonly base: string | undefined }
           | { readonly kind: "deny"; readonly result: DeleteGuardResult } => {
@@ -2376,7 +2425,31 @@ function classifyDeleteCommandUnguarded(input: DeleteGuardInput): DeleteGuardRes
               offender: trimmed,
             };
           }
-          return validateDeleteOperand(workTree.trim(), trimmed, true);
+          const direct = validateDeleteOperand(workTree.trim(), trimmed, true);
+          if (direct === null) return null;
+          // A workspace inside a larger repo: git clean/rm only touch the cwd subtree and the
+          // literal targets already checked above (pathspec magic like `:/` is denied).
+          const tree = isAbsoluteForPlatform(workTree.trim())
+            ? pathImpl.resolve(workTree.trim())
+            : null;
+          if (
+            tree !== null &&
+            resolvedRoots.some((root) => withinRoot(root, tree)) &&
+            resolvedRoots.some((root) => withinRoot(cwd!, root))
+          ) {
+            return null;
+          }
+          return direct;
+        };
+        const denyPathspecMagic = (specs: ReadonlyArray<string>): DeleteGuardResult | null => {
+          const magic = specs.find((spec) => spec.startsWith(":"));
+          return magic === undefined
+            ? null
+            : {
+                kind: "deny",
+                reason: `git pathspec magic "${magic}" can reach outside the current directory`,
+                offender: trimmed,
+              };
         };
 
         if (subcommand === "config") {
@@ -2461,6 +2534,8 @@ function classifyDeleteCommandUnguarded(input: DeleteGuardInput): DeleteGuardRes
             if (gitBase.kind === "deny") return gitBase.result;
             const targetCheck = validateDeleteOperand(".", trimmed, true, gitBase.base);
             if (targetCheck !== null) return targetCheck;
+            const cleanMagic = denyPathspecMagic(pathspecs);
+            if (cleanMagic !== null) return cleanMagic;
             for (const spec of pathspecs) {
               const specCheck = validateDeleteOperand(spec, trimmed, true, gitBase.base);
               if (specCheck !== null) return specCheck;
@@ -2481,7 +2556,12 @@ function classifyDeleteCommandUnguarded(input: DeleteGuardInput): DeleteGuardRes
           }
           const rmArgs = args.slice(subIndex + 1);
           // `--cached` only drops paths from the index; it never touches files on disk.
-          let dryRun = rmArgs.some((tok) => tok.quoted === "none" && tok.value === "--cached");
+          const endOfRmFlags = rmArgs.findIndex(
+            (tok) => tok.quoted === "none" && tok.value === "--",
+          );
+          let dryRun = (endOfRmFlags < 0 ? rmArgs : rmArgs.slice(0, endOfRmFlags)).some(
+            (tok) => tok.quoted === "none" && tok.value === "--cached",
+          );
           let endOfFlags = false;
           const operands: Array<string> = [];
           for (const tok of rmArgs) {
@@ -2537,6 +2617,8 @@ function classifyDeleteCommandUnguarded(input: DeleteGuardInput): DeleteGuardRes
             }
             const gitBase = resolveGitBase();
             if (gitBase.kind === "deny") return gitBase.result;
+            const rmMagic = denyPathspecMagic(operands);
+            if (rmMagic !== null) return rmMagic;
             for (const operand of operands) {
               const verdict = validateDeleteOperand(operand, trimmed, false, gitBase.base);
               if (verdict !== null) return verdict;
