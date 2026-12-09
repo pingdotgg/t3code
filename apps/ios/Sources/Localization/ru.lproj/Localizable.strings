@@ -678,6 +678,7 @@
 "Legal" = "Правовая информация";
 "Light" = "Светлое";
 "Limits checked %@" = "Проверка лимитов %@";
+"Limits" = "Лимиты";
 "Link current thread" = "Привязать текущий тред";
 "Link request closed" = "Запрос на привязку закрыт";
 "Linked thread · Read only" = "Связанный тред · Только чтение";
@@ -843,6 +844,7 @@
 "No tools available." = "Нет доступных инструментов.";
 "No transcript yet." = "Расшифровки пока нет.";
 "No upstream" = "Нет отслеживаемой ветки";
+"No usage limits reported." = "Нет данных о лимитах использования.";
 "No workflow runs yet." = "Запусков воркфлоу пока нет";
 "None" = "Ничего";
 "Not installed" = "Не установлено";

@@ -2,39 +2,58 @@ import UIKit
 
 private struct UsageReport: Sendable {
     let window: UsageWindow
-    let summary: JSON
+    let records: UsageRecords
     let all: TokenUsage
 
-    init(rpc: RPCClient, window: UsageWindow, refresh: Bool) async throws {
-        self.window = window
-        var input = window.request
-        input["awaitRefresh"] = .bool(refresh)
-        summary = try await rpc.call("server.getUsageSummary", input)
-        all = TokenUsage(summary)
+    @concurrent static func merge(_ summaries: [String: JSON], window: UsageWindow) async -> Self {
+        let records = UsageRecords(summaries)
+        return Self(window: window, records: records, all: TokenUsage(records))
     }
 }
 
 final class TokenUsageViewController: SettingsList {
-    var onProvider: ((String) -> Void)?
-    var providerLabel: ((String) -> String)?
-    private let rpc: RPCClient
+    struct Machine: Sendable {
+        let environment: SavedEnvironment
+        let name: String
+        let rpc: RPCClient
+        var labels: [String: String] = [:]
+        var id: String { environment.id }
+        var canReadProviders: Bool { environment.permissions.contains("orchestration:read") }
+    }
+
+    private let machines: [Machine]
+    private var selected: Set<String> = []
+    private var included: [Machine] { machines.filter { selected.isEmpty || selected.contains($0.id) } }
     private let overview = UsageOverview()
     private var measuredWidth: CGFloat?
     private var metric: TokenUsage.Metric { overview.metric.selectedSegmentIndex == 0 ? .cost : .tokens }
+    private var showingLimits: Bool { overview.metric.selectedSegmentIndex == 2 }
     private var provider: String?
     private var report: UsageReport?
     private var usage = TokenUsage(.null)
-    private var load: Task<Void, Never>?
+    private var loads: [Task<Void, Never>] = []
+    private var merge: Task<Void, Never>?
+    private var summaries: [String: JSON] = [:]
+    private var limits: [String: JSON] = [:]
+    private var failures: [String: String] = [:]
+    private var pending = Set<String>()
     private var reviewedAccess = false
 
-    init(rpc: RPCClient) {
-        self.rpc = rpc
+    init(machines: [Machine]) {
+        self.machines = machines
         super.init(style: .insetGrouped)
         title = String(localized: "Usage")
     }
 
+    func matches(_ hosts: [Machine]) -> Bool {
+        machines.count == hosts.count && zip(machines, hosts).allSatisfy { $0.rpc === $1.rpc && $0.name == $1.name }
+    }
+
     required init?(coder: NSCoder) { fatalError() }
-    deinit { load?.cancel() }
+    deinit {
+        for task in loads { task.cancel() }
+        merge?.cancel()
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -42,15 +61,50 @@ final class TokenUsageViewController: SettingsList {
             self.resizeOverview()
             self.tableView.reloadData()
         }
+        configureMachines()
         overview.range.addAction(UIAction { [weak self] _ in self?.fetch() }, for: .valueChanged)
         overview.metric.addAction(UIAction { [weak self] _ in
             guard let self else { return }
-            render(selected: overview.chart.selected)
+            if overview.range.isHidden != showingLimits { fetch() }
+            else { render(selected: overview.chart.selected) }
         }, for: .valueChanged)
         overview.onSelection = { [weak self] index in self?.renderSections(selected: index) }
         refreshControl = UIRefreshControl()
         refreshControl?.addAction(UIAction { [weak self] _ in self?.fetch(refresh: true) }, for: .valueChanged)
         fetch()
+    }
+
+    private func configureMachines() {
+        guard machines.count > 1 else { return }
+        let all = String(localized: "All machines")
+        var actions = [UIAction(title: all, state: selected.isEmpty ? .on : .off) { [weak self] _ in
+            self?.selected.removeAll()
+            self?.configureMachines()
+            self?.fetch()
+        }]
+        for machine in machines {
+            actions.append(UIAction(title: machine.name, subtitle: failures[machine.id],
+                                    state: selected.contains(machine.id) ? .on : .off) { [weak self] _ in
+                guard let self else { return }
+                if !selected.insert(machine.id).inserted { selected.remove(machine.id) }
+                if selected.count == machines.count { selected.removeAll() }
+                configureMachines()
+                fetch()
+            })
+        }
+        var config = UIButton.Configuration.plain()
+        config.title = title
+        config.subtitle = selected.isEmpty ? all : included.map(\.name).joined(separator: ", ")
+        config.titleAlignment = .center
+        config.subtitleLineBreakMode = .byTruncatingTail
+        config.image = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(scale: .small))
+        config.imagePlacement = .trailing
+        config.imagePadding = 4
+        config.baseForegroundColor = .label
+        let button = UIButton(configuration: config)
+        button.menu = UIMenu(title: String(localized: "Filter by machine"), children: actions)
+        button.showsMenuAsPrimaryAction = true
+        navigationItem.titleView = button
     }
 
     override func viewDidLayoutSubviews() {
@@ -73,48 +127,156 @@ final class TokenUsageViewController: SettingsList {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        if reviewedAccess {
+        if reviewedAccess || loads.isEmpty {
+            let refresh = reviewedAccess
             reviewedAccess = false
-            fetch(refresh: true)
+            fetch(refresh: refresh)
         }
     }
 
-    private func hideSummary() {
-        report = nil
-        overview.reset()
-        resizeOverview()
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if showingLimits {
+            for task in loads { task.cancel() }
+            loads.removeAll()
+        }
     }
 
-    private func fetch(refresh: Bool = false) {
-        load?.cancel()
-        let next = UsageWindow(days: overview.days)
+private func fetch(refresh: Bool = false) {
+        for task in loads { task.cancel() }
+        loads.removeAll()
+        merge?.cancel()
+        let window = UsageWindow(days: overview.days)
+        overview.range.isHidden = showingLimits
+        pending = Set(included.map(\.id))
+        failures.removeAll()
+        limits.removeAll()
+        summaries.removeAll()
         if !refresh {
-            hideSummary()
+            report = nil
+            overview.reset()
+            resizeOverview()
             sections = [Section(nil, [Row(String(localized: "Loading usage…"))])]
         }
-        load = Task { [weak self, rpc] in
-            defer { if !Task.isCancelled { self?.refreshControl?.endRefreshing() } }
-            do {
-                let result = try await UsageReport(rpc: rpc, window: next, refresh: refresh)
-                guard !Task.isCancelled else { return }
-                self?.show(result)
-                if !refresh && result.summary["sources"].array?.contains(where: { $0["refreshing"].bool == true }) == true {
-                    let fresh = try await UsageReport(rpc: rpc, window: next, refresh: true)
-                    guard !Task.isCancelled else { return }
-                    self?.show(fresh)
+        for host in included {
+            let task = Task { [weak self, showingLimits] in
+                do {
+                    guard await host.rpc.connectedSocketID != nil else { throw URLError(.notConnectedToInternet) }
+                    if showingLimits {
+                        guard host.canReadProviders else { throw URLError(.noPermissionsToReadFile) }
+                        let events = try await host.rpc.stream("subscribeServerConfig", [
+                            "omitKeybindings": true, "usageLimitSources": true,
+                            "workspaceSnapshotsOnDemand": true, "providerCatalogsOnDemand": true,
+                            "providerCatalogDigests": true
+                        ])
+                        if refresh {
+                            _ = try await host.rpc.call("server.refreshProviders", ["limitsOnly": true, "omitProviders": true])
+                        }
+                        var config: JSON = [:]
+                        for try await event in events {
+                            guard !Task.isCancelled, let self else { return }
+                            switch event["type"].string {
+                            case "snapshot": config = event["config"]
+                            case "providerStatuses": config["providers"] = event["payload"]["providers"]
+                            case "usageLimitSourcesUpdated": config["usageLimitSources"] = event["payload"]["sources"]
+                            default: continue
+                            }
+                            limits[host.id] = config
+                            update(host, window: window)
+                        }
+                    } else {
+                        var input = window.request
+                        input["awaitRefresh"] = .bool(refresh)
+                        input["provisional"] = .bool(!refresh)
+                        while !Task.isCancelled {
+                            let value = try await host.rpc.call("server.getUsageSummary", input)
+                            guard !Task.isCancelled, let self else { return }
+                            guard let version = value["contractVersion"].int, (4...6).contains(version) else {
+                                throw EnvironmentAuthError.incompatibleServer
+                            }
+                            summaries[host.id] = value
+                            update(host, window: window)
+                            guard input["awaitRefresh"] != true,
+                                  value["sources"].array?.contains(where: { $0["refreshing"] == true }) == true else { break }
+                            input["awaitRefresh"] = true
+                            input["provisional"] = false
+                        }
+                    }
+                } catch {
+                    guard !Task.isCancelled, let self else { return }
+                    failures[host.id] = error.localizedDescription
+                    update(host, window: window)
                 }
-            } catch {
-                guard let self, !Task.isCancelled else { return }
-                hideSummary()
-                sections = [Section(nil, [Row(String(localized: "Try again"), detail: error.localizedDescription,
-                                             symbol: "arrow.clockwise") { [weak self] in self?.fetch(refresh: true) }])]
             }
+            loads.append(task)
         }
     }
 
-    private func show(_ result: UsageReport) {
-        report = result
-        selectProvider(provider)
+    private func update(_ host: Machine, window: UsageWindow) {
+        pending.remove(host.id)
+        if pending.isEmpty { refreshControl?.endRefreshing() }
+        if showingLimits { showLimits(); return }
+        merge?.cancel()
+        merge = Task { [weak self, summaries] in
+            let result = await UsageReport.merge(summaries, window: window)
+            guard !Task.isCancelled, let self else { return }
+            report = result
+            selectProvider(provider)
+        }
+    }
+
+    private var statusRows: [Row] {
+        included.compactMap { host in
+            if let error = failures[host.id] {
+                return Row(host.name, detail: error, symbol: "arrow.clockwise", color: .systemOrange) { [weak self] in
+                    self?.fetch(refresh: true)
+                }
+            }
+            guard pending.contains(host.id) else { return nil }
+            return Row(host.name, detail: String(localized: "Loading usage…"))
+        }
+    }
+
+    private func providerRow(_ host: Machine, id: String, name: String, detail: String?) -> Row {
+        guard host.canReadProviders else { return Row(name, detail: detail) }
+        return Row(name, detail: detail, accessory: .disclosure) { [weak self] in
+            guard let self else { return }
+            reviewedAccess = true
+            let page = ServerSettingsViewController(rpc: host.rpc, environment: host.environment, providerID: id)
+            navigationController?.pushViewController(page, animated: true)
+        }
+    }
+
+    private func showLimits() {
+        let status = statusRows
+        var result = status.isEmpty ? [] : [Section(nil, status)]
+        for host in included {
+            guard let config = limits[host.id] else { continue }
+            var rows: [Row] = []
+            for item in config["providers"].array ?? [] {
+                guard let id = item["instanceId"].string else { continue }
+                let windows = ServerSettingsViewController.windows(item["usageLimits"])
+                if windows.isEmpty { continue }
+                rows.append(providerRow(host, id: id, name: item["displayName"].string ?? id,
+                                        detail: item["auth"]["email"].string ?? item["auth"]["label"].string))
+                rows += windows
+            }
+            for source in config["usageLimitSources"].array ?? [] {
+                if let message = source["error"].string { rows.append(Row(message, color: .systemOrange)) }
+                for account in source["accounts"].array ?? [] {
+                    let name = account["email"].string ?? account["driver"].string ?? source["label"].string ?? host.name
+                    rows.append(Row(name, detail: account["plan"].string))
+                    rows += ServerSettingsViewController.windows(account["usageLimits"])
+                }
+                for account in source["quotaAccounts"].array ?? [] {
+                    rows.append(Row(account["label"].string ?? source["label"].string ?? host.name))
+                    rows += ServerSettingsViewController.windows(account)
+                }
+            }
+            if rows.isEmpty { rows.append(Row(String(localized: "No usage limits reported."))) }
+            result.append(Section(host.name, rows))
+        }
+        sections = result
     }
 
     private func selectProvider(_ provider: String?) {
@@ -135,7 +297,7 @@ final class TokenUsageViewController: SettingsList {
         overview.filter.configuration = button
         overview.filter.menu = UIMenu(options: .singleSelection, children: actions)
         overview.filter.isHidden = provider == nil && options.count < 2
-        usage = provider == nil ? report.all : TokenUsage(report.summary, provider: provider)
+        usage = provider == nil ? report.all : TokenUsage(report.records, provider: provider)
         render(selected: nil)
     }
 
@@ -148,19 +310,17 @@ final class TokenUsageViewController: SettingsList {
     private func renderSections(selected: Int?) {
         guard let report else { return }
         resizeOverview()
-        let data = selected.map { TokenUsage(report.summary, provider: provider, period: report.window.periods[$0].key) } ?? usage
+        let data = selected.map { TokenUsage(report.records, provider: provider, period: report.window.periods[$0].key) } ?? usage
         var result: [Section] = []
-        if !data.accessRequests.isEmpty {
-            let requests = data.accessRequests.map { id in
-                let name = providerLabel?(id) ?? id
-                guard onProvider != nil else { return Row(name) }
-                return Row(name, accessory: .disclosure) { [weak self] in
-                    self?.reviewedAccess = true
-                    self?.onProvider?(id)
-                }
-            }
-            result.append(Section(String(localized: "Review usage access"), requests))
+        let status = statusRows
+        if !status.isEmpty { result.append(Section(nil, status)) }
+        let requests = report.records.access.compactMap { access -> Row? in
+            guard let host = machines.first(where: { $0.id == access.machine }) else { return nil }
+            return providerRow(host, id: access.instance, name: host.labels[access.instance] ?? access.instance,
+                               detail: host.name)
         }
+        if !requests.isEmpty { result.append(Section(String(localized: "Review usage access"), requests)) }
+        if summaries.isEmpty { sections = result; return }
         guard data.total.active else {
             result.append(Section(nil, [Row(String(localized: "No activity in this period."), symbol: "chart.bar")],
                                   footer: data.notices.isEmpty ? nil : data.notices.joined(separator: "\n")))

@@ -348,6 +348,12 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
                 guard hosts.contains(where: { feeds[$0]?.workspace?.availableActions.contains(action) == true }) else { return nil }
                 let label = action.label
                 let icon = UIImage.workspaceIcon(label.symbol)
+                if action == .usage {
+                    return UIAction(title: label.title, image: icon) { [weak self] _ in
+                        guard let self else { return }
+                        self.active?.showUsage(across: listedMachines.compactMap { self.feeds[$0]?.workspace })
+                    }
+                }
                 if let project, project.match == nil {
                     return UIAction(title: label.title, image: icon) { [weak self] _ in
                         guard self?.project == project else { return }

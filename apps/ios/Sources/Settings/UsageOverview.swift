@@ -1,7 +1,7 @@
 import UIKit
 
 final class UsageOverview: UIStackView {
-    let metric = UISegmentedControl(items: [String(localized: "Cost"), String(localized: "Tokens")])
+    let metric = UISegmentedControl(items: [String(localized: "Cost"), String(localized: "Tokens"), String(localized: "Limits")])
     private static let ranges = [1, 7, 30, 90]
     let range = UISegmentedControl()
     var days: Int { Self.ranges[range.selectedSegmentIndex] }

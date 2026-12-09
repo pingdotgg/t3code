@@ -104,14 +104,10 @@ final class ServerSettingsViewController: SettingsList {
         if environment.permissions.contains("diagnostics:read") {
             links.append(Row(String(localized: "Token usage and cost"), symbol: "chart.bar", accessory: .disclosure) { [weak self] in
                 guard let self else { return }
-                let usage = TokenUsageViewController(rpc: rpc)
-                if environment.permissions.contains("orchestration:read") {
-                    usage.onProvider = { [weak self] id in self?.showProvider(id) }
-                    usage.providerLabel = { [weak self] id in
-                        let provider = self?.preferences.provider(id)
-                        return provider?["displayName"].string ?? id
-                    }
-                }
+                let usage = TokenUsageViewController(machines: [
+                    .init(environment: environment, name: environment.name, rpc: rpc,
+                          labels: Dictionary(providers.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first }))
+                ])
                 navigationController?.pushViewController(usage, animated: true)
             })
         }

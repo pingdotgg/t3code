@@ -678,6 +678,7 @@
 "Legal" = "법적 고지";
 "Light" = "라이트";
 "Limits checked %@" = "한도 확인 %@";
+"Limits" = "한도";
 "Link current thread" = "현재 스레드 연결";
 "Link request closed" = "연결 요청 종료";
 "Linked thread · Read only" = "연결된 스레드 · 읽기 전용";
@@ -843,6 +844,7 @@
 "No tools available." = "사용 가능한 도구가 없습니다.";
 "No transcript yet." = "아직 기록이 없습니다.";
 "No upstream" = "업스트림 없음";
+"No usage limits reported." = "보고된 사용 한도가 없습니다.";
 "No workflow runs yet." = "아직 워크플로 실행이 없습니다";
 "None" = "없음";
 "Not installed" = "설치되지 않음";

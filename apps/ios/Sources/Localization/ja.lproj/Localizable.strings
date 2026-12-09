@@ -678,6 +678,7 @@
 "Legal" = "法的情報";
 "Light" = "ライト";
 "Limits checked %@" = "上限の確認日時 %@";
+"Limits" = "上限";
 "Link current thread" = "現在のスレッドをリンク";
 "Link request closed" = "リンクリクエスト終了";
 "Linked thread · Read only" = "リンク先のスレッド · 読み取り専用";
@@ -843,6 +844,7 @@
 "No tools available." = "利用できるツールがありません。";
 "No transcript yet." = "トランスクリプトはまだありません。";
 "No upstream" = "上流ブランチなし";
+"No usage limits reported." = "使用上限の情報がありません。";
 "No workflow runs yet." = "ワークフローの実行はまだありません";
 "None" = "なし";
 "Not installed" = "未インストール";

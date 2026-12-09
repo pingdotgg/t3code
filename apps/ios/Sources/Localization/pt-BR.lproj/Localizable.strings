@@ -678,6 +678,7 @@
 "Legal" = "Informações legais";
 "Light" = "Claro";
 "Limits checked %@" = "Limites verificados %@";
+"Limits" = "Limites";
 "Link current thread" = "Vincular thread atual";
 "Link request closed" = "Solicitação de vínculo encerrada";
 "Linked thread · Read only" = "Thread vinculada · Somente leitura";
@@ -843,6 +844,7 @@
 "No tools available." = "Nenhuma ferramenta disponível.";
 "No transcript yet." = "Nenhuma transcrição ainda.";
 "No upstream" = "Sem upstream";
+"No usage limits reported." = "Nenhum limite de uso informado.";
 "No workflow runs yet." = "Nenhuma execução de workflow ainda";
 "None" = "Nenhum";
 "Not installed" = "Não instalado";

@@ -651,21 +651,21 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         lastReview = (project, showInspector(review))
     }
 
-    func showUsage() {
-        if let lastUsage, lastUsage.viewControllers.count == 1 {
+    func showUsage(across workspaces: [WorkspaceController]? = nil) {
+        let hosts = (workspaces ?? [self]).filter { $0.environment.permissions.contains("diagnostics:read") }
+        guard !hosts.isEmpty else { return }
+        let environments = hosts.map(\.environment)
+        let machines = hosts.map { host in
+            TokenUsageViewController.Machine(environment: host.environment,
+                name: MachineInbox.name(host.environment, among: environments), rpc: host.rpc,
+                labels: Dictionary((host.catalog?.providers ?? []).map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first }))
+        }
+        if let lastUsage, lastUsage.viewControllers.count == 1,
+           let usage = lastUsage.topViewController as? TokenUsageViewController, usage.matches(machines) {
             presentInspector(lastUsage)
             return
         }
-        let usage = TokenUsageViewController(rpc: rpc)
-        if environment.permissions.contains("orchestration:read") {
-            usage.providerLabel = { [weak self] id in self?.catalog?.providers.first { $0.id == id }?.name ?? id }
-            usage.onProvider = { [weak self, weak usage] id in
-                guard let self else { return }
-                let provider = ServerSettingsViewController(rpc: rpc, environment: environment, providerID: id)
-                usage?.navigationController?.pushViewController(provider, animated: true)
-            }
-        }
-        lastUsage = showInspector(usage)
+        lastUsage = showInspector(TokenUsageViewController(machines: machines))
     }
 
     @discardableResult

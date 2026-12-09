@@ -4,13 +4,15 @@ enum UsageProvider {
     static func name(_ id: String) -> String {
         switch id {
         case "codex": "Codex"
-        case "claude": "Claude Code"
+        case "claude", "claudeAgent": "Claude Code"
         case "grok": "Grok Build (legacy ACP)"
         case "cursor": "Grok Build"
         case "opencode": "OpenCode"
         case "antigravity": "Antigravity"
         case "pi": "Pi"
         case "muse": "Muse Code"
+        case "kiro": "Kiro"
+        case "fx": "fx"
         default: id
         }
     }
@@ -18,13 +20,15 @@ enum UsageProvider {
     static func color(_ id: String) -> UIColor {
         switch id {
         case "codex": .label
-        case "claude": UIColor(red: 0.85, green: 0.47, blue: 0.34, alpha: 1)
+        case "claude", "claudeAgent": UIColor(red: 0.85, green: 0.47, blue: 0.34, alpha: 1)
         case "grok": .systemGray
         case "cursor": .systemYellow
         case "opencode": .systemCyan
         case "antigravity": .systemPurple
         case "pi": .systemMint
         case "muse": .systemBlue
+        case "kiro": .systemIndigo
+        case "fx": .systemGreen
         default: .systemPink
         }
     }

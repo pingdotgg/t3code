@@ -678,6 +678,7 @@
 "Legal" = "法律信息";
 "Light" = "浅色";
 "Limits checked %@" = "限额检查时间 %@";
+"Limits" = "限额";
 "Link current thread" = "关联当前会话";
 "Link request closed" = "关联请求已关闭";
 "Linked thread · Read only" = "关联会话 · 只读";
@@ -843,6 +844,7 @@
 "No tools available." = "没有可用的工具。";
 "No transcript yet." = "暂无记录。";
 "No upstream" = "无上游分支";
+"No usage limits reported." = "未报告使用限额。";
 "No workflow runs yet." = "还没有工作流运行";
 "None" = "无";
 "Not installed" = "未安装";

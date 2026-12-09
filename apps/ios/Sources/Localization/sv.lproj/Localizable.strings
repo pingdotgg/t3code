@@ -678,6 +678,7 @@
 "Legal" = "Juridisk information";
 "Light" = "Ljust";
 "Limits checked %@" = "Gränser kontrollerade %@";
+"Limits" = "Gränser";
 "Link current thread" = "Länka aktuell tråd";
 "Link request closed" = "Länkningsbegäran avslutad";
 "Linked thread · Read only" = "Länkad tråd · Skrivskyddad";
@@ -843,6 +844,7 @@
 "No tools available." = "Inga verktyg tillgängliga.";
 "No transcript yet." = "Ingen transkription än.";
 "No upstream" = "Ingen uppströmsgren";
+"No usage limits reported." = "Inga användningsgränser har rapporterats.";
 "No workflow runs yet." = "Inga arbetsflödeskörningar än";
 "None" = "Inga";
 "Not installed" = "Inte installerat";

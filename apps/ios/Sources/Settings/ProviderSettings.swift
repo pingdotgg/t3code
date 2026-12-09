@@ -16,7 +16,7 @@ extension ServerSettingsViewController {
             rows.append(Row(label(provider), detail: detail, symbol: "cpu", accessory: .disclosure) { [weak self] in
                 self?.showProvider(id)
             })
-            rows += windows(provider["usageLimits"])
+            rows += Self.windows(provider["usageLimits"])
         }
         if preferences.canAddClaude {
             rows.append(Row(String(localized: "Add Claude account"), symbol: "plus", color: .systemBlue) { [weak self] in
@@ -33,12 +33,12 @@ extension ServerSettingsViewController {
             for account in source["accounts"].array ?? [] {
                 let name = account["email"].string ?? account["driver"].string ?? ""
                 accounts.append(Row(name, detail: account["plan"].string))
-                accounts += windows(account["usageLimits"])
+                accounts += Self.windows(account["usageLimits"])
                 accounts += credits(account["usageLimits"], name: name, target: ["sourceId": source["id"], "accountId": account["id"]])
             }
             for account in source["quotaAccounts"].array ?? [] {
                 accounts.append(Row(account["label"].string ?? ""))
-                accounts += windows(account)
+                accounts += Self.windows(account)
             }
             if !accounts.isEmpty { result.append(Section(source["label"].string, accounts)) }
         }
@@ -144,7 +144,7 @@ extension ServerSettingsViewController {
             }
             usage.append(Row(String(localized: "Usage access"), accessory: .toggle(settings["usageAccess"].string == "allowed", canEdit ? change : nil)))
         }
-        usage += windows(limits)
+        usage += Self.windows(limits)
         if enabled { usage += credits(limits, name: name, target: ["instanceId": .string(id)]) }
         if let date = Self.date(limits["checkedAt"]) { usage.append(Row(String(localized: "Limits checked \(date)"), color: .secondaryLabel)) }
         return [Section(nil, rows), Section(String(localized: "Usage"), usage)].filter { !$0.rows.isEmpty }
@@ -195,7 +195,7 @@ extension ServerSettingsViewController {
         }
     }
 
-    private func windows(_ limits: JSON) -> [Row] {
+    static func windows(_ limits: JSON) -> [Row] {
         var rows: [Row] = []
         if limits["needsUsageAccess"].bool == true {
             rows.append(Row(String(localized: "Usage access required"), color: .secondaryLabel))

@@ -80,38 +80,22 @@ struct TokenUsage: Sendable {
     }
 
     init(_ summary: JSON, provider: String? = nil, period: String? = nil) {
-        accessRequests = (summary["accessRequests"].array ?? []).compactMap { $0["instanceId"].string }
-        func priority(_ source: JSON) -> Int {
-            switch source["status"].string {
-            case "ok": 0
-            case "partial": 1
-            case "failed": 2
-            default: 3
-            }
-        }
-        let sources = (summary["sources"].array ?? []).sorted { priority($0) < priority($1) }
-        var directories: Set<[String]> = []
-        var paths: [String: Set<String>] = [:]
-        for source in sources {
-            let fingerprint = source["fingerprint"]
-            guard let kind = fingerprint["provider"].string, provider == nil || kind == provider else { continue }
+        self.init(UsageRecords(["": summary]), provider: provider, period: period)
+    }
+
+    init(_ data: UsageRecords, provider: String? = nil, period: String? = nil) {
+        accessRequests = data.access.map(\.instance)
+        for source in data.sources {
+            guard let kind = source["fingerprint"]["provider"].string, provider == nil || kind == provider else { continue }
             let status = source["status"].string
             if status == "partial" || status == "failed" || kind == "cursor" || (source["malformedRecords"].int ?? 0) > 0,
                let message = source["message"].string, !notices.contains(message) { notices.append(message) }
-            guard status != "missing" else { continue }
-            // A host can see the same transcript directory through two mounts. Prefer the complete scan.
-            if let path = fingerprint["resolvedHomePath"].string {
-                guard directories.insert([kind, fingerprint["physicalSourceId"].string ?? path]).inserted else { continue }
-                paths[kind, default: []].insert(path)
-            }
-            // Only the source knows distinct sessions across models and days.
             if period == nil { sessions += source["distinctSessions"].int ?? 0 }
         }
-        for bucket in summary["buckets"].array ?? [] {
+        for bucket in data.buckets {
             guard let kind = bucket["provider"].string, provider == nil || kind == provider,
                   let key = bucket["hourStart"].string ?? bucket["day"].string, period == nil || key == period,
                   let model = bucket["model"].string else { continue }
-            if !sources.isEmpty, let path = bucket["sourcePath"].string, paths[kind]?.contains(path) != true { continue }
             let fields = bucket["totals"]
             let input = fields["uncachedInputTokens"].int ?? 0
             let read = fields["cachedInputTokens"].int ?? 0
@@ -145,5 +129,93 @@ struct TokenUsage: Sendable {
             premium += bucket["speedPremiumUsd"].double ?? 0
         }
         if total.unpriced { notices.append(String(localized: "Some tokens have no price and are excluded from cost.")) }
+    }
+}
+
+// Use the same transcript identity as the mobile and web clients. A Windows
+// host and its WSL peer can see one directory through different mounts.
+struct UsageRecords: Sendable {
+    struct Access: Sendable {
+        let machine: String
+        let instance: String
+    }
+    private struct Scan {
+        let id: [String]
+        let source: JSON
+        let readAt: Date
+        let filter: JSON
+        let buckets: [JSON]
+        var priority: Int {
+            switch source["status"].string {
+            case "partial": 1
+            case "failed": 2
+            default: 0
+            }
+        }
+    }
+
+    private(set) var sources: [JSON] = []
+    private(set) var buckets: [JSON] = []
+    private(set) var access: [Access] = []
+
+    init(_ summaries: [String: JSON]) {
+        var aliases: [[String]: [String]] = [:]
+        func identity(_ key: [String]) -> [String] {
+            var id = key
+            while let parent = aliases[id] { id = parent }
+            return id
+        }
+        var scans: [Scan] = []
+        for machine in summaries.keys.sorted() {
+            guard let summary = summaries[machine] else { continue }
+            for accessRequest in summary["accessRequests"].array ?? [] {
+                if let id = accessRequest["instanceId"].string { access.append(Access(machine: machine, instance: id)) }
+            }
+            let sources = summary["sources"].array ?? []
+            let rows = summary["buckets"].array ?? []
+            guard !sources.isEmpty else { buckets += rows; continue }
+            let paths = Dictionary(grouping: rows) { [$0["provider"].string ?? "", $0["sourcePath"].string ?? ""] }
+            let time = summary["readAt"].workspaceDate ?? .distantPast
+            var unscoped = Set<String>()
+            for source in sources where source["status"] != "missing" {
+                let key = source["fingerprint"]
+                guard let kind = key["provider"].string else { continue }
+                let path = key["resolvedHomePath"].string ?? ""
+                let legacy = [kind, key["hostId"].string ?? machine, path, key["volumeId"].string ?? ""]
+                if let physical = key["physicalSourceId"].string {
+                    let from = identity(legacy), to = identity([kind, physical])
+                    if from != to { aliases[from] = to }
+                }
+                var found = paths[[kind, path]] ?? []
+                if !path.isEmpty, unscoped.insert(kind).inserted { found += paths[[kind, ""]] ?? [] }
+                scans.append(Scan(id: legacy, source: source, readAt: time, filter: summary["modelFilter"], buckets: found))
+            }
+        }
+
+        let ordered = scans.sorted { a, b in
+            a.priority == b.priority ? a.readAt > b.readAt : a.priority < b.priority
+        }
+        for group in Dictionary(grouping: ordered, by: { identity($0.id) }).values {
+            guard let owner = group.first else { continue }
+            var source = owner.source
+            buckets += owner.buckets
+            // A newer incomplete scan can supply missing periods, but cannot
+            // replace or be added to an already counted model and time slot.
+            if group.count > 1, owner.priority == 0 {
+                func cell(_ row: JSON) -> [String] {
+                    [row["day"].string ?? "", row["hourStart"].string ?? "", row["model"].string ?? ""]
+                }
+                var seen = Set(owner.buckets.map(cell))
+                for scan in group where scan.priority == 1 && scan.readAt > owner.readAt && scan.filter == owner.filter {
+                    let extra = scan.buckets.filter { seen.insert(cell($0)).inserted }
+                    guard !extra.isEmpty else { continue }
+                    buckets += extra
+                    if (scan.source["distinctSessions"].int ?? 0) > (source["distinctSessions"].int ?? 0) {
+                        source["distinctSessions"] = scan.source["distinctSessions"]
+                    }
+                }
+            }
+            self.sources.append(source)
+        }
     }
 }
