@@ -27,7 +27,7 @@ const electronMock = vi.hoisted(() => {
     trays.push(this);
   };
   const Tray = vi.fn(createTray);
-  const buildFromTemplate = vi.fn(() => ({}));
+  const buildFromTemplate = vi.fn((_template: ReadonlyArray<{ readonly label?: string }>) => ({}));
   return { trays, resizedImage, resize, createFromPath, createTray, Tray, buildFromTemplate };
 });
 
@@ -42,6 +42,8 @@ import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
+import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import { applyLanguage } from "../i18n/messages.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as DesktopTray from "./DesktopTray.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
@@ -60,6 +62,8 @@ function layerTest(input: {
   readonly ico?: string | undefined;
   readonly png?: string | undefined;
   readonly settings?: Option.Option<ClientSettings>;
+  readonly mainWindowVisible?: boolean;
+  readonly onActivate?: () => void;
 }) {
   const layerDesktopEnvironment = DesktopEnvironment.layer({
     dirname: "/repo/apps/desktop/dist-electron",
@@ -72,6 +76,10 @@ function layerTest(input: {
     resourcesPath: "/repo/resources",
     runningUnderArm64Translation: false,
   }).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, DesktopConfig.layerTest({}))));
+  const fakeMainWindow = {
+    isDestroyed: () => false,
+    isVisible: () => input.mainWindowVisible ?? true,
+  } as unknown as Electron.BrowserWindow;
   return DesktopTray.layer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
@@ -86,10 +94,14 @@ function layerTest(input: {
         } satisfies DesktopAssets.DesktopAssets["Service"]),
         layerDesktopEnvironment,
         Layer.mock(DesktopWindow.DesktopWindow)({
-          activate: Effect.void,
+          activate: Effect.sync(() => input.onActivate?.()),
         }),
         Layer.mock(ElectronApp.ElectronApp)({
           quit: Effect.void,
+          preferredSystemLanguages: Effect.succeed(["en-US"]),
+        }),
+        Layer.mock(ElectronWindow.ElectronWindow)({
+          currentMainOrFirst: Effect.succeedSome(fakeMainWindow),
         }),
         DesktopClientSettings.layerTest(input.settings ?? Option.none()),
       ),
@@ -213,5 +225,47 @@ describe("DesktopTray", () => {
       Effect.provide(layerTest({ platform: "win32", ico: "icon.ico", settings })),
       Effect.scoped,
     ),
+  );
+
+  it.effect.each([
+    { mainWindowVisible: false, expectedActivations: 1 },
+    { mainWindowVisible: true, expectedActivations: 0 },
+  ])(
+    "disabling the tray reveals the main window only when hidden (visible=$mainWindowVisible)",
+    ({ mainWindowVisible, expectedActivations }) => {
+      const activate = vi.fn();
+      return Effect.gen(function* () {
+        const tray = yield* DesktopTray.DesktopTray;
+        yield* tray.configure(true);
+        yield* tray.configure(false);
+        assert.equal(activate.mock.calls.length, expectedActivations);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            platform: "win32",
+            ico: "icon.ico",
+            mainWindowVisible,
+            onActivate: activate,
+          }),
+        ),
+        Effect.scoped,
+      );
+    },
+  );
+
+  it.effect("rebuilds the tray context menu when the UI locale changes", () =>
+    Effect.gen(function* () {
+      const tray = yield* DesktopTray.DesktopTray;
+      yield* tray.configure(true);
+      const beforeCalls = electronMock.trays[0]!.setContextMenu.mock.calls.length;
+
+      yield* applyLanguage("de").pipe(Effect.ensuring(applyLanguage("en")));
+
+      assert.isAbove(electronMock.trays[0]!.setContextMenu.mock.calls.length, beforeCalls);
+      const templates = electronMock.buildFromTemplate.mock.calls.map(([items]) => items);
+      assert.isTrue(
+        templates.some((items) => items.some((item) => item.label?.includes("öffnen"))),
+      );
+    }).pipe(Effect.provide(layerTest({ platform: "win32", ico: "icon.ico" })), Effect.scoped),
   );
 });

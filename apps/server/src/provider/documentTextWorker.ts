@@ -391,9 +391,11 @@ function xml(
       attrs: Object.fromEntries(
         Object.entries(tag.attributes).flatMap(([key, value]) => {
           const local = key.split(":").at(-1)!;
-          // A foreign attribute must not shadow an XHTML table span or a namespace declaration.
+          // A foreign attribute must not shadow an XHTML table span, a PowerPoint start number,
+          // or a namespace declaration.
           return (extension === ".epub" &&
             (local === "colspan" || local === "rowspan" || local === "xmlns")) ||
+            (extension === ".pptx" && local === "firstSlideNum") ||
             ((odf || xlsx || extension === ".docx") && local === "xmlns") ||
             (xlsx && name === "col")
             ? [[key, String(value)]]
@@ -700,6 +702,8 @@ function xml(
       (isCompatibilityChoice && parent.hasSelectedChoice)
     ) {
       parent.children.pop();
+      if (wordRunHidden)
+        parent.children.push(...children(node).filter((c) => c.name === "fldChar"));
       return;
     }
     if (
@@ -868,6 +872,12 @@ function slideRelationshipId(slide: XmlNode, inheritedAttributes: XmlNode["attrs
   return slide.attrs["r:id"] ?? slide.attrs.id;
 }
 
+function pptxFirstSlideNumber(value: string | undefined) {
+  if (value === undefined || !/^[\t\n\r ]*[+-]?[0-9]+[\t\n\r ]*$/u.test(value)) return 1;
+  const number = Number(value);
+  return number >= -2_147_483_648 && number <= 2_147_483_647 ? number : 1;
+}
+
 function retainCompatibilityFallback(parent: XmlNode, fallback: XmlNode): boolean {
   // Markup-compatibility fallbacks repeat their mc:Choice content, e.g. Word text boxes.
   // Keep one when no Choice carries text, such as a chart with a VML caption.
@@ -899,6 +909,33 @@ function* all(
     if (typeof name === "string" ? child.name === name : name.includes(child.name)) yield child;
     else if (!skip.includes(child.name)) yield* all(child, name, skip);
   }
+}
+// Word shows only a field's result; a field nested before its parent's `separate` is part of the
+// parent's code, so its cached result is never displayed either.
+function omitWordFieldCodes(story: XmlNode) {
+  const boundaries = [...HIDDEN, "txbxContent"];
+  for (const box of all(story, "txbxContent", boundaries)) omitWordFieldCodes(box);
+  const starts: XmlNode[] = [];
+  const paired = new Set<XmlNode>();
+  for (const marker of all(story, "fldChar", boundaries))
+    if (marker.attrs.fldCharType === "begin") starts.push(marker);
+    else if (marker.attrs.fldCharType === "end" && starts.length) paired.add(starts.pop()!);
+  if (!paired.size) return;
+  const code: boolean[] = [];
+  const keep = (child: XmlNode | string): boolean => {
+    const visible = !code.at(-1);
+    if (typeof child === "string") return visible;
+    if (boundaries.includes(child.name)) return visible || child.name === "pPr";
+    if (child.name === "fldChar") {
+      if (paired.has(child)) code.push(true);
+      else if (child.attrs.fldCharType === "separate") code.fill(code.at(-2) ?? false, -1);
+      else if (child.attrs.fldCharType === "end") code.pop();
+      return false;
+    }
+    child.children = child.children.filter(keep);
+    return visible || child.children.some((c) => typeof c === "string" || c.name !== "pPr");
+  };
+  story.children = story.children.filter(keep);
 }
 function* text(node: XmlNode): Generator<TextPart, void> {
   if (HIDDEN.has(node.name)) return;
@@ -1400,6 +1437,7 @@ async function readArchiveParts(zip: Yauzl.ZipFile, extension: string) {
   }
   return {
     files,
+    hasEpubTextPart: (name: string) => otherEntries.has(name),
     async loadEpubTextPart(name: string) {
       const entry = otherEntries.get(name);
       if (entry) {
@@ -1492,9 +1530,12 @@ function* notebook(source: string): Generator<TextPart, void> {
   }
 }
 
+const MAC_CYRILLIC = "x-mac-cyrillic";
+
 const FONT_CODE_PAGES = new Map([
   [0, "windows-1252"],
   [77, "macintosh"],
+  [89, MAC_CYRILLIC],
   [128, "shift_jis"],
   [129, "euc-kr"],
   [134, "gbk"],
@@ -1520,24 +1561,28 @@ const RTF_CODE_PAGES = new Map([
   [949, "euc-kr"],
   [950, "big5"],
   [10000, "macintosh"],
-  [10007, "x-mac-cyrillic"],
+  [10007, MAC_CYRILLIC],
   [54936, "gb18030"],
   [65001, "utf-8"],
 ]);
 
 type RtfDecoder = Pick<InstanceType<typeof TextDecoder>, "decode">;
 
-function rtfCodePageDecoder(value: number): RtfDecoder | undefined {
-  const label =
-    RTF_CODE_PAGES.get(value) ?? (value >= 1250 && value <= 1258 ? `windows-${value}` : undefined);
-  if (!label) return undefined;
-  const decoder = new TextDecoder(label);
-  if (value !== 10007) return decoder;
+function rtfDecoder(label: string): RtfDecoder {
+  // Each decode reads a text fragment that can begin with a literal U+FEFF.
+  const decoder = new TextDecoder(label, { ignoreBOM: true });
+  if (label !== MAC_CYRILLIC) return decoder;
   // Microsoft CP10007 uses these three characters where the WHATWG decoder uses Mac OS 9 mappings.
   return {
     decode: (bytes) =>
       decoder.decode(bytes).replaceAll("Ґ", "¢").replaceAll("ґ", "∂").replaceAll("€", "¤"),
   };
+}
+
+function rtfCodePageDecoder(value: number): RtfDecoder | undefined {
+  const label =
+    RTF_CODE_PAGES.get(value) ?? (value >= 1250 && value <= 1258 ? `windows-${value}` : undefined);
+  return label ? rtfDecoder(label) : undefined;
 }
 
 const MAX_RTF_DEPTH = 128;
@@ -1582,6 +1627,7 @@ function rtfUnicodeDestination(
 }
 
 const RTF_NESTED_CELL_END = Symbol("rtf-nested-cell-end");
+const RTF_NON_WHITESPACE = /[\S\uFEFF]/u;
 
 function* rtf(source: string): Generator<TextPart, void> {
   // \nestcell ends a nested cell without a delimiter; space it only from adjacent text.
@@ -1598,7 +1644,8 @@ function* rtf(source: string): Generator<TextPart, void> {
     }
     const text = part.replaceAll("\0", "");
     if (text) {
-      if (afterNestedCell && /\S/u.test(last) && /\S/u.test(text[0]!)) yield " ";
+      if (afterNestedCell && RTF_NON_WHITESPACE.test(last) && RTF_NON_WHITESPACE.test(text[0]!))
+        yield " ";
       afterNestedCell = false;
       last = text.at(-1)!;
     }
@@ -1667,6 +1714,8 @@ function* rtfParts(
     ["ldblquote", "“"],
     ["rdblquote", "”"],
     ["bullet", "•"],
+    ["zwbo", "\u200b"],
+    ["zwnbo", "\u2060"],
     ["zwj", "\u200d"],
     ["zwnj", "\u200c"],
     ["ltrmark", "\u200e"],
@@ -1766,7 +1815,7 @@ function* rtfParts(
         } else if (control === "fcharset" && state.fontTable) {
           const codePage = FONT_CODE_PAGES.get(value);
           if (value === 1) fonts.delete(state.font);
-          else if (codePage) fonts.set(state.font, new TextDecoder(codePage));
+          else if (codePage) fonts.set(state.font, rtfDecoder(codePage));
         } else if (control === "cpg" && state.fontTable && !state.fontFile) {
           const fontDecoder = rtfCodePageDecoder(value);
           if (fontDecoder) fonts.set(state.font, fontDecoder);
@@ -1842,7 +1891,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
     strictFileNames: true,
   });
   try {
-    const { files, loadEpubTextPart } = await readArchiveParts(zip, extension);
+    const { files, hasEpubTextPart, loadEpubTextPart } = await readArchiveParts(zip, extension);
     // OPC part names compare case-insensitively for ASCII letters; exact names win.
     const foldAscii = (name: string) => name.replaceAll(/[A-Z]/gu, (char) => char.toLowerCase());
     const folded = new Map<string, string>();
@@ -1919,6 +1968,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       const styles = has(stylesPath) ? read(stylesPath, "definitions") : undefined;
       const styleRunHidden = styles && wordStyleVisibility(styles);
       const doc = readText(main, styleRunHidden);
+      omitWordFieldCodes(doc);
       let notesCut = false;
       // Footnotes and endnotes live in their own parts; put each inline where it is referenced.
       for (const kind of ["footnote", "endnote"]) {
@@ -1929,6 +1979,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         const notes = readText(notePath, styleRunHidden);
         notesCut ||= notes.truncated === true;
         for (const note of all(notes, kind)) {
+          omitWordFieldCodes(note);
           const body = Array.from(wordNoteParagraphs(note), (paragraph) =>
             [...text(paragraph)].filter((part) => typeof part === "string").join(""),
           )
@@ -2012,6 +2063,9 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
             yield* table(part);
             continue;
           }
+          // Impress saves a slide number field in a slide shape as the placeholder "<number>".
+          for (const field of all(part, "page-number"))
+            if (field.children.join("") === "<number>") field.children = [String(index)];
           const notes = children(part).find((child) => child.name === "notes");
           yield* paragraphs({
             ...part,
@@ -2155,6 +2209,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       const [presentation] = children(read(presentationPath));
       const slideList = children(presentation).find((node) => node.name === "sldIdLst");
       const inheritedAttributes = { ...presentation?.attrs, ...slideList?.attrs };
+      const slideNumberOffset = pptxFirstSlideNumber(presentation?.attrs.firstSlideNum) - 1;
       let index = 0;
       for (const slide of children(slideList).filter((node) => node.name === "sldId")) {
         yield `\n\n## Slide ${++index}\n`;
@@ -2165,6 +2220,12 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         }
         const name = NodePath.posix.resolve(`/${presentationDir}`, target).slice(1);
         const slidePart = readText(name);
+        // LibreOffice saves a slide number field with the same placeholder as in ODP.
+        for (const field of all(slidePart, "fld"))
+          if (field.attrs.type === "slidenum")
+            for (const run of children(field))
+              if (run.name === "t" && run.children.join("") === "<number>")
+                run.children = [String(index + slideNumberOffset)];
         yield* paragraphs(slidePart);
         endIfCut(slidePart);
         const slideRels = partRels(name);
@@ -2186,22 +2247,25 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         }
       }
     } else if (extension === ".epub") {
-      let rootfile = all(read("META-INF/container.xml"), "rootfile").next().value?.attrs[
-        "full-path"
-      ];
+      const rootfileAttrs = all(read("META-INF/container.xml"), "rootfile").next().value?.attrs;
+      let rootfile = rootfileAttrs?.["full-path"];
       if (!rootfile) {
         if (!notes.length) skip("EPUB package");
         yield* notes;
         return;
       }
+      const mediaType = rootfileAttrs?.["media-type"]?.trim().toLowerCase();
+      const hasLazyPackage = (name: string) =>
+        (!mediaType || mediaType === "application/oebps-package+xml") && hasEpubTextPart(name);
       try {
         const decoded = decodeURIComponent(rootfile);
-        if (files.has(decoded)) rootfile = decoded;
-        else if (!has(rootfile)) {
+        if (files.has(decoded) || hasLazyPackage(decoded)) rootfile = decoded;
+        else if (!has(rootfile) && !hasLazyPackage(rootfile)) {
           const normalized = NodePath.posix.normalize(decoded);
-          if (files.has(normalized)) rootfile = normalized;
+          if (files.has(normalized) || hasLazyPackage(normalized)) rootfile = normalized;
         }
       } catch {}
+      if (hasLazyPackage(rootfile)) await loadEpubTextPart(rootfile);
       const packageXml = read(rootfile);
       const items = new Map(
         [...all(packageXml, "item")].map((item) => [item.attrs.id, item.attrs]),
@@ -2309,10 +2373,11 @@ export async function extractDocumentText(path: string, extension: string): Prom
         continue;
       }
       if (part === RTF_NOTE_END) {
-        const note = rtfNote!.trimEnd();
+        const content = rtfNote!;
+        const end = Math.max(content.trimEnd().length, content.lastIndexOf("\uFEFF") + 1);
         rtfNote = undefined;
-        if (!note) continue;
-        result += note;
+        if (end === 0) continue;
+        result += content.slice(0, end);
         part = "]";
       }
       if (part === CELL_START) {
@@ -2412,7 +2477,8 @@ export async function extractDocumentText(path: string, extension: string): Prom
         )
           raw = " " + raw;
       }
-      if (rtfNote === "" && /\S/u.test(raw.replaceAll("\0", ""))) result += takeRaw("[Note: ");
+      if (rtfNote === "" && RTF_NON_WHITESPACE.test(raw.replaceAll("\0", "")))
+        result += takeRaw("[Note: ");
       let value = takeRaw(raw);
       if (cellDepth) {
         value = value.replaceAll(/\s+/g, " ");
@@ -2433,7 +2499,7 @@ export async function extractDocumentText(path: string, extension: string): Prom
         midLine = endsMidLine(value) ?? midLine;
       }
       if (rtfNote === undefined) result += value;
-      else rtfNote += rtfNote === "" ? value.trimStart() : value;
+      else rtfNote += rtfNote === "" ? value.replace(/^[^\S\uFEFF]+/u, "") : value;
       if ([".epub", ".odt", ".ods", ".odp"].includes(extension)) {
         // Soft hyphens stay in the output but do not decide where a visible word ends.
         let end = value.length;
