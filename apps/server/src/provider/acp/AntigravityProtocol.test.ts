@@ -1225,4 +1225,29 @@ describe("Antigravity leaked system messages", () => {
       ),
     ).toEqual(["Done.", "\nAfter."]);
   });
+
+  it("caps a long span that closes in the same chunk", () => {
+    const leaks = makeAntigravityLeakedSystemMessages();
+    const updates = leaks({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "agent_message_chunk",
+        content: {
+          type: "text",
+          text: `Done.\nuser\nThe following is a <SYSTEM_MESSAGE> note\n<SYSTEM_MESSAGE>\n${"x".repeat(70_000)}</SYSTEM_MESSAGE>\nAfter.`,
+        },
+      },
+    }).map((notification) => notification.update);
+    const notice = updates.find((update) => update.sessionUpdate === "notice");
+    expect(notice?.sessionUpdate === "notice" && notice.description?.length).toBeLessThanOrEqual(
+      64 * 1024,
+    );
+    expect(
+      updates.flatMap((update) =>
+        update.sessionUpdate === "agent_message_chunk" && update.content.type === "text"
+          ? [update.content.text]
+          : [],
+      ),
+    ).toEqual(["Done.", "\nAfter."]);
+  });
 });

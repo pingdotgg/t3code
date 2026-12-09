@@ -817,7 +817,15 @@ export function makeAntigravityLeakedSystemMessages() {
               : `${text.slice(0, LEAKED_SYSTEM_MESSAGE_MAX_LENGTH - tail - 3)}\n…\n${text.slice(-tail)}`;
           break;
         }
-        out.push({ sessionId, update: leakedSystemMessageNotice(text.slice(0, close)) });
+        const span = text.slice(0, close);
+        out.push({
+          sessionId,
+          update: leakedSystemMessageNotice(
+            span.length <= LEAKED_SYSTEM_MESSAGE_MAX_LENGTH
+              ? span
+              : `${span.slice(0, LEAKED_SYSTEM_MESSAGE_MAX_LENGTH - 2)}\n…`,
+          ),
+        });
         state.inBlock = false;
         text = text.slice(close + SYSTEM_MESSAGE_CLOSE.length);
         continue;
