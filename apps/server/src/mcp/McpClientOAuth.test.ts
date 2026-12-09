@@ -388,6 +388,25 @@ it.effect("keeps a grant through a token-endpoint outage, and forgets one the is
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
+it.effect("forgets a grant the issuer refuses with a non-standard error code", () =>
+  Effect.gen(function* () {
+    const mock = yield* oauthServer();
+    const server: ResolvedMcpServer = {
+      name: "aws-like",
+      transport: { type: "http", url: mock.url, headers: [] },
+    };
+    const oauth = yield* signedIn(server);
+
+    // AWS Sign-In answers an ended session this way instead of RFC 6749's `invalid_grant`.
+    mock.refresh = {
+      status: 401,
+      body: { error: "TOKEN_EXPIRED", message: "The refresh token has expired." },
+    };
+    assert.isUndefined(yield* oauth.accessToken(server, "first"));
+    assert.isFalse(yield* oauth.holdsToken(server));
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
 it.effect("keeps one grant per server address, even when two share a name", () =>
   Effect.gen(function* () {
     const first = yield* oauthServer();
