@@ -223,8 +223,10 @@ export function evaluatePullRequestWatch(
         changes.push({ kind: "checks-not-passed", checks: newlyNotPassed });
       }
     }
-    // A run that starts over is news again if it skips again.
-    notPassedChecks = announcing ? notPassed.map((check) => check.name) : [];
+    // A skipped check stays told while unrelated checks rerun; its own rerun clears it.
+    notPassedChecks = announcing
+      ? notPassed.map((check) => check.name)
+      : notPassedChecks.filter((name) => notPassed.some((check) => check.name === name));
     passed = passedNow;
     // Without required checks, told names add up, so a varying check list cannot wake twice.
     passedChecks =

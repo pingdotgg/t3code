@@ -524,6 +524,16 @@ describe("evaluatePullRequestWatch", () => {
       { kind: "checks-not-passed", checks: [build("neutral")] },
     ]);
 
+    // Another required check rerunning does not re-announce the one that still skipped.
+    const gates = (test: PullRequestCheck["status"]) =>
+      detail({ checks: [build("skipped"), { ...check("test", test), required: true }] });
+    const runningElsewhere = evaluatePullRequestWatch(first.next, gates("pending"), noRemarks);
+    assert.deepEqual(runningElsewhere.changes, []);
+    assert.deepEqual(
+      evaluatePullRequestWatch(runningElsewhere.next, gates("success"), noRemarks).changes,
+      [],
+    );
+
     // The run that follows still reports the pass once, and later reads of it stay quiet.
     const rerun = evaluatePullRequestWatch(
       first.next,
