@@ -15,7 +15,7 @@ import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import * as PolicyCrypto from "./crypto.ts";
-import type { AuditLogEntry, StoredOrgPolicy } from "@t3tools/shared/planaPolicyApi";
+import type { AuditLogEntry, StoredOrgPolicy } from "@t3tools/contracts";
 import { configAuditLog, orgPolicies } from "./persistence/schema.ts";
 
 export class PolicyValidationError extends Schema.TaggedError<PolicyValidationError>()(

@@ -38,6 +38,7 @@ const makeDaytona = () => {
     status: "running",
     server: "serving" as "starting" | "serving" | "never",
     getOrCreates: [] as Array<{ name: string; input: GetOrCreateInput }>,
+    starts: 0,
     restarts: 0,
     waitedRunning: [] as Array<string>,
     linkFails: false,
@@ -62,6 +63,12 @@ const makeDaytona = () => {
   const failed = (stderr: string) => ({ exitCode: 1, stdout: "", stderr, result: stderr });
   const sandbox = {
     sandboxId: "sbx_acme_1",
+    startSandbox: () =>
+      Effect.sync(() => {
+        state.starts += 1;
+        state.status = "running";
+        return { id: "sbx_acme_1", status: "running" };
+      }),
     restartSandbox: () =>
       Effect.sync(() => {
         state.restarts += 1;
@@ -148,6 +155,7 @@ const makeDaytona = () => {
   );
   return {
     state,
+    sandboxes,
     layer,
     deleter,
     registry: DaytonaSandboxProvisioner.layerRegistry(sandboxes),
@@ -321,5 +329,53 @@ describe("DaytonaSandboxProvisioner", () => {
         cause: "T3 Connect refused the link (HTTP 400).",
       });
     }).pipe(Effect.provide(layer));
+  });
+
+  it.effect(
+    "injects per-org policy URL and token via resolveOrgEnv for multi-org sandboxes",
+    () => {
+      const { state, sandboxes } = makeDaytona();
+      const multiOrgLayer = DaytonaSandboxProvisioner.layerProvisioner({
+        sandboxes,
+        relayUrl: "https://relay.example.com",
+        resolveOrgEnv: ({ orgId, userId }) =>
+          Effect.succeed({
+            T3CODE_POLICY_URL: `https://policy.example.com/v1/orgs/${orgId}/policy`,
+            T3CODE_POLICY_TOKEN: `signed:${orgId}:${userId}`,
+          }),
+      });
+      return Effect.gen(function* () {
+        const provisioner = yield* SandboxProvisioner;
+        yield* provisioner.ensure({
+          userId: USER_ID,
+          environmentId: ENVIRONMENT_ID,
+          orgId: "org_bravo",
+        });
+        expect(state.getOrCreates).toHaveLength(1);
+        expect(state.getOrCreates[0]?.input?.env).toMatchObject({
+          T3CODE_POLICY_URL: "https://policy.example.com/v1/orgs/org_bravo/policy",
+          T3CODE_POLICY_TOKEN: `signed:org_bravo:${USER_ID}`,
+        });
+      }).pipe(Effect.provide(multiOrgLayer));
+    },
+  );
+
+  it.effect("wakes an existing linked sandbox without requiring orgId", () => {
+    const { state, sandboxes } = makeDaytona();
+    state.found = "stopped";
+    const noFallbackLayer = DaytonaSandboxProvisioner.layerProvisioner({
+      sandboxes,
+      relayUrl: "https://relay.example.com",
+    });
+    return Effect.gen(function* () {
+      const provisioner = yield* SandboxProvisioner;
+      yield* provisioner.ensure({
+        userId: USER_ID,
+        environmentId: ENVIRONMENT_ID,
+      });
+      expect(state.getOrCreates).toHaveLength(0);
+      expect(state.starts).toBe(1);
+      expect(state.waitedRunning).toEqual(["sbx_acme_1"]);
+    }).pipe(Effect.provide(noFallbackLayer));
   });
 });

@@ -1,4 +1,5 @@
 import {
+  AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
   isManagedSettingPath,
   type EnvironmentId,
@@ -76,11 +77,13 @@ function AppPagesGroup(props: {
   const gt = useGT();
   const matchRoute = useMatchRoute();
   const openRow = useSearch({ strict: false }).row ?? null;
+  useAtomValue(mcpAppPages.pagesChangedListener(environmentId));
   const query = useEnvironmentQuery(mcpAppPages.pages({ environmentId, input: {} }));
   const state = query.data;
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const hidden = settings?.mcpAppPages.hidden ?? NO_HIDDEN_APPS;
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const canOpenPages = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const policy = useManagedPolicy(environmentId);
   const save = useAtomCommand(serverEnvironment.updateSettings);
   // Settings say whether pages are on before the server answers, so only a pages user sees loading.
@@ -200,14 +203,19 @@ function AppPagesGroup(props: {
               {sidebarPages.map((page) => (
                 <SidebarMenuItem key={page.pageTool}>
                   <SidebarMenuButton
+                    disabled={!canOpenPages}
                     isActive={isOpen(page.pageTool, null)}
-                    render={
-                      <Link
-                        to="/$environmentId/pages/$pageTool"
-                        params={{ environmentId, pageTool: page.pageTool }}
-                        onClick={props.onNavigate}
-                      />
-                    }
+                    {...(canOpenPages
+                      ? {
+                          render: (
+                            <Link
+                              to="/$environmentId/pages/$pageTool"
+                              params={{ environmentId, pageTool: page.pageTool }}
+                              onClick={props.onNavigate}
+                            />
+                          ),
+                        }
+                      : {})}
                   >
                     <AppWindowIcon className="size-4" />
                     <span className="flex-1 truncate">
@@ -228,15 +236,20 @@ function AppPagesGroup(props: {
                     <SidebarMenuItem key={row.id}>
                       <SidebarMenuButton
                         size="sm"
+                        disabled={!canOpenPages}
                         isActive={isOpen(row.pageTool, row.id)}
-                        render={
-                          <Link
-                            to="/$environmentId/pages/$pageTool"
-                            params={{ environmentId, pageTool: row.pageTool }}
-                            search={{ row: row.id }}
-                            onClick={props.onNavigate}
-                          />
-                        }
+                        {...(canOpenPages
+                          ? {
+                              render: (
+                                <Link
+                                  to="/$environmentId/pages/$pageTool"
+                                  params={{ environmentId, pageTool: row.pageTool }}
+                                  search={{ row: row.id }}
+                                  onClick={props.onNavigate}
+                                />
+                              ),
+                            }
+                          : {})}
                       >
                         <span className="max-w-full shrink-0 truncate">{row.title}</span>
                         {row.subtitle === undefined ? null : (

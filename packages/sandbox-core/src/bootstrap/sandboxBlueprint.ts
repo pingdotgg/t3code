@@ -67,7 +67,7 @@ export function planaSandboxInput(input: {
     regionId: SANDBOX_REGION,
     persistent: true,
     lifecyclePolicy: {
-      idleExpiry: "5 minutes",
+      idleExpiry: "15 minutes",
       onIdleTimeout: "pause",
       timeout: "24 hours",
       onTimeout: "pause",

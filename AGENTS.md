@@ -1,3 +1,5 @@
+> **Plana fork:** Read [PLANA.md](PLANA.md) before changing fork behavior, adding Plana features/UI, touching upstream seams, or syncing upstream.
+
 # T3 Code
 
 T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.

@@ -6,6 +6,8 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as RpcClient from "effect/rpc/RpcClient";
@@ -14,6 +16,7 @@ import * as Stream from "effect/Stream";
 
 import { RelaySandboxEnsureDeadLetterQueue, RelaySandboxEnsureQueue } from "../queues.ts";
 import * as EnvironmentWakeClient from "./EnvironmentWakeClient.ts";
+import * as RelayPolicyProxy from "./RelayPolicyProxy.ts";
 import * as SandboxEnsureQueue from "./SandboxEnsureQueue.ts";
 import * as SandboxWake from "./SandboxWake.ts";
 import * as SandboxWakeObject from "./SandboxWakeObject.ts";
@@ -62,10 +65,79 @@ const layerWakeBinding = Layer.effect(
         restartSandbox: (request) => call((client) => client.restartSandbox(request)),
         deleteSandbox: (request) => call((client) => client.deleteSandbox(request)),
         keepSandboxAwake: (request) => call((client) => client.keepSandboxAwake(request)),
+        probeBootPhase: (request) =>
+          call((client) => client.probeBootPhase?.(request) ?? Effect.succeed(null)),
       }),
     );
   }).pipe(Effect.orDie),
 );
+
+/**
+ * Binds `PlanaPolicyApi` via Worker service binding when `RELAY_POLICY_STACK` and
+ * `PLANA_POLICY_SIGNING_KEY` are set, enabling relay-vouched `GET /v1/host/policy`.
+ */
+export const makePolicyProxyLayer = Effect.fn("RelaySandboxes.makePolicyProxyLayer")(function* (
+  runtimeContext: Alchemy.BaseRuntimeContext,
+  wakeObjects: Effect.Success<typeof SandboxWakeObject.SandboxWakeObject>,
+) {
+  const stack = yield* Config.option(Config.NonEmptyString("RELAY_POLICY_STACK"));
+  const signingKey = Option.filter(
+    yield* Config.option(Config.Redacted("PLANA_POLICY_SIGNING_KEY")),
+    (value) => Redacted.value(value).trim().length > 0,
+  );
+  const clerkSecretKey = Option.filter(
+    yield* Config.option(Config.Redacted("CLERK_SECRET_KEY")),
+    (value) => Redacted.value(value).trim().length > 0,
+  );
+  if (Option.isNone(stack) || Option.isNone(signingKey) || Option.isNone(clerkSecretKey)) {
+    return RelayPolicyProxy.layerNoop;
+  }
+  const fetchPolicyWorker = yield* Cloudflare.Workers.Fetch(
+    yield* Cloudflare.Worker.ref("PlanaPolicyApi", { stack: stack.value }),
+  );
+  const policyClient = HttpClient.make((request) =>
+    fetchPolicyWorker(request).pipe(
+      Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+      Effect.mapError((reason) => new HttpClientError.HttpClientError({ reason })),
+    ),
+  );
+  const secretKey = Redacted.value(clerkSecretKey.value);
+  return Layer.effect(
+    RelayPolicyProxy.RelayPolicyProxy,
+    Effect.gen(function* () {
+      const httpClient = yield* HttpClient.HttpClient;
+      const resolveMemberships = RelayPolicyProxy.makeClerkOrgMembershipsResolver({
+        clerkSecretKey: secretKey,
+        httpClient,
+      });
+      return RelayPolicyProxy.makeLive({
+        policySigningKey: signingKey.value,
+        policyBaseUrl: "http://plana-policy/",
+        policyClient,
+        resolveOrgId: Effect.fn("RelaySandboxes.resolveOrgId")(function* (userId: string) {
+          // Always verify current Clerk memberships (30s cache in RelayPolicyProxy) so former
+          // members cannot keep reading policies via a stale selectedOrgId.
+          const [selected, memberships] = yield* Effect.all(
+            [
+              wakeObjects
+                .getByName(userId)
+                .getSelectedOrgId()
+                .pipe(
+                  Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+                  Effect.orElseSucceed(() => null),
+                ),
+              resolveMemberships(userId),
+            ],
+            { concurrency: 2 },
+          );
+          if (memberships.length === 0) return null;
+          if (selected !== null && memberships.includes(selected)) return selected;
+          return memberships[0] ?? null;
+        }),
+      });
+    }),
+  ).pipe(Layer.provide(FetchHttpClient.layer));
+});
 
 /** The bindings `make` and the wake objects use: the wake Worker and the objects' namespace. */
 export const layerBindings = SandboxWakeObject.layer.pipe(
@@ -82,12 +154,14 @@ type EnsureQueueServices = Effect.Services<ReturnType<typeof SandboxEnsureQueue.
 export const make = Effect.fnUntraced(function* (runtimeContext: Alchemy.BaseRuntimeContext) {
   const binding = yield* EnvironmentWakeClient.SandboxWakeBinding;
   const wakeObjects = yield* SandboxWakeObject.SandboxWakeObject;
+  const policyProxyLayer = yield* makePolicyProxyLayer(runtimeContext, wakeObjects);
   if (Option.isNone(binding)) {
     return {
       layer: Layer.mergeAll(
         EnvironmentWakeClient.layerNoop,
         SandboxWake.layerNoop,
         SandboxEnsureQueue.layerNoop,
+        policyProxyLayer,
       ),
       consumeEnsureQueue: <E, R>(_services: Layer.Layer<EnsureQueueServices, E, R>) => Effect.void,
     };
@@ -97,6 +171,7 @@ export const make = Effect.fnUntraced(function* (runtimeContext: Alchemy.BaseRun
   const sender = yield* Cloudflare.Queues.WriteQueue(queue);
 
   const layer = Layer.mergeAll(
+    policyProxyLayer,
     Layer.succeed(EnvironmentWakeClient.EnvironmentWakeClient, binding.value),
     Layer.succeed(SandboxWake.SandboxWake, {
       awaitReady: Effect.fn("SandboxWake.awaitReady")(function (target, wait) {
@@ -112,10 +187,14 @@ export const make = Effect.fnUntraced(function* (runtimeContext: Alchemy.BaseRun
             ),
           );
       }),
-      ensureUnlinked: Effect.fn("SandboxWake.ensureUnlinked")(function* ({ userId, linkGrant }) {
+      ensureUnlinked: Effect.fn("SandboxWake.ensureUnlinked")(function* ({
+        userId,
+        orgId,
+        linkGrant,
+      }) {
         const result = yield* wakeObjects
           .getByName(userId)
-          .ensureUnlinked(userId, linkGrant)
+          .ensureUnlinked(userId, orgId, linkGrant)
           .pipe(
             Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
             Effect.catchCause((cause) =>
@@ -131,6 +210,17 @@ export const make = Effect.fnUntraced(function* (runtimeContext: Alchemy.BaseRun
           return yield* new EnvironmentWakeClient.SandboxEnsureError({ reason: result.reason });
         }
         return result;
+      }),
+      setSelectedOrgId: Effect.fn("SandboxWake.setSelectedOrgId")(function (userId, orgId) {
+        return wakeObjects
+          .getByName(userId)
+          .setSelectedOrgId(orgId)
+          .pipe(
+            Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Sandbox setSelectedOrgId failed", { cause }),
+            ),
+          );
       }),
       clear: Effect.fn("SandboxWake.clear")(function (userId) {
         return wakeObjects

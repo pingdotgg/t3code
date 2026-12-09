@@ -11,6 +11,10 @@
       "types": "./src/bootstrap/sandboxBackup.ts",
       "import": "./src/bootstrap/sandboxBackup.ts"
     },
+    "./bootstrap/sandboxBootStatus": {
+      "types": "./src/bootstrap/sandboxBootStatus.ts",
+      "import": "./src/bootstrap/sandboxBootStatus.ts"
+    },
     "./bootstrap/sandboxImage": {
       "types": "./src/bootstrap/sandboxImage.ts",
       "import": "./src/bootstrap/sandboxImage.ts"

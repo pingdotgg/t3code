@@ -16,6 +16,7 @@ import * as ConnectionOnboarding from "./onboarding.ts";
 import { connectionRoutes, hasRelayRoute, isRelayLearnedRoute } from "./routes.ts";
 import * as PlatformConnectionSource from "../platform/source.ts";
 import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
+import * as SandboxEnsure from "../relay/sandboxEnsure.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as RpcSession from "../rpc/session.ts";
 
@@ -159,9 +160,12 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
   );
   const layerRegistry = EnvironmentRegistry.layer.pipe(Layer.provide(layerDriver));
   const layerOnboarding = ConnectionOnboarding.layer.pipe(Layer.provide(layerRegistry));
+  const layerDiscovery = RelayEnvironmentDiscovery.layer;
+  const layerSandboxEnsure = SandboxEnsure.layer.pipe(Layer.provide(layerRegistry));
   const layerConnectionServices = Layer.mergeAll(
     layerRegistry,
-    RelayEnvironmentDiscovery.layer,
+    layerDiscovery,
+    layerSandboxEnsure,
     layerOnboarding,
     ConnectionResolver.layer,
   );

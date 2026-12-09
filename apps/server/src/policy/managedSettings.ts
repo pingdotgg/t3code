@@ -214,11 +214,13 @@ export function listManageableSettings() {
 export function makeManagedSettings(
   settings: Readonly<Record<string, ManagedPolicySetting>>,
   maxRuntimeMode?: RuntimeMode,
+  options?: { readonly allowOverlayCredentials?: boolean },
 ):
   | { readonly _tag: "Valid"; readonly settings: ManagedSettings }
   | { readonly _tag: "Invalid"; readonly reason: string } {
   const validated = validateManagedServerSettings(settings, maxRuntimeMode, {
     hasCredential: (decoded) => {
+      if (options?.allowOverlayCredentials === true) return false;
       let holdsCredential = false;
       mapSettingsSecrets(decoded, (secret) => {
         if (secret.sensitive && !secret.redacted && secret.value.length > 0) holdsCredential = true;

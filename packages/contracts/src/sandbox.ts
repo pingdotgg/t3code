@@ -20,9 +20,14 @@ const retainIdleTunnelRpc = Rpc.make("retainIdleTunnel", {
  * Otherwise `linkGrant` is a single-use grant the sandbox's server links the account with.
  */
 export const SandboxEnsureRequest = Schema.Union([
-  Schema.Struct({ userId: TrimmedNonEmptyString, linked: Schema.Literal(true) }),
   Schema.Struct({
     userId: TrimmedNonEmptyString,
+    orgId: Schema.optionalKey(TrimmedNonEmptyString),
+    linked: Schema.Literal(true),
+  }),
+  Schema.Struct({
+    userId: TrimmedNonEmptyString,
+    orgId: TrimmedNonEmptyString,
     linked: Schema.Literal(false),
     linkGrant: TrimmedNonEmptyString,
   }),
@@ -47,8 +52,51 @@ export const SandboxEnsureErrorReason = Schema.Literals([
   "delete_failed",
   "delete_pending",
   "keep_awake_failed",
+  "backup_restore_failed",
 ]);
 export type SandboxEnsureErrorReason = typeof SandboxEnsureErrorReason.Type;
+
+export const SandboxBootFailureReason = Schema.Literals([
+  "backup_credentials_failed",
+  "backup_restore_failed",
+  "server_crashed",
+]);
+export type SandboxBootFailureReason = typeof SandboxBootFailureReason.Type;
+
+/** Fixed path where `t3 sandbox-boot` atomically writes its current `SandboxBootPhase`. */
+export const SANDBOX_BOOT_STATUS_PATH = "/tmp/t3-sandbox-boot.json";
+
+/**
+ * Typed boot phase written atomically by `t3 sandbox-boot` so the wake Worker can distinguish
+ * an active backup restore from a stuck container or a fatal restore error.
+ */
+export const SandboxBootPhase = Schema.Union([
+  Schema.Struct({ phase: Schema.Literal("restoring"), updatedAtMs: Schema.Number }),
+  Schema.Struct({ phase: Schema.Literal("starting"), updatedAtMs: Schema.Number }),
+  Schema.Struct({ phase: Schema.Literal("serving"), updatedAtMs: Schema.Number }),
+  Schema.Struct({
+    phase: Schema.Literal("failed"),
+    reason: SandboxBootFailureReason,
+    detail: Schema.optionalKey(Schema.String),
+    updatedAtMs: Schema.Number,
+  }),
+]);
+export type SandboxBootPhase = typeof SandboxBootPhase.Type;
+
+/**
+ * AWS container-credentials payload plus R2 bucket/endpoint/prefix returned by `SandboxBackupApi`
+ * and consumed by `t3 sandbox-boot` / Litestream.
+ */
+export const SandboxBackupCredentials = Schema.Struct({
+  AccessKeyId: TrimmedNonEmptyString,
+  SecretAccessKey: TrimmedNonEmptyString,
+  Token: TrimmedNonEmptyString,
+  Expiration: TrimmedNonEmptyString,
+  Bucket: TrimmedNonEmptyString,
+  Endpoint: TrimmedNonEmptyString,
+  Prefix: TrimmedNonEmptyString,
+});
+export type SandboxBackupCredentials = typeof SandboxBackupCredentials.Type;
 
 export class SandboxEnsureRpcError extends Schema.TaggedError<SandboxEnsureRpcError>()(
   "SandboxEnsureRpcError",
@@ -99,9 +147,16 @@ const keepSandboxAwakeRpc = Rpc.make("keepSandboxAwake", {
   error: SandboxEnsureRpcError,
 });
 
+/** Reads the sandbox's typed boot phase over Daytona exec without waking or creating it. */
+const probeBootPhaseRpc = Rpc.make("probeBootPhase", {
+  payload: SandboxAccountRequest,
+  success: Schema.NullOr(SandboxBootPhase),
+  error: SandboxEnsureRpcError,
+});
+
 /**
  * Provider-agnostic Effect RPC contract for Worker-to-Worker sandbox provisioning, wake, restart,
- * deletion, keep-awake and idle-tunnel retention calls, made over a Cloudflare service binding.
+ * deletion, keep-awake, boot-phase probe and idle-tunnel retention calls, made over a Cloudflare service binding.
  */
 export class EnvironmentWakeRpcs extends RpcGroup.make(
   retainIdleTunnelRpc,
@@ -109,4 +164,5 @@ export class EnvironmentWakeRpcs extends RpcGroup.make(
   restartSandboxRpc,
   deleteSandboxRpc,
   keepSandboxAwakeRpc,
+  probeBootPhaseRpc,
 ) {}

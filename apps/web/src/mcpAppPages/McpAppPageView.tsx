@@ -1,10 +1,8 @@
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, McpAppPagesState } from "@t3tools/contracts";
-import { readMcpAppReference } from "@t3tools/shared/mcpApp";
 import { useAtomValue } from "@effect/atom-react";
-import { msg, T, useGT, Var } from "gt-react";
+import { T, useGT, Var } from "gt-react";
 import { RefreshCwIcon } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import { McpAppFrameView } from "../components/chat/McpAppFrame";
 import { Button } from "../components/ui/button";
@@ -12,12 +10,10 @@ import { SidebarInset } from "../components/ui/sidebar";
 import { Spinner } from "../components/ui/spinner";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { isElectron } from "../env";
-import { m } from "../i18n/messages";
-import { useStableCallback } from "../hooks/useStableCallback";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
-import { useAtomCommand } from "../state/use-atom-command";
 import {
   frameKey,
   keepAliveKeys,
@@ -29,7 +25,7 @@ import {
 import { MCP_APP_HOST_CONTROLS_CSS } from "./hostControls";
 import { formatAppPageHeading, formatAppPageTitle } from "./pageLabels";
 import { PageMessageDialog } from "./PageMessageDialog";
-import { mcpAppPages, mcpAppPagesConnectionKey } from "./state";
+import { encodeMcpAppPageOpenKey, mcpAppPages, mcpAppPagesConnectionKey } from "./state";
 import { usePageHandlers } from "./usePageHandlers";
 
 const NO_HIDDEN_APPS: ReadonlyArray<string> = [];
@@ -96,6 +92,7 @@ export function McpAppPageView(props: {
 }): ReactNode {
   const { environmentId, pageTool, rowId } = props;
   const gt = useGT();
+  useAtomValue(mcpAppPages.pagesChangedListener(environmentId));
   const pagesQuery = useEnvironmentQuery(mcpAppPages.pages({ environmentId, input: {} }));
   const state = pagesQuery.data;
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
@@ -110,12 +107,11 @@ export function McpAppPageView(props: {
       : found?.app.rows.find(
           (candidate) => candidate.id === rowId && candidate.pageTool === pageTool,
         );
-  const [pool, setPool] = useState<ReadonlyArray<PooledPageFrame>>([]);
-  const [failure, setFailure] = useState<{ readonly key: string; readonly message: string } | null>(
-    null,
-  );
-  const [reopenNonce, setReopenNonce] = useState(0);
+  const pool = useAtomValue(mcpAppPages.framePool);
   const targetKey = connection === null ? null : poolKey({ environmentId, connection, pageTool });
+  const reloadGen = useAtomValue(mcpAppPages.reloadGeneration(targetKey ?? ""));
+  const refreshGen = useAtomValue(mcpAppPages.refreshGeneration(targetKey ?? ""));
+  const combinedGeneration = reloadGen + refreshGen;
   const pooled = pool.find((entry) => poolKey(entry) === targetKey);
   // While the listing loads or the server cannot be reached, an open page keeps working.
   const listingDown = state === null || state._tag === "unreachable";
@@ -127,81 +123,49 @@ export function McpAppPageView(props: {
   // A row that leaves the list, such as one the app just marked done, keeps its open frame.
   const want = row === undefined && pooled?.rowId !== rowId ? undefined : target;
   const wantKey = want === undefined ? null : targetKey;
+  useAtomValue(mcpAppPages.activePageTracker(wantKey ?? ""));
   const openArguments = row === null ? {} : row === undefined ? undefined : row.arguments;
   const openArgumentsJson = openArguments === undefined ? null : JSON.stringify(openArguments);
-  // One open per page, row, arguments, and reload generation: a late answer never overwrites newer state.
-  const openKey =
-    want === undefined ? null : JSON.stringify([wantKey, rowId, openArgumentsJson, reopenNonce]);
   const active = want === undefined ? undefined : pooled;
-  const nextPool = nextFramePool(
-    pool,
-    active,
-    keepAliveKeys({ environmentId, connection, state, hidden, pool }),
-  );
-  if (nextPool !== pool) setPool(nextPool);
-  // Leaving a page that failed lets a later visit try again.
-  if (failure !== null && failure.key !== openKey) setFailure(null);
-
-  const openPage = useAtomCommand(mcpAppPages.openPage, { reportFailure: false });
-  const currentKey = useStableCallback(() => openKey);
-  // Every open in flight: coming back to a page before its answer does not call its tool again.
-  const opening = useRef(new Set<string>());
   const activeArgumentsJson =
     active === undefined ? null : JSON.stringify(active.toolCall.arguments ?? {});
   const activeMatches =
     active !== undefined &&
     active.rowId === rowId &&
+    (active.refreshGeneration ?? 0) === combinedGeneration &&
     (openArgumentsJson === null || activeArgumentsJson === openArgumentsJson);
-  const needsOpen =
-    openKey !== null && openArguments !== undefined && !activeMatches && failure?.key !== openKey;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opening a page calls its tool on the environment; a pooled page shows without one
-  useEffect(() => {
-    if (
-      !needsOpen ||
-      openKey === null ||
-      want === undefined ||
-      openArguments === undefined ||
-      opening.current.has(openKey)
-    )
-      return;
-    const key = openKey;
-    const target = want;
-    opening.current.add(key);
-    void openPage({ environmentId, input: { pageTool, arguments: openArguments } })
-      .then((result) => {
-        // An answer for a page, environment, arguments, or reload the user has since left never shows.
-        if (currentKey() !== key) return;
-        if (result._tag !== "Success") {
-          const error = squashAtomCommandFailure(result);
-          setFailure({ key, message: error instanceof Error ? error.message : String(error) });
-          return;
-        }
-        const document = readMcpAppReference(result.value.document);
-        if (document === undefined) {
-          setFailure({ key, message: m(msg("The server answered without an app document.")) });
-          return;
-        }
-        // Render prunes the pool against the current listing; here only the opened page joins it.
-        setPool((current) =>
-          nextFramePool(
-            current,
-            { ...target, document, toolCall: result.value.toolCall },
-            new Set(current.map(poolKey)),
-          ),
-        );
-      })
-      .finally(() => {
-        opening.current.delete(key);
-      });
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The key names everything an open reads.
-  }, [needsOpen, openKey]);
+  const openKey =
+    want !== undefined && openArguments !== undefined && !activeMatches
+      ? encodeMcpAppPageOpenKey({
+          environmentId: want.environmentId,
+          connection: want.connection,
+          pageTool: want.pageTool,
+          rowId: want.rowId,
+          arguments: openArguments,
+          reloadGeneration: combinedGeneration,
+        })
+      : null;
+  const openResult = useAtomValue(
+    openKey === null ? mcpAppPages.idleOpenResultAtom : mcpAppPages.openedPage(openKey),
+  );
+  const cachedReadyFrame =
+    openKey !== null && openResult._tag === "Success" && openResult.value._tag === "Ready"
+      ? openResult.value.frame
+      : undefined;
+  const displayActive = activeMatches ? active : (cachedReadyFrame ?? active);
+  const visiblePool = nextFramePool(
+    pool,
+    displayActive,
+    keepAliveKeys({ environmentId, connection, state, hidden, pool }),
+  );
+  const failureMessage =
+    openKey !== null && openResult._tag === "Success" && openResult.value._tag === "Failed"
+      ? openResult.value.message
+      : null;
 
   const reopen = () => {
-    opening.current.clear();
     pagesQuery.refresh();
-    setFailure(null);
-    setPool((current) => current.filter((entry) => poolKey(entry) !== wantKey));
-    setReopenNonce((count) => count + 1);
+    mcpAppPages.reopen(appAtomRegistry, wantKey);
   };
 
   const heading = formatAppPageHeading({
@@ -209,14 +173,13 @@ export function McpAppPageView(props: {
     pageTool,
     rowTitle: row?.title,
   });
-  const failed = failure !== null && failure.key === openKey;
   // A row that failed to open hides the frame still showing the previous row.
-  const shown = active !== undefined && !failed;
-  const status = shown ? null : failed ? (
+  const shown = displayActive !== undefined && failureMessage === null;
+  const status = shown ? null : failureMessage !== null ? (
     <>
       <p>
         <T>
-          Unable to open <Var>{heading}</Var>: <Var>{failure.message}</Var>
+          Unable to open <Var>{heading}</Var>: <Var>{failureMessage}</Var>
         </T>
       </p>
       <Button onClick={reopen} size="sm" variant="outline">
@@ -287,7 +250,7 @@ export function McpAppPageView(props: {
             {status}
           </div>
         )}
-        {nextPool.map((entry) => {
+        {visiblePool.map((entry) => {
           const visible = shown && poolKey(entry) === wantKey;
           return (
             <div

@@ -29,6 +29,7 @@ import {
   usePrimaryEnvironmentId,
 } from "~/state/environments";
 import { usePrimaryManagedPolicy } from "~/state/managedPolicy";
+import { usePrimaryUiSurfaces } from "~/uiSurfaces";
 import {
   environmentSession,
   readEnvironmentCanConfigureRelay,
@@ -50,7 +51,8 @@ import { toastManager } from "../ui/toast";
 import { WizardSteps, WizardPopup, WizardHeader, WizardPanel, WizardFooter } from "../ui/wizard";
 
 export function ConnectOnboardingDialog() {
-  if (!hasCloudPublicConfig()) return null;
+  const { visible } = usePrimaryUiSurfaces();
+  if (!hasCloudPublicConfig() || !visible("connect")) return null;
 
   return <ConfiguredConnectOnboardingDialog />;
 }

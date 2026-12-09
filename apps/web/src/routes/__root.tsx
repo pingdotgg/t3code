@@ -15,6 +15,8 @@ import { CheckIcon, CopyIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
+import { useAppName } from "../hooks/useAppName";
+import { STARTING_LOOK } from "../plana/startingLook";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
 import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
@@ -115,11 +117,12 @@ export const Route = createRootRoute({
   errorComponent: RootRouteErrorView,
   notFoundComponent: RootRouteNotFoundView,
   head: () => ({
-    meta: [{ name: "title", content: APP_DISPLAY_NAME }],
+    meta: [{ name: "title", content: STARTING_LOOK?.policy.ui?.appName ?? APP_DISPLAY_NAME }],
   }),
 });
 
 function RootRouteNotFoundView() {
+  const appName = useAppName();
   return (
     <main className="flex min-h-0 min-w-0 flex-1 items-center justify-center p-6">
       <div className="flex max-w-sm flex-col items-center gap-4 text-center">
@@ -128,8 +131,8 @@ function RootRouteNotFoundView() {
         </h1>
         <p className="text-sm text-muted-foreground">
           <T>
-            This link doesn't point to a page in <Var>{APP_DISPLAY_NAME}</Var>. Go home to choose a
-            project or start a thread.
+            This link doesn't point to a page in <Var>{appName}</Var>. Go home to choose a project
+            or start a thread.
           </T>
         </p>
         <Button render={<Link to="/" replace />}>
@@ -344,8 +347,9 @@ const MAX_ERROR_CAUSE_DEPTH = 5;
 
 // Use only pathname to keep query tokens off the clipboard.
 function errorReport(error: unknown, pathname: string): string {
+  const brandName = STARTING_LOOK?.policy.ui?.appName ?? APP_DISPLAY_NAME;
   const lines = [
-    `${APP_DISPLAY_NAME} ${APP_VERSION}`,
+    `${brandName} ${APP_VERSION}`,
     `Path: ${pathname}`,
     `Time: ${new Date().toISOString()}`,
     "",

@@ -15,6 +15,7 @@
     "@alchemy.run/axiom": "catalog:",
     "@alchemy.run/cloudflare": "catalog:",
     "@alchemy.run/drizzle": "catalog:",
+    "@alchemy.run/infisical": "catalog:",
     "@alchemy.run/planetscale": "catalog:",
     "@clerk/backend": "catalog:",
     "@distilled.cloud/cloudflare": "catalog:",

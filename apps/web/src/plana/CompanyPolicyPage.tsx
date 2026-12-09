@@ -1,14 +1,14 @@
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import {
+  EnvironmentTheme,
   ProviderDriverKind,
   UiSurface,
   type ManagedPolicyDocument,
-  type ManagedPolicyLimits,
-  type ManagedPolicyUi,
   type ManagedProviderInstance,
   type RuntimeMode,
 } from "@t3tools/contracts";
 import { BUILT_IN_THEMES } from "@t3tools/shared/themePalettes";
+import * as Schema from "effect/Schema";
 import { T, useGT, useMessages, Var, msg } from "gt-react";
 import { PlusIcon, Trash2Icon } from "lucide-react";
 import type { ReactNode } from "react";
@@ -32,13 +32,32 @@ import {
 import { Switch } from "../components/ui/switch";
 import { Textarea } from "../components/ui/textarea";
 import { Toggle } from "../components/ui/toggle";
+import { useCustomThemes } from "../hooks/useCustomThemes";
 import { useEnvironmentThemeDefinitions } from "../hooks/useEnvironmentTheme";
+import { serializeThemeFile, type ThemeDefinition } from "../themePalette";
 import { useCompanyPolicy } from "./CompanyPolicyEditing";
-import type { RemoteAuditRow } from "./companyPolicy.logic";
+import {
+  toggleAllowedDriver,
+  withLimits,
+  withProviderInstance,
+  withPublishedTheme,
+  withUi,
+  type RemoteAuditRow,
+} from "./companyPolicy.logic";
+
+const decodeEnvironmentTheme = Schema.decodeUnknownOption(EnvironmentTheme);
+
+function toPolicyEnvironmentTheme(theme: ThemeDefinition): EnvironmentTheme | null {
+  try {
+    const parsed = JSON.parse(serializeThemeFile(theme)) as Record<string, unknown>;
+    const decoded = decodeEnvironmentTheme({ id: theme.id, ...parsed });
+    return decoded._tag === "Some" ? decoded.value : null;
+  } catch {
+    return null;
+  }
+}
 
 type Update = (change: (document: ManagedPolicyDocument) => ManagedPolicyDocument) => void;
-/** A change to some fields, where `undefined` removes one. */
-type FieldPatch<A> = { readonly [K in keyof A]?: A[K] | undefined };
 
 const SURFACE_LABELS = {
   git: {
@@ -69,53 +88,21 @@ const SURFACE_LABELS = {
     title: msg("Settled threads shelf"),
     detail: msg("Settled threads stay searchable and can still be opened."),
   },
+  connect: {
+    title: msg("T3 Connect"),
+    detail: msg("Connect onboarding and account server management."),
+  },
+  t3Chat: {
+    title: msg("T3 Chat"),
+    detail: msg("The T3 Chat account link tab."),
+  },
+  mobileClients: {
+    title: msg("Mobile clients"),
+    detail: msg("The mobile clients tab in the account menu."),
+  },
 } satisfies Record<UiSurface, { readonly title: string; readonly detail: string }>;
 
 const UNSET = "__unset";
-
-const compactSection = <T extends Record<string, unknown>>(
-  current: T | undefined,
-  patch: FieldPatch<T>,
-): T | undefined => {
-  const entries = Object.entries({ ...current, ...patch }).filter(
-    ([, value]) => value !== undefined,
-  );
-  return entries.length === 0 ? undefined : (Object.fromEntries(entries) as T);
-};
-
-const withUi = (
-  document: ManagedPolicyDocument,
-  patch: FieldPatch<ManagedPolicyUi>,
-): ManagedPolicyDocument => {
-  const ui = compactSection(document.ui, patch);
-  const { ui: _old, ...rest } = document;
-  return ui === undefined ? rest : { ...rest, ui };
-};
-
-const withLimits = (
-  document: ManagedPolicyDocument,
-  patch: FieldPatch<ManagedPolicyLimits>,
-): ManagedPolicyDocument => {
-  const limits = compactSection(document.limits, patch);
-  const { limits: _old, ...rest } = document;
-  return limits === undefined ? rest : { ...rest, limits };
-};
-
-/** Pins `driver` to `instance`, or unpins it with `undefined`. */
-const withProviderInstance = (
-  document: ManagedPolicyDocument,
-  driver: string,
-  instance: ManagedProviderInstance | undefined,
-) => {
-  const { [driver]: _removed, ...others }: Readonly<Record<string, ManagedProviderInstance>> =
-    document.limits?.providers?.instances ?? {};
-  const instances = instance === undefined ? others : { ...others, [driver]: instance };
-  const { instances: _old, ...providers } = document.limits?.providers ?? {};
-  const next = Object.keys(instances).length === 0 ? providers : { ...providers, instances };
-  return withLimits(document, {
-    providers: Object.keys(next).length === 0 ? undefined : next,
-  });
-};
 
 /** Policy parts with no upstream Settings row: look, limits, provider pins, history. */
 export function CompanyPolicyPage(): ReactNode {
@@ -139,6 +126,7 @@ export function CompanyPolicyPage(): ReactNode {
       <LookSection document={document} update={update} />
       <HiddenSurfacesSection document={document} update={update} />
       <LimitsSection document={document} update={update} />
+      <AllowedProvidersSection document={document} update={update} />
       <ProviderPinsSection document={document} update={update} />
       <HistorySection entries={session.saved.auditEntries} />
     </SettingsPageContainer>
@@ -199,6 +187,12 @@ function LookSection(props: { document: ManagedPolicyDocument; update: Update })
   const { document, update } = props;
   const ui = document.ui ?? {};
   const environmentThemes = useEnvironmentThemeDefinitions();
+  const customThemes = useCustomThemes();
+  const publishableThemes = [...customThemes, ...environmentThemes].filter(
+    (candidate, index, list) =>
+      list.findIndex((other) => other.id === candidate.id) === index &&
+      toPolicyEnvironmentTheme(candidate) !== null,
+  );
   const theme = policyEntry(document, { scope: "server", key: "defaultTheme" });
   const currentThemeId = typeof theme?.value === "string" ? theme.value : null;
   const seenThemeIds = new Set<string>();
@@ -360,6 +354,37 @@ function LookSection(props: { document: ManagedPolicyDocument; update: Update })
           </div>
         }
       />
+      {publishableThemes.length > 0 ? (
+        <SettingsRow
+          title={gt`Publish as company theme`}
+          description={gt`Embed a theme from the Theme Editor into the company policy and lock it as the default.`}
+          control={
+            <Select
+              value={null}
+              onValueChange={(themeId) => {
+                if (!themeId) return;
+                const selected = publishableThemes.find((candidate) => candidate.id === themeId);
+                if (selected === undefined) return;
+                const encoded = toPolicyEnvironmentTheme(selected);
+                if (encoded !== null) {
+                  update((doc) => withPublishedTheme(doc, encoded));
+                }
+              }}
+            >
+              <SelectTrigger size="sm" aria-label={gt`Publish as company theme`}>
+                <SelectValue>{() => gt`Choose a theme…`}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                {publishableThemes.map((candidate) => (
+                  <SelectItem key={candidate.id} value={candidate.id}>
+                    {candidate.label}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          }
+        />
+      ) : null}
       <SettingsRow
         title={gt`Thread order`}
         description={
@@ -519,6 +544,43 @@ function LimitsSection(props: { document: ManagedPolicyDocument; update: Update 
         gt`Webhook tasks`,
         gt`Off stops scheduled tasks and workflows from taking webhooks.`,
       )}
+    </SettingsSection>
+  );
+}
+
+function AllowedProvidersSection(props: { document: ManagedPolicyDocument; update: Update }) {
+  const gt = useGT();
+  const allowedDrivers = props.document.limits?.providers?.allowedDrivers;
+  const allDrivers = providerClients.definitions.map((definition) => definition.driverKind);
+  return (
+    <SettingsSection
+      title={gt`Allowed providers`}
+      description={gt`Only enabled providers can run in this organization. Turn off providers you do not route through your gateway.`}
+    >
+      {providerClients.definitions.map((definition) => {
+        const allowed =
+          allowedDrivers === undefined || allowedDrivers.includes(definition.driverKind);
+        const isLastAllowed =
+          allowed && allowedDrivers !== undefined && allowedDrivers.length === 1;
+        return (
+          <SettingsRow
+            key={definition.driverKind}
+            title={definition.label}
+            control={
+              <Switch
+                aria-label={gt`Allow ${{ provider: definition.label }}`}
+                checked={allowed}
+                disabled={isLastAllowed}
+                onCheckedChange={(checked) =>
+                  props.update((doc) =>
+                    toggleAllowedDriver(doc, definition.driverKind, checked, allDrivers),
+                  )
+                }
+              />
+            }
+          />
+        );
+      })}
     </SettingsSection>
   );
 }

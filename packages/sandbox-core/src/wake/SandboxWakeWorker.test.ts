@@ -213,7 +213,12 @@ const makeEnsureHarness = (options: {
 };
 
 describe("SandboxWakeWorker.ensureSandbox", () => {
-  const unlinked = { userId: USER_ID, linked: false, linkGrant: GRANT } as const;
+  const unlinked = {
+    userId: USER_ID,
+    orgId: "org_acme",
+    linked: false,
+    linkGrant: GRANT,
+  } as const;
 
   it.effect("creates the account's sandbox when it has none and links it with the grant", () =>
     Effect.gen(function* () {

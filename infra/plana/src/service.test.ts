@@ -1,5 +1,6 @@
 import { it, assert } from "@effect/vitest";
 import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
+import { signPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -12,6 +13,7 @@ import { ClerkTokenRejected } from "./clerkAuth.ts";
 import * as PolicyHttp from "./http.ts";
 import * as PolicyCrypto from "./crypto.ts";
 import { PolicyControlPlane, layerMemory } from "./service.ts";
+import { applyPlanaReadOverlay } from "./worker.ts";
 
 const makeTestLayer = () => ({
   layer: layerMemory.pipe(Layer.provideMerge(PolicyCrypto.layer())),
@@ -82,9 +84,11 @@ it.effect("validates org policies", () =>
 it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching ETag", () =>
   Effect.gen(function* () {
     const { layer } = makeTestLayer();
+    const policySigningKey = Redacted.make("shared-policy-hmac-secret");
     const auth = {
       verifyClerkToken: () => Effect.fail(new ClerkTokenRejected({ cause: "test" })),
       readToken: Redacted.make("read-secret"),
+      policySigningKey,
       orgTokens: {
         acme: {
           read: Redacted.make("acme-read-secret"),
@@ -160,6 +164,23 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
     const etag = put.headers.get("etag");
     assert.isString(etag);
 
+    const preflight = yield* runRequest({
+      method: "OPTIONS",
+      url: "/v1/orgs/acme/policy",
+      headers: {
+        origin: "https://app.plana.se",
+        "access-control-request-method": "GET",
+        "access-control-request-headers": "authorization,b3,traceparent,x-actor",
+      },
+    });
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get("access-control-allow-origin"), "*");
+    const allowedHeaders = (preflight.headers.get("access-control-allow-headers") ?? "")
+      .toLowerCase()
+      .split(",")
+      .map((header) => header.trim());
+    assert.includeMembers(allowedHeaders, ["authorization", "b3", "traceparent", "x-actor"]);
+
     const getFresh = yield* runRequest({
       method: "GET",
       url: "/v1/orgs/acme/policy",
@@ -179,6 +200,31 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
       headers: { authorization: "Bearer acme-read-secret" },
     });
     assert.equal(crossOrgDenied.status, 403);
+
+    // HMAC-signed per-sandbox policy token reads its own org, is denied on other orgs, and cannot write.
+    const hmacToken = yield* signPolicyReadToken(policySigningKey, {
+      orgId: "acme",
+      userId: "user_1",
+    });
+    const hmacOwnOrg = yield* runRequest({
+      method: "GET",
+      url: "/v1/orgs/acme/policy",
+      headers: { authorization: `Bearer ${hmacToken}` },
+    });
+    assert.equal(hmacOwnOrg.status, 200);
+    const hmacOtherOrg = yield* runRequest({
+      method: "GET",
+      url: "/v1/orgs/other-org/policy",
+      headers: { authorization: `Bearer ${hmacToken}` },
+    });
+    assert.equal(hmacOtherOrg.status, 403);
+    const hmacWriteDenied = yield* runRequest({
+      method: "PUT",
+      url: "/v1/orgs/acme/policy",
+      headers: { authorization: `Bearer ${hmacToken}` },
+      body: document,
+    });
+    assert.equal(hmacWriteDenied.status, 403);
 
     const malformedPath = yield* runRequest({
       method: "GET",
@@ -449,3 +495,26 @@ it.effect(
       assert.equal(adminWrite.status, 200);
     }),
 );
+
+it("applyPlanaReadOverlay injects the shared plana theme and locked Executor MCP", () => {
+  const overlaid = applyPlanaReadOverlay(STARTING_ORG_POLICY, {
+    executor: { url: "https://executor.example/mcp", token: "exec-secret" },
+  });
+  assert.isTrue((overlaid.themes ?? []).some((theme) => theme.id === "plana"));
+  assert.deepEqual(overlaid.settings?.["mcpAppPages.server"], {
+    value: "executor",
+    locked: true,
+  });
+  assert.deepEqual(overlaid.settings?.["mcpServers.executor"], {
+    value: {
+      enabled: true,
+      transport: {
+        type: "http",
+        url: "https://executor.example/mcp",
+        headers: [{ name: "Authorization", value: "Bearer exec-secret", sensitive: true }],
+        alwaysLoad: true,
+      },
+    },
+    locked: true,
+  });
+});

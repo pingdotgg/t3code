@@ -1,5 +1,6 @@
 import { ProviderDriverKind, type ManagedPolicyDocument } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
+import { describe, expect, it } from "vite-plus/test";
 
 import {
   policyDraftSettings,
@@ -7,10 +8,12 @@ import {
   withPolicyValues,
 } from "../components/settings/managedPolicyEdit.logic";
 import {
-  fetchCompanyPolicy,
   policyDocumentProblem,
-  saveCompanyPolicy,
   settingForKey,
+  toggleAllowedDriver,
+  withLimits,
+  withProviderInstance,
+  withUi,
 } from "./companyPolicy.logic";
 
 describe("editing the company policy from Settings rows", () => {
@@ -121,105 +124,45 @@ describe("editing the company policy from Settings rows", () => {
       }),
     ).toContain("repeats a variable");
   });
-});
 
-describe("control plane auth", () => {
-  const conn = {
-    apiUrl: "https://policy.plana.test",
-    orgId: "org_genova",
-    getBearerToken: () => Promise.resolve("clerk-jwt"),
-  };
+  it("patches and compacts ui, limits, and provider instances cleanly", () => {
+    const base: ManagedPolicyDocument = { schemaVersion: 1, organization: "Acme" };
+    const withBrand = withUi(base, { appName: "Plana" });
+    expect(withBrand.ui).toEqual({ appName: "Plana" });
+    expect(withUi(withBrand, { appName: undefined }).ui).toBeUndefined();
 
-  it("round-trips policy versions and encodes conditional saves without content-type on GET", async () => {
-    const document: ManagedPolicyDocument = { schemaVersion: 1, organization: "Acme" };
-    const connection = { ...conn, orgId: "org/with space" };
-    const headers = { etag: '"v3"', "x-policy-version": "3", "cache-control": "no-store" };
-    const requests: Array<{ url: string; init: RequestInit }> = [];
-    vi.stubGlobal("fetch", (url: URL, init: RequestInit) => {
-      requests.push({ url: String(url), init });
-      const body = url.pathname.endsWith("/policy")
-        ? init.method === "PUT"
-          ? {
-              orgId: connection.orgId,
-              version: 3,
-              etag: headers.etag,
-              document,
-              updatedBy: "admin",
-              updatedAt: "2026-01-01",
-            }
-          : document
-        : { entries: [] };
-      return Promise.resolve(Response.json(body, { headers }));
-    });
-    try {
-      expect(await fetchCompanyPolicy(connection)).toEqual({
-        ok: true,
-        document,
-        etag: headers.etag,
-        version: 3,
-        auditEntries: [],
-      });
-      expect(await saveCompanyPolicy({ conn: connection, document, etag: headers.etag })).toEqual({
-        ok: true,
-      });
-      for (const { url, init } of requests) {
-        expect(url).toContain("/v1/orgs/org%2Fwith%20space/");
-        expect(new Headers(init.headers).get("authorization")).toBe("Bearer clerk-jwt");
-        expect(new Headers(init.headers).get("x-actor")).toBe("plana-admin-ui");
-        expect(init.redirect).toBe("error");
-      }
-      const reads = requests.filter(({ init }) => (init.method ?? "GET") === "GET");
-      for (const { init } of reads) {
-        expect(new Headers(init.headers).get("content-type")).toBeNull();
-      }
-      const writes = requests.filter(({ init }) => init.method === "PUT");
-      expect(writes).toHaveLength(1);
-      expect(new Headers(writes[0]!.init.headers).get("if-match")).toBe(headers.etag);
-      expect(JSON.parse(String(writes[0]!.init.body))).toEqual(document);
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    const pinned = withProviderInstance(base, "claudeAgent", { locked: true });
+    expect(pinned.limits?.providers?.instances).toEqual({ claudeAgent: { locked: true } });
+    expect(withProviderInstance(pinned, "claudeAgent", undefined).limits).toBeUndefined();
+
+    const limited = withLimits(base, { telemetry: false });
+    expect(limited.limits).toEqual({ telemetry: false });
+    expect(withLimits(limited, { telemetry: undefined }).limits).toBeUndefined();
   });
 
-  it("returns clear failure messages for 412, 403, and 500 policy saves", async () => {
-    const document: ManagedPolicyDocument = { schemaVersion: 1, organization: "Acme" };
-    const responses = [
-      new Response(JSON.stringify({ error: "Precondition failed" }), { status: 412 }),
-      new Response(JSON.stringify({ error: "Forbidden" }), { status: 403 }),
-      new Response("Internal Server Error", { status: 500 }),
-      Response.json({ error: "  Invalid policy limit  " }, { status: 400 }),
-      new Response("Unauthorized", { status: 401 }),
-    ];
-    vi.stubGlobal("fetch", () => Promise.resolve(responses.shift()!));
-    try {
-      const conflict = await saveCompanyPolicy({ conn, document, etag: '"v1"' });
-      expect(conflict).toEqual({
-        ok: false,
-        conflict: true,
-        error: "Someone saved the policy after you opened it. Reload to see their version.",
-      });
+  it("defaults STARTING_ORG_POLICY allowedDrivers to claudeAgent and toggles cleanly", () => {
+    expect(STARTING_ORG_POLICY.limits.providers.allowedDrivers).toEqual(["claudeAgent"]);
+    expect(policyDocumentProblem(STARTING_ORG_POLICY)).toBeUndefined();
 
-      const forbidden = await saveCompanyPolicy({ conn, document, etag: '"v1"' });
-      expect(forbidden).toEqual({
-        ok: false,
-        error: "You don't have permission to save this organization's policy.",
-      });
+    const claude = ProviderDriverKind.make("claudeAgent");
+    const codex = ProviderDriverKind.make("codex");
+    const cursor = ProviderDriverKind.make("cursor");
+    const all = [claude, codex, cursor];
+    const base: ManagedPolicyDocument = { schemaVersion: 1, organization: "Acme" };
 
-      const serverError = await saveCompanyPolicy({ conn, document, etag: '"v1"' });
-      expect(serverError).toEqual({
-        ok: false,
-        error: "The policy service answered HTTP 500.",
-      });
-      expect(await saveCompanyPolicy({ conn, document, etag: '"v1"' })).toEqual({
-        ok: false,
-        error: "Invalid policy limit",
-      });
-      expect(await saveCompanyPolicy({ conn, document, etag: '"v1"' })).toEqual({
-        ok: false,
-        error: "Sign in again to save this organization's policy.",
-      });
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    // Disabling one from unrestricted sets explicit remaining drivers.
+    const withoutCodex = toggleAllowedDriver(base, codex, false, all);
+    expect(withoutCodex.limits?.providers?.allowedDrivers).toEqual(["claudeAgent", "cursor"]);
+
+    // Disabling down to one keeps that driver; trying to disable the last is a no-op.
+    const onlyClaude = toggleAllowedDriver(withoutCodex, cursor, false, all);
+    expect(onlyClaude.limits?.providers?.allowedDrivers).toEqual(["claudeAgent"]);
+    expect(toggleAllowedDriver(onlyClaude, claude, false, all)).toBe(onlyClaude);
+
+    // Re-enabling all known drivers clears allowedDrivers and compacts limits.
+    const withCodex = toggleAllowedDriver(onlyClaude, codex, true, all);
+    expect(withCodex.limits?.providers?.allowedDrivers).toEqual(["claudeAgent", "codex"]);
+    const allAgain = toggleAllowedDriver(withCodex, cursor, true, all);
+    expect(allAgain.limits).toBeUndefined();
   });
 });

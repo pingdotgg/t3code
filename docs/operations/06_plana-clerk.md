@@ -59,14 +59,12 @@ All of these are in Infisical project `plana-policy`, in the stage's environment
 
 | Path            | Read by                 | Clerk-related keys                                                                                                                                          |
 | --------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/`             | the policy service      | `CLERK_SECRET_KEY`, `CLERK_JWT_AUDIENCE`, and `PLANA_POLICY_ORG_TOKENS` for the servers that poll their policy                                              |
+| `/`             | the policy service      | `CLERK_SECRET_KEY`, `CLERK_JWT_AUDIENCE`, `PLANA_POLICY_SIGNING_KEY` (HMAC-signed sandbox tokens), and optional legacy `PLANA_POLICY_ORG_TOKENS`            |
 | `/relay`        | the relay deploy        | `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `CLERK_JWT_AUDIENCE`, `CLERK_JWT_TEMPLATE`, `T3CODE_CLERK_CLI_OAUTH_CLIENT_ID`, `CLERK_WEBHOOK_SIGNING_SECRET` |
-| `/sandbox-wake` | the sandbox wake Worker | `T3CODE_CLERK_PUBLISHABLE_KEY`, `T3CODE_CLERK_JWT_TEMPLATE`, `T3CODE_CLERK_CLI_OAUTH_CLIENT_ID`, `PLANA_SANDBOX_ORG_ID`, `PLANA_SANDBOX_POLICY_TOKEN`       |
+| `/sandbox-wake` | the sandbox wake Worker | `T3CODE_CLERK_PUBLISHABLE_KEY`, `T3CODE_CLERK_JWT_TEMPLATE`, `T3CODE_CLERK_CLI_OAUTH_CLIENT_ID`, `PLANA_POLICY_SIGNING_KEY`                                 |
 | none            | the web build           | `VITE_CLERK_PUBLISHABLE_KEY`, `VITE_CLERK_JWT_TEMPLATE`, `VITE_CLERK_CLI_OAUTH_CLIENT_ID`, `VITE_T3CODE_RELAY_URL`, `VITE_PLANA_POLICY_URL`                 |
 
-Nothing reads `PLANA_POLICY_ADMIN_TOKEN` or `PLANA_POLICY_ALLOWED_ORIGINS` any more; delete them where they remain.
-
-`PLANA_SANDBOX_ORG_ID` is one value for every sandbox, so it fits one customer. A second customer needs the organization taken from the signed-in user instead.
+Nothing reads `PLANA_POLICY_ADMIN_TOKEN`, `PLANA_POLICY_ALLOWED_ORIGINS`, `PLANA_SANDBOX_ORG_ID`, or `PLANA_SANDBOX_POLICY_TOKEN` any more; delete them where they remain.
 
 ## Moving to the production instance
 

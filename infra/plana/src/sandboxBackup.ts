@@ -1,4 +1,5 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import type { SandboxBackupCredentials } from "@t3tools/contracts/sandbox";
 import { verifySandboxBackupToken } from "@t3tools/sandbox-core/bootstrap/sandboxBackup";
 import * as Alchemy from "alchemy";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
@@ -111,7 +112,11 @@ export const layer = SandboxBackupApi.make(
             headers: { allow: "GET" },
           });
         }
-        if (new URL(request.url, "http://localhost").pathname !== "/") {
+        const pathname = new URL(request.url, "http://localhost").pathname;
+        if (pathname === "/health") {
+          return HttpServerResponse.text("ok");
+        }
+        if (pathname !== "/") {
           return HttpServerResponse.text("not found", { status: 404 });
         }
         if (Option.isNone(tokenKey)) {
@@ -128,15 +133,15 @@ export const layer = SandboxBackupApi.make(
         const prefix = `${environmentId}/`;
         const now = yield* Clock.currentTimeMillis;
         const credentials = yield* mintPrefixCredentials(s3, prefix, now);
-        return yield* HttpServerResponse.json(
-          {
-            ...credentials,
-            Bucket: s3.bucketName,
-            Endpoint: s3.endpoint,
-            Prefix: prefix,
-          },
-          { headers: { "cache-control": "private, no-store" } },
-        );
+        const payload: SandboxBackupCredentials = {
+          ...credentials,
+          Bucket: s3.bucketName,
+          Endpoint: s3.endpoint,
+          Prefix: prefix,
+        };
+        return yield* HttpServerResponse.json(payload, {
+          headers: { "cache-control": "private, no-store" },
+        });
       }).pipe(Effect.provide(layerCrypto)),
     };
   }),

@@ -4,6 +4,7 @@ import * as Struct from "effect/Struct";
 import { CliArgsString, isNonBlank, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceEnvironmentVariableName } from "./providerInstance.ts";
 import { isRuntimeModeAbove, RuntimeMode } from "./providerPolicy.ts";
+import { EnvironmentTheme } from "./environmentTheme.ts";
 import { AntigravityAuthMethod } from "./settings.ts";
 
 /**
@@ -92,6 +93,9 @@ export const UiSurface = Schema.Literals([
   "workspaceDetails",
   "projectFilter",
   "settledShelf",
+  "connect",
+  "t3Chat",
+  "mobileClients",
 ]);
 export type UiSurface = typeof UiSurface.Type;
 
@@ -200,6 +204,8 @@ export const ManagedPolicyDocument = Schema.Struct({
   clientSettings: Schema.optionalKey(Schema.Record(Schema.String, ManagedPolicySetting)),
   limits: Schema.optionalKey(ManagedPolicyLimits),
   ui: Schema.optionalKey(ManagedPolicyUi),
+  /** Organization-published themes merged in memory alongside disk themes; policy wins by id. */
+  themes: Schema.optionalKey(Schema.Array(EnvironmentTheme)),
 });
 export type ManagedPolicyDocument = typeof ManagedPolicyDocument.Type;
 

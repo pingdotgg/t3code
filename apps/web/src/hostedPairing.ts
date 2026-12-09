@@ -2,7 +2,7 @@ import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import { isManualPairingAllowed } from "@t3tools/shared/planaConfig";
 import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@t3tools/shared/remote";
 
-import { resolvePolicyApiUrl } from "./plana/policyApiUrl";
+export { isManualPairingAllowed };
 
 export interface HostedPairingRequest {
   readonly host: string;
@@ -50,8 +50,11 @@ export function isHostedStaticApp(url?: URL): boolean {
   return hostedOrigin !== null && (url ?? new URL(window.location.href)).origin === hostedOrigin;
 }
 
-export function readHostedPairingRequest(url: URL = new URL(window.location.href)) {
-  if (!isManualPairingAllowed({ policyApiUrl: resolvePolicyApiUrl() })) {
+export function readHostedPairingRequest(
+  url: URL = new URL(window.location.href),
+  manualPairingAllowed: boolean = isManualPairingAllowed(),
+) {
+  if (!manualPairingAllowed) {
     return null;
   }
   const host = url.searchParams.get("host")?.trim() ?? "";
@@ -69,8 +72,11 @@ export function readHostedPairingRequest(url: URL = new URL(window.location.href
   } satisfies HostedPairingRequest;
 }
 
-export function hasHostedPairingRequest(url: URL = new URL(window.location.href)): boolean {
-  return readHostedPairingRequest(url) !== null;
+export function hasHostedPairingRequest(
+  url: URL = new URL(window.location.href),
+  manualPairingAllowed: boolean = isManualPairingAllowed(),
+): boolean {
+  return readHostedPairingRequest(url, manualPairingAllowed) !== null;
 }
 
 export function buildHostedPairingUrl(input: {

@@ -15,7 +15,9 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "./config.ts";
+import { PLANA_ENVIRONMENT_THEME } from "@t3tools/shared/planaTheme";
 import * as EnvironmentTheme from "./environmentTheme.ts";
+import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { ServerSettingsService } from "./serverSettings.ts";
 
 const encodeThemeFile = Schema.encodeSync(Schema.fromJsonString(EnvironmentThemeFile));
@@ -240,28 +242,39 @@ describe("environment theme", () => {
     );
   });
 
-  it.effect("publishes the bundled plana.json theme file as an environment theme", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const planaJson = yield* fs.readFileString(
-        path.resolve(import.meta.dirname, "../../../infra/plana/sandbox-image/themes/plana.json"),
-      );
-      yield* withEnvironmentThemes(
-        { "plana.json": planaJson },
-        Effect.gen(function* () {
-          const themes = yield* currentThemes;
-          assert.deepEqual(
-            themes.map((theme) => ({
-              id: theme.id,
-              name: theme.name,
-              appearance: theme.appearance,
-            })),
-            [{ id: "plana", name: "Plana", appearance: "light" }],
-          );
-          assert.equal(themes[0]?.colors?.success, "oklch(0.701913 0.15768 160.438)");
+  it.effect("merges policy themes in memory with disk themes (policy wins by id)", () =>
+    withEnvironmentThemes(
+      {
+        "plana.json": JSON.stringify({
+          version: 1,
+          name: "Disk Plana",
+          appearance: "dark",
+          colors: { canvas: "#000000" },
         }),
-      );
-    }).pipe(Effect.provide(NodeServices.layer)),
+      },
+      Effect.gen(function* () {
+        const themes = yield* currentThemes;
+        assert.deepEqual(
+          themes.map((theme) => ({
+            id: theme.id,
+            name: theme.name,
+            appearance: theme.appearance,
+          })),
+          [{ id: "plana", name: "Plana", appearance: "light" }],
+        );
+        assert.equal(themes[0]?.colors?.success, "oklch(0.701913 0.15768 160.438)");
+      }),
+    ).pipe(
+      Effect.provide(
+        Layer.merge(
+          ManagedPolicy.layerTest({
+            schemaVersion: 1,
+            organization: "Plana",
+            themes: [PLANA_ENVIRONMENT_THEME],
+          }),
+          NodeServices.layer,
+        ),
+      ),
+    ),
   );
 });

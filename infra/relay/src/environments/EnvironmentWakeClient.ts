@@ -1,5 +1,7 @@
 import {
   type EnvironmentWakeTarget,
+  type SandboxAccountRequest,
+  type SandboxBootPhase,
   type SandboxDeleteRequest,
   SandboxEnsureErrorReason as ContractSandboxEnsureErrorReason,
   type SandboxEnsureRequest,
@@ -25,6 +27,7 @@ export const SandboxEnsureErrorReason = Schema.Literals([
   "rpc_failed",
   "wake_failed",
   "deletion_lookup_failed",
+  "org_required",
 ]);
 export type SandboxEnsureErrorReason = typeof SandboxEnsureErrorReason.Type;
 
@@ -56,6 +59,12 @@ export interface EnvironmentWakeRpcClient {
   readonly deleteSandbox: (
     request: SandboxDeleteRequest,
   ) => Effect.Effect<void, SandboxEnsureRpcError | RpcClientError.RpcClientError>;
+  readonly probeBootPhase?: (
+    request: SandboxAccountRequest,
+  ) => Effect.Effect<
+    SandboxBootPhase | null,
+    SandboxEnsureRpcError | RpcClientError.RpcClientError
+  >;
 }
 
 /**
@@ -95,6 +104,7 @@ export class EnvironmentWakeClient extends Context.Service<
     readonly deleteSandbox: (
       request: SandboxDeleteRequest,
     ) => Effect.Effect<void, SandboxEnsureError>;
+    readonly probeBootPhase: (userId: string) => Effect.Effect<SandboxBootPhase | null>;
   }
 >()("t3code-relay/environments/EnvironmentWakeClient") {}
 
@@ -110,6 +120,7 @@ export const layerNoop = Layer.succeed(
     ),
     restartSandbox: Effect.fn("EnvironmentWakeClient.restartSandbox")(() => Effect.void),
     deleteSandbox: Effect.fn("EnvironmentWakeClient.deleteSandbox")(() => Effect.void),
+    probeBootPhase: Effect.fn("EnvironmentWakeClient.probeBootPhase")(() => Effect.succeed(null)),
   }),
 );
 
@@ -182,6 +193,13 @@ export const makeRpc = (client: EnvironmentWakeRpcClient): EnvironmentWakeClient
     ),
     deleteSandbox: Effect.fn("EnvironmentWakeClient.deleteSandbox")((request) =>
       callWorker(client.deleteSandbox(request), DELETE_SANDBOX_RPC_TIMEOUT),
+    ),
+    probeBootPhase: Effect.fn("EnvironmentWakeClient.probeBootPhase")((userId) =>
+      client.probeBootPhase === undefined
+        ? Effect.succeed(null)
+        : callWorker(client.probeBootPhase({ userId }), KEEP_SANDBOX_AWAKE_RPC_TIMEOUT).pipe(
+            Effect.orElseSucceed(() => null),
+          ),
     ),
   });
 

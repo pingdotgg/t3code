@@ -15,7 +15,6 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
-import { orgPolicyPath } from "@t3tools/shared/planaPolicyApi";
 import { makeDeleteBackup } from "./sandboxBackupDeletion.ts";
 import { PlanaSandboxBackups, SandboxBackupApi } from "./sandboxBackup.ts";
 import { PlanaSandboxImage } from "./sandboxImage.ts";
@@ -26,8 +25,6 @@ const SANDBOX_ENV_NAMES = [
   "T3CODE_CLERK_JWT_TEMPLATE",
   "T3CODE_CLERK_CLI_OAUTH_CLIENT_ID",
   "T3CODE_HOSTED_APP_URL",
-  "T3CODE_WORKSPACE_MCP_TOKEN",
-  "PLANA_EXECUTOR_MCP_URL",
   // The sandbox runs as root; Claude Code allows full-access mode there only with this set.
   "IS_SANDBOX",
 ] as const;
@@ -35,8 +32,7 @@ const SANDBOX_ENV_NAMES = [
 /**
  * Creates an account's sandbox on sign-in when `PLANA_SANDBOX_PROVISIONING` is `on` and
  * `T3CODE_RELAY_URL` names the relay the sandbox links to. Otherwise the worker creates and wakes
- * nothing. Every sandbox it creates polls `PLANA_SANDBOX_ORG_ID`'s policy from the PlanaPolicy
- * Worker of this stage, whose URL resolves at runtime.
+ * nothing. Sandboxes fetch their account's selected organization policy through the relay.
  */
 const makeProvisionerLayer = Effect.fn("SandboxWake.makeProvisionerLayer")(function* (
   sandboxes: DaytonaSandboxProvisioner.DaytonaSandboxes,
@@ -51,24 +47,6 @@ const makeProvisionerLayer = Effect.fn("SandboxWake.makeProvisionerLayer")(funct
       "PLANA_SANDBOX_PROVISIONING is on, so set T3CODE_RELAY_URL (the relay URL new sandboxes link to)",
     );
   }
-  // Single-tenant deployment: every provisioned sandbox joins PLANA_SANDBOX_ORG_ID until the relay
-  // passes per-user org identity in ensureSandbox.
-  const orgId = yield* Config.option(Config.NonEmptyString("PLANA_SANDBOX_ORG_ID"));
-  // The org's read token from PLANA_POLICY_ORG_TOKENS, never PLANA_POLICY_READ_TOKEN, which
-  // reads every org's policy.
-  const policyToken = Option.filter(
-    yield* Config.option(Config.Redacted("PLANA_SANDBOX_POLICY_TOKEN")),
-    (value) => Redacted.value(value).trim().length > 0,
-  );
-  if (Option.isNone(orgId) || Option.isNone(policyToken)) {
-    return yield* Effect.die(
-      "PLANA_SANDBOX_PROVISIONING is on, so set PLANA_SANDBOX_ORG_ID and PLANA_SANDBOX_POLICY_TOKEN (that org's read token from PLANA_POLICY_ORG_TOKENS); without them new sandboxes would run unmanaged",
-    );
-  }
-  // Read when a request builds the provisioner: the plan phase has no deployed URL or name to give.
-  const policyApiUrl = yield* (yield* Cloudflare.Worker.ref("PlanaPolicyApi", {
-    stack: "PlanaPolicy",
-  })).url;
   const backupKey = Option.filter(
     yield* Config.option(Config.Redacted("PLANA_SANDBOX_BACKUP_KEY")),
     (value) => Redacted.value(value).trim().length > 0,
@@ -80,7 +58,9 @@ const makeProvisionerLayer = Effect.fn("SandboxWake.makeProvisionerLayer")(funct
   }
   const backupApiUrl = yield* (yield* Cloudflare.Worker.ref(SandboxBackupApi)).url;
   const env: Record<string, string> = {
-    T3CODE_POLICY_TOKEN: Redacted.value(policyToken.value),
+    // Sandboxes fetch org policy through the relay's GET /v1/host/policy using their existing
+    // relay credential, so org switches and secret rotations apply live without frozen env vars.
+    T3CODE_RELAY_POLICY: "1",
   };
   for (const name of SANDBOX_ENV_NAMES) {
     const value = yield* Config.option(Config.Redacted(name));
@@ -90,12 +70,6 @@ const makeProvisionerLayer = Effect.fn("SandboxWake.makeProvisionerLayer")(funct
   }
   return Layer.unwrap(
     Effect.gen(function* () {
-      const baseUrl = yield* policyApiUrl;
-      if (baseUrl === undefined) {
-        return yield* Effect.die(
-          "The PlanaPolicy Worker of this stage has no URL; deploy PlanaPolicy first",
-        );
-      }
       const credentialsUrl = yield* backupApiUrl;
       if (Option.isSome(backupKey) && credentialsUrl === undefined) {
         yield* Effect.logWarning(
@@ -104,12 +78,8 @@ const makeProvisionerLayer = Effect.fn("SandboxWake.makeProvisionerLayer")(funct
       }
       return DaytonaSandboxProvisioner.layerProvisioner({
         sandboxes,
-        orgId: orgId.value,
         relayUrl: relayUrl.value,
-        env: {
-          ...env,
-          T3CODE_POLICY_URL: new URL(orgPolicyPath(orgId.value), baseUrl).href,
-        },
+        env,
         ...(Option.isSome(backupKey) && credentialsUrl !== undefined
           ? { backup: { credentialsUrl, key: backupKey.value } }
           : {}),

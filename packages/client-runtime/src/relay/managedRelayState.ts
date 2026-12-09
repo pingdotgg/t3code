@@ -257,14 +257,6 @@ export const unlinkManagedRelayT3Chat = Effect.fn("clientRuntime.managedRelaySes
 );
 
 /** Creates or wakes the signed-in account's own cloud sandbox and says what it still needs. */
-export const ensureManagedRelaySandbox = Effect.fn(
-  "clientRuntime.managedRelaySession.ensureSandbox",
-)(function* (registry: AtomRegistry.AtomRegistry, input: { readonly accountId: string }) {
-  const clerkToken = yield* requireSessionClerkToken(registry, input.accountId, "ensure-sandbox");
-  const relay = yield* ManagedRelay.ManagedRelayClient;
-  return yield* relay.ensureSandbox({ clerkToken });
-});
-
 export type HostRequestDecision = "approve" | "reject";
 
 /**

@@ -3156,6 +3156,7 @@ function claudeHttpMcpServer(transport: Extract<ResolvedMcpServer["transport"], 
     type: "http" as const,
     url: transport.url,
     headers: mcpServerVariableRecord(transport.headers),
+    ...(transport.alwaysLoad === true ? { alwaysLoad: true } : {}),
     ...(oauth === undefined
       ? {}
       : {

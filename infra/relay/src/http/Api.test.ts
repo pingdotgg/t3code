@@ -188,6 +188,7 @@ describe("sandbox ensure", () => {
   const ensureAs = (input: {
     readonly linkedEnvironmentIds?: ReadonlyArray<string>;
     readonly deletionPending?: boolean;
+    readonly orgId?: string | null;
     readonly sandboxWake?: Partial<SandboxWake.SandboxWake["Service"]>;
   }) => {
     const layerHandlers = RelayHttpApi.layerClientApi.pipe(
@@ -253,6 +254,7 @@ describe("sandbox ensure", () => {
             Effect.provideService(effect, RelayClientPrincipal, {
               userId: "user-1",
               token: "test-token",
+              ...(input.orgId === null ? {} : { orgId: input.orgId ?? "org_acme" }),
             }),
         }),
       ),
@@ -346,9 +348,21 @@ describe("sandbox ensure", () => {
       ).toEqual({ status: 200, body: starting });
       const linkGrant = `grant:user-1:${environmentId}`;
       expect(seen).toEqual([
-        { userId: "user-1", linkGrant },
-        { userId: "user-1", linkGrant },
+        { userId: "user-1", orgId: "org_acme", linkGrant },
+        { userId: "user-1", orgId: "org_acme", linkGrant },
       ]);
+    }),
+  );
+
+  it.effect("rejects unlinked sandbox ensure when the Clerk token carries no org_id", () =>
+    Effect.gen(function* () {
+      const seen: Array<unknown> = [];
+      const response = yield* ensureAs({
+        orgId: null,
+        sandboxWake: recordingEnsureUnlinked(seen, Effect.die("must not ensure without orgId")),
+      });
+      expect(response.status).toBe(401);
+      expect(seen).toEqual([]);
     }),
   );
 

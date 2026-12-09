@@ -1,7 +1,9 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -564,45 +566,166 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
       );
     }),
   );
-  it.effect("starts unmanaged while the org's remote policy is missing or unreachable", () =>
-    Effect.gen(function* () {
-      let reply: "unreachable" | "missing" | "outage" | ManagedPolicyDocument = "unreachable";
-      const fetchStub: typeof globalThis.fetch = async () => {
-        if (reply === "unreachable") throw new TypeError("fetch failed");
-        if (reply === "missing") return new Response(null, { status: 404 });
-        if (reply === "outage") return new Response("Bad gateway", { status: 502 });
-        return Response.json(reply, { headers: { etag: '"v1"' } });
-      };
-      const remote = (startWith: typeof reply) => {
-        reply = startWith;
-        return Effect.service(ManagedPolicy.ManagedPolicy).pipe(
-          Effect.provide(
-            ManagedPolicy.layerFromSource.pipe(
-              Layer.provide(
-                Layer.succeed(
-                  ManagedPolicy.PolicySource,
-                  ManagedPolicy.makeRemotePolicySource({
-                    url: "https://policy.example/v1/orgs/acme/policy",
-                  }),
-                ),
-              ),
+  it.effect(
+    "starts unmanaged on boot 404, reloads limits.providers and maxRuntimeMode live, and pins boot-only limits",
+    () =>
+      Effect.gen(function* () {
+        let reply: "missing" | ManagedPolicyDocument = "missing";
+        const fetchStub: typeof globalThis.fetch = async () => {
+          if (reply === "missing") return new Response(null, { status: 404 });
+          return Response.json(reply, { headers: { etag: '"v1"' } });
+        };
+        const remoteLayer = ManagedPolicy.layerFromSource.pipe(
+          Layer.provide(
+            Layer.effect(
+              ManagedPolicy.PolicySource,
+              ManagedPolicy.makeRemotePolicySource({
+                url: "https://policy.example/v1/orgs/acme/policy",
+              }),
             ),
           ),
-          Effect.provideService(FetchHttpClient.Fetch, fetchStub),
+          Layer.provide(FetchHttpClient.layer),
+          Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetchStub)),
         );
-      };
 
-      for (const startWith of ["missing", "outage"] as const) {
-        assert.strictEqual((yield* remote(startWith)).summary, undefined);
-      }
+        const policy = yield* Effect.service(ManagedPolicy.ManagedPolicy).pipe(
+          Effect.provide(remoteLayer),
+        );
+        assert.strictEqual(policy.summary, undefined);
 
-      const policy = yield* remote("unreachable");
-      assert.strictEqual(policy.summary, undefined);
+        // Recovering after a 404 boot applies live UI, settings, maxRuntimeMode, and providers,
+        // while boot-only limits (like telemetry) remain pinned until restart.
+        reply = {
+          schemaVersion: 1,
+          organization: "Acme",
+          ui: { shell: "plana", hidden: ["git"] },
+          clientSettings: { language: { value: "sv", locked: true } },
+          limits: {
+            telemetry: false,
+            maxRuntimeMode: "approval-required",
+            providers: {
+              allowedDrivers: [ProviderDriverKind.make("claudeAgent")],
+            },
+          },
+        };
+        yield* policy.reload;
+        assert.deepEqual(policy.summary?.ui, { shell: "plana", hidden: ["git"] });
+        assert.deepEqual(policy.summary?.clientSettings, {
+          language: { value: "sv", locked: true },
+        });
+        assert.strictEqual(policy.summary?.limits?.maxRuntimeMode, "approval-required");
+        assert.deepEqual(policy.summary?.limits?.providers?.allowedDrivers, [
+          ProviderDriverKind.make("claudeAgent"),
+        ]);
+        assert.strictEqual(policy.document?.limits?.telemetry, undefined);
+      }).pipe(Effect.scoped),
+  );
 
-      reply = {
+  it.effect(
+    "falls back to persisted cache on boot outage and fails closed after bounded retries without cache",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const dir = yield* fs.makeTempDirectoryScoped();
+        const cachePath = `${dir}/managed-policy-cache.json`;
+
+        // First boot outage without cache: retries boundedly and fails cleanly.
+        let outageAttempts = 0;
+        const failingLayer = ManagedPolicy.layerFromSource.pipe(
+          Layer.provide(
+            Layer.effect(
+              ManagedPolicy.PolicySource,
+              ManagedPolicy.makeRemotePolicySource({
+                url: "https://policy.example/v1/orgs/acme/policy",
+                cachePath,
+                bootRetries: 2,
+                bootRetryDelay: 0,
+              }),
+            ),
+          ),
+          Layer.provide(FetchHttpClient.layer),
+          Layer.provide(
+            Layer.succeed(FetchHttpClient.Fetch, async () => {
+              outageAttempts += 1;
+              return new Response("Bad gateway", { status: 502 });
+            }),
+          ),
+        );
+        const bootError = yield* Effect.service(ManagedPolicy.ManagedPolicy).pipe(
+          Effect.provide(failingLayer),
+          Effect.flip,
+        );
+        assert.strictEqual(outageAttempts, 3);
+        assert.include(bootError.reason, "HTTP 502");
+
+        // Successful load persists the cache to disk.
+        const initialDoc: ManagedPolicyDocument = {
+          schemaVersion: 1,
+          organization: "Acme",
+          limits: {
+            maxRuntimeMode: "auto-accept-edits",
+            providers: { allowedDrivers: [ProviderDriverKind.make("claudeAgent")] },
+          },
+        };
+        const seedLayer = ManagedPolicy.layerFromSource.pipe(
+          Layer.provide(
+            Layer.effect(
+              ManagedPolicy.PolicySource,
+              ManagedPolicy.makeRemotePolicySource({
+                url: "https://policy.example/v1/orgs/acme/policy",
+                cachePath,
+                bootRetries: 1,
+                bootRetryDelay: 0,
+              }),
+            ),
+          ),
+          Layer.provide(FetchHttpClient.layer),
+          Layer.provide(
+            Layer.succeed(FetchHttpClient.Fetch, async () =>
+              Response.json(initialDoc, { headers: { etag: '"v1"' } }),
+            ),
+          ),
+        );
+        const seeded = yield* Effect.service(ManagedPolicy.ManagedPolicy).pipe(
+          Effect.provide(seedLayer),
+        );
+        assert.strictEqual(seeded.summary?.limits?.maxRuntimeMode, "auto-accept-edits");
+
+        // Subsequent boot during outage falls back to the persisted cache.
+        const fallbackLayer = ManagedPolicy.layerFromSource.pipe(
+          Layer.provide(
+            Layer.effect(
+              ManagedPolicy.PolicySource,
+              ManagedPolicy.makeRemotePolicySource({
+                url: "https://policy.example/v1/orgs/acme/policy",
+                cachePath,
+                bootRetries: 1,
+                bootRetryDelay: 0,
+              }),
+            ),
+          ),
+          Layer.provide(FetchHttpClient.layer),
+          Layer.provide(
+            Layer.succeed(FetchHttpClient.Fetch, async () => {
+              throw new TypeError("fetch failed");
+            }),
+          ),
+        );
+        const recovered = yield* Effect.service(ManagedPolicy.ManagedPolicy).pipe(
+          Effect.provide(fallbackLayer),
+        );
+        assert.strictEqual(recovered.summary?.organization, "Acme");
+        assert.strictEqual(recovered.summary?.limits?.maxRuntimeMode, "auto-accept-edits");
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps the last valid remote policy active on a mid-run 404 or outage", () =>
+    Effect.gen(function* () {
+      let reply: "unreachable" | "missing" | ManagedPolicyDocument = {
         schemaVersion: 1,
         organization: "Acme",
         ui: { shell: "plana", hidden: ["git"] },
+        clientSettings: { language: { value: "sv", locked: true } },
         limits: {
           maxRuntimeMode: "approval-required",
           providers: {
@@ -610,40 +733,101 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
           },
         },
       };
-      yield* policy.reload.pipe(Effect.provideService(FetchHttpClient.Fetch, fetchStub));
-      assert.deepEqual(policy.summary?.ui, { shell: "plana", hidden: ["git"] });
-      assert.strictEqual(policy.summary?.limits?.maxRuntimeMode, "approval-required");
-      assert.deepEqual(policy.summary?.limits?.providers?.allowedDrivers, [
-        ProviderDriverKind.make("claudeAgent"),
-      ]);
-
-      // Subsequent mid-flight limits changes stay pinned to the first recovered policy's limits.
-      reply = {
-        schemaVersion: 1,
-        organization: "Acme",
-        ui: { shell: "plana", hidden: ["git", "dev"] },
-        limits: {
-          maxRuntimeMode: "full-access",
-          providers: {
-            allowedDrivers: [ProviderDriverKind.make("codex")],
-          },
-        },
+      const fetchStub: typeof globalThis.fetch = async () => {
+        if (reply === "unreachable") throw new TypeError("fetch failed");
+        if (reply === "missing") return new Response(null, { status: 404 });
+        return Response.json(reply, { headers: { etag: '"v1"' } });
       };
-      yield* policy.reload.pipe(Effect.provideService(FetchHttpClient.Fetch, fetchStub));
-      assert.deepEqual(policy.summary?.ui, { shell: "plana", hidden: ["git", "dev"] });
-      assert.strictEqual(policy.summary?.limits?.maxRuntimeMode, "approval-required");
-      assert.deepEqual(policy.summary?.limits?.providers?.allowedDrivers, [
-        ProviderDriverKind.make("claudeAgent"),
-      ]);
-
-      // Once the policy applied, an outage keeps it instead of dropping to unmanaged.
-      reply = "unreachable";
-      yield* policy.reload.pipe(
-        Effect.provideService(FetchHttpClient.Fetch, fetchStub),
-        Effect.flip,
+      const remoteLayer = ManagedPolicy.layerFromSource.pipe(
+        Layer.provide(
+          Layer.effect(
+            ManagedPolicy.PolicySource,
+            ManagedPolicy.makeRemotePolicySource({
+              url: "https://policy.example/v1/orgs/acme/policy",
+            }),
+          ),
+        ),
+        Layer.provide(FetchHttpClient.layer),
+        Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetchStub)),
       );
-      assert.deepEqual(policy.summary?.ui, { shell: "plana", hidden: ["git", "dev"] });
-      assert.strictEqual(policy.summary?.limits?.maxRuntimeMode, "approval-required");
+
+      yield* Effect.gen(function* () {
+        const policy = yield* ManagedPolicy.ManagedPolicy;
+        assert.deepEqual(policy.summary?.ui, { shell: "plana", hidden: ["git"] });
+        assert.strictEqual(policy.summary?.limits?.maxRuntimeMode, "approval-required");
+
+        // A mid-run 404 after a previously valid policy must fail as unavailable and keep
+        // active locks, UI, and startup limits intact instead of dropping to unmanaged.
+        reply = "missing";
+        yield* policy.reload.pipe(Effect.flip);
+        assert.deepEqual(policy.summary?.ui, { shell: "plana", hidden: ["git"] });
+        assert.deepEqual(policy.summary?.clientSettings, {
+          language: { value: "sv", locked: true },
+        });
+        assert.strictEqual(policy.summary?.limits?.maxRuntimeMode, "approval-required");
+
+        // A mid-run outage also preserves the last valid policy.
+        reply = "unreachable";
+        yield* policy.reload.pipe(Effect.flip);
+        assert.deepEqual(policy.summary?.ui, { shell: "plana", hidden: ["git"] });
+        assert.strictEqual(policy.summary?.limits?.maxRuntimeMode, "approval-required");
+      }).pipe(Effect.provide(remoteLayer));
     }).pipe(Effect.scoped),
+  );
+
+  it.effect("serializes concurrent reload calls", () =>
+    Effect.gen(function* () {
+      const readCount = yield* Ref.make(0);
+      const inFlight = yield* Ref.make(0);
+      const maxInFlight = yield* Ref.make(0);
+      const firstReloadStarted = yield* Deferred.make<void>();
+      const releaseFirstReload = yield* Deferred.make<void>();
+
+      const sourceLayer = Layer.succeed(
+        ManagedPolicy.PolicySource,
+        ManagedPolicy.PolicySource.of({
+          read: Effect.gen(function* () {
+            const count = yield* Ref.updateAndGet(readCount, (n) => n + 1);
+            if (count === 1) {
+              return {
+                path: "/live",
+                document: { schemaVersion: 1, organization: "Acme", ui: { hidden: [] } },
+              };
+            }
+            const active = yield* Ref.updateAndGet(inFlight, (n) => n + 1);
+            yield* Ref.update(maxInFlight, (max) => Math.max(max, active));
+            if (count === 2) {
+              yield* Deferred.succeed(firstReloadStarted, undefined);
+              yield* Deferred.await(releaseFirstReload);
+            }
+            yield* Ref.update(inFlight, (n) => n - 1);
+            return {
+              path: "/live",
+              document: {
+                schemaVersion: 1,
+                organization: "Acme",
+                ui: { hidden: count === 2 ? ["git"] : ["git", "dev"] },
+              },
+            };
+          }),
+        }),
+      );
+
+      yield* Effect.gen(function* () {
+        const policy = yield* ManagedPolicy.ManagedPolicy;
+        const first = yield* Effect.forkChild(policy.reload);
+        yield* Deferred.await(firstReloadStarted);
+        const second = yield* Effect.forkChild(policy.reload);
+        yield* Effect.yieldNow;
+        yield* Deferred.succeed(releaseFirstReload, undefined);
+        yield* Fiber.join(first);
+        yield* Fiber.join(second);
+        assert.strictEqual(yield* Ref.get(maxInFlight), 1);
+        assert.deepEqual(policy.summary?.ui, { hidden: ["git", "dev"] });
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(ManagedPolicy.layerFromSource.pipe(Layer.provide(sourceLayer))),
+      );
+    }),
   );
 });

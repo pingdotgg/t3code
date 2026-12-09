@@ -1,9 +1,15 @@
 import { normalizeSecureRelayUrl } from "./relayUrl.ts";
 
-export interface PlanaClientCapabilitiesInput {
-  /** Normalized `VITE_PLANA_POLICY_URL` origin, or null/empty when not a Plana hosted build. */
-  readonly policyApiUrl?: string | null | undefined;
-}
+/**
+ * Product-wide Plana capabilities that apply before authentication (independent of org policy).
+ * Change these defaults here rather than wiring `.env` flags for permanent product choices.
+ */
+export const PLANA_PRODUCT_CONFIG = {
+  /** Manual `/pair?host=...` and manual remote-link pairing are disabled by default in Plana. */
+  manualPairing: false,
+  /** Relay-provisioned sandboxes do not serve web UI HTML directly by default. */
+  directWebUiOnProvisionedSandbox: false,
+} as const;
 
 export interface PlanaServerCapabilitiesInput {
   /** `T3CODE_ENVIRONMENT_ID` set on relay-provisioned sandboxes. */
@@ -18,21 +24,24 @@ const nonEmpty = (value: string | null | undefined): string | null => {
 };
 
 /**
- * Manual `/pair?host=...` and manual remote-link pairing are disabled in Plana hosted builds,
- * where users sign in with Clerk and reach their environments through the relay.
+ * Whether manual `/pair?host=...` and manual remote-link pairing are allowed.
+ * Defaults to `PLANA_PRODUCT_CONFIG.manualPairing` (`false`); tests may pass an explicit override.
  */
-export function isManualPairingAllowed(input: PlanaClientCapabilitiesInput): boolean {
-  return nonEmpty(input.policyApiUrl) === null;
+export function isManualPairingAllowed(override?: boolean): boolean {
+  return override ?? PLANA_PRODUCT_CONFIG.manualPairing;
 }
 
 /**
- * Relay-provisioned Plana sandboxes with a configured hosted app URL are API/relay backends only
- * and do not serve the web app HTML directly.
+ * Whether a server should serve the web app HTML directly.
+ * Relay-provisioned sandboxes (`T3CODE_ENVIRONMENT_ID` set) follow
+ * `PLANA_PRODUCT_CONFIG.directWebUiOnProvisionedSandbox` (`false`); local/self-hosted servers keep
+ * serving HTML normally.
  */
 export function isDirectWebUiAllowed(input: PlanaServerCapabilitiesInput): boolean {
-  return (
-    nonEmpty(input.provisionedEnvironmentId) === null || directWebUiRedirectUrl(input) === null
-  );
+  if (nonEmpty(input.provisionedEnvironmentId) === null) {
+    return true;
+  }
+  return PLANA_PRODUCT_CONFIG.directWebUiOnProvisionedSandbox;
 }
 
 /**

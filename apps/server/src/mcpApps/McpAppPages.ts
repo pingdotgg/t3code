@@ -8,6 +8,7 @@ import {
   type McpAppPageOpened,
   type McpAppPageRow,
   type McpAppPagesApp,
+  type McpAppPagesChangedEvent,
   type McpAppPagesState,
   type McpServerConfig,
   type ResolvedMcpServer,
@@ -23,9 +24,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
+import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as RcRef from "effect/RcRef";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { McpClient, McpClientError, McpProtocol, McpSchema } from "effect/ai";
 import { HttpClient } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -59,6 +63,13 @@ export interface McpAppSource {
   ) => Effect.Effect<{ readonly contents: ReadonlyArray<unknown> }, McpAppRequestError>;
 }
 
+export interface McpAppPagesResolvedServer {
+  readonly name: string;
+  readonly fingerprint: string;
+  readonly url: string;
+  readonly headers: Readonly<Record<string, string>>;
+}
+
 /**
  * App pages outside threads: the page-bearing tools of the `mcpServers` entry that
  * `mcpAppPages.server` names, over T3's own MCP connection to it.
@@ -79,6 +90,16 @@ export class McpAppPages extends Context.Service<
     readonly source: (pageTool: string) => Effect.Effect<McpAppSource, McpAppRequestError>;
     /** Whether a page document may still be served: its server is current and its app shown. */
     readonly documentAllowed: (attachmentId: string) => Effect.Effect<boolean>;
+    /** Notify connected clients that pages/rows for an app (or all apps) may have changed. */
+    readonly notifyChanged: (app?: string) => Effect.Effect<void>;
+    /** Live stream of `pagesChanged` invalidations for connected clients. */
+    readonly subscribeChanges: Stream.Stream<McpAppPagesChangedEvent>;
+    /** Current number of connected `subscribeChanges` listeners. */
+    readonly activeSubscriberCount: Effect.Effect<number>;
+    /** Stream of connected `subscribeChanges` listener counts. */
+    readonly activeSubscriberChanges: Stream.Stream<number>;
+    /** Resolved HTTP endpoint & auth headers of the configured pages server, if any. */
+    readonly resolveActiveServer: Effect.Effect<McpAppPagesResolvedServer | undefined>;
   }
 >()("t3/mcpApps/McpAppPages") {}
 
@@ -239,6 +260,8 @@ const make = Effect.gen(function* () {
   const oauth = yield* Effect.serviceOption(McpClientOAuth.McpClientOAuth);
   const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
   const connecting = yield* Semaphore.make(1);
+  const changesPubSub = yield* PubSub.sliding<McpAppPagesChangedEvent>({ capacity: 64 });
+  const activeSubscribers = yield* SubscriptionRef.make(0);
   let live: LiveConnection | undefined;
 
   const fail = (reason: McpAppRequestError["reason"], cause?: unknown) =>
@@ -651,7 +674,48 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  return McpAppPages.of({ list, open, source, documentAllowed });
+  const notifyChanged: McpAppPages["Service"]["notifyChanged"] = (app) => {
+    const trimmed = app?.trim();
+    const event: McpAppPagesChangedEvent =
+      trimmed !== undefined && trimmed.length > 0 ? { app: trimmed } : {};
+    return PubSub.publish(changesPubSub, event).pipe(Effect.asVoid);
+  };
+
+  const subscribeChanges: McpAppPages["Service"]["subscribeChanges"] = Stream.unwrap(
+    Effect.acquireRelease(
+      SubscriptionRef.update(activeSubscribers, (count) => count + 1),
+      () => SubscriptionRef.update(activeSubscribers, (count) => Math.max(0, count - 1)),
+    ).pipe(Effect.as(Stream.fromPubSub(changesPubSub))),
+  );
+
+  const resolveActiveServer: McpAppPages["Service"]["resolveActiveServer"] = Effect.gen(
+    function* () {
+      const server = yield* currentServer;
+      if (server === undefined) return undefined;
+      const resolved = yield* resolveConnection(server, undefined).pipe(
+        Effect.orElseSucceed(() => undefined),
+      );
+      if (resolved === undefined) return undefined;
+      return {
+        name: server.name,
+        fingerprint: server.fingerprint,
+        url: resolved.url,
+        headers: resolved.headers,
+      } satisfies McpAppPagesResolvedServer;
+    },
+  );
+
+  return McpAppPages.of({
+    list,
+    open,
+    source,
+    documentAllowed,
+    notifyChanged,
+    subscribeChanges,
+    activeSubscriberCount: SubscriptionRef.get(activeSubscribers),
+    activeSubscriberChanges: SubscriptionRef.changes(activeSubscribers),
+    resolveActiveServer,
+  });
 });
 
 export const layer = Layer.effect(McpAppPages, make);

@@ -1,9 +1,11 @@
-import { CLERK_ORG_ADMIN_ROLE } from "@t3tools/shared/planaPolicyApi";
+import { CLERK_ORG_ADMIN_ROLE } from "@t3tools/contracts";
 import { useAuth, useClerk, useOrganizationList } from "@clerk/react";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { T, useGT, Var } from "gt-react";
 import { ShieldCheckIcon } from "lucide-react";
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { hasCloudPublicConfig, resolveRelayClerkTokenOptions } from "../cloud/publicConfig";
 import {
@@ -14,15 +16,15 @@ import { policyDraftSettings } from "../components/settings/managedPolicyEdit.lo
 import { Button } from "../components/ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger } from "../components/ui/select";
 import { toastManager } from "../components/ui/toast";
+import { useAtomCommand } from "../state/use-atom-command";
 import {
-  fetchCompanyPolicy,
   policyDocumentProblem,
-  saveCompanyPolicy,
   settingForKey,
   settingForRow,
   type CompanyPolicyState,
   type ControlPlaneConnection,
 } from "./companyPolicy.logic";
+import { companyPolicyCommands, PolicyControlPlaneError } from "./companyPolicyState";
 import { resolvePolicyApiUrl } from "./policyApiUrl";
 
 interface AdminOrganization {
@@ -50,6 +52,7 @@ interface CompanyPolicyController {
 }
 
 const CompanyPolicyContext = createContext<CompanyPolicyController | null>(null);
+const isPolicyControlPlaneError = Schema.is(PolicyControlPlaneError);
 
 export function useCompanyPolicy(): CompanyPolicyController {
   const controller = useContext(CompanyPolicyContext);
@@ -84,20 +87,36 @@ export function CompanyPolicyEditingProvider(props: { readonly children: ReactNo
   const gt = useGT();
   const [session, setSession] = useState<CompanyPolicySession | null>(null);
   const [busy, setBusy] = useState(false);
+  const requestGeneration = useRef(0);
+  const fetchPolicy = useAtomCommand(companyPolicyCommands.fetchCompanyPolicy, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const savePolicy = useAtomCommand(companyPolicyCommands.saveCompanyPolicy, {
+    reportFailure: false,
+    reportDefect: false,
+  });
 
   const load = async (organization: AdminOrganization, conn: ControlPlaneConnection) => {
+    const generation = requestGeneration.current + 1;
+    requestGeneration.current = generation;
     setBusy(true);
-    const result = await fetchCompanyPolicy(conn);
+    const result = await fetchPolicy(conn);
+    if (requestGeneration.current !== generation) return false;
     setBusy(false);
-    if (!result.ok) {
-      reportError(gt`Could not load the company policy`, result.error);
+    if (result._tag !== "Success") {
+      const error = squashAtomCommandFailure(result);
+      reportError(
+        gt`Could not load the company policy`,
+        error instanceof Error ? error.message : String(error),
+      );
       return false;
     }
     setSession({
       organization,
       conn,
-      saved: result,
-      document: result.document,
+      saved: result.value,
+      document: result.value.document,
     });
     return true;
   };
@@ -119,34 +138,48 @@ export function CompanyPolicyEditingProvider(props: { readonly children: ReactNo
     open: async (organization, conn) => {
       await load(organization, conn);
     },
-    close: () => setSession(null),
+    close: () => {
+      requestGeneration.current += 1;
+      setBusy(false);
+      setSession(null);
+    },
     update,
     save: async () => {
       if (session === null) return;
+      const generation = requestGeneration.current + 1;
+      requestGeneration.current = generation;
       setBusy(true);
-      const result = await saveCompanyPolicy({
-        conn: session.conn,
-        document: session.document,
-        etag: session.saved.etag,
+      const { organization, conn, saved, document } = session;
+      const result = await savePolicy({
+        conn,
+        document,
+        etag: saved.etag,
+        previousAuditEntries: saved.auditEntries,
       });
-      if (!result.ok) {
-        setBusy(false);
-        const { organization, conn } = session;
+      if (requestGeneration.current !== generation) return;
+      setBusy(false);
+      if (result._tag !== "Success") {
+        const error = squashAtomCommandFailure(result);
+        const conflict = isPolicyControlPlaneError(error) && error.conflict === true;
         reportError(
           gt`Policy not saved`,
-          result.error,
-          result.conflict
+          error instanceof Error ? error.message : String(error),
+          conflict
             ? { label: gt`Reload`, onClick: () => void load(organization, conn) }
             : undefined,
         );
         return;
       }
-      if (await load(session.organization, session.conn)) {
-        toastManager.add({
-          type: "success",
-          title: gt`Saved the policy for ${{ organization: session.organization.name }}`,
-        });
-      }
+      setSession({
+        organization,
+        conn,
+        saved: result.value,
+        document: result.value.document,
+      });
+      toastManager.add({
+        type: "success",
+        title: gt`Saved the policy for ${{ organization: organization.name }}`,
+      });
     },
   };
 
@@ -200,11 +233,25 @@ function ClerkCompanyPolicyEditButton(props: { readonly apiUrl: string }): React
     orgId: organization.id,
     getBearerToken: async () => {
       if (!clerk.session) return null;
-      // Clerk JS ignores `organizationId` for template tokens, so the token carries the active one.
-      if (clerk.organization?.id !== organization.id) {
+      const previousOrgId = clerk.organization?.id ?? null;
+      // Clerk JS ignores `organizationId` for template tokens, so temporarily activate `organization`.
+      const switched = previousOrgId !== organization.id;
+      if (switched) {
         await clerk.setActive({ organization: organization.id });
       }
-      return (await clerk.session?.getToken(resolveRelayClerkTokenOptions())) ?? null;
+      const restorePreviousOrg = async () => {
+        if (switched && previousOrgId !== null && clerk.session) {
+          await clerk.setActive({ organization: previousOrgId }).catch(() => undefined);
+        }
+      };
+      try {
+        const token = (await clerk.session?.getToken(resolveRelayClerkTokenOptions())) ?? null;
+        await restorePreviousOrg();
+        return token;
+      } catch (error) {
+        await restorePreviousOrg();
+        throw error;
+      }
     },
   });
   const open = (organization: AdminOrganization) =>

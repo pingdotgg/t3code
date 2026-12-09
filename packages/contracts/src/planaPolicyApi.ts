@@ -1,4 +1,3 @@
-import { ManagedPolicyDocument } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as HttpApi from "effect/http-api/HttpApi";
@@ -7,6 +6,8 @@ import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
 import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 import * as HttpApiSecurity from "effect/http-api/HttpApiSecurity";
+
+import { ManagedPolicyDocument } from "./managedPolicy.ts";
 
 /** Clerk's built-in organization admin role key. */
 export const CLERK_ORG_ADMIN_ROLE = "org:admin";
@@ -37,12 +38,12 @@ export class PolicyInternalError extends Schema.Error<PolicyInternalError>("Poli
 
 /** The audit label for the authenticated caller: its token identity plus any `x-actor` hint. */
 export class PolicyActor extends Context.Service<PolicyActor, string>()(
-  "@t3tools/shared/planaPolicyApi/PolicyActor",
+  "@t3tools/contracts/planaPolicyApi/PolicyActor",
 ) {}
 
 /** Whether the authenticated caller holds read-only (sandbox) or org-admin access. */
 export class PolicyAccessLevel extends Context.Service<PolicyAccessLevel, "read" | "admin">()(
-  "@t3tools/shared/planaPolicyApi/PolicyAccessLevel",
+  "@t3tools/contracts/planaPolicyApi/PolicyAccessLevel",
 ) {}
 
 const orgAccess = {

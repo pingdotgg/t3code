@@ -60,3 +60,12 @@ export const McpAppPageOpened = Schema.Struct({
   toolCall: Schema.Struct({ arguments: ToolArguments, result: McpAppCallToolResult }),
 });
 export type McpAppPageOpened = typeof McpAppPageOpened.Type;
+
+export const McpAppSubscribePagesChangedInput = Schema.Struct({});
+export type McpAppSubscribePagesChangedInput = typeof McpAppSubscribePagesChangedInput.Type;
+
+export const McpAppPagesChangedEvent = Schema.Struct({
+  /** When set, only this app's pages/rows need refreshing; omitted means all apps. */
+  app: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type McpAppPagesChangedEvent = typeof McpAppPagesChangedEvent.Type;

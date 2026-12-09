@@ -98,6 +98,8 @@ export const McpHttpTransport = Schema.Struct({
   url: TrimmedNonEmptyString,
   headers: Schema.Array(McpServerVariable).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   oauth: Schema.optionalKey(McpServerOAuth),
+  /** Hints to Claude Code that tools from this MCP server should stay eagerly loaded. */
+  alwaysLoad: Schema.optionalKey(Schema.Boolean),
 });
 export type McpHttpTransport = typeof McpHttpTransport.Type;
 

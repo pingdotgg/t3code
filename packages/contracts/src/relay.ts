@@ -2,6 +2,7 @@ import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
+import * as HttpApiError from "effect/http-api/HttpApiError";
 import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
 import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
@@ -15,6 +16,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
+import { ManagedPolicyDocument } from "./managedPolicy.ts";
 import { SandboxEnsureResult } from "./sandbox.ts";
 import {
   RelayApproveHostRequestPayload,
@@ -683,6 +685,7 @@ export class RelayClientPrincipal extends Context.Service<
   {
     readonly userId: string;
     readonly token: string;
+    readonly orgId?: string;
     readonly proofKeyThumbprint?: string;
     readonly dpopScopes?: ReadonlyArray<RelayDpopAccessTokenScope>;
   }
@@ -1350,6 +1353,19 @@ const RelayServerGroup = HttpApiGroup.make("server")
     }).annotate(
       OpenApi.Summary,
       "Deliver webhook requests held while the environment was offline now",
+    ),
+    HttpApiEndpoint.get("getHostPolicy", "/v1/host/policy", {
+      headers: {
+        "if-none-match": Schema.optionalKey(Schema.String),
+      },
+      success: [
+        ManagedPolicyDocument.pipe(HttpApiSchema.status(200)),
+        HttpApiSchema.NoContent.pipe(HttpApiSchema.status(304)),
+      ],
+      error: [...RelayAuthAndInternalErrors, HttpApiError.NotFound],
+    }).annotate(
+      OpenApi.Summary,
+      "Fetch the managed policy for the organization owning this linked environment",
     ),
   )
   .annotate(OpenApi.Description, "Environment-authenticated activity publication.")

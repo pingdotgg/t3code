@@ -1,14 +1,17 @@
-import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import { ProviderDriverKind, type ManagedPolicyDocument } from "@t3tools/contracts";
 
 /**
- * The policy each new organization starts with: Plana's look on upstream's managed policy.
- * `defaultTheme` is locked to the published `"plana"` environment theme so servers stay on it;
- * every other entry is a default (`locked: false`) or a plain `ui` choice admins can edit.
- * A Plana web build also shows it before anyone signs in (apps/web/src/plana/startingLook.ts).
+ * Starting policy for new organizations: locks `defaultTheme` to `"plana"` and restricts
+ * `allowedDrivers` to `claudeAgent`; other entries are editable defaults or `ui` choices.
  */
 export const STARTING_ORG_POLICY = {
   schemaVersion: 1,
   organization: "Plana",
+  limits: {
+    providers: {
+      allowedDrivers: [ProviderDriverKind.make("claudeAgent")],
+    },
+  },
   settings: {
     defaultTheme: { value: "plana", locked: true },
     // Plana users do not update agents themselves; with checks off the sidebar offers no updates.
@@ -52,6 +55,25 @@ export const STARTING_ORG_POLICY = {
       "workspaceDetails",
       "projectFilter",
       "settledShelf",
+      "connect",
+      "t3Chat",
+      "mobileClients",
+    ],
+    settingsSections: [
+      "/settings/general",
+      "/settings/appearance",
+      "/settings/chat",
+      "/settings/voice",
+      "/settings/projects",
+      "/settings/keybindings",
+      "/settings/providers",
+      "/settings/tools",
+      "/settings/threads",
+      "/settings/browser",
+      "/settings/scheduled-tasks",
+      "/settings/secrets",
+      "/settings/organization",
+      "/settings/archived",
     ],
   },
 } as const satisfies ManagedPolicyDocument;

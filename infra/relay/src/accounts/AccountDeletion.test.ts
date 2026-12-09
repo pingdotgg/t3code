@@ -136,19 +136,36 @@ describe("Clerk webhook on a relay that runs sandboxes", () => {
     const consume = (body: unknown) => SandboxEnsureQueue.processMessage(message(body));
     return Effect.gen(function* () {
       yield* TestClock.setTime(SIGNED_AT_SECONDS * 1_000);
-      const created = { type: "user.created", data: { id: "user_new", object: "user" } };
+      // A user created without an organization skips proactive pre-provisioning cleanly.
+      const withoutOrg = { type: "user.created", data: { id: "user_no_org", object: "user" } };
+      const noOrgStatus = yield* clerkRequest(withoutOrg).pipe(
+        Effect.flatMap(AccountDeletion.handleClerkWebhook),
+        Effect.map((response) => response.status),
+      );
+      expect(noOrgStatus).toBe(200);
+      expect(queued).toEqual([]);
+
+      const created = {
+        type: "user.created",
+        data: {
+          id: "user_new",
+          object: "user",
+          organization_memberships: [{ organization: { id: "org_acme" } }],
+        },
+      };
       const status = yield* clerkRequest(created).pipe(
         Effect.flatMap(AccountDeletion.handleClerkWebhook),
         Effect.map((response) => response.status),
       );
       expect(status).toBe(200);
-      expect(queued).toEqual([{ userId: "user_new" }]);
+      expect(queued).toEqual([{ userId: "user_new", orgId: "org_acme" }]);
 
       // The sandbox is the account's own, so it links with a grant for its environment alone.
       yield* consume(queued[0]);
       expect(ensured).toEqual([
         {
           userId: "user_new",
+          orgId: "org_acme",
           linkGrant: `grant:user_new:${sandboxEnvironmentIdForUser("user_new")}`,
         },
       ]);

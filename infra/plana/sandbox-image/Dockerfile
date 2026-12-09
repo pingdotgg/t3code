@@ -14,7 +14,7 @@ RUN apt-get update \
   && echo "$CLOUDFLARED_SHA256  $CLOUDFLARED_PATH" | sha256sum -c - \
   && chmod +x "$CLOUDFLARED_PATH" \
   && mkdir -p "$T3_STATE_ROOT"
-# start-t3 backs the state dir up to R2: Litestream streams the SQLite WAL, rclone copies files.
+# `t3 sandbox-boot` backs the state dir up to R2: Litestream streams the SQLite WAL, rclone copies files.
 RUN curl -fsSL https://github.com/benbjohnson/litestream/releases/download/v0.5.19/litestream-0.5.19-linux-x86_64.tar.gz -o /tmp/litestream.tgz \
   && echo "35d6df14ea5462e442a56f819318a6fd305ae7d9f8a5d9b71b27662124c2ec87  /tmp/litestream.tgz" | sha256sum -c - \
   && tar -xzf /tmp/litestream.tgz -C /usr/local/bin litestream \
@@ -26,9 +26,6 @@ COPY t3.tgz /tmp/t3.tgz
 # Pinned, so an image rebuild never moves a provider CLI; bump these on purpose.
 RUN npm install -g /tmp/t3.tgz @anthropic-ai/claude-code@2.1.332 @openai/codex@0.174.0 \
   && rm -rf /tmp/t3.tgz /root/.npm
-COPY themes/ /usr/local/share/t3/themes/
-COPY start-t3.sh /usr/local/bin/start-t3
-RUN chmod +x /usr/local/bin/start-t3
 # Daytona runs this on every boot with the sandbox's env, which names everything per sandbox.
-# start-t3 seeds bundled themes, restores and backs up state, and restarts a crashed `t3`.
-CMD ["start-t3"]
+# `t3 sandbox-boot` restores/backs up state and supervises `t3`.
+CMD ["t3", "sandbox-boot"]

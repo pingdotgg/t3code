@@ -404,6 +404,10 @@
       "types": "./src/state/relayDiscovery.ts",
       "default": "./src/state/relayDiscovery.ts"
     },
+    "./state/sandbox-ensure": {
+      "types": "./src/state/sandboxEnsure.ts",
+      "default": "./src/state/sandboxEnsure.ts"
+    },
     "./state/review": {
       "types": "./src/state/review.ts",
       "default": "./src/state/review.ts"

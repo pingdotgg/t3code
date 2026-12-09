@@ -26,7 +26,9 @@ import {
   McpAppListPagesInput,
   McpAppOpenPageInput,
   McpAppPageOpened,
+  McpAppPagesChangedEvent,
   McpAppPagesState,
+  McpAppSubscribePagesChangedInput,
 } from "./mcpAppPages.ts";
 import {
   PeerLink,
@@ -558,6 +560,7 @@ export const WS_METHODS = {
   mcpAppsUpdateModelContext: "mcpApps.updateModelContext",
   mcpAppsListPages: "mcpApps.listPages",
   mcpAppsOpenPage: "mcpApps.openPage",
+  mcpAppsPagesChanged: "mcpApps.pagesChanged",
 
   providerUploadFeedback: "provider.uploadFeedback",
   providerMcpSignInStart: "provider.mcpSignIn.start",
@@ -1971,6 +1974,13 @@ const WsMcpAppsOpenPageRpc = Rpc.make(WS_METHODS.mcpAppsOpenPage, {
   error: Schema.Union([McpAppRequestError, EnvironmentAuthorizationError]),
 });
 
+const WsMcpAppsPagesChangedRpc = Rpc.make(WS_METHODS.mcpAppsPagesChanged, {
+  payload: McpAppSubscribePagesChangedInput,
+  success: McpAppPagesChangedEvent,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
 const WsProviderUploadFeedbackRpc = Rpc.make(WS_METHODS.providerUploadFeedback, {
   payload: ProviderUploadFeedbackInput,
   success: ProviderUploadFeedbackResult,
@@ -2900,6 +2910,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsMcpAppsReadResourceRpc,
   WsMcpAppsListPagesRpc,
   WsMcpAppsOpenPageRpc,
+  WsMcpAppsPagesChangedRpc,
   WsMcpAppsUpdateModelContextRpc,
   WsProviderUploadFeedbackRpc,
   WsProviderMcpSignInStartRpc,

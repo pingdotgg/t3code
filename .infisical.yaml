@@ -1,0 +1,5 @@
+version: 1
+general:
+  domain: https://eu.infisical.com
+secrets-management:
+  project-id: 44700023-a45c-40a7-9f95-2ca69713cce2

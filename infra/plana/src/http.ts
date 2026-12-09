@@ -24,7 +24,8 @@ import {
   PolicyReadAccess,
   PolicyRequestErrors,
   PolicyUnauthorized,
-} from "@t3tools/shared/planaPolicyApi";
+} from "@t3tools/contracts";
+import { verifyPolicyReadToken } from "@t3tools/shared/planaPolicyToken";
 import type { ClerkTokenVerifier } from "./clerkAuth.ts";
 import * as PolicyCrypto from "./crypto.ts";
 import * as PolicyControlPlane from "./service.ts";
@@ -43,6 +44,8 @@ export interface PolicyHttpAuthConfig {
   /** Verifies a signed-in user's Clerk token; an organization admin may manage that organization. */
   readonly verifyClerkToken: ClerkTokenVerifier;
   readonly readToken?: Redacted.Redacted<string> | undefined;
+  /** Shared HMAC secret for org-scoped sandbox policy read tokens minted by `SandboxWake`. */
+  readonly policySigningKey?: Redacted.Redacted<string> | undefined;
   /** Per-org scoped tokens; a token listed here can only access its own `orgId`. */
   readonly orgTokens?: Readonly<Record<string, OrgScopedTokens>> | undefined;
   /**
@@ -57,7 +60,15 @@ export interface PolicyHttpAuthConfig {
 const layerCors = HttpRouter.middleware(
   HttpMiddleware.cors({
     allowedMethods: ["GET", "PUT", "OPTIONS"],
-    allowedHeaders: ["authorization", "content-type", "if-match", "if-none-match", "x-actor"],
+    allowedHeaders: [
+      "authorization",
+      "b3",
+      "content-type",
+      "if-match",
+      "if-none-match",
+      "traceparent",
+      "x-actor",
+    ],
     exposedHeaders: ["etag", "x-policy-version"],
     maxAge: 86_400,
   }),
@@ -101,6 +112,16 @@ const resolveAuthPrincipal = Effect.fn("PolicyHttp.resolveAuthPrincipal")(functi
       (yield* crypto.tokensEqual(token, Redacted.value(scoped.read)))
     ) {
       return { level: "read", scopedOrgId: orgId, identity: `org-read:${orgId}` };
+    }
+  }
+  if (auth.policySigningKey !== undefined) {
+    const signed = yield* verifyPolicyReadToken(auth.policySigningKey, token);
+    if (signed !== undefined) {
+      return {
+        level: "read",
+        scopedOrgId: signed.orgId,
+        identity: `sandbox-policy:${signed.orgId}:${signed.userId}`,
+      };
     }
   }
   const claims = yield* auth

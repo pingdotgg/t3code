@@ -15,6 +15,7 @@ export interface PooledPageFrame {
   readonly rowId: string | null;
   readonly document: McpAppReference;
   readonly toolCall: McpAppToolCall;
+  readonly refreshGeneration?: number;
   readonly lastUsed: number;
 }
 
@@ -90,7 +91,8 @@ export function nextFramePool(
       existing.lastUsed !== tick - 1 ||
       existing.document !== active.document ||
       existing.toolCall !== active.toolCall ||
-      existing.rowId !== active.rowId
+      existing.rowId !== active.rowId ||
+      existing.refreshGeneration !== active.refreshGeneration
     ) {
       const lastUsed = existing.lastUsed === tick - 1 ? existing.lastUsed : tick;
       next = next.map((entry) => (entry === existing ? { ...active, lastUsed } : entry));

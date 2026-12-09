@@ -3,26 +3,30 @@
  * Startup is fail-closed; live reloads keep the last valid policy on transient/validation errors.
  */
 import * as NodeModule from "node:module";
+import * as NodeOS from "node:os";
 
-import { ManagedPolicyDocument, type ManagedPolicySummary } from "@t3tools/contracts";
+import {
+  ManagedPolicyDocument,
+  type ManagedPolicyLimits,
+  type ManagedPolicySummary,
+} from "@t3tools/contracts";
 import { validateManagedClientSettings } from "@t3tools/shared/managedPolicySettings";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import { FetchHttpClient } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -34,10 +38,16 @@ import {
   readManagedPolicyFile,
 } from "@t3tools/shared/managedPolicyFile";
 
+import { RELAY_ENVIRONMENT_CREDENTIAL_SECRET } from "../cloud/config.ts";
 import { telemetryChannel } from "../config.ts";
 import * as ManagedLimits from "./managedLimits.ts";
 import * as ManagedProviders from "./managedProviders.ts";
 import * as ManagedSettings from "./managedSettings.ts";
+import {
+  isAllowedRemotePolicyUrl,
+  makeRemotePolicySource as makeRemotePolicySourceService,
+  type RemotePolicySourceOptions,
+} from "./RemotePolicySource.ts";
 
 export interface ManagedPolicySnapshot {
   /** Where the policy is read from, whether or not a file exists there. */
@@ -84,13 +94,10 @@ export class ManagedPolicy extends Context.Service<
 type LimitsSummary = NonNullable<ManagedPolicySummary["limits"]>;
 
 const encodeDocumentJson = Schema.encodeEffect(Schema.fromJsonString(ManagedPolicyDocument));
-const decodeRemoteDocumentJsonExit = Schema.decodeUnknownExit(
-  Schema.fromJsonString(ManagedPolicyDocument),
-  { onExcessProperty: "error" },
-);
+const encodeUnknownJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 const snapshotSignature = (snapshot: ManagedPolicySnapshot): string =>
-  JSON.stringify({ path: snapshot.path, document: snapshot.document ?? null });
+  encodeUnknownJson({ path: snapshot.path, document: snapshot.document ?? null });
 
 /** What `t3 policy show` compares to tell whether a running server loaded the installed policy. */
 export const loadedPolicy = Effect.fn("ManagedPolicy.loadedPolicy")(function* (
@@ -135,7 +142,10 @@ const snapshotFromDocument = Effect.fn("ManagedPolicy.snapshotFromDocument")(fun
     };
   }
   const maxRuntimeMode = document.limits?.maxRuntimeMode;
-  const settings = ManagedSettings.makeManagedSettings(document.settings ?? {}, maxRuntimeMode);
+  // Remote HTTPS policy overlays may inject server-owned MCP credentials (redacted on client reads).
+  const settings = ManagedSettings.makeManagedSettings(document.settings ?? {}, maxRuntimeMode, {
+    allowOverlayCredentials: isAllowedRemotePolicyUrl(path),
+  });
   if (settings._tag === "Invalid") {
     return yield* new ManagedPolicyFileError({ path, reason: settings.reason });
   }
@@ -324,128 +334,8 @@ const makeOsPolicySource = Effect.fn("ManagedPolicy.makeOsPolicySource")(functio
   });
 });
 
-interface RemotePolicySourceOptions {
-  readonly url: string;
-  readonly bearerToken?: string | undefined;
-  readonly pollInterval?: Duration.Input | undefined;
-}
-
-const REMOTE_POLICY_TIMEOUT = Duration.seconds(10);
-
-// Require HTTPS unconditionally so fork builds stamped with telemetryChannel="dev" never permit cleartext policy transport.
-const isAllowedRemotePolicyUrl = (rawUrl: string): boolean => {
-  try {
-    return new URL(rawUrl).protocol === "https:";
-  } catch {
-    return false;
-  }
-};
-
-export const makeRemotePolicySource = (options: RemotePolicySourceOptions) => {
-  let cachedEtag: string | undefined;
-  let cachedDocument: ManagedPolicyDocument | undefined;
-  let hasValidatedCache = false;
-  const pollInterval = Duration.fromInputUnsafe(options.pollInterval ?? Duration.seconds(30));
-
-  // Until the endpoint has served a policy, an outage reads as no policy so the server still
-  // starts; it keeps polling and applies the policy once the endpoint answers. Afterwards an
-  // outage fails the read, and the reload keeps the policy it has.
-  const unavailable = (reason: string, cause?: unknown) =>
-    Effect.suspend(() =>
-      hasValidatedCache
-        ? Effect.fail(new ManagedPolicyFileError({ path: options.url, reason, cause }))
-        : Effect.logWarning(
-            "Remote managed policy is unavailable; running unmanaged until it answers.",
-            {
-              url: options.url,
-              reason,
-            },
-          ).pipe(Effect.as<LoadedPolicySource>({ path: options.url, document: undefined })),
-    );
-
-  const read = Effect.gen(function* () {
-    const client = yield* HttpClient.HttpClient;
-    let req = HttpClientRequest.get(options.url).pipe(
-      HttpClientRequest.setHeader("accept", "application/json"),
-    );
-    if (options.bearerToken) {
-      req = HttpClientRequest.bearerToken(req, options.bearerToken);
-    }
-    if (hasValidatedCache && cachedEtag) {
-      req = HttpClientRequest.setHeader(req, "if-none-match", cachedEtag);
-    }
-    const attempt = yield* client
-      .execute(req)
-      .pipe(Effect.timeoutOption(REMOTE_POLICY_TIMEOUT), Effect.result);
-    if (Result.isFailure(attempt)) {
-      return yield* unavailable("remote policy request failed", attempt.failure);
-    }
-    if (Option.isNone(attempt.success)) {
-      return yield* unavailable("remote policy request timed out");
-    }
-    const response = attempt.success.value;
-    if (response.status === 304) {
-      if (!hasValidatedCache || cachedDocument === undefined) {
-        return yield* new ManagedPolicyFileError({
-          path: options.url,
-          reason: "HTTP 304 received without a previously validated policy",
-        });
-      }
-      return { path: options.url, document: cachedDocument } satisfies LoadedPolicySource;
-    }
-    // The policy API answers 404 for an org that has no policy, which is the same as unmanaged.
-    if (response.status === 404) {
-      cachedEtag = undefined;
-      cachedDocument = undefined;
-      hasValidatedCache = false;
-      return { path: options.url, document: undefined } satisfies LoadedPolicySource;
-    }
-    if (response.status >= 500) {
-      return yield* unavailable(`HTTP ${response.status}`);
-    }
-    if (response.status < 200 || response.status >= 300 || response.status === 204) {
-      return yield* new ManagedPolicyFileError({
-        path: options.url,
-        reason: `HTTP ${response.status}`,
-      });
-    }
-    const maybeText = yield* response.text.pipe(
-      Effect.timeoutOption(REMOTE_POLICY_TIMEOUT),
-      Effect.result,
-    );
-    if (Result.isFailure(maybeText)) {
-      return yield* unavailable("failed to read remote policy body", maybeText.failure);
-    }
-    if (Option.isNone(maybeText.success)) {
-      return yield* unavailable("timed out reading remote policy body");
-    }
-    const decoded = decodeRemoteDocumentJsonExit(maybeText.success.value);
-    if (Exit.isFailure(decoded)) {
-      return yield* new ManagedPolicyFileError({
-        path: options.url,
-        reason: "response does not match ManagedPolicyDocument schema",
-        cause: decoded.cause,
-      });
-    }
-    cachedEtag = response.headers.etag ?? undefined;
-    cachedDocument = decoded.value;
-    hasValidatedCache = true;
-    return { path: options.url, document: decoded.value } satisfies LoadedPolicySource;
-  }).pipe(
-    Effect.withSpan("ManagedPolicy.readRemotePolicy"),
-    Effect.provide(FetchHttpClient.layer),
-    // Refuse redirects so an HTTPS policy endpoint cannot redirect to cleartext HTTP.
-    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
-  );
-
-  return PolicySource.of({
-    read,
-    watch: Stream.tick(pollInterval).pipe(Stream.drop(1), Stream.as(undefined)),
-  });
-};
-
-const limitsSignature = (document: ManagedPolicyDocument | undefined): string =>
-  JSON.stringify(document?.limits ?? null);
+export const makeRemotePolicySource = (options: RemotePolicySourceOptions) =>
+  makeRemotePolicySourceService(options).pipe(Effect.map((source) => PolicySource.of(source)));
 
 /** Build `ManagedPolicy` from any injected `PolicySource` layer with live reload support. */
 export const layerFromSource = Layer.effect(
@@ -454,15 +344,10 @@ export const layerFromSource = Layer.effect(
     const source = yield* PolicySource;
     const platform = yield* HostProcess.Platform;
 
-    const loadSnapshot = source.read.pipe(
-      Effect.flatMap(({ path, document }) =>
-        snapshotFromDocument(path, document).pipe(
-          Effect.provideService(HostProcess.Platform, platform),
-        ),
-      ),
+    const initialRead = yield* source.read;
+    const initial = yield* snapshotFromDocument(initialRead.path, initialRead.document).pipe(
+      Effect.provideService(HostProcess.Platform, platform),
     );
-
-    const initial = yield* loadSnapshot;
     if (initial.summary !== undefined) {
       yield* Effect.logInfo("Managed policy applies.", {
         path: initial.path,
@@ -473,61 +358,82 @@ export const layerFromSource = Layer.effect(
 
     let currentSnapshot = initial;
     let currentSignature = snapshotSignature(initial);
-    let hasLoadedInitialPolicy = initial.document !== undefined;
-    let startupLimits = initial.document?.limits;
-    const makeStartupLimitsOnly = (
-      document: ManagedPolicyDocument | undefined,
-    ): ManagedPolicyDocument | undefined =>
-      document?.limits === undefined
-        ? undefined
-        : {
+    // Boot-only limit keys are wired into HTTP/WS/service layers at startup and require a restart
+    // to change; `providers` (AI Gateway pins, allowedDrivers) and `maxRuntimeMode` reload live.
+    const BOOT_ONLY_LIMIT_KEYS = [
+      "clients",
+      "connect",
+      "telemetry",
+      "updates",
+      "previewTunnel",
+      "worktreeLayoutCommands",
+      "webhookTasks",
+      "browserCookieImport",
+    ] as const satisfies ReadonlyArray<keyof ManagedPolicyLimits>;
+    const extractBootOnlyLimits = (
+      limits: ManagedPolicyLimits | undefined,
+    ): Partial<ManagedPolicyLimits> => {
+      if (limits === undefined) return {};
+      const out: Record<string, unknown> = {};
+      for (const key of BOOT_ONLY_LIMIT_KEYS) {
+        if (limits[key] !== undefined) out[key] = limits[key];
+      }
+      return out as Partial<ManagedPolicyLimits>;
+    };
+    // Boot-only limits stay strictly tied to what startup actually enforced so we never advertise
+    // a late-arriving startup-only restriction (like `telemetry: false`) while services still run unmanaged.
+    const startupBootOnlyLimits = extractBootOnlyLimits(initial.document?.limits);
+    const startupLimitsOnly: ManagedPolicyDocument | undefined =
+      Object.keys(startupBootOnlyLimits).length > 0
+        ? {
             schemaVersion: 1,
-            organization: document.organization,
-            limits: document.limits,
-          };
-    let startupLimitsOnly = makeStartupLimitsOnly(initial.document);
-    let startupLimitsSignature = limitsSignature(initial.document);
-    let lastWarnedLimitsSignature = startupLimitsSignature;
+            organization: initial.document!.organization,
+            limits: startupBootOnlyLimits as ManagedPolicyLimits,
+          }
+        : undefined;
+    const startupBootLimitsSignature = encodeUnknownJson(startupBootOnlyLimits);
+    let lastWarnedBootLimitsSignature = startupBootLimitsSignature;
+    const reloadLock = yield* Semaphore.make(1);
     const changesPubSub = yield* PubSub.unbounded<ManagedPolicySnapshot>();
 
-    // Limits (clients, connect, providers, worktreeLayoutCommands, telemetry) are wired at startup;
-    // when limits change, keep startup limits pinned while still applying live settings/UI updates.
-    const withStartupLimits = (document: ManagedPolicyDocument | undefined) => {
+    const withStartupBootOnlyLimits = (document: ManagedPolicyDocument | undefined) => {
       if (document === undefined) return startupLimitsOnly;
+      const liveLimits: Record<string, unknown> = { ...startupBootOnlyLimits };
+      if (document.limits?.providers !== undefined) {
+        liveLimits.providers = document.limits.providers;
+      }
+      if (document.limits?.maxRuntimeMode !== undefined) {
+        liveLimits.maxRuntimeMode = document.limits.maxRuntimeMode;
+      }
       const { limits: _ignored, ...rest } = document;
-      return startupLimits === undefined ? rest : { ...rest, limits: startupLimits };
+      return Object.keys(liveLimits).length === 0
+        ? rest
+        : { ...rest, limits: liveLimits as ManagedPolicyLimits };
     };
-    const reload = Effect.gen(function* () {
-      const { path, document } = yield* source.read;
-      const isInitialRecovery = !hasLoadedInitialPolicy && document !== undefined;
-      const incomingLimitsSignature = limitsSignature(document);
-      const limitsChanged =
-        hasLoadedInitialPolicy && incomingLimitsSignature !== startupLimitsSignature;
-      if (limitsChanged && incomingLimitsSignature !== lastWarnedLimitsSignature) {
-        lastWarnedLimitsSignature = incomingLimitsSignature;
-        yield* Effect.logWarning(
-          "Managed policy limits changed; restart T3 Code to apply updated limits (live settings and UI changes still apply).",
-          { path },
+    const reload = reloadLock.withPermits(1)(
+      Effect.gen(function* () {
+        const { path, document } = yield* source.read;
+        const incomingBootOnlyLimits = extractBootOnlyLimits(document?.limits);
+        const incomingBootLimitsSignature = encodeUnknownJson(incomingBootOnlyLimits);
+        const bootLimitsChanged = incomingBootLimitsSignature !== startupBootLimitsSignature;
+        if (bootLimitsChanged && incomingBootLimitsSignature !== lastWarnedBootLimitsSignature) {
+          lastWarnedBootLimitsSignature = incomingBootLimitsSignature;
+          yield* Effect.logWarning(
+            "Managed policy startup-only limits changed; restart T3 Code to apply them (settings, UI, providers, and maxRuntimeMode still apply live).",
+            { path },
+          );
+        }
+        const next = yield* snapshotFromDocument(path, withStartupBootOnlyLimits(document)).pipe(
+          Effect.provideService(HostProcess.Platform, platform),
         );
-      }
-      const next = yield* snapshotFromDocument(
-        path,
-        limitsChanged ? withStartupLimits(document) : document,
-      ).pipe(Effect.provideService(HostProcess.Platform, platform));
-      if (isInitialRecovery) {
-        hasLoadedInitialPolicy = true;
-        startupLimits = document.limits;
-        startupLimitsOnly = makeStartupLimitsOnly(document);
-        startupLimitsSignature = incomingLimitsSignature;
-        lastWarnedLimitsSignature = incomingLimitsSignature;
-      }
-      const nextSignature = snapshotSignature(next);
-      if (nextSignature === currentSignature) return currentSnapshot;
-      currentSnapshot = next;
-      currentSignature = nextSignature;
-      yield* PubSub.publish(changesPubSub, next);
-      return next;
-    });
+        const nextSignature = snapshotSignature(next);
+        if (nextSignature === currentSignature) return currentSnapshot;
+        currentSnapshot = next;
+        currentSignature = nextSignature;
+        yield* PubSub.publish(changesPubSub, next);
+        return next;
+      }),
+    );
 
     // Live reload keeps the last valid policy on transient/validation failures instead of crashing.
     const reloadSafely = reload.pipe(
@@ -576,16 +482,24 @@ const defaultPolicySourceLayer = Layer.effect(
   PolicySource,
   Effect.gen(function* () {
     const osSource = yield* makeOsPolicySource();
-    const url = (yield* Config.String("T3CODE_POLICY_URL").pipe(
+    const explicitUrl = (yield* Config.String("T3CODE_POLICY_URL").pipe(
       Effect.orElseSucceed(() => ""),
     )).trim();
+    const relayPolicyFlag = (yield* Config.String("T3CODE_RELAY_POLICY").pipe(
+      Effect.orElseSucceed(() => ""),
+    )).trim();
+    const relayUrl = (yield* Config.String("T3CODE_RELAY_URL").pipe(
+      Effect.orElseSucceed(() => ""),
+    )).trim();
+    const useRelayPolicy = explicitUrl === "" && relayPolicyFlag === "1" && relayUrl !== "";
+    const url = useRelayPolicy ? new URL("/v1/host/policy", relayUrl).href : explicitUrl;
     if (url === "") return osSource;
     // OS MDM/file policy always takes precedence over environment variables so users cannot
     // override an administrator-installed machine policy by setting T3CODE_POLICY_URL.
     const existingOs = yield* osSource.read;
     if (existingOs.document !== undefined) {
       yield* Effect.logWarning(
-        "Ignoring T3CODE_POLICY_URL because an OS managed policy is installed.",
+        "Ignoring remote policy configuration because an OS managed policy is installed.",
         { path: existingOs.path },
       );
       return osSource;
@@ -606,13 +520,39 @@ const defaultPolicySourceLayer = Layer.effect(
       Option.isSome(pollSeconds) && Number.isFinite(pollSeconds.value)
         ? Math.max(5, pollSeconds.value)
         : 30;
-    return makeRemotePolicySource({
+    const fs = yield* FileSystem.FileSystem;
+    const pathService = yield* Path.Path;
+    const homeDir = (yield* Config.String("T3CODE_HOME").pipe(
+      Effect.orElseSucceed(() => ""),
+    )).trim();
+    const secretsDir = pathService.join(
+      homeDir || pathService.join(NodeOS.homedir(), ".t3"),
+      "userdata",
+      "secrets",
+    );
+    const cachePath = pathService.join(secretsDir, "managed-policy-cache.json");
+    const credentialPath = pathService.join(
+      secretsDir,
+      `${RELAY_ENVIRONMENT_CREDENTIAL_SECRET}.bin`,
+    );
+    return yield* makeRemotePolicySource({
       url,
-      bearerToken: Option.getOrUndefined(token),
+      bearerToken: useRelayPolicy ? undefined : Option.getOrUndefined(token),
+      resolveHeaders: useRelayPolicy
+        ? () =>
+            fs.readFileString(credentialPath).pipe(
+              Effect.map((raw) => {
+                const credential = raw.trim();
+                return credential.length > 0 ? { authorization: `Bearer ${credential}` } : null;
+              }),
+              Effect.orElseSucceed(() => null),
+            )
+        : undefined,
       pollInterval: Duration.seconds(validatedPollSeconds),
+      cachePath,
     });
   }),
-);
+).pipe(Layer.provide(FetchHttpClient.layer));
 
 export const layer = layerFromSource.pipe(Layer.provide(defaultPolicySourceLayer));
 

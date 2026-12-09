@@ -5,6 +5,7 @@ import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
 
 import { checkBackups } from "./backupMonitor.ts";
 import { ExecutorBackups, executorName } from "./backups.ts";
@@ -26,6 +27,7 @@ export default BackupMonitor.make(
     const { stage } = yield* Alchemy.Stack;
     const backups = yield* ExecutorBackups;
     const bucket = yield* Cloudflare.R2.ReadBucket(backups);
+    const httpClient = yield* HttpClient.HttpClient;
     // Required: a monitor with nowhere to send alerts would fail silently.
     const webhookUrl = yield* Config.schema(
       Schema.RedactedFromValue(Schema.Trim.check(Schema.isNonEmpty())),
@@ -43,12 +45,16 @@ export default BackupMonitor.make(
               status: error.response?.status,
             }),
         }),
-        Effect.provide(FetchHttpClient.layer),
+        Effect.provideService(HttpClient.HttpClient, httpClient),
       ),
     );
 
     return {};
   }).pipe(
-    Effect.provide([Cloudflare.R2.ReadBucketBinding, Cloudflare.Workers.CronEventSourceLive]),
+    Effect.provide([
+      Cloudflare.R2.ReadBucketBinding,
+      Cloudflare.Workers.CronEventSourceLive,
+      FetchHttpClient.layer,
+    ]),
   ),
 );

@@ -1,0 +1,129 @@
+name: Deploy T3 Code Relay
+
+# Auto-deploys dev after CI passes on main. Production deploys are gated behind manual
+# workflow_dispatch from main's pushed tip (plus a post-deploy /health smoke check).
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: Target Alchemy stage (dev or prod).
+        type: choice
+        options:
+          - dev
+          - prod
+        default: dev
+      force:
+        description: Redeploy every resource, including ones with no detected changes.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: t3code-relay-${{ inputs.stage || 'dev' }}
+  cancel-in-progress: false
+
+jobs:
+  deploy_relay:
+    name: Deploy T3 Code Relay (${{ inputs.stage || 'dev' }})
+    # Automatic deploys target dev after a green CI run of a push to main.
+    # Production requires manual dispatch from refs/heads/main.
+    if: >-
+      ${{ (github.event_name == 'workflow_dispatch' &&
+        (inputs.stage != 'prod' || github.ref == 'refs/heads/main')) || (
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_sha != '') }}
+    runs-on: depot-ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      INFISICAL_API_URL: https://eu.infisical.com
+      INFISICAL_OIDC_AUDIENCE: infisical
+      INFISICAL_IDENTITY_ID: ${{ vars.INFISICAL_IDENTITY_ID || secrets.INFISICAL_IDENTITY_ID }}
+      ALCHEMY_TELEMETRY_DISABLED: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      # `depot ci run` can apply local changes while reporting main, and a rerun of an older
+      # push would roll production back: deploy only main's current tip, unmodified.
+      - name: Check the tree is main's pushed tip
+        if: github.event_name == 'workflow_dispatch' && inputs.stage == 'prod'
+        run: |
+          set -euo pipefail
+          head=$(git rev-parse HEAD)
+          main=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+          if [[ "$head" != "$GITHUB_SHA" || "$main" != "$GITHUB_SHA" || -n "$(git status --porcelain)" ]]; then
+            echo "The tree is not main's pushed tip $main; not deploying. Dispatch from main to deploy." >&2
+            exit 1
+          fi
+
+      # CI runs for consecutive pushes can finish out of order; an older commit must not
+      # replace a newer deploy. The newer commit's own CI run deploys it.
+      - name: Skip if main has moved on
+        id: current
+        if: github.event_name == 'workflow_run'
+        env:
+          TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -o pipefail
+          latest=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+          if [ "$latest" != "$TESTED_SHA" ]; then
+            echo "main is at $latest, newer than the tested $TESTED_SHA; skipping this deploy."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Vite+
+        if: steps.current.outputs.skip != 'true'
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          cache: true
+          run-install: |
+            args:
+              - --filter=t3code-relay...
+
+      # Alchemy can mint this itself, but the Infisical login failed on Depot until this step (5d13b870ba).
+      - name: Mint Depot OIDC token for Infisical
+        if: steps.current.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          sep="?"; [[ "$ACTIONS_ID_TOKEN_REQUEST_URL" == *"?"* ]] && sep="&"
+          token=$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}${sep}audience=${INFISICAL_OIDC_AUDIENCE}" | jq -er .value)
+          echo "::add-mask::$token"
+          echo "INFISICAL_OIDC_TOKEN=$token" >> "$GITHUB_ENV"
+
+      - name: Deploy Relay stack
+        if: steps.current.outputs.skip != 'true'
+        run: vp run --filter t3code-relay deploy --stage ${{ inputs.stage || 'dev' }} --yes --no-input ${{ inputs.force && '--force' || '' }}
+
+      - name: Smoke check Relay /health
+        if: steps.current.outputs.skip != 'true'
+        env:
+          STAGE: ${{ inputs.stage || 'dev' }}
+        run: |
+          set -euo pipefail
+          if [ "$STAGE" = "prod" ]; then
+            url="https://relay.planasolutions.ai/health"
+          else
+            url="https://relay-dev.planasolutions.ai/health"
+          fi
+          curl -fsS --retry 5 --retry-delay 2 "$url" | grep -q '"ok"'
+          echo "Relay health check passed at $url"

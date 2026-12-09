@@ -8,6 +8,7 @@ import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import { signSandboxBackupToken } from "../bootstrap/sandboxBackup.ts";
+import { buildBootPhaseProbeArgv, decodeSandboxBootPhase } from "../bootstrap/sandboxBootStatus.ts";
 import {
   buildServerAnswersProbeArgv,
   buildT3ConnectGrantArgv,
@@ -30,6 +31,17 @@ export class DaytonaLinkError extends Schema.TaggedError<DaytonaLinkError>()("Da
   override get message(): string {
     const suffix = this.detail ? `: ${this.detail}` : "";
     return `Daytona sandbox '${this.sandboxId}' could not link to its account${suffix}`;
+  }
+}
+
+export class DaytonaSandboxOrgRequired extends Schema.TaggedError<DaytonaSandboxOrgRequired>()(
+  "DaytonaSandboxOrgRequired",
+  {
+    environmentId: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Missing orgId for sandbox '${this.environmentId}' provisioning`;
   }
 }
 
@@ -151,20 +163,48 @@ const linkable = (
  */
 export const layerProvisioner = (options: {
   readonly sandboxes: DaytonaSandboxes;
-  readonly orgId: string;
+  /** Optional fallback org id when a caller omits `orgId` (e.g. legacy wake calls or tests). */
+  readonly orgId?: string;
   readonly relayUrl: string;
   readonly env?: Readonly<Record<string, string>>;
+  /** Per-sandbox env resolver (e.g. org-scoped policy URL + HMAC read token). */
+  readonly resolveOrgEnv?: (input: {
+    readonly orgId: string;
+    readonly userId: string;
+  }) => Effect.Effect<Readonly<Record<string, string>>>;
   /** Backs every new sandbox up through the credentials Worker at `credentialsUrl`. */
   readonly backup?: { readonly credentialsUrl: string; readonly key: Redacted.Redacted<string> };
 }) => {
   const { client, runtimeContext } = options.sandboxes;
-  const { backup } = options;
+  const { backup, resolveOrgEnv } = options;
   const provide = <A, E>(effect: Effect.Effect<A, E, Alchemy.RuntimeContext>) =>
     Effect.provideService(effect, Alchemy.RuntimeContext, runtimeContext);
   const getOrCreate = Effect.fn("DaytonaSandboxProvisioner.getOrCreate")(function* (input: {
     readonly userId: string;
     readonly environmentId: EnvironmentId;
+    readonly orgId?: string | undefined;
   }) {
+    const resolvedOrgId = input.orgId ?? options.orgId;
+    if (resolvedOrgId === undefined) {
+      // Linked sandboxes already exist in Daytona and can be woken without re-specifying orgId.
+      const found = yield* provide(client.find(input.environmentId));
+      if (found === undefined) {
+        return yield* new DaytonaSandboxOrgRequired({ environmentId: input.environmentId });
+      }
+      if (found.status !== "running") {
+        yield* provide(found.sandbox.startSandbox()).pipe(
+          Effect.catchTags({ Conflict: () => Effect.void }),
+        );
+        return yield* provide(client.waitUntilRunning(found.sandbox.sandboxId));
+      }
+      return found.sandbox;
+    }
+    const orgEnv =
+      resolveOrgEnv === undefined
+        ? undefined
+        : yield* resolveOrgEnv({ orgId: resolvedOrgId, userId: input.userId });
+    const extraEnv =
+      options.env === undefined && orgEnv === undefined ? undefined : { ...options.env, ...orgEnv };
     const backupEnv =
       backup === undefined
         ? undefined
@@ -178,9 +218,9 @@ export const layerProvisioner = (options: {
         planaSandboxInput({
           environmentId: input.environmentId,
           ownerUserId: input.userId,
-          orgId: options.orgId,
+          orgId: resolvedOrgId,
           relayUrl: options.relayUrl,
-          ...(options.env === undefined ? {} : { extraEnv: options.env }),
+          ...(extraEnv === undefined ? {} : { extraEnv }),
           ...(backupEnv === undefined ? {} : { backup: backupEnv }),
         }),
       ),
@@ -208,6 +248,15 @@ export const layerProvisioner = (options: {
         const found = yield* provide(client.find(input.environmentId));
         if (found?.status !== "running") return;
         yield* provide(found.sandbox.resetSandboxIdleTimer());
+      }),
+      probeBootPhase: Effect.fn("DaytonaSandboxProvisioner.probeBootPhase")(function* (input) {
+        const found = yield* provide(client.find(input.environmentId));
+        if (found?.status !== "running") return null;
+        const result = yield* provide(
+          found.sandbox.exec(buildBootPhaseProbeArgv(), { timeout: Duration.seconds(5) }),
+        ).pipe(Effect.option);
+        if (result._tag === "None" || result.value.exitCode !== 0) return null;
+        return decodeSandboxBootPhase(result.value.stdout);
       }),
     }),
   );
