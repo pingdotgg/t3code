@@ -27,6 +27,13 @@ function parseDesktopAppListInput(raw: string): ReadonlyArray<string> {
     .filter((entry) => entry.length > 0);
 }
 
+function parseSensitiveWebsitesInput(raw: string): ReadonlyArray<string> {
+  return raw
+    .split(/\r?\n/)
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+}
+
 function formatDesktopAppList(entries: ReadonlyArray<string>): string {
   return entries.join("\n");
 }
@@ -53,8 +60,10 @@ export function DesktopControlSettings({
 
   const [allowlistDraft, setAllowlistDraft] = useState("");
   const [sensitiveAppsDraft, setSensitiveAppsDraft] = useState("");
+  const [sensitiveOriginsDraft, setSensitiveOriginsDraft] = useState("");
   const [savedAllowlist, setSavedAllowlist] = useState("");
   const [savedSensitiveApps, setSavedSensitiveApps] = useState("");
+  const [savedSensitiveOrigins, setSavedSensitiveOrigins] = useState("");
   const [saving, setSaving] = useState(false);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads persisted desktop policy lists from the connected server RPC
@@ -65,25 +74,33 @@ export function DesktopControlSettings({
       if (cancelled || result._tag !== "Success") return;
       const nextAllowlist = formatDesktopAppList(result.value.allowlist);
       const nextSensitive = formatDesktopAppList(result.value.sensitiveApps);
+      const nextSensitiveOrigins = formatDesktopAppList(result.value.sensitiveOrigins);
       setAllowlistDraft(nextAllowlist);
       setSensitiveAppsDraft(nextSensitive);
+      setSensitiveOriginsDraft(nextSensitiveOrigins);
       setSavedAllowlist(nextAllowlist);
       setSavedSensitiveApps(nextSensitive);
+      setSavedSensitiveOrigins(nextSensitiveOrigins);
     });
     return () => {
       cancelled = true;
     };
   }, [environmentId, canOperatePolicy, getPolicy]);
 
-  const listsDirty = allowlistDraft !== savedAllowlist || sensitiveAppsDraft !== savedSensitiveApps;
+  const listsDirty =
+    allowlistDraft !== savedAllowlist ||
+    sensitiveAppsDraft !== savedSensitiveApps ||
+    sensitiveOriginsDraft !== savedSensitiveOrigins;
 
   const handleSaveLists = async () => {
     if (!environmentId || !canOperatePolicy || saving) return;
     const allowlist = parseDesktopAppListInput(allowlistDraft);
     const sensitiveApps = parseDesktopAppListInput(sensitiveAppsDraft);
+    const sensitiveOrigins = parseSensitiveWebsitesInput(sensitiveOriginsDraft);
     if (
       allowlist.length > MAX_DESKTOP_POLICY_LIST_ENTRIES ||
-      sensitiveApps.length > MAX_DESKTOP_POLICY_LIST_ENTRIES
+      sensitiveApps.length > MAX_DESKTOP_POLICY_LIST_ENTRIES ||
+      sensitiveOrigins.length > MAX_DESKTOP_POLICY_LIST_ENTRIES
     ) {
       toastManager.add({
         type: "error",
@@ -95,7 +112,11 @@ export function DesktopControlSettings({
     setSaving(true);
     const result = await setLists({
       environmentId,
-      input: { allowlist: [...allowlist], sensitiveApps: [...sensitiveApps] },
+      input: {
+        allowlist: [...allowlist],
+        sensitiveApps: [...sensitiveApps],
+        sensitiveOrigins: [...sensitiveOrigins],
+      },
     });
     setSaving(false);
     if (result._tag === "Failure") {
@@ -106,12 +127,19 @@ export function DesktopControlSettings({
       });
       return;
     }
-    const nextAllowlist = formatDesktopAppList(allowlist);
-    const nextSensitive = formatDesktopAppList(sensitiveApps);
+    // The server normalizes websites to hosts and drops invalid ones; show what it stored.
+    const stored = await getPolicy({ environmentId, input: {} });
+    const saved =
+      stored._tag === "Success" ? stored.value : { allowlist, sensitiveApps, sensitiveOrigins };
+    const nextAllowlist = formatDesktopAppList(saved.allowlist);
+    const nextSensitive = formatDesktopAppList(saved.sensitiveApps);
+    const nextSensitiveOrigins = formatDesktopAppList(saved.sensitiveOrigins);
     setAllowlistDraft(nextAllowlist);
     setSensitiveAppsDraft(nextSensitive);
+    setSensitiveOriginsDraft(nextSensitiveOrigins);
     setSavedAllowlist(nextAllowlist);
     setSavedSensitiveApps(nextSensitive);
+    setSavedSensitiveOrigins(nextSensitiveOrigins);
   };
 
   return (
@@ -156,6 +184,21 @@ export function DesktopControlSettings({
       <SettingsRow
         {...searchableSetting("desktop-sensitive-apps")}
         description={gt`Process names that always ask for approval, even at Full level. One per line or comma-separated.`}
+      >
+        <div className="mt-2 space-y-2">
+          <Textarea
+            rows={3}
+            value={sensitiveAppsDraft}
+            disabled={!environmentId || !canOperatePolicy || projectScope || saving}
+            aria-label={gt`Sensitive desktop apps`}
+            placeholder="1password"
+            onChange={(event) => setSensitiveAppsDraft(event.target.value)}
+          />
+        </div>
+      </SettingsRow>
+      <SettingsRow
+        {...searchableSetting("desktop-sensitive-websites")}
+        description={gt`Agents' clicks, scripts, and dialogs on these sites, and screenshots without consent, need your approval. One host per line, subdomains included. Common mail, payment, and sign-in sites are already covered.`}
         control={
           <Button
             size="sm"
@@ -170,11 +213,11 @@ export function DesktopControlSettings({
         <div className="mt-2 space-y-2">
           <Textarea
             rows={3}
-            value={sensitiveAppsDraft}
+            value={sensitiveOriginsDraft}
             disabled={!environmentId || !canOperatePolicy || projectScope || saving}
-            aria-label={gt`Sensitive desktop apps`}
-            placeholder="1password"
-            onChange={(event) => setSensitiveAppsDraft(event.target.value)}
+            aria-label={gt`Sensitive websites`}
+            placeholder="bank.example.com"
+            onChange={(event) => setSensitiveOriginsDraft(event.target.value)}
           />
         </div>
       </SettingsRow>
