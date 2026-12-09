@@ -7,7 +7,6 @@ import {
   issueTrackerBindingFor,
   issueTrackerBindings,
   issueTrackerConnectFailure,
-  issueTrackerProjectLocation,
   issueTrackerScopeOptions,
   issueTrackerSummary,
 } from "@t3tools/client-runtime/state/issue-trackers";
@@ -1074,7 +1073,7 @@ function IssueTrackerProjectsSection(props: {
         key={project.id}
         icon="folder"
         title={project.title}
-        subtitle={issueTrackerProjectLocation(project)}
+        subtitle={project.workspaceRoot}
         detail={
           value.length === 0
             ? m(msg("Not bound"))

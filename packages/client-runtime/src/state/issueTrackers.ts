@@ -3,12 +3,10 @@ import {
   MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES,
   WS_METHODS,
   issueTrackerBindingScopes,
-  repositoryGroupingDisplayNameOf,
   type IssueTrackerBindProjectInput,
   type IssueTrackerConnection,
   type IssueTrackerConnectionList,
   type IssueTrackerProjectBinding,
-  type OrchestrationProjectShell,
   type ProjectId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -194,16 +192,6 @@ export function issueTrackerBindInput(
   return binding === null && accountId !== undefined
     ? { projectId, binding, accountId }
     : { projectId, binding };
-}
-
-/** A project's own repository (a fork's, not its upstream's), else its folder, to tell same-named projects apart. */
-export function issueTrackerProjectLocation(
-  project: Pick<OrchestrationProjectShell, "repositoryIdentity" | "workspaceRoot">,
-): string {
-  return (
-    (project.repositoryIdentity && repositoryGroupingDisplayNameOf(project.repositoryIdentity)) ??
-    project.workspaceRoot
-  );
 }
 
 export function issueTrackerScopeOptions(

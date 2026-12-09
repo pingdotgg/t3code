@@ -6,7 +6,6 @@ import {
   issueTrackerBindingFor,
   issueTrackerBindings,
   issueTrackerConnectFailure,
-  issueTrackerProjectLocation,
   issueTrackerScopeOptions,
   issueTrackerSummary,
 } from "@t3tools/client-runtime/state/issue-trackers";
@@ -369,7 +368,7 @@ function ProjectBindings({
         // A project bound to another tracker or account keeps that binding; this picker shows it unbound.
         const value = bound(project.id);
         const options = issueTrackerScopeOptions(tracker, value);
-        const location = issueTrackerProjectLocation(project);
+        const location = project.workspaceRoot;
         return (
           <SettingsRow
             key={project.id}
