@@ -89,7 +89,7 @@ export const usageByWindowAtom = Atom.family((windowKey: string) =>
       const availability = usageWindowAvailability(input, presentation.connection.phase, () =>
         get(environmentSession.initialConfigValueAtom(environmentId)),
       );
-      if (availability !== "ready") {
+      if (availability === "pending" || availability === "unsupported") {
         statuses.push({
           environmentId,
           label: presentation.entry.target.label,
@@ -101,14 +101,14 @@ export const usageByWindowAtom = Atom.family((windowKey: string) =>
           error:
             availability === "unsupported"
               ? m(msg("Update this environment to report custom windows longer than 24 hours."))
-              : availability === "disconnected"
-                ? m(msg("This environment is not connected."))
-                : null,
+              : null,
           accessRequests: [],
           summary: null,
         });
         continue;
       }
+      // The query can serve its cached report offline; the RPC checks the live session's capability.
+      const isDisconnected = availability === "disconnected";
       const result = get(
         serverEnvironment.usageSummary({
           environmentId,
@@ -123,10 +123,10 @@ export const usageByWindowAtom = Atom.family((windowKey: string) =>
         environmentId,
         label: presentation.entry.target.label,
         pinned: presentation.entry.pinned === true,
-        isPending: result.waiting,
-        canReadDiagnostics: true,
+        isPending: !isDisconnected && result.waiting,
+        canReadDiagnostics: !isDisconnected,
         accessRequests:
-          (summary?.accessRequests?.length ?? 0) === 0
+          isDisconnected || (summary?.accessRequests?.length ?? 0) === 0
             ? []
             : unansweredUsageAccessRequests({
                 canAnswer: sessionHasScope(sessionResult, AuthProvidersManageScope),
@@ -134,8 +134,11 @@ export const usageByWindowAtom = Atom.family((windowKey: string) =>
                 config: get(serverEnvironment.configValueAtom(environmentId)),
               }),
         isConnected,
-        error:
-          result._tag === "Failure" ? m(msg("This environment could not report usage.")) : null,
+        error: isDisconnected
+          ? m(msg("This environment is not connected."))
+          : result._tag === "Failure"
+            ? m(msg("This environment could not report usage."))
+            : null,
         summary,
       });
     }
