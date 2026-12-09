@@ -1070,16 +1070,12 @@ export const make = Effect.gen(function* () {
         Effect.forever(
           Effect.sleep(RELAY_AGENT_ACTIVITY_HEARTBEAT_INTERVAL_MS).pipe(
             Effect.andThen(
-              Effect.suspend(() =>
-                Effect.forEach(
-                  [...heartbeatDueByWorkingThread.keys()],
-                  (threadId) => {
-                    heartbeatDueByWorkingThread.set(threadId, true);
-                    return enqueueThreadPublish(threadId);
-                  },
-                  { discard: true },
-                ),
-              ),
+              Effect.suspend(() => {
+                // Marked before any enqueue yields, so a thread that finishes meanwhile stays gone.
+                const threadIds = [...heartbeatDueByWorkingThread.keys()];
+                for (const threadId of threadIds) heartbeatDueByWorkingThread.set(threadId, true);
+                return Effect.forEach(threadIds, enqueueThreadPublish, { discard: true });
+              }),
             ),
             Effect.catchCause((cause) =>
               Effect.logWarning("agent activity heartbeat sweep failed", {
