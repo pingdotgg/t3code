@@ -37,6 +37,8 @@ sed -E -i "s/^(\s*)versionCode [0-9]+/\1versionCode $version_code/; s/^(\s*)vers
 
 (cd android && ./gradlew app:assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon)
 
+echo "Signing the APK"
+set -x
 work="$(mktemp -d "${RUNNER_TEMP:-/tmp}/j4-android.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 printf '%s' "$J4_ANDROID_KEYSTORE" | base64 --decode > "$work/release.keystore"
@@ -47,5 +49,5 @@ apk="$out/J4-Code-$version-android-arm64.apk"
   --ks "$work/release.keystore" --ks-key-alias j4code \
   --ks-pass env:J4_ANDROID_KEYSTORE_PASSWORD --key-pass env:J4_ANDROID_KEYSTORE_PASSWORD \
   --out "$apk" android/app/build/outputs/apk/release/app-release.apk
-"$build_tools/apksigner" verify --print-certs "$apk" | grep -E "Signer #1 certificate (DN|SHA-256)"
+"$build_tools/apksigner" verify --verbose --print-certs "$apk"
 ls -la "$apk"
