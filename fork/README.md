@@ -1,0 +1,40 @@
+# J4 Code releases
+
+J4 Code is this fork's unofficial build of the T3 Code source code. Upstream's [TRADEMARK.md](../TRADEMARK.md) forbids publishing builds under the T3 Code name, marks, or icons, so releases are rebranded at build time.
+
+These files live on the feature branch `feat/j4-releases`. Like every fork change, they reach `main` only through the weekly rebuild; never commit to `main` directly, because the rebuild resets it.
+
+## Weekly update
+
+[`fork-update.yml`](../.github/workflows/fork-update.yml) runs every Sunday at 19:00 UTC (or `gh workflow run fork-update.yml -R DIGIMONDO-GmbH/j4code`). It runs Claude Code on [`fork-tools:rebuild-main.md`](https://github.com/DIGIMONDO-GmbH/j4code/blob/fork-tools/rebuild-main.md), which rebases each feature branch onto upstream, checks and pushes it, then resets `main` to the top of the stack. To add a fork change, push a feature branch and add it to the table in `rebuild-main.md`.
+
+If any branch cannot be rebased or made green, the run fails, leaves `main` as it was, saves the work under `refs/wip/...` on `origin`, and sends a Pushover notification. The run's summary holds the report; the transcript is an artifact. On success it starts the release.
+
+## Release
+
+[`fork-release.yml`](../.github/workflows/fork-release.yml) skips the release when `main` has not changed since the last one (`-f force=true` overrides). Otherwise it:
+
+1. Commits [`rebrand.ts source`](rebrand.ts) on top of `main` and pushes it as tag `vX.Y.Z-j4.<date>.<run>`.
+2. Builds the JS bundle and runs `rebrand.ts dist` on it.
+3. Packages macOS arm64 and Linux x64/arm64 with upstream's `release-desktop.yml` on GitHub-hosted runners.
+4. Re-signs the macOS build with [`sign-macos.sh`](sign-macos.sh).
+5. Publishes the GitHub Release as latest. Installed apps update from it.
+
+## One-time setup
+
+Repository secrets:
+
+| Secret                                        | For                                                                                                                                                               |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CLAUDE_CODE_OAUTH_TOKEN`                     | `claude setup-token`; the weekly update runs on your Claude plan.                                                                                                 |
+| `FORK_PUSH_TOKEN`                             | Fine-grained PAT for this repository with Contents and Workflows read/write. Rebased branches carry upstream workflow changes, which `GITHUB_TOKEN` may not push. |
+| `J4_MACOS_CERT_P12`, `J4_MACOS_CERT_PASSWORD` | `fork/create-macos-signing-cert.sh ~/secure/j4-signing` sets both.                                                                                                |
+| `PUSHOVER_APP_TOKEN`, `PUSHOVER_USER_KEY`     | Optional failure notifications.                                                                                                                                   |
+
+macOS only installs an update signed by the same certificate as the running app. Back up the `.p12` and password the script writes. If they are lost, Mac users must reinstall by hand once from the next release.
+
+The weekly rebase finds each branch's fork point in `refs/fork-base/<branch>` on `origin`.
+
+## When upstream changes break the rebrand
+
+`rebrand.ts` fails the release, instead of shipping T3 branding, if something it replaces disappears or moves (the T3 mark in `T3Wordmark.tsx` or the DMG backgrounds, `DESKTOP_APP_ID`, `productName`), or if a T3 mark is left in the built app. Update the matching pattern in `rebrand.ts`. To change the icons, edit the SVGs in `branding/` and run `branding/generate.sh`.

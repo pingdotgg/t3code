@@ -1,0 +1,294 @@
+name: J4 Code release
+
+# Fork-only release: builds main as "J4 Code" (see fork/rebrand.ts) and publishes a GitHub Release
+# whose installers auto-update from this repository. Upstream's release.yml stays untouched and
+# skips itself outside pingdotgg/t3code. fork-update.yml starts it after rebuilding main; by hand:
+#   gh workflow run fork-release.yml -R DIGIMONDO-GmbH/j4code
+
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Release even if main has not changed since the last release"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: fork-release
+  cancel-in-progress: false
+
+permissions:
+  # release-desktop.yml reads this run's artifacts.
+  actions: read
+  contents: read
+
+jobs:
+  # Tags main plus the rebrand commit, so every build job checks out exactly what ships.
+  prepare:
+    name: Prepare
+    if: github.repository != 'pingdotgg/t3code'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      skip: ${{ steps.changes.outputs.skip }}
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      ref: ${{ steps.tag.outputs.ref }}
+      source_sha: ${{ steps.changes.outputs.source_sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: main
+          fetch-depth: 0
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - id: changes
+        name: Check for changes since the last release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          source_sha="$(git rev-parse HEAD)"
+          echo "source_sha=$source_sha" >> "$GITHUB_OUTPUT"
+          last_tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)"
+          # A release tag is main's commit plus one rebrand commit.
+          last_source="$([[ -n "$last_tag" ]] && git rev-parse "$last_tag^" 2>/dev/null || true)"
+          if [[ "$FORCE" != "true" && "$last_source" == "$source_sha" ]]; then
+            echo "main is unchanged since $last_tag; nothing to release."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Next patch over upstream's version, like upstream nightlies, under a "j4" prerelease tag that
+      # rises with every run. Not "-nightly.", so installs stay on the stable update channel.
+      - id: version
+        if: steps.changes.outputs.skip == 'false'
+        name: Resolve version
+        run: |
+          set -euo pipefail
+          base="$(node -p "require('./apps/server/package.json').version")"
+          IFS=. read -r major minor patch <<< "${base%%-*}"
+          version="${major}.${minor}.$((patch + 1))-j4.$(date -u +%Y%m%d).${GITHUB_RUN_NUMBER}"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "Releasing J4 Code $version"
+
+      - id: tag
+        if: steps.changes.outputs.skip == 'false'
+        name: Commit the rebrand and push the release tag
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          node fork/rebrand.ts source
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --quiet -am "release: J4 Code ${TAG#v}"
+          git tag "$TAG"
+          git push origin "refs/tags/$TAG"
+          echo "ref=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  build_bundle:
+    name: Build JS bundle
+    needs: [prepare]
+    if: needs.prepare.outputs.skip == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+
+      - name: Align package versions to release version
+        run: node scripts/update-release-package-versions.ts "${{ needs.prepare.outputs.version }}"
+
+      - name: Build JS bundle
+        run: vp run build:desktop:bundle
+
+      - name: Rebrand the built bundle
+        run: node fork/rebrand.ts dist
+
+      - name: Stage web asset manifest
+        shell: bash
+        run: |
+          manifest=apps/server/dist/client/.vite/manifest.json
+          if [[ -f "$manifest" ]]; then
+            cp "$manifest" apps/server/dist/client/vite-manifest.release.json
+          fi
+
+      - name: Upload JS bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: js-bundle
+          path: |
+            apps/server/dist
+            apps/desktop/dist-electron
+          if-no-files-found: error
+          retention-days: 1
+
+  # Packaging runs unsigned (no secrets are passed); sign_mac signs the macOS build afterwards.
+  desktop_mac_arm64:
+    name: Desktop macOS arm64
+    needs: [prepare, build_bundle]
+    uses: ./.github/workflows/release-desktop.yml
+    with:
+      version: ${{ needs.prepare.outputs.version }}
+      ref: ${{ needs.prepare.outputs.ref }}
+      release_channel: stable
+      relay_client_tracing: false
+      clerk_publishable_key: ""
+      clerk_jwt_template: ""
+      clerk_cli_oauth_client_id: ""
+      relay_url: ""
+      label: macOS arm64
+      # The Apple Speech helper needs Xcode 26.
+      runner: macos-26
+      platform: mac
+      target: dmg
+      arch: arm64
+      rust_target: aarch64-apple-darwin
+      resource_key: darwin-arm64
+      launch_check: true
+
+  desktop_linux_x64:
+    name: Desktop Linux x64
+    needs: [prepare, build_bundle]
+    uses: ./.github/workflows/release-desktop.yml
+    with:
+      version: ${{ needs.prepare.outputs.version }}
+      ref: ${{ needs.prepare.outputs.ref }}
+      release_channel: stable
+      relay_client_tracing: false
+      clerk_publishable_key: ""
+      clerk_jwt_template: ""
+      clerk_cli_oauth_client_id: ""
+      relay_url: ""
+      label: Linux x64
+      runner: ubuntu-24.04
+      platform: linux
+      target: AppImage
+      arch: x64
+      rust_target: x86_64-unknown-linux-gnu
+      resource_key: linux-x64
+      launch_check: true
+
+  desktop_linux_arm64:
+    name: Desktop Linux arm64
+    needs: [prepare, build_bundle]
+    uses: ./.github/workflows/release-desktop.yml
+    with:
+      version: ${{ needs.prepare.outputs.version }}
+      ref: ${{ needs.prepare.outputs.ref }}
+      release_channel: stable
+      relay_client_tracing: false
+      clerk_publishable_key: ""
+      clerk_jwt_template: ""
+      clerk_cli_oauth_client_id: ""
+      relay_url: ""
+      label: Linux arm64
+      runner: ubuntu-24.04-arm
+      platform: linux
+      target: AppImage
+      arch: arm64
+      rust_target: aarch64-unknown-linux-gnu
+      resource_key: linux-arm64
+
+  sign_mac:
+    name: Sign macOS build
+    needs: [prepare, desktop_mac_arm64]
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          sparse-checkout: fork
+
+      - name: Download macOS build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-mac-arm64
+          path: release-mac
+
+      - name: Re-sign with the J4 certificate
+        env:
+          J4_MACOS_CERT_P12: ${{ secrets.J4_MACOS_CERT_P12 }}
+          J4_MACOS_CERT_PASSWORD: ${{ secrets.J4_MACOS_CERT_PASSWORD }}
+        run: bash fork/sign-macos.sh release-mac
+
+      - name: Upload signed macOS build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-mac-arm64-signed
+          path: release-mac/*
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    name: Publish GitHub Release
+    needs: [prepare, sign_mac, desktop_linux_x64, desktop_linux_arm64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - name: Download Linux builds
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: desktop-linux-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Download signed macOS build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-mac-arm64-signed
+          path: release-assets
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          rm -f release-assets/builder-debug.yml
+          ls -la release-assets
+          cat > notes.md <<EOF
+          **J4 Code is an unofficial fork** built from the [T3 Code](https://github.com/pingdotgg/t3code) source code. It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc.
+
+          Built from ${GITHUB_REPOSITORY}@${SOURCE_SHA}.
+
+          ### Install
+          - **macOS (Apple Silicon):** open the \`.dmg\` and drag J4 Code into Applications. The app is not notarized by Apple, so the first launch is blocked: open **System Settings → Privacy & Security** and click **Open Anyway** (or run \`xattr -dr com.apple.quarantine "/Applications/J4 Code.app"\`). This is needed only once.
+          - **Linux:** download the \`.AppImage\` for your architecture, \`chmod +x\` it, and run it.
+
+          Installed apps download and install later releases on their own.
+          EOF
+          gh release create "$TAG" release-assets/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "J4 Code $VERSION" \
+            --notes-file notes.md \
+            --latest
