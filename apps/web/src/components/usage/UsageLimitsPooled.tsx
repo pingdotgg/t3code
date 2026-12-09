@@ -679,11 +679,11 @@ function ExternalUsageInfo({ link }: { readonly link: ExternalUsageLink }) {
     <Popover>
       <PopoverTrigger
         openOnHover
-        render={<Button size="icon-xs" variant="ghost-muted" aria-label={link.label} />}
+        render={<Button size="icon-micro" variant="ghost-muted" aria-label={link.label} />}
       >
-        <InfoIcon />
+        <InfoIcon className="size-3.5" />
       </PopoverTrigger>
-      <PopoverPopup side="bottom" align="end" width="md" padding="compact">
+      <PopoverPopup side="bottom" align="start" width="md" padding="compact">
         <div className="flex flex-col items-start gap-1.5 text-xs">
           <p className="text-foreground">
             <ExternalUsageMessage link={link} />
@@ -713,8 +713,8 @@ function PoolSection({
   const m = useMessages();
   return (
     <section className="flex flex-col gap-3">
-      <div className="flex items-center gap-2">
-        <h2 className="me-auto flex items-center gap-2 text-sm font-medium text-foreground">
+      <div className="flex items-center gap-1">
+        <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">
           <ProviderInstanceIcon
             driverKind={pool.driver}
             displayName={label}
