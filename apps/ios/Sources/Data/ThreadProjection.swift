@@ -108,6 +108,8 @@ final class ThreadProjection {
         detail.subscription = nil
     }
 
+    struct DeltaMismatch: Error {}
+
     @discardableResult
     func apply(_ update: JSON, from subscription: RPCSubscription? = nil) throws -> Bool {
         // A replay can have no events. Only its completion marker makes the saved projection current.
@@ -117,6 +119,13 @@ final class ThreadProjection {
             return true
         }
         if detail.subscription != subscription { endSubscription() }
+        if update["kind"] == "text-delta" {
+            guard let next = update["sequence"].int else { throw DeltaMismatch() }
+            guard next > sequence else { return false }
+            let changed = try appendText(update)
+            detail.sequence = next
+            return changed
+        }
         guard let next = update["sequence"].int, next > sequence else { return false }
         let event = update["event"]
         guard event["threadId"].string == detail.thread.id else { return false }
@@ -213,8 +222,66 @@ final class ThreadProjection {
         return true
     }
 
-    // With acceptDedupedBodies, each streamed answer travels once in message.updated. The turn
-    // item references that text. Checkpoint files and repeated subagent bodies use the same rule.
+    // The server can pack a message and its visible row into one delta. Validate
+    // both bases before committing either change. Wire offsets count UTF-16 units.
+    private func appendText(_ delta: JSON) throws -> Bool {
+        guard let id = delta["id"].string, let target = delta["target"].string,
+              let offset = delta["offset"].int, let chunk = delta["chunk"].string,
+              let time = delta["occurredAt"].string else { throw DeltaMismatch() }
+        let done = delta["done"] == true
+        let updated = delta["updatedAt"].string ?? time
+        let itemID = target == "turn-item" ? id : delta["mirrorItemId"].string
+        var item: [String: JSON]?
+        var appended: (before: String, after: JSON)?
+        func extending(_ body: JSON?) throws -> JSON {
+            guard let text = body?.string else { throw DeltaMismatch() }
+            if let appended, appended.before.utf8.elementsEqual(text.utf8) { return appended.after }
+            guard text.utf16.count == offset else { throw DeltaMismatch() }
+            let next = JSON.string(text + chunk)
+            appended = (text, next)
+            return next
+        }
+        if let itemID {
+            guard let position = indices[itemID], var row = detail.items[position].raw.object,
+                  row["threadId"]?.string == detail.thread.id, row["streaming"] == true, row["status"] == "running",
+                  let kind = row["type"]?.string else { throw DeltaMismatch() }
+            switch (target, kind) {
+            case ("turn-item", "assistant_message"), ("turn-item", "reasoning"), ("turn-item", "proposed_plan"): break
+            case ("message", "assistant_message") where row["messageId"]?.string == id: break
+            case ("plan", "proposed_plan") where row["planId"]?.string == id: break
+            default: throw DeltaMismatch()
+            }
+            let field = kind == "proposed_plan" ? "markdown" : "text"
+            row[field] = try extending(row[field])
+            row["updatedAt"] = .string(delta["mirrorUpdatedAt"].string ?? updated)
+            if done {
+                row["status"] = "completed"
+                row["streaming"] = false
+                row["completedAt"] = row["updatedAt"]
+            }
+            item = row
+        }
+        switch target {
+        case "message":
+            guard var message = messages[id]?.object, message["streaming"] == true else { throw DeltaMismatch() }
+            message["text"] = try extending(message["text"])
+            message["updatedAt"] = .string(updated)
+            if done { message["streaming"] = false }
+            messages[id] = .object(message)
+        case "plan":
+            guard !done, let index = detail.plans.lastIndex(where: { $0["id"].string == id }),
+                  var plan = detail.plans[index].object, plan["kind"] == "proposed_plan",
+                  plan["status"] == "draft" || plan["status"] == "active" else { throw DeltaMismatch() }
+            plan["markdown"] = try extending(plan["markdown"])
+            detail.plans[index] = .object(plan)
+        case "turn-item": break
+        default: throw DeltaMismatch()
+        }
+        if let item { return updateItem(.object(item)) }
+        return target == "plan"
+    }
+
+    // Compact turn items can reuse the latest message, checkpoint or subagent body.
     private func restoreBody(_ row: JSON, previousAgent: JSON? = nil) -> JSON {
         guard row["textOmitted"] == true || row["filesOmitted"] == true ||
               row["promptOmitted"] == true || row["resultOmitted"] == true,

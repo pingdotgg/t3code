@@ -91,6 +91,36 @@ final class DataTests: XCTestCase {
         XCTAssertEqual(state.detail.items.last?.text, "Find it")
     }
 
+    func testMirroredDeltasAdvanceBothRecordsOnlyWhenTheUTF16OffsetsMatch() throws {
+        var input = snapshot()
+        var answer = reply
+        answer["messageId"] = "a"
+        answer["text"] = "🧩"
+        input["projection"]["visibleTurnItems"] = [["item": answer]]
+        input["projection"]["messages"] = [["id": "a", "role": "assistant", "streaming": true, "text": "🧩"]]
+        let state = try ThreadProjection(snapshot: input)
+        var delta: JSON = [
+            "kind": "text-delta", "sequence": 12, "offset": 2, "target": "message", "id": "a",
+            "mirrorItemId": "answer", "chunk": " done", "occurredAt": "2026-01-01T00:00:00.000Z", "done": true
+        ]
+        try state.apply(update(11, "message.updated", ["id": "a", "streaming": true, "text": "stale"]))
+        XCTAssertThrowsError(try state.apply(delta))
+        XCTAssertEqual(state.sequence, 11)
+        XCTAssertEqual(state.detail.items.first?.text, "🧩")
+        try state.apply(update(12, "message.updated", ["id": "a", "streaming": true, "text": "🧩"]))
+        delta["sequence"] = 14
+        XCTAssertTrue(try state.apply(delta))
+        XCTAssertFalse(try state.apply(delta))
+        XCTAssertEqual(state.detail.items.first?.text, "🧩 done")
+        XCTAssertEqual(state.detail.items.first?.status, "completed")
+        answer["textOmitted"] = true
+        answer["text"] = ""
+        answer["status"] = "completed"
+        answer["streaming"] = false
+        try state.apply(update(15, "turn-item.updated", answer))
+        XCTAssertEqual(state.detail.items.first?.text, "🧩 done")
+    }
+
     func testStreamReplacesOnlyChangedRowAndHistoryCannotOverwriteIt() throws {
         let state = try ThreadProjection(snapshot: snapshot())
         let before = state.detail

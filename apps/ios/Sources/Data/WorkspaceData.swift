@@ -184,7 +184,7 @@ actor WorkspaceData {
         if feeds[id] != nil, let state = threads[id] { return (state.detail.thread, state.sequence) }
         // Family queries exclude archived threads. This bounded read also seeds the subscription
         // cursor, so opening a deep link does not download the same transcript twice.
-        let path = try Self.threadPath(id) + "/bounded?compactTurnItems=1&dedupeBodies=1&compactIds=1&deferWork=1"
+        let path = try Self.threadPath(id) + "/bounded?compactTurnItems=1&dedupeBodies=1&compactIds=1&deferWork=1&pruneOffWindowMessages=1"
         let bytes: Data
         do {
             bytes = try await EnvironmentAuth.shared.data(for: environmentID, path: path)
@@ -256,13 +256,14 @@ actor WorkspaceData {
     private func followThread(_ id: String, feed: Feed<ThreadDetail>,
                               prepare: SnapshotPreparation?) async {
         var prepare = prepare
-        var failure: Error?
-        do {
+        func subscribe(deltas: Bool) async throws {
             var input: JSON = [
                 "threadId": .string(id), "acceptBoundedSnapshot": true,
                 "acceptCompactTurnItems": true, "acceptDedupedBodies": true,
-                "acceptCompactIds": true, "acceptDeferredWork": true, "requestCompletionMarker": true
+                "acceptCompactIds": true, "acceptDeferredWork": true,
+                "acceptPrunedOffWindowMessages": true, "requestCompletionMarker": true
             ]
+            if deltas { input["acceptTextDeltas"] = true }
             if let sequence = threads[id]?.resumeSequence { input["afterSequence"] = .number(Double(sequence)) }
             let updates = try await rpc.stream("orchestration.subscribeThread", input) { ($0, $1) }
             for try await (update, subscription) in updates {
@@ -287,7 +288,24 @@ actor WorkspaceData {
                         guard !Task.isCancelled, feeds[id] === feed, threads[id] === state else { return }
                         publishThread(state, to: feed)
                     }
+                } else if update["kind"] == "text-delta", threads[id] == nil {
+                    throw ThreadProjection.DeltaMismatch()
                 }
+            }
+        }
+        var failure: Error?
+        do {
+            do {
+                try await subscribe(deltas: true)
+            } catch is ThreadProjection.DeltaMismatch {
+                guard !Task.isCancelled, feeds[id] === feed else { return }
+                // The RPC queue may have advanced beyond the bad chunk. Drop
+                // its cursor and require a new snapshot before enabling sends.
+                if let stale = threads.removeValue(forKey: id) {
+                    stale.endSubscription()
+                    feed.publish(stale.detail)
+                }
+                try await subscribe(deltas: false)
             }
         } catch {
             failure = error
