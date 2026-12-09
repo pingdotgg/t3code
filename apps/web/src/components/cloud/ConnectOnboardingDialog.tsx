@@ -457,6 +457,7 @@ function DevicesStep() {
         primaryEnvironmentId={primaryEnvironment?.environmentId ?? null}
         savedEnvironments={savedEnvironments}
         showSavedEnvironments
+        refreshWhileEmpty
         empty={
           <p className="px-4 py-6 text-center text-sm text-muted-foreground">
             <T>
