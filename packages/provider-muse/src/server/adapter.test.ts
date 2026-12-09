@@ -418,7 +418,10 @@ describe("MuseAdapterV2", () => {
         });
         const turn = yield* fake.takeCall("turn/start");
         assert.match(JSON.stringify(turn.params.input), /t3_feedback/);
-        assert.equal(JSON.stringify(turn.params.input).includes("## T3 Code browser"), browser);
+        assert.equal(
+          JSON.stringify(turn.params.input).includes("## Context Agent browser"),
+          browser,
+        );
       }
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );

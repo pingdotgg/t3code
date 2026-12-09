@@ -68,7 +68,8 @@ it.effect.each([
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-trial-" });
       const baseDir = path.join(root, ".t3");
-      const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "ca-desktop");
+      const exe = (version: string) =>
+        path.join(baseDir, "runtime/versions", version, "ca-desktop");
       const installed = path.join(root, ".local/bin/ca-desktop");
       const recordedLauncher = path.join(root, "custom/bin/ca-desktop");
       for (const version of ["1.0.0", "1.1.0"]) {
@@ -84,7 +85,7 @@ it.effect.each([
       const launcherTarget =
         launcherHome === "service spelling"
           ? exe("1.0.0")
-          : path.join(alias, "runtime/versions/1.0.0/t3");
+          : path.join(alias, "runtime/versions/1.0.0/ca-desktop");
       yield* fs.writeFileString(recordedLauncher, posixLauncherScript(launcherTarget), {
         mode: 0o755,
       });
