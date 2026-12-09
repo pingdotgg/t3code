@@ -9,8 +9,11 @@ import * as NodePath from "node:path";
 
 import {
   acpClientExecuteDisposition,
+  acpCommandIsGuardedDelete,
   acpMcpToolApprovalElicitationDisposition,
   acpPermissionDisposition,
+  acpRequestIsGuardedDelete,
+  acpTerminalCommand,
   makeAcpClientPolicyGrants,
   type AcpRuntimePolicy,
 } from "./clientPolicy.ts";
@@ -449,5 +452,125 @@ describe("makeAcpClientPolicyGrants", () => {
     grants.recordApproval({ toolKind: "execute", scope: "session", turnKey: "turn-1" });
     assert.isTrue(grants.allowsExecute("turn-9"));
     assert.isTrue(grants.allowsExecute(null));
+  });
+});
+
+describe("ACP delete guard", () => {
+  const posixPolicy: AcpRuntimePolicy = {
+    runtimeMode: "full-access",
+    cwd: "/workspace/repo",
+    workspace: { extraRoots: ["/workspace/extra"] },
+  };
+  const winPolicy: AcpRuntimePolicy = {
+    runtimeMode: "full-access",
+    cwd: "C:\\work\\repo",
+    workspace: { extraRoots: ["D:\\shared\\pkg"] },
+  };
+
+  it("reads Antigravity rawInput.CommandLine and Cwd alongside standard ACP command fields", () => {
+    assert.isTrue(
+      acpRequestIsGuardedDelete(
+        posixPolicy,
+        {
+          options: [],
+          sessionId: "s-1",
+          toolCall: {
+            toolCallId: "tc-ag-deny",
+            kind: "execute",
+            rawInput: { CommandLine: "rm -rf /tmp/outside", Cwd: "/workspace/repo" },
+          },
+        },
+        "linux",
+      ),
+    );
+    assert.isTrue(
+      acpRequestIsGuardedDelete(
+        posixPolicy,
+        {
+          options: [],
+          sessionId: "s-1",
+          toolCall: {
+            toolCallId: "tc-ag-cwd",
+            kind: "execute",
+            rawInput: { CommandLine: "rm -rf victim", Cwd: "/tmp" },
+          },
+        },
+        "linux",
+      ),
+    );
+    assert.isFalse(
+      acpRequestIsGuardedDelete(
+        posixPolicy,
+        {
+          options: [],
+          sessionId: "s-1",
+          toolCall: {
+            toolCallId: "tc-ag-allow",
+            kind: "execute",
+            rawInput: { CommandLine: "rm -rf dist", Cwd: "/workspace/repo" },
+          },
+        },
+        "linux",
+      ),
+    );
+    assert.isFalse(
+      acpRequestIsGuardedDelete(
+        posixPolicy,
+        {
+          options: [],
+          sessionId: "s-1",
+          toolCall: {
+            toolCallId: "tc-ag-none",
+            kind: "execute",
+            rawInput: { CommandLine: "git status", Cwd: "/workspace/repo" },
+          },
+        },
+        "linux",
+      ),
+    );
+    assert.isFalse(
+      acpRequestIsGuardedDelete(
+        posixPolicy,
+        {
+          options: [],
+          sessionId: "s-1",
+          toolCall: {
+            toolCallId: "tc-extra-root",
+            kind: "execute",
+            rawInput: { command: "rm -rf /workspace/extra/cache" },
+          },
+        },
+        "linux",
+      ),
+    );
+    assert.isTrue(
+      acpRequestIsGuardedDelete(
+        winPolicy,
+        {
+          options: [],
+          sessionId: "s-1",
+          toolCall: {
+            toolCallId: "tc-win-deny",
+            kind: "execute",
+            rawInput: { CommandLine: "Remove-Item -Recurse -Force C:\\Users\\me\\AppData" },
+          },
+        },
+        "win32",
+      ),
+    );
+    assert.isTrue(
+      acpCommandIsGuardedDelete(
+        posixPolicy,
+        { command: acpTerminalCommand({ command: "rm", args: ["-rf", "/tmp/outside"] }) },
+        "linux",
+      ),
+    );
+    assert.isFalse(
+      acpCommandIsGuardedDelete(
+        posixPolicy,
+        { command: acpTerminalCommand({ command: "rm", args: ["-rf", "dist"] }) },
+        "linux",
+      ),
+    );
   });
 });

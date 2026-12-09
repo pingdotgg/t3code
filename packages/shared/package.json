@@ -312,6 +312,10 @@
       "types": "./src/path.ts",
       "import": "./src/path.ts"
     },
+    "./deleteGuard": {
+      "types": "./src/deleteGuard.ts",
+      "import": "./src/deleteGuard.ts"
+    },
     "./keybindings": {
       "types": "./src/keybindings.ts",
       "import": "./src/keybindings.ts"

@@ -134,6 +134,7 @@ export const museLaunch = Effect.fn("museLaunch")(function* (
   };
 });
 
+// Muse's allowAll skips approval requests, so full-access has no T3 delete guard.
 export function museApprovalMode(runtimeMode: RuntimeMode) {
   return runtimeMode === "full-access" ? "allowAll" : "promptUnmatched";
 }

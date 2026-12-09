@@ -7,7 +7,6 @@ import {
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
 import { repeatsAttachmentPrompt } from "./promptSuggestion.ts";
 import { claudeTaskOutputRoot, tailClaudeTaskOutput } from "./ClaudeTaskOutputTail.ts";
-import { classifyDeleteCommand } from "./deleteGuard.ts";
 import {
   dynamicToolTitle,
   formatReadToolLabel,
@@ -76,8 +75,6 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- the SDK takes a Node ChildProcess for the CLI.
 import * as NodeChildProcess from "node:child_process";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- synchronous PreToolUse hook uses realpathSync.native for symlink/junction checks.
-import * as NodeFS from "node:fs";
 import * as NodeUtil from "node:util";
 import { parseCliArgs } from "@t3tools/shared/cliArgs";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
@@ -89,6 +86,7 @@ import {
   mcpAppToolResourceUri,
 } from "@t3tools/shared/mcpApp";
 import { AgentScope } from "@t3tools/shared/AgentScope";
+import { classifyDeleteCommand, hostDeleteGuardProbes } from "@t3tools/shared/deleteGuard";
 import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
@@ -2703,32 +2701,7 @@ function makeDeleteGuardHook(
   platform: NodeJS.Platform,
   filesTrashAvailable: boolean,
 ): HookCallback {
-  const onHost = platform === HostProcess.Platform.defaultValue();
-  const realPath = onHost
-    ? (candidate: string): string | undefined => {
-        try {
-          return NodeFS.realpathSync.native(candidate);
-        } catch {
-          return undefined;
-        }
-      }
-    : undefined;
-  // Only consulted for `git clean` / `git rm`, so the synchronous spawn stays off the hot path.
-  const gitWorkTree = onHost
-    ? (cwd: string): string | undefined => {
-        try {
-          return NodeChildProcess.execFileSync("git", ["rev-parse", "--show-toplevel"], {
-            cwd,
-            encoding: "utf8",
-            stdio: ["ignore", "pipe", "ignore"],
-            timeout: 5_000,
-            windowsHide: true,
-          }).trim();
-        } catch {
-          return undefined;
-        }
-      }
-    : undefined;
+  const probes = hostDeleteGuardProbes(platform);
   return (hookInput) => {
     if (hookInput.hook_event_name !== "PreToolUse") return Promise.resolve({});
     const command =
@@ -2748,8 +2721,7 @@ function makeDeleteGuardHook(
       platform,
       // Claude's Bash tool runs Git Bash on Windows; only its PowerShell tool parses PowerShell.
       shell: hookInput.tool_name === "PowerShell" ? "powershell" : "posix",
-      ...(realPath === undefined ? {} : { realPath }),
-      ...(gitWorkTree === undefined ? {} : { gitWorkTree }),
+      ...probes,
     });
     if (verdict.kind !== "deny") return Promise.resolve({});
     return Promise.resolve({

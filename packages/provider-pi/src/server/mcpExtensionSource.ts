@@ -10,6 +10,9 @@ export const T3_PI_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
 export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
 
+// Full access asks T3 with this title before each shell command so T3's delete guard can hold it.
+export const PI_DELETE_GUARD_CONFIRM_TITLE = "Allow bash to delete outside the workspace?";
+
 // These tools trigger file-change approvals, bypassed by Auto-accept edits.
 export const PI_FILE_CHANGE_TOOLS = ["edit", "write"] as const;
 
@@ -29,6 +32,7 @@ const EXTENSION_PATH_ENV = ${JSON.stringify(T3_PI_MCP_EXTENSION_PATH_ENV)};
 const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim())};
 const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(PULL_REQUEST_LINKING_INSTRUCTIONS)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_T3_SERVICE_TIER_COMMAND)};
+const DELETE_GUARD_CONFIRM_TITLE = ${JSON.stringify(PI_DELETE_GUARD_CONFIRM_TITLE)};
 const PROTOCOL = "2025-06-18";
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
 const FILE_CHANGE_TOOLS = new Set(${JSON.stringify(PI_FILE_CHANGE_TOOLS)});
@@ -465,8 +469,20 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
 
   pi.on("tool_call", async (event, ctx) => {
     const mode = runtimeMode();
-    if (mode === "full-access") return;
     const { toolName, input } = event;
+    if (mode === "full-access") {
+      // T3 answers at once unless its delete guard holds the command for the user.
+      if (toolName !== "bash" && toolName !== "powershell") return;
+      const approved = await ctx.ui.confirm(
+        DELETE_GUARD_CONFIRM_TITLE,
+        toolInputSummary(input),
+        { signal: ctx.signal },
+      );
+      if (!approved) {
+        return { block: true, reason: "This delete outside the workspace was declined in T3 Code." };
+      }
+      return;
+    }
     if (toolName === "tool_search" && hasBuiltinToolSearch()) return;
     if (READ_ONLY_TOOLS.has(toolName) && isBuiltinTool(toolName)) return;
     if (isReadOnlyMcpTool(toolName)) return;

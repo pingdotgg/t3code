@@ -686,6 +686,7 @@ function openCodeRuntimePermissionRules(
 
   if (!requiresApproval && (externallySandboxed || dangerFullAccess || implicitFullAccess)) {
     // Task children copy only external_directory and deny rules before their first tool call.
+    // Static allow rules leave no T3-answered ask here, so full-access has no delete guard.
     return [
       { permission: "*", pattern: "*", action: "allow" },
       { permission: "external_directory", pattern: "*", action: "allow" },

@@ -1,5 +1,6 @@
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { classifyDeleteCommand, hostDeleteGuardProbes } from "@t3tools/shared/deleteGuard";
 import * as NodeUtil from "node:util";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
@@ -80,7 +81,11 @@ import {
   materializePiT3McpExtension,
   resolvePiLaunchArgs,
 } from "./mcpInjection.ts";
-import { PI_FILE_CHANGE_TOOLS, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import {
+  PI_DELETE_GUARD_CONFIRM_TITLE,
+  PI_FILE_CHANGE_TOOLS,
+  PI_T3_SERVICE_TIER_COMMAND,
+} from "./mcpExtensionSource.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
 
 export const PI_PROVIDER = ProviderDriverKind.make("pi");
@@ -441,6 +446,29 @@ function piApprovalRequestKind(title: string): "command" | "file-change" {
     : "command";
 }
 
+function piDeleteGuardDenies(
+  message: string,
+  runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+  sessionCwd: string,
+  platform: NodeJS.Platform,
+): boolean {
+  const parsed = Option.getOrUndefined(decodePiJson(message));
+  const command = recordString(parsed, "command")?.trim();
+  // Fail closed when the extension summary was truncated or had no readable command.
+  if (!command) return true;
+  const cwd = runtimePolicy.cwd ?? sessionCwd;
+  const commandCwd = recordString(parsed, "cwd")?.trim();
+  return (
+    classifyDeleteCommand({
+      command,
+      hookCwd: commandCwd || cwd,
+      roots: [...(cwd ? [cwd] : []), ...(runtimePolicy.workspace?.extraRoots ?? [])],
+      platform,
+      ...hostDeleteGuardProbes(platform),
+    }).kind === "deny"
+  );
+}
+
 /** Pi 1.4.0 rejects prompts with this when they race a compaction it already started. */
 const PI_COMPACTING_PROMPT_REJECTION = "Cannot submit a prompt while compaction is in progress";
 
@@ -501,6 +529,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       if (input.runtimePolicy.interactionMode === "plan")
         return yield* protocolError("Pi does not support dedicated Plan mode");
       const scope = yield* Effect.scope;
+      const hostPlatform = yield* HostProcess.Platform;
       const cwd = input.runtimePolicy.cwd ?? host.paths.cwd;
       const mcpSession = yield* mcpSessions.read(input.threadId);
       const provideCacheFs = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem>) =>
@@ -1881,8 +1910,25 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           return;
         }
         const approvalTitle = recordString(event, "title") ?? "";
-        const approvalKey = `${approvalTitle.length}:${approvalTitle}${recordString(event, "message") ?? ""}`;
-        if (method === "confirm" && sessionApprovals.has(approvalKey)) {
+        const approvalMessage = recordString(event, "message") ?? "";
+        const isDeleteGuardConfirm =
+          method === "confirm" && approvalTitle === PI_DELETE_GUARD_CONFIRM_TITLE;
+        const activeRuntimePolicy =
+          threadState?.activeTurn?.turnInput.runtimePolicy ?? input.runtimePolicy;
+        if (
+          isDeleteGuardConfirm &&
+          activeRuntimePolicy.runtimeMode === "full-access" &&
+          !piDeleteGuardDenies(approvalMessage, activeRuntimePolicy, cwd, hostPlatform)
+        ) {
+          yield* connection.send({
+            type: "extension_ui_response",
+            id: nativeRequestId,
+            confirmed: true,
+          });
+          return;
+        }
+        const approvalKey = `${approvalTitle.length}:${approvalTitle}${approvalMessage}`;
+        if (method === "confirm" && !isDeleteGuardConfirm && sessionApprovals.has(approvalKey)) {
           yield* connection.send({
             type: "extension_ui_response",
             id: nativeRequestId,
@@ -3864,7 +3910,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             });
             pendingPrompts.delete(String(requestInput.requestId));
             if (pending.expirationFiber !== null) yield* Fiber.interrupt(pending.expirationFiber);
-            if (pending.method === "confirm" && requestInput.decision === "acceptForSession") {
+            if (
+              pending.method === "confirm" &&
+              requestInput.decision === "acceptForSession" &&
+              pending.turnItem.title !== PI_DELETE_GUARD_CONFIRM_TITLE
+            ) {
               sessionApprovals.add(pending.approvalKey);
             }
             const resolvedAt = yield* DateTime.now;

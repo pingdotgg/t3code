@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import type { RuntimeMode } from "@t3tools/contracts";
+import { classifyDeleteCommand, hostDeleteGuardProbes } from "@t3tools/shared/deleteGuard";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -314,6 +315,79 @@ export function acpPermissionDisposition(
     kind: request.toolCall.kind,
     changedPaths: acpChangedPathsOfToolCall(request.toolCall),
   });
+}
+
+// Antigravity names its command `CommandLine` and its folder `Cwd`.
+const ACP_COMMAND_FIELDS = ["command", "CommandLine", "commandLine", "command_line"] as const;
+const ACP_CWD_FIELDS = ["cwd", "Cwd", "WorkingDirectory"] as const;
+
+const quoteAcpCommandArg = (arg: string) =>
+  /^[\w@%+=:,./\\-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", `'\\''`)}'`;
+
+function acpCommandValue(value: unknown): string | undefined {
+  if (typeof value === "string") return value.trim().length > 0 ? value : undefined;
+  if (!Array.isArray(value) || value.length === 0) return undefined;
+  if (!value.every((part) => typeof part === "string")) return undefined;
+  return value.map(quoteAcpCommandArg).join(" ");
+}
+
+function acpRequestCommand(toolCall: EffectAcpSchema.RequestPermissionRequest["toolCall"]) {
+  const rawInput = unknownRecord(toolCall.rawInput);
+  for (const field of ACP_COMMAND_FIELDS) {
+    const command = acpCommandValue(rawInput?.[field]);
+    if (command !== undefined) return command;
+  }
+  const executable = acpCommandValue(rawInput?.executable);
+  if (executable !== undefined) {
+    const args = acpCommandValue(rawInput?.args);
+    return args === undefined ? executable : `${executable} ${args}`;
+  }
+  return toolCall.kind === "execute" ? /`([^`]+)`/.exec(toolCall.title ?? "")?.[1] : undefined;
+}
+
+/** Whether the delete guard holds this command for the user even though policy would run it. */
+export function acpCommandIsGuardedDelete(
+  runtimePolicy: AcpRuntimePolicy,
+  input: { readonly command: string; readonly cwd?: string | null | undefined },
+  platform: NodeJS.Platform,
+): boolean {
+  const { cwd } = runtimePolicy;
+  const requestCwd = input.cwd?.trim() ? input.cwd : undefined;
+  return (
+    classifyDeleteCommand({
+      command: input.command,
+      hookCwd:
+        requestCwd === undefined
+          ? (cwd ?? "")
+          : (resolveAcpPermissionPath(requestCwd, cwd) ?? requestCwd),
+      roots: [...(cwd === null ? [] : [cwd]), ...(runtimePolicy.workspace?.extraRoots ?? [])],
+      platform,
+      ...hostDeleteGuardProbes(platform),
+    }).kind === "deny"
+  );
+}
+
+export function acpRequestIsGuardedDelete(
+  runtimePolicy: AcpRuntimePolicy,
+  request: EffectAcpSchema.RequestPermissionRequest,
+  platform: NodeJS.Platform,
+): boolean {
+  const command = acpRequestCommand(request.toolCall);
+  if (command === undefined) return false;
+  const rawInput = unknownRecord(request.toolCall.rawInput);
+  const cwd = ACP_CWD_FIELDS.map((field) => rawInput?.[field]).find(
+    (value): value is string => typeof value === "string",
+  );
+  return acpCommandIsGuardedDelete(runtimePolicy, { command, cwd }, platform);
+}
+
+export function acpTerminalCommand(request: {
+  readonly command: string;
+  readonly args?: ReadonlyArray<string> | undefined;
+}): string {
+  return request.args === undefined || request.args.length === 0
+    ? request.command
+    : (acpCommandValue([request.command, ...request.args]) ?? request.command);
 }
 
 export function acpMcpToolApprovalElicitationDisposition(

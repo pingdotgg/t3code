@@ -22,6 +22,8 @@ export interface DecideInput {
   readonly allowlist: ReadonlyArray<string>;
   readonly sensitiveApps: ReadonlyArray<string>;
   readonly screenshotConsent: boolean;
+  /** Process names of the app hosting this server; acting on them could answer its own cards. */
+  readonly hostApps?: ReadonlyArray<string>;
 }
 
 export interface Decision {
@@ -108,6 +110,9 @@ const SHELL_LIKE_APP_NAME_RE =
 const FALSE_FLAG_STRINGS = new Set<string>(["", "false", "0", "no", "off"]);
 
 const SYSTEM_ADMIN_APPS = new Set<string>(["regedit", "mmc", "systemsettings"]);
+
+// T3 Code's own window, in its desktop app or in a browser tab.
+const HOST_APP_WINDOW_TITLE_RE = /\bT3 Code\b/i;
 
 const DESTRUCTIVE_SHORTCUTS = new Set<string>(["alt+f4", "delete+shift", "ctrl+delete+shift"]);
 
@@ -258,6 +263,18 @@ function isSystemAdminApp(name: string | undefined): boolean {
   return (
     SYSTEM_ADMIN_APPS.has(normalizeProcessName(name)) ||
     SYSTEM_ADMIN_APPS.has(normalizeExecutableBaseName(name))
+  );
+}
+
+function isHostApp(input: DecideInput, launchName: string | undefined): boolean {
+  const title = input.target?.windowTitle;
+  if (title !== undefined && HOST_APP_WINDOW_TITLE_RE.test(title)) return true;
+  if (launchName !== undefined && HOST_APP_WINDOW_TITLE_RE.test(launchName)) return true;
+  const hostApps = new Set((input.hostApps ?? []).map(normalizeProcessName));
+  const processName = input.target?.processName;
+  return (
+    (processName !== undefined && hostApps.has(normalizeProcessName(processName))) ||
+    (launchName !== undefined && hostApps.has(normalizeProcessName(launchName)))
   );
 }
 
@@ -419,6 +436,16 @@ export function decide(rawInput: DecideInput): Decision {
       class: riskClass,
       floorRule: "system_admin_app",
       reason: "Targeting regedit, mmc, or SystemSettings always requires approval.",
+    };
+  }
+
+  // Acting on T3 Code's own window could approve the agent's own cards or change its settings.
+  if (riskClass !== "observe" && isHostApp(input, launchName)) {
+    return {
+      kind: "ask",
+      class: riskClass,
+      floorRule: "host_app",
+      reason: "Acting on T3 Code's own window always requires approval.",
     };
   }
 

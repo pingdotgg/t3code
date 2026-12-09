@@ -43,6 +43,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as FileSystem from "effect/FileSystem";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 import { resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as Fiber from "effect/Fiber";
@@ -2103,6 +2104,232 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
+          Layer.succeed(HostProcess.Platform, "linux"),
+        ),
+      ),
+    ),
+  );
+
+  it.effect.each([
+    { name: "non-delete command", command: "git status", asks: false },
+    { name: "inside-workspace delete", command: "rm -rf ./dist", asks: false },
+    { name: "outside-workspace delete", command: "rm -rf ../outside", asks: true },
+  ] as const)("full access delete guard asks about $name: $asks", ({ command, asks }) =>
+    Effect.gen(function* () {
+      const nativeThreadId = "delete-guard-thread";
+      const nativeTurnId = "delete-guard-turn";
+      const prompt = `Run ${command}.`;
+      const pending = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: `full-access-delete-guard-${asks ? "ask" : "allow"}`,
+          entries: [
+            ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt }),
+            {
+              type: "emit_inbound",
+              frame: {
+                id: 0,
+                method: "item/commandExecution/requestApproval",
+                params: {
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId,
+                  itemId: "exec-guard",
+                  command,
+                  cwd: "/workspace",
+                  startedAtMs: 0,
+                },
+              },
+            },
+            ...(asks
+              ? []
+              : ([
+                  { type: "expect_outbound", frame: { id: 0, result: { decision: "accept" } } },
+                  {
+                    type: "emit_inbound",
+                    frame: {
+                      method: "turn/completed",
+                      params: {
+                        threadId: nativeThreadId,
+                        turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                      },
+                    },
+                  },
+                ] as const)),
+          ],
+        }),
+        (event) =>
+          event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending"
+            ? Queue.offer(pending, event.runtimeRequest)
+            : Effect.void,
+      );
+      const turnInput = makeCodexTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("delete-guard-attempt"),
+        text: prompt,
+      });
+      yield* harness.runtime.startTurn({
+        ...turnInput,
+        runtimePolicy: { ...turnInput.runtimePolicy, runtimeMode: "full-access" },
+      });
+      const request = yield* Effect.raceFirst(
+        harness.firstTerminal.pipe(Effect.as(undefined)),
+        Queue.take(pending),
+      );
+      assert.equal(request?.kind, asks ? "command" : undefined);
+      if (!asks) {
+        assert.deepEqual(
+          harness.terminalEvents().map((event) => event.status),
+          ["completed"],
+        );
+      }
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.succeed(HostProcess.Platform, "linux"),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("does not let a prior acceptForSession allowance bypass the delete guard", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "delete-guard-session-thread";
+      const nativeTurnId = "delete-guard-session-turn";
+      const prompt = "Build then delete outside.";
+      const pending = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "delete-guard-session-allowance",
+          entries: [
+            ...codexReplayPreamble({
+              nativeThreadId,
+              nativeTurnId,
+              prompt,
+              turnPolicy: {
+                approvalPolicy: "untrusted",
+                sandboxPolicy: { type: "readOnly" },
+              },
+            }),
+            {
+              type: "emit_inbound",
+              frame: {
+                id: 0,
+                method: "item/commandExecution/requestApproval",
+                params: {
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId,
+                  itemId: "exec-build",
+                  command: "pnpm build",
+                  cwd: "/workspace",
+                  startedAtMs: 0,
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { id: 0, result: { decision: "acceptForSession" } },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                id: 1,
+                method: "item/commandExecution/requestApproval",
+                params: {
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId,
+                  itemId: "exec-test",
+                  command: "pnpm test",
+                  cwd: "/workspace",
+                  startedAtMs: 1,
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { id: 1, result: { decision: "acceptForSession" } },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                id: 2,
+                method: "item/commandExecution/requestApproval",
+                params: {
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId,
+                  itemId: "exec-outside-delete",
+                  command: "rm -rf ../outside",
+                  cwd: "/workspace",
+                  startedAtMs: 2,
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { id: 2, result: { decision: "decline" } },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                },
+              },
+            },
+          ],
+        }),
+        (event) =>
+          event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending"
+            ? Queue.offer(pending, event.runtimeRequest)
+            : Effect.void,
+      );
+      const turnInput = makeCodexTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("delete-guard-session-attempt"),
+        text: prompt,
+      });
+      yield* harness.runtime.startTurn({
+        ...turnInput,
+        runtimePolicy: { ...turnInput.runtimePolicy, runtimeMode: "approval-required" },
+      });
+      const firstRequest = yield* Queue.take(pending);
+      assert.equal(firstRequest.kind, "command");
+      yield* harness.runtime.respondToRuntimeRequest({
+        requestId: firstRequest.id,
+        decision: "acceptForSession",
+      });
+      // `pnpm test` is auto-accepted via session allowance; the next prompt must be the guarded delete.
+      const guardedRequest = yield* Queue.take(pending);
+      assert.equal(guardedRequest.kind, "command");
+      assert.equal(guardedRequest.nativeRequestRef?.nativeId, "exec-outside-delete");
+      yield* harness.runtime.respondToRuntimeRequest({
+        requestId: guardedRequest.id,
+        decision: "decline",
+      });
+      yield* harness.firstTerminal;
+      assert.deepEqual(
+        harness.terminalEvents().map((event) => event.status),
+        ["completed"],
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.succeed(HostProcess.Platform, "linux"),
         ),
       ),
     ),

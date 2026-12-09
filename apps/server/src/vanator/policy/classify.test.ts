@@ -557,6 +557,24 @@ describe("vanator/policy/classify", () => {
       expect(result.floorRule).toBe("system_admin_app");
     });
 
+    it.each([
+      ["host process", { processName: "C:\\Apps\\T3 Code (Beta).exe" }],
+      ["browser tab", { processName: "chrome.exe", windowTitle: "My thread - T3 Code - Chrome" }],
+    ])("acting on T3 Code's own window (%s) asks at full", (_label, target) => {
+      const result = decide(
+        base({ tool: "Click", target, level: "full", hostApps: ["C:\\Apps\\T3 Code (Beta).exe"] }),
+      );
+      expect(result.kind).toBe("ask");
+      expect(result.floorRule).toBe("host_app");
+    });
+
+    it("observing T3 Code's own window stays allowed", () => {
+      const result = decide(
+        base({ tool: "Snapshot", target: { processName: "chrome", windowTitle: "T3 Code" } }),
+      );
+      expect(result.kind).toBe("allow");
+    });
+
     it.each<DesktopLevel>(["write", "execute", "full"])(
       "rule 9: act call with missing target.processName asks at %s",
       (level) => {

@@ -15,6 +15,7 @@ import {
 } from "./AcpAdapterV2.testkit.ts";
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeHttp from "node:http";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -29,9 +30,11 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
+  type ProviderTurnId,
   RunId,
   ThreadId,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2RuntimeRequest,
   type OrchestrationV2TurnItem,
   type OrchestrationV2UserInputQuestion,
   type ProviderUserInputAnswers,
@@ -5700,6 +5703,17 @@ describe("AcpAdapterV2", () => {
         terminalOutput.output,
         "thread-acp-native-fork-target\nBearer target-thread-token",
       );
+
+      // Full access still never runs a delete outside the thread's folders unasked.
+      const outsideTarget = NodePath.join(
+        NodeOS.tmpdir(),
+        "t3-acp-delete-guard-outside-never-created",
+      );
+      const guardedTerminal = yield* createTerminal(
+        { sessionId: "mock-session-1-fork", command: "rm", args: ["-rf", outsideTarget] },
+        { requestId: "test-guarded-terminal-create", method: "terminal/create" },
+      ).pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(guardedTerminal));
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -5917,6 +5931,293 @@ describe("AcpAdapterV2", () => {
         providerThread,
         providerTurnId: pending.runtimeRequest.providerTurnId,
       });
+      yield* Fiber.join(turnFiber);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "downgrades guarded deletes to approval requests in full-access while auto-allowing safe commands",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const workspaceDir = yield* fs.makeTempDirectoryScoped({ prefix: "acp-delete-guard-" });
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let requestPermission: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
+        let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+        let runtimeInput: AcpAdapterV2RuntimeInput | undefined;
+        const promptStarted = yield* Deferred.make<void>();
+        const makeRuntime = makeMockRuntime({
+          childProcessSpawner,
+          mockAgentPath,
+          environment: { T3_ACP_HANG_PROMPT_FOREVER: "1" },
+          wrapRuntime: (runtime) => ({
+            ...runtime,
+            prompt: (req) =>
+              Deferred.succeed(promptStarted, undefined).pipe(Effect.andThen(runtime.prompt(req))),
+            handleRequestPermission: (handler) =>
+              Effect.sync(() => {
+                requestPermission = handler;
+              }).pipe(Effect.andThen(runtime.handleRequestPermission(handler))),
+            handleSessionUpdate: (handler) =>
+              Effect.sync(() => {
+                sessionUpdate = handler;
+              }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+          }),
+        });
+        const instanceId = ProviderInstanceId.make("acp-test-delete-guard-full-access");
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            interruptPromptOnCancel: true,
+            makeRuntime: (input) =>
+              Effect.sync(() => {
+                runtimeInput = input;
+              }).pipe(Effect.andThen(makeRuntime(input))),
+          },
+          selfInvocation,
+          clientTerminals: {},
+        });
+        const threadId = ThreadId.make("thread-acp-delete-guard-full-access");
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: workspaceDir,
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-delete-guard"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const pendingRequests = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
+        yield* runtime.events.pipe(
+          Stream.runForEach((event) =>
+            event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending"
+              ? Queue.offer(pendingRequests, event.runtimeRequest)
+              : Effect.void,
+          ),
+          Effect.forkScoped,
+        );
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const turnFiber = yield* runtime
+          .startTurn(
+            makeTurnInput({
+              threadId,
+              providerThread,
+              instanceId,
+              runtimePolicy,
+              now: yield* DateTime.now,
+            }),
+          )
+          .pipe(Effect.forkScoped);
+        if (requestPermission === undefined || sessionUpdate === undefined) {
+          return yield* Effect.die("ACP runtime must register permission and update handlers");
+        }
+        yield* Deferred.await(promptStarted);
+        const options = [
+          { optionId: "allow-once", name: "Allow once", kind: "allow_once" as const },
+          { optionId: "reject-once", name: "Deny", kind: "reject_once" as const },
+        ];
+
+        // Non-delete and inside-workspace delete stay auto-allowed in full-access.
+        for (const [id, rawInput] of [
+          ["safe-non-delete", { command: "git status" }],
+          ["safe-inside-delete", { command: "rm -rf dist" }],
+        ] as const) {
+          const response = yield* requestPermission(
+            {
+              sessionId: "mock-session-1",
+              toolCall: { toolCallId: id, kind: "execute", title: id, rawInput },
+              options,
+            },
+            { requestId: id, method: "session/request_permission" },
+          );
+          assert.deepEqual(response.outcome, { outcome: "selected", optionId: "allow-once" });
+        }
+        assert.equal((yield* Queue.clear(pendingRequests)).length, 0);
+
+        // Outside-workspace deletes via standard `command`, Antigravity `CommandLine`, and tracked tool calls ask.
+        yield* sessionUpdate({
+          sessionId: "mock-session-1",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "tracked-ag-delete",
+            kind: "execute",
+            title: "Run command",
+            status: "pending",
+            rawInput: { CommandLine: "rm -rf ../outside", Cwd: workspaceDir },
+          },
+        });
+        let lastTurnId: ProviderTurnId | null = null;
+        for (const [requestId, toolCall] of [
+          [
+            "deny-command",
+            {
+              toolCallId: "deny-command",
+              kind: "execute" as const,
+              rawInput: { command: "rm -rf ../outside" },
+            },
+          ],
+          [
+            "deny-antigravity-commandline",
+            {
+              toolCallId: "deny-antigravity-commandline",
+              kind: "execute" as const,
+              rawInput: { CommandLine: "rm -rf ../outside", Cwd: workspaceDir },
+            },
+          ],
+          ["deny-tracked-tool-call", { toolCallId: "tracked-ag-delete" }],
+        ] as const) {
+          const permissionFiber = yield* requestPermission(
+            { sessionId: "mock-session-1", toolCall, options },
+            { requestId, method: "session/request_permission" },
+          ).pipe(Effect.forkScoped);
+          const pending = yield* Queue.take(pendingRequests);
+          assert.equal(pending.kind, "command");
+          lastTurnId = pending.providerTurnId;
+          const responseFiber = yield* runtime
+            .respondToRuntimeRequest({ requestId: pending.id, decision: "decline" })
+            .pipe(Effect.forkScoped);
+          assert.deepEqual((yield* Fiber.join(permissionFiber)).outcome, {
+            outcome: "selected",
+            optionId: "reject-once",
+          });
+          if (runtimeInput?.onOutgoingResponse === undefined) {
+            return yield* Effect.die("ACP runtime must expose native response acknowledgements");
+          }
+          yield* runtimeInput.onOutgoingResponse(requestId);
+          yield* Fiber.join(responseFiber);
+        }
+
+        if (lastTurnId !== null) {
+          yield* runtime.interruptTurn({ providerThread, providerTurnId: lastTurnId });
+        }
+        yield* Fiber.join(turnFiber);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("never converts approval-required asks into allows for non-guarded commands", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const workspaceDir = yield* fs.makeTempDirectoryScoped({ prefix: "acp-delete-guard-ask-" });
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const mockAgentPath = yield* bundledMockAgentPath;
+      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      let requestPermission: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
+      let runtimeInput: AcpAdapterV2RuntimeInput | undefined;
+      const makeRuntime = makeMockRuntime({
+        childProcessSpawner,
+        mockAgentPath,
+        environment: { T3_ACP_HANG_PROMPT_FOREVER: "1" },
+        wrapRuntime: (runtime) => ({
+          ...runtime,
+          handleRequestPermission: (handler) =>
+            Effect.sync(() => {
+              requestPermission = handler;
+            }).pipe(Effect.andThen(runtime.handleRequestPermission(handler))),
+        }),
+      });
+      const instanceId = ProviderInstanceId.make("acp-test-delete-guard-supervised");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          interruptPromptOnCancel: true,
+          makeRuntime: (input) =>
+            Effect.sync(() => {
+              runtimeInput = input;
+            }).pipe(Effect.andThen(makeRuntime(input))),
+        },
+        selfInvocation,
+        clientTerminals: {},
+      });
+      const threadId = ThreadId.make("thread-acp-delete-guard-supervised");
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        cwd: workspaceDir,
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-delete-guard-supervised"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const pendingRequests = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
+      yield* runtime.events.pipe(
+        Stream.runForEach((event) =>
+          event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending"
+            ? Queue.offer(pendingRequests, event.runtimeRequest)
+            : Effect.void,
+        ),
+        Effect.forkScoped,
+      );
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const turnFiber = yield* runtime
+        .startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+          }),
+        )
+        .pipe(Effect.forkScoped);
+      if (requestPermission === undefined) {
+        return yield* Effect.die("ACP runtime must register permission handler");
+      }
+
+      const permissionFiber = yield* requestPermission(
+        {
+          sessionId: "mock-session-1",
+          toolCall: {
+            toolCallId: "supervised-safe-delete",
+            kind: "execute",
+            rawInput: { command: "rm -rf dist" },
+          },
+          options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+        },
+        { requestId: "supervised-safe-delete", method: "session/request_permission" },
+      ).pipe(Effect.forkScoped);
+      const pending = yield* Queue.take(pendingRequests);
+      assert.equal(pending.kind, "command");
+      const responseFiber = yield* runtime
+        .respondToRuntimeRequest({ requestId: pending.id, decision: "accept" })
+        .pipe(Effect.forkScoped);
+      assert.deepEqual((yield* Fiber.join(permissionFiber)).outcome, {
+        outcome: "selected",
+        optionId: "allow-once",
+      });
+      if (runtimeInput?.onOutgoingResponse === undefined) {
+        return yield* Effect.die("ACP runtime must expose native response acknowledgements");
+      }
+      yield* runtimeInput.onOutgoingResponse("supervised-safe-delete");
+      yield* Fiber.join(responseFiber);
+
+      if (pending.providerTurnId !== null) {
+        yield* runtime.interruptTurn({
+          providerThread,
+          providerTurnId: pending.providerTurnId,
+        });
+      }
       yield* Fiber.join(turnFiber);
     }).pipe(Effect.provide(layerTest)),
   );
@@ -6194,13 +6495,31 @@ describe("AcpAdapterV2", () => {
         },
         { requestId: "id-only-permission-terminal", method: "terminal/create" },
       ).pipe(Effect.exit);
+      // An execute grant never covers a delete outside the thread's folders.
+      const guardedDeleteExit = yield* createTerminal(
+        {
+          sessionId: "mock-session-1",
+          command: "rm",
+          args: [
+            "-rf",
+            NodePath.join(NodeOS.tmpdir(), "t3-acp-delete-guard-outside-never-created"),
+          ],
+        },
+        { requestId: "id-only-permission-guarded-delete", method: "terminal/create" },
+      ).pipe(Effect.exit);
       assert.deepEqual(
         {
           prompt: approval.prompt,
           requestKind: approval.requestKind,
           terminalCreated: Exit.isSuccess(terminalExit),
+          guardedDeleteCreated: Exit.isSuccess(guardedDeleteExit),
         },
-        { prompt: "git status", requestKind: "command", terminalCreated: granted },
+        {
+          prompt: "git status",
+          requestKind: "command",
+          terminalCreated: granted,
+          guardedDeleteCreated: false,
+        },
       );
 
       yield* runtime.interruptTurn({ providerThread, providerTurnId });

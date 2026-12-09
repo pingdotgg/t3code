@@ -57,7 +57,7 @@ import {
 } from "./adapter.ts";
 import { makePiRpcConnection, type PiRpcRecord } from "./rpc.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
-import { PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import { PI_DELETE_GUARD_CONFIRM_TITLE, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
 import { turnItemOutputText } from "../../../client-runtime/src/work-log/itemDetail.ts";
 
 const layerTest = Layer.mergeAll(
@@ -4062,9 +4062,166 @@ describe("PiAdapterV2", () => {
         (event) =>
           event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
       );
-      assert.isTrue(
+      assert.equal(
         other.type === "runtime_request.updated" &&
           other.runtimeRequest.nativeRequestRef?.nativeId === "ui-other",
+        true,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "auto-approves safe delete-guard bash confirms in full-access and prompts on outside deletes",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const workspaceDir = yield* fs.makeTempDirectoryScoped({ prefix: "pi-delete-guard-" });
+        const fake = yield* makeFakePi;
+        const adapter = yield* makeAdapter(fake);
+        const fullAccessPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: workspaceDir,
+        });
+        const runtime = yield* adapter.openSession({
+          threadId: THREAD_ID,
+          providerSessionId: SESSION_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy: fullAccessPolicy,
+        });
+        const pendingRequests = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        yield* runtime.events.pipe(
+          Stream.runForEach((event) =>
+            event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending"
+              ? Queue.offer(pendingRequests, event)
+              : Effect.void,
+          ),
+          Effect.forkScoped,
+        );
+        yield* runtime.ensureThread({
+          threadId: THREAD_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy: fullAccessPolicy,
+        });
+
+        // Non-delete and inside-workspace delete auto-approve immediately with no approval card.
+        for (const [id, command] of [
+          ["dg-none", "git status"],
+          ["dg-inside", "rm -rf dist"],
+        ] as const) {
+          yield* fake.emit({
+            type: "extension_ui_request",
+            id,
+            method: "confirm",
+            title: PI_DELETE_GUARD_CONFIRM_TITLE,
+            message: JSON.stringify({ command }, null, 2),
+          });
+          const response = yield* fake.takeRequest("extension_ui_response");
+          assert.equal(response["id"], id);
+          assert.equal(response["confirmed"], true);
+        }
+        assert.equal((yield* Queue.clear(pendingRequests)).length, 0);
+
+        // Outside-workspace delete raises a normal approval card.
+        const outsideMessage = JSON.stringify({ command: "rm -rf ../outside" }, null, 2);
+        yield* fake.emit({
+          type: "extension_ui_request",
+          id: "dg-outside-1",
+          method: "confirm",
+          title: PI_DELETE_GUARD_CONFIRM_TITLE,
+          message: outsideMessage,
+        });
+        const firstPending = yield* Queue.take(pendingRequests);
+        assert.isTrue(
+          firstPending.type === "runtime_request.updated" &&
+            firstPending.runtimeRequest.kind === "command" &&
+            firstPending.runtimeRequest.nativeRequestRef?.nativeId === "dg-outside-1",
+        );
+        const firstRequestId =
+          firstPending.type === "runtime_request.updated"
+            ? firstPending.runtimeRequest.id
+            : undefined;
+        // Answering acceptForSession must NOT bypass the guard on a subsequent outside delete.
+        yield* runtime.respondToRuntimeRequest({
+          requestId: firstRequestId!,
+          decision: "acceptForSession",
+        });
+        const firstResponse = yield* fake.takeRequest("extension_ui_response");
+        assert.equal(firstResponse["id"], "dg-outside-1");
+        assert.equal(firstResponse["confirmed"], true);
+
+        yield* fake.emit({
+          type: "extension_ui_request",
+          id: "dg-outside-2",
+          method: "confirm",
+          title: PI_DELETE_GUARD_CONFIRM_TITLE,
+          message: outsideMessage,
+        });
+        const secondPending = yield* Queue.take(pendingRequests);
+        assert.isTrue(
+          secondPending.type === "runtime_request.updated" &&
+            secondPending.runtimeRequest.nativeRequestRef?.nativeId === "dg-outside-2",
+        );
+
+        // Truncated or unreadable summary fails closed and prompts the user.
+        yield* fake.emit({
+          type: "extension_ui_request",
+          id: "dg-truncated",
+          method: "confirm",
+          title: PI_DELETE_GUARD_CONFIRM_TITLE,
+          message: '{"command":"echo hi\n... 50 more characters not shown',
+        });
+        const truncatedPending = yield* Queue.take(pendingRequests);
+        assert.isTrue(
+          truncatedPending.type === "runtime_request.updated" &&
+            truncatedPending.runtimeRequest.nativeRequestRef?.nativeId === "dg-truncated",
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("never auto-approves delete-guard confirms outside full-access mode", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const workspaceDir = yield* fs.makeTempDirectoryScoped({ prefix: "pi-delete-guard-ask-" });
+      const fake = yield* makeFakePi;
+      const adapter = yield* makeAdapter(fake);
+      const supervisedPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        cwd: workspaceDir,
+      });
+      const runtime = yield* adapter.openSession({
+        threadId: THREAD_ID,
+        providerSessionId: SESSION_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy: supervisedPolicy,
+      });
+      const pendingRequests = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      yield* runtime.events.pipe(
+        Stream.runForEach((event) =>
+          event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending"
+            ? Queue.offer(pendingRequests, event)
+            : Effect.void,
+        ),
+        Effect.forkScoped,
+      );
+      yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy: supervisedPolicy,
+      });
+
+      yield* fake.emit({
+        type: "extension_ui_request",
+        id: "dg-supervised",
+        method: "confirm",
+        title: PI_DELETE_GUARD_CONFIRM_TITLE,
+        message: JSON.stringify({ command: "git status" }, null, 2),
+      });
+      const pending = yield* Queue.take(pendingRequests);
+      assert.isTrue(
+        pending.type === "runtime_request.updated" &&
+          pending.runtimeRequest.nativeRequestRef?.nativeId === "dg-supervised",
       );
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );

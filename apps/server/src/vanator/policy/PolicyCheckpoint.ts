@@ -27,6 +27,8 @@ import * as VanatorStore from "./VanatorStore.ts";
 export const DEFAULT_DESKTOP_APPROVAL_TIMEOUT_MS = 120_000;
 const MAX_DESKTOP_APPROVAL_TIMEOUT_MS = 600_000;
 const DESKTOP_APPROVAL_POLL_INTERVAL_MS = 250;
+// The desktop app runs this server on its own executable (ELECTRON_RUN_AS_NODE).
+const HOST_APPS: ReadonlyArray<string> = [process.execPath];
 
 export interface AuthorizeForceAsk {
   readonly floorRule: string;
@@ -153,6 +155,7 @@ const make = Effect.gen(function* () {
       allowlist: policy.allowlist,
       sensitiveApps: policy.sensitiveApps,
       screenshotConsent,
+      hostApps: HOST_APPS,
     });
     // A forced ask also replaces a generic ask (no floor rule), so tools outside `decide`'s
     // tables show the caller's reason; a floor rule's stronger reason is never hidden.

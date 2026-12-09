@@ -119,7 +119,10 @@ import {
   acpClientExecuteDisposition,
   acpMcpToolApprovalElicitationDisposition,
   acpChangedPathsOfToolCall,
+  acpCommandIsGuardedDelete,
   acpPermissionDisposition,
+  acpRequestIsGuardedDelete,
+  acpTerminalCommand,
   mergeAcpChangedPaths,
   type AcpPermissionDisposition,
   makeAcpClientPolicyGrants,
@@ -8985,25 +8988,40 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             ),
           );
 
-        const guardClientTerminalCreate = clientPolicyContext.pipe(
-          Effect.flatMap(({ policy, turnKey }) => {
-            const disposition = acpClientExecuteDisposition(policy);
-            if (
-              disposition === "allow" ||
-              (disposition === "ask" && clientPolicyGrants.allowsExecute(turnKey))
-            ) {
-              return Effect.void;
-            }
-            return denyClientRequest("terminal/create", disposition);
-          }),
-        );
+        const guardClientTerminalCreate = (request: EffectAcpSchema.CreateTerminalRequest) =>
+          clientPolicyContext.pipe(
+            Effect.flatMap(({ policy, turnKey }) => {
+              const policyDisposition = acpClientExecuteDisposition(policy);
+              // A delete outside the thread's folders is never run unasked, not even under an
+              // execute grant the user gave earlier in the turn or session.
+              const guardedDelete =
+                policyDisposition !== "deny" &&
+                acpCommandIsGuardedDelete(
+                  policy,
+                  { command: acpTerminalCommand(request), cwd: request.cwd },
+                  hostPlatform,
+                );
+              const disposition = guardedDelete ? "ask" : policyDisposition;
+              if (
+                disposition === "allow" ||
+                (disposition === "ask" &&
+                  !guardedDelete &&
+                  clientPolicyGrants.allowsExecute(turnKey))
+              ) {
+                return Effect.void;
+              }
+              return denyClientRequest("terminal/create", disposition);
+            }),
+          );
 
         const wireAcpRuntimeTerminalHandlers = Effect.fnUntraced(function* (
           targetRuntime: AcpSessionRuntime.AcpSessionRuntime["Service"],
         ) {
           if (clientTerminals === undefined) return;
           yield* targetRuntime.handleCreateTerminal((request) =>
-            guardClientTerminalCreate.pipe(Effect.andThen(clientTerminals.create(request))),
+            guardClientTerminalCreate(request).pipe(
+              Effect.andThen(clientTerminals.create(request)),
+            ),
           );
           yield* targetRuntime.handleTerminalOutput(clientTerminals.output);
           yield* targetRuntime.handleTerminalWaitForExit(clientTerminals.waitForExit);
@@ -9197,20 +9215,32 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               const dispositionFor = (
                 policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
                 request: EffectAcpSchema.RequestPermissionRequest,
-              ) => (flavor.permissionDisposition ?? acpPermissionDisposition)(policy, request);
+              ) => {
+                const disposition = (flavor.permissionDisposition ?? acpPermissionDisposition)(
+                  policy,
+                  request,
+                );
+                // Deletes outside the thread's folders reach the user, like Claude's delete guard.
+                return disposition === "allow" &&
+                  acpRequestIsGuardedDelete(policy, request, hostPlatform)
+                  ? "ask"
+                  : disposition;
+              };
               // Kiro leaves the kind off the permission request for a `tool_call` it already
               // sent, so policy takes it and the call's changed paths from that tool. Tool ids
               // are only unique within a session and these are the root session's tools, so
               // callers pass no tool for another session's request.
-              const policyRequest = (knownTool: AcpToolCallState | undefined) =>
-                withTrackedChangedPaths(
-                  params.toolCall.kind == null && knownTool?.kind !== undefined
-                    ? { ...params, toolCall: { ...params.toolCall, kind: knownTool.kind } }
-                    : params,
+              const policyRequest = (knownTool: AcpToolCallState | undefined) => {
+                const merged = withTrackedPermissionToolCall(params, knownTool);
+                return withTrackedChangedPaths(
+                  merged.toolCall.kind == null && knownTool?.kind !== undefined
+                    ? { ...merged, toolCall: { ...merged.toolCall, kind: knownTool.kind } }
+                    : merged,
                   unreadToolCalls.has(params.sessionId, params.toolCall.toolCallId)
                     ? withUnknownChangedPaths(knownTool, params.toolCall.toolCallId)
                     : knownTool,
                 );
+              };
               const arrivalTool =
                 trackedTurn !== null && params.sessionId === (yield* Ref.get(activeSessionId))
                   ? trackedTurn.tools.get(params.toolCall.toolCallId)

@@ -7,7 +7,11 @@ import * as NodeVM from "node:vm";
 import { assert, describe, it } from "@effect/vitest";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 
-import { PI_T3_MCP_EXTENSION_SOURCE, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import {
+  PI_DELETE_GUARD_CONFIRM_TITLE,
+  PI_T3_MCP_EXTENSION_SOURCE,
+  PI_T3_SERVICE_TIER_COMMAND,
+} from "./mcpExtensionSource.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 
 type RequestHook = (
@@ -634,6 +638,55 @@ describe("Pi tool discovery permissions", () => {
     assert.notEqual(first, second);
     assert.match(first!, /\n\.\.\. \d+ more characters not shown \(sha256 [0-9a-f]{64}\)$/);
     assert.equal(short, JSON.stringify({ command: "ls" }, null, 2));
+  });
+
+  it("asks T3 before shell commands in full-access and leaves other tools unprompted", async () => {
+    const bridge = await loadMcpBridge({ runtimeMode: "full-access" });
+    const hook = bridge.handlers.get("tool_call") as unknown as (
+      event: { toolName: string; input: unknown },
+      ctx: {
+        signal: AbortSignal;
+        ui: {
+          confirm: (
+            title: string,
+            detail: string,
+            options: { signal: AbortSignal },
+          ) => Promise<boolean>;
+        };
+      },
+    ) => Promise<{ block: true; reason: string } | undefined>;
+    const prompts: Array<{ title: string; detail: string }> = [];
+    let allow = true;
+    const controller = new AbortController();
+    const ctx = {
+      signal: controller.signal,
+      ui: {
+        confirm: async (title: string, detail: string, options: { signal: AbortSignal }) => {
+          assert.strictEqual(options.signal, controller.signal);
+          prompts.push({ title, detail });
+          return allow;
+        },
+      },
+    };
+    assert.isUndefined(await hook({ toolName: "read", input: { path: "a.ts" } }, ctx));
+    assert.isUndefined(await hook({ toolName: "edit", input: { path: "a.ts" } }, ctx));
+    assert.equal(prompts.length, 0);
+
+    assert.isUndefined(await hook({ toolName: "bash", input: { command: "git status" } }, ctx));
+    assert.deepEqual(prompts, [
+      {
+        title: PI_DELETE_GUARD_CONFIRM_TITLE,
+        detail: JSON.stringify({ command: "git status" }, null, 2),
+      },
+    ]);
+
+    allow = false;
+    const blocked = await hook(
+      { toolName: "powershell", input: { command: "Remove-Item C:\\temp\\x" } },
+      ctx,
+    );
+    assert.equal(blocked?.block, true);
+    assert.include(blocked?.reason ?? "", "declined");
   });
 });
 

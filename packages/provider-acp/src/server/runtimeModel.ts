@@ -577,7 +577,11 @@ function extractToolCallCommand(
   verbatim = false,
 ): string | undefined {
   if (isRecord(rawInput)) {
-    const directCommand = normalizeCommandValue(rawInput.command, verbatim);
+    const directCommand =
+      normalizeCommandValue(rawInput.command, verbatim) ??
+      normalizeCommandValue(rawInput.CommandLine, verbatim) ??
+      normalizeCommandValue(rawInput.commandLine, verbatim) ??
+      normalizeCommandValue(rawInput.command_line, verbatim);
     if (directCommand) {
       return directCommand;
     }

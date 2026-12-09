@@ -16,6 +16,7 @@ import * as ProjectService from "../../project/ProjectService.ts";
 import { isWithinRoot } from "../../workspace/KnownWorkspaces.ts";
 import * as WorkspaceFolders from "../../workspace/WorkspaceFolders.ts";
 import * as PolicyCheckpoint from "../policy/PolicyCheckpoint.ts";
+import * as VanatorStore from "../policy/VanatorStore.ts";
 import * as NativeTrasher from "./NativeTrasher.ts";
 
 export const FilesTrashErrorCode = Schema.Literals([
@@ -25,6 +26,7 @@ export const FilesTrashErrorCode = Schema.Literals([
   "invalid_path",
   "policy_denied",
   "checkpoint_failed",
+  "recycle_bin_unavailable",
   "trash_failed",
 ]);
 export type FilesTrashErrorCode = typeof FilesTrashErrorCode.Type;
@@ -95,6 +97,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
   const checkpoint = yield* PolicyCheckpoint.PolicyCheckpoint;
+  const store = yield* VanatorStore.VanatorStore;
   const nativeTrasher = yield* NativeTrasher.NativeTrasher;
 
   const resolveRealPath = (target: string): Effect.Effect<string> =>
@@ -165,6 +168,71 @@ const make = Effect.gen(function* () {
     return [...resolved.values()];
   });
 
+  // Internal helper called inside FilesTrashActions.trash's span.
+  const resolveHomeCandidates = Effect.fnUntraced(function* () {
+    const rawHome = yield* HostProcess.HomeDirectory;
+    const homeCandidates: Array<string> = [];
+    if (WIN32_DRIVE_ABSOLUTE_RE.test(rawHome)) {
+      const lexicalHome = NodePath.win32.resolve(rawHome);
+      homeCandidates.push(lexicalHome);
+      const realHome = yield* resolveRealPath(lexicalHome);
+      if (realHome.toLowerCase() !== lexicalHome.toLowerCase()) {
+        homeCandidates.push(realHome);
+      }
+    }
+    return homeCandidates;
+  });
+
+  const checkProtectedPath = (
+    normalized: string,
+    real: string,
+    homeCandidates: ReadonlyArray<string>,
+    threadRoots: ReadonlyArray<string>,
+  ): FilesTrashError | undefined => {
+    if (isNetworkPath(real)) {
+      return new FilesTrashError({
+        code: "invalid_path",
+        reason: `Network/UNC paths cannot be sent to the Recycle Bin: "${normalized}".`,
+      });
+    }
+    const variants =
+      real.toLowerCase() === normalized.toLowerCase() ? [normalized] : [normalized, real];
+    for (const candidate of variants) {
+      if (isWin32FilesystemRoot(candidate)) {
+        return new FilesTrashError({
+          code: "invalid_path",
+          reason: `Refusing to trash drive or filesystem root: "${normalized}".`,
+        });
+      }
+      if (homeCandidates.some((home) => isWithinWin32Root(home, candidate))) {
+        return new FilesTrashError({
+          code: "invalid_path",
+          reason: `Refusing to trash the user home directory or an ancestor of it: "${normalized}".`,
+        });
+      }
+      if (threadRoots.some((root) => isWithinWin32Root(root, candidate))) {
+        return new FilesTrashError({
+          code: "invalid_path",
+          reason: `Refusing to trash a thread workspace root or an ancestor of it: "${normalized}".`,
+        });
+      }
+    }
+    return undefined;
+  };
+
+  const isInsideWorkspace = (
+    normalized: string,
+    real: string,
+    threadRoots: ReadonlyArray<string>,
+  ): boolean => {
+    if (threadRoots.length === 0) return false;
+    const variants =
+      real.toLowerCase() === normalized.toLowerCase() ? [normalized] : [normalized, real];
+    return variants.every((candidate) =>
+      threadRoots.some((root) => isWithinWin32Root(candidate, root)),
+    );
+  };
+
   const trash: FilesTrashActions["Service"]["trash"] = Effect.fn("FilesTrashActions.trash")(
     function* (rawScope, input) {
       const scope = yield* requireFilesTrashCapability(rawScope);
@@ -183,17 +251,7 @@ const make = Effect.gen(function* () {
         });
       }
 
-      const rawHome = yield* HostProcess.HomeDirectory;
-      const homeCandidates: Array<string> = [];
-      if (WIN32_DRIVE_ABSOLUTE_RE.test(rawHome)) {
-        const lexicalHome = NodePath.win32.resolve(rawHome);
-        homeCandidates.push(lexicalHome);
-        const realHome = yield* resolveRealPath(lexicalHome);
-        if (realHome.toLowerCase() !== lexicalHome.toLowerCase()) {
-          homeCandidates.push(realHome);
-        }
-      }
-
+      const homeCandidates = yield* resolveHomeCandidates();
       const threadRoots = yield* resolveThreadRoots(scope);
       const seen = new Set<string>();
       const validated: Array<ValidatedPath> = [];
@@ -250,41 +308,24 @@ const make = Effect.gen(function* () {
         }
 
         const real = yield* resolveRealPath(normalized);
-        const variants =
-          real.toLowerCase() === normalized.toLowerCase() ? [normalized] : [normalized, real];
-
-        for (const candidate of variants) {
-          if (isWin32FilesystemRoot(candidate)) {
-            return yield* new FilesTrashError({
-              code: "invalid_path",
-              reason: `Refusing to trash drive or filesystem root: "${normalized}".`,
-            });
-          }
-          if (homeCandidates.some((home) => isWithinWin32Root(home, candidate))) {
-            return yield* new FilesTrashError({
-              code: "invalid_path",
-              reason: `Refusing to trash the user home directory or an ancestor of it: "${normalized}".`,
-            });
-          }
-          if (threadRoots.some((root) => isWithinWin32Root(root, candidate))) {
-            return yield* new FilesTrashError({
-              code: "invalid_path",
-              reason: `Refusing to trash a thread workspace root or an ancestor of it: "${normalized}".`,
-            });
-          }
+        const violation = checkProtectedPath(normalized, real, homeCandidates, threadRoots);
+        if (violation !== undefined) {
+          return yield* violation;
         }
 
-        const insideWorkspace =
-          threadRoots.length > 0 &&
-          variants.every((candidate) =>
-            threadRoots.some((root) => isWithinWin32Root(candidate, root)),
-          );
-
-        validated.push({ normalized, real, insideWorkspace });
+        validated.push({
+          normalized,
+          real,
+          insideWorkspace: isInsideWorkspace(normalized, real, threadRoots),
+        });
       }
 
+      const normalizedPaths = validated.map((entry) => entry.normalized);
       const outsidePaths = validated
         .filter((entry) => !entry.insideWorkspace)
+        .map((entry) => entry.normalized);
+      const insidePaths = validated
+        .filter((entry) => entry.insideWorkspace)
         .map((entry) => entry.normalized);
 
       if (outsidePaths.length > 0) {
@@ -312,6 +353,11 @@ const make = Effect.gen(function* () {
           });
         }
 
+        // PolicyCheckpoint reads args.paths for the card summary and hashes the full args object
+        // for the audit log, so passing insidePaths keeps card text outside-only while auditing all.
+        const authArgs: Record<string, unknown> =
+          insidePaths.length > 0 ? { paths: outsidePaths, insidePaths } : { paths: outsidePaths };
+
         const auth = yield* checkpoint
           .authorize({
             threadId: scope.thread.threadId,
@@ -319,7 +365,7 @@ const make = Effect.gen(function* () {
             nodeId: activeRun.rootNodeId,
             providerInstanceId: scope.thread.providerInstanceId,
             tool: "files_trash",
-            args: { paths: outsidePaths },
+            args: authArgs,
             forceAsk: {
               floorRule: "files_trash_outside_workspace",
               reason: "Moving files outside the workspace to the Recycle Bin requires approval.",
@@ -341,18 +387,86 @@ const make = Effect.gen(function* () {
             reason: auth.reason,
           });
         }
+
+        // Re-resolve and re-check every target after approval so a junction swap during the wait
+        // cannot retarget the delete.
+        const currentHomeCandidates = yield* resolveHomeCandidates();
+        const currentThreadRoots = yield* resolveThreadRoots(scope);
+        for (const entry of validated) {
+          if (!(yield* pathExists(entry.normalized))) {
+            return yield* new FilesTrashError({
+              code: "invalid_path",
+              reason: `Path no longer exists after authorization: "${entry.normalized}". Nothing was deleted.`,
+            });
+          }
+          const currentReal = yield* resolveRealPath(entry.normalized);
+          if (currentReal.toLowerCase() !== entry.real.toLowerCase()) {
+            return yield* new FilesTrashError({
+              code: "invalid_path",
+              reason: `Path target changed after authorization (was "${entry.real}", now "${currentReal}"): "${entry.normalized}". Nothing was deleted.`,
+            });
+          }
+          const violation = checkProtectedPath(
+            entry.normalized,
+            currentReal,
+            currentHomeCandidates,
+            currentThreadRoots,
+          );
+          if (violation !== undefined) {
+            return yield* violation;
+          }
+          if (
+            entry.insideWorkspace &&
+            !isInsideWorkspace(entry.normalized, currentReal, currentThreadRoots)
+          ) {
+            return yield* new FilesTrashError({
+              code: "invalid_path",
+              reason: `Path is no longer inside the workspace after authorization: "${entry.normalized}". Nothing was deleted.`,
+            });
+          }
+        }
+      } else {
+        yield* store
+          .appendAction({
+            threadId: scope.thread.threadId,
+            providerInstanceId: scope.thread.providerInstanceId,
+            tool: "files_trash",
+            mode: null,
+            riskClass: "act",
+            args: { paths: normalizedPaths },
+            targetProcess: null,
+            decision: "allow",
+            floorRule: null,
+            approver: "policy",
+            outcome: "allowed",
+          })
+          .pipe(
+            Effect.mapError(
+              (error) =>
+                new FilesTrashError({
+                  code: "checkpoint_failed",
+                  reason: error.message,
+                }),
+            ),
+          );
       }
 
-      const normalizedPaths = validated.map((entry) => entry.normalized);
-      yield* nativeTrasher.trash(normalizedPaths).pipe(
-        Effect.mapError(
-          (error) =>
-            new FilesTrashError({
-              code: error.code === "unsupported_platform" ? "unsupported_platform" : "trash_failed",
-              reason: error.reason,
-            }),
-        ),
-      );
+      yield* nativeTrasher
+        .trash(normalizedPaths, { driveCheckPaths: validated.map((entry) => entry.real) })
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new FilesTrashError({
+                code:
+                  error.code === "unsupported_platform"
+                    ? "unsupported_platform"
+                    : error.code === "recycle_bin_unavailable"
+                      ? "recycle_bin_unavailable"
+                      : "trash_failed",
+                reason: error.reason,
+              }),
+          ),
+        );
 
       return {
         trashed: normalizedPaths,

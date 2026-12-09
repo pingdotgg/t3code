@@ -1177,4 +1177,20 @@ describe("extractMcpToolCallIdentity", () => {
       input: { title: "Chart", html: "<p>hi</p>", height: 240 },
     });
   });
+
+  it("extracts Antigravity rawInput.CommandLine into toolCall.command", () => {
+    const toolCall = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "ag-exec-1",
+      kind: "execute",
+      title: "Run command",
+      status: "in_progress",
+      rawInput: {
+        CommandLine: "rm -rf /tmp/outside",
+        Cwd: "/workspace/repo",
+      },
+    });
+
+    expect(toolCall.command).toBe("rm -rf /tmp/outside");
+  });
 });

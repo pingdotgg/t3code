@@ -59,6 +59,7 @@ import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { classifyDeleteCommand, hostDeleteGuardProbes } from "@t3tools/shared/deleteGuard";
 import {
   COMPUTER_USE_TOOL_SOURCE,
   dynamicToolSurface,
@@ -246,6 +247,42 @@ function codexFileChangeApprovalPrompt(input: {
   const grantRoot = input.grantRoot?.trim();
   return [...described, ...(grantRoot ? [`write ${grantRoot}`] : [])].join("\n") || undefined;
 }
+
+// Codex wraps shell approvals in an outer login shell (e.g. `/bin/bash -lc '...'`); unwrap one layer.
+const CODEX_POSIX_SHELL_WRAPPER_RE =
+  /^\/(?:usr\/)?(?:local\/)?bin\/(?:bash|zsh|sh)\s+-l?c\s+'([^']*)'$/;
+
+function unwrapCodexShellCommand(command: string): {
+  readonly command: string;
+  readonly shell?: "posix" | "powershell";
+} {
+  const match = CODEX_POSIX_SHELL_WRAPPER_RE.exec(command);
+  if (match?.[1] !== undefined) {
+    return { command: match[1], shell: "posix" };
+  }
+  return { command };
+}
+
+const codexCommandIsGuardedDelete = Effect.fnUntraced(function* (
+  payload: Pick<CodexSchema.CommandExecutionRequestApprovalParams, "command" | "cwd">,
+  input: { readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy },
+) {
+  const rawCommand = payload.command?.trim();
+  if (!rawCommand) return false;
+  const platform = yield* HostProcess.Platform;
+  const { cwd, workspace } = input.runtimePolicy;
+  const unwrapped = unwrapCodexShellCommand(rawCommand);
+  return (
+    classifyDeleteCommand({
+      command: unwrapped.command,
+      hookCwd: payload.cwd?.trim() || cwd || "",
+      roots: [...(cwd === null ? [] : [cwd]), ...(workspace?.extraRoots ?? [])],
+      platform,
+      ...(unwrapped.shell === undefined ? {} : { shell: unwrapped.shell }),
+      ...hostDeleteGuardProbes(platform),
+    }).kind === "deny"
+  );
+});
 
 function codexCommandApprovalPrompt(
   input: Pick<
@@ -6640,7 +6677,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             }
             // T3's Full access policy is granular, under which Codex still asks before commands it
             // deems dangerous. Managed-network asks enforce the user's allowlist, so they still ask.
+            // Deletes outside the thread's folders always reach the user, like Claude's delete guard.
+            const guardedDelete = yield* codexCommandIsGuardedDelete(payload, context.input);
             if (
+              !guardedDelete &&
               context.input.runtimePolicy.runtimeMode === "full-access" &&
               context.input.runtimePolicy.approvalPolicy === undefined &&
               context.input.runtimePolicy.sandboxPolicy === undefined &&
@@ -6652,7 +6692,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
             }
             const allowance = sessionAllowance(payload.threadId, context);
-            if (allowance.has("command")) {
+            if (!guardedDelete && allowance.has("command")) {
               return {
                 decision: "acceptForSession",
               } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
@@ -6963,8 +7003,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 payload,
               );
             }
+            const guardedDelete = yield* codexCommandIsGuardedDelete(
+              { command: payload.command.join(" "), cwd: payload.cwd },
+              context.input,
+            );
             const allowance = sessionAllowance(payload.conversationId, context);
-            if (allowance.has("command")) {
+            if (!guardedDelete && allowance.has("command")) {
               return {
                 decision: "approved_for_session",
               } satisfies CodexSchema.ExecCommandApprovalResponse;

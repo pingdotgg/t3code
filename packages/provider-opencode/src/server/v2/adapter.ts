@@ -509,7 +509,8 @@ const sessionRules = (
   userTools: UserToolRules,
 ): ReadonlyArray<Rule> => [
   ...(policy.runtimeMode === "full-access"
-    ? [rule("*", "allow")]
+    ? // Static allow rules leave no T3-answered ask here, so full-access has no delete guard.
+      [rule("*", "allow")]
     : [
         rule("shell", "ask"),
         rule("edit", policy.runtimeMode === "auto-accept-edits" ? "allow" : "ask"),

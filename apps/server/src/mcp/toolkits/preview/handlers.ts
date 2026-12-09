@@ -119,7 +119,7 @@ const gate = Effect.fn("PreviewToolkit.gate")(function* (
 ) {
   const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
   const checkpoint = yield* PreviewCheckpoint.PreviewCheckpoint;
-  yield* checkpoint.gate(scope, input);
+  return yield* checkpoint.gate(scope, input);
 });
 
 const decodeActInput = Record.map(PreviewAutomationActInputs, (schema) =>
@@ -244,11 +244,22 @@ const handlers = {
         ...(captures ? {} : { pixelsRequired: false }),
       },
     );
-    return captures
-      ? gate({ tool: "preview_snapshot", tabId: operationInput.tabId }).pipe(
-          Effect.andThen(snapshot),
-        )
-      : snapshot;
+    // Text snapshots carry page text and the accessibility tree, so they are gated too. The page
+    // can navigate between the gate and the capture, so the captured page is checked again.
+    return gate({ tool: "preview_snapshot", tabId: operationInput.tabId }).pipe(
+      Effect.flatMap((clearedSite) =>
+        snapshot.pipe(
+          Effect.tap((captured) =>
+            gate({
+              tool: "preview_snapshot",
+              tabId: operationInput.tabId,
+              page: { url: captured.url, title: captured.title },
+              clearedSite,
+            }),
+          ),
+        ),
+      ),
+    );
   }),
   preview_act: McpToolAccess.actsAsCaller(({ action, ...input }) =>
     // The flat schema offers modifiers to every action; decoding would silently drop them.
@@ -303,6 +314,8 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
       const { tabId, ...operationInput } = input;
+      // The tab may have moved to a sensitive site since the recording started.
+      yield* gate({ tool: "preview_recording_stop", tabId });
       const response = yield* invoke<unknown>(
         "recordingStop",
         { ...operationInput, transferToEnvironment: true },

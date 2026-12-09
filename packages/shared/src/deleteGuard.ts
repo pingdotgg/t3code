@@ -1,10 +1,12 @@
-// @effect-diagnostics nodeBuiltinImport:off -- pure path classification needs explicit win32/posix semantics independent of host OS.
-import { isNetworkPath } from "@t3tools/shared/path";
+// @effect-diagnostics nodeBuiltinImport:off -- pure path classification needs explicit win32/posix semantics independent of host OS; synchronous host probes run inside sync permission hooks.
 import type * as Path from "effect/Path";
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { isWithinRoot } from "../../workspace/KnownWorkspaces.ts";
+import * as HostProcess from "./HostProcess.ts";
+import { isNetworkPath } from "./path.ts";
 
 export interface DeleteGuardInput {
   readonly command: string;
@@ -33,6 +35,47 @@ interface Token {
 interface CommandStep {
   readonly raw: string;
   readonly receivedPipe: boolean;
+}
+
+const isWithinRoot = (path: Path.Path, candidate: string, root: string) => {
+  const relative = path.relative(root, candidate);
+  return (
+    relative === "" ||
+    (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
+  );
+};
+
+/**
+ * Filesystem and git probes for commands that run on this machine. A guard checking commands
+ * for another platform gets none, so symlinks and git work trees are judged from the text alone.
+ */
+export function hostDeleteGuardProbes(
+  platform: NodeJS.Platform,
+): Pick<DeleteGuardInput, "realPath" | "gitWorkTree"> {
+  if (platform !== HostProcess.Platform.defaultValue()) return {};
+  return {
+    realPath: (candidate) => {
+      try {
+        return NodeFS.realpathSync.native(candidate);
+      } catch {
+        return undefined;
+      }
+    },
+    // Only consulted for `git clean` / `git rm`, so the synchronous spawn stays off the hot path.
+    gitWorkTree: (cwd) => {
+      try {
+        return NodeChildProcess.execFileSync("git", ["rev-parse", "--show-toplevel"], {
+          cwd,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "ignore"],
+          timeout: 5_000,
+          windowsHide: true,
+        }).trim();
+      } catch {
+        return undefined;
+      }
+    },
+  };
 }
 
 const WIN32_PATH = NodePath.win32 as unknown as Path.Path;

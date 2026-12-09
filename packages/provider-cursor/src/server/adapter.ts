@@ -209,6 +209,7 @@ export function cursorRuntimeAgentPolicy(
     autoReview,
     // The Windows SDK has no filesystem sandbox; omit the default only when
     // Auto-review still gates execution. Explicit policies remain authoritative.
+    // The Cursor/Grok SDK exposes no pre-exec hook, so full-access has no T3 delete guard.
     sandboxEnabled:
       runtimePolicy.sandboxPolicy === undefined
         ? runtimePolicy.runtimeMode !== "full-access" && !(platform === "win32" && autoReview)

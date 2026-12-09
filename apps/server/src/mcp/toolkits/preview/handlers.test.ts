@@ -59,7 +59,7 @@ const withPreviewScope = flow(
                   reason: "Declined by user.",
                 }),
               )
-            : Effect.void;
+            : Effect.undefined;
         },
       }),
     ).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
@@ -165,17 +165,26 @@ it.effect(
         yield* declinedText(toolkit.handle("preview_evaluate", { expression: "1", tabId })),
         yield* declinedText(toolkit.handle("preview_dialog", { accept: true })),
         yield* declinedText(toolkit.handle("preview_recording_start", { tabId })),
+        yield* declinedText(toolkit.handle("preview_recording_stop", { tabId })),
       ];
       expect(gateCalls).toEqual([
         { tool: "preview_act", action: "click", tabId: undefined },
         { tool: "preview_evaluate", tabId },
         { tool: "preview_dialog", tabId: undefined },
         { tool: "preview_recording_start", tabId },
+        { tool: "preview_recording_stop", tabId },
       ]);
       for (const text of results) expect(text).toContain("Declined by user.");
       declineGate = false;
       expect(requests).toEqual([]);
-    }).pipe(withPreviewScope),
+    }).pipe(
+      withPreviewScope,
+      Effect.provide(
+        ServerConfig.layerTest(process.cwd(), { prefix: "t3-preview-recording-" }).pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
 );
 
 describe("claimPreviewRecording", () => {

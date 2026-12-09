@@ -3,7 +3,9 @@ import { EnvironmentId, NodeId, ProviderInstanceId, RunId, ThreadId } from "@t3t
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import * as NodeOS from "node:os";
 
+import * as ServerConfig from "../../config.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as PreviewAutomationBroker from "../../mcp/PreviewAutomationBroker.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
@@ -32,6 +34,8 @@ const scope: McpInvocationContext.McpThreadInvocationScope = {
 
 interface HarnessOptions {
   readonly url?: string | null;
+  readonly title?: string;
+  readonly tabs?: ReadonlyArray<{ readonly url: string | null }>;
   readonly statusFails?: boolean;
   readonly userSites?: ReadonlyArray<string>;
   readonly consent?: boolean;
@@ -45,12 +49,15 @@ const runGate = (input: PreviewCheckpoint.PreviewGateInput, options: HarnessOpti
     const layer = PreviewCheckpoint.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
+          Layer.succeed(ServerConfig.ServerConfig, { port: 3773, host: undefined } as never),
           Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({
             invoke: () =>
               options.statusFails
                 ? Effect.fail({ _tag: "PreviewAutomationTimeoutError" } as never)
                 : Effect.succeed({
                     url: options.url === undefined ? "http://localhost:5173/" : options.url,
+                    title: options.title ?? null,
+                    ...(options.tabs === undefined ? {} : { tabs: options.tabs }),
                   } as never),
           }),
           Layer.mock(VanatorStore.VanatorStore)({
@@ -156,6 +163,7 @@ describe("PreviewCheckpoint.gate", () => {
         "preview_dialog",
         "preview_snapshot",
         "preview_recording_start",
+        "preview_recording_stop",
       ] as const) {
         const { result, asked } = yield* runGate({ tool });
         expect(result._tag).toBe("Success");
@@ -181,6 +189,24 @@ describe("PreviewCheckpoint.gate", () => {
         target: { processName: "mail.google.com" },
         forceAsk: { floorRule: "sensitive_origin" },
       });
+    }),
+  );
+
+  it.effect("asks before acting on T3 Code's own web UI, on any origin", () =>
+    Effect.gen(function* () {
+      for (const page of [
+        { url: "http://127.0.0.1:3773/", title: "Project / Thread - T3 Code" },
+        { url: "https://app.t3.codes/" },
+        { url: "http://localhost:3773/login" },
+        { url: "http://[::1]:3773/" },
+        { url: "http://localhost.:3773/" },
+        { url: `http://${NodeOS.hostname()}:3773/` },
+      ]) {
+        const { result, asked } = yield* runGate({ tool: "preview_act", action: "click" }, page);
+        expect(result._tag).toBe("Success");
+        expect(asked).toHaveLength(1);
+        expect(asked[0]).toMatchObject({ forceAsk: { floorRule: "sensitive_origin" } });
+      }
     }),
   );
 
@@ -216,6 +242,41 @@ describe("PreviewCheckpoint.gate", () => {
       );
       expect(withoutConsent.result._tag).toBe("Success");
       expect(withoutConsent.asked[0]?.forceAsk?.floorRule).toBe("sensitive_origin_capture");
+
+      const stopWithoutConsent = yield* runGate(
+        { tool: "preview_recording_stop" },
+        { url: "https://mail.google.com/" },
+      );
+      expect(stopWithoutConsent.asked[0]?.forceAsk?.floorRule).toBe("sensitive_origin_capture");
+    }),
+  );
+
+  it.effect(
+    "checks a captured page instead of the tab status, skipping a site already cleared",
+    () =>
+      Effect.gen(function* () {
+        const page = { url: "https://mail.google.com/", title: null };
+        const navigated = yield* runGate({ tool: "preview_snapshot", page }, { statusFails: true });
+        expect(navigated.result._tag).toBe("Success");
+        expect(navigated.asked[0]?.forceAsk?.floorRule).toBe("sensitive_origin_capture");
+
+        const cleared = yield* runGate(
+          { tool: "preview_snapshot", page, clearedSite: "mail.google.com" },
+          { statusFails: true },
+        );
+        expect(cleared.result._tag).toBe("Success");
+        expect(cleared.asked).toEqual([]);
+      }),
+  );
+
+  it.effect("checks every thread tab before a recording stop", () =>
+    Effect.gen(function* () {
+      const tabs = [{ url: "http://localhost:5173/" }, { url: "https://mail.google.com/" }];
+      const stop = yield* runGate({ tool: "preview_recording_stop" }, { tabs });
+      expect(stop.asked[0]?.forceAsk?.floorRule).toBe("sensitive_origin_capture");
+
+      const act = yield* runGate({ tool: "preview_act", action: "click" }, { tabs });
+      expect(act.asked).toEqual([]);
     }),
   );
 
