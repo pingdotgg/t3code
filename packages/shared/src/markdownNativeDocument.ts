@@ -984,6 +984,30 @@ function mayNeedTableNormalization(markdown: string): boolean {
   return false;
 }
 
+/** Inline spans at original source offsets, including Markdown inside raw HTML. */
+export function markdownInlineCodeRanges(
+  markdown: string,
+): ReadonlyArray<readonly [number, number]> {
+  const [bom, source] = splitLeadingBom(markdown);
+  const ranges: Array<readonly [number, number]> = [];
+  const visit = (node: MarkdownNode) => {
+    if (node.type === "inlineCode" && node.position) {
+      ranges.push([
+        bom.length + node.position.start.offset!,
+        bom.length + node.position.end.offset!,
+      ]);
+    } else if (node.type === "html" && node.position) {
+      const offset = node.position.start.offset!;
+      const content = source.slice(offset, node.position.end.offset);
+      for (const range of htmlCodeRanges(content, htmlTags(content)))
+        if (!range.fenced)
+          ranges.push([bom.length + offset + range.start, bom.length + offset + range.end]);
+    } else if ("children" in node) node.children.forEach(visit);
+  };
+  visit(parse(source));
+  return ranges.sort(([a], [b]) => a - b);
+}
+
 /** Source offsets image scans must leave literal: code, link syntax and non-image HTML tokens. */
 export function markdownCodeRanges(markdown: string): ReadonlyArray<readonly [number, number]> {
   const [bom, source] = splitLeadingBom(markdown);

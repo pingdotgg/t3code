@@ -25,6 +25,7 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.accessibility.AccessibilityEvent
+import android.widget.PopupMenu
 import android.widget.HorizontalScrollView
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
@@ -471,10 +472,14 @@ private class TableGridView(context: Context) : View(context) {
     set(value) {
       if (field === value) return
       clearPress()
+      linkChooser?.dismiss()
+      val focused = accessibility.keyboardFocusedVirtualViewId
+      if (focused != ExploreByTouchHelper.INVALID_ID) accessibility.clearKeyboardFocusForVirtualView(focused)
       setOnCreateContextMenuListener(null)
       field = value
       accessibility.invalidateRoot()
     }
+  private var linkChooser: PopupMenu? = null
   var tableStyle: MarkdownStyle? = null
   var callbacks: MarkdownCallbacks? = null
   private val radius = BLOCK_RADIUS_DP * resources.displayMetrics.density
@@ -501,6 +506,7 @@ private class TableGridView(context: Context) : View(context) {
   }
 
   override fun onDetachedFromWindow() {
+    linkChooser?.dismiss()
     clearPress()
     setOnCreateContextMenuListener(null)
     super.onDetachedFromWindow()
@@ -562,7 +568,7 @@ private class TableGridView(context: Context) : View(context) {
       node.setBoundsInParent(Rect(left.roundToInt(), top.roundToInt(),
         (left + shown.columnWidths[column]).roundToInt(), (top + shown.rowHeights[row]).roundToInt()))
       val actions = cellActions(id)
-      if (actions.size == 1) {
+      if (actions.isNotEmpty()) {
         node.isClickable = true
         node.addAction(AccessibilityNodeInfoCompat.ACTION_CLICK)
       }
@@ -573,6 +579,7 @@ private class TableGridView(context: Context) : View(context) {
 
     override fun onPerformActionForVirtualView(id: Int, action: Int, arguments: Bundle?): Boolean {
       val actions = cellActions(id)
+      if (action == AccessibilityNodeInfoCompat.ACTION_CLICK && actions.size > 1) return showCellActions(actions)
       val target = if (action == AccessibilityNodeInfoCompat.ACTION_CLICK) {
         actions.singleOrNull()?.target
       } else actions.getOrNull(action - CELL_ACTION_START)?.target
@@ -609,6 +616,24 @@ private class TableGridView(context: Context) : View(context) {
         val label = if (span is MarkdownImageSpan) span.alt else cellText(text.subSequence(text.getSpanStart(span), text.getSpanEnd(span)))
         CellAction(label.ifBlank { target.url }, target)
       }
+  }
+
+  private fun showCellActions(actions: List<CellAction>): Boolean {
+    val expectedGrid = grid
+    linkChooser?.dismiss()
+    val chooser = PopupMenu(context, this)
+    for ((index, action) in actions.withIndex()) chooser.menu.add(0, index, index, action.label)
+    chooser.setOnMenuItemClickListener { item ->
+      val target = actions.getOrNull(item.itemId)?.target
+      if (grid !== expectedGrid || target == null) false else {
+        activate(target)
+        true
+      }
+    }
+    chooser.setOnDismissListener { if (linkChooser === chooser) linkChooser = null }
+    linkChooser = chooser
+    chooser.show()
+    return true
   }
 
   private fun activate(target: CellTarget) {

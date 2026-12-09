@@ -635,24 +635,33 @@ private constructor(
     private val OL_RE = Regex("^(\\s*)(\\d+)[.)]\\s+(.*)$")
     private val TASK_RE = Regex("^\\[([ xX])]\\s+(.*)$")
     private val TABLE_SEP_RE = Regex("^\\|?(\\s*:?-+:?\\s*\\|)+(\\s*:?-+:?\\s*)?\\|?$")
-    private fun tableHeader(line: String): String {
-      val unordered = UL_RE.matchEntire(line)
-      val ordered = if (unordered == null) OL_RE.matchEntire(line) else null
-      val body = unordered?.groupValues?.get(2) ?: ordered?.groupValues?.get(3) ?: line.trim()
-      return if (unordered != null) TASK_RE.matchEntire(body)?.groupValues?.get(2) ?: body else body
+    private val TABLE_MARKER_RE = Regex("([ \t]*)(?:([-*+])|(\\d+)[.)])([ \t]+)")
+    private fun tableHeader(line: String): Pair<String, Int>? {
+      var offset = 0
+      var column = 0
+      var unordered = false
+      while (true) {
+        val marker = TABLE_MARKER_RE.find(line, offset)?.takeIf { it.range.first == offset } ?: break
+        val padding = marker.groups[4]!!
+        for (at in offset until padding.range.first) column += if (line[at] == '\t') 4 - column % 4 else 1
+        val beforePadding = column
+        for (at in padding.range) column += if (line[at] == '\t') 4 - column % 4 else 1
+        if (column - beforePadding > 4) return null
+        offset = marker.range.last + 1
+        unordered = marker.groups[2] != null
+      }
+      val body = line.substring(offset).trim()
+      return Pair(if (unordered) TASK_RE.matchEntire(body)?.groupValues?.get(2) ?: body else body, column)
     }
 
     private fun startsTable(lines: List<String>, index: Int, minIndent: Int = 0): Boolean {
       val line = lines[index]
       val next = lines.getOrNull(index + 1) ?: return false
-      val unordered = UL_RE.matchEntire(line)
-      val ordered = if (unordered == null) OL_RE.matchEntire(line) else null
-      val body = unordered?.groupValues?.get(2) ?: ordered?.groupValues?.get(3)
-      val contentIndent = if (body != null) columns(line, line.length - body.length) else minIndent
-      if (indentation(next) - maxOf(minIndent, contentIndent) !in 0..3) return false
+      val header = tableHeader(line) ?: return false
+      if (indentation(next) - maxOf(minIndent, header.second) !in 0..3) return false
       val delimiter = next.trim()
       return line.contains("|") && TABLE_SEP_RE.matches(delimiter) &&
-        splitTableRow(tableHeader(line)).size == splitTableRow(delimiter).size
+        splitTableRow(header.first).size == splitTableRow(delimiter).size
     }
 
     private val ESCAPE_RE = Regex("\\\\([!-/:-@\\[-`{-~])")
@@ -1248,7 +1257,7 @@ private constructor(
               listIndents.removeAt(listIndents.size - 1)
             }
           }
-          val header = splitTableRow(tableHeader)
+          val header = splitTableRow(tableHeader(line)?.first ?: tableHeader)
           val alignments = splitTableRow(lines[i + 1].trim()).map { cell ->
             when {
               cell.startsWith(":") && cell.endsWith(":") -> Layout.Alignment.ALIGN_CENTER
@@ -1459,36 +1468,23 @@ private constructor(
       setBaseColor(sb, start, end, style.strongColor)
     }
 
-    /** A row's cells; `\|` is a pipe inside a cell, and so is one inside inline code. */
+    /** GFM separates unescaped pipes even inside code spans. */
     private fun splitTableRow(line: String): List<String> {
       val trimmed = line.trim()
       val cells = ArrayList<String>()
       val cell = StringBuilder()
-      var inCode = false
+      var backslashes = 0
       var index = if (trimmed.startsWith("|")) 1 else 0
       while (index < trimmed.length) {
         val char = trimmed[index]
-        when {
-          char == '\\' && index + 1 < trimmed.length && trimmed[index + 1] == '|' -> {
-            cell.append('|')
-            index++
-          }
-          !inCode && char == '\\' && index + 1 < trimmed.length && trimmed[index + 1] == '`' -> {
-            // An escaped backtick opens no code, so the pipes after it still end cells.
-            cell.append("\\`")
-            index++
-          }
-          // A backtick with none after it opens no code either.
-          char == '`' && (inCode || trimmed.indexOf('`', index + 1) >= 0) -> {
-            inCode = !inCode
-            cell.append(char)
-          }
-          char == '|' && !inCode -> {
-            cells.add(cell.toString().trim())
-            cell.setLength(0)
-          }
-          else -> cell.append(char)
+        if (char == '|' && backslashes % 2 == 0) {
+          cells.add(cell.toString().trim())
+          cell.setLength(0)
+        } else {
+          if (char == '|' && backslashes % 2 == 1) cell.setLength(cell.length - 1)
+          cell.append(char)
         }
+        backslashes = if (char == '\\') backslashes + 1 else 0
         index++
       }
       if (cell.isNotBlank() || !trimmed.endsWith("|")) cells.add(cell.toString().trim())
@@ -2518,6 +2514,7 @@ internal class MarkdownTextView(context: Context) : TextView(context) {
   }
 
   fun bind(segment: TextSegment, style: MarkdownStyle, callbacks: MarkdownCallbacks) {
+    clearTarget()
     this.callbacks = callbacks
     if (boundStyle !== style) {
       boundStyle = style
@@ -2534,7 +2531,7 @@ internal class MarkdownTextView(context: Context) : TextView(context) {
 
   /** Lets go of the document before the view waits in the pool. */
   fun unbind() {
-    removeCallbacks(linkLongPress)
+    clearTarget()
     callbacks = null
     blockImages = emptyArray()
     text = ""
@@ -2550,8 +2547,7 @@ internal class MarkdownTextView(context: Context) : TextView(context) {
   }
 
   override fun onDetachedFromWindow() {
-    removeCallbacks(linkLongPress)
-    activeLinkUrl = null
+    clearTarget()
     super.onDetachedFromWindow()
   }
 

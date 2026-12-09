@@ -2,6 +2,7 @@ import { mediaMimeType, mediaMimeTypeFromExtension } from "@t3tools/shared/media
 import { fileBasename, isWindowsAbsolutePath } from "@t3tools/shared/path";
 import {
   markdownCodeRanges,
+  markdownInlineCodeRanges,
   markdownLinkLabelRanges,
   markdownHtmlTags,
   markdownHtmlFenceRanges,
@@ -96,79 +97,21 @@ const multilineFileLinks = cached((markdown: string) => {
   if (!markdown.includes("`") || (!markdown.includes("\n") && !markdown.includes("\r"))) {
     return { markdown, lineBySourceLine: null };
   }
-  // Track fenced code block byte ranges so multiline spans inside fenced code are never rewritten.
-  const fencedRanges: Array<readonly [number, number]> = [];
-  let fence: OpenFence | null = null;
-  let fenceStart = 0;
-  let offset = 0;
-  while (offset <= markdown.length) {
-    let lineEnd = offset;
-    while (lineEnd < markdown.length && markdown[lineEnd] !== "\n" && markdown[lineEnd] !== "\r") {
-      lineEnd += 1;
-    }
-    const line = markdown.slice(offset, lineEnd);
-    if (fence !== null && fenceSurvives(line, fence) === null) {
-      fencedRanges.push([fenceStart, offset]);
-      fence = null;
-    }
-    const marker = fenceMarker(line, fence);
-    if (fence !== null) {
-      if (marker !== undefined) {
-        fencedRanges.push([fenceStart, lineEnd]);
-        fence = null;
-      }
-    } else if (marker !== undefined) {
-      fence = marker;
-      fenceStart = offset;
-    }
-    if (lineEnd >= markdown.length) break;
-    offset =
-      markdown[lineEnd] === "\r" && markdown[lineEnd + 1] === "\n" ? lineEnd + 2 : lineEnd + 1;
-  }
-  if (fence !== null) fencedRanges.push([fenceStart, markdown.length]);
-
-  let fenceIndex = 0;
-  const fenceAt = (index: number) => {
-    while (fencedRanges[fenceIndex] && fencedRanges[fenceIndex]![1] <= index) fenceIndex++;
-    const range = fencedRanges[fenceIndex];
-    return range && range[0] <= index ? range : undefined;
-  };
-
   const collapsedRanges: Array<readonly [number, number]> = [];
   let out = "";
   let cursor = 0;
-  let pos = 0;
-  while (pos < markdown.length) {
-    const tickStart = markdown.indexOf("`", pos);
-    if (tickStart < 0) break;
-    const range = fenceAt(tickStart);
-    if (range) {
-      pos = range[1];
-      continue;
-    }
+  let lastEnd = 0;
+  for (const [tickStart, spanEnd] of markdownInlineCodeRanges(markdown)) {
+    if (tickStart < lastEnd || markdown[tickStart] !== "`") continue;
     let ticks = 1;
-    while (tickStart + ticks < markdown.length && markdown[tickStart + ticks] === "`") ticks += 1;
-    const delim = "`".repeat(ticks);
-    let searchFrom = tickStart + ticks;
-    let close = -1;
-    while (searchFrom < markdown.length) {
-      const candidate = markdown.indexOf(delim, searchFrom);
-      if (candidate < 0) break;
-      const beforeOk = candidate === tickStart + ticks || markdown[candidate - 1] !== "`";
-      const afterOk = markdown[candidate + ticks] !== "`";
-      if (beforeOk && afterOk) {
-        close = candidate;
-        break;
-      }
-      searchFrom = candidate + 1;
-    }
-    if (close < 0) {
-      pos = tickStart + ticks;
+    while (markdown[tickStart + ticks] === "`") ticks++;
+    if (
+      spanEnd - tickStart < ticks * 2 ||
+      markdown.slice(spanEnd - ticks, spanEnd) !== "`".repeat(ticks)
+    )
       continue;
-    }
-    const raw = markdown.slice(tickStart + ticks, close);
-    const spanEnd = close + ticks;
-    if (/[\r\n]/.test(raw) && !fenceAt(close)) {
+    const raw = markdown.slice(tickStart + ticks, spanEnd - ticks);
+    if (/[\r\n]/.test(raw)) {
       const code = raw.replace(INLINE_CODE_SOURCE_CONTINUATION, " ").trim();
       if (
         isInlineCodeFileLink(code) &&
@@ -182,7 +125,7 @@ const multilineFileLinks = cached((markdown: string) => {
         collapsedRanges.push([tickStart, spanEnd]);
       }
     }
-    pos = spanEnd;
+    lastEnd = spanEnd;
   }
   if (cursor === 0) return { markdown, lineBySourceLine: null };
   const lineBySourceLine = [0];
@@ -394,48 +337,9 @@ export type MarkdownPart =
       readonly image: MarkdownImage;
     };
 
-// A backtick fence's info string can't hold backticks, else the line is an inline code span.
-const FENCE = /^ {0,3}((?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(?:(`{3,})(?=[^`]*$)|(~{3,}))/;
-const CLOSING_FENCE = /^( *)(`{3,}|~{3,})[ \t]*$/;
 const BLOCK_PREFIX = /^(?: {4,}|\t|[ \t]{0,3}(?:>|[-*+] |\d+[.)] |#{1,6}(?: |$)|\|))/;
 const HTML_IMG_OPEN = /<img(?=[\s/>])/iy;
 const HTML_ATTR = /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
-
-/** `indent` is the content column of the list item a fence opened in. */
-interface OpenFence {
-  readonly marker: string;
-  readonly indent: number;
-}
-
-/** Tabs advance to the next multiple of four, as CommonMark measures indentation. */
-function columnWidth(text: string): number {
-  let column = 0;
-  for (const char of text) column = char === "\t" ? column + 4 - (column % 4) : column + 1;
-  return column;
-}
-
-/** A nonblank line left of a list fence's content column ends its list item, and the fence with it. */
-function fenceSurvives(line: string, fence: OpenFence | null): OpenFence | null {
-  if (fence === null || fence.indent === 0 || line.trim().length === 0) return fence;
-  return columnWidth(/^[ \t]*/.exec(line)![0]) < fence.indent ? null : fence;
-}
-
-/** The fence `line` opens when none is open, or `fence` itself when `line` closes it. */
-function fenceMarker(line: string, fence: OpenFence | null): OpenFence | undefined {
-  if (fence === null) {
-    const open = FENCE.exec(line);
-    if (open === null) return undefined;
-    const marker = open[2] ?? open[3]!;
-    return { marker, indent: open[1] ? columnWidth(open[0].slice(0, -marker.length)) : 0 };
-  }
-  const close = CLOSING_FENCE.exec(line);
-  return close !== null &&
-    close[1]!.length <= fence.indent + 3 &&
-    close[2]![0] === fence.marker[0] &&
-    close[2]!.length >= fence.marker.length
-    ? fence
-    : undefined;
-}
 
 function normalizeRefLabel(label: string): string {
   return label
@@ -532,8 +436,6 @@ function parseMarkdownImageAt(
   const altEnd = labelEnds.get(start + 1);
   if (altEnd === undefined) return null;
   let pos = altEnd + 1;
-  const rawAlt = text.slice(start + 2, altEnd);
-  const alt = unescapeMarkdownText(rawAlt);
 
   // Inline destination: ![alt](...)
   if (text[pos] === "(") {
@@ -612,7 +514,7 @@ function parseMarkdownImageAt(
       destStart,
       destEnd,
       angled,
-      image: { alt, url },
+      image: { alt: unescapeMarkdownText(text.slice(start + 2, altEnd)), url },
     };
   }
 
@@ -625,7 +527,7 @@ function parseMarkdownImageAt(
     }
     if (text[refClose] === "]") {
       const refRaw = text.slice(refStart, refClose);
-      const key = normalizeRefLabel(refRaw.length > 0 ? refRaw : rawAlt);
+      const key = normalizeRefLabel(refRaw.length > 0 ? refRaw : text.slice(start + 2, altEnd));
       const resolved = definitions.get(key);
       if (resolved !== undefined) {
         return {
@@ -634,7 +536,7 @@ function parseMarkdownImageAt(
           destStart: -1,
           destEnd: -1,
           angled: false,
-          image: { alt, url: resolved },
+          image: { alt: unescapeMarkdownText(text.slice(start + 2, altEnd)), url: resolved },
         };
       }
       return null;
@@ -643,7 +545,7 @@ function parseMarkdownImageAt(
 
   // Shortcut reference image: ![label]
   if (definitions.size > 0) {
-    const resolved = definitions.get(normalizeRefLabel(rawAlt));
+    const resolved = definitions.get(normalizeRefLabel(text.slice(start + 2, altEnd)));
     if (resolved !== undefined) {
       return {
         start,
@@ -651,7 +553,7 @@ function parseMarkdownImageAt(
         destStart: -1,
         destEnd: -1,
         angled: false,
-        image: { alt, url: resolved },
+        image: { alt: unescapeMarkdownText(text.slice(start + 2, altEnd)), url: resolved },
       };
     }
   }

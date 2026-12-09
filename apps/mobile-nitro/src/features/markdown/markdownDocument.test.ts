@@ -617,6 +617,12 @@ describe("markdownParts", () => {
         "  ![Plot](./plot.png)",
         "  Following row",
       ].join(ending);
+      const interrupted = ["Unmatched `", "![Outside](./outside.png)", table].join(ending + ending);
+      expect(
+        markdownParts(interrupted)
+          .filter((part) => part.kind === "image")
+          .map((part) => part.image.alt),
+      ).toEqual(["Outside"]);
       const markdown = `${table}${ending}${ending}![Outside](./outside.png)`;
       expect(markdownParts(markdown)).toEqual([
         { kind: "markdown", line: 0, text: table.replaceAll(ending, "\n") + "\n" },
