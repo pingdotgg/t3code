@@ -311,6 +311,14 @@ it.effect.each([
     tunnel: "endpoint",
     systemProxy: "DIRECT",
     resolvesToLoopback: true,
+    closesOnOpening: true,
+  },
+  {
+    case: "an empty system proxy lookup result",
+    host: "empty.test",
+    tunnel: "endpoint",
+    systemProxy: "",
+    closesOnOpening: true,
   },
   { case: "no tunnel URL", host: "127.0.0.1", tunnel: "none" },
   { case: "an unreachable tunnel endpoint", host: "localhost", tunnel: "unreachable" },
@@ -348,10 +356,15 @@ it.effect.each([
                   tcpTablesWithMovedAddress(1),
                 )
               : undefined,
-        systemProxy ? () => Effect.succeed(systemProxy) : undefined,
+        systemProxy !== undefined ? () => Effect.succeed(systemProxy) : undefined,
       );
-      const { reply } = yield* socksConnect(proxyPort, host, addressPort(decoy.server));
-      expect(reply[1]).not.toBe(0);
+      const { socket, reply } = yield* socksConnect(proxyPort, host, addressPort(decoy.server));
+      if ("closesOnOpening" in rest) {
+        expect(reply[1]).toBe(0);
+        expect((yield* readUntilClose(socket, Uint8Array.of(0x16, 3))).length).toBe(0);
+      } else {
+        expect(reply[1]).not.toBe(0);
+      }
       expect(endpoint.requests).toEqual([]);
       expect(decoy.connections()).toBe(0);
     }),
@@ -685,36 +698,43 @@ it.effect.each([{ case: "the environment reports nothing on the probe port", ref
 
 /**
  * Local HTTP forward proxy, like Squid's default: it answers absolute-form requests, refuses
- * CONNECT to port 80, wants credentials for `auth.test`, and echoes tunnelled bytes behind 0xc0.
- * Records each request line.
+ * CONNECT to port 80 or `denied.test`, wants credentials for `auth.test`, and echoes tunnelled
+ * bytes behind 0xc0. Records each request line and raw request head.
  */
 const listenHttpProxy = Effect.acquireRelease(
   Effect.promise(
     () =>
-      new Promise<{ server: NodeNet.Server; requests: string[] }>((resolve) => {
+      new Promise<{ server: NodeNet.Server; requests: string[]; heads: string[] }>((resolve) => {
         const requests: string[] = [];
+        const heads: string[] = [];
         const server = NodeNet.createServer((socket) => {
           let headerBuffer = Buffer.alloc(0);
           let connected = false;
+          let closed = false;
           socket.on("data", (chunk) => {
+            if (closed) return;
             if (connected) {
               socket.write(Buffer.concat([Uint8Array.of(0xc0), chunk]));
               return;
             }
             headerBuffer = Buffer.concat([headerBuffer, chunk]);
             let end = headerBuffer.indexOf("\r\n\r\n");
-            while (end !== -1 && !connected) {
-              const requestLine = headerBuffer
-                .subarray(0, end)
-                .toString("latin1")
-                .split("\r\n")[0]!;
+            while (end !== -1 && !connected && !closed) {
+              const rawHead = headerBuffer.subarray(0, end).toString("latin1");
+              const requestLine = rawHead.split("\r\n")[0]!;
               headerBuffer = headerBuffer.subarray(end + 4);
               requests.push(requestLine);
-              if (/^CONNECT \S+:80 /.test(requestLine)) {
+              heads.push(rawHead);
+              if (
+                /^CONNECT \S+:80 /.test(requestLine) ||
+                requestLine.startsWith("CONNECT denied.test:")
+              ) {
+                closed = true;
                 socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
                 return;
               }
               if (requestLine.startsWith("CONNECT auth.test:")) {
+                closed = true;
                 socket.end("HTTP/1.1 407 Proxy Authentication Required\r\n\r\n");
                 return;
               }
@@ -726,12 +746,17 @@ const listenHttpProxy = Effect.acquireRelease(
                 }
                 return;
               }
+              if (/^connection:\s*close$/im.test(rawHead)) {
+                closed = true;
+                socket.end("HTTP/1.1 204 No Content\r\n\r\n");
+                return;
+              }
               socket.write("HTTP/1.1 204 No Content\r\n\r\n");
               end = headerBuffer.indexOf("\r\n\r\n");
             }
           });
         });
-        server.listen(0, "127.0.0.1", () => resolve({ server, requests }));
+        server.listen(0, "127.0.0.1", () => resolve({ server, requests, heads }));
       }),
   ),
   ({ server }) => closeServer(server),
@@ -743,6 +768,18 @@ const exchangeOnSocket = (socket: NodeNet.Socket, bytes: Uint8Array | string) =>
     () =>
       new Promise<Buffer>((resolve) => {
         socket.once("data", resolve);
+        socket.write(bytes);
+      }),
+  );
+
+/** Writes `bytes` and resolves with everything received until the peer closes the socket. */
+const readUntilClose = (socket: NodeNet.Socket, bytes: Uint8Array | string) =>
+  Effect.promise(
+    () =>
+      new Promise<Buffer>((resolve) => {
+        const chunks: Buffer[] = [];
+        socket.on("data", (chunk) => chunks.push(chunk));
+        socket.once("close", () => resolve(Buffer.concat(chunks)));
         socket.write(bytes);
       }),
   );
@@ -794,7 +831,8 @@ it.effect(
         (url) =>
           Effect.sync(() => {
             resolvedUrls.push(url);
-            return `PROXY 127.0.0.1:${listenerPort}; PROXY 127.0.0.1:${deadPort}; PROXY 127.0.0.1:${addressPort(httpProxy.server)}`;
+            const tail = url.includes("denied.test") ? "; DIRECT" : "";
+            return `PROXY 127.0.0.1:${listenerPort}; PROXY 127.0.0.1:${deadPort}; PROXY 127.0.0.1:${addressPort(httpProxy.server)}${tail}`;
           }),
       );
       const https = yield* socksConnect(listenerPort, "example.test", 443);
@@ -802,7 +840,8 @@ it.effect(
       expect([...(yield* exchangeOnSocket(https.socket, Uint8Array.of(1, 2, 3)))]).toEqual([
         0xc0, 1, 2, 3,
       ]);
-      // A TLS handshake on another port still gets a tunnel; plain HTTP goes in absolute form.
+      // A TLS handshake on another port resolves as https:// and still runs CONNECT inside the
+      // failover loop; plain HTTP goes in absolute form and forces Connection: close on chunked.
       const tls = yield* socksConnect(listenerPort, "[2001:db8::1]", 8443);
       expect([...(yield* exchangeOnSocket(tls.socket, Uint8Array.of(0x16, 3)))]).toEqual([
         0xc0, 0x16, 3,
@@ -810,23 +849,35 @@ it.effect(
       const http = yield* socksConnect(listenerPort, "example.test", 80);
       expect(http.reply[1]).toBe(0);
       yield* exchangeOnSocket(http.socket, "GET /a?b HTTP/1.1\r\nHost: example.test\r\n\r\n");
-      yield* exchangeOnSocket(http.socket, "GET /c HTTP/1.1\r\nHost: example.test\r\n\r\n");
-      // A proxy that wants credentials this client cannot give falls back to DIRECT.
+      yield* exchangeOnSocket(
+        http.socket,
+        "POST /c HTTP/1.1\r\nHost: example.test\r\nTransfer-Encoding: chunked\r\nConnection: keep-alive\r\n\r\n0\r\n\r\n",
+      );
+      expect(httpProxy.heads.at(-1)).toContain("\r\nConnection: close");
+      expect(httpProxy.heads.at(-1)).not.toContain("Connection: keep-alive");
+      // 407 falls back to DIRECT even on non-443 ports; 403 is a terminal denial and never does.
       const lookup = yield* resolveToLoopback("auth.test");
-      expect((yield* socksConnect(listenerPort, "auth.test", 443)).reply[1]).not.toBe(0);
-      expect(lookup.mock.calls.map(([host]) => host)).toContain("auth.test");
+      const auth = yield* socksConnect(listenerPort, "auth.test", 8443);
+      expect((yield* readUntilClose(auth.socket, Uint8Array.of(0x16, 3))).length).toBe(0);
+      const denied = yield* socksConnect(listenerPort, "denied.test", 8443);
+      expect((yield* readUntilClose(denied.socket, Uint8Array.of(0x16, 3))).length).toBe(0);
+      const lookedUp = lookup.mock.calls.map(([host]) => host);
+      expect(lookedUp).toContain("auth.test");
+      expect(lookedUp).not.toContain("denied.test");
       expect(resolvedUrls).toEqual([
         "https://example.test/",
-        "http://[2001:db8::1]:8443/",
+        "https://[2001:db8::1]:8443/",
         "http://example.test/",
-        "https://auth.test/",
+        "https://auth.test:8443/",
+        "https://denied.test:8443/",
       ]);
       expect(httpProxy.requests).toEqual([
         "CONNECT example.test:443 HTTP/1.1",
         "CONNECT [2001:db8::1]:8443 HTTP/1.1",
         "GET http://example.test/a?b HTTP/1.1",
-        "GET http://example.test/c HTTP/1.1",
-        "CONNECT auth.test:443 HTTP/1.1",
+        "POST http://example.test/c HTTP/1.1",
+        "CONNECT auth.test:8443 HTTP/1.1",
+        "CONNECT denied.test:8443 HTTP/1.1",
       ]);
       expect(endpoint.requests).toEqual([]);
     }),

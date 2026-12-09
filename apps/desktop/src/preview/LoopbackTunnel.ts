@@ -44,6 +44,7 @@ const OWNER_LOOKUP_TIMEOUT = "5 seconds";
 const EPHEMERAL_BIND_ATTEMPTS = 8;
 const MAX_PROXY_HEADER_BYTES = 16 * 1024;
 const MAX_REQUEST_HEAD_BYTES = 256 * 1024;
+const REQUEST_HEAD_TIMEOUT = "10 seconds";
 const TLS_HANDSHAKE_RECORD = 0x16;
 
 const REPLY_SUCCEEDED = 0;
@@ -185,6 +186,15 @@ class LoopbackTunnelProxyAuthError extends Schema.TaggedError<LoopbackTunnelProx
   }
 }
 
+class LoopbackTunnelProxyDeniedError extends Schema.TaggedError<LoopbackTunnelProxyDeniedError>()(
+  "LoopbackTunnelProxyDeniedError",
+  { statusCode: Schema.Number },
+) {
+  override get message(): string {
+    return `HTTP proxy CONNECT denied with status ${this.statusCode}.`;
+  }
+}
+
 type SystemProxyDirective =
   | { readonly kind: "direct" }
   | { readonly kind: "http" | "https"; readonly host: string; readonly port: number }
@@ -222,7 +232,6 @@ const parseSystemProxyChain = (proxyList: string): ReadonlyArray<SystemProxyDire
     .split(";")
     .map((entry) => entry.trim())
     .filter((entry) => entry.length > 0);
-  if (tokens.length === 0) return [{ kind: "direct" }];
   const directives: Array<SystemProxyDirective> = [];
   for (const token of tokens) {
     const [schemeRaw = "", targetRaw = "", ...rest] = token.split(/\s+/);
@@ -260,11 +269,13 @@ const lookupExternal: NodeNet.LookupFunction = (hostname, options, callback) =>
     return callback(null, first?.address ?? "", first?.family);
   });
 
-const resolveProxyUrl = (target: ExternalTarget): string => {
+type ExternalScheme = "http" | "https";
+
+const externalOrigin = (target: ExternalTarget, scheme: ExternalScheme): string => {
   const urlHost = NetAddress.formatUrlHostString(target.host);
-  if (target.port === 443) return `https://${urlHost}/`;
-  if (target.port === 80) return `http://${urlHost}/`;
-  return `http://${urlHost}:${target.port}/`;
+  return target.port === (scheme === "https" ? 443 : 80)
+    ? `${scheme}://${urlHost}`
+    : `${scheme}://${urlHost}:${target.port}`;
 };
 
 interface BufferedPullState {
@@ -307,21 +318,20 @@ const readHttpConnectHeaders = Effect.fnUntraced(function* (state: BufferedPullS
   }
 });
 
-const finishBufferedUpstream = (
+const bufferedPull = (
   state: BufferedPullState,
-  writer: Socket.Writer,
-): {
-  readonly pull: Effect.Effect<NonEmptyReadonlyArray<Uint8Array>, Socket.SocketError>;
-  readonly writeAll: Socket.Writer["writeAll"];
-} => ({
-  pull: Effect.suspend(() => {
+): Effect.Effect<NonEmptyReadonlyArray<Uint8Array>, Socket.SocketError> =>
+  Effect.suspend(() => {
     if (state.buffer.length > 0) {
       const leftover = state.buffer;
       state.buffer = Buffer.alloc(0);
       return Effect.succeed([leftover] as NonEmptyReadonlyArray<Uint8Array>);
     }
     return state.pull;
-  }),
+  });
+
+const finishBufferedUpstream = (state: BufferedPullState, writer: Socket.Writer) => ({
+  pull: bufferedPull(state),
   writeAll: writer.writeAll,
 });
 
@@ -347,6 +357,9 @@ const sendHttpConnect = Effect.fnUntraced(function* (
   const statusMatch = /^HTTP\/\d+\.\d+\s+(\d{3})(?:\s|$)/i.exec(statusLine);
   const statusCode = statusMatch ? Number(statusMatch[1]) : null;
   if (statusCode === 407) return yield* new LoopbackTunnelProxyAuthError();
+  if (statusCode !== null && statusCode >= 400 && statusCode < 500) {
+    return yield* new LoopbackTunnelProxyDeniedError({ statusCode });
+  }
   if (statusCode === null || statusCode < 200 || statusCode >= 300) {
     return yield* new LoopbackTunnelExternalDialError({
       reason:
@@ -357,16 +370,115 @@ const sendHttpConnect = Effect.fnUntraced(function* (
   }
 });
 
-const headerValue = (lines: ReadonlyArray<string>, name: string) =>
-  lines
-    .find((line) => line.toLowerCase().startsWith(`${name}:`))
-    ?.slice(name.length + 1)
-    .trim();
+const HTTP_TOKEN = "[!#$%&'*+.^_`|~\\w-]";
+const HTTP_REQUEST_START = new RegExp(`^${HTTP_TOKEN}{1,32}(?:$| (?:$|[/*]))`);
+// Origin-form only: an absolute-form target would let the request, not the classified SOCKS
+// target, name the host a forward proxy dials.
+const HTTP_REQUEST_LINE = new RegExp(`^(${HTTP_TOKEN}+) (/[\\x21-\\x7e]*|\\*) HTTP/1\\.([01])$`);
+const HTTP_HEADER_LINE = new RegExp(
+  `^(${HTTP_TOKEN}+):[ \\t]*([\\t\\x20-\\x7e\\x80-\\xff]*?)[ \\t]*$`,
+);
+
+interface ParsedHttpHead {
+  readonly method: string;
+  readonly target: string;
+  readonly minorVersion: string;
+  readonly lines: ReadonlyArray<string>;
+  readonly bodyLength: number;
+  readonly chunked: boolean;
+  readonly upgrade: boolean;
+}
+
+const parseHttpHead = (headerBlock: string): ParsedHttpHead | null => {
+  const [requestLine = "", ...rawLines] = headerBlock.split("\r\n");
+  const match = HTTP_REQUEST_LINE.exec(requestLine);
+  if (!match) return null;
+  const lines: Array<string> = [];
+  let contentLength: string | undefined;
+  let chunked = false;
+  let upgrade = false;
+  for (const line of rawLines) {
+    const header = HTTP_HEADER_LINE.exec(line);
+    if (!header) return null;
+    const name = header[1]!.toLowerCase();
+    const value = header[2]!;
+    if (name === "content-length") {
+      if (!/^\d{1,15}$/.test(value) || (contentLength !== undefined && contentLength !== value)) {
+        return null;
+      }
+      contentLength = value;
+    } else if (name === "transfer-encoding") {
+      chunked = true;
+    } else if (name === "upgrade") {
+      upgrade = true;
+    }
+    if (name !== "proxy-connection") lines.push(line);
+  }
+  if (chunked && contentLength !== undefined) return null;
+  return {
+    method: match[1]!,
+    target: match[2]!,
+    minorVersion: match[3]!,
+    lines,
+    bodyLength: Number(contentLength ?? 0),
+    chunked,
+    upgrade,
+  };
+};
+
+const rewriteHttpHead = (head: ParsedHttpHead, origin: string): Buffer => {
+  const headers = head.chunked
+    ? [...head.lines.filter((line) => !/^connection:/i.test(line)), "Connection: close"]
+    : head.lines;
+  const path = head.target === "*" ? "" : head.target;
+  return Buffer.from(
+    [`${head.method} ${origin}${path} HTTP/1.${head.minorVersion}`, ...headers, "", ""].join(
+      "\r\n",
+    ),
+    "latin1",
+  );
+};
+
+/**
+ * SOCKS carries no scheme, so the client's first bytes decide it before dialing: a TLS record is
+ * https and a plain origin-form HTTP/1.x request without Upgrade is forwardable as http. Nothing
+ * is consumed from `client.buffer`.
+ */
+const readClientOpening = Effect.fn("LoopbackTunnel.readClientOpening")(function* (
+  client: BufferedPullState,
+  port: number,
+) {
+  yield* pullIntoBuffer(client);
+  if (client.buffer[0] === TLS_HANDSHAKE_RECORD) {
+    return { scheme: "https", forwardable: false } as const;
+  }
+  const head = yield* Effect.gen(function* () {
+    while (true) {
+      if (
+        client.buffer.length > 0 &&
+        !HTTP_REQUEST_START.test(client.buffer.subarray(0, 40).toString("latin1"))
+      ) {
+        return null;
+      }
+      const end = client.buffer.indexOf("\r\n\r\n");
+      if (
+        end > MAX_REQUEST_HEAD_BYTES ||
+        (end === -1 && client.buffer.length > MAX_REQUEST_HEAD_BYTES)
+      ) {
+        return null;
+      }
+      if (end !== -1) return parseHttpHead(client.buffer.subarray(0, end).toString("latin1"));
+      yield* pullIntoBuffer(client);
+    }
+  }).pipe(Effect.timeoutOption(REQUEST_HEAD_TIMEOUT), Effect.map(Option.getOrNull));
+  if (head !== null) return { scheme: "http", forwardable: !head.upgrade } as const;
+  return { scheme: port === 443 ? "https" : "http", forwardable: false } as const;
+});
 
 /**
  * Rewrites each request line to absolute form, as a browser does for an HTTP proxy. Requests are
- * framed by Content-Length; after an upgrade or a chunked body the rest passes through unchanged.
- * Returns null when a request head grows past the limit.
+ * framed by Content-Length; chunked requests force Connection: close before passing through so
+ * keep-alive reuse cannot bypass rewriting. Returns null on malformed or oversized heads.
  */
 const absoluteFormRewriter = (origin: string) => {
   let head = Buffer.alloc(0);
@@ -389,22 +501,19 @@ const absoluteFormRewriter = (origin: string) => {
       }
       head = Buffer.concat([head, rest]);
       const end = head.indexOf("\r\n\r\n");
-      if (end === -1) return head.length > MAX_REQUEST_HEAD_BYTES ? null : out;
-      const lines = head.subarray(0, end).toString("latin1").split("\r\n");
+      if (end > MAX_REQUEST_HEAD_BYTES || (end === -1 && head.length > MAX_REQUEST_HEAD_BYTES)) {
+        return null;
+      }
+      if (end === -1) return out;
+      const parsed = parseHttpHead(head.subarray(0, end).toString("latin1"));
+      if (parsed === null) return null;
       rest = head.subarray(end + 4);
       head = Buffer.alloc(0);
-      const [method, requestTarget, version] = lines[0]!.split(" ");
-      if (requestTarget?.startsWith("/"))
-        lines[0] = `${method} ${origin}${requestTarget} ${version}`;
-      out.push(Buffer.from(`${lines.join("\r\n")}\r\n\r\n`, "latin1"));
-      const headers = lines.slice(1);
-      if (
-        headerValue(headers, "upgrade") !== undefined ||
-        headerValue(headers, "transfer-encoding") !== undefined
-      ) {
+      out.push(rewriteHttpHead(parsed, origin));
+      if (parsed.upgrade || parsed.chunked) {
         passThrough = true;
       } else {
-        bodyLeft = Number(headerValue(headers, "content-length") ?? 0) || 0;
+        bodyLeft = parsed.bodyLength;
       }
     }
     return out;
@@ -414,6 +523,7 @@ const absoluteFormRewriter = (origin: string) => {
 const dialHttpProxy = Effect.fn("LoopbackTunnel.dialHttpProxy")(function* (
   directive: { readonly kind: "http" | "https"; readonly host: string; readonly port: number },
   target: ExternalTarget,
+  forwardable: boolean,
 ) {
   const socket =
     directive.kind === "https"
@@ -435,52 +545,33 @@ const dialHttpProxy = Effect.fn("LoopbackTunnel.dialHttpProxy")(function* (
     buffer: Buffer.alloc(0),
   };
   const writer = yield* socket.writer;
-  if (target.port === 443) {
+  if (!forwardable) {
     yield* sendHttpConnect(state, writer, target);
     return finishBufferedUpstream(state, writer);
   }
-  // Proxies commonly allow CONNECT only to 443, and SOCKS carries no scheme, so the client's first
-  // bytes decide: a TLS handshake gets a CONNECT tunnel, plain HTTP is forwarded in absolute form.
-  const decided = yield* Deferred.make<void>();
-  const origin = `http://${NetAddress.formatUrlHostString(target.host)}${target.port === 80 ? "" : `:${target.port}`}`;
-  let rewrite: ReturnType<typeof absoluteFormRewriter> | null | undefined;
-  const writeChunk = Effect.fnUntraced(function* (chunk: Uint8Array) {
-    if (chunk.length === 0) return;
-    if (rewrite === undefined) {
-      if (chunk[0] === TLS_HANDSHAKE_RECORD) {
-        yield* sendHttpConnect(state, writer, target).pipe(Effect.timeout(CONNECT_TIMEOUT));
-        rewrite = null;
-      } else {
-        rewrite = absoluteFormRewriter(origin);
-      }
-      yield* Deferred.succeed(decided, undefined);
-    }
-    if (rewrite === null) return yield* writer.write(chunk);
-    const rewritten = rewrite(chunk);
-    if (rewritten === null) {
-      return yield* new LoopbackTunnelExternalDialError({
-        reason: "HTTP request headers exceeded size limit.",
-      });
-    }
-    for (const part of rewritten) yield* writer.write(part);
-  });
-  const upstream = finishBufferedUpstream(state, writer);
+  const rewrite = absoluteFormRewriter(externalOrigin(target, "http"));
   const writeAll: Socket.Writer["writeAll"] = (chunks) =>
     Effect.forEach(
       chunks,
-      (chunk) => writeChunk(typeof chunk === "string" ? new TextEncoder().encode(chunk) : chunk),
+      (chunk) => {
+        const bytes = typeof chunk === "string" ? new TextEncoder().encode(chunk) : chunk;
+        const rewritten = rewrite(bytes);
+        if (rewritten === null) {
+          return Effect.fail(
+            new Socket.SocketError({
+              reason: new Socket.SocketWriteError({
+                cause: new LoopbackTunnelExternalDialError({
+                  reason: "HTTP request could not be forwarded to the proxy.",
+                }),
+              }),
+            }),
+          );
+        }
+        return Effect.forEach(rewritten, (part) => writer.write(part), { discard: true });
+      },
       { discard: true },
-    ).pipe(
-      Effect.catchTags({
-        LoopbackTunnelExternalDialError: (cause) =>
-          Effect.fail(new Socket.SocketError({ reason: new Socket.SocketWriteError({ cause }) })),
-        TimeoutError: (cause) =>
-          Effect.fail(new Socket.SocketError({ reason: new Socket.SocketWriteError({ cause }) })),
-        LoopbackTunnelProxyAuthError: (cause) =>
-          Effect.fail(new Socket.SocketError({ reason: new Socket.SocketWriteError({ cause }) })),
-      }),
     );
-  return { pull: Deferred.await(decided).pipe(Effect.andThen(upstream.pull)), writeAll };
+  return { pull: bufferedPull(state), writeAll };
 });
 
 const dialSocks5Proxy = Effect.fn("LoopbackTunnel.dialSocks5Proxy")(function* (
@@ -921,6 +1012,7 @@ const make = Effect.gen(function* () {
   const dialDirective = Effect.fn("LoopbackTunnel.dialDirective")(function* (
     directive: SystemProxyDirective,
     target: ExternalTarget,
+    forwardable: boolean,
   ) {
     if (directive.kind === "direct") {
       const socket = yield* NodeSocket.makeNet({
@@ -940,7 +1032,7 @@ const make = Effect.gen(function* () {
       });
     }
     if (directive.kind === "http" || directive.kind === "https") {
-      return yield* dialHttpProxy(directive, target);
+      return yield* dialHttpProxy(directive, target, forwardable);
     }
     if (directive.kind === "socks5") {
       return yield* dialSocks5Proxy(directive, target);
@@ -948,19 +1040,29 @@ const make = Effect.gen(function* () {
     return yield* dialSocks4Proxy(directive, target);
   });
 
-  const dialExternal = Effect.fn("LoopbackTunnel.dialExternal")(function* (target: ExternalTarget) {
+  const dialExternal = Effect.fn("LoopbackTunnel.dialExternal")(function* (
+    target: ExternalTarget,
+    scheme: ExternalScheme,
+    forwardable: boolean,
+  ) {
     const scope = yield* Effect.scope;
-    const proxyList = yield* browserSession.resolveSystemProxy(resolveProxyUrl(target));
+    const proxyList = yield* browserSession.resolveSystemProxy(
+      `${externalOrigin(target, scheme)}/`,
+    );
     const hops = [...parseSystemProxyChain(proxyList)];
     for (const directive of hops) {
       const attemptScope = yield* Scope.fork(scope);
-      const outcome = yield* dialDirective(directive, target).pipe(
+      const outcome = yield* dialDirective(directive, target, forwardable).pipe(
         Effect.timeout(CONNECT_TIMEOUT),
         Scope.provide(attemptScope),
         Effect.result,
       );
       if (Result.isSuccess(outcome)) return outcome.success;
       yield* Scope.close(attemptScope, Exit.void);
+      // An HTTP 4xx denial (other than 407) is a terminal proxy policy decision, not a dead hop.
+      if (outcome.failure._tag === "LoopbackTunnelProxyDeniedError") {
+        return yield* outcome.failure;
+      }
       // This client cannot answer a proxy's auth challenge (Chromium does NTLM/Negotiate), so once
       // the other hops fail, try DIRECT as the preview did before it followed the system proxy.
       if (
@@ -990,21 +1092,28 @@ const make = Effect.gen(function* () {
         if (request.kind === "loopback" && !(yield* isOwnConnection())) {
           return yield* writer.write(socksReply(REPLY_NOT_ALLOWED));
         }
+        if (request.kind === "external") {
+          // The client speaks only after SOCKS succeeds; its first bytes pick the scheme and
+          // forward-vs-CONNECT mode before dialing, keeping every hop inside dialExternal's
+          // failover loop.
+          yield* writer.write(socksReply(REPLY_SUCCEEDED));
+          const client: BufferedPullState = { pull, buffer: Buffer.alloc(0) };
+          const opening = yield* readClientOpening(client, request.port);
+          const upstream = yield* dialExternal(request, opening.scheme, opening.forwardable);
+          return yield* Effect.raceFirst(
+            pump(bufferedPull(client), upstream.writeAll),
+            pump(upstream.pull, writer.writeAll),
+          );
+        }
+        const tunnelUrl = yield* requestAccess(environmentId);
         const destination =
-          request.kind === "external"
-            ? yield* dialExternal(request).pipe(Effect.option)
-            : yield* Effect.gen(function* () {
-                const tunnelUrl = yield* requestAccess(environmentId);
-                if (tunnelUrl === null) return Option.none();
-                return yield* dialDestination(tunnelUrl, request.port).pipe(
-                  Effect.map(({ pull, writer }) => ({ pull, writeAll: writer.writeAll })),
-                  Effect.option,
-                );
-              });
+          tunnelUrl === null
+            ? Option.none()
+            : yield* dialDestination(tunnelUrl, request.port).pipe(Effect.option);
         if (Option.isNone(destination)) return yield* writer.write(socksReply(REPLY_FAILURE));
         yield* writer.write(socksReply(REPLY_SUCCEEDED));
         return yield* Effect.raceFirst(
-          pump(pull, destination.value.writeAll),
+          pump(pull, destination.value.writer.writeAll),
           pump(destination.value.pull, writer.writeAll),
         );
       },
