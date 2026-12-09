@@ -29,6 +29,7 @@ import { forkInheritedRunOrdinals, ProjectionStoreThreadNotFoundError } from "./
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
 import { formatThreadTitleContext } from "@t3tools/provider-core/server/threadTitleContext";
+import { isNonDescriptiveGreeting } from "@t3tools/provider-core/server/textGenerationUtils";
 
 export class ThreadTitleRegenerationService extends Context.Service<
   ThreadTitleRegenerationService,
@@ -55,13 +56,35 @@ type Outcome =
   | { readonly status: "failed"; readonly message: string };
 
 const MAX_FAILURE_MESSAGE_LENGTH = 300;
+const MAX_SELF_TITLED_TOKEN_LENGTH = 24;
+const EXTRA_TRIVIAL_GREETING_PATTERN =
+  /^(?:hi there|hey there|hello there|good night|how are you|what'?s up|hello world|just testing|testing|test)[!.?]*$/iu;
+
+function isTrivialInitialTitlePrompt(message: string): boolean {
+  if (isNonDescriptiveGreeting(message)) return true;
+  const trimmed = message.trim();
+  if (trimmed.length === 0) return true;
+  if (EXTRA_TRIVIAL_GREETING_PATTERN.test(trimmed)) return true;
+  return (
+    trimmed.length <= MAX_SELF_TITLED_TOKEN_LENGTH &&
+    !/\s/u.test(trimmed) &&
+    !trimmed.includes("://") &&
+    !trimmed.includes("/")
+  );
+}
 const isTextGenerationError = Schema.is(TextGenerationError);
 const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
-// An auth, permission or quota refusal fails the same way on every attempt.
-const PROVIDER_REFUSAL = /\b(?:40[13]|forbidden|unauthori[sz]ed|quota|usage limit)\b/iu;
+// Only genuine transient errors (timeouts, rate limits, 5xx/overload, network drops) are worth
+// retrying; non-structured output, 4xx/auth/quota refusals, and CLI config errors repeat identically.
+const TRANSIENT_FAILURE =
+  /\b(?:timed?\s*out|timeout|etimedout|429|50[0234]|529|rate[\s-]*limit|overloaded|temporarily unavailable|service unavailable|bad gateway|gateway timeout|econnreset|econnrefused|epipe|enotfound|eai_again|socket hang up|connection reset|network error|fetch failed|try again)\b/iu;
+const NON_RETRYABLE_FAILURE =
+  /\b(?:40[0134]|422|forbidden|unauthori[sz]ed|quota|usage limit|invalid structured output|unexpected output format|empty output|placeholder title|unknown option|model unavailable|rejected model|not installed|guardrail|blocked)\b/iu;
 
 const isRetryableFailure = (error: unknown) =>
-  !(isTextGenerationError(error) && PROVIDER_REFUSAL.test(error.detail));
+  isTextGenerationError(error) &&
+  TRANSIENT_FAILURE.test(error.detail) &&
+  !NON_RETRYABLE_FAILURE.test(error.detail);
 
 function failureMessage(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
@@ -219,6 +242,15 @@ const make = Effect.gen(function* () {
         yield* serverSettings.getSettings,
         projection.thread.projectId,
       ).settings;
+      if (
+        input.kind.type === "initial" &&
+        inherited === undefined &&
+        context.attachments.length === 0 &&
+        settings.threadTitleInstructions.trim().length === 0 &&
+        isTrivialInitialTitlePrompt(context.message)
+      ) {
+        return { status: "unchanged" as const };
+      }
       // Storage cleanup removes worktrees but keeps the path; CLIs cannot spawn in a missing cwd.
       const worktreePath = projection.thread.worktreePath;
       const worktreeExists =

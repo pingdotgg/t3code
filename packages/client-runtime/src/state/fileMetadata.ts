@@ -28,7 +28,8 @@ import type { RpcSession } from "../rpc/session.ts";
 import { createEnvironmentQueryAtomFamily } from "./runtime.ts";
 
 const METADATA_STALE_TIME_MS = 60_000;
-const METADATA_CACHE_LIMIT = 1024;
+const METADATA_IDLE_TTL_MS = 15_000;
+const METADATA_CACHE_LIMIT = 256;
 
 interface CachedMetadata {
   value: FilesystemEntryMetadata | null;
@@ -185,7 +186,7 @@ export function createFileMetadataAtoms<R, E>(
   const metadataFamily = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:filesystem:metadata",
     staleTimeMs: METADATA_STALE_TIME_MS,
-    idleTtlMs: METADATA_STALE_TIME_MS,
+    idleTtlMs: METADATA_IDLE_TTL_MS,
     execute: Effect.fnUntraced(function* (input: FileMetadataInput) {
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const session = yield* SubscriptionRef.get(supervisor.session);

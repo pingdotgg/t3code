@@ -44,6 +44,7 @@ const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRunti
 export const environmentThreadStateAtom = environmentThreads.stateAtom;
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
+  environmentThreads.peekRetainedState,
 );
 export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
@@ -70,6 +71,21 @@ export function useEnvironmentThread(
       ? environmentThreads.stateAtom(environmentId, threadId)
       : EMPTY_THREAD_STATE_ATOM,
   );
+  if (environmentId !== null && threadId !== null) {
+    if (AsyncResult.isInitial(result)) {
+      return (
+        environmentThreads.peekRetainedState(environmentId, threadId) ??
+        EMPTY_ENVIRONMENT_THREAD_STATE
+      );
+    }
+    if (
+      AsyncResult.isSuccess(result) &&
+      result.value === EMPTY_ENVIRONMENT_THREAD_STATE &&
+      result.waiting
+    ) {
+      return environmentThreads.peekRetainedState(environmentId, threadId) ?? result.value;
+    }
+  }
   const state = AsyncResult.getOrElse(result, () => EMPTY_ENVIRONMENT_THREAD_STATE);
   return state;
 }

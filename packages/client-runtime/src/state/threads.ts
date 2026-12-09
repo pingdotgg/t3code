@@ -52,7 +52,7 @@ import {
   applyOrchestrationV2ThreadTextDelta,
   restoreCachedProjectionVisibility,
 } from "./orchestrationV2Projection.ts";
-import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
+import { THREAD_SNAPSHOT_IDLE_TTL_MS, THREAD_SNAPSHOT_RESUME_LRU_MAX } from "./threadRetention.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import { fetchEnvironmentThreadHistoryPage } from "./threadHistoryHttp.ts";
@@ -157,6 +157,141 @@ function snapshotToPersist(
   return { snapshotSequence, projection };
 }
 
+// Above server THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT (502), so bounded server snapshots keep
+// their real historyCursor while huge in-memory threads trim down before IndexedDB encoding.
+const MAX_PERSISTED_VISIBLE_TURN_ITEMS = 520;
+const TRIMMED_PERSISTED_VISIBLE_TURN_ITEMS = 120;
+
+function trimSnapshotForCache(
+  snapshot: OrchestrationV2ThreadDetailSnapshot,
+): OrchestrationV2ThreadDetailSnapshot {
+  const { projection } = snapshot;
+  if (projection.visibleTurnItems.length <= MAX_PERSISTED_VISIBLE_TURN_ITEMS) {
+    return snapshot;
+  }
+  const threadId = projection.thread.id;
+  const visibleTurnItems = projection.visibleTurnItems
+    .slice(-TRIMMED_PERSISTED_VISIBLE_TURN_ITEMS)
+    .map((row, position) => (row.position === position ? row : { ...row, position }));
+
+  const pendingRequestIds = new Set<string>();
+  for (const request of projection.runtimeRequests) {
+    if (request.status === "pending") pendingRequestIds.add(request.id);
+  }
+  const activeRunIds = new Set<string>();
+  for (const run of projection.runs) {
+    if (
+      run.status === "preparing" ||
+      run.status === "queued" ||
+      run.status === "starting" ||
+      run.status === "running" ||
+      run.status === "waiting"
+    ) {
+      activeRunIds.add(run.id);
+    }
+  }
+
+  // Place local visible rows first in `turnItems` so compact cache encoding can still omit them.
+  const keptTurnItems: Array<OrchestrationV2TurnItem> = [];
+  const keptTurnItemIds = new Set<string>();
+  let latestLocalTurnOrdinal = snapshot.latestLocalTurnOrdinal ?? null;
+  for (const row of visibleTurnItems) {
+    if (row.visibility === "local" || row.sourceThreadId === threadId) {
+      if (!keptTurnItemIds.has(row.item.id)) {
+        keptTurnItemIds.add(row.item.id);
+        keptTurnItems.push(row.item);
+      }
+      if (latestLocalTurnOrdinal === null || row.item.ordinal > latestLocalTurnOrdinal) {
+        latestLocalTurnOrdinal = row.item.ordinal;
+      }
+    }
+  }
+  for (const item of projection.turnItems) {
+    if (item.threadId !== threadId) continue;
+    if (latestLocalTurnOrdinal === null || item.ordinal > latestLocalTurnOrdinal) {
+      latestLocalTurnOrdinal = item.ordinal;
+    }
+    if (keptTurnItemIds.has(item.id)) continue;
+    const keepPendingCard =
+      (item.type === "user_input_request" || item.type === "approval_request") &&
+      pendingRequestIds.has(item.requestId);
+    const keepInterrupt =
+      item.type === "run_interrupt_request" && item.runId !== null && activeRunIds.has(item.runId);
+    if (keepPendingCard || keepInterrupt) {
+      keptTurnItemIds.add(item.id);
+      keptTurnItems.push(item);
+    }
+  }
+
+  const keptRunIds = new Set<string>(activeRunIds);
+  const keptMessageIds = new Set<string>();
+  const keptNodeIds = new Set<string>();
+  const keptProviderTurnIds = new Set<string>();
+  for (const item of keptTurnItems) {
+    if (item.runId !== null) keptRunIds.add(item.runId);
+    if (item.nodeId !== null) keptNodeIds.add(item.nodeId);
+    if (item.providerTurnId !== null) keptProviderTurnIds.add(item.providerTurnId);
+    if ("messageId" in item && typeof item.messageId === "string") {
+      keptMessageIds.add(item.messageId);
+    }
+  }
+  for (const run of projection.runs) {
+    if (keptRunIds.has(run.id)) {
+      keptMessageIds.add(run.userMessageId);
+      if (run.rootNodeId !== null) keptNodeIds.add(run.rootNodeId);
+    }
+  }
+  const minTailMessages = Math.max(
+    0,
+    projection.messages.length - TRIMMED_PERSISTED_VISIBLE_TURN_ITEMS,
+  );
+  const messages = projection.messages.filter(
+    (message, index) =>
+      index >= minTailMessages ||
+      keptMessageIds.has(message.id) ||
+      (message.runId !== null && keptRunIds.has(message.runId)),
+  );
+  const minTailNodes = Math.max(0, projection.nodes.length - TRIMMED_PERSISTED_VISIBLE_TURN_ITEMS);
+  const nodes = projection.nodes.filter(
+    (node, index) =>
+      index >= minTailNodes ||
+      keptNodeIds.has(node.id) ||
+      (node.runId !== null && keptRunIds.has(node.runId)),
+  );
+  const minTailProviderTurns = Math.max(
+    0,
+    projection.providerTurns.length - TRIMMED_PERSISTED_VISIBLE_TURN_ITEMS,
+  );
+  const providerTurns = projection.providerTurns.filter(
+    (turn, index) => index >= minTailProviderTurns || keptProviderTurnIds.has(turn.id),
+  );
+
+  return {
+    snapshotSequence: snapshot.snapshotSequence,
+    projection: {
+      ...projection,
+      messages,
+      nodes,
+      providerTurns,
+      turnItems: keptTurnItems,
+      visibleTurnItems,
+    },
+    historyCursor: null,
+    hasMoreHistory: true,
+    latestLocalTurnOrdinal,
+  };
+}
+
+function hasActiveStreamingRun(thread: OrchestrationV2ThreadProjection): boolean {
+  return thread.runs.some(
+    (run) =>
+      run.status === "preparing" ||
+      run.status === "queued" ||
+      run.status === "starting" ||
+      run.status === "running",
+  );
+}
+
 function shouldPersistThread(
   thread: OrchestrationV2ThreadProjection,
   history: ThreadHistoryMeta,
@@ -166,9 +301,7 @@ function shouldPersistThread(
   if (history.expanded) {
     return false;
   }
-  return !thread.runs.some(
-    (run) => run.status === "preparing" || run.status === "starting" || run.status === "running",
-  );
+  return !hasActiveStreamingRun(thread);
 }
 
 // Only still-active local copies take the server's item: events applied meanwhile win,
@@ -199,28 +332,13 @@ interface ThreadResumeSnapshot {
   readonly sequence: number;
   readonly persisted: boolean;
   readonly acceptsBoundedSnapshots?: boolean;
+  cachedState?: EnvironmentThreadState;
 }
 
 interface ThreadResumeCache {
   snapshot: ThreadResumeSnapshot | undefined;
   owner: object | undefined;
-}
-
-function matchesThreadSnapshot(
-  current: ThreadResumeSnapshot,
-  projection: OrchestrationV2ThreadProjection | null,
-  sequence: number,
-  history: Pick<ThreadHistoryMeta, "historyCursor" | "hasMoreHistory" | "latestLocalTurnOrdinal">,
-): boolean {
-  if (current.sequence !== sequence || Option.getOrNull(current.state.data) !== projection)
-    return false;
-  const currentHistory = current.state.history;
-  return (
-    currentHistory.historyCursor === history.historyCursor &&
-    currentHistory.hasMoreHistory === history.hasMoreHistory &&
-    (!(history.hasMoreHistory || history.historyCursor !== null) ||
-      currentHistory.latestLocalTurnOrdinal === history.latestLocalTurnOrdinal)
-  );
+  evicted?: boolean;
 }
 
 function cachedThreadState(value: EnvironmentThreadState): EnvironmentThreadState {
@@ -234,6 +352,21 @@ function cachedThreadState(value: EnvironmentThreadState): EnvironmentThreadStat
     error: Option.none(),
     history: { ...value.history, loading: false, error: null },
   };
+}
+
+function usableRetainedCachedState(
+  cache: ThreadResumeCache | undefined,
+): EnvironmentThreadState | undefined {
+  if (cache === undefined || cache.evicted === true) return undefined;
+  const candidate = cache.snapshot;
+  if (candidate === undefined) return undefined;
+  if (
+    Option.isSome(candidate.state.data) &&
+    hasMissingPendingQuestionCard(candidate.state.data.value)
+  ) {
+    return undefined;
+  }
+  return (candidate.cachedState ??= cachedThreadState(candidate.state));
 }
 
 function hasMissingPendingQuestionCard(projection: OrchestrationV2ThreadProjection): boolean {
@@ -250,9 +383,22 @@ function hasMissingPendingQuestionCard(projection: OrchestrationV2ThreadProjecti
   return true;
 }
 
+function isVisitOnlyThreadEvent(
+  event: Extract<OrchestrationV2ThreadStreamItem, { kind: "event" }>["event"],
+): boolean {
+  return event.type === "thread.visit-recorded" || event.type === "thread.visited";
+}
+
+interface PendingPersistenceItem {
+  readonly snapshot: OrchestrationV2ThreadDetailSnapshot;
+  readonly version: number;
+  readonly isRepair?: boolean;
+}
+
 export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make")(function* (
   threadId: ThreadIdType,
   resumeCache?: ThreadResumeCache,
+  precomputedInitialState?: EnvironmentThreadState,
 ) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const cache = yield* Persistence.EnvironmentCacheStore;
@@ -275,7 +421,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       ? undefined
       : candidate;
   const owner = {};
-  if (resumeCache) resumeCache.owner = owner;
+  if (resumeCache) {
+    resumeCache.owner = owner;
+    resumeCache.evicted = false;
+  }
   const loaded =
     retained === undefined
       ? yield* cache.loadThread(environmentId, threadId).pipe(
@@ -305,7 +454,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     retained?.sequence ??
     Option.match(cached, { onNone: () => 0, onSome: (snapshot) => snapshot.snapshotSequence });
   const initialState: EnvironmentThreadState = retained
-    ? cachedThreadState(retained.state)
+    ? (precomputedInitialState ?? cachedThreadState(retained.state))
     : {
         data: cachedThread,
         status: statusWithoutLiveData(cachedThread),
@@ -320,13 +469,17 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const canLoadHistory = Option.isSome(httpClient) && Option.isSome(historyController);
   const acceptsBoundedSocketSnapshots = yield* Ref.make(canLoadHistory);
   const lastSequence = yield* SubscriptionRef.make(initialSequence);
+  let contentVersion = 0;
+  let persistedVersion = (retained?.persisted ?? Option.isSome(cached)) ? 0 : -1;
   let committed: ThreadResumeSnapshot = {
     state: initialState,
     sequence: initialSequence,
-    persisted: retained?.persisted ?? Option.isSome(cached),
+    persisted: persistedVersion === contentVersion,
     acceptsBoundedSnapshots: canLoadHistory,
+    ...(retained !== undefined ? { cachedState: initialState } : {}),
   };
-  if (resumeCache?.owner === owner) resumeCache.snapshot = committed;
+  if (resumeCache?.owner === owner && resumeCache.evicted !== true)
+    resumeCache.snapshot = committed;
   const awaitingCompletion = yield* Ref.make(false);
   const applyLock = yield* Semaphore.make(1);
   // Save only completed data/cursor updates. A canceled scope must not cache
@@ -346,51 +499,48 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       state: current,
       sequence,
       acceptsBoundedSnapshots: yield* Ref.get(acceptsBoundedSocketSnapshots),
-      persisted:
-        committed.persisted &&
-        matchesThreadSnapshot(committed, Option.getOrNull(current.data), sequence, current.history),
+      persisted: persistedVersion === contentVersion,
     };
-    if (resumeCache?.owner === owner) resumeCache.snapshot = committed;
+    if (resumeCache?.owner === owner && resumeCache.evicted !== true)
+      resumeCache.snapshot = committed;
   });
-  const persistence = yield* Queue.sliding<OrchestrationV2ThreadDetailSnapshot>(1);
+  const persistence = yield* Queue.sliding<PendingPersistenceItem>(1);
   let queuedSnapshot = Option.getOrUndefined(cached);
   let savedSnapshot = queuedSnapshot;
-  const queuePersist = (snapshot: OrchestrationV2ThreadDetailSnapshot) =>
+  const queuePersist = (
+    snapshot: OrchestrationV2ThreadDetailSnapshot,
+    version: number,
+    isRepair = false,
+  ) =>
     Effect.suspend(() => {
       queuedSnapshot = snapshot;
-      return Queue.offer(persistence, snapshot);
+      return Queue.offer(persistence, { snapshot, version, ...(isRepair ? { isRepair } : {}) });
     });
 
   const persist = Effect.fn("EnvironmentThreadState.persist")(function* (
-    snapshot: OrchestrationV2ThreadDetailSnapshot,
+    item: PendingPersistenceItem,
   ) {
     if (resumeCache !== undefined && resumeCache.owner !== owner) return;
     if (committed.state.status === "deleted") return;
-    if (
-      committed.persisted &&
-      matchesThreadSnapshot(
-        committed,
-        snapshot.projection,
-        snapshot.snapshotSequence,
-        historyMetaFromSnapshot(snapshot),
-      )
-    )
+    const { snapshot, version, isRepair } = item;
+    if (isRepair === true) {
+      if (savedSnapshot === snapshot) return;
+    } else if (committed.persisted && version <= persistedVersion) {
       return;
-    yield* cache.saveThread(environmentId, snapshot).pipe(
+    }
+    const toSave = trimSnapshotForCache(snapshot);
+    yield* cache.saveThread(environmentId, toSave).pipe(
       Effect.tap(() =>
         Effect.sync(() => {
           savedSnapshot = snapshot;
-          if (
-            !matchesThreadSnapshot(
-              committed,
-              snapshot.projection,
-              snapshot.snapshotSequence,
-              historyMetaFromSnapshot(snapshot),
-            )
-          )
-            return;
-          committed = { ...committed, persisted: true };
-          if (resumeCache?.owner === owner) resumeCache.snapshot = committed;
+          if (isRepair !== true) {
+            if (version > persistedVersion) persistedVersion = version;
+            if (persistedVersion === contentVersion) {
+              committed = { ...committed, persisted: true };
+              if (resumeCache?.owner === owner && resumeCache.evicted !== true)
+                resumeCache.snapshot = committed;
+            }
+          }
         }),
       ),
       Effect.catch((error) =>
@@ -412,26 +562,45 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         onNone: () => Effect.void,
         onSome: (projection) =>
           !current.history.expanded
-            ? persist(
-                snapshotToPersist(
-                  snapshotSequence,
-                  projection,
-                  current.history,
-                  committed.acceptsBoundedSnapshots === true,
-                ),
-              )
+            ? committed.persisted && persistedVersion === contentVersion
+              ? Effect.void
+              : persist({
+                  snapshot: snapshotToPersist(
+                    snapshotSequence,
+                    projection,
+                    current.history,
+                    committed.acceptsBoundedSnapshots === true,
+                  ),
+                  version: contentVersion,
+                })
             : // The consumer may still be waiting out its delay; an expanded thread queues
               // only cache repairs, which must survive leaving the thread.
               queuedSnapshot !== undefined && queuedSnapshot !== savedSnapshot
-              ? persist(queuedSnapshot)
+              ? persist({ snapshot: queuedSnapshot, version: contentVersion, isRepair: true })
               : Effect.void,
-      });
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            queuedSnapshot = undefined;
+            savedSnapshot = undefined;
+          }),
+        ),
+      );
     }),
   );
 
   // Each save rewrites the whole snapshot (often an IndexedDB blob file), and
   // closing the thread saves the latest state anyway, so this only bounds crash staleness.
-  yield* runCachePersistence(persistence, persist, "2 minutes").pipe(Effect.forkScoped);
+  yield* runCachePersistence(persistence, persist, "2 minutes", {
+    shouldSkip: (item) =>
+      SubscriptionRef.get(state).pipe(
+        Effect.map(
+          (current) =>
+            hasActiveStreamingRun(item.snapshot.projection) ||
+            Option.exists(current.data, hasActiveStreamingRun),
+        ),
+      ),
+  }).pipe(Effect.forkScoped);
 
   const setConnecting = SubscriptionRef.update(state, (current) =>
     current.status === "deleted" || Option.isSome(current.error)
@@ -517,6 +686,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     // Active projections can update many times per second and retain large tool
     // payloads. Persist once the run settles so cache encoding stays off the
     // streaming path. Progressive meta rides along when the window is incomplete.
+    contentVersion += 1;
     if (shouldPersistThread(thread, next.history)) {
       const snapshotSequence = yield* SubscriptionRef.get(lastSequence);
       yield* queuePersist(
@@ -526,6 +696,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           next.history,
           yield* Ref.get(acceptsBoundedSocketSnapshots),
         ),
+        contentVersion,
       );
     }
   });
@@ -621,6 +792,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           readonly sequence: number;
           readonly projection: OrchestrationV2ThreadProjection;
           readonly history: ThreadHistoryMeta;
+          readonly hasNonVisitChange: boolean;
         };
 
     const partialFor = (current: EnvironmentThreadState) =>
@@ -695,6 +867,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         let current = initial;
         let committedSequence = appliedSequence;
         let applied = false;
+        let hasNonVisitChange = false;
         let deleted = false;
         let mismatch: OrchestrationV2ThreadTextDelta | null = null;
         for (const item of fresh) {
@@ -715,6 +888,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             current = next;
             committedSequence = item.sequence;
             applied = true;
+            hasNonVisitChange = true;
             continue;
           }
           const [step, next] = applyEvent(current, item);
@@ -726,6 +900,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           }
           if (step._tag === "applied") {
             applied = true;
+            if (!isVisitOnlyThreadEvent(item.event)) hasNonVisitChange = true;
           }
         }
         if (mismatch !== null) {
@@ -754,6 +929,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               sequence: committedSequence,
               projection: current.data.value,
               history: current.history,
+              hasNonVisitChange,
             },
             {
               ...current,
@@ -823,16 +999,20 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       yield* setDeleted();
       return false;
     }
-    if (result._tag === "applied" && shouldPersistThread(result.projection, result.history)) {
-      const snapshotSequence = yield* SubscriptionRef.get(lastSequence);
-      yield* queuePersist(
-        snapshotToPersist(
-          snapshotSequence,
-          result.projection,
-          result.history,
-          yield* Ref.get(acceptsBoundedSocketSnapshots),
-        ),
-      );
+    if (result._tag === "applied" && result.hasNonVisitChange) {
+      contentVersion += 1;
+      if (shouldPersistThread(result.projection, result.history)) {
+        const snapshotSequence = yield* SubscriptionRef.get(lastSequence);
+        yield* queuePersist(
+          snapshotToPersist(
+            snapshotSequence,
+            result.projection,
+            result.history,
+            yield* Ref.get(acceptsBoundedSocketSnapshots),
+          ),
+          contentVersion,
+        );
+      }
     }
     return false;
   });
@@ -1385,7 +1565,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             );
           if (saved === undefined) return;
           const projection = settleTurnItems(threadId, saved.projection, latestItems);
-          if (projection !== saved.projection) yield* queuePersist({ ...saved, projection });
+          if (projection !== saved.projection) {
+            yield* queuePersist({ ...saved, projection }, contentVersion, true);
+          }
         }),
       );
     },
@@ -1450,10 +1632,16 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const resuming = yield* Ref.make(false);
   // A subagent can settle on the server without an event a replay would carry, so a cached
   // live subagent opens with a snapshot rather than resuming from the saved cursor.
+  // A client-trimmed cache copy (hasMoreHistory without a server historyCursor) also requests
+  // a fresh authoritative snapshot after displaying its cached tail immediately.
   const forceSnapshot = yield* Ref.make(
-    Option.exists(cachedThread, (thread) =>
-      thread.subagents.some((subagent) => isOrchestrationV2WorkActive(subagent.status)),
-    ),
+    Option.exists(
+      cached,
+      (snapshot) => snapshot.hasMoreHistory === true && (snapshot.historyCursor ?? null) === null,
+    ) ||
+      Option.exists(cachedThread, (thread) =>
+        thread.subagents.some((subagent) => isOrchestrationV2WorkActive(subagent.status)),
+      ),
   );
   const deltaResyncs = yield* Ref.make(0);
   const pendingDeltaResyncDelay = yield* Ref.make<Duration.Duration | undefined>(undefined);
@@ -1676,15 +1864,26 @@ function threadStateChanges(
   environmentId: EnvironmentIdType,
   threadId: ThreadIdType,
   resumeCache?: ThreadResumeCache,
+  precomputedInitialState?: EnvironmentThreadState,
 ) {
   return Stream.merge(
     followStreamInEnvironment(
       environmentId,
       Stream.unwrap(
-        makeEnvironmentThreadState(threadId, resumeCache).pipe(Effect.map(SubscriptionRef.changes)),
+        makeEnvironmentThreadState(threadId, resumeCache, precomputedInitialState).pipe(
+          Effect.map(SubscriptionRef.changes),
+        ),
       ),
     ),
-    environmentRemovals(environmentId).pipe(Stream.as(EMPTY_ENVIRONMENT_THREAD_STATE)),
+    environmentRemovals(environmentId).pipe(
+      Stream.map(() => {
+        if (resumeCache !== undefined) {
+          resumeCache.snapshot = undefined;
+          resumeCache.evicted = true;
+        }
+        return EMPTY_ENVIRONMENT_THREAD_STATE;
+      }),
+    ),
   );
 }
 
@@ -1699,11 +1898,58 @@ export function createEnvironmentThreadStateAtoms<R, E>(
 ) {
   // Cache definitions must outlive collectible live-atom definitions. The
   // registry retains these nodes without retaining environment or RPC scopes.
+  // Cap retained in-memory snapshots with a small LRU so switching between hot threads stays O(1)
+  // while navigating across many threads bounds renderer memory.
+  const resumeLru = new Map<string, ThreadResumeCache>();
+  const activeResumeCounts = new Map<string, number>();
+  const evictOverflowResumeSnapshots = () => {
+    let inactiveCount = 0;
+    for (const candidateKey of resumeLru.keys()) {
+      if ((activeResumeCounts.get(candidateKey) ?? 0) === 0) inactiveCount += 1;
+    }
+    if (
+      inactiveCount <= THREAD_SNAPSHOT_RESUME_LRU_MAX &&
+      resumeLru.size <= THREAD_SNAPSHOT_RESUME_LRU_MAX
+    ) {
+      return;
+    }
+    for (const [candidateKey, candidateCache] of resumeLru) {
+      if (
+        inactiveCount <= THREAD_SNAPSHOT_RESUME_LRU_MAX &&
+        resumeLru.size <= THREAD_SNAPSHOT_RESUME_LRU_MAX
+      ) {
+        break;
+      }
+      if ((activeResumeCounts.get(candidateKey) ?? 0) > 0) continue;
+      // Clear only the retained snapshot so any finalizing persist from the outgoing scope can
+      // still flush to disk, while `evicted` prevents it from repopulating this cache entry.
+      candidateCache.snapshot = undefined;
+      candidateCache.evicted = true;
+      resumeLru.delete(candidateKey);
+      inactiveCount -= 1;
+    }
+  };
+  const touchResumeLru = (key: string, cache: ThreadResumeCache) => {
+    // Re-mounting an evicted cache entry before its idle TTL expires allows caching again.
+    cache.evicted = false;
+    resumeLru.delete(key);
+    resumeLru.set(key, cache);
+    evictOverflowResumeSnapshots();
+  };
   const resumeFamily = Atom.family((key: string) =>
-    Atom.make((): ThreadResumeCache => ({
-      snapshot: undefined,
-      owner: undefined,
-    })).pipe(
+    Atom.make((get): ThreadResumeCache => {
+      const cache: ThreadResumeCache = {
+        snapshot: undefined,
+        owner: undefined,
+      };
+      get.addFinalizer(() => {
+        cache.snapshot = undefined;
+        cache.owner = undefined;
+        cache.evicted = true;
+        if (resumeLru.get(key) === cache) resumeLru.delete(key);
+      });
+      return cache;
+    }).pipe(
       Atom.setIdleTTL(THREAD_SNAPSHOT_IDLE_TTL_MS),
       Atom.withLabel(`environment-thread-resume:${key}`),
     ),
@@ -1716,10 +1962,26 @@ export function createEnvironmentThreadStateAtoms<R, E>(
         (get) => {
           get.mount(resumeAtom);
           const resume = get.once(resumeAtom);
-          const live = threadStateChanges(environmentId, threadId, resume);
-          return resume.snapshot === undefined
+          activeResumeCounts.set(key, (activeResumeCounts.get(key) ?? 0) + 1);
+          touchResumeLru(key, resume);
+          get.addFinalizer(() => {
+            const remaining = (activeResumeCounts.get(key) ?? 1) - 1;
+            if (remaining <= 0) {
+              activeResumeCounts.delete(key);
+              if (resumeLru.get(key) === resume && resume.evicted !== true) {
+                resumeLru.delete(key);
+                resumeLru.set(key, resume);
+              }
+            } else {
+              activeResumeCounts.set(key, remaining);
+            }
+            evictOverflowResumeSnapshots();
+          });
+          const initialCachedState = usableRetainedCachedState(resume);
+          const live = threadStateChanges(environmentId, threadId, resume, initialCachedState);
+          return initialCachedState === undefined
             ? live
-            : Stream.concat(Stream.succeed(cachedThreadState(resume.snapshot.state)), live);
+            : Stream.concat(Stream.succeed(initialCachedState), live);
         },
         {
           initialValue: EMPTY_ENVIRONMENT_THREAD_STATE,
@@ -1731,6 +1993,8 @@ export function createEnvironmentThreadStateAtoms<R, E>(
   return {
     stateAtom: (environmentId: EnvironmentIdType, threadId: ThreadIdType) =>
       family(threadKey({ environmentId, threadId })),
+    peekRetainedState: (environmentId: EnvironmentIdType, threadId: ThreadIdType) =>
+      usableRetainedCachedState(resumeLru.get(threadKey({ environmentId, threadId }))),
   };
 }
 

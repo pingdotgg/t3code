@@ -23,6 +23,7 @@ import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 import type { EnvironmentThreadShell } from "./models.ts";
 import { getThreadSortTimestamp } from "./threadSort.ts";
 
+const THREAD_OPEN_CACHE_LIMIT = 256;
 // When this client last sent an open per thread, by its own clock: a server
 // timestamp would be off by any clock skew. Reopening the same active thread
 // within THREAD_OPEN_DEDUPE_MS is deduped, while switching to another thread
@@ -34,6 +35,15 @@ const localThreadOpens = new Map<string, number>();
 let localThreadOpensVersion = 0;
 let lastOpenedThreadKey: string | null = null;
 
+function rememberThreadOpen(map: Map<string, number>, key: string, now: number) {
+  map.delete(key);
+  map.set(key, now);
+  if (map.size > THREAD_OPEN_CACHE_LIMIT) {
+    const oldest = map.keys().next();
+    if (oldest.done !== true) map.delete(oldest.value);
+  }
+}
+
 /**
  * Records that this client opened a thread, and says whether to send the open
  * to the server now.
@@ -41,7 +51,7 @@ let lastOpenedThreadKey: string | null = null;
 export function claimThreadOpen(environmentId: EnvironmentId, threadId: string, now: number) {
   const key = `${environmentId}:${threadId}`;
   if (now > (localThreadOpens.get(key) ?? Number.NEGATIVE_INFINITY)) {
-    localThreadOpens.set(key, now);
+    rememberThreadOpen(localThreadOpens, key, now);
     localThreadOpensVersion += 1;
   }
   if (
@@ -51,7 +61,7 @@ export function claimThreadOpen(environmentId: EnvironmentId, threadId: string, 
     return false;
   }
   lastOpenedThreadKey = key;
-  sentThreadOpens.set(key, now);
+  rememberThreadOpen(sentThreadOpens, key, now);
   return true;
 }
 

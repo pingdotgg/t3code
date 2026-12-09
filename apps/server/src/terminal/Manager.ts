@@ -51,7 +51,7 @@ import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution, mergePathEntries } from "@t3tools/shared/shell";
 
-import { acpRegistryManagedBinaryDirectories } from "@t3tools/provider-acp-registry/server";
+import { acpRegistryManagedBinaryDirectories } from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabels";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -133,7 +133,8 @@ const QUIET_SUBPROCESS_SNAPSHOT_EVERY_TICKS = 30;
 // Bounds how late a steady command's silent exit or new child is seen.
 const STEADY_SUBPROCESS_SNAPSHOT_EVERY_TICKS = 5;
 const DEFAULT_PROCESS_KILL_GRACE_MS = 1_000;
-const DEFAULT_MAX_RETAINED_INACTIVE_SESSIONS = 128;
+const DEFAULT_MAX_RETAINED_INACTIVE_SESSIONS = 8;
+const MAX_CLOSED_SESSION_KEYS = 512;
 const MAX_PENDING_TERMINAL_METADATA_CHANGES = 256;
 const DEFAULT_OPEN_COLS = 120;
 const DEFAULT_OPEN_ROWS = 30;
@@ -150,6 +151,12 @@ const TERMINAL_ENV_BLOCKLIST = new Set([
   "ZELLIJ",
   "ZELLIJ_SESSION_NAME",
   "ZELLIJ_PANE_ID",
+]);
+// Server-injected Linux glibc tuning defaults must not leak into user terminal shells.
+const SERVER_INJECTED_MALLOC_DEFAULTS: ReadonlyMap<string, string> = new Map([
+  ["MALLOC_ARENA_MAX", "2"],
+  ["MALLOC_TRIM_THRESHOLD_", "131072"],
+  ["MALLOC_MMAP_THRESHOLD_", "131072"],
 ]);
 const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 const MAX_TERMINAL_LABEL_LENGTH = 128;
@@ -1950,6 +1957,7 @@ function createTerminalSpawnEnv(
   for (const [key, value] of Object.entries(baseEnv)) {
     if (value === undefined) continue;
     if (shouldExcludeTerminalEnvKey(key)) continue;
+    if (platform === "linux" && SERVER_INJECTED_MALLOC_DEFAULTS.get(key) === value) continue;
     if (unset.has(envName(key))) continue;
     if (platform === "win32") {
       const normalizedKey = key.toUpperCase();
@@ -2408,6 +2416,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   };
   const sessionStarted = yield* Latch.make();
   const workerScope = yield* Scope.make("sequential");
+  const subprocessPollWake = yield* Queue.sliding<void>(1);
+  let sleepingQuietSubprocessPoll = false;
+  const wakeQuietSubprocessPoll = () => {
+    if (!sleepingQuietSubprocessPoll) return;
+    sleepingQuietSubprocessPoll = false;
+    Queue.offerUnsafe(subprocessPollWake, undefined);
+  };
   yield* Effect.addFinalizer(() => Scope.close(workerScope, Exit.void));
 
   const clock = yield* Clock.Clock;
@@ -3150,7 +3165,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         for (const { threadId, terminalId } of inactiveSessions.slice(0, toEvict)) {
           const key = toSessionKey(threadId, terminalId);
           sessions.delete(key);
+          closedSessionKeys.delete(key);
           closedSessionKeys.add(key);
+          if (closedSessionKeys.size > MAX_CLOSED_SESSION_KEYS) {
+            const oldest = closedSessionKeys.keys().next().value;
+            if (oldest !== undefined) closedSessionKeys.delete(oldest);
+          }
           enqueueMetadataChange({ type: "removed", threadId, terminalId });
         }
 
@@ -3211,6 +3231,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             sanitized.visibleText,
             session.pendingHistoryControlSequence.length > 0,
           );
+          wakeQuietSubprocessPoll();
 
           return {
             type: "output",
@@ -3567,6 +3588,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             // Publish startup before draining any events replayed during subscription.
             eventsActivated = true;
             sessionStarted.openUnsafe();
+            wakeQuietSubprocessPoll();
             if (session.processEventDrainRunning) runFork(drainProcessEvents(session, processPid));
           }),
         ),
@@ -3676,7 +3698,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   // Two unchanged snapshots cover children forked just after the first snapshot.
   // Process identity prevents a restarted shell from inheriting quiet state.
   let quietSessions = new WeakMap<TerminalSessionState, QuietTerminalSession>();
-  let skippedQuietTicks = 0;
   const quietSnapshotEveryTicks = (session: TerminalSessionState & { pid: number }) => {
     const quiet = quietSessions.get(session);
     if (
@@ -3707,14 +3728,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       }));
 
     if (runningSessions.length === 0) return undefined;
-    const snapshotEveryTicks = Math.min(
-      ...runningSessions.map(({ session }) => quietSnapshotEveryTicks(session)),
-    );
-    if (skippedQuietTicks < snapshotEveryTicks - 1) {
-      skippedQuietTicks += 1;
-      return { snapshotSucceeded: true, queryElapsedMs: 0 };
-    }
-    skippedQuietTicks = 0;
 
     const { inspector, snapshotSucceeded, queryElapsedMs } = yield* acquireSubprocessInspector(
       PROCESS_TABLE_QUERY_TIMEOUT,
@@ -3834,11 +3847,23 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     return { snapshotSucceeded, queryElapsedMs };
   });
 
+  const nextQuietPollEveryTicks = readManagerState.pipe(
+    Effect.map((state) => {
+      const running = [...state.sessions.values()].filter(
+        (session): session is TerminalSessionState & { pid: number } =>
+          session.status === "running" && Number.isInteger(session.pid),
+      );
+      if (running.length === 0) return 1;
+      return Math.min(...running.map((session) => quietSnapshotEveryTicks(session)));
+    }),
+  );
+
   let subprocessSnapshotFailureCount = 0;
   yield* Effect.forever(
     Effect.gen(function* () {
       // Close before reading sessions so a shell starting concurrently cannot be missed.
       sessionStarted.closeUnsafe();
+      yield* Queue.clear(subprocessPollWake);
       const result = yield* pollSubprocessActivity();
       if (result === undefined) {
         subprocessSnapshotFailureCount = 0;
@@ -3847,13 +3872,29 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       subprocessSnapshotFailureCount = result.snapshotSucceeded
         ? 0
         : Math.min(subprocessSnapshotFailureCount + 1, 30);
-      return yield* Effect.sleep(
-        subprocessSnapshotPollDelayMs(
-          subprocessPollIntervalMs,
-          subprocessSnapshotFailureCount,
-          result.queryElapsedMs,
+      const delayMs = subprocessSnapshotPollDelayMs(
+        subprocessPollIntervalMs,
+        subprocessSnapshotFailureCount,
+        result.queryElapsedMs,
+      );
+      sleepingQuietSubprocessPoll = true;
+      const everyTicks = yield* nextQuietPollEveryTicks;
+      if (everyTicks <= 1) {
+        sleepingQuietSubprocessPoll = false;
+        return yield* Effect.sleep(delayMs);
+      }
+      const quietDelayMs = Math.min(MAX_SUBPROCESS_POLL_INTERVAL_MS, delayMs * everyTicks);
+      const wokeEarly = yield* Queue.take(subprocessPollWake).pipe(
+        Effect.timeoutOption(Duration.millis(quietDelayMs)),
+        Effect.ensuring(
+          Effect.sync(() => {
+            sleepingQuietSubprocessPoll = false;
+          }),
         ),
       );
+      if (Option.isSome(wokeEarly)) {
+        return yield* Effect.sleep(delayMs);
+      }
     }),
   ).pipe(Effect.forkIn(workerScope));
 
@@ -4594,6 +4635,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       Effect.try({
         try: () => {
           session.inputCount += 1;
+          wakeQuietSubprocessPoll();
           process.write(PtyAdapter.ptyInput(data, binary));
         },
         catch: writeError,

@@ -1086,41 +1086,43 @@ export function applyShellStreamWireOptions<E, R>(
   );
 }
 
-/** Resend unchanged shells after UNCHANGED_THREAD_SHELL_RESEND_MS so skipped deltas cannot leave resume cursors behind. */
+function threadShellDigestWithoutUpdatedAt(shell: OrchestrationV2ThreadShell): string {
+  return NodeCrypto.createHash("sha256")
+    .update(JSON.stringify({ ...shell, updatedAt: null }))
+    .digest("base64url");
+}
+
+/** Skip thread.updated pushes whose shell-visible fields did not change (ignoring updatedAt). */
 export function skipUnchangedThreadShells<E, R>(
   stream: Stream.Stream<OrchestrationV2ShellStreamItem, E, R>,
 ): Stream.Stream<OrchestrationV2ShellStreamItem, E, R> {
   return Stream.suspend(() => {
-    const lastSent = new Map<OrchestrationV2ThreadShell["id"], TrackedShellEntry>();
+    const lastSentDigest = new Map<OrchestrationV2ThreadShell["id"], string>();
     return stream.pipe(
-      Stream.filterEffect((item) =>
-        Effect.map(Clock.currentTimeMillis, (now) => {
-          if (item.kind === "snapshot") {
-            // The client now holds the snapshot's rows, not the ones sent before it.
-            if (item.resolvedRepositoryIdentityRoots === undefined) lastSent.clear();
-            return true;
-          }
-          if (item.kind === "thread.removed") {
-            lastSent.delete(item.threadId);
-            return true;
-          }
-          if (item.kind !== "thread.updated") return true;
-          const previous = lastSent.get(item.thread.id);
-          if (
-            previous !== undefined &&
-            !("acknowledgesCommand" in item) &&
-            now - previous.sentAt < UNCHANGED_THREAD_SHELL_RESEND_MS &&
-            sameThreadShell(
-              { ...item.thread, updatedAt: previous.thread.updatedAt },
-              previous.thread,
-            )
-          ) {
-            return false;
-          }
-          rememberSentThread(lastSent, item.thread, now);
+      Stream.filter((item) => {
+        if (item.kind === "snapshot") {
+          // The client now holds the snapshot's rows, not the ones sent before it.
+          if (item.resolvedRepositoryIdentityRoots === undefined) lastSentDigest.clear();
           return true;
-        }),
-      ),
+        }
+        if (item.kind === "thread.removed") {
+          lastSentDigest.delete(item.threadId);
+          return true;
+        }
+        if (item.kind !== "thread.updated") return true;
+        const digest = threadShellDigestWithoutUpdatedAt(item.thread);
+        const previous = lastSentDigest.get(item.thread.id);
+        if (previous !== undefined && !("acknowledgesCommand" in item) && previous === digest) {
+          return false;
+        }
+        lastSentDigest.delete(item.thread.id);
+        lastSentDigest.set(item.thread.id, digest);
+        if (lastSentDigest.size > MAX_TRACKED_SHELL_THREADS) {
+          const oldest = lastSentDigest.keys().next().value;
+          if (oldest !== undefined) lastSentDigest.delete(oldest);
+        }
+        return true;
+      }),
     );
   });
 }

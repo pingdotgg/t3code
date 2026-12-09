@@ -27,6 +27,7 @@ import {
   usageLimitRunPresentedAsLatest,
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
+import { registerPreCompactCleanupListener } from "../persistence/idleHeapCompaction.ts";
 import {
   anchorsModelSwitch,
   isModelSwitchCandidate,
@@ -608,6 +609,8 @@ export interface ShellSnapshotOptions {
   /** Also the threads in folders inside `worktreePath`. */
   readonly insideWorktreePath?: boolean;
   readonly threadIds?: ReadonlyArray<ThreadId>;
+  /** Skip the `MAX(sequence)` query when the caller reads or ignores sequence separately. */
+  readonly includeSequence?: boolean;
 }
 
 /** What a shell subscriber's trims read from an active thread, without building its shell. */
@@ -1563,9 +1566,34 @@ export const encodeSubagentPayload = Schema.encodeEffect(
 const encodeProviderSessionPayload = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2ProviderSessionJsonSchema),
 );
-export const encodeProviderThreadPayload = Schema.encodeEffect(
+const encodeRawProviderThreadPayload = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2ProviderThreadJsonSchema),
 );
+
+// Materialize Schema.withDecodingDefault fields so persisted payload_json matches a decoded->encoded
+// row in EventSink.writeIfProviderThreadUnchanged even when appends skip redundant event re-decode.
+function normalizeProviderThreadDefaults(
+  thread: OrchestrationV2ProviderThread,
+): OrchestrationV2ProviderThread {
+  if (
+    thread.pendingBackgroundTasks !== undefined &&
+    thread.contextUsage !== undefined &&
+    thread.nativeMetadata !== undefined &&
+    thread.goal !== undefined
+  ) {
+    return thread;
+  }
+  return {
+    ...thread,
+    pendingBackgroundTasks: thread.pendingBackgroundTasks ?? [],
+    contextUsage: thread.contextUsage ?? null,
+    nativeMetadata: thread.nativeMetadata ?? null,
+    goal: thread.goal ?? null,
+  };
+}
+
+export const encodeProviderThreadPayload = (thread: OrchestrationV2ProviderThread) =>
+  encodeRawProviderThreadPayload(normalizeProviderThreadDefaults(thread));
 const encodeProviderTurnPayload = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2ProviderTurnJsonSchema),
 );
@@ -2793,8 +2821,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       readonly local: ReadonlyArray<TimelineIndexRow>;
       readonly visible: ReadonlyArray<TimelineIndexRow>;
     };
-    // Least recently used first; a few cover clients scrolling side by side without pinning every thread.
-    const TIMELINE_INDEX_CACHE_LIMIT = 8;
+    // Least recently used first; keep enough for hot thread switches without retaining idle threads.
+    const TIMELINE_INDEX_CACHE_LIMIT = 4;
+    const TIMELINE_INDEX_IDLE_TRIM_LIMIT = 1;
     const timelineIndexes = new Map<
       string,
       { readonly sequence: number; readonly index: TimelineIndex }
@@ -8468,7 +8497,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               return yield* new ProjectionStoreThreadNotFoundError({ threadId });
             const rows = yield* sql<{ readonly snapshot_sequence: number | null }>`
             SELECT MAX(sequence) AS snapshot_sequence
-            FROM orchestration_events
+            FROM orchestration_events INDEXED BY idx_orchestration_events_agent_stream_sequence
             WHERE application_event_version = 2
               AND aggregate_kind = 'thread'
               AND stream_id = ${threadId}
@@ -9401,7 +9430,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const revisions = yield* sql<{
               sequence: number;
             }>`SELECT COALESCE(MAX(sequence), 0) AS sequence
-          FROM orchestration_events WHERE application_event_version = 2
+          FROM orchestration_events INDEXED BY idx_orchestration_events_agent_stream_sequence
+          WHERE application_event_version = 2
           AND aggregate_kind = 'thread' AND stream_id = ${threadId}`;
             const snapshotSequence = revisions[0]?.sequence ?? 0;
             const latestStartedRunId =
@@ -10359,7 +10389,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   };
             const rows = yield* sql<{ readonly snapshot_sequence: number | null }>`
               SELECT MAX(sequence) AS snapshot_sequence
-              FROM orchestration_events
+              FROM orchestration_events INDEXED BY idx_orchestration_events_agent_stream_sequence
               WHERE application_event_version = 2
                 AND aggregate_kind = 'thread'
                 AND stream_id = ${threadId}
@@ -11183,11 +11213,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     );
 
     // The minute sweeps reread mostly unchanged rows; reuse a thread's decode while its payload digest matches.
+    const DECODED_PULL_REQUEST_THREADS_LIMIT = 256;
     const textEncoder = new TextEncoder();
     const decodedPullRequestThreads = new Map<
       string,
       { readonly digest: string; readonly thread: ProjectionThreadPullRequests }
     >();
+    yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        registerPreCompactCleanupListener(() => {
+          while (timelineIndexes.size > TIMELINE_INDEX_IDLE_TRIM_LIMIT) {
+            const oldest = timelineIndexes.keys().next();
+            if (oldest.done === true) break;
+            timelineIndexes.delete(oldest.value);
+          }
+          decodedPullRequestThreads.clear();
+        }),
+      ),
+      (unregister) => Effect.sync(unregister),
+    );
     const pullRequestSweepIds = {
       active: new Set<string>(),
       includeArchived: new Set<string>(),
@@ -11227,9 +11271,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   pullRequests: thread.pullRequests ?? [],
                 })),
                 Effect.tap((thread) =>
-                  Effect.sync(() =>
-                    decodedPullRequestThreads.set(row.thread_id, { digest, thread }),
-                  ),
+                  Effect.sync(() => {
+                    decodedPullRequestThreads.delete(row.thread_id);
+                    decodedPullRequestThreads.set(row.thread_id, { digest, thread });
+                    if (decodedPullRequestThreads.size > DECODED_PULL_REQUEST_THREADS_LIMIT) {
+                      const oldest = decodedPullRequestThreads.keys().next();
+                      if (oldest.done !== true) decodedPullRequestThreads.delete(oldest.value);
+                    }
+                  }),
                 ),
               );
             }),
@@ -11530,9 +11579,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readForThreadIds(selectShellRunRows, forkSourceIds),
         readForThreadIds(selectShellRunItemCounts, forkSourceIds),
         readForThreadIds(selectShellItemCounts),
-        sql<{ readonly snapshot_sequence: number | null }>`
+        options?.includeSequence === false
+          ? Effect.succeed([] as ReadonlyArray<{ readonly snapshot_sequence: number | null }>)
+          : sql<{ readonly snapshot_sequence: number | null }>`
         SELECT MAX(sequence) AS snapshot_sequence
-        FROM orchestration_events
+        FROM orchestration_events INDEXED BY idx_orchestration_events_application_sequence
         WHERE application_event_version = 2
           AND aggregate_kind = 'thread'
       `,
@@ -11635,7 +11686,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ORDER BY t.updated_at ASC, t.thread_id ASC
         `;
           const sequenceRows = yield* sql<{ readonly snapshot_sequence: number | null }>`
-          SELECT MAX(sequence) AS snapshot_sequence FROM orchestration_events
+          SELECT MAX(sequence) AS snapshot_sequence
+          FROM orchestration_events INDEXED BY idx_orchestration_events_application_sequence
           WHERE application_event_version = 2 AND aggregate_kind = 'thread'
         `;
           return { rows, sequenceRows };

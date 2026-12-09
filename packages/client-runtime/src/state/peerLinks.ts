@@ -64,7 +64,7 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
    */
   const lastThreadView = Atom.family((key: string) =>
     Atom.make<LinkedThreadView | null>(null).pipe(
-      Atom.setIdleTTL(5 * 60_000),
+      Atom.setIdleTTL(15_000),
       Atom.withLabel(`environment-data:peer-links:last-thread-view:${key}`),
     ),
   );

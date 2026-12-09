@@ -15,6 +15,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -544,16 +545,36 @@ const make = Effect.gen(function* () {
     return result;
   }).pipe(Effect.withSpan("ConnectReachability.check"));
 
+  const recheckWake = yield* Queue.sliding<void>(1);
   yield* runtime.readinessChanged.pipe(
     Stream.debounce(READINESS_CHANGE_DEBOUNCE),
-    Stream.runForEach(() => check),
+    Stream.runForEach(() =>
+      check.pipe(Effect.tap(() => Queue.offer(recheckWake, undefined).pipe(Effect.asVoid))),
+    ),
     Effect.forkScoped,
   );
-  yield* Effect.sleep(RECHECK_INTERVAL).pipe(
-    Effect.andThen(check),
-    Effect.forever,
-    Effect.forkScoped,
-  );
+  yield* Effect.gen(function* () {
+    while (true) {
+      const latest = yield* Ref.get(latestRef);
+      const unlinked = Option.exists(
+        latest,
+        ({ result }) => result.status === "unreachable" && result.cause === "not_linked",
+      );
+      if (unlinked) {
+        // Park at 0 wakeups/s while unlinked; readinessChanged wakes when Connect links.
+        yield* Queue.take(recheckWake);
+        continue;
+      }
+      // @effect-diagnostics-next-line raceFirstWithSleepToTimeout:off - wakes recheck early on readiness change.
+      const woke = yield* Effect.raceFirst(
+        Effect.sleep(RECHECK_INTERVAL).pipe(Effect.as("interval" as const)),
+        Queue.take(recheckWake).pipe(Effect.as("signal" as const)),
+      );
+      if (woke === "interval") {
+        yield* check;
+      }
+    }
+  }).pipe(Effect.forkScoped);
 
   return ConnectReachability.of({
     check,

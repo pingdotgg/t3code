@@ -16,7 +16,6 @@ import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import { installDesktopIpcHandlers } from "../ipc/DesktopIpcHandlers.ts";
-import { resolveLinuxPasswordStoreSwitch } from "../linuxSecretStorage.ts";
 import * as DesktopAppActivation from "./DesktopAppActivation.ts";
 import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
 import * as DesktopBootPrimaryShellSeed from "./DesktopBootPrimaryShellSeed.ts";
@@ -32,6 +31,7 @@ import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as DesktopHomeOwner from "../backend/DesktopHomeOwner.ts";
 import * as DesktopLocalEnvironmentAuth from "../backend/DesktopLocalEnvironmentAuth.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
+import * as DesktopIdleHeapCompaction from "./desktopIdleHeapCompaction.ts";
 import * as DesktopLegacyLocalStorage from "./DesktopLegacyLocalStorage.ts";
 import * as DesktopLifecycle from "./DesktopLifecycle.ts";
 import * as DesktopLinuxUrlHandler from "./DesktopLinuxUrlHandler.ts";
@@ -60,6 +60,9 @@ const LINUX_DESKTOP_BACKEND_PORT_PROBE_HOSTS = ["0.0.0.0", "::"] as const;
 const PORT_SCAN_BATCH_SIZE = 4;
 const DEFERRED_DESKTOP_SERVICES_LOAD_FALLBACK = Duration.seconds(5);
 const BOOT_PRIMARY_SHELL_CACHE_REFRESH_DELAY = Duration.seconds(3);
+const POST_BOOT_MAIN_HEAP_COMPACT_DELAY_MS = 5_100;
+const POST_BOOT_MAIN_HEAP_COMPACT_DEV_DELAY_MS = 8_100;
+const POST_BOOT_MAIN_HEAP_COMPACT_FALLBACK_DELAY_MS = 10_000;
 
 function isLiveBrowserWindow(window: unknown): window is Electron.BrowserWindow {
   return (
@@ -560,6 +563,12 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (
     }
     yield* shellEnvironment.releaseStartupRefresh ?? Effect.void;
     yield* startDeferredDesktopServices;
+    yield* Effect.sync(() => {
+      DesktopIdleHeapCompaction.markMainBootSettled();
+      DesktopIdleHeapCompaction.scheduleMainIdleHeapCompaction(
+        POST_BOOT_MAIN_HEAP_COMPACT_FALLBACK_DELAY_MS,
+      );
+    });
     return;
   }
 
@@ -614,6 +623,16 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (
               Effect.ignoreCause,
             ),
       ),
+      Effect.andThen(
+        Effect.sync(() => {
+          DesktopIdleHeapCompaction.markMainBootSettled();
+          DesktopIdleHeapCompaction.scheduleMainIdleHeapCompaction(
+            environment.isDevelopment
+              ? POST_BOOT_MAIN_HEAP_COMPACT_DEV_DELAY_MS
+              : POST_BOOT_MAIN_HEAP_COMPACT_DELAY_MS,
+          );
+        }),
+      ),
       Effect.forkScoped,
     );
   } else {
@@ -623,6 +642,12 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (
     yield* startDeferredDesktopServices;
     yield* Effect.forkScoped(startAppActivation);
     yield* Effect.forkScoped(reconcileWsl);
+    yield* Effect.sync(() => {
+      DesktopIdleHeapCompaction.markMainBootSettled();
+      DesktopIdleHeapCompaction.scheduleMainIdleHeapCompaction(
+        POST_BOOT_MAIN_HEAP_COMPACT_FALLBACK_DELAY_MS,
+      );
+    });
   }
 });
 
@@ -647,10 +672,11 @@ const startup = Effect.gen(function* () {
     preReadyElectronOptions.linux?.passwordStore ?? null;
   if (environment.platform === "linux" && !hasCommandLinePasswordStore) {
     const env = yield* HostProcess.Environment;
-    configuredLinuxPasswordStore = resolveLinuxPasswordStoreSwitch({
-      preference: loadedSettings.linuxPasswordStore,
-      env,
-    });
+    configuredLinuxPasswordStore =
+      DesktopPreReadyPlatform.resolveLinuxPasswordStoreCommandLineValue({
+        preference: loadedSettings.linuxPasswordStore,
+        env,
+      });
     if (
       configuredLinuxPasswordStore !== null ||
       preReadyElectronOptions.linux?.passwordStore !== null
@@ -780,6 +806,7 @@ const scopedProgram = Effect.scoped(
               }),
         ),
         Effect.ensuring(rendererHistory.shutdown),
+        Effect.ensuring(Effect.sync(DesktopIdleHeapCompaction.cancelMainIdleHeapCompaction)),
         Effect.ensuring(shutdown.markComplete),
         Effect.withSpan("desktop.app.shutdown"),
       ),

@@ -10,6 +10,7 @@ import {
   CommandId,
   isDelegatedAppThread,
   isOrchestrationV2WorkActive,
+  type ProjectId,
   type ThreadId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadShell,
@@ -19,17 +20,19 @@ import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FiberSet from "effect/FiberSet";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Schedule from "effect/Schedule";
+import * as Queue from "effect/Queue";
 import * as Semaphore from "effect/Semaphore";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
@@ -57,7 +60,22 @@ export interface SettlementPullRequest {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
+const MIN_SWEEP_INTERVAL_MS = 60 * 1_000;
+const NO_REMOTE_SWEEP_INTERVAL_MS = 15 * 60 * 1_000;
+const NO_PR_RECHECK_MIN_MS = 30 * 60 * 1_000;
+const NO_PR_RECHECK_MAX_MS = 24 * 60 * 60 * 1_000;
+const NO_PR_RECHECK_IDLE_DIVISOR = 12;
 const SETTLE_SCRIPT_SLOT_TIMEOUT = "5 minutes";
+
+function nextNoPullRequestRecheckAtMs(readAtMs: number, activityAtMs: number): number {
+  const linearDueAtMs = Math.ceil(
+    (NO_PR_RECHECK_IDLE_DIVISOR * readAtMs - activityAtMs) / (NO_PR_RECHECK_IDLE_DIVISOR - 1),
+  );
+  return Math.min(
+    readAtMs + NO_PR_RECHECK_MAX_MS,
+    Math.max(readAtMs + NO_PR_RECHECK_MIN_MS, linearDueAtMs),
+  );
+}
 
 function toMillis(value: DateTime.Utc | null | undefined): number | null {
   return value == null ? null : DateTime.toEpochMillis(value);
@@ -340,6 +358,7 @@ export const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
   // A shell merge or close sends no event, and the branch lookup caches an open pull request for
   // a minute, so these threads' next lookup reads the host fresh.
   const shellClosedThreads = new Set<ThreadId>();
@@ -355,26 +374,184 @@ export const make = Effect.gen(function* () {
   // updatedAt never moves while open, so pull requests stay on the fast cadence for a while after.
   // Sweeps that started before the pause fail the same check, so their reads record nothing.
   let quietPausedAtMs = Number.NEGATIVE_INFINITY;
+  type SweepDeadlineKind = "required" | "opportunistic";
+  interface ThreadDeadlineEntry {
+    readonly requiredMs: number | null;
+    readonly opportunisticMs: number | null;
+    readonly epoch: number;
+  }
+  const minNullable = (left: number | null, right: number | null): number | null => {
+    if (left === null) return right;
+    if (right === null) return left;
+    return Math.min(left, right);
+  };
+  const sweepScheduleWake = yield* Queue.sliding<void>(1);
+  let nextRequiredSweepAtMs: number | null = null;
+  let nextOpportunisticSweepAtMs: number | null = null;
+  let fullRequiredDeadlineMs: number | null = null;
+  let fullOpportunisticDeadlineMs: number | null = null;
+  const threadDeadlines = new Map<ThreadId, ThreadDeadlineEntry>();
+  let deadlineEpoch = 0;
+  let scheduleVersion = 0;
+  const setScheduledSweeps = (requiredMs: number | null, opportunisticMs: number | null) => {
+    if (nextRequiredSweepAtMs === requiredMs && nextOpportunisticSweepAtMs === opportunisticMs) {
+      return;
+    }
+    nextRequiredSweepAtMs = requiredMs;
+    nextOpportunisticSweepAtMs = opportunisticMs;
+    scheduleVersion += 1;
+    Queue.offerUnsafe(sweepScheduleWake, undefined);
+  };
+  const recomputeScheduledSweepAt = () => {
+    let earliestRequired = fullRequiredDeadlineMs;
+    let earliestOpportunistic = fullOpportunisticDeadlineMs;
+    for (const entry of threadDeadlines.values()) {
+      earliestRequired = minNullable(earliestRequired, entry.requiredMs);
+      earliestOpportunistic = minNullable(earliestOpportunistic, entry.opportunisticMs);
+    }
+    setScheduledSweeps(earliestRequired, earliestOpportunistic);
+  };
+  const setFullSweepDeadlines = (
+    requiredMs: number | null,
+    opportunisticMs: number | null,
+    sweepStartEpoch: number,
+  ) => {
+    for (const [id, entry] of threadDeadlines) {
+      if (entry.epoch <= sweepStartEpoch) threadDeadlines.delete(id);
+    }
+    fullRequiredDeadlineMs = requiredMs;
+    fullOpportunisticDeadlineMs = opportunisticMs;
+    recomputeScheduledSweepAt();
+  };
+  const pullFullSweepDeadlineEarlier = (targetMs: number | null, kind: SweepDeadlineKind) => {
+    if (targetMs === null) return;
+    if (kind === "required") {
+      if (fullRequiredDeadlineMs === null || targetMs < fullRequiredDeadlineMs) {
+        fullRequiredDeadlineMs = targetMs;
+        recomputeScheduledSweepAt();
+      }
+    } else if (fullOpportunisticDeadlineMs === null || targetMs < fullOpportunisticDeadlineMs) {
+      fullOpportunisticDeadlineMs = targetMs;
+      recomputeScheduledSweepAt();
+    }
+  };
+  const setThreadDeadlines = (
+    threadId: ThreadId,
+    requiredMs: number | null,
+    opportunisticMs: number | null,
+  ) => {
+    if (requiredMs === null && opportunisticMs === null) {
+      if (!threadDeadlines.delete(threadId)) return;
+    } else {
+      threadDeadlines.set(threadId, {
+        requiredMs,
+        opportunisticMs,
+        epoch: ++deadlineEpoch,
+      });
+    }
+    recomputeScheduledSweepAt();
+  };
+  const pullThreadDeadlineEarlier = (
+    threadId: ThreadId,
+    targetMs: number | null,
+    kind: SweepDeadlineKind,
+  ) => {
+    if (targetMs === null) return;
+    const existing = threadDeadlines.get(threadId);
+    const requiredMs =
+      kind === "required"
+        ? minNullable(existing?.requiredMs ?? null, targetMs)
+        : (existing?.requiredMs ?? null);
+    const opportunisticMs =
+      kind === "opportunistic"
+        ? minNullable(existing?.opportunisticMs ?? null, targetMs)
+        : (existing?.opportunisticMs ?? null);
+    threadDeadlines.set(threadId, {
+      requiredMs,
+      opportunisticMs,
+      epoch: ++deadlineEpoch,
+    });
+    recomputeScheduledSweepAt();
+  };
+  const clearElapsedDeadlines = (nowMs: number, clearOpportunistic: boolean) => {
+    if (fullRequiredDeadlineMs !== null && fullRequiredDeadlineMs <= nowMs) {
+      fullRequiredDeadlineMs = null;
+    }
+    if (
+      clearOpportunistic &&
+      fullOpportunisticDeadlineMs !== null &&
+      fullOpportunisticDeadlineMs <= nowMs
+    ) {
+      fullOpportunisticDeadlineMs = null;
+    }
+    for (const [id, entry] of threadDeadlines) {
+      const nextRequired =
+        entry.requiredMs !== null && entry.requiredMs <= nowMs ? null : entry.requiredMs;
+      const nextOpportunistic =
+        clearOpportunistic && entry.opportunisticMs !== null && entry.opportunisticMs <= nowMs
+          ? null
+          : entry.opportunisticMs;
+      if (nextRequired === null && nextOpportunistic === null) {
+        threadDeadlines.delete(id);
+      } else if (nextRequired !== entry.requiredMs || nextOpportunistic !== entry.opportunisticMs) {
+        threadDeadlines.set(id, {
+          requiredMs: nextRequired,
+          opportunisticMs: nextOpportunistic,
+          epoch: entry.epoch,
+        });
+      }
+    }
+    recomputeScheduledSweepAt();
+  };
   const pauseQuietReads = Effect.fn("ThreadSettlementServiceV2.pauseQuietReads")(function* () {
-    quietPausedAtMs = DateTime.toEpochMillis(yield* DateTime.now);
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+    quietPausedAtMs = nowMs;
+    const hadQuietOpenReads = quietOpenReadAt.size > 0;
     quietOpenReadAt.clear();
+    if (hadQuietOpenReads) {
+      pullFullSweepDeadlineEarlier(nowMs + MIN_SWEEP_INTERVAL_MS, "opportunistic");
+    }
   });
   const terminals = yield* TerminalManager.TerminalManager;
   const projectScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
   // Repeated thread.settled retains settledAt; run the action only once per settlement.
+  const SETTLE_ACTION_RUN_AT_MAX = 512;
   const settleActionRunAt = new Map<ThreadId, number>();
+  const recordSettleActionRunAt = (threadId: ThreadId, settledAtMs: number) => {
+    settleActionRunAt.delete(threadId);
+    settleActionRunAt.set(threadId, settledAtMs);
+    if (settleActionRunAt.size > SETTLE_ACTION_RUN_AT_MAX) {
+      const oldest = settleActionRunAt.keys().next().value;
+      if (oldest !== undefined) settleActionRunAt.delete(oldest);
+    }
+  };
   const noPullRequestRechecks = makeNoPullRequestRechecks();
+  const branchRecheckReads = new Map<
+    string,
+    { readonly readAtMs: number; readonly found: boolean }
+  >();
+  const noRemoteGroups = new Set<string>();
+  const noRemoteProjects = new Set<ProjectId>();
 
   const sweep = Effect.fn("ThreadSettlementServiceV2.sweep")(function* (
     mergedPullRequest: PullRequestService.PullRequestMergeEvent | null,
     threadId?: ThreadId,
   ) {
+    const sweepStartEpoch = ++deadlineEpoch;
     // A thread that is not a candidate now (still running) must not keep a merged PR's quiet entry.
     if (mergedPullRequest !== null) yield* pauseQuietReads();
     const settings = yield* settingsService.getSettings;
     const automaticSettlementEnabled = autoSettlementConfigured(settings);
     const threads = yield* projections.getSettlementCandidates(threadId);
-    if (threads.length === 0) return;
+    if (threads.length === 0) {
+      if (threadId === undefined) setFullSweepDeadlines(null, null, sweepStartEpoch);
+      else setThreadDeadlines(threadId, null, null);
+      return;
+    }
+    const opportunisticAllowed =
+      mergedPullRequest !== null ||
+      threadId !== undefined ||
+      (yield* backgroundPolicy.shouldRunOpportunisticWork);
     const projectShells = yield* projectStore.listShells();
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     const projects = new Map(projectShells.map((project) => [project.id, project]));
@@ -387,13 +564,18 @@ export const make = Effect.gen(function* () {
         (automaticSettlementEnabled || isDelegatedAppThread(thread)) &&
         isAutoSettlementCandidate(thread, nowMs),
     );
+    const settledThreadIds = new Set<ThreadId>();
+    const terminalBlockedThreadIds = new Set<ThreadId>();
 
     // Runs per candidate thread, thousands per sweep on busy servers; the sweep owns the span.
     const settleThread = Effect.fnUntraced(
       function* (thread: (typeof candidates)[number], pullRequest: SettlementPullRequest | null) {
         if (isDelegatedAppThread(thread)) {
           if (isSnoozed(thread, nowMs)) return null;
-          if (yield* terminals.hasActiveSubprocess({ threadId: thread.id })) return null;
+          if (yield* terminals.hasActiveSubprocess({ threadId: thread.id })) {
+            terminalBlockedThreadIds.add(thread.id);
+            return null;
+          }
           // The store returns a subagent once its parent is done, or once its own run ended and
           // the parent holds its result. A task delegated from a linked environment has no parent
           // here, so it settles once its own work is done. Neither runs its own lookup.
@@ -404,6 +586,7 @@ export const make = Effect.gen(function* () {
             threadId: thread.id,
             snapshotAt: thread.updatedAt,
           });
+          settledThreadIds.add(thread.id);
           return null;
         }
         // thread.auto-settle does not recheck settings, so read them per decision; reads are cached.
@@ -422,7 +605,10 @@ export const make = Effect.gen(function* () {
         });
         if (settledAt === null) return thread;
         // A terminal still running a program keeps its thread open; a later sweep settles it.
-        if (yield* terminals.hasActiveSubprocess({ threadId: thread.id })) return null;
+        if (yield* terminals.hasActiveSubprocess({ threadId: thread.id })) {
+          terminalBlockedThreadIds.add(thread.id);
+          return null;
+        }
         const uuid = yield* random.uuidV4();
         yield* orchestrator.dispatch({
           type: "thread.auto-settle",
@@ -431,6 +617,7 @@ export const make = Effect.gen(function* () {
           snapshotAt: thread.updatedAt,
           settledAt,
         });
+        settledThreadIds.add(thread.id);
         return null;
       },
       (effect, thread) =>
@@ -595,6 +782,10 @@ export const make = Effect.gen(function* () {
         const readKey = quietReadKey(reference);
         const shellClosed =
           group.filter((member) => shellClosedThreads.delete(member.id)).length > 0;
+        const hasDeferred = group.some((member) => deferred.has(member.id));
+        if (!opportunisticAllowed && !matchesMerge && !shellClosed && !hasDeferred) {
+          return undefined;
+        }
         if (shellClosed) quietOpenReadAt.delete(readKey);
         else if (!matchesMerge && quietOpenReadAt.has(readKey)) {
           return { state: "open", closedAt: null, mergedAt: null } satisfies SettlementPullRequest;
@@ -648,15 +839,29 @@ export const make = Effect.gen(function* () {
       }
       if (thread.branch === null) return null;
       const cwd = lookupCwdByThreadId.get(thread.id);
-      if (cwd === undefined) {
+      const project = projects.get(thread.projectId);
+      if (cwd === undefined || project === undefined) {
         return yield* Effect.die(new Error("thread project not found"));
       }
       const refresh = group.filter((member) => shellClosedThreads.delete(member.id)).length > 0;
       const key = lookupKey(thread);
       const hasDeferred = group.some((member) => deferred.has(member.id));
+      if (!opportunisticAllowed && !refresh && !hasDeferred) {
+        return undefined;
+      }
       if (scheduledLookups !== null && !refresh && !hasDeferred && !scheduledLookups.has(key)) {
         return undefined;
       }
+      const repositoryIdentity = yield* repositoryIdentities.resolve(project.workspaceRoot, {
+        refresh,
+      });
+      if (repositoryIdentity === null) {
+        noRemoteGroups.add(key);
+        noRemoteProjects.add(project.id);
+        return undefined;
+      }
+      noRemoteGroups.delete(key);
+      noRemoteProjects.delete(project.id);
       // Remembered git state is enough to rule a thread out; only an answer
       // that would settle it is confirmed against fresh git state.
       const remembered = yield* git.branchPullRequest(
@@ -664,6 +869,7 @@ export const make = Effect.gen(function* () {
         { refresh, confirmTerminal: false },
       );
       noPullRequestRechecks.record(key, nowMs, remembered !== null);
+      branchRecheckReads.set(key, { readAtMs: nowMs, found: remembered !== null });
       if (refresh || remembered === null || remembered.state === "open") {
         return ownedByAnotherThread(remembered) ? undefined : remembered;
       }
@@ -685,18 +891,28 @@ export const make = Effect.gen(function* () {
     const scheduledLookups =
       mergedPullRequest !== null || threadId !== undefined
         ? null
-        : noPullRequestRechecks.select(
-            nowMs,
-            [...groups]
-              .filter(
-                ([key, group]) =>
-                  key.startsWith('["branch",') && !group.some((member) => deferred.has(member.id)),
-              )
-              .map(([key, group]) => ({
-                key,
-                activityAtMs: Math.max(...group.map(threadActivityAtMs)),
-              })),
-          );
+        : opportunisticAllowed
+          ? noPullRequestRechecks.select(
+              nowMs,
+              [...groups]
+                .filter(
+                  ([key, group]) =>
+                    key.startsWith('["branch",') &&
+                    !group.some((member) => deferred.has(member.id)),
+                )
+                .map(([key, group]) => ({
+                  key,
+                  activityAtMs: Math.max(...group.map(threadActivityAtMs)),
+                })),
+            )
+          : new Set<string>();
+    if (scheduledLookups !== null) {
+      for (const key of scheduledLookups) {
+        if (branchRecheckReads.get(key)?.found !== true) {
+          branchRecheckReads.set(key, { readAtMs: nowMs, found: false });
+        }
+      }
+    }
 
     const settleDeferred = (group: ReadonlyArray<(typeof lookupCandidates)[number]>) =>
       Effect.forEach(
@@ -704,6 +920,24 @@ export const make = Effect.gen(function* () {
         (thread) => settleThread(thread, null),
         { discard: true },
       );
+
+    // Record failed/non-repo branch reads so idle local repositories back off instead of polling every minute.
+    const recordNegativeBranchRecheck = (
+      group: ReadonlyArray<(typeof lookupCandidates)[number]>,
+    ) => {
+      const first = group[0];
+      if (
+        first === undefined ||
+        first.branch === null ||
+        first.linkedPullRequest != null ||
+        first.branchPullRequest != null
+      ) {
+        return;
+      }
+      const key = lookupKey(first);
+      noPullRequestRechecks.record(key, nowMs, false);
+      branchRecheckReads.set(key, { readAtMs: nowMs, found: false });
+    };
 
     yield* Effect.forEach(
       groups.values(),
@@ -713,7 +947,7 @@ export const make = Effect.gen(function* () {
           const pullRequest = yield* pullRequestFor(group).pipe(
             Effect.catchIf(
               (error) => error._tag === "GitCommandError" && error.reason === "not_a_repository",
-              () => Effect.void,
+              () => Effect.sync(() => recordNegativeBranchRecheck(group)),
             ),
           );
           if (pullRequest === undefined) return yield* settleDeferred(group);
@@ -730,15 +964,153 @@ export const make = Effect.gen(function* () {
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) =>
-              Effect.logWarning("automatic thread settlement skipped", {
-                threadIds: group.map((thread) => thread.id),
-                cause: Cause.pretty(cause),
-              }).pipe(Effect.andThen(settleDeferred(group))),
+              Effect.sync(() => recordNegativeBranchRecheck(group)).pipe(
+                Effect.andThen(
+                  Effect.logWarning("automatic thread settlement skipped", {
+                    threadIds: group.map((thread) => thread.id),
+                    cause: Cause.pretty(cause),
+                  }),
+                ),
+                Effect.andThen(settleDeferred(group)),
+              ),
           ),
         ),
       { concurrency: 8, discard: true },
     );
-    if (threadId === undefined) noPullRequestRechecks.retain(groups);
+    if (threadId === undefined) {
+      noPullRequestRechecks.retain(groups);
+      for (const key of branchRecheckReads.keys()) {
+        if (!groups.has(key)) branchRecheckReads.delete(key);
+      }
+      for (const key of noRemoteGroups) {
+        if (!groups.has(key)) noRemoteGroups.delete(key);
+      }
+      const groupProjectIds = new Set(Array.from(groups.values(), (group) => group[0]!.projectId));
+      for (const projectId of noRemoteProjects) {
+        if (!groupProjectIds.has(projectId)) noRemoteProjects.delete(projectId);
+      }
+    }
+
+    let nextRequiredDeadlineMs: number | null = null;
+    let nextOpportunisticDeadlineMs: number | null = null;
+    const noteRequiredDeadline = (atMs: number) => {
+      if (nextRequiredDeadlineMs === null || atMs < nextRequiredDeadlineMs) {
+        nextRequiredDeadlineMs = atMs;
+      }
+    };
+    const noteOpportunisticDeadline = (atMs: number) => {
+      if (nextOpportunisticDeadlineMs === null || atMs < nextOpportunisticDeadlineMs) {
+        nextOpportunisticDeadlineMs = atMs;
+      }
+    };
+    for (const thread of threads) {
+      if (settledThreadIds.has(thread.id)) continue;
+      if (
+        thread.archivedAt !== null ||
+        thread.settledOverride !== null ||
+        thread.pinnedAt != null ||
+        thread.autoSettleDisabledAt != null
+      ) {
+        continue;
+      }
+      if (terminalBlockedThreadIds.has(thread.id)) {
+        noteRequiredDeadline(nowMs + MIN_SWEEP_INTERVAL_MS);
+        continue;
+      }
+      if (threadHasQueuedTurnStart(thread, nowMs)) {
+        const messageAtMs = toMillis(thread.latestUserMessageAt);
+        if (messageAtMs !== null) {
+          noteRequiredDeadline(messageAtMs + Orchestrator.QUEUED_TURN_START_GRACE_MS + 1);
+        }
+        continue;
+      }
+      const delegated = isDelegatedAppThread(thread);
+      if (!automaticSettlementEnabled && !delegated) continue;
+      if (!isAutoSettlementCandidate(thread, nowMs)) continue;
+      if (delegated) {
+        const snoozedUntilMs = toMillis(thread.snoozedUntil);
+        if (snoozedUntilMs !== null && isSnoozed(thread, nowMs)) {
+          noteRequiredDeadline(snoozedUntilMs);
+        }
+        continue;
+      }
+      const projectSettings = resolveProjectSettings(settings, thread.projectId).settings;
+      const visibleLinks = visibleThreadPullRequests(thread.pullRequests ?? []);
+      const hasOpenLink = visibleLinks.some((link) => link.snapshot?.state === "open");
+      const hasPullRequest =
+        hasOpenLink || thread.linkedPullRequest != null || thread.branchPullRequest != null;
+      if (
+        projectSettings.sidebarAutoSettleAfterDays !== null &&
+        !(projectSettings.sidebarAutoSettleKeepPullRequests && hasPullRequest)
+      ) {
+        const activityAtMs = threadActivityAtMs(thread);
+        const snoozedUntilMs = toMillis(thread.snoozedUntil);
+        if (snoozedUntilMs !== null && isSnoozed(thread, nowMs)) {
+          noteRequiredDeadline(
+            snoozedUntilMs + projectSettings.sidebarAutoSettleAfterDays * DAY_MS + 1,
+          );
+        } else {
+          const timerWakeAtMs =
+            snoozedUntilMs !== null && snoozedUntilMs <= nowMs ? snoozedUntilMs : null;
+          const inactivityAtMs =
+            latestMillis([activityAtMs, toMillis(thread.lastSnoozeWakeAt), timerWakeAtMs]) ??
+            activityAtMs;
+          noteRequiredDeadline(
+            inactivityAtMs + projectSettings.sidebarAutoSettleAfterDays * DAY_MS + 1,
+          );
+        }
+      }
+      if (visibleLinks.length === 0) {
+        const reference = thread.linkedPullRequest ?? thread.branchPullRequest;
+        if (reference != null) {
+          const readKey = quietReadKey(reference);
+          const quietReadAt = quietOpenReadAt.get(readKey);
+          if (quietReadAt !== undefined && nowMs - quietPausedAtMs >= QUIET_SYNC_INTERVAL_MS) {
+            noteOpportunisticDeadline(quietReadAt + QUIET_SYNC_INTERVAL_MS);
+          } else {
+            noteOpportunisticDeadline(opportunisticAllowed ? nowMs + MIN_SWEEP_INTERVAL_MS : nowMs);
+          }
+        } else if (thread.branch !== null) {
+          const key = lookupKey(thread);
+          if (noRemoteGroups.has(key) || noRemoteProjects.has(thread.projectId)) {
+            const read = branchRecheckReads.get(key);
+            const minRecheckAtMs =
+              read !== undefined && !read.found
+                ? nextNoPullRequestRecheckAtMs(read.readAtMs, threadActivityAtMs(thread))
+                : nowMs + NO_REMOTE_SWEEP_INTERVAL_MS;
+            noteOpportunisticDeadline(
+              Math.max(nowMs + NO_REMOTE_SWEEP_INTERVAL_MS, minRecheckAtMs),
+            );
+          } else {
+            const read = branchRecheckReads.get(key);
+            if (read === undefined || read.found) {
+              noteOpportunisticDeadline(
+                opportunisticAllowed ? nowMs + MIN_SWEEP_INTERVAL_MS : nowMs,
+              );
+            } else {
+              noteOpportunisticDeadline(
+                nextNoPullRequestRecheckAtMs(read.readAtMs, threadActivityAtMs(thread)),
+              );
+            }
+          }
+        }
+      }
+    }
+    const clampedRequiredMs =
+      nextRequiredDeadlineMs === null
+        ? null
+        : Math.max(nowMs + MIN_SWEEP_INTERVAL_MS, nextRequiredDeadlineMs);
+    const clampedOpportunisticMs =
+      nextOpportunisticDeadlineMs === null
+        ? null
+        : opportunisticAllowed
+          ? Math.max(nowMs + MIN_SWEEP_INTERVAL_MS, nextOpportunisticDeadlineMs)
+          : nextOpportunisticDeadlineMs;
+    if (threadId === undefined) {
+      setFullSweepDeadlines(clampedRequiredMs, clampedOpportunisticMs, sweepStartEpoch);
+    } else {
+      setThreadDeadlines(threadId, clampedRequiredMs, clampedOpportunisticMs);
+    }
   });
 
   const runSweep = (
@@ -752,7 +1124,23 @@ export const make = Effect.gen(function* () {
         (cause) =>
           Effect.logWarning("automatic thread settlement sweep failed", {
             cause: Cause.pretty(cause),
-          }),
+          }).pipe(
+            Effect.andThen(
+              threadId === undefined
+                ? DateTime.now.pipe(
+                    Effect.tap((now) =>
+                      Effect.sync(() =>
+                        pullFullSweepDeadlineEarlier(
+                          DateTime.toEpochMillis(now) + MIN_SWEEP_INTERVAL_MS,
+                          "required",
+                        ),
+                      ),
+                    ),
+                    Effect.asVoid,
+                  )
+                : Effect.void,
+            ),
+          ),
       ),
     );
   let fullSweepPending = false;
@@ -853,7 +1241,7 @@ export const make = Effect.gen(function* () {
         trigger: "settle",
         observeCompletion: {},
       });
-      settleActionRunAt.set(threadId, settledAtMs);
+      recordSettleActionRunAt(threadId, settledAtMs);
       yield* (
         run.status === "started"
           ? (run.commandWritten ?? Effect.succeed(true))
@@ -934,13 +1322,65 @@ export const make = Effect.gen(function* () {
       ),
   );
 
+  const scheduleThreadWakeFromNow = (
+    threadId: ThreadId,
+    offsetMs: number,
+    kind: SweepDeadlineKind,
+  ) =>
+    DateTime.now.pipe(
+      Effect.tap((now) =>
+        Effect.sync(() =>
+          pullThreadDeadlineEarlier(threadId, DateTime.toEpochMillis(now) + offsetMs, kind),
+        ),
+      ),
+      Effect.asVoid,
+    );
+
   const processEvent = (event: OrchestrationV2DomainEvent) => {
     switch (event.type) {
+      case "thread.created":
+      case "thread.metadata-updated":
+        return scheduleThreadWakeFromNow(
+          event.threadId,
+          event.payload.linkedPullRequest != null || event.payload.branchPullRequest != null
+            ? MIN_SWEEP_INTERVAL_MS
+            : NO_PR_RECHECK_MIN_MS,
+          "opportunistic",
+        );
+      case "thread.snoozed": {
+        const snoozedUntilMs = toMillis(event.payload.snoozedUntil);
+        return snoozedUntilMs === null
+          ? Effect.void
+          : DateTime.now.pipe(
+              Effect.tap((now) =>
+                Effect.sync(() =>
+                  pullThreadDeadlineEarlier(
+                    event.threadId,
+                    Math.max(DateTime.toEpochMillis(now) + MIN_SWEEP_INTERVAL_MS, snoozedUntilMs),
+                    "required",
+                  ),
+                ),
+              ),
+              Effect.asVoid,
+            );
+      }
+      case "thread.unarchived":
+      case "thread.unsettled":
+      case "thread.unsnoozed":
+      case "thread.unpinned":
+      case "thread.auto-settle-set":
+        return scheduleThreadWakeFromNow(event.threadId, MIN_SWEEP_INTERVAL_MS, "required");
       case "thread.settled":
         return cleanUpSettledThread(event.threadId).pipe(Effect.andThen(enqueueFullSweep()));
       case "thread.archived":
+        return Effect.sync(() => setThreadDeadlines(event.threadId, null, null)).pipe(
+          Effect.andThen(enqueueFullSweep()),
+        );
       case "thread.deleted":
-        return enqueueFullSweep();
+        return Effect.sync(() => {
+          settleActionRunAt.delete(event.threadId);
+          setThreadDeadlines(event.threadId, null, null);
+        }).pipe(Effect.andThen(enqueueFullSweep()));
       case "thread.pull-request-link-updated":
       case "thread.pull-request-synced":
       case "thread.issue-synced":
@@ -1000,11 +1440,63 @@ export const make = Effect.gen(function* () {
         runSettleScript(script.threadId, script.settledAt).pipe(FiberSet.run(settleScriptRuns)),
       ),
     );
+    // Sleep until the earliest real settlement/PR-recheck deadline instead of polling every minute;
+    // parks completely (0 wakeups/s) when nothing can settle on a timer.
     yield* forkParked(
       Effect.gen(function* () {
         yield* enqueueFullSweep();
         yield* fullSweeps.drain;
-      }).pipe(Effect.repeat(Schedule.spaced("1 minute")), Effect.asVoid),
+        while (true) {
+          const version = scheduleVersion;
+          const requiredTarget = nextRequiredSweepAtMs;
+          const opportunisticTarget = nextOpportunisticSweepAtMs;
+          if (requiredTarget === null && opportunisticTarget === null) {
+            if (scheduleVersion !== version) continue;
+            yield* Queue.take(sweepScheduleWake);
+            continue;
+          }
+          const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+          const requiredDue = requiredTarget !== null && requiredTarget <= nowMs;
+          const opportunisticDue = opportunisticTarget !== null && opportunisticTarget <= nowMs;
+          if (!requiredDue && !opportunisticDue) {
+            const target = minNullable(requiredTarget, opportunisticTarget)!;
+            const delayMs = target - nowMs;
+            yield* Queue.clear(sweepScheduleWake);
+            if (scheduleVersion !== version) continue;
+            yield* Queue.take(sweepScheduleWake).pipe(
+              Effect.timeoutOption(Duration.millis(delayMs)),
+            );
+            continue;
+          }
+          if (requiredDue) {
+            const opportunisticAllowed = yield* backgroundPolicy.shouldRunOpportunisticWork;
+            clearElapsedDeadlines(Math.max(nowMs, requiredTarget), opportunisticAllowed);
+            yield* enqueueFullSweep();
+            yield* fullSweeps.drain;
+            continue;
+          }
+          // Only opportunistic PR-recheck work is due: park until a client is active
+          // or the next genuine settlement deadline / schedule change arrives.
+          if (!(yield* backgroundPolicy.shouldRunOpportunisticWork)) {
+            yield* Queue.clear(sweepScheduleWake);
+            if (scheduleVersion !== version) continue;
+            const park = Effect.raceFirst(
+              Queue.take(sweepScheduleWake),
+              backgroundPolicy.waitForOpportunisticWork,
+            );
+            if (requiredTarget !== null) {
+              const requiredDelayMs = Math.max(0, requiredTarget - nowMs);
+              yield* park.pipe(Effect.timeoutOption(Duration.millis(requiredDelayMs)));
+            } else {
+              yield* park;
+            }
+            continue;
+          }
+          clearElapsedDeadlines(Math.max(nowMs, opportunisticTarget!), true);
+          yield* enqueueFullSweep();
+          yield* fullSweeps.drain;
+        }
+      }),
     );
     yield* forkParked(
       Stream.runForEach(settingsChanges, (settings) => {

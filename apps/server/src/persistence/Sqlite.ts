@@ -13,7 +13,11 @@ import { initializeV2Database } from "./initializeV2Database.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 
-const WAL_SIZE_LIMIT_BYTES = 128 * 1024 * 1024;
+const WAL_SIZE_LIMIT_BYTES = 16 * 1024 * 1024;
+const SQLITE_CACHE_SIZE_KIB = 4000;
+// Match nodeSqliteClient's WRITER_BACKSTOP_FRAMES so the writer does not stall racing the checkpoint worker.
+const SQLITE_WAL_AUTOCHECKPOINT_FRAMES = 10_000;
+const SERVER_SQLITE_READER_POOL_SIZE = 2;
 
 export class ServerOwnsDatabaseError extends Schema.TaggedError<ServerOwnsDatabaseError>()(
   "ServerOwnsDatabaseError",
@@ -69,24 +73,34 @@ const makeLayerSetup = <E, R>(migrate: Effect.Effect<unknown, E, R>) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       // CLI and server write from separate processes; wait rather than fail with SQLITE_BUSY.
-      yield* sql`PRAGMA busy_timeout = 5000;`;
-      yield* sql`PRAGMA foreign_keys = ON;`;
+      // Batch connection PRAGMAs so startup pays one worker round trip and caps SQLite page memory.
+      yield* sql.unsafe(
+        [
+          "PRAGMA busy_timeout = 5000;",
+          "PRAGMA foreign_keys = ON;",
+          `PRAGMA cache_size = -${SQLITE_CACHE_SIZE_KIB};`,
+          "PRAGMA mmap_size = 0;",
+          "PRAGMA temp_store = DEFAULT;",
+        ].join("\n"),
+      );
       // Existing databases need doctor's offline VACUUM to add pointer maps for this mode.
       const tables = yield* sql<{
         readonly count: number;
       }>`SELECT COUNT(*) AS count FROM sqlite_schema WHERE type = 'table'`;
-      if (tables[0]?.count === 0) yield* sql`PRAGMA auto_vacuum = INCREMENTAL;`;
-      yield* sql`PRAGMA journal_mode = WAL;`;
       // FULL fsyncs every event commit; NORMAL syncs only at WAL checkpoints.
       // App crashes lose nothing; OS crashes or power loss can roll back post-checkpoint commits without corruption.
-      yield* sql`PRAGMA synchronous = NORMAL;`;
       // macOS fsync misses drive caches; F_FULLFSYNC flushes them at checkpoints and is ignored elsewhere.
-      yield* sql`PRAGMA checkpoint_fullfsync = ON;`;
-      // Keep statement journals and sort spills off the disk.
-      // Large statements and open savepoints can increase peak memory use.
-      yield* sql`PRAGMA temp_store = MEMORY;`;
       // PASSIVE checkpoints retain peak WAL size until the last connection closes.
-      yield* sql.unsafe(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};`);
+      yield* sql.unsafe(
+        [
+          ...(tables[0]?.count === 0 ? ["PRAGMA auto_vacuum = INCREMENTAL;"] : []),
+          "PRAGMA journal_mode = WAL;",
+          "PRAGMA synchronous = NORMAL;",
+          "PRAGMA checkpoint_fullfsync = ON;",
+          `PRAGMA wal_autocheckpoint = ${SQLITE_WAL_AUTOCHECKPOINT_FRAMES};`,
+          `PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};`,
+        ].join("\n"),
+      );
       yield* migrate;
       // Collecting stats scans every page, and stale small-table stats cause scans after growth; use indexes by default.
       // Connections cache stats; reload after deleting them.
@@ -111,6 +125,7 @@ const makeLayerFromPath = <E, R>(makeSetup: (dbPath: string) => Layer.Layer<neve
       NodeSqliteClient.layer({
         filename: dbPath,
         readerWorker: true,
+        readerPoolSize: SERVER_SQLITE_READER_POOL_SIZE,
         // A slow disk then delays writes instead of freezing every client.
         writerWorker: true,
         spanAttributes: {

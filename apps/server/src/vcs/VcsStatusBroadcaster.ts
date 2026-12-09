@@ -41,13 +41,19 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
+import * as StandbyWorktreePool from "./StandbyWorktreePool.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 
 const VCS_STATUS_REFRESH_FAILURE_BASE_DELAY = Duration.seconds(30);
 const VCS_STATUS_REFRESH_FAILURE_MAX_DELAY = Duration.minutes(15);
 // Polls that publish nothing back off up to this; any published change resumes the interval.
 const VCS_STATUS_IDLE_POLL_MAX_DELAY = Duration.minutes(5);
-const VCS_STATUS_CACHE_CAPACITY = 256;
+const VCS_STATUS_NO_REMOTE_POLL_INTERVAL = Duration.minutes(5);
+const FRESH_CLAIM_STATUS_SETTLE_MS = 600;
+const FRESH_CLAIM_LOCAL_RECONCILE_DELAY = Duration.millis(5_000);
+const FRESH_CLAIM_REMOTE_POLL_DELAY = Duration.millis(6_000);
+const VCS_STATUS_CACHE_CAPACITY = 8;
+const VCS_STATUS_IDLE_TTL_MS = 30_000;
 const MAX_FAILURE_DIAGNOSTIC_VALUES = 8;
 // A held index.lock fails the read, and its removal moves no HEAD to trigger another.
 const CHECKOUT_REFRESH_RETRY = Schedule.exponential(Duration.seconds(1)).pipe(
@@ -58,6 +64,8 @@ const CHECKOUT_REFRESH_RETRY = Schedule.exponential(Duration.seconds(1)).pipe(
 const MAX_FAILURE_DIAGNOSTIC_VALUE_LENGTH = 128;
 const GIT_INIT_PROBE_INTERVAL = Duration.millis(100);
 const GIT_INIT_PROBE_RETRY = 50;
+// @effect-diagnostics-next-line globalDate:off -- Wall-clock idle TTL tracking outside TestClock.
+const wallClockNow = () => Date.now();
 
 function boundedDiagnosticValue(value: string): string {
   return value.slice(0, MAX_FAILURE_DIAGNOSTIC_VALUE_LENGTH);
@@ -403,7 +411,22 @@ export const make = Effect.gen(function* () {
   const broadcasterScope = yield* Effect.acquireRelease(Scope.make(), (scope) =>
     Scope.close(scope, Exit.void),
   );
+  const runSync = Effect.runSyncWith(yield* Effect.context<never>());
   const detailedSubscribers = new Map<string, number>();
+  const watchedHeadCwds = new Set<string>();
+  const cacheTouchedAt = new Map<string, number>();
+  const branchTouchedAt = new Map<string, number>();
+  let idleEvictionTimer: ReturnType<typeof setTimeout> | undefined;
+  let broadcasterClosed = false;
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      broadcasterClosed = true;
+      if (idleEvictionTimer !== undefined) {
+        clearTimeout(idleEvictionTimer);
+        idleEvictionTimer = undefined;
+      }
+    }),
+  );
   const branches = new Map<
     string,
     {
@@ -416,6 +439,20 @@ export const make = Effect.gen(function* () {
   let branchRevision = 0;
   // A slow detailed read must not replace a newer HEAD-only observation.
   let branchObservation = 0;
+  const evictExcessBranches = (retainedCwd?: string) => {
+    for (const candidate of branches.keys()) {
+      if (branches.size <= VCS_STATUS_CACHE_CAPACITY) break;
+      if (
+        candidate === retainedCwd ||
+        detailedSubscribers.has(candidate) ||
+        watchedHeadCwds.has(candidate)
+      ) {
+        continue;
+      }
+      branches.delete(candidate);
+      branchTouchedAt.delete(candidate);
+    }
+  };
   const publishBranch = Effect.fn("VcsStatusBroadcaster.publishBranch")(function* (
     cwd: string,
     { refName, isRepo }: { readonly refName: string | null; readonly isRepo: boolean },
@@ -423,12 +460,23 @@ export const make = Effect.gen(function* () {
   ) {
     const previous = branches.get(cwd);
     if (previous && previous.observation > observation) return;
+    branchTouchedAt.set(cwd, wallClockNow());
     if (previous?.refName === refName && previous.isRepo === isRepo) {
+      branches.delete(cwd);
       branches.set(cwd, { ...previous, observation });
+      evictExcessBranches(cwd);
+      if (!detailedSubscribers.has(cwd) && !watchedHeadCwds.has(cwd)) {
+        scheduleIdleCacheEviction();
+      }
       return;
     }
     const revision = ++branchRevision;
+    branches.delete(cwd);
     branches.set(cwd, { refName, isRepo, revision, observation });
+    evictExcessBranches(cwd);
+    if (!detailedSubscribers.has(cwd) && !watchedHeadCwds.has(cwd)) {
+      scheduleIdleCacheEviction();
+    }
     noteActivity(cwd);
     yield* PubSub.publish(branchChangesPubSub, { cwd, refName, isRepo, revision });
   });
@@ -446,8 +494,15 @@ export const make = Effect.gen(function* () {
       () =>
         Effect.sync(() => {
           const remaining = (activeRemoteReads.get(cwd) ?? 1) - 1;
-          if (remaining === 0) activeRemoteReads.delete(cwd);
-          else activeRemoteReads.set(cwd, remaining);
+          if (remaining === 0) {
+            activeRemoteReads.delete(cwd);
+            if (!detailedSubscribers.has(cwd) && cacheTouchedAt.has(cwd)) {
+              cacheTouchedAt.set(cwd, wallClockNow());
+              scheduleIdleCacheEviction();
+            }
+          } else {
+            activeRemoteReads.set(cwd, remaining);
+          }
         }).pipe(Effect.andThen(trimCachedStatuses)),
     );
   const pollersRef = yield* SynchronizedRef.make(new Map<string, ActiveRemotePoller>());
@@ -467,6 +522,65 @@ export const make = Effect.gen(function* () {
     }
   >();
 
+  const runIdleCacheEviction = () => {
+    idleEvictionTimer = undefined;
+    if (broadcasterClosed) return;
+    const now = wallClockNow();
+    let nextExpiryDelayMs: number | undefined;
+    runSync(
+      Ref.update(cacheRef, (cache) => {
+        let changed = false;
+        let next = cache;
+        for (const candidate of cache.keys()) {
+          if (detailedSubscribers.has(candidate) || activeRemoteReads.has(candidate)) continue;
+          const touchedAt = cacheTouchedAt.get(candidate) ?? 0;
+          const remainingMs = touchedAt + VCS_STATUS_IDLE_TTL_MS - now;
+          if (remainingMs <= 0) {
+            if (!changed) {
+              next = new Map(cache);
+              changed = true;
+            }
+            next.delete(candidate);
+            cacheTouchedAt.delete(candidate);
+            localRefreshResults.delete(candidate);
+            upstreamReads.delete(candidate);
+            localRefreshRequests.delete(candidate);
+          } else {
+            nextExpiryDelayMs =
+              nextExpiryDelayMs === undefined
+                ? remainingMs
+                : Math.min(nextExpiryDelayMs, remainingMs);
+          }
+        }
+        return next;
+      }),
+    );
+    for (const candidate of branches.keys()) {
+      if (detailedSubscribers.has(candidate) || watchedHeadCwds.has(candidate)) continue;
+      const touchedAt = branchTouchedAt.get(candidate) ?? 0;
+      const remainingMs = touchedAt + VCS_STATUS_IDLE_TTL_MS - now;
+      if (remainingMs <= 0) {
+        branches.delete(candidate);
+        branchTouchedAt.delete(candidate);
+      } else {
+        nextExpiryDelayMs =
+          nextExpiryDelayMs === undefined ? remainingMs : Math.min(nextExpiryDelayMs, remainingMs);
+      }
+    }
+    if (nextExpiryDelayMs !== undefined) {
+      // @effect-diagnostics-next-line globalTimers:off -- Single coalesced unref'd timer parks completely when idle cache is empty.
+      idleEvictionTimer = setTimeout(runIdleCacheEviction, Math.max(100, nextExpiryDelayMs));
+      idleEvictionTimer.unref();
+    }
+  };
+
+  const scheduleIdleCacheEviction = () => {
+    if (broadcasterClosed || idleEvictionTimer !== undefined) return;
+    // @effect-diagnostics-next-line globalTimers:off -- Single coalesced unref'd timer parks completely when idle cache is empty.
+    idleEvictionTimer = setTimeout(runIdleCacheEviction, VCS_STATUS_IDLE_TTL_MS);
+    idleEvictionTimer.unref();
+  };
+
   // Keep watched snapshots and remote operations coherent until their consumers finish.
   const evictExcessStatuses = (cache: Map<string, CachedVcsStatus>, retainedCwd?: string) => {
     for (const candidate of cache.keys()) {
@@ -478,6 +592,7 @@ export const make = Effect.gen(function* () {
       )
         continue;
       cache.delete(candidate);
+      cacheTouchedAt.delete(candidate);
       // A queued caller can read git again. Keep the monotonic request counter so it cannot
       // mistake an older result for a later request.
       localRefreshResults.delete(candidate);
@@ -494,6 +609,10 @@ export const make = Effect.gen(function* () {
     const next = new Map(cache);
     next.delete(cwd);
     next.set(cwd, status);
+    cacheTouchedAt.set(cwd, wallClockNow());
+    if (!detailedSubscribers.has(cwd) && !activeRemoteReads.has(cwd)) {
+      scheduleIdleCacheEviction();
+    }
     return evictExcessStatuses(next, cwd);
   };
 
@@ -601,6 +720,41 @@ export const make = Effect.gen(function* () {
   const branchConfirmedUnder = new Map<string, Fiber.Fiber<void, never>>();
   // Bumped on every HEAD event, so a read that a checkout overtook cannot confirm its branch.
   const headGenerations = new Map<string, number>();
+  const freshClaimSettleWakes = new Map<string, Deferred.Deferred<void>>();
+  const freshClaimReconcileFibers = new Map<string, Fiber.Fiber<void, never>>();
+  const invalidateFreshClaim = (cwd: string) => {
+    StandbyWorktreePool.clearFreshClaimedWorktreeMetadata(cwd);
+    const wake = freshClaimSettleWakes.get(cwd);
+    if (wake !== undefined) {
+      freshClaimSettleWakes.delete(cwd);
+      Deferred.doneUnsafe(wake, Exit.void);
+    }
+  };
+  const buildFreshClaimLocalStatus = (
+    freshClaim: StandbyWorktreePool.FreshClaimedWorktreeMetadata,
+    includeBranchChanges: boolean,
+  ): VcsStatusLocalResult => ({
+    isRepo: true,
+    hasPrimaryRemote: freshClaim.hasPrimaryRemote,
+    isDefaultRef: false,
+    refName: freshClaim.refName,
+    hasWorkingTreeChanges: false,
+    workingTree: {
+      rootPath: freshClaim.realPath,
+      files: [],
+      insertions: 0,
+      deletions: 0,
+    },
+    ...(includeBranchChanges
+      ? {
+          branchChanges: {
+            baseRef: freshClaim.baseRefName,
+            insertions: 0,
+            deletions: 0,
+          },
+        }
+      : {}),
+  });
   const readyHeadWatch = (cwd: string) =>
     SynchronizedRef.get(headWatchersRef).pipe(
       Effect.map((watchers) => {
@@ -629,17 +783,82 @@ export const make = Effect.gen(function* () {
           if (watch !== undefined && branchConfirmedUnder.get(cwd) === watch) {
             return cached.local.value;
           }
+          if (
+            StandbyWorktreePool.getFreshClaimedWorktreeMetadata(cwd)?.refName ===
+            cached.local.value.refName
+          ) {
+            return confirm(cached.local.value);
+          }
           const branch = yield* workflow.currentBranch(cwd);
           if (branch === cached.local.value.refName) return confirm(cached.local.value);
+        } else {
+          const freshClaim = StandbyWorktreePool.getFreshClaimedWorktreeMetadata(cwd);
+          if (freshClaim !== null) {
+            const upgraded = buildFreshClaimLocalStatus(freshClaim, true);
+            const observation = ++branchObservation;
+            yield* updateCachedLocalStatus(
+              cwd,
+              { local: upgraded, includesBranchChanges: true },
+              observation,
+              { publish: false },
+            );
+            return confirm(upgraded);
+          }
         }
         yield* workflow.invalidateLocalStatus(cwd);
         return confirm(yield* loadLocalStatus(cwd, { publish: true }));
+      }
+      if (!options?.reload) {
+        const freshClaim = StandbyWorktreePool.getFreshClaimedWorktreeMetadata(cwd);
+        if (freshClaim !== null) {
+          const includeBranchChanges = wantsBranchChanges(cwd);
+          const local = buildFreshClaimLocalStatus(freshClaim, includeBranchChanges);
+          const observation = ++branchObservation;
+          yield* updateCachedLocalStatus(
+            cwd,
+            { local, includesBranchChanges: includeBranchChanges },
+            observation,
+            { publish: false },
+          );
+          return confirm(local);
+        }
       }
       // GitManager can still hold totals read before this caller asked for fresh ones.
       if (options?.reload) yield* workflow.invalidateLocalStatus(cwd);
       return confirm(yield* loadLocalStatus(cwd));
     },
   );
+
+  const seedFreshClaimLocalStatus = (
+    cwd: string,
+    freshClaim: StandbyWorktreePool.FreshClaimedWorktreeMetadata,
+  ) =>
+    localRefreshLocks.withLock(
+      cwd,
+      Effect.gen(function* () {
+        if (StandbyWorktreePool.getFreshClaimedWorktreeMetadata(cwd) !== freshClaim) {
+          return {
+            local: yield* getOrLoadLocalStatusUnlocked(cwd, { reload: true }),
+            seededFromFreshClaim: false,
+          } as const;
+        }
+        const watch = yield* readyHeadWatch(cwd);
+        const generation = headGenerations.get(cwd);
+        const includeBranchChanges = wantsBranchChanges(cwd);
+        const freshLocal = buildFreshClaimLocalStatus(freshClaim, includeBranchChanges);
+        const observation = ++branchObservation;
+        yield* updateCachedLocalStatus(
+          cwd,
+          { local: freshLocal, includesBranchChanges: includeBranchChanges },
+          observation,
+          { publish: false },
+        );
+        if (watch !== undefined && headGenerations.get(cwd) === generation) {
+          branchConfirmedUnder.set(cwd, watch);
+        }
+        return { local: freshLocal, seededFromFreshClaim: true } as const;
+      }),
+    );
 
   const getOrLoadLocalStatus = (cwd: string, options?: { readonly reload?: boolean }) =>
     localRefreshLocks.withLock(cwd, getOrLoadLocalStatusUnlocked(cwd, options));
@@ -707,6 +926,7 @@ export const make = Effect.gen(function* () {
     "VcsStatusBroadcaster.refreshLocalStatus",
   )(function* (rawCwd) {
     const cwd = yield* withFileSystem(normalizeCwd(rawCwd));
+    invalidateFreshClaim(cwd);
     upstreamReads.delete(cwd);
     const local = yield* refreshLocalStatusCore(cwd);
     const cached = yield* getCachedStatus(cwd);
@@ -923,6 +1143,7 @@ export const make = Effect.gen(function* () {
     "VcsStatusBroadcaster.refreshStatus",
   )(function* (rawCwd, options) {
     const cwd = yield* withFileSystem(normalizeCwd(rawCwd));
+    invalidateFreshClaim(cwd);
     yield* acquireBranchChangesDemand(cwd);
     // Lets the client keep its cached branch list when refs and worktree paths match its last refresh.
     const withRefsDigest = (status: VcsStatusResult, refs: string | null) =>
@@ -954,6 +1175,7 @@ export const make = Effect.gen(function* () {
     "VcsStatusBroadcaster.refreshAfterCheckout",
   )(function* (rawCwd) {
     const cwd = yield* withFileSystem(normalizeCwd(rawCwd));
+    invalidateFreshClaim(cwd);
     const localDone = yield* Deferred.make<void>();
     // Owned by the broadcaster so a client disconnecting mid-switch still leaves status correct.
     yield* refreshLocalStatusCore(cwd).pipe(
@@ -991,10 +1213,28 @@ export const make = Effect.gen(function* () {
     cwd: string,
     demandCwdsRef: Ref.Ref<ReadonlyMap<string, number>>,
     refreshImmediately: boolean,
+    initialDelay?: Duration.Duration,
   ) {
     const consecutiveFailuresRef = yield* Ref.make(0);
     const needsInitialRefreshRef = yield* Ref.make(refreshImmediately);
     const inputsAtLocalReadRef = yield* Ref.make<string | null>(null);
+    const nextPollIntervalFor = (activeInterval: Duration.Duration) =>
+      Ref.get(cacheRef).pipe(
+        Effect.map((cache) => {
+          const cached = cache.get(cwd);
+          const local = cached?.local?.value;
+          const remote = cached?.remote?.value;
+          if (
+            local !== undefined &&
+            (!local.isRepo ||
+              (!local.hasPrimaryRemote && remote?.hasUpstream !== true && remote?.pr == null))
+          ) {
+            return Duration.max(activeInterval, VCS_STATUS_NO_REMOTE_POLL_INTERVAL);
+          }
+          return activeInterval;
+        }),
+      );
+
     // `ticks` counts intervals since the last poll; `activity` is pollerActivity when it ended.
     const idleRef = yield* Ref.make({ streak: 0, ticks: 0, activity: 0 });
     const activity = { changes: 0 };
@@ -1005,7 +1245,7 @@ export const make = Effect.gen(function* () {
         : configuredInterval;
       const needsInitialRefresh = yield* Ref.get(needsInitialRefreshRef);
       if (Duration.isZero(configuredInterval) && !needsInitialRefresh) {
-        return activeInterval;
+        return yield* nextPollIntervalFor(activeInterval);
       }
 
       const idle = yield* Ref.updateAndGet(idleRef, (state) => ({
@@ -1039,7 +1279,7 @@ export const make = Effect.gen(function* () {
           { concurrency: "unbounded" },
         )).some(Boolean);
       if (!shouldRun) {
-        return activeInterval;
+        return yield* nextPollIntervalFor(activeInterval);
       }
 
       const exit = yield* refreshRemoteStatus(cwd, {
@@ -1056,7 +1296,7 @@ export const make = Effect.gen(function* () {
           ticks: 0,
           activity: changes,
         });
-        return activeInterval;
+        return yield* nextPollIntervalFor(activeInterval);
       }
       yield* Ref.set(idleRef, { streak: 0, ticks: 0, activity: changes });
 
@@ -1081,11 +1321,12 @@ export const make = Effect.gen(function* () {
 
     if (!refreshImmediately) {
       const configuredInterval = yield* automaticFetchInterval;
-      yield* Effect.sleep(
-        Duration.isZero(configuredInterval)
-          ? DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL
-          : configuredInterval,
-      );
+      const activeInterval = Duration.isZero(configuredInterval)
+        ? DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL
+        : configuredInterval;
+      yield* Effect.sleep(yield* nextPollIntervalFor(activeInterval));
+    } else if (initialDelay !== undefined && !Duration.isZero(initialDelay)) {
+      yield* Effect.sleep(initialDelay);
     }
 
     pollerActivity.set(cwd, activity);
@@ -1113,6 +1354,7 @@ export const make = Effect.gen(function* () {
     cwd: string,
     demandCwd: string,
     refreshImmediately: boolean,
+    initialDelay?: Duration.Duration,
   ) {
     yield* SynchronizedRef.modifyEffect(pollersRef, (activePollers) => {
       const existing = activePollers.get(cwd);
@@ -1135,7 +1377,7 @@ export const make = Effect.gen(function* () {
 
       return Ref.make<ReadonlyMap<string, number>>(new Map([[demandCwd, 1]])).pipe(
         Effect.flatMap((demandCwds) =>
-          makeRemoteRefreshLoop(cwd, demandCwds, refreshImmediately).pipe(
+          makeRemoteRefreshLoop(cwd, demandCwds, refreshImmediately, initialDelay).pipe(
             Effect.forkIn(broadcasterScope),
             Effect.map((fiber) => {
               const nextPollers = new Map(activePollers);
@@ -1265,6 +1507,12 @@ export const make = Effect.gen(function* () {
               branches.get(cwd) ?? { refName: local.refName, isRepo: local.isRepo, revision: 0 }
             );
           }
+          const freshClaim = StandbyWorktreePool.getFreshClaimedWorktreeMetadata(cwd);
+          if (freshClaim !== null) {
+            const observation = ++branchObservation;
+            yield* publishBranch(cwd, { refName: freshClaim.refName, isRepo: true }, observation);
+            return branches.get(cwd) ?? { refName: freshClaim.refName, isRepo: true, revision: 0 };
+          }
           const { observation, refName, isRepo } = yield* readHeadBranch(cwd);
           // HEAD cannot certify working-tree totals, even when it has not moved.
           localRefreshResults.delete(cwd);
@@ -1373,7 +1621,8 @@ export const make = Effect.gen(function* () {
     ready: Deferred.Deferred<void>,
     watching: Deferred.Deferred<void>,
   ) {
-    const existingHead = yield* workflow.headPath(cwd);
+    const freshClaimHeadPath = StandbyWorktreePool.getFreshClaimedWorktreeMetadata(cwd)?.headPath;
+    const existingHead = freshClaimHeadPath ?? (yield* workflow.headPath(cwd));
     const headPath = existingHead ?? (yield* awaitInitializedHead(cwd, ready));
     if (headPath === null) return;
     const headDirectory = path.dirname(headPath);
@@ -1459,6 +1708,7 @@ export const make = Effect.gen(function* () {
         // On arrival: the cache keeps the old branch until reads below land, and they can retry.
         Stream.tap(() =>
           Effect.sync(() => {
+            invalidateFreshClaim(cwd);
             branchConfirmedUnder.delete(cwd);
             headGenerations.set(cwd, (headGenerations.get(cwd) ?? 0) + 1);
           }),
@@ -1505,6 +1755,7 @@ export const make = Effect.gen(function* () {
           watching,
           subscriberCount: (existing?.subscriberCount ?? 0) + 1,
         });
+        watchedHeadCwds.add(cwd);
         return [ready, nextWatchers] as const;
       });
     });
@@ -1523,14 +1774,59 @@ export const make = Effect.gen(function* () {
         return [null, nextWatchers] as const;
       }
       nextWatchers.delete(cwd);
+      watchedHeadCwds.delete(cwd);
       // In this step, so a watch that registers next for cwd cannot lose its generation.
       if (branchConfirmedUnder.get(cwd) === existing.fiber) branchConfirmedUnder.delete(cwd);
       headGenerations.delete(cwd);
+      if (branches.has(cwd)) {
+        branchTouchedAt.set(cwd, wallClockNow());
+        evictExcessBranches();
+        scheduleIdleCacheEviction();
+      }
       return [existing.fiber, nextWatchers] as const;
     });
     if (watcherToInterrupt) {
       yield* Fiber.interrupt(watcherToInterrupt).pipe(Effect.ignore);
     }
+  });
+
+  const scheduleFreshClaimLocalReconcile = Effect.fnUntraced(function* (
+    cwd: string,
+    freshClaim: StandbyWorktreePool.FreshClaimedWorktreeMetadata,
+  ) {
+    if (freshClaimReconcileFibers.has(cwd)) return;
+    let fiber: Fiber.Fiber<void, never> | undefined;
+    fiber = yield* Effect.sleep(FRESH_CLAIM_LOCAL_RECONCILE_DELAY).pipe(
+      Effect.andThen(
+        Effect.gen(function* () {
+          if (
+            !detailedSubscribers.has(cwd) ||
+            StandbyWorktreePool.getFreshClaimedWorktreeMetadata(cwd) !== freshClaim
+          ) {
+            return;
+          }
+          invalidateFreshClaim(cwd);
+          yield* refreshLocalStatusCore(cwd);
+        }),
+      ),
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.void
+          : Effect.logWarning("Deferred fresh-worktree VCS status reconciliation failed", {
+              cwdLength: cwd.length,
+              ...remoteRefreshFailureDiagnostics(cause),
+            }),
+      ),
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (fiber !== undefined && freshClaimReconcileFibers.get(cwd) === fiber) {
+            freshClaimReconcileFibers.delete(cwd);
+          }
+        }),
+      ),
+      Effect.forkIn(broadcasterScope),
+    );
+    freshClaimReconcileFibers.set(cwd, fiber);
   });
 
   const streamStatus: VcsStatusBroadcaster["Service"]["streamStatus"] = (input) =>
@@ -1544,11 +1840,29 @@ export const make = Effect.gen(function* () {
             return previous === 0;
           }),
           () =>
-            Effect.sync(() => {
+            Effect.suspend(() => {
+              let reconcileToInterrupt: Fiber.Fiber<void, never> | undefined;
               const remaining = (detailedSubscribers.get(cwd) ?? 1) - 1;
-              if (remaining === 0) detailedSubscribers.delete(cwd);
-              else detailedSubscribers.set(cwd, remaining);
-            }).pipe(Effect.andThen(trimCachedStatuses)),
+              if (remaining === 0) {
+                detailedSubscribers.delete(cwd);
+                reconcileToInterrupt = freshClaimReconcileFibers.get(cwd);
+                if (reconcileToInterrupt !== undefined) {
+                  freshClaimReconcileFibers.delete(cwd);
+                }
+                const now = wallClockNow();
+                if (cacheTouchedAt.has(cwd)) cacheTouchedAt.set(cwd, now);
+                if (branches.has(cwd)) branchTouchedAt.set(cwd, now);
+                evictExcessBranches();
+                scheduleIdleCacheEviction();
+              } else {
+                detailedSubscribers.set(cwd, remaining);
+              }
+              return (
+                reconcileToInterrupt !== undefined
+                  ? Fiber.interrupt(reconcileToInterrupt).pipe(Effect.ignore)
+                  : Effect.void
+              ).pipe(Effect.andThen(trimCachedStatuses));
+            }),
         );
         if (input.includeRemote !== false) yield* acquireBranchChangesDemand(cwd);
         const subscription = yield* PubSub.subscribe(changesPubSub);
@@ -1556,7 +1870,47 @@ export const make = Effect.gen(function* () {
         yield* Effect.acquireRelease(retainHeadWatcher(cwd), () => releaseHeadWatcher(cwd));
         // Nothing reconciled index or worktree edits while no subscriber was open, so totals
         // cached here or in GitManager may predate them.
-        const loadedLocal = yield* getOrLoadLocalStatus(cwd, { reload: firstSubscriber });
+        const freshClaim = firstSubscriber
+          ? StandbyWorktreePool.getFreshClaimedWorktreeMetadata(cwd)
+          : null;
+        let loadedLocal: VcsStatusLocalResult;
+        if (freshClaim !== null) {
+          const seeded = yield* seedFreshClaimLocalStatus(cwd, freshClaim);
+          loadedLocal = seeded.local;
+        } else {
+          loadedLocal = yield* getOrLoadLocalStatus(cwd, { reload: firstSubscriber });
+        }
+        const activeFreshClaim = StandbyWorktreePool.getFreshClaimedWorktreeMetadata(cwd);
+        if (activeFreshClaim !== null) {
+          // Ensure background reconciliation is scheduled even if streamBranchStatus or a
+          // concurrent subscriber seeded cacheRef before this subscriber ran.
+          yield* scheduleFreshClaimLocalReconcile(cwd, activeFreshClaim);
+          const remainingMs = Math.ceil(
+            FRESH_CLAIM_STATUS_SETTLE_MS - (performance.now() - activeFreshClaim.claimedAtMs),
+          );
+          if (
+            remainingMs > 0 &&
+            StandbyWorktreePool.getFreshClaimedWorktreeMetadata(cwd) === activeFreshClaim
+          ) {
+            let wake = freshClaimSettleWakes.get(cwd);
+            if (wake === undefined) {
+              wake = yield* Deferred.make<void>();
+              freshClaimSettleWakes.set(cwd, wake);
+            }
+            yield* Effect.raceFirst(
+              Effect.sleep(Duration.millis(remainingMs)),
+              Deferred.await(wake),
+            ).pipe(
+              Effect.ensuring(
+                Effect.sync(() => {
+                  if (freshClaimSettleWakes.get(cwd) === wake) {
+                    freshClaimSettleWakes.delete(cwd);
+                  }
+                }),
+              ),
+            );
+          }
+        }
         // Read the snapshot and the last published revision together: every earlier change is
         // already in this cache, so replaying it could only roll the snapshot back.
         const [snapshotRevision, cachedStatus] = yield* Ref.modify(cacheRef, (cache) => {
@@ -1569,16 +1923,20 @@ export const make = Effect.gen(function* () {
         const initialLocal = cachedStatus?.local?.value ?? loadedLocal;
         const initialRemote = cachedStatus?.remote?.value ?? null;
         if (input.includeRemote !== false) {
-          yield* retainRemotePoller(
-            cwd,
-            input.cwd,
-            cachedStatus?.remote === null || cachedStatus?.remote === undefined,
+          const remoteInitialDelay =
+            StandbyWorktreePool.getFreshClaimedWorktreeMetadata(cwd) !== null
+              ? FRESH_CLAIM_REMOTE_POLL_DELAY
+              : undefined;
+          yield* Effect.acquireRelease(
+            retainRemotePoller(
+              cwd,
+              input.cwd,
+              cachedStatus?.remote === null || cachedStatus?.remote === undefined,
+              remoteInitialDelay,
+            ),
+            () => releaseRemotePoller(cwd, input.cwd).pipe(Effect.ignore, Effect.asVoid),
           );
         }
-        const release =
-          input.includeRemote === false
-            ? Effect.void
-            : releaseRemotePoller(cwd, input.cwd).pipe(Effect.ignore, Effect.asVoid);
 
         const omitWorkingTreeFiles = input.omitWorkingTreeFiles === true;
         const initial = { local: initialLocal, remote: initialRemote };
@@ -1605,10 +1963,7 @@ export const make = Effect.gen(function* () {
               ...(remote ? [{ _tag: "remoteUpdated" as const, remote }] : []),
             ],
           },
-        ).pipe(
-          Stream.map((event) => projectStatusEventForSubscriber(event, omitWorkingTreeFiles)),
-          Stream.ensuring(release),
-        );
+        ).pipe(Stream.map((event) => projectStatusEventForSubscriber(event, omitWorkingTreeFiles)));
       }),
     );
 
@@ -1616,6 +1971,7 @@ export const make = Effect.gen(function* () {
     "VcsStatusBroadcaster.refreshBranchStatus",
   )(function* (input) {
     const cwd = yield* withFileSystem(normalizeCwd(input.cwd));
+    invalidateFreshClaim(cwd);
     if (!detailedSubscribers.has(cwd)) {
       const { refName, isRepo } = yield* refreshBranchStatusCore(cwd);
       return { refName, isRepo };

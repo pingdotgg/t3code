@@ -22,6 +22,52 @@ import {
 } from "./DesktopLinuxUrlHandler.ts";
 import { applyDefaultLinuxMallocEnv } from "./linuxMallocEnv.ts";
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
+import {
+  resolveLinuxPasswordStoreSwitch,
+  type LinuxPasswordStorePreference,
+} from "../linuxSecretStorage.ts";
+
+function clearUnreachableLinuxDbusSessionBus(env: NodeJS.ProcessEnv): void {
+  if (env.DBUS_SESSION_BUS_ADDRESS !== undefined) {
+    delete env.DBUS_SESSION_BUS_ADDRESS;
+  }
+}
+
+// Fall back to `basic` on headless/CI Linux sessions without a reachable D-Bus session bus
+// so Chromium does not stall logging repeated D-Bus connection failures before app ready.
+function hasReachableLinuxDbusSessionBus(env: NodeJS.ProcessEnv): boolean {
+  const address = env.DBUS_SESSION_BUS_ADDRESS?.trim() ?? "";
+  if (address.length > 0) {
+    if (
+      !/^[a-z][a-z0-9+.-]*:[^\s]+/i.test(address) ||
+      address.startsWith("disabled:") ||
+      address.startsWith("autolaunch:")
+    ) {
+      return false;
+    }
+    if (address.startsWith("unix:path=")) {
+      const socketPath = address.slice("unix:path=".length).split(",")[0]?.trim() ?? "";
+      return socketPath.length > 0 && NodeFS.existsSync(socketPath);
+    }
+    return true;
+  }
+  const runtimeDir = env.XDG_RUNTIME_DIR?.trim();
+  if (runtimeDir && NodeFS.existsSync(NodePath.posix.join(runtimeDir, "bus"))) {
+    return true;
+  }
+  const uid = process.getuid?.();
+  return uid !== undefined && NodeFS.existsSync(`/run/user/${uid}/bus`);
+}
+
+export function resolveLinuxPasswordStoreCommandLineValue(input: {
+  readonly preference: LinuxPasswordStorePreference;
+  readonly env: NodeJS.ProcessEnv;
+}): string | null {
+  if (!hasReachableLinuxDbusSessionBus(input.env)) {
+    return "basic";
+  }
+  return resolveLinuxPasswordStoreSwitch(input);
+}
 
 export interface DesktopPreReadyCommandLineReader {
   readonly hasSwitch: (switchName: string) => boolean;
@@ -38,6 +84,41 @@ function readCommandLineSwitchValue(
 
   const value = commandLine.getSwitchValue(switchName).trim();
   return value.length > 0 ? value : null;
+}
+
+const MEMORY_DISABLE_FEATURES = ["BackForwardCache", "SpareRendererForSitePerProcess"] as const;
+
+function mergeDefaultJsFlags(existing: string | null): string | null {
+  const tokens = existing === null ? [] : existing.split(/\s+/).filter((token) => token.length > 0);
+  if (tokens.some((token) => token === "--expose-gc" || token === "--expose_gc")) {
+    return null;
+  }
+  tokens.push("--expose-gc");
+  return tokens.join(" ");
+}
+
+function parseFeatureNames(value: string | null): ReadonlySet<string> {
+  if (value === null) return new Set();
+  const names = new Set<string>();
+  for (const entry of value.split(",")) {
+    const match = entry.trim().match(/^\*?([^<:]+)/);
+    if (match?.[1]) names.add(match[1]);
+  }
+  return names;
+}
+
+function mergeDisableFeaturesSwitch(input: {
+  readonly existing: string | null;
+  readonly enableFeatures: string | null;
+  readonly featuresToDisable: ReadonlyArray<string>;
+}): string | null {
+  const enabledNames = parseFeatureNames(input.enableFeatures);
+  const disabledNames = parseFeatureNames(input.existing);
+  const additions = input.featuresToDisable.filter(
+    (feature) => !enabledNames.has(feature) && !disabledNames.has(feature),
+  );
+  if (additions.length === 0) return null;
+  return input.existing === null ? additions.join(",") : `${input.existing},${additions.join(",")}`;
 }
 
 const resolveEarlyLinuxElectronOptionsFromProcess = (
@@ -77,6 +158,14 @@ export const make = Effect.gen(function* () {
       applyDefaultLinuxMallocEnv(process.env);
     }
 
+    // Expose V8's explicit GC for deep-idle compaction while keeping V8's default young-gen sizing.
+    const mergedJsFlags = mergeDefaultJsFlags(
+      readCommandLineSwitchValue(Electron.app.commandLine, "js-flags"),
+    );
+    if (mergedJsFlags !== null) {
+      Electron.app.commandLine.appendSwitch("js-flags", mergedJsFlags);
+    }
+
     const enableFeaturesSwitch = readCommandLineSwitchValue(
       Electron.app.commandLine,
       "enable-features",
@@ -86,6 +175,14 @@ export const make = Effect.gen(function* () {
       "disable-features",
     );
     let effectiveDisableFeaturesSwitch = existingDisableFeaturesSwitch;
+    const mergedMemoryDisableFeatures = mergeDisableFeaturesSwitch({
+      existing: existingDisableFeaturesSwitch,
+      enableFeatures: enableFeaturesSwitch,
+      featuresToDisable: MEMORY_DISABLE_FEATURES,
+    });
+    if (mergedMemoryDisableFeatures !== null) {
+      effectiveDisableFeaturesSwitch = mergedMemoryDisableFeatures;
+    }
 
     const linuxPasswordStoreCommandLine =
       platform === "linux"
@@ -216,8 +313,16 @@ export const make = Effect.gen(function* () {
           }
         } catch {}
       });
-      if (linux.passwordStore !== null && linuxPasswordStoreCommandLine === null) {
-        Electron.app.commandLine.appendSwitch("password-store", linux.passwordStore);
+      const hasDbusSessionBus = hasReachableLinuxDbusSessionBus(process.env);
+      // Clear invalid or unreachable D-Bus addresses before Chromium initializes its D-Bus clients.
+      if (!hasDbusSessionBus) {
+        clearUnreachableLinuxDbusSessionBus(process.env);
+      }
+      if (linuxPasswordStoreCommandLine === null) {
+        const effectivePasswordStore = hasDbusSessionBus ? linux.passwordStore : "basic";
+        if (effectivePasswordStore !== null) {
+          Electron.app.commandLine.appendSwitch("password-store", effectivePasswordStore);
+        }
       }
       // Chromium keeps only the last --disable-features value, so pass the merged list.
       const linuxDisableFeatures = DesktopEarlyElectronStartup.resolveLinuxDisableFeaturesSwitch({
