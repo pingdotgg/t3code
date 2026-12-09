@@ -2782,6 +2782,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                     agent: input.context.run.agentId,
                     orchestration: false,
                     device: false,
+                    browser: false,
                     backgroundWait: false,
                     runtime: undefined,
                   },
