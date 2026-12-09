@@ -146,7 +146,8 @@ export function DevicePanel(props: {
     if (result._tag === "Failure") settleOperation(formatEnvironmentQueryError(result.cause));
     else {
       // The server opened the device for the starting thread, so its tab opens there,
-      // unless the picker that started it was closed while the device booted.
+      // unless the picker that started it was closed while the device booted. Compared by
+      // identity: a picker closed and reopened meanwhile is a new surface.
       const store = useRightPanelStore.getState();
       const pickerOpen = selectThreadRightPanelState(
         store.byThreadKey,
