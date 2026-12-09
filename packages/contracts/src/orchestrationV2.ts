@@ -184,6 +184,7 @@ const OrchestrationV2ThreadHandoffBundle = Schema.Struct({
   branch: Schema.NullOr(GitRefName),
   tip: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
   snapshot: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+  scratch: Schema.optionalKey(Schema.Boolean),
 });
 
 /**

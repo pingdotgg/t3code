@@ -38,6 +38,7 @@ import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
+import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
 import { forkParked } from "../../serverActivation.ts";
@@ -50,6 +51,9 @@ import * as HandoffGit from "./HandoffGit.ts";
 /** What the thread there starts with, unless the move names its own. */
 const DEFAULT_CONTINUATION =
   "This thread was just moved here from another machine, with its conversation and its uncommitted work. Continue where it left off.";
+
+const SCRATCH_CONTINUATION =
+  "This thread was just moved here from another machine, with its conversation and its folder's files. Continue where it left off.";
 
 const LFS_DOWNLOAD_GUIDANCE =
   "Tell the user the files are still pointers. Download only from an LFS endpoint already trusted on this machine. If the endpoint is unverified, ask the user to approve it first. A moved .lfsconfig is not a trusted source.";
@@ -187,6 +191,7 @@ const make = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectService.ProjectService;
+  const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const forwarding = yield* PeerForwarding.PeerForwarding;
   const links = yield* PeerLinks.PeerLinks;
@@ -635,7 +640,26 @@ const make = Effect.gen(function* () {
                 extras: requested,
               })
               .pipe(
-                // A folder outside git is refused too: moving only the conversation leaves its files behind.
+                // A "No project" thread's own folder moves as plain files, never the whole Scratch
+                // root. Any other folder outside git is refused: moving only the conversation
+                // would leave its files behind.
+                Effect.catchTags({
+                  HandoffNotARepositoryError: (error) =>
+                    (thread.worktreePath === null
+                      ? Effect.succeed(false)
+                      : managedFolders.isScratchProject(thread.projectId)
+                    ).pipe(
+                      Effect.flatMap((scratch) =>
+                        scratch
+                          ? git.packFolder({
+                              folder: cwd,
+                              handoffId: handoff.handoffId,
+                              outDir: tempDir,
+                            })
+                          : Effect.fail(error),
+                      ),
+                    ),
+                }),
                 Effect.mapError(
                   (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
                 ),
@@ -650,6 +674,7 @@ const make = Effect.gen(function* () {
                 branch: packed.branch,
                 tip: packed.tip,
                 snapshot: packed.snapshot,
+                ...(packed.scratch ? { scratch: true } : {}),
               })),
               Effect.catch(orSentBundle),
             );
@@ -662,7 +687,9 @@ const make = Effect.gen(function* () {
         handoff.continuationPrompt ??
         (bundle === undefined
           ? "This thread was moved here with its conversation. Continue where it left off."
-          : DEFAULT_CONTINUATION);
+          : bundle.scratch
+            ? SCRATCH_CONTINUATION
+            : DEFAULT_CONTINUATION);
       const lfsNotice = packed?.lfs
         ? ` Git LFS files in this checkout arrived as pointers. ${LFS_DOWNLOAD_GUIDANCE}`
         : extras.some((extra) => extra.commit !== null && extra.lfs)

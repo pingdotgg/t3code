@@ -233,8 +233,12 @@ const serveBox = (
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
   projects: ReadonlyArray<Project> = [projectAt("project:box", boxRepo)],
   descriptor = box,
+  /** Makes project:box the box's "No project", whose new folders go here. */
+  scratchRoot?: string,
 ) =>
   Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
     const core = yield* Layer.mergeAll(
       ThreadImportService.layer.pipe(
         Layer.provideMerge(layerOrchestration("box", boxRepo, captured)),
@@ -278,6 +282,18 @@ const serveBox = (
           listWorktreePaths: () => Effect.succeed([]),
         }),
       ),
+      Layer.provide(
+        scratchRoot === undefined
+          ? Layer.empty
+          : Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+              namedProjectsRoot: "/p",
+              isScratchProject: (id) => Effect.succeed(id === "project:box"),
+              folderForThread: () =>
+                fileSystem
+                  .makeDirectory(path.join(scratchRoot, "moved"))
+                  .pipe(Effect.as(Option.some(path.join(scratchRoot, "moved"))), Effect.orDie),
+            }),
+      ),
       Layer.provide(unusedServices),
       Layer.provide(layerCore),
       Layer.provide(layerUploads),
@@ -304,6 +320,8 @@ const makeLaptop = (
   taskFolder?: TaskFolder,
   // Runs after each settle reads a thread's turns, before it acts on them.
   afterSettleReadsTurns?: Effect.Effect<void>,
+  /** Whether project:laptop is the laptop's "No project". */
+  scratchProject = false,
 ) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
@@ -406,6 +424,12 @@ const makeLaptop = (
       ),
       Layer.provide(
         layerProjects(laptopProjects).pipe(Layer.provideMerge(RepositoryIdentityResolver.layer)),
+      ),
+      Layer.provide(
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/p",
+          isScratchProject: (id) => Effect.succeed(scratchProject && id === "project:laptop"),
+        }),
       ),
       Layer.provide(
         Layer.succeed(ServerEnvironment.ServerEnvironment, {
@@ -819,6 +843,69 @@ it.live("a thread outside git does not arrive without its files", () =>
       const there = yield* idle(b.orchestrator, moved.threadId);
       const cwd = there.thread.worktreePath ?? boxFolder;
       expect(yield* fileSystem.exists(path.join(cwd, "notes.md"))).toBe(true);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a No project thread moves with its folder's files into No project there", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-handoff-" });
+      const laptopScratch = path.join(root, "laptop-scratch");
+      const laptopFolder = path.join(laptopScratch, "2026-11-21-cleanup-ee111e11");
+      const boxScratch = path.join(root, "box-scratch");
+      yield* fileSystem.makeDirectory(path.join(laptopFolder, "src"), { recursive: true });
+      yield* fileSystem.makeDirectory(boxScratch);
+      yield* fileSystem.writeFileString(path.join(laptopFolder, "notes.md"), "# findings\r\n");
+      yield* fileSystem.writeFileString(path.join(laptopFolder, "src", "a.ts"), "export {};\n");
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(
+        boxScratch,
+        path.join(root, "box-state"),
+        turns,
+        [projectAt("project:box", boxScratch)],
+        box,
+        boxScratch,
+      );
+      const a = yield* makeLaptop(
+        laptopFolder,
+        turns,
+        undefined,
+        undefined,
+        undefined,
+        [projectAt("project:laptop", laptopScratch)],
+        undefined,
+        undefined,
+        true,
+      );
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopFolder);
+
+      yield* a.handoff.start({
+        threadId,
+        environmentId: box.environmentId,
+        projectId: ProjectId.make("project:box"),
+      });
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      if (moved?.state !== "departed") return yield* Effect.die("the thread did not move");
+
+      const there = yield* idle(b.orchestrator, moved.threadId);
+      const folder = path.join(boxScratch, "moved");
+      expect(there.thread.worktreePath).toBe(folder);
+      expect(there.thread.branch).toBeNull();
+      expect(yield* fileSystem.readFileString(path.join(folder, "notes.md"))).toBe(
+        "# findings\r\n",
+      );
+      expect(yield* fileSystem.readFileString(path.join(folder, "src", "a.ts"))).toBe(
+        "export {};\n",
+      );
+      // Neither folder becomes a repository.
+      expect(yield* fileSystem.exists(path.join(folder, ".git"))).toBe(false);
+      expect(yield* fileSystem.exists(path.join(laptopFolder, ".git"))).toBe(false);
+      const first = (yield* Ref.get(turns)).find((turn) => turn.threadId === moved.threadId);
+      expect(first?.text).toContain("with its conversation and its folder's files");
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

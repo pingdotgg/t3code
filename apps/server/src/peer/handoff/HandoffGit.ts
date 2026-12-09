@@ -58,6 +58,8 @@ export interface HandoffPackage {
   readonly lfs: boolean;
   /** The other checkouts asked for, in order: what the bundle holds of each. */
   readonly extras: ReadonlyArray<HandoffExtra>;
+  /** A "No project" folder's files rather than git work: `snapshot` holds them, with no history. */
+  readonly scratch?: true;
 }
 
 /**
@@ -175,6 +177,22 @@ export class HandoffGit extends Context.Service<
       /** A new subagent checkout, or a branch carried by a previous move. */
       readonly extras?: ReadonlyArray<Pick<HandoffExtra, "branch" | "cwd">>;
     }) => Effect.Effect<HandoffPackage, HandoffGitError>;
+    /**
+     * Packages a folder outside git, such as a "No project" folder, without making it a repository:
+     * its files, ignored ones left out, as one commit in a throwaway repository under `outDir`.
+     */
+    readonly packFolder: (input: {
+      readonly folder: string;
+      readonly handoffId: string;
+      readonly outDir: string;
+    }) => Effect.Effect<HandoffPackage, HandoffGitError>;
+    /** Writes a `packFolder` bundle's files into the existing `folder`, which stays outside git. */
+    readonly unpackFolder: (input: {
+      readonly folder: string;
+      readonly handoffId: string;
+      readonly bundlePath: string;
+      readonly snapshot: string;
+    }) => Effect.Effect<void, HandoffGitError>;
     /**
      * Applies a package in `repoRoot`: a new worktree at `worktreePath` on its
      * branch, with the working tree as it was. Nothing is left behind on failure.
@@ -364,6 +382,9 @@ const handoffRef = (handoffId: string, name: string) => `refs/t3code/handoff/${h
  * working tree (a relative `core.hooksPath`), so no hook may run on it.
  */
 const NO_HOOKS_ARGS = ["-c", "core.hooksPath=/dev/null", "-c", "submodule.recurse=false"];
+
+// A folder's files move byte for byte, whatever line-ending settings either machine has.
+const FOLDER_ARGS = [...NO_HOOKS_ARGS, "-c", "core.autocrlf=false", "-c", "core.safecrlf=false"];
 
 const SUBMODULE_PROBE_BRANCH = "t3-handoff-init";
 
@@ -1499,6 +1520,102 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const packFolder: HandoffGit["Service"]["packFolder"] = Effect.fn("HandoffGit.packFolder")(
+    function* (input) {
+      const gitDir = path.join(input.outDir, "folder.git");
+      const env = { GIT_DIR: gitDir, GIT_WORK_TREE: input.folder };
+      const run = (args: ReadonlyArray<string>, extraEnv: NodeJS.ProcessEnv = {}) =>
+        git(input.folder, [...FOLDER_ARGS, ...args], { env: { ...env, ...extraEnv } }).pipe(
+          Effect.map((result) => result.stdout.trim()),
+        );
+      yield* git(input.outDir, ["init", "--quiet", "--bare", gitDir]);
+      yield* run(["add", "--all"]);
+      const tree = yield* run(["write-tree"]);
+      // A repository inside the folder would arrive as an empty directory.
+      const nested = (yield* run(["ls-tree", "-r", "-z", "--full-tree", tree]))
+        .split("\0")
+        .find((entry) => entry.startsWith("160000 "));
+      if (nested !== undefined) {
+        return yield* new HandoffGitStepError({
+          step: "add",
+          detail: `${nested.slice(nested.indexOf("\t") + 1)} is a Git repository inside this folder, which a move cannot carry. Move it out of the folder, then move the thread again.`,
+        });
+      }
+      const snapshot = yield* run(
+        ["commit-tree", tree, "-m", `T3 Code handoff ${input.handoffId}`],
+        IDENTITY,
+      );
+      const ref = handoffRef(input.handoffId, "snapshot");
+      const bundlePath = path.join(input.outDir, `${input.handoffId}.bundle`);
+      yield* run(["update-ref", ref, snapshot]);
+      yield* run(["bundle", "create", bundlePath, ref]);
+      const bundleBytes = Number(
+        (yield* fileSystem.stat(bundlePath).pipe(
+          Effect.mapError(
+            (cause) =>
+              new HandoffGitStepError({
+                step: "bundle",
+                detail: "The bundle was not written.",
+                cause,
+              }),
+          ),
+        )).size,
+      );
+      if (bundleBytes > MAX_HANDOFF_BUNDLE_BYTES) {
+        return yield* new HandoffGitStepError({
+          step: "bundle",
+          detail: `The folder's files are ${Math.ceil(bundleBytes / 1024 / 1024)} MiB, over the ${MAX_HANDOFF_BUNDLE_BYTES / 1024 / 1024} MiB a move carries.`,
+        });
+      }
+      return {
+        bundlePath,
+        bundleBytes,
+        branch: null,
+        tip: snapshot,
+        snapshot,
+        baseRemoteUrl: null,
+        lfs: false,
+        extras: [],
+        scratch: true,
+      } satisfies HandoffPackage;
+    },
+  );
+
+  const unpackFolder: HandoffGit["Service"]["unpackFolder"] = Effect.fn("HandoffGit.unpackFolder")(
+    function* (input) {
+      const tempDir = yield* fileSystem
+        .makeTempDirectoryScoped({ prefix: "t3-handoff-folder-" })
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new HandoffGitStepError({
+                step: "init",
+                detail: "No temp space for the move.",
+                cause,
+              }),
+          ),
+        );
+      const gitDir = path.join(tempDir, "folder.git");
+      const env = { GIT_DIR: gitDir, GIT_WORK_TREE: input.folder };
+      const run = (args: ReadonlyArray<string>) =>
+        git(input.folder, [...FOLDER_ARGS, ...args], { env }).pipe(
+          Effect.map((result) => result.stdout.trim()),
+        );
+      const ref = handoffRef(input.handoffId, "snapshot");
+      yield* git(tempDir, ["init", "--quiet", "--bare", gitDir]);
+      yield* run(["fetch", "--quiet", "--no-tags", input.bundlePath, `+${ref}:${ref}`]);
+      if ((yield* run(["rev-parse", "--verify", `${ref}^{commit}`])) !== input.snapshot) {
+        return yield* new HandoffGitStepError({
+          step: "fetch",
+          detail: "The moved folder is not the one that was sent. Move the thread again.",
+        });
+      }
+      yield* run(["read-tree", input.snapshot]);
+      yield* run(["checkout-index", "--all", "--force"]);
+    },
+    Effect.scoped,
+  );
+
   const readRemoteUrl = Effect.fn("HandoffGit.readRemoteUrl")(function* (
     repoRoot: string,
     name: string,
@@ -2327,7 +2444,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return HandoffGit.of({ pack, apply });
+  return HandoffGit.of({ pack, packFolder, unpackFolder, apply });
 });
 
 export const layer = Layer.effect(HandoffGit, make);

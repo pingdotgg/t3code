@@ -736,6 +736,8 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
       branch: Schema.NullOr(GitRefName),
       tip: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
       snapshot: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+      /** A "No project" folder's files, not git work: they land in a new Scratch folder. */
+      scratch: Schema.optional(Schema.Boolean),
     }),
   ),
   // Older receivers reject unknown top-level arguments, but silently discard nested fields.
