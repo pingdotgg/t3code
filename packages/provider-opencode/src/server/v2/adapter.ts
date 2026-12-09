@@ -3532,6 +3532,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
         return;
       }
+      // A native move (tools such as session_move) changes the Location that resolves MCP tools,
+      // so the next turn registers T3's servers in the new directory instead of the old one.
+      if (event.type === "session.moved") {
+        const moved = threads.get(event.data.sessionID);
+        if (moved !== undefined) moved.directory = event.data.location.directory;
+        return;
+      }
       const holder = sessionId === undefined ? undefined : holderOf(sessionId);
       const held = holder?.wakes.at(-1);
       if (holder !== undefined && held !== undefined) {
@@ -4687,7 +4694,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
     ) {
       const mcpSession = yield* mcpSessions.read(turnInput.threadId);
-      const directory = turnInput.runtimePolicy.cwd ?? host.paths.cwd;
+      // Register where the session actually is: a native move follows session.moved, and a
+      // resume reconciles the directory with the thread's policy before the turn starts.
+      const directory = state.directory;
       const name = yield* mcpServerNameFor(turnInput.threadId);
       // An external server may not reach T3's MCP endpoint, as with 1.x.
       const wanted =
