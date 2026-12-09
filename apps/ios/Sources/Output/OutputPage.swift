@@ -14,7 +14,36 @@ final class OutputPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     var onLoad: (() -> Void)?
     var onError: ((String) -> Void)?
 
-    init(data: Data, interactive: Bool, actions: OutputActions, host: MCPAppHost? = nil) async throws {
+    // Start WebKit for a visible result without loading a URL or any tool data.
+    // Each document gets its own ephemeral store, even on the same machine.
+    @MainActor final class Preparation {
+        weak var cell: UIView?
+        private var web: WKWebView?
+
+        init(cell: UIView, list: UIScrollView) {
+            self.cell = cell
+            Task { [weak self, weak list] in
+                try? await Task.sleep(for: .milliseconds(500))
+                guard let self, let cell = self.cell, cell.window?.isKeyWindow == true, let list,
+                      !list.isTracking, !list.isDecelerating, list.bounds.intersects(cell.convert(cell.bounds, to: list))
+                else { return }
+                start()
+            }
+        }
+
+        func start() {
+            guard web == nil else { return }
+            web = WKWebView(frame: .zero, configuration: OutputPage.configuration(interactive: true))
+        }
+
+        fileprivate func take() -> WKWebView? {
+            cell = nil
+            defer { web = nil }
+            return web
+        }
+    }
+
+    private static func configuration(interactive: Bool) -> WKWebViewConfiguration {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.preferences.inactiveSchedulingPolicy = .suspend
@@ -24,6 +53,13 @@ final class OutputPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         config.allowsAirPlayForMediaPlayback = false
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = .all
+        return config
+    }
+
+    init(data: Data, interactive: Bool, actions: OutputActions, host: MCPAppHost? = nil,
+         preparation: Preparation? = nil) async throws {
+        let ready = interactive ? preparation?.take() : nil
+        let config = ready?.configuration ?? Self.configuration(interactive: interactive)
         // The origin parser admits only a scheme, DNS labels, an optional leading wildcard and a port.
         let network = host?.network ?? OutputNetwork()
         let sites = network.origins
@@ -64,7 +100,7 @@ final class OutputPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         self.interactive = interactive
         self.actions = actions
         self.host = host
-        web = WKWebView(frame: .zero, configuration: config)
+        web = ready ?? WKWebView(frame: .zero, configuration: config)
         super.init()
         web.navigationDelegate = self
         web.uiDelegate = self

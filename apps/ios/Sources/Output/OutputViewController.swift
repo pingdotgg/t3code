@@ -36,7 +36,10 @@ final class InlineOutput {
     private let navigation: UINavigationController
     private weak var timeline: TimelineViewController?
     private(set) var fullscreen = false
-    private(set) var height: CGFloat
+    private(set) var height: CGFloat = 148
+    private var documentHeight: CGFloat
+    private var loading = true
+    var revealWhenReady = true
     static let maximum: CGFloat = 420
 
     init?(item: TimelineItem, rpc: RPCClient, environment: SavedEnvironment, machine: String,
@@ -46,7 +49,7 @@ final class InlineOutput {
               let id = file["id"].string, let name = file["name"].string else { return nil }
         self.file = file
         row = .item(item.id)
-        height = Self.height(for: item.raw["output"]["htmlRender"]["height"].double ?? Self.maximum)
+        documentHeight = Self.height(for: item.raw["output"]["htmlRender"]["height"].double ?? Self.maximum)
         page = OutputViewController(name: name, attachmentID: id, rpc: rpc, environment: environment,
                                     file: file, conversation: conversation)
         page.navigationItem.setTitle(name, machine: machine)
@@ -61,10 +64,22 @@ final class InlineOutput {
 
     func resize(to points: CGFloat) {
         guard !fullscreen, points.isFinite, view.window != nil else { return }
-        let next = Self.height(for: points)
-        guard height != next else { return }
-        height = next
+        documentHeight = Self.height(for: points)
+        guard !loading, height != documentHeight else { return }
+        height = documentHeight
         timeline?.resizeOutput(self)
+    }
+
+    func didLoad() {
+        guard loading else { return }
+        loading = false
+        height = documentHeight
+        timeline?.resizeOutput(self, reveal: revealWhenReady && !fullscreen)
+    }
+
+    func prepare(_ browser: OutputPage.Preparation?) {
+        page.preparation = browser
+        browser?.start()
     }
 
     func attach(to timeline: TimelineViewController) {
@@ -117,12 +132,6 @@ final class InlineOutput {
     }
 }
 
-private final class OutputModePicker: UISegmentedControl {
-    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        bounds.insetBy(dx: 0, dy: min(0, (bounds.height - 44) / 2)).contains(point)
-    }
-}
-
 private final class OutputViewController: UIViewController {
     private enum Mode {
         case interactive, result, preview, source
@@ -150,6 +159,7 @@ private final class OutputViewController: UIViewController {
     private let text = UITextView(usingTextLayoutManager: true)
     private var task: Task<Void, Never>?
     private var download: Task<LocalAsset, Error>?
+    var preparation: OutputPage.Preparation?
     private var page: OutputPage?
     private var suspendedPage: OutputPage?
     private lazy var actions = OutputActions(self)
@@ -176,7 +186,7 @@ private final class OutputViewController: UIViewController {
             resultRequest = nil
             modes = file["htmlRender"] == true ? [.interactive, .preview, .source] : [.preview, .interactive, .source]
         }
-        picker = OutputModePicker(items: modes.map(\.title))
+        picker = UISegmentedControl(items: modes.map(\.title))
         super.init(nibName: nil, bundle: nil)
         title = name
     }
@@ -206,6 +216,7 @@ private final class OutputViewController: UIViewController {
 
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
+        preparation = nil
         discardSuspendedPage()
     }
 
@@ -273,7 +284,7 @@ private final class OutputViewController: UIViewController {
         body.didMove(toParent: self)
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            bar.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            picker.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             expand.heightAnchor.constraint(equalToConstant: 44),
             body.view.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 8),
             body.view.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
@@ -316,12 +327,14 @@ private final class OutputViewController: UIViewController {
         text.setContentOffset(.zero, animated: false)
         body.contentUnavailableConfiguration = nil
         display(text)
+        inlineOutput?.didLoad()
     }
 
     @objc private func showMode() {
         task?.cancel()
         actions.cancel()
         let mode = modes[picker.selectedSegmentIndex]
+        if mode != .interactive { preparation = nil }
         if mode == .preview { discardSuspendedPage() }
         if mode == .result || mode == .source, let page, page.suspendForText() {
             suspendedPage = page
@@ -380,8 +393,12 @@ private final class OutputViewController: UIViewController {
                 return
             }
             guard let app = MCPApp(attachment: file, item: item) else { throw CocoaError(.fileReadUnknown) }
-            if let block = app.result?["content"][0], block["type"] == "text", let text = block["text"].string {
-                showLoading(result: text)
+            if let blocks = app.result?["content"].array {
+                for block in blocks where block["type"] == "text" {
+                    guard let text = block["text"].string, text.contains(where: { !$0.isWhitespace }) else { continue }
+                    showLoading(result: text)
+                    break
+                }
             }
             if !app.network.origins.isEmpty {
                 do {
@@ -421,11 +438,15 @@ private final class OutputViewController: UIViewController {
             displayText(String(decoding: bytes.prefix(512 * 1024), as: UTF8.self), partial: bytes.count > 512 * 1024)
             return
         }
-        let page = try await OutputPage(data: bytes, interactive: mode == .interactive, actions: actions, host: host)
+        let browser = preparation
+        preparation = nil
+        let page = try await OutputPage(data: bytes, interactive: mode == .interactive, actions: actions,
+                                        host: host, preparation: browser)
         try Task.checkCancellation()
         page.onLoad = { [weak self, weak page] in
             guard let self, self.page === page else { return }
             body.contentUnavailableConfiguration = nil
+            inlineOutput?.didLoad()
         }
         page.onError = { [weak self, weak page] message in
             guard let self, let page else { return }
@@ -488,6 +509,8 @@ private final class OutputViewController: UIViewController {
     }
 
     private func showError(_ message: String) {
+        preparation = nil
+        inlineOutput?.didLoad()
         navigationItem.prompt = nil
         var state = UIContentUnavailableConfiguration.empty()
         state.text = String(localized: "Couldn’t show output")

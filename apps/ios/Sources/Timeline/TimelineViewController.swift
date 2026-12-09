@@ -24,6 +24,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     var onOpenAttachment: ((JSON, [JSON]) -> Void)?
     var makeOutput: ((TimelineItem) -> InlineOutput?)?
     private var output: InlineOutput?
+    private var preparingOutput: OutputPage.Preparation?
     var loadItem: ((String) async throws -> JSON)?
     var commandStream: TimelineToolController.CommandStream?
     var thumbnail: ((JSON) async -> UIImage?)? {
@@ -320,6 +321,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        preparingOutput = nil
         detachReadingAloud()
     }
 
@@ -577,10 +579,16 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         guard let next = makeOutput(item) else { return }
         beginReading()
         previous?.stop()
+        next.prepare(preparingOutput)
+        preparingOutput = nil
         output = next
         let changed = [previous?.row, row].compactMap { $0 }.compactMap { indices[$0] }
         refresh(measured: changed)
         next.attach(to: self)
+        revealOutput(at: index)
+    }
+
+    private func revealOutput(at index: Int) {
         // Reveal the document without moving its title above the reading area.
         let top = layout.frames.top(index) - list.contentInset.top
         let bottom = layout.frames.top(index) + layout.frames.height(index) - viewport.height + list.contentInset.bottom
@@ -588,9 +596,10 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         if target > list.contentOffset.y { jump(to: target) }
     }
 
-    func resizeOutput(_ current: InlineOutput) {
+    func resizeOutput(_ current: InlineOutput, reveal: Bool = false) {
         guard output === current, let index = indices[current.row] else { return }
         refresh(measured: [index])
+        if reveal, !list.isTracking, !list.isDecelerating, current.view.window != nil { revealOutput(at: index) }
     }
 
     func closeOutput(_ current: InlineOutput? = nil) {
@@ -826,6 +835,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     }
 
     private func beginReading(followingMatch: Bool = false) {
+        output?.revealWhenReady = false
         if speech != nil {
             scrolledDuringSpeech = CACurrentMediaTime()
             pendingSpeechJump = false
@@ -974,6 +984,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
 
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
+        preparingOutput = nil
         if let output, !output.fullscreen, output.view.window == nil { closeOutput() }
         resumeText.removeAll()
         previousWidths.removeAll()
@@ -1019,6 +1030,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     }
 
     func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        if preparingOutput?.cell === cell { preparingOutput = nil }
         if speech != nil { (cell as? TimelineCell)?.showSpeech(nil) }
         (cell as? TimelineCell)?.setDisplayed(false)
     }
@@ -1032,6 +1044,9 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         cell.openAttachment = onOpenAttachment
         if makeOutput != nil, let item, !item.attachments.isEmpty, item.raw["type"] == "dynamic_tool" {
             cell.openAttachment = { [weak self] file, _ in self?.toggleOutput(row.id, file: file) }
+            if output == nil, preparingOutput == nil {
+                preparingOutput = OutputPage.Preparation(cell: cell, list: list)
+            }
         }
         cell.thumbnail = thumbnail
         cell.workspaceThumbnail = workspaceThumbnail
