@@ -9,7 +9,6 @@ import {
   subagentThreadTarget,
   type SubagentThreadTarget,
 } from "@t3tools/client-runtime/state/thread-subagents";
-import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
@@ -56,17 +55,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
     );
     const remoteChild =
       item.kind === "subagent" && turnItem?.type === "subagent" ? turnItem.remoteChild : undefined;
-    const rawCommand =
-      pending?.command ?? (turnItem?.type === "command_execution" ? turnItem.input : undefined);
-    const command = rawCommand?.trim() ? commandDisplayText(rawCommand) : undefined;
-    const described = Boolean(pending?.description?.trim());
-    return {
-      item,
-      command,
-      described,
-      childThreadId: item.childThreadId ?? null,
-      remoteChild,
-    };
+    return { item, childThreadId: item.childThreadId ?? null, remoteChild };
   });
   const reach = useLinkedThreadReach(target.environmentId, rows);
   const openThread = (child: SubagentThreadTarget, title: string) => {
@@ -106,8 +95,6 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
             <BackgroundWorkRow
               key={item.taskId}
               item={item}
-              command={row.command}
-              described={row.described}
               openTarget={openTarget}
               onOpen={openThread}
             />
@@ -126,18 +113,12 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
 
 function BackgroundWorkRow(props: {
   readonly item: PendingBackgroundWorkItem;
-  readonly command: string | undefined;
-  readonly described: boolean;
   readonly openTarget: SubagentThreadTarget | null;
   readonly onOpen: (child: SubagentThreadTarget, title: string) => void;
 }) {
-  const { item, command, described, openTarget } = props;
+  const { item, openTarget } = props;
   const gt = useGT();
   const m = useMessages();
-  const kindLabel = m(KIND_LABELS[item.kind]);
-  const title = !described && command !== undefined ? kindLabel : item.label;
-  const showKindSubtitle = described || command === undefined;
-  const showCommand = command !== undefined && command !== title;
   const row = (
     <View className="flex-row items-center gap-3 border-b border-border py-3.5">
       <SymbolView
@@ -149,15 +130,8 @@ function BackgroundWorkRow(props: {
         type="monochrome"
       />
       <View className="min-w-0 flex-1">
-        <Text className="font-t3-medium text-sm text-foreground">{title}</Text>
-        {showKindSubtitle ? (
-          <Text className="text-xs text-foreground-muted">{kindLabel}</Text>
-        ) : null}
-        {showCommand ? (
-          <Text selectable className="mt-1 font-mono text-2xs leading-normal text-foreground-muted">
-            {command}
-          </Text>
-        ) : null}
+        <Text className="font-t3-medium text-sm text-foreground">{item.label}</Text>
+        <Text className="text-xs text-foreground-muted">{m(KIND_LABELS[item.kind])}</Text>
       </View>
       {openTarget === null ? null : (
         <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-subtle" />
