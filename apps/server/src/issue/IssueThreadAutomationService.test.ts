@@ -105,6 +105,7 @@ function setup(
 ) {
   const state = {
     revision: 1,
+    organizationRevision: 0,
     autoSettleRevision: 0,
     threads: [thread(links)],
     statuses: new Map<string, ReadonlyArray<{ key: string; stateId: string }>>([
@@ -188,6 +189,7 @@ function setup(
           state.threads.map((item) => ({
             thread: item,
             revision: state.revision,
+            organizationRevision: state.organizationRevision,
             autoSettleRevision: state.autoSettleRevision,
           })),
         ),
@@ -277,9 +279,11 @@ describe("IssueThreadAutomationService", () => {
         yield* automation.sweep;
         expect(actions(state.commands)).toEqual(["settle"]);
         expect(yield* refreshes("eng-1")).toBe(1);
-        // The user un-settles the thread by hand.
-        state.revision++;
+        // The status changes before the user's choice is made, all between two sweeps.
+        state.statuses.set("team-a", [{ key: "ENG-1", stateId: "waiting" }]);
+        state.organizationRevision = ++state.revision;
         yield* automation.sweep;
+        expect(actions(state.commands)).toEqual(["settle"]);
       }).pipe(Effect.provide(service));
       yield* Effect.gen(function* () {
         const automation = yield* Automation.IssueThreadAutomationService;
@@ -288,6 +292,8 @@ describe("IssueThreadAutomationService", () => {
         state.statuses.set("team-a", [{ key: "ENG-1", stateId: "resolved" }]);
         yield* automation.sweep;
         expect(actions(state.commands)).toEqual(["settle", "settle"]);
+        // The automation's own event advances the apply guard without starting a baseline.
+        state.revision++;
         // An open detail refreshes on an unmapped status too; other issues stay at 0.
         state.statuses.set("team-a", [{ key: "ENG-1", stateId: "unmapped" }]);
         yield* automation.sweep;

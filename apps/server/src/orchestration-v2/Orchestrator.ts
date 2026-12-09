@@ -17409,7 +17409,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           runs.some((run) =>
             ["queued", "preparing", "starting", "running", "waiting"].includes(run.status),
           ) ||
-          runtimeRequests.some((request) => request.status === "pending")
+          runtimeRequests.some((request) => request.status === "pending") ||
+          (yield* hasUnsettledCheckpointCapture(command.threadId))
         ) {
           return yield* waitsForIdle;
         }

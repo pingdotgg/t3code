@@ -15,6 +15,7 @@ const Observation = Schema.Struct({
   threadId: ThreadId,
   /** The rules and links the statuses belong to; a different one starts a new baseline. */
   fingerprint: Schema.String,
+  organizationRevision: Schema.optional(NonNegativeInt),
   statuses: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
   pending: Schema.NullOr(
     Schema.Struct({

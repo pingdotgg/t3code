@@ -1,3 +1,5 @@
+import { ISSUE_AUTOMATION_COMMAND_PREFIX } from "../issue/issueAutomation.ts";
+
 /**
  * A thread being settled, snoozed, pinned, ordered, archived, or relinked, or a message its user
  * sent. Issue status automation reads the newest one's sequence as the thread's revision, so its
@@ -22,3 +24,6 @@ export const THREAD_ORGANIZATION_EVENT_CONDITION = `application_event_version = 
 export const THREAD_AUTO_SETTLE_EVENT_CONDITION = `application_event_version = 2
   AND aggregate_kind = 'thread'
   AND event_type = 'thread.auto-settle-set'`;
+
+export const NON_ISSUE_AUTOMATION_COMMAND_CONDITION = `(command_id IS NULL
+  OR command_id NOT GLOB '${ISSUE_AUTOMATION_COMMAND_PREFIX}*')`;

@@ -184,6 +184,7 @@ function RuleCard({
     Object.keys(mappings).length !== Object.keys(rule.mappings).length ||
     Object.entries(mappings).some(([id, action]) => rule.mappings[id] !== action);
   const locked = !allowed || busy;
+  const canAddStatus = !locked && workflow.data !== null && !otherWorkspace;
   const team = container === "team";
   const buckets: ReadonlyArray<{ readonly action: IssueAutomationAction; readonly label: string }> =
     [
@@ -249,7 +250,11 @@ function RuleCard({
               title={gt`Add a status to ${{ bucket: label }}`}
               actions={
                 unsorted.length > 0
-                  ? unsorted.map((state) => ({ id: state.id, title: state.name }))
+                  ? unsorted.map((state) => ({
+                      id: state.id,
+                      title: state.name,
+                      attributes: { disabled: !canAddStatus },
+                    }))
                   : [
                       {
                         id: "empty",
@@ -259,14 +264,14 @@ function RuleCard({
                     ]
               }
               onPressAction={({ nativeEvent }) => {
-                if (unsorted.some((state) => state.id === nativeEvent.event))
+                if (canAddStatus && unsorted.some((state) => state.id === nativeEvent.event))
                   setMappings((current) => ({ ...current, [nativeEvent.event]: action }));
               }}
             >
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={gt`Add a status to ${{ bucket: label }}`}
-                disabled={locked || workflow.data === null || otherWorkspace}
+                disabled={!canAddStatus}
                 className="min-h-8 min-w-8 items-center justify-center active:opacity-70"
               >
                 <SymbolView name="plus" size={16} tintColorClassName="accent-primary-text" />

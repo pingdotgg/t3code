@@ -39,6 +39,7 @@ import {
   aggregateIssueActions,
   automationFingerprint,
   changedIssueStatuses,
+  ISSUE_AUTOMATION_COMMAND_PREFIX,
   ISSUE_AUTOMATION_STALE,
 } from "./issueAutomation.ts";
 
@@ -95,7 +96,7 @@ const make = Effect.gen(function* () {
   const retryAt = new Map<string, number>();
   const newCommandId = random.uuidV4().pipe(
     Effect.orDie,
-    Effect.map((id) => CommandId.make(`server:issue-automation:${id}`)),
+    Effect.map((id) => CommandId.make(`${ISSUE_AUTOMATION_COMMAND_PREFIX}${id}`)),
   );
 
   const automationOf = (api: IssueTrackerApi | null | undefined) =>
@@ -284,7 +285,7 @@ const make = Effect.gen(function* () {
       ),
     );
     const candidates = (yield* projections.getIssueAutomationCandidates()).flatMap(
-      ({ thread, revision, autoSettleRevision }) => {
+      ({ thread, revision, organizationRevision, autoSettleRevision }) => {
         // Rules leave a thread with auto-settle off alone; pruning drops any action it waited on.
         if (thread.autoSettleDisabledAt != null) return [];
         const links = rules.flatMap((rule) =>
@@ -292,7 +293,9 @@ const make = Effect.gen(function* () {
             .filter((link) => matches(trackers.get(rule.tracker), rule, link))
             .map((link) => ({ rule, link, key: observationKey(rule, link) })),
         );
-        return links.length === 0 ? [] : [{ thread, revision, autoSettleRevision, links }];
+        return links.length === 0
+          ? []
+          : [{ thread, revision, organizationRevision, autoSettleRevision, links }];
       },
     );
     const previous = yield* observations.list;
@@ -316,7 +319,13 @@ const make = Effect.gen(function* () {
       );
     }
     const refreshed = new Set<string>();
-    for (const { thread, revision, autoSettleRevision, links } of candidates) {
+    for (const {
+      thread,
+      revision,
+      organizationRevision,
+      autoSettleRevision,
+      links,
+    } of candidates) {
       const batchOf = (rule: IssueAutomationRule) => batches.get(rule.id) ?? null;
       const old = previous.get(thread.id);
       // A link the read left out is outside the rule's container, unless it was seen there before.
@@ -331,19 +340,24 @@ const make = Effect.gen(function* () {
         links: links.map(({ key, link }) => [key, link.url, link.linkedAt]).sort(),
         ...(autoSettleRevision === 0 ? {} : { autoSettleRevision }),
       });
-      const baseline = old?.fingerprint === fingerprint ? old : undefined;
+      const previousRead = old?.fingerprint === fingerprint ? old : undefined;
+      // Trackers give us current statuses, so a sweep cannot order a change against a manual move.
+      const baseline =
+        (previousRead?.organizationRevision ?? 0) === organizationRevision
+          ? previousRead
+          : undefined;
       const statuses = Object.fromEntries(
         eligible.map(({ rule, link, key }) => [
           key,
           batchOf(rule)?.get(link.key.toUpperCase()) ?? baseline?.statuses[key] ?? null,
         ]),
       );
-      const changed = changedIssueStatuses(baseline?.statuses ?? null, statuses);
+      const changed = changedIssueStatuses(previousRead?.statuses ?? null, statuses);
       if (changed) {
         // An open issue detail reads the status again, whether or not a rule maps it.
         for (const { rule, link, key } of eligible) {
           const id = refreshKey(rule.tracker, link.key);
-          const before = baseline?.statuses[key];
+          const before = previousRead?.statuses[key];
           if (refreshed.has(id) || before == null || statuses[key] == null) continue;
           if (before === statuses[key]) continue;
           refreshed.add(id);
@@ -366,7 +380,7 @@ const make = Effect.gen(function* () {
       const action = aggregateIssueActions(actions);
       const unknown = actions.includes(null);
       let pending = baseline?.pending ?? null;
-      if (changed) {
+      if (changed && baseline !== undefined) {
         pending =
           action === "unchanged" && !unknown
             ? null
@@ -380,6 +394,7 @@ const make = Effect.gen(function* () {
       const observation: Observations.Observation = {
         threadId: thread.id,
         fingerprint,
+        organizationRevision,
         statuses,
         pending,
       };

@@ -3,6 +3,7 @@ import * as NodeSqlite from "node:sqlite";
 import { assert, it } from "@effect/vitest";
 import {
   INDEFINITE_SNOOZE_UNTIL,
+  CheckpointScopeId,
   CommandId,
   MessageId,
   EventId,
@@ -308,6 +309,75 @@ it.effect("issue automation waits for a preparing run, then applies under a new 
     });
     assert.isNotNull((yield* projections.getThread(threadId)).snoozedAt);
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each(["snooze", "settle"] as const)(
+  "issue automation waits for checkpoint capture before %s",
+  (action) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make("thread:automation-capture");
+      yield* createThread(threadId);
+      yield* queueUserMessage(threadId, "automation:capture-run");
+      const run = (yield* projections.getThreadProjection(threadId)).runs[0]!;
+      const now = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          {
+            type: "run.updated",
+            id: EventId.make("event:automation:run-completed"),
+            threadId,
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: {
+              ...run,
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+            },
+          },
+        ],
+      });
+      yield* outbox.enqueue([
+        {
+          id: `effect:checkpoint.capture:${run.id}`,
+          commandId: CommandId.make("automation:capture"),
+          threadId,
+          request: {
+            type: "checkpoint.capture",
+            runId: run.id,
+            scopeId: CheckpointScopeId.make("scope:automation"),
+          },
+        },
+      ]);
+      const command = {
+        type: "thread.issue-automation.apply" as const,
+        commandId: CommandId.make("automation:capture-pending"),
+        threadId,
+        action,
+        expectedRevision: yield* projections.getIssueAutomationRevision(threadId),
+        rulesFingerprint: automationFingerprint([]),
+      };
+      const error = yield* orchestrator.dispatch(command).pipe(Effect.flip);
+      assert.equal(
+        error._tag === "OrchestratorDispatchError" && error.cause,
+        ISSUE_AUTOMATION_WAITS_FOR_IDLE,
+      );
+      yield* outbox.cancelUnsettled({
+        threadId,
+        effectTypes: ["checkpoint.capture"],
+        reason: "test lane cleared",
+      });
+      yield* orchestrator.dispatch({
+        ...command,
+        commandId: CommandId.make("automation:capture-finished"),
+      });
+      const thread = yield* projections.getThread(threadId);
+      assert.isNotNull(action === "snooze" ? thread.snoozedAt : thread.settledAt);
+    }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect.each(

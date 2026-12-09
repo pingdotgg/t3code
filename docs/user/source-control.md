@@ -81,9 +81,9 @@ supported tracker. Rules read statuses through the first Linear account you conn
 cover the teams in its workspace.
 
 The server checks linked issues about once a minute while it runs, with or without a client
-open. Only a status change counts: the first check after you save a rule records the current
-statuses, and a thread you organize by hand stays that way until one of its issues moves again. A
-thread wakes when any linked issue maps to **Wake**. Short of that, it stays as it is while any
+open. The first check after you save a rule or organize a thread by hand records the current
+statuses. Status changes picked up by later checks can move the thread. A thread wakes when any
+linked issue maps to **Wake**. Short of that, it stays as it is while any
 linked issue has a status in no bucket, could not be read, or belongs to a team without a rule;
 it settles only when all of them map to **Settle**, and otherwise snoozes. A rule snoozes a thread
 indefinitely. The thread shows **∞** in the Snoozed list until a status change, **Wake thread**,

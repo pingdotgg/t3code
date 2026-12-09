@@ -15,6 +15,7 @@ import {
 } from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import {
+  NON_ISSUE_AUTOMATION_COMMAND_CONDITION,
   THREAD_AUTO_SETTLE_EVENT_CONDITION,
   THREAD_ORGANIZATION_EVENT_CONDITION,
 } from "./threadOrganizationEvent.ts";
@@ -185,6 +186,14 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                 WHERE stream_id = event.stream_id
                   AND ${sql.literal(THREAD_ORGANIZATION_EVENT_CONDITION)}
               ) THEN 0
+              WHEN ${sql.literal(THREAD_ORGANIZATION_EVENT_CONDITION)}
+                AND ${sql.literal(NON_ISSUE_AUTOMATION_COMMAND_CONDITION)} AND event.sequence = (
+                  SELECT MAX(sequence) FROM orchestration_events
+                    INDEXED BY idx_orchestration_events_thread_organization
+                  WHERE stream_id = event.stream_id
+                    AND ${sql.literal(THREAD_ORGANIZATION_EVENT_CONDITION)}
+                    AND ${sql.literal(NON_ISSUE_AUTOMATION_COMMAND_CONDITION)}
+                ) THEN 0
               WHEN event.event_type = 'thread.auto-settle-set' AND event.sequence = (
                 SELECT MAX(sequence) FROM orchestration_events
                   INDEXED BY idx_orchestration_events_thread_auto_settle

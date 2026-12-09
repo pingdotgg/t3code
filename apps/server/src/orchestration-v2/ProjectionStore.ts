@@ -123,6 +123,7 @@ import {
 import { readableSearchText } from "./messageSearchIndex.ts";
 import { ISSUE_AUTOMATION_CANDIDATE_CONDITION } from "../issue/issueAutomation.ts";
 import {
+  NON_ISSUE_AUTOMATION_COMMAND_CONDITION,
   THREAD_AUTO_SETTLE_EVENT_CONDITION,
   THREAD_ORGANIZATION_EVENT_CONDITION,
 } from "./threadOrganizationEvent.ts";
@@ -822,6 +823,7 @@ export interface ProjectionStoreV2Shape {
     ReadonlyArray<{
       readonly thread: OrchestrationV2AppThread;
       readonly revision: number;
+      readonly organizationRevision: number;
       readonly autoSettleRevision: number;
     }>,
     ProjectionStoreV2Error
@@ -11158,10 +11160,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     // Event pruning keeps this row, so a revision never goes back to one a waiting action
     // recorded. Without the hint, SQLite walks every event of the thread.
-    const issueAutomationRevision = (threadId: Statement.Fragment) => sql`(
+    const issueAutomationRevision = (
+      threadId: Statement.Fragment,
+      excludeAutomation = false,
+    ) => sql`(
       SELECT COALESCE(MAX(sequence), 0) FROM orchestration_events
         INDEXED BY idx_orchestration_events_thread_organization
       WHERE stream_id = ${threadId} AND ${sql.literal(THREAD_ORGANIZATION_EVENT_CONDITION)}
+        ${excludeAutomation ? sql`AND ${sql.literal(NON_ISSUE_AUTOMATION_COMMAND_CONDITION)}` : sql``}
     )`;
     const autoSettleRevision = (threadId: Statement.Fragment) => sql`(
       SELECT COALESCE(MAX(sequence), 0) FROM orchestration_events
@@ -11181,10 +11187,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         sql<{
           readonly payload_json: string;
           readonly revision: number;
+          readonly organization_revision: number;
           readonly auto_settle_revision: number;
         }>`
           SELECT t.payload_json,
             ${issueAutomationRevision(sql.literal("t.thread_id"))} AS revision,
+            ${issueAutomationRevision(sql.literal("t.thread_id"), true)} AS organization_revision,
             ${autoSettleRevision(sql.literal("t.thread_id"))} AS auto_settle_revision
           FROM orchestration_v2_projection_threads t
           WHERE ${sql.literal(ISSUE_AUTOMATION_CANDIDATE_CONDITION)}
@@ -11195,6 +11203,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 Effect.map((thread) => ({
                   thread,
                   revision: Math.max(row.revision, row.auto_settle_revision),
+                  organizationRevision: row.organization_revision,
                   autoSettleRevision: row.auto_settle_revision,
                 })),
               ),

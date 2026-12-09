@@ -7,6 +7,7 @@ export type IssueAutomationDecision = IssueAutomationAction | "unchanged";
 /** Why the orchestrator refuses an action, matched by the service to keep it waiting. */
 export const ISSUE_AUTOMATION_WAITS_FOR_IDLE = "Issue automation waits for an idle thread.";
 export const ISSUE_AUTOMATION_STALE = "Issue automation snapshot is stale.";
+export const ISSUE_AUTOMATION_COMMAND_PREFIX = "server:issue-automation:";
 
 /**
  * One action for a thread from its linked issues: any wake wins, every issue must settle for the

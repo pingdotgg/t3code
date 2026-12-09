@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import {
+  CommandId,
   EventId,
   MessageId,
   NodeId,
@@ -23,6 +24,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 
+import { ISSUE_AUTOMATION_COMMAND_PREFIX } from "../issue/issueAutomation.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
@@ -88,7 +90,7 @@ function threadCreated(thread: OrchestrationV2AppThread, now: DateTime.Utc) {
 function threadOrganized(
   thread: OrchestrationV2AppThread,
   now: DateTime.Utc,
-  type: "thread.pinned" | "thread.unpinned",
+  type: "thread.pinned" | "thread.unpinned" | "thread.snoozed",
 ) {
   return {
     id: EventId.make(`event:prune:${type}`),
@@ -298,6 +300,10 @@ it.effect("prunes events the projections cover once the retained day has passed"
         threadOrganized(thread, now, "thread.unpinned"),
       ],
     });
+    yield* sink.write({
+      commandId: CommandId.make(`${ISSUE_AUTOMATION_COMMAND_PREFIX}prune`),
+      events: [threadOrganized(thread, now, "thread.snoozed")],
+    });
     for (const revision of [0, 1, 2]) {
       yield* sink.write({ events: [itemEvent(threadId, now, itemSpecs[0], revision)] });
     }
@@ -321,11 +327,12 @@ it.effect("prunes events the projections cover once the retained day has passed"
     yield* TestClock.adjust("1 hour");
     assert.equal((yield* maintenance.pruneEventStore()).deletedEventCount, 6);
 
-    // Issue automation uses the latest organizing event and the latest auto-settle setting.
+    // Issue automation also needs the last organizing event that it did not apply itself.
     assert.deepEqual(yield* remainingEventIds(threadId), [
       "event:turn-item-compaction:thread",
       "event:prune:thread.auto-settle-set:false",
       "event:prune:thread.unpinned",
+      "event:prune:thread.snoozed",
       "event:turn-item-compaction:subagent:0",
       "event:turn-item-compaction:subagent-item:0",
       "event:prune:run-running",
