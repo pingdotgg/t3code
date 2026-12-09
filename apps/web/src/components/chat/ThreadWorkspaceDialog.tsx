@@ -3,7 +3,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { ProjectId, ScopedThreadRef } from "@t3tools/contracts";
-import { foldLatinDiacritics } from "@t3tools/shared/path";
+import { foldSearchText } from "@t3tools/shared/path";
 import { T, useGT } from "gt-react";
 import { FolderXIcon, SearchIcon } from "lucide-react";
 import { useRef, useState } from "react";
@@ -96,13 +96,6 @@ export function ThreadWorkspaceDialogHost() {
   return request === null ? null : (
     <ThreadWorkspaceDialog key={request.thread.threadId + request.mode} request={request} />
   );
-}
-
-function foldSearchText(text: string) {
-  return text
-    .toLowerCase()
-    .normalize("NFC")
-    .replace(/\p{Script=Latin}\p{M}*/gu, (letter) => foldLatinDiacritics(letter));
 }
 
 function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceDialogRequest }) {
