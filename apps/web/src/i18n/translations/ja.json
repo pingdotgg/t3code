@@ -22312,5 +22312,8 @@
   "5d17cc8341b19ee1": "スレッドのリンク",
   "1d0c0c1419decff5": "ピン留め",
   "aefb74928bd5de6a": "対応済みにする",
-  "4412f47232ce48f8": "引き継ぐ"
+  "4412f47232ce48f8": "引き継ぐ",
+  "94f50e8b010fc2a3": ["Search ", ["scope"], "s"],
+  "8339fc19b56baaaa": ["Search ", ["scope"], "s…"],
+  "5f409011b22ab0f1": [["count"], " more, keep typing to narrow."]
 }
