@@ -154,6 +154,7 @@ function layerTest(input?: {
           release: () => Effect.succeed(true),
           provision: () =>
             Effect.succeed({
+              allocationId: "00000000-0000-4000-8000-0000000000b1",
               endpoint: {
                 httpBaseUrl: "https://managed.example.test/",
                 wsBaseUrl: "wss://managed.example.test/ws",
@@ -391,6 +392,89 @@ describe("EnvironmentLinker", () => {
       );
     },
   );
+
+  it.effect("removes only its own allocation when a removal fences its refresh", () => {
+    const deprovisioned: Array<string> = [];
+    let lookups = 0;
+    let current = "00000000-0000-4000-8000-0000000000b1";
+    let stillActive = false;
+    return Effect.gen(function* () {
+      const linker = yield* EnvironmentLinker.EnvironmentLinker;
+      const refresh = Effect.gen(function* () {
+        lookups = 0;
+        const { request } = yield* makeRequest;
+        const failure = yield* linker
+          .link({ userId: "user_123", request: { ...request, managedTunnelsEnabled: true } })
+          .pipe(Effect.flip);
+        expect(failure._tag).toBe("EnvironmentLinkUpsertPersistenceError");
+      });
+      yield* refresh;
+      expect(deprovisioned).toEqual(["00000000-0000-4000-8000-0000000000b1"]);
+
+      // A concurrent new link already holds a different allocation: leave it alone.
+      current = "00000000-0000-4000-8000-0000000000b2";
+      yield* refresh;
+      expect(deprovisioned).toHaveLength(1);
+
+      // Any other upsert failure leaves the active registration's allocation alone.
+      current = "00000000-0000-4000-8000-0000000000b1";
+      stillActive = true;
+      yield* refresh;
+      expect(deprovisioned).toHaveLength(1);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          // The refresh saw the registration; the removal had revoked it by the fenced upsert.
+          getForUser: () =>
+            Effect.succeed(
+              lookups++ === 0 || stillActive
+                ? {
+                    environmentId:
+                      "env-link-test" as RelayEnvironmentLinkProofPayload["environmentId"],
+                    label: "Link Test Environment",
+                    endpoint: {
+                      httpBaseUrl: "https://env.example.test/",
+                      wsBaseUrl: "wss://env.example.test/",
+                      providerKind: "manual" as const,
+                    },
+                    environmentPublicKey: environmentKeyPair.publicKey.trim(),
+                    linkedAt: "2026-01-01T00:00:00.000Z",
+                    registrationId: "00000000-0000-4000-8000-0000000000a1",
+                  }
+                : null,
+            ),
+          upsert: (input) =>
+            Effect.fail(
+              new EnvironmentLinks.EnvironmentLinkUpsertPersistenceError({
+                userId: input.userId,
+                environmentId: input.proof.environmentId,
+                cause: "observed registration is no longer active",
+              }),
+            ),
+          prepareDeprovision: (input) =>
+            Effect.succeed({
+              ...input,
+              allocationId: current,
+              hostname: "managed.example.test",
+              tunnelId: "tunnel-1",
+              tunnelName: "managed",
+              dnsRecordId: null,
+              readyAt: null,
+              origin: null,
+              updatedAt: "2026-01-01T00:00:00.000Z",
+              generation: 1,
+              tunnelReleasedAt: null,
+            }),
+          deprovision: (input) =>
+            Effect.sync(() => {
+              expect(input.forceDisconnect).toBe(true);
+              deprovisioned.push(input.target?.allocationId ?? "none");
+              return true;
+            }),
+        }),
+      ),
+    );
+  });
 
   it.effect("rejects replayed JWT ids", () =>
     Effect.gen(function* () {

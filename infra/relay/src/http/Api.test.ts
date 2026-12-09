@@ -720,6 +720,7 @@ describe("relay managed tunnel recovery", () => {
             getForUser: () => Effect.succeed(linkedEnvironmentRecord),
             provision: () =>
               Effect.succeed({
+                allocationId: "00000000-0000-4000-8000-0000000000b1",
                 endpoint: linkedEnvironmentRecord.endpoint,
                 runtime,
               }),
@@ -759,6 +760,7 @@ describe("relay managed tunnel recovery", () => {
               Effect.sync(() => {
                 provisioned = true;
                 return {
+                  allocationId: "00000000-0000-4000-8000-0000000000b1",
                   endpoint: linkedEnvironmentRecord.endpoint,
                   runtime: { providerKind: "cloudflare_tunnel", connectorToken: "token" },
                 };
@@ -917,6 +919,16 @@ describe("relay environment registration removal", () => {
   const environmentId = "environment-1";
   const key = { userId, environmentId };
   const endpointKey = "0123456789abcdef";
+  const linkRow = (forUserId: string, environmentPublicKey: string) => ({
+    userId: forUserId,
+    environmentId,
+    environmentPublicKey,
+    endpointHttpBaseUrl: "https://environment-1.example.test/",
+    endpointWsBaseUrl: "wss://environment-1.example.test/ws",
+    endpointProviderKind: "cloudflare_tunnel",
+    createdAt: "2026-07-28T00:00:00.000Z",
+    updatedAt: "2026-07-28T00:00:00.000Z",
+  });
 
   // Real links, credentials and allocations on Postgres; only Cloudflare teardown is faked, using
   // the same fenced claim the real provider takes.
@@ -925,7 +937,12 @@ describe("relay environment registration removal", () => {
     const { db, layer } = yield* makePgliteRelayDb;
     const teardowns: Array<{ readonly tunnelId: string | null; readonly forced: boolean }> = [];
     const clears: Array<{ readonly endpointKey: string; readonly receivedThrough?: string }> = [];
-    const state = { teardownFails: false };
+    const state = {
+      clearFails: false,
+      teardownFails: false,
+      // Runs between reading the allocation and claiming it, like a concurrent provisioning write.
+      beforeClaim: Effect.void,
+    };
     const layerStores = Layer.mergeAll(
       EnvironmentLinks.layer,
       EnvironmentCredentials.layer.pipe(Layer.provide(NodeCryptoLayer.layer)),
@@ -950,6 +967,8 @@ describe("relay environment registration removal", () => {
           deprovision: Effect.fnUntraced(function* (input) {
             const target = input.target ?? null;
             if (target === null) return true;
+            yield* state.beforeClaim;
+            state.beforeClaim = Effect.void;
             const generation = yield* allocations
               .claimDeprovision({
                 ...input,
@@ -972,7 +991,16 @@ describe("relay environment registration removal", () => {
         layerStores,
         layerProvider,
         Layer.mock(HookInbox.HookInbox, {
-          clear: (input) => Effect.sync(() => void clears.push(input)),
+          clear: (input) =>
+            state.clearFails
+              ? Effect.fail(
+                  new HookInbox.HookInboxError({
+                    operation: "clear",
+                    endpointKey: input.endpointKey,
+                    cause: new Error("unavailable"),
+                  }),
+                )
+              : Effect.sync(() => void clears.push(input)),
         }),
       ),
     );
@@ -1040,16 +1068,6 @@ describe("relay environment registration removal", () => {
     () =>
       Effect.gen(function* () {
         const h = yield* makeHarness;
-        const linkRow = (forUserId: string, environmentPublicKey: string) => ({
-          userId: forUserId,
-          environmentId,
-          environmentPublicKey,
-          endpointHttpBaseUrl: "https://environment-1.example.test/",
-          endpointWsBaseUrl: "wss://environment-1.example.test/ws",
-          endpointProviderKind: "cloudflare_tunnel",
-          createdAt: "2026-07-28T00:00:00.000Z",
-          updatedAt: "2026-07-28T00:00:00.000Z",
-        });
         yield* Effect.promise(() =>
           h.db
             .insert(relayEnvironmentLinks)
@@ -1067,16 +1085,25 @@ describe("relay environment registration removal", () => {
         expect((yield* h.registration).revokedAt).toBeNull();
         expect(h.teardowns).toEqual([]);
 
-        h.state.teardownFails = true;
+        // A failed inbox clear keeps the allocation, whose tunnel name the retry needs.
+        h.state.clearFails = true;
         yield* TestClock.adjust("1 minute");
         expect(yield* h.remove(r1)).toBe("revoked_teardown_incomplete");
         const revoked = yield* h.registration;
         expect(revoked).toMatchObject({ cleanupAllocationId: first.allocationId });
         expect(yield* h.activeCredentials).toBe(0);
-        expect(h.clears).toEqual([{ endpointKey, receivedThrough: revoked.revokedAt }]);
+        expect(h.teardowns).toEqual([]);
+        expect(yield* h.allocationIds).toEqual([first.allocationId]);
+
+        h.state.clearFails = false;
+        h.state.teardownFails = true;
+        expect(yield* h.remove(r1)).toBe("revoked_teardown_incomplete");
+        const bounded = { endpointKey, receivedThrough: revoked.revokedAt };
+        expect(h.clears).toEqual([bounded]);
 
         h.state.teardownFails = false;
         expect(yield* h.remove(r1)).toBe("revoked");
+        expect(h.clears).toEqual([bounded, bounded]);
         expect(h.teardowns).toEqual([
           { tunnelId: "tunnel-1", forced: true },
           { tunnelId: "tunnel-1", forced: true },
@@ -1094,7 +1121,9 @@ describe("relay environment registration removal", () => {
             generation: second.generation,
           }),
         ).toBeNull();
+        const before = { clears: h.clears.length, teardowns: h.teardowns.length };
         expect(yield* h.remove(r1)).toBe("revoked");
+        expect({ clears: h.clears.length, teardowns: h.teardowns.length }).toEqual(before);
         yield* Effect.promise(() =>
           h.db
             .update(relayEnvironmentLinks)
@@ -1128,6 +1157,27 @@ describe("relay environment registration removal", () => {
         expect(yield* h.remove(r1)).toBe("already_absent");
         expect((yield* h.otherAccountLink).revokedAt).toBeNull();
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("finishes on retry when a concurrent refresh moves the allocation's generation", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness;
+      yield* Effect.promise(() =>
+        h.db.insert(relayEnvironmentLinks).values(linkRow(userId, "key-1")),
+      );
+      yield* h.reserveAllocation("tunnel-1");
+      h.state.beforeClaim = Effect.promise(() =>
+        h.db
+          .update(relayManagedEndpointAllocations)
+          .set({ generation: sql`${relayManagedEndpointAllocations.generation} + 1` }),
+      ).pipe(Effect.asVoid);
+      const r1 = (yield* h.registration).registrationId;
+      expect(yield* h.remove(r1)).toBe("revoked_teardown_incomplete");
+      expect(h.teardowns).toEqual([]);
+      expect(yield* h.remove(r1)).toBe("revoked");
+      expect(h.teardowns).toEqual([{ tunnelId: "tunnel-1", forced: true }]);
+      expect(yield* h.allocationIds).toEqual([]);
+    }).pipe(Effect.scoped),
   );
 });
 

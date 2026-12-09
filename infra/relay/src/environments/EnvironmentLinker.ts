@@ -362,6 +362,23 @@ const make = Effect.gen(function* () {
           stage: "validate_endpoint",
         });
       }
+      // A removal that wins the upsert fence may predate this attempt's allocation and so not own
+      // it. Remove only the allocation this attempt provisioned, and only if the link is gone.
+      const dropOrphanedAllocation = Effect.gen(function* () {
+        if (existing === null || provisioned === null) return;
+        const key = { userId: input.userId, environmentId: verified.environmentId };
+        if ((yield* links.getForUser(key))?.registrationId === existing.registrationId) return;
+        const target = yield* managedEndpointProvider.prepareDeprovision(key);
+        if (target?.allocationId !== provisioned.allocationId) return;
+        yield* managedEndpointProvider.deprovision({ ...key, target, forceDisconnect: true });
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Could not remove a refresh's orphaned allocation", {
+            environmentId: verified.environmentId,
+            errorTag: error._tag,
+          }),
+        ),
+      );
       const environmentCredential = yield* transactions
         .withTransaction(
           links
@@ -390,6 +407,7 @@ const make = Effect.gen(function* () {
                 })
               : cause,
           ),
+          Effect.tapError(() => dropOrphanedAllocation),
         );
       return {
         environmentId: verified.environmentId,

@@ -31,6 +31,17 @@ export interface EnvironmentRegistrationState {
 // must not reach a uuid cast.
 const REGISTRATION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 
+// The allocation of the link row being revoked, recorded so cleanup can remove only that one.
+const revokedLinkAllocationId = sql`(${new QueryBuilder()
+  .select({ allocationId: relayManagedEndpointAllocations.allocationId })
+  .from(relayManagedEndpointAllocations)
+  .where(
+    and(
+      eq(relayManagedEndpointAllocations.userId, relayEnvironmentLinks.userId),
+      eq(relayManagedEndpointAllocations.environmentId, relayEnvironmentLinks.environmentId),
+    ),
+  )})`;
+
 export interface AgentAwarenessDeliveryUserRecord {
   readonly userId: string;
   readonly notificationsEnabled: boolean;
@@ -293,7 +304,7 @@ const make = Effect.gen(function* () {
             }
             yield* db
               .update(relayEnvironmentLinks)
-              .set({ revokedAt: now, updatedAt: now })
+              .set({ revokedAt: now, updatedAt: now, cleanupAllocationId: revokedLinkAllocationId })
               .where(
                 and(
                   eq(relayEnvironmentLinks.environmentId, environmentId),
@@ -602,15 +613,7 @@ const make = Effect.gen(function* () {
         .set({
           revokedAt,
           updatedAt: revokedAt,
-          cleanupAllocationId: sql`(${new QueryBuilder()
-            .select({ allocationId: relayManagedEndpointAllocations.allocationId })
-            .from(relayManagedEndpointAllocations)
-            .where(
-              and(
-                eq(relayManagedEndpointAllocations.userId, input.userId),
-                eq(relayManagedEndpointAllocations.environmentId, input.environmentId),
-              ),
-            )})`,
+          cleanupAllocationId: revokedLinkAllocationId,
         })
         .where(
           and(

@@ -109,6 +109,27 @@ describe("HookInboxStore", () => {
     ),
   );
 
+  it.effect("schedules the next run when a bounded clear drops the request being sent", () =>
+    withInbox(
+      Effect.gen(function* () {
+        const removed = yield* hook("removed-registration");
+        yield* HookInboxStore.hold(removed, BASE_URL);
+        yield* TestClock.adjust("1 second");
+        yield* HookInboxStore.hold(yield* hook("later-registration"), BASE_URL);
+        const now = yield* Clock.currentTimeMillis;
+        const clearing = (_baseUrl: string, held: HookInboxStore.HeldHook) =>
+          HookInboxStore.clearThrough(removed.receivedAt).pipe(
+            Effect.orDie,
+            Effect.as(held.id === removed.id ? ("unreachable" as const) : ("delivered" as const)),
+          );
+        expect(yield* HookInboxStore.deliverDue(clearing)).toBe(now);
+        const { sent, send } = deliverer(() => "delivered");
+        expect(yield* HookInboxStore.deliverDue(send)).toBeNull();
+        expect(sent.map((entry) => entry.hook.id)).toEqual(["later-registration"]);
+      }),
+    ),
+  );
+
   it.effect("refuses requests past the per-hook cap", () =>
     withInbox(
       Effect.gen(function* () {

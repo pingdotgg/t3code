@@ -61,9 +61,9 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   record (so the environment shows offline rather than unauthorized). Client-installed links and
   update handoffs retain the tunnel across shutdown so updates do not pay DNS/routing propagation
   delay.
-- Every allocation mutation bumps its `generation`, and a re-reserved allocation gets a new
-  identity, so release, reclamation, and teardown claims never delete a tunnel reused by a
-  concurrent restart or relink
+- Every allocation mutation bumps its `generation`, and an allocation that is deleted and
+  reserved again gets a new identity, so release, reclamation, and teardown claims never delete a
+  tunnel reused by a concurrent restart or relink
   ([`ManagedEndpointProvider.ts`](../../infra/relay/src/environments/ManagedEndpointProvider.ts)).
   Each account enrollment has a registration id that refreshes keep and re-adding replaces. Removal
   names that id: it revokes only if the registration is still active, commits revocation before

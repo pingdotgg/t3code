@@ -291,6 +291,11 @@ export const deliverDue = Effect.fn("HookInboxStore.deliverDue")(function* <R>(
     sql<{ readonly seq: number }>`SELECT seq FROM held_hooks WHERE seq = ${seq}`.pipe(
       Effect.map((rows) => rows.length > 0),
     );
+  // A bounded clear can leave newer requests behind; they need the next run scheduled.
+  const afterClear = Effect.gen(function* () {
+    yield* annotateRun("cleared");
+    return (yield* hasPending) ? yield* Clock.currentTimeMillis : null;
+  });
   // Exhaust non-busy requests before stopping so busy hooks cannot hide others' backlog.
   pages: while (batch.length > 0) {
     for (const row of batch) {
@@ -298,10 +303,7 @@ export const deliverDue = Effect.fn("HookInboxStore.deliverDue")(function* <R>(
 
       if (busyHooks.has(row.hook_key)) continue;
       // Clear can discard this prefetched page while an upstream send is in flight.
-      if (!(yield* stillHeld(row.seq))) {
-        yield* annotateRun("cleared");
-        return null;
-      }
+      if (!(yield* stillHeld(row.seq))) return yield* afterClear;
       const headers = decodeHeaders(row.headers);
       if (Option.isNone(headers)) {
         yield* sql`DELETE FROM held_hooks WHERE id = ${row.id}`;
@@ -320,11 +322,8 @@ export const deliverDue = Effect.fn("HookInboxStore.deliverDue")(function* <R>(
         headers: headers.value,
         body: row.body,
       });
-      // A cleared request must neither advance this run nor schedule a retry.
-      if (!(yield* stillHeld(row.seq))) {
-        yield* annotateRun("cleared");
-        return null;
-      }
+      // A cleared request must neither advance this run nor count as a failure.
+      if (!(yield* stillHeld(row.seq))) return yield* afterClear;
       if (outcome === "unreachable") {
         failures = yield* countFailure;
         yield* annotateRun("unreachable");

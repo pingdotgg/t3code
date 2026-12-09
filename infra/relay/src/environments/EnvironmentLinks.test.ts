@@ -62,8 +62,40 @@ describe("EnvironmentLinks", () => {
           Effect.provide(EnvironmentLinks.layer.pipe(Layer.provide(layer))),
         );
         const key = { userId: "user-1", environmentId };
+        const allocationFor = (userId: string) =>
+          Effect.promise(() =>
+            db
+              .insert(relayManagedEndpointAllocations)
+              .values({
+                userId,
+                environmentId,
+                hostname: `${userId}.example.test`,
+                tunnelName: `${userId}-tunnel`,
+                createdAt: "2026-06-01T00:00:00.000Z",
+                updatedAt: "2026-06-01T00:00:00.000Z",
+              })
+              .returning(),
+          ).pipe(Effect.map(([row]) => row!));
+        // Another account holds the same proven environment until this account links it.
+        yield* Effect.promise(() =>
+          db.insert(relayEnvironmentLinks).values({
+            userId: "user-2",
+            environmentId,
+            environmentPublicKey: proof.environmentPublicKey,
+            endpointHttpBaseUrl: proof.endpoint.httpBaseUrl,
+            endpointWsBaseUrl: proof.endpoint.wsBaseUrl,
+            endpointProviderKind: "cloudflare_tunnel",
+            createdAt: "2026-06-01T00:00:00.000Z",
+            updatedAt: "2026-06-01T00:00:00.000Z",
+          }),
+        );
+        const otherAllocation = yield* allocationFor("user-2");
+        const allocation = yield* allocationFor("user-1");
 
         yield* links.upsert(linkInput(null));
+        expect(
+          yield* links.getRegistrationState({ userId: "user-2", environmentId }),
+        ).toMatchObject({ cleanupAllocationId: otherAllocation.allocationId });
         const first = yield* links.getForUser(key);
         expect(first?.registrationId).toMatch(/^[0-9a-f-]{36}$/u);
         expect((yield* links.listForUser({ userId: "user-1" }))[0]?.registrationId).toBe(
@@ -76,19 +108,6 @@ describe("EnvironmentLinks", () => {
         expect(refreshed?.registrationId).toBe(first?.registrationId);
         expect(refreshed?.linkedAt).toBe(first?.linkedAt);
 
-        const [allocation] = yield* Effect.promise(() =>
-          db
-            .insert(relayManagedEndpointAllocations)
-            .values({
-              userId: "user-1",
-              environmentId,
-              hostname: "env-1.example.test",
-              tunnelName: "env-1-tunnel",
-              createdAt: first!.linkedAt,
-              updatedAt: first!.linkedAt,
-            })
-            .returning(),
-        );
         expect(
           yield* links.revokeForUser({ ...key, registrationId: "not-a-registration-id" }),
         ).toBe(false);
@@ -105,7 +124,7 @@ describe("EnvironmentLinks", () => {
         const revoked = yield* links.getRegistrationState(key);
         expect(revoked).toMatchObject({
           registrationId: first?.registrationId,
-          cleanupAllocationId: allocation?.allocationId,
+          cleanupAllocationId: allocation.allocationId,
         });
         expect(revoked?.revokedAt).not.toBeNull();
 
