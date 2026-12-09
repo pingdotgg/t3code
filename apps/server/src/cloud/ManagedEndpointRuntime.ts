@@ -743,12 +743,12 @@ export const make = Effect.gen(function* () {
       const added = index === undefined ? [] : [index];
       const recent = quicOutages.filter((outage) => now - outage.start < QUIC_STALL_WINDOW_MS);
       const newest = recent.at(-1);
-      quicOutages =
-        newest !== undefined && now - newest.start < QUIC_OUTAGE_SPAN_MS
-          ? [...recent.slice(0, -1), { ...newest, indexes: new Set([...newest.indexes, ...added]) }]
-          : registered && quicOutageOpen
-            ? recent
-            : [...recent, { start: now, indexes: new Set(added) }];
+      const joinsNewest =
+        newest !== undefined &&
+        (now - newest.start < QUIC_OUTAGE_SPAN_MS || (registered && quicOutageOpen));
+      quicOutages = joinsNewest
+        ? [...recent.slice(0, -1), { ...newest, indexes: new Set([...newest.indexes, ...added]) }]
+        : [...recent, { start: now, indexes: new Set(added) }];
       quicOutageOpen = true;
       // Before registration only connIndex=0 dials, so each startup outage counts.
       const outages = quicOutages.filter((outage) => !registered || outage.indexes.size >= 2);
