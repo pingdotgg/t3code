@@ -70,6 +70,19 @@ describe("DesktopCustomFrontend", () => {
         for (let i = 0; i < 10; i++) yield* Effect.yieldNow;
 
         assert.strictEqual(yield* Ref.get(reloads), 1);
+
+        yield* realFs.writeFileString(
+          path.join(dist, "index.html"),
+          "<script src=/assets/rebuilt.js>",
+        );
+        yield* Queue.clear(indexChecks);
+        yield* Queue.offer(events, { _tag: "Update", path: path.join(dist, "index.html") });
+        for (let i = 0; i < 10; i++) yield* Effect.yieldNow;
+        yield* TestClock.adjust("1 second");
+        yield* Queue.take(indexChecks);
+        for (let i = 0; i < 10; i++) yield* Effect.yieldNow;
+
+        assert.strictEqual(yield* Ref.get(reloads), 2);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(NodeServices.layer)),
   );
