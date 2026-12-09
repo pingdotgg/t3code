@@ -643,15 +643,22 @@ export function displayLimitWindows(pool: LimitPool) {
     .sort((left, right) => cursorUsageWindowRank(left.id) - cursorUsageWindowRank(right.id));
 }
 
-// Non-Gemini Antigravity windows are opt-in when Gemini windows are also present.
+// Antigravity Claude and GPT windows are opt-in unless hiding them would leave an account empty.
 export function shownLimitWindows(pool: LimitPool, showOtherModels: boolean) {
   const windows = displayLimitWindows(pool);
-  const gemini =
+  const primary =
     pool.driver === "antigravity"
-      ? windows.filter((window) => antigravityWindowGroup(window).rank === 0)
-      : [];
-  const hasOtherModels = gemini.length > 0 && gemini.length < windows.length;
-  return { windows: hasOtherModels && !showOtherModels ? gemini : windows, hasOtherModels };
+      ? windows.filter((window) => antigravityWindowGroup(window).rank !== 1)
+      : windows;
+  const visibleAccounts = new Set(
+    primary.flatMap((window) => window.members.map((member) => member.account.key)),
+  );
+  const hasOtherModels =
+    primary.length < windows.length &&
+    windows.every((window) =>
+      window.members.every((member) => visibleAccounts.has(member.account.key)),
+    );
+  return { windows: hasOtherModels && !showOtherModels ? primary : windows, hasOtherModels };
 }
 
 const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
@@ -669,11 +676,12 @@ function antigravityWindowGroup(window: Pick<ServerProviderUsageWindow, "id" | "
   const label = window.label.trim().toLowerCase();
   const labelGroup = label.match(/^(.+?)(?: · .+| session| weekly)$/)?.[1]?.trim();
   const idPrefix = window.id.match(/^(.+)-[^-]+$/)?.[1]?.toLowerCase();
-  const key =
-    idPrefix ?? (labelGroup !== "antigravity" ? labelGroup : null) ?? window.id.toLowerCase();
+  const idLower = window.id.toLowerCase();
+  const key = idPrefix ?? (labelGroup !== "antigravity" ? labelGroup : null) ?? idLower;
   if (
     idPrefix === "gemini" ||
     idPrefix?.startsWith("gemini-") ||
+    idLower === "gemini" ||
     label === "session" ||
     label === "weekly" ||
     label.startsWith("gemini ") ||
@@ -684,6 +692,7 @@ function antigravityWindowGroup(window: Pick<ServerProviderUsageWindow, "id" | "
   if (
     idPrefix === "3p" ||
     idPrefix?.startsWith("3p-") ||
+    idLower === "3p" ||
     label.startsWith("claude and gpt ") ||
     labelGroup?.includes("claude") ||
     labelGroup?.includes("gpt")
