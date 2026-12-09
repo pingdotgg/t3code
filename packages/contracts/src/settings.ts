@@ -64,13 +64,13 @@ import {
 } from "./providerInstance.ts";
 import { PullRequestMergeMethod } from "./pullRequest.ts";
 import {
-  CloudSpeechCustomBaseUrl,
+  CloudSpeechCustomModel,
+  CloudSpeechCustomUrl,
   CloudSpeechModelId,
   SpeechAcceleration,
   SpeechCorrectionCue,
   SpeechCustomWords,
   SpeechLanguage,
-  SpeechModelId,
   SpeechModelUnloadTimeout,
   SpeechPostProcessingPromptSettings,
 } from "./speech.ts";
@@ -415,7 +415,7 @@ export type VoiceMicrophoneEntry = typeof VoiceMicrophoneEntry.Type;
 /**
  * Where this device sends microphone audio. A cloud grant names the forwarding environment and
  * the provider; an OpenRouter grant also names the exact model, since OpenRouter has no default.
- * A custom endpoint grant names the exact model too: OpenAI-compatible servers have no default.
+ * A custom endpoint grant names the URL it consented to; a later server-side change voids it.
  */
 export const VoiceTranscriptionDestination = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("environment"), environmentId: EnvironmentId }),
@@ -434,8 +434,6 @@ export const VoiceTranscriptionDestination = Schema.Union([
     kind: Schema.Literal("cloud"),
     environmentId: EnvironmentId,
     provider: Schema.Literal("custom"),
-    model: SpeechModelId,
-    /** The base URL this device consented to; a later server-side change voids the grant. */
     endpoint: Schema.String,
   }),
 ]);
@@ -1501,8 +1499,9 @@ export const ServerSettings = Schema.Struct({
       Effect.succeed({ openai: "", xai: "", openrouter: "", elevenlabs: "", custom: "" }),
     ),
   ),
-  /** Base URL of the OpenAI-compatible transcription endpoint, including the version path (e.g. `https://host/v1`). */
-  cloudSpeechCustomBaseUrl: CloudSpeechCustomBaseUrl.pipe(
+  /** The URL custom endpoint dictation posts audio to, e.g. `https://host/v1/audio/transcriptions`. */
+  cloudSpeechCustomUrl: CloudSpeechCustomUrl.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  cloudSpeechCustomModel: CloudSpeechCustomModel.pipe(
     Schema.withDecodingDefault(Effect.succeed("")),
   ),
   speechModelId: Schema.String.pipe(
@@ -2239,7 +2238,8 @@ export const ServerSettingsPatch = Schema.Struct({
       custom: Schema.optionalKey(SettingsSecretValue),
     }),
   ),
-  cloudSpeechCustomBaseUrl: Schema.optionalKey(CloudSpeechCustomBaseUrl),
+  cloudSpeechCustomUrl: Schema.optionalKey(CloudSpeechCustomUrl),
+  cloudSpeechCustomModel: Schema.optionalKey(CloudSpeechCustomModel),
   speechModelId: Schema.optionalKey(Schema.String),
   speechAcceleration: Schema.optionalKey(SpeechAcceleration),
   speechModelUnloadTimeout: Schema.optionalKey(SpeechModelUnloadTimeout),

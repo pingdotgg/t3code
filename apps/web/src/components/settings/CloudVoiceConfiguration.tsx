@@ -16,12 +16,12 @@ import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   CloudSpeechApiKey,
-  CloudSpeechCustomBaseUrl,
+  CloudSpeechCustomModel,
+  CloudSpeechCustomUrl,
   DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
   CLOUD_SPEECH_LABELS,
   CLOUD_SPEECH_PROVIDER_NAMES,
   isSecretReference,
-  SpeechModelId,
   type CloudSpeechModel,
   type CloudSpeechProvider,
   type SecretProviderId,
@@ -81,19 +81,8 @@ export function useCloudRead<A, E>(
   return [useAtomValue(current.atom), useAtomRefresh(current.atom)] as const;
 }
 const isApiKey = Schema.is(CloudSpeechApiKey);
-const isCustomModelId = Schema.is(SpeechModelId);
-const isCustomBaseUrl = Schema.is(CloudSpeechCustomBaseUrl);
-/** The server ignores trailing slashes when it compares the saved URL with the current one. */
-function normalizeEndpoint(value: string) {
-  const trimmed = value.trim();
-  try {
-    const url = new URL(trimmed);
-    url.pathname = url.pathname.replace(/\/+$/, "");
-    return url.href;
-  } catch {
-    return trimmed;
-  }
-}
+const isCustomModel = Schema.is(CloudSpeechCustomModel);
+const isCustomUrl = Schema.is(CloudSpeechCustomUrl);
 type CloudDestination = Extract<VoiceTranscriptionDestination, { kind: "cloud" }>;
 
 /** Chooses the OpenRouter model dictation transcribes with. */
@@ -208,32 +197,31 @@ export function CloudVoiceConfiguration({
   const choice = useAudioChoice();
   const grant = choice === "off" ? null : choice;
   const currentModel =
-    selected &&
-    grant?.destination.kind === "cloud" &&
-    (grant.destination.provider === "openrouter" || grant.destination.provider === "custom")
+    selected && grant?.destination.kind === "cloud" && grant.destination.provider === "openrouter"
       ? grant.destination.model
       : undefined;
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
     label: "custom speech endpoint update",
     reportFailure: false,
   });
-  const savedEndpoint = environment.serverConfig?.settings?.cloudSpeechCustomBaseUrl ?? "";
+  const savedEndpoint = environment.serverConfig?.settings?.cloudSpeechCustomUrl ?? "";
   // Null until edited, so a URL saved elsewhere shows up instead of being overwritten by a draft.
   const [endpointDraft, setEndpointDraft] = useState<string | null>(null);
   const endpoint = endpointDraft ?? savedEndpoint;
-  const endpointChanged =
-    custom && normalizeEndpoint(endpoint) !== normalizeEndpoint(savedEndpoint);
+  const endpointChanged = custom && endpoint.trim() !== savedEndpoint;
   // A custom grant bound to another URL is void, so it must be approved again.
   const active =
     selected &&
     (grant?.destination.kind !== "cloud" ||
       grant.destination.provider !== "custom" ||
       grant.destination.endpoint === savedEndpoint);
-  const endpointReady = !custom || (endpoint.trim() !== "" && isCustomBaseUrl(endpoint.trim()));
+  const endpointReady = !custom || (endpoint.trim() !== "" && isCustomUrl(endpoint.trim()));
+  const savedModel = environment.serverConfig?.settings?.cloudSpeechCustomModel ?? "";
   const [remove, setRemove] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [model, setModel] = useState(currentModel ?? "");
+  const [modelDraft, setModelDraft] = useState<string | null>(null);
+  const model = modelDraft ?? savedModel;
   const saved = AsyncResult.isSuccess(presence) ? presence.value?.[provider] : undefined;
   const existing = environment.serverConfig?.settings?.cloudSpeechCredentials?.[provider];
   const sources =
@@ -265,20 +253,13 @@ export function CloudVoiceConfiguration({
   const connected = canUse && prepared !== null;
   // Fixed providers edit the key only when nothing is saved or the device already uses them.
   const editingKey = canManage && saved !== undefined && (routed || active || !saved);
-  const customModelReady = isCustomModelId(model.trim());
-  const modelChanged = model !== (currentModel ?? "");
+  const customModelReady = isCustomModel(model.trim());
+  const modelChanged = custom && model.trim() !== savedModel;
   const keyReady = draft.trim() ? credential !== undefined : Boolean(saved);
   // The model is chosen in voice settings once OpenRouter is set up; it starts at the default.
   const destination = (): CloudDestination =>
-    custom && customModelReady
-      ? {
-          kind: "cloud",
-          provider: "custom",
-          environmentId: id,
-          model: model.trim(),
-          // The grant must equal the stored URL, which keeps its old spelling when only a slash changed.
-          endpoint: endpointChanged ? endpoint.trim() : savedEndpoint,
-        }
+    custom
+      ? { kind: "cloud", provider: "custom", environmentId: id, endpoint: endpoint.trim() }
       : provider === "openrouter"
         ? {
             kind: "cloud",
@@ -318,7 +299,8 @@ export function CloudVoiceConfiguration({
   // never leaves a saved key pointed at a URL nobody approved.
   const saveCustom = async (
     patch: {
-      cloudSpeechCustomBaseUrl?: string;
+      cloudSpeechCustomUrl?: string;
+      cloudSpeechCustomModel?: string;
       cloudSpeechCredentials?: { custom: SettingsSecretValue };
     },
     commit: (() => void) | null,
@@ -342,23 +324,21 @@ export function CloudVoiceConfiguration({
     }
   };
   const customPatch = () => ({
-    ...(endpointChanged ? { cloudSpeechCustomBaseUrl: endpoint.trim() } : {}),
+    ...(endpointChanged ? { cloudSpeechCustomUrl: endpoint.trim() } : {}),
+    ...(modelChanged ? { cloudSpeechCustomModel: model.trim() } : {}),
     ...(credential !== undefined && keyChanged
       ? { cloudSpeechCredentials: { custom: credential } }
       : {}),
   });
   const submit = async () => {
     if (!canSubmit || busy) return;
-    const grantChanges = !active || modelChanged || endpointChanged;
+    const grantChanges = custom ? !active || endpointChanged : !active || modelChanged;
     // Created before the first await so an Off chosen elsewhere during the save
     // is never overwritten by this submission's commit.
     const commit = grantChanges ? pendingCloudAudioChoice(destination()) : null;
     if (custom) {
       const patch = customPatch();
-      if (
-        patch.cloudSpeechCustomBaseUrl === undefined &&
-        patch.cloudSpeechCredentials === undefined
-      ) {
+      if (Object.keys(patch).length === 0) {
         if (commit) enable();
         close();
         return;
@@ -526,7 +506,7 @@ export function CloudVoiceConfiguration({
                       </Label>
                       <Input
                         id="voice-cloud-endpoint"
-                        placeholder="https://example.com/v1"
+                        placeholder="https://example.com/v1/audio/transcriptions"
                         value={endpoint}
                         disabled={busy || !canManage}
                         autoComplete="off"
@@ -537,9 +517,9 @@ export function CloudVoiceConfiguration({
                       />
                       <p id="voice-cloud-endpoint-help" className="text-sm text-muted-foreground">
                         <T>
-                          Base URL of an OpenAI-compatible server, including the version path. Audio
-                          is sent to its /audio/transcriptions route. Use https unless the endpoint
-                          is on a network you trust.
+                          The full URL recordings are posted to, such as an OpenAI-compatible
+                          server’s /v1/audio/transcriptions. Use https unless the endpoint is on a
+                          network you trust.
                         </T>
                       </p>
                       {endpoint.trim() && !endpointReady ? (
@@ -560,11 +540,17 @@ export function CloudVoiceConfiguration({
                         id="voice-cloud-model"
                         placeholder="whisper-1"
                         value={model}
-                        disabled={busy}
+                        disabled={busy || !canManage}
                         autoComplete="off"
                         spellCheck={false}
-                        onChange={(event) => setModel(event.target.value)}
+                        aria-describedby="voice-cloud-model-help"
+                        onChange={(event) => setModelDraft(event.target.value)}
                       />
+                      <p id="voice-cloud-model-help" className="text-sm text-muted-foreground">
+                        <T>
+                          Sent as the model field. Leave blank if the endpoint doesn’t take one.
+                        </T>
+                      </p>
                     </div>
                   </>
                 )}
@@ -645,7 +631,11 @@ export function CloudVoiceConfiguration({
                 onClick={() =>
                   void (custom
                     ? saveCustom(
-                        { cloudSpeechCustomBaseUrl: "", cloudSpeechCredentials: { custom: "" } },
+                        {
+                          cloudSpeechCustomUrl: "",
+                          cloudSpeechCustomModel: "",
+                          cloudSpeechCredentials: { custom: "" },
+                        },
                         null,
                       )
                     : saveKey(null, null))

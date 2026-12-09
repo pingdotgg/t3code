@@ -17,7 +17,7 @@ import type {
   SpeechStreamText,
   EnvironmentSpeechStatus,
 } from "@t3tools/contracts";
-import type { CloudSpeechProvider, SpeechModelId } from "@t3tools/contracts";
+import type { CloudSpeechModelId, CloudSpeechProvider } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { readAppleSpeechLocales, resolveAppleSpeechLocale } from "./appleSpeech";
@@ -31,9 +31,9 @@ const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
 export function createBrowserVoiceInputPlatform(input: {
   readonly prepared: PreparedConnection;
   readonly cloudProvider?: CloudSpeechProvider | undefined;
-  /** The exact model the grant names; required for OpenRouter and custom endpoints. */
-  readonly cloudModel?: SpeechModelId | undefined;
-  /** The custom endpoint base URL the grant consented to. */
+  /** The exact OpenRouter model the grant names; required with that provider. */
+  readonly cloudModel?: CloudSpeechModelId | undefined;
+  /** The custom endpoint URL the grant consented to. */
   readonly cloudEndpoint?: string | undefined;
   readonly hasAudioConsent: () => boolean;
   readonly getTranscriptionOptions: () => SpeechTranscriptionOptions;

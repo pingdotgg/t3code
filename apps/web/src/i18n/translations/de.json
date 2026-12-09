@@ -16330,7 +16330,8 @@
     " zu nutzen."
   ],
   "d7acad5dde4c1d1b": "Es wird nach einem API-Schlüssel gesucht…",
-  "e12429ce0cec3dc3": "Basis-URL eines OpenAI-kompatiblen Servers einschließlich Versionspfad. Audio wird an seine Route /audio/transcriptions gesendet. Verwende https, außer der Endpunkt befindet sich in einem Netzwerk, dem du vertraust.",
+  "5f22d04d7676131c": "Die vollständige URL, an die Aufnahmen gesendet werden, z. B. /v1/audio/transcriptions eines OpenAI-kompatiblen Servers. Verwende https, außer der Endpunkt befindet sich in einem Netzwerk, dem du vertraust.",
+  "d0f01651e96f01c9": "Wird als Feld „model“ gesendet. Leer lassen, wenn der Endpunkt keines erwartet.",
   "242717485ad57422": "Gib eine http- oder https-URL ein.",
   "8257030da7a4ad4e": "Modell",
   "e3202f9db28aaf1c": [
@@ -20878,7 +20879,6 @@
   "8315d9aff8b15b04": "Keine Sprache erkannt. Versuch es erneut.",
   "170505c0489f4421": "Modelltest schließen",
   "a836a4f621b15434": "Apple Speech (nicht verfügbar)",
-  "361b316b31b4a775": "Endpunkt verwalten",
   "f08f50f15e5fb4d4": "Schlüssel verwalten",
   "84f46bbfb6d142e3": "Eingabe",
   "c24ee4d1a8a1787a": "Die Spracheingabe verwendet das erste verbundene Mikrofon in dieser Liste.",

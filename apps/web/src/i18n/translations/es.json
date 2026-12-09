@@ -16251,7 +16251,8 @@
     "."
   ],
   "d7acad5dde4c1d1b": "Buscando una clave de API…",
-  "e12429ce0cec3dc3": "URL base de un servidor compatible con OpenAI, incluida la ruta de versión. El audio se envía a su ruta /audio/transcriptions. Usa https salvo que el endpoint esté en una red de confianza.",
+  "5f22d04d7676131c": "La URL completa a la que se envían las grabaciones, como /v1/audio/transcriptions de un servidor compatible con OpenAI. Usa https salvo que el endpoint esté en una red de confianza.",
+  "d0f01651e96f01c9": "Se envía como el campo model. Déjalo en blanco si el endpoint no lo usa.",
   "242717485ad57422": "Introduce una URL http o https.",
   "8257030da7a4ad4e": "Modelo",
   "e3202f9db28aaf1c": [
@@ -20794,7 +20795,6 @@
   "8315d9aff8b15b04": "No se reconoció voz. Inténtalo de nuevo.",
   "170505c0489f4421": "Cerrar prueba del modelo",
   "a836a4f621b15434": "Apple Speech (no disponible)",
-  "361b316b31b4a775": "Gestionar endpoint",
   "f08f50f15e5fb4d4": "Gestionar clave",
   "84f46bbfb6d142e3": "Entrada",
   "c24ee4d1a8a1787a": "La entrada de voz usa el primer micrófono conectado de esta lista.",

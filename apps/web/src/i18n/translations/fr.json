@@ -16335,7 +16335,8 @@
     "."
   ],
   "d7acad5dde4c1d1b": "Recherche d’une clé API…",
-  "e12429ce0cec3dc3": "URL de base d’un serveur compatible OpenAI, y compris le chemin de version. L’audio est envoyé à sa route /audio/transcriptions. Utilisez https sauf si le point de terminaison se trouve sur un réseau de confiance.",
+  "5f22d04d7676131c": "L’URL complète à laquelle les enregistrements sont envoyés, comme /v1/audio/transcriptions d’un serveur compatible OpenAI. Utilisez https sauf si le point de terminaison se trouve sur un réseau de confiance.",
+  "d0f01651e96f01c9": "Envoyé dans le champ model. Laissez vide si le point de terminaison n’en attend pas.",
   "242717485ad57422": "Saisissez une URL http ou https.",
   "8257030da7a4ad4e": "Modèle",
   "e3202f9db28aaf1c": [
@@ -20917,7 +20918,6 @@
   "8315d9aff8b15b04": "Aucune parole reconnue. Réessayez.",
   "170505c0489f4421": "Fermer le test du modèle",
   "a836a4f621b15434": "Apple Speech (indisponible)",
-  "361b316b31b4a775": "Gérer le point de terminaison",
   "f08f50f15e5fb4d4": "Gérer la clé",
   "84f46bbfb6d142e3": "Entrée",
   "c24ee4d1a8a1787a": "La saisie vocale utilise le premier microphone connecté de cette liste.",

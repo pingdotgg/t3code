@@ -9,12 +9,12 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import type {
+  CloudSpeechModelId,
   CloudSpeechProvider,
   ClientSettings,
   EnvironmentId,
   EnvironmentSpeechStatus,
   SpeechCustomWords,
-  SpeechModelId,
   SpeechPostProcessingOptions,
   SpeechStreamText,
   SpeechTranscriptionOptions,
@@ -83,8 +83,8 @@ type SessionKey = {
   readonly prepared: PreparedConnection | null;
   readonly grantId: string;
   readonly cloudProvider: CloudSpeechProvider | undefined;
-  readonly cloudModel: SpeechModelId | undefined;
-  /** The custom endpoint base URL the grant consented to. */
+  readonly cloudModel: CloudSpeechModelId | undefined;
+  /** The custom endpoint URL the grant consented to. */
   readonly cloudEndpoint: string | undefined;
 };
 
@@ -433,7 +433,7 @@ export function useRetainedVoiceInputSession(input: {
   readonly grantId: string | null;
   readonly onDevice?: boolean | undefined;
   readonly cloudProvider?: CloudSpeechProvider | undefined;
-  readonly cloudModel?: SpeechModelId | undefined;
+  readonly cloudModel?: CloudSpeechModelId | undefined;
   readonly cloudEndpoint?: string | undefined;
 }): VoiceInputSession | null {
   const { grantId, cloudProvider, cloudModel, cloudEndpoint } = input;

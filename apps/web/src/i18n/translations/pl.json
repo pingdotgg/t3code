@@ -17637,7 +17637,8 @@
     "."
   ],
   "d7acad5dde4c1d1b": "Sprawdzanie klucza API…",
-  "e12429ce0cec3dc3": "Bazowy adres URL serwera zgodnego z OpenAI, wraz ze ścieżką wersji. Dźwięk jest wysyłany do jego ścieżki /audio/transcriptions. Używaj https, chyba że punkt końcowy znajduje się w sieci, której ufasz.",
+  "5f22d04d7676131c": "Pełny adres URL, na który wysyłane są nagrania, np. /v1/audio/transcriptions serwera zgodnego z OpenAI. Używaj https, chyba że punkt końcowy znajduje się w sieci, której ufasz.",
+  "d0f01651e96f01c9": "Wysyłane jako pole model. Pozostaw puste, jeśli punkt końcowy go nie obsługuje.",
   "242717485ad57422": "Podaj adres URL http lub https.",
   "8257030da7a4ad4e": "Model",
   "e3202f9db28aaf1c": [
@@ -22297,7 +22298,6 @@
   "8315d9aff8b15b04": "Nie rozpoznano mowy. Spróbuj ponownie.",
   "170505c0489f4421": "Zamknij test modelu",
   "a836a4f621b15434": "Apple Speech (niedostępne)",
-  "361b316b31b4a775": "Zarządzaj punktem końcowym",
   "f08f50f15e5fb4d4": "Zarządzaj kluczem",
   "84f46bbfb6d142e3": "Wejście",
   "c24ee4d1a8a1787a": "Wejście głosowe używa pierwszego połączonego mikrofonu z tej listy.",

@@ -1344,8 +1344,7 @@ export function VoiceSettingsPanel() {
   const cloudEnvironment = environments.find(
     (env) => env.environmentId === pendingCloud?.environmentId,
   );
-  // Custom endpoint users without settings access still manage their own model choice.
-  const manageLabel = destination.cloudProvider === "custom" ? gt`Manage endpoint` : gt`Manage key`;
+  const manageLabel = gt`Manage key`;
   const chosenEnvironment = environments.find(
     (environment) => environment.environmentId === destination.environmentId,
   );
@@ -1580,30 +1579,28 @@ export function VoiceSettingsPanel() {
                   ) : null}
                 </SelectPopup>
               </Select>
-              {destination.cloudProvider &&
-                chosenEnvironment &&
-                (canManageKey || destination.cloudProvider === "custom") && (
-                  <SharedTooltipTrigger
-                    render={
-                      <Button
-                        size="icon-sm"
-                        type="button"
-                        variant="ghost"
-                        aria-label={manageLabel}
-                        onClick={() => {
-                          if (destination.cloudProvider)
-                            setPendingCloud({
-                              provider: destination.cloudProvider,
-                              environmentId: chosenEnvironment.environmentId,
-                            });
-                        }}
-                      >
-                        <KeyRoundIcon aria-hidden className="size-4" />
-                      </Button>
-                    }
-                    label={manageLabel}
-                  />
-                )}
+              {destination.cloudProvider && chosenEnvironment && canManageKey && (
+                <SharedTooltipTrigger
+                  render={
+                    <Button
+                      size="icon-sm"
+                      type="button"
+                      variant="ghost"
+                      aria-label={manageLabel}
+                      onClick={() => {
+                        if (destination.cloudProvider)
+                          setPendingCloud({
+                            provider: destination.cloudProvider,
+                            environmentId: chosenEnvironment.environmentId,
+                          });
+                      }}
+                    >
+                      <KeyRoundIcon aria-hidden className="size-4" />
+                    </Button>
+                  }
+                  label={manageLabel}
+                />
+              )}
             </div>
           }
         />

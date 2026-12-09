@@ -136,15 +136,12 @@ export function useVoiceTranscriptionDestination() {
   const canDictate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const cloud = grant?.destination.kind === "cloud" ? grant.destination : undefined;
   const provider = cloud?.provider;
-  const model =
-    cloud && (cloud.provider === "openrouter" || cloud.provider === "custom")
-      ? cloud.model
-      : undefined;
+  const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
   // A custom grant is bound to the exact endpoint it consented to; a server-side
   // URL change voids it until the destination is chosen again.
   const staleEndpoint =
     cloud?.provider === "custom" &&
-    cloud.endpoint !== (environment?.serverConfig?.settings?.cloudSpeechCustomBaseUrl ?? "");
+    cloud.endpoint !== (environment?.serverConfig?.settings?.cloudSpeechCustomUrl ?? "");
   const supported =
     environment?.serverConfig?.environment.capabilities[
       provider ? "cloudVoiceTranscription" : "voiceTranscription"

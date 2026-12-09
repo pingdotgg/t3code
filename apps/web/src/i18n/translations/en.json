@@ -16060,7 +16060,8 @@
     " dictation."
   ],
   "d7acad5dde4c1d1b": "Checking for an API key…",
-  "e12429ce0cec3dc3": "Base URL of an OpenAI-compatible server, including the version path. Audio is sent to its /audio/transcriptions route. Use https unless the endpoint is on a network you trust.",
+  "5f22d04d7676131c": "The full URL recordings are posted to, such as an OpenAI-compatible server’s /v1/audio/transcriptions. Use https unless the endpoint is on a network you trust.",
+  "d0f01651e96f01c9": "Sent as the model field. Leave blank if the endpoint doesn’t take one.",
   "242717485ad57422": "Enter an http or https URL.",
   "8257030da7a4ad4e": "Model",
   "e3202f9db28aaf1c": [
@@ -20554,7 +20555,6 @@
   "8315d9aff8b15b04": "No speech recognized. Try again.",
   "170505c0489f4421": "Close model test",
   "a836a4f621b15434": "Apple Speech (unavailable)",
-  "361b316b31b4a775": "Manage endpoint",
   "f08f50f15e5fb4d4": "Manage key",
   "84f46bbfb6d142e3": "Input",
   "c24ee4d1a8a1787a": "Voice input uses the first connected microphone in this list.",

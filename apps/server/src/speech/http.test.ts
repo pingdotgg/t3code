@@ -417,10 +417,8 @@ effectIt.effect(
         headers: { "content-type": "application/octet-stream" },
         body: encodeSpeechPcmRequest(new Uint8Array(4), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS),
       };
-      expect((yield* call("openrouter/transcribe?model=", audio)).status).toBe(400);
-      // Loosening the query to any model id does not let a known-bad id through as an upload.
       expect((yield* call("openrouter/transcribe?model=openrouter%2Fauto", audio)).status).toBe(
-        422,
+        400,
       );
       expect((yield* call("openrouter/transcribe?model=acme%2Ftranscribe-1", audio)).status).toBe(
         422,
@@ -429,20 +427,19 @@ effectIt.effect(
       // The consenting endpoint travels with the recording, so the server can re-check it.
       expect(
         (yield* call(
-          "custom/transcribe?model=whisper-1&endpoint=http%3A%2F%2Flocalhost%3A8080%2Fv1",
+          "custom/transcribe?endpoint=http%3A%2F%2Flocalhost%3A8080%2Fv2%2Fdictate",
           audio,
         )).status,
       ).toBe(422);
       expect(transcribe).toHaveBeenLastCalledWith(
         "custom",
-        "whisper-1",
-        "http://localhost:8080/v1",
+        undefined,
+        "http://localhost:8080/v2/dictate",
       );
       // A malformed endpoint is rejected before anything reaches the speech service.
-      expect(
-        (yield* call("custom/transcribe?model=whisper-1&endpoint=ftp%3A%2F%2Fhost%2Fv1", audio))
-          .status,
-      ).toBe(400);
+      expect((yield* call("custom/transcribe?endpoint=ftp%3A%2F%2Fhost%2Fv1", audio)).status).toBe(
+        400,
+      );
       // Naming a path on the environment needs filesystem access, not only settings access.
       const linkSynthesisModel = yield* Effect.promise(() =>
         handler(

@@ -68,9 +68,10 @@ import {
 } from "./baseSchemas.ts";
 import {
   CloudSpeechApiKey,
-  CloudSpeechCustomBaseUrl,
+  CloudSpeechCustomUrl,
   CloudSpeechError,
   CloudSpeechKeys,
+  CloudSpeechModelId,
   CloudSpeechModels,
   CloudSpeechProvider,
   OpenRouterSignIn,
@@ -89,7 +90,6 @@ import {
   EnvironmentSpeechPostProcessingResult,
   EnvironmentSpeechStatus,
   EnvironmentSpeechTranscriptionResult,
-  SpeechModelId,
 } from "./speech.ts";
 import { PeerLinkClientPairingCredential, PeerLinkClientPairingRequest } from "./peerLink.ts";
 import { SecretReference } from "./secretReference.ts";
@@ -1025,8 +1025,8 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
       headers: OptionalBearerHeaders,
       params: Schema.Struct({ provider: CloudSpeechProvider }),
       query: Schema.Struct({
-        model: Schema.optionalKey(SpeechModelId),
-        endpoint: Schema.optionalKey(CloudSpeechCustomBaseUrl),
+        model: Schema.optionalKey(CloudSpeechModelId),
+        endpoint: Schema.optionalKey(CloudSpeechCustomUrl),
       }),
       payload: Schema.Uint8Array.pipe(HttpApiSchema.asUint8Array()),
       success: EnvironmentSpeechTranscriptionResult,

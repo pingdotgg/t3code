@@ -10,10 +10,10 @@ export const CloudSpeechApiKey = TrimmedNonEmptyString.check(
 );
 
 /**
- * The base URL of an OpenAI-compatible transcription server: empty until one is set, otherwise an
- * http(s) URL with no credentials, query, or hash. The server joins its /audio/transcriptions route.
+ * The exact URL custom endpoint dictation posts audio to: empty until one is set, otherwise an
+ * http(s) URL with no credentials, query, or hash.
  */
-export const CloudSpeechCustomBaseUrl = TrimmedString.check(
+export const CloudSpeechCustomUrl = TrimmedString.check(
   Schema.isMaxLength(2048),
   Schema.makeFilter(
     (value) => {
@@ -34,6 +34,9 @@ export const CloudSpeechCustomBaseUrl = TrimmedString.check(
     { expected: "an http or https URL without credentials, a query, or a hash" },
   ),
 );
+
+/** The model a custom endpoint is asked for; empty sends no model field. */
+export const CloudSpeechCustomModel = TrimmedString.check(Schema.isMaxLength(160));
 
 export const CloudSpeechProvider = Schema.Literals([
   "openai",

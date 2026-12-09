@@ -285,30 +285,34 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
 
 const customPcm = () => new Uint8Array(new Float32Array([0, 0.5]).buffer);
 
-function customStack(baseUrl: string) {
+function customStack(url: string, model = "") {
   return CloudSpeech.layer.pipe(
     Layer.provide(FetchHttpClient.layer),
     Layer.provide(
-      ServerSettings.ServerSettingsService.layerTest({ cloudSpeechCustomBaseUrl: baseUrl }),
+      ServerSettings.ServerSettingsService.layerTest({
+        cloudSpeechCustomUrl: url,
+        cloudSpeechCustomModel: model,
+      }),
     ),
     Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
   );
 }
 
-it.effect("sends to a configured custom OpenAI-compatible endpoint as multipart", () =>
+it.effect("posts multipart audio to the exact custom endpoint URL with its model", () =>
   Effect.gen(function* () {
+    const url = "http://localhost:8080/v1/audio/transcriptions";
     const upstream = vi.fn<typeof fetch>(async () => Response.json({ text: "hello" }));
     const service = yield* CloudSpeech.CloudSpeech.pipe(
-      Effect.provide(yield* Layer.build(customStack("http://localhost:8080/v1"))),
+      Effect.provide(yield* Layer.build(customStack(url, "whisper-1"))),
     );
     yield* service.setKey("custom", Redacted.make("custom-key"));
-    const transcribe = (model: string | undefined, endpoint = "http://localhost:8080/v1") =>
+    const transcribe = (endpoint: string | undefined) =>
       service
         .transcribe(
           "custom",
           customPcm(),
           { ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechLanguage: "en" },
-          model,
+          undefined,
           endpoint,
         )
         .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
@@ -316,13 +320,13 @@ it.effect("sends to a configured custom OpenAI-compatible endpoint as multipart"
       reason: "model-unavailable",
     });
     // A grant for another URL is void: the saved setting is what the server uploads to.
-    expect(yield* Effect.flip(transcribe("whisper-1", "http://localhost:9090/v1"))).toMatchObject({
-      reason: "model-unavailable",
-    });
+    expect(
+      yield* Effect.flip(transcribe("http://localhost:9090/v1/audio/transcriptions")),
+    ).toMatchObject({ reason: "model-unavailable" });
     expect(upstream).not.toHaveBeenCalled();
-    expect(yield* transcribe("whisper-1")).toBe("hello");
-    const [url, init] = upstream.mock.calls[0]!;
-    expect(String(url)).toBe("http://localhost:8080/v1/audio/transcriptions");
+    expect(yield* transcribe(url)).toBe("hello");
+    const [sent, init] = upstream.mock.calls[0]!;
+    expect(String(sent)).toBe(url);
     expect(init?.redirect).toBe("error");
     expect(new Headers(init?.headers).get("authorization")).toBe("Bearer custom-key");
     const form = init?.body as FormData;
@@ -332,81 +336,42 @@ it.effect("sends to a configured custom OpenAI-compatible endpoint as multipart"
     expect(upstream).toHaveBeenCalledTimes(1);
     yield* service.setKey("custom", null);
     expect((yield* service.configured).custom).toBe(false);
-    expect(yield* Effect.flip(transcribe("whisper-1"))).toMatchObject({ reason: "missing-key" });
+    expect(yield* Effect.flip(transcribe(url))).toMatchObject({ reason: "missing-key" });
     expect(upstream).toHaveBeenCalledTimes(1);
   }),
 );
 
-it.effect.each([
-  {
-    baseUrl: "https://api.example.com/v1",
-    expected: "https://api.example.com/v1/audio/transcriptions",
-  },
-  {
-    baseUrl: "https://api.example.com/v1/",
-    expected: "https://api.example.com/v1/audio/transcriptions",
-  },
-  {
-    baseUrl: "https://api.example.com/v1//",
-    expected: "https://api.example.com/v1/audio/transcriptions",
-  },
-  {
-    baseUrl: "https://api.example.com",
-    expected: "https://api.example.com/audio/transcriptions",
-  },
-  // The base URL is a URL, not a string prefix: a path-less host keeps its origin.
-  {
-    baseUrl: "HTTPS://api.example.com/v1",
-    expected: "https://api.example.com/v1/audio/transcriptions",
-  },
-  {
-    baseUrl: "http://192.168.1.5:8000/v1",
-    expected: "http://192.168.1.5:8000/v1/audio/transcriptions",
-  },
-  {
-    baseUrl: "http://[::1]:8080/v1",
-    expected: "http://[::1]:8080/v1/audio/transcriptions",
-  },
-])("joins a custom base URL: $baseUrl", ({ baseUrl, expected }) =>
+it.effect("sends no model field when the custom endpoint has none", () =>
   Effect.gen(function* () {
+    const url = "https://dictate.example.com/v2/dictate";
     const upstream = vi.fn<typeof fetch>(async () => Response.json({ text: "hello" }));
     const service = yield* CloudSpeech.CloudSpeech.pipe(
-      Effect.provide(yield* Layer.build(customStack(baseUrl))),
+      Effect.provide(yield* Layer.build(customStack(url))),
     );
     yield* service.setKey("custom", Redacted.make("custom-key"));
     expect(
       yield* service
-        .transcribe(
-          "custom",
-          customPcm(),
-          DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-          "whisper-1",
-          baseUrl,
-        )
+        .transcribe("custom", customPcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, undefined, url)
         .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream)),
     ).toBe("hello");
-    expect(String(upstream.mock.calls[0]![0])).toBe(expected);
+    const [sent, init] = upstream.mock.calls[0]!;
+    expect(String(sent)).toBe(url);
+    expect((init!.body as FormData).has("model")).toBe(false);
   }),
 );
 
-it.effect("refuses an empty custom base URL", () =>
+it.effect("refuses an empty custom endpoint URL", () =>
   Effect.gen(function* () {
-    const baseUrl = "";
+    const url = "";
     const upstream = vi.fn<typeof fetch>(async () => Response.json({ text: "hello" }));
     const service = yield* CloudSpeech.CloudSpeech.pipe(
-      Effect.provide(yield* Layer.build(customStack(baseUrl))),
+      Effect.provide(yield* Layer.build(customStack(url))),
     );
     yield* service.setKey("custom", Redacted.make("custom-key"));
     expect(
       yield* Effect.flip(
         service
-          .transcribe(
-            "custom",
-            customPcm(),
-            DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-            "whisper-1",
-            baseUrl,
-          )
+          .transcribe("custom", customPcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, undefined, url)
           .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream)),
       ),
     ).toMatchObject({ provider: "custom", reason: "model-unavailable" });
@@ -428,8 +393,8 @@ it.effect("a grant for a URL the environment no longer has is void", () =>
             "custom",
             customPcm(),
             DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-            "whisper-1",
-            "http://localhost:8080/v1",
+            undefined,
+            "http://localhost:8080/v1/audio/transcriptions",
           )
           .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream)),
       ),
@@ -448,7 +413,7 @@ it.effect("a URL change while the key is being read prevents the upload", () =>
     const settings = yield* ServerSettings.ServerSettingsService.pipe(
       Effect.provide(
         ServerSettings.ServerSettingsService.layerTest({
-          cloudSpeechCustomBaseUrl: "https://one.example/v1",
+          cloudSpeechCustomUrl: "https://one.example/v1",
         }),
       ),
     );
@@ -462,7 +427,7 @@ it.effect("a URL change while the key is being read prevents the upload", () =>
               // The settings change lands while the server is still reading the key.
               read: () =>
                 settings
-                  .updateSettings({ cloudSpeechCustomBaseUrl: "https://two.example/v1" })
+                  .updateSettings({ cloudSpeechCustomUrl: "https://two.example/v1" })
                   .pipe(Effect.orDie, Effect.as(["custom-key"])),
               invalidate: () => Effect.void,
             }),
@@ -480,7 +445,7 @@ it.effect("a URL change while the key is being read prevents the upload", () =>
           "custom",
           customPcm(),
           DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-          "whisper-1",
+          undefined,
           "https://one.example/v1",
         )
         .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream)),

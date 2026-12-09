@@ -16176,7 +16176,8 @@
     "."
   ],
   "d7acad5dde4c1d1b": "Söker efter en API-nyckel…",
-  "e12429ce0cec3dc3": "Bas-URL för en OpenAI-kompatibel server, inklusive versionssökvägen. Ljud skickas till dess /audio/transcriptions-rutt. Använd https om inte slutpunkten finns i ett nätverk du litar på.",
+  "5f22d04d7676131c": "Den fullständiga URL som inspelningar skickas till, till exempel /v1/audio/transcriptions på en OpenAI-kompatibel server. Använd https om inte slutpunkten finns i ett nätverk du litar på.",
+  "d0f01651e96f01c9": "Skickas som fältet model. Lämna tomt om slutpunkten inte tar emot något.",
   "242717485ad57422": "Ange en http- eller https-URL.",
   "8257030da7a4ad4e": "Modell",
   "e3202f9db28aaf1c": [
@@ -20699,7 +20700,6 @@
   "8315d9aff8b15b04": "Inget tal kändes igen. Försök igen.",
   "170505c0489f4421": "Stäng modelltestet",
   "a836a4f621b15434": "Apple Speech (inte tillgängligt)",
-  "361b316b31b4a775": "Hantera slutpunkt",
   "f08f50f15e5fb4d4": "Hantera nyckel",
   "84f46bbfb6d142e3": "Inmatning",
   "c24ee4d1a8a1787a": "Röstinmatning använder den första anslutna mikrofonen i listan.",

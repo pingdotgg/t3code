@@ -241,10 +241,40 @@ function CloudChoices({ environment, active, onClose }: Props & { onClose: () =>
             footer={gt`Audio is sent through ${{ environment: environment.label }} using its API key.`}
           >
             {CloudSpeechProvider.literals.map((provider, index) => {
-              if (provider === "custom") return null;
               const label = CLOUD_SPEECH_LABELS[provider];
               const routed = provider === "openrouter";
               const key = saved[provider];
+              if (provider === "custom") {
+                // The endpoint is set up on web or desktop; mobile only opts in to what is saved.
+                const endpoint = environment.serverConfig?.settings.cloudSpeechCustomUrl ?? "";
+                const isCurrent = active?.provider === "custom" && active.endpoint === endpoint;
+                return (
+                  <ListChoiceRow
+                    key={provider}
+                    label={label}
+                    selected={isCurrent}
+                    separated={index > 0}
+                    disabled={!key || !endpoint || saving}
+                    description={
+                      key === undefined
+                        ? gt`Update the environment to use this provider`
+                        : key && endpoint
+                          ? gt`API key saved`
+                          : gt`Set up this endpoint in T3 Code on web or desktop`
+                    }
+                    onPress={() => {
+                      if (isCurrent) return;
+                      Dialog.confirm({
+                        title: gt`Use ${{ provider: label }} for dictation?`,
+                        message: gt`${{ disclosure: cloudSpeechDisclosure(provider, environment.label, messages, { endpoint }) }} Select This device to stop sharing.`,
+                        confirmText: gt`Use ${{ provider: label }}`,
+                        onConfirm: () =>
+                          enable(pendingCloudVoiceChoice(id, provider, undefined, endpoint)),
+                      });
+                    }}
+                  />
+                );
+              }
               const isActive = active?.provider === provider;
               return (
                 <ListChoiceRow
