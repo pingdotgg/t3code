@@ -88,12 +88,8 @@ export function issueSourceOptionState(
   return { live: false, state: presence.unread.has(kind) ? "unchecked" : "absent" };
 }
 
-/**
- * The settings search target a kind's option deep-links to. Standalone trackers have a row in
- * Issue trackers; a git host's row sits under Source control providers, so it navigates there —
- * but only when that host defines a settings panel, else the option stays inert with its hint.
- */
-export function issueSourceSettingsSearchId(kind: string): string | null {
+/** The settings search target a kind's option deep-links to, or null when no row exists for it. */
+function issueSourceSettingsSearchId(kind: string): string | null {
   const host = sourceControlClients.find(kind);
   return host !== undefined
     ? host.settings

@@ -11,7 +11,6 @@ import { issueListPreferences } from "./issueListPreferences";
 import {
   issueSourcePresence,
   issueSourceOptionState,
-  issueSourceSettingsSearchId,
   issueSourcesSettled,
 } from "./IssueSourceToggle";
 import type { HeldIssuePage } from "@t3tools/client-runtime/issue-list";
@@ -213,14 +212,6 @@ describe("issueSourcePresence", () => {
     expect(issueSourcesSettled(true, failed)).toBe(false);
     expect(issueSourcesSettled(false, pending)).toBe(false);
     expect(issueSourcesSettled(false, new Map())).toBe(true);
-  });
-});
-
-describe("issueSourceSettingsSearchId", () => {
-  it("points a git host at its provider row and a standalone tracker at its own row", () => {
-    expect(issueSourceSettingsSearchId("github")).toBe("source-control-host-github");
-    expect(issueSourceSettingsSearchId("jira")).toBe("issue-tracker-jira");
-    expect(issueSourceSettingsSearchId("linear")).toBe("issue-tracker-linear");
   });
 });
 

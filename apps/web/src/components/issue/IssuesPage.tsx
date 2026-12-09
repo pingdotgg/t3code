@@ -597,7 +597,8 @@ export function IssuesPage() {
         </Button>
       </EmptyContent>
     </Empty>
-  ) : groups.length === 0 ? (
+  ) : // A failed read keeps its error above the empty state, so a filter that empties the list cannot hide it.
+  groups.length === 0 && list.error === null ? (
     <Empty>
       <EmptyMedia variant="icon">
         <IssueGlyph.issue />
