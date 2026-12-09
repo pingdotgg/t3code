@@ -325,6 +325,8 @@ function useGate(environment: EnvironmentPresentation) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the server to check its tunnel once one exists
   useEffect(() => {
     if (canCheck) queueMicrotask(checkOnce);
+    // A tunnel that went away takes its check with it, so a new one is checked before it opens.
+    else queueMicrotask(() => setCheck("idle"));
   }, [canCheck]);
   // T3 Connect lists machines only once something asks, and a saved machine's gate reads that list.
   const discoverIfUnasked = useEffectEvent(() => {
