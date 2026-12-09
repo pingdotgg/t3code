@@ -3511,10 +3511,10 @@
     ["machine"],
     ". Vincule-a nas Configurações em um dispositivo que possa."
   ],
-  "abb2b1c0ab8a69cf": [
-    "Esta máquina ainda não está vinculada a ",
+  "3edc8018a4039ff9": [
+    "Escolha o que os agentes desta máquina podem fazer em ",
     ["machine"],
-    ". Ao mover a conversa, elas são vinculadas primeiro, com um código que este dispositivo cria lá. Escolha o que os agentes daqui podem fazer lá."
+    ". Ao mover a conversa ou preparar a clonagem, as máquinas são vinculadas primeiro. O vínculo continua ativo se você cancelar a clonagem."
   ],
   "522b0a03d2b2eae6": "O que os agentes daqui podem fazer lá",
   "0f07629ec19e8b16": "Não há projetos disponíveis nesta máquina.",
@@ -3974,6 +3974,7 @@
   "efb476970bebe324": "Interrompido",
   "9e54267112d61252": "Outros",
   "4c363d865e9f082e": "Escolha um projeto",
+  "542292b6ce962741": "Vincular e preparar a clonagem…",
   "5d3ec9d6b326fe06": "Não foi possível iniciar a triagem",
   "38f9abb166d8185b": [["message"], " Execute ", ["command"], " em um terminal naquela máquina."],
   "53aa3165c34a2082": "Copiar comando",

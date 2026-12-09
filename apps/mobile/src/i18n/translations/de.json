@@ -3492,10 +3492,10 @@
     ["machine"],
     " keine Verknüpfung erstellen. Verknüpfe den Rechner in den Einstellungen auf einem Gerät, das das darf."
   ],
-  "abb2b1c0ab8a69cf": [
-    "Dieser Rechner ist noch nicht mit ",
+  "3edc8018a4039ff9": [
+    "Wähle, was Agenten von hier auf ",
     ["machine"],
-    " verknüpft. Beim Verschieben werden beide zuerst verknüpft, mit einem Code, den dieses Gerät dort erstellt. Wähle, was Agenten von hier dort tun dürfen."
+    " tun dürfen. Beim Verschieben des Threads oder Vorbereiten des Klonens werden die Geräte zuerst verknüpft. Die Verknüpfung bleibt bestehen, wenn du das Klonen abbrichst."
   ],
   "522b0a03d2b2eae6": "Was Agenten von hier dort tun dürfen",
   "0f07629ec19e8b16": "Auf diesem Rechner ist kein Projekt verfügbar.",
@@ -3953,6 +3953,7 @@
   "efb476970bebe324": "Unterbrochen",
   "9e54267112d61252": "Sonstige",
   "4c363d865e9f082e": "Projekt auswählen",
+  "542292b6ce962741": "Verknüpfen und Klonen vorbereiten…",
   "5d3ec9d6b326fe06": "Einordnung konnte nicht gestartet werden",
   "38f9abb166d8185b": [
     ["message"],

@@ -92,6 +92,8 @@ function PendingHandoffRequest(props: {
     reportDefect: false,
   });
   const [picked, setPicked] = useState<EnvironmentId | null>(null);
+  // Linking for a clone can give the same machine an automatic destination.
+  const [linkedCloneTarget, setLinkedCloneTarget] = useState<EnvironmentId>();
   const [access, setAccess] = useState<AuthMcpClientAccess>(HANDOFF_LINK_DEFAULT_ACCESS);
   const [busy, setBusy] = useState<"move" | "decline" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -121,16 +123,11 @@ function PendingHandoffRequest(props: {
   const suggestedProject =
     target?.environmentId === item.environmentId ? item.projectId : undefined;
   const needsProject =
+    target !== undefined &&
     suggestedProject === undefined &&
-    (toLink !== undefined || chosen?.projectSelectionRequired === true);
-  const project = useHandoffProject(
-    { environmentId: props.environmentId, threadId: item.threadId },
-    target?.environmentId,
-    needsProject,
-    busy !== null || !canMove,
-    chosen?.projectChoices,
-    item.id,
-  );
+    (toLink !== undefined ||
+      chosen?.projectSelectionRequired === true ||
+      target.environmentId === linkedCloneTarget);
   const move = (environmentId: EnvironmentId, projectId?: ProjectId) =>
     start({
       environmentId: props.environmentId,
@@ -180,8 +177,7 @@ function PendingHandoffRequest(props: {
     return isAtomCommandInterrupted(linked) ? "interrupted" : squashAtomCommandFailure(linked);
   };
 
-  /** Links to a machine this client is connected to, then moves the thread there. */
-  const linkAndMove = async (machine: LinkableMachine) => {
+  const withLinkedMachine = async (machine: LinkableMachine, ready: () => void) => {
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy("move");
@@ -196,12 +192,25 @@ function PendingHandoffRequest(props: {
     // Linking took a while; a message queued here meanwhile would be stranded by the move.
     if (threadHasQueuedMessages(scopedThreadKey(props.environmentId, item.threadId))) return;
     targets.refresh();
-    if (project.clone) project.clone();
-    else
-      await answer("move", () =>
-        move(machine.environmentId, project.projectId ?? suggestedProject),
-      );
+    ready();
   };
+  const project = useHandoffProject(
+    { environmentId: props.environmentId, threadId: item.threadId },
+    target?.environmentId,
+    needsProject,
+    busy !== null || outboxWaiting || !canMove,
+    {
+      projectChoices: chosen?.projectChoices,
+      turnItemId: item.id,
+      prepareClone: toLink
+        ? (open) =>
+            void withLinkedMachine(toLink, () => {
+              setLinkedCloneTarget(toLink.environmentId);
+              open();
+            })
+        : undefined,
+    },
+  );
 
   return (
     <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
@@ -266,7 +275,7 @@ function PendingHandoffRequest(props: {
       {toLink !== undefined ? (
         <>
           <Text className="font-sans text-xs text-foreground-muted">
-            {gt`This machine is not linked to ${{ machine: toLink.label }} yet. Moving the thread links them first, with a code this device creates there. Choose what agents here may do there.`}
+            {gt`Choose what agents here may do on ${{ machine: toLink.label }}. Moving the thread or setting up a clone links the machines first. The link stays active if you cancel the clone.`}
           </Text>
           <SettingsSection title={gt`What agents here may do there`}>
             {/* A thread cannot be moved over a read-only link. */}
@@ -287,19 +296,13 @@ function PendingHandoffRequest(props: {
         </>
       ) : null}
       {project.picker}
-      {needsProject && project.picker === null && project.clone === undefined ? (
+      {needsProject && project.picker === null ? (
         <Text className="font-sans text-xs text-foreground-muted">
           {chosen?.reason ?? gt`No project is available on this machine.`}
         </Text>
       ) : null}
       <Button
-        label={
-          project.clone
-            ? gt`Add project and move`
-            : toLink === undefined
-              ? gt`Move`
-              : gt`Link and move`
-        }
+        label={toLink === undefined ? gt`Move` : gt`Link and move`}
         tone="primary"
         fullWidth
         loading={busy === "move"}
@@ -308,15 +311,16 @@ function PendingHandoffRequest(props: {
           outboxWaiting ||
           !canMove ||
           target === undefined ||
-          (needsProject && !project.projectId && !project.clone)
+          (needsProject && !project.projectId)
         }
         onPress={() => {
-          if (toLink !== undefined) void linkAndMove(toLink);
-          else if (project.clone) project.clone();
-          else if (chosen !== undefined)
+          if (target === undefined) return;
+          const moveToTarget = () =>
             void answer("move", () =>
-              move(chosen.environmentId, project.projectId ?? suggestedProject),
+              move(target.environmentId, project.projectId ?? suggestedProject),
             );
+          if (toLink !== undefined) void withLinkedMachine(toLink, moveToTarget);
+          else moveToTarget();
         }}
       />
       <Button

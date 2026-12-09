@@ -3487,10 +3487,10 @@
     ["machine"],
     ". Länka den från Inställningar på en enhet som får."
   ],
-  "abb2b1c0ab8a69cf": [
-    "Den här maskinen är inte länkad till ",
+  "3edc8018a4039ff9": [
+    "Välj vad agenter på den här datorn får göra på ",
     ["machine"],
-    " än. När tråden flyttas länkas de först, med en kod som den här enheten skapar där. Välj vad agenter här får göra där."
+    ". När du flyttar tråden eller förbereder kloningen länkas datorerna först. Länken finns kvar om du avbryter kloningen."
   ],
   "522b0a03d2b2eae6": "Vad agenter här får göra där",
   "0f07629ec19e8b16": "Det finns inget tillgängligt projekt på den här maskinen.",
@@ -3946,6 +3946,7 @@
   "efb476970bebe324": "Avbruten",
   "9e54267112d61252": "Övrigt",
   "4c363d865e9f082e": "Välj ett projekt",
+  "542292b6ce962741": "Länka och förbered kloning…",
   "5d3ec9d6b326fe06": "Kunde inte starta felsökningen",
   "38f9abb166d8185b": [
     ["message"],

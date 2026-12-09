@@ -21,7 +21,7 @@ import {
   withoutRemoteUrlCredentials,
 } from "@t3tools/shared/cloneUrl";
 import { ArrowRightIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { type RefObject, useId, useState } from "react";
 import { T, useGT, Var, plural, part } from "gt-react";
 import { create } from "zustand";
 
@@ -65,6 +65,7 @@ import { Toggle, ToggleGroup } from "./ui/toggle-group";
 interface AddProjectToMachineRequest {
   readonly projectRef: ScopedProjectRef;
   readonly targetEnvironmentId: EnvironmentId | null;
+  readonly returnFocusTo?: RefObject<HTMLElement | null>;
   readonly onReady?: (target: ScopedProjectRef) => void;
 }
 
@@ -278,7 +279,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
         if (!open) close();
       }}
     >
-      <DialogPopup className="sm:max-w-xl">
+      <DialogPopup className="sm:max-w-xl" finalFocus={request.returnFocusTo}>
         <form
           className="flex min-h-0 flex-col"
           onSubmit={(event) => {

@@ -3534,10 +3534,10 @@
     ["machine"],
     ". Liez-la depuis les Réglages sur un appareil autorisé."
   ],
-  "abb2b1c0ab8a69cf": [
-    "Cette machine n’est pas encore liée à ",
+  "3edc8018a4039ff9": [
+    "Choisissez ce que les agents de cette machine peuvent faire sur ",
     ["machine"],
-    ". Le déplacement du fil les lie d’abord, avec un code que cet appareil crée là-bas. Choisissez ce que les agents d’ici peuvent y faire."
+    ". Le déplacement du fil ou la préparation du clonage associe d’abord les machines. L’association reste active si vous annulez le clonage."
   ],
   "522b0a03d2b2eae6": "Ce que les agents d’ici peuvent faire là-bas",
   "0f07629ec19e8b16": "Aucun projet n’est disponible sur cette machine.",
@@ -3997,6 +3997,7 @@
   "efb476970bebe324": "Interrompu",
   "9e54267112d61252": "Autres",
   "4c363d865e9f082e": "Choisir un projet",
+  "542292b6ce962741": "Associer et préparer le clonage…",
   "5d3ec9d6b326fe06": "Impossible de lancer le tri",
   "38f9abb166d8185b": [
     ["message"],

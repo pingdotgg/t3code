@@ -23,6 +23,7 @@ import {
   environmentThreadShells,
   projectAtomOrNone,
 } from "../../state/threads.ts";
+import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -73,18 +74,21 @@ function ProjectChoiceRow(props: {
 }
 
 /**
- * Resolves the destination project for a thread handoff, offering a picker when several projects
- * exist on the target or a clone action when the source repo is not yet on the target.
+ * Resolves the destination project and offers cloning alongside the available projects.
  */
 export function useHandoffProject(
   threadRef: ScopedThreadRef,
   targetId: EnvironmentId | undefined,
   needsProject: boolean,
   disabled: boolean,
-  projectChoices?: ReadonlyArray<ThreadHandoffProjectChoice>,
-  turnItemId?: TurnItemId,
+  options: {
+    readonly projectChoices?: ReadonlyArray<ThreadHandoffProjectChoice> | undefined;
+    readonly turnItemId?: TurnItemId;
+    readonly prepareClone?: ((open: () => void) => void) | undefined;
+  },
 ) {
   const m = useMessages();
+  const { projectChoices, turnItemId, prepareClone } = options;
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const thread = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
   const source = useAtomValue(projectAtomOrNone(threadRef.environmentId, thread?.projectId));
@@ -116,26 +120,26 @@ export function useHandoffProject(
       source?.repositoryIdentity?.locator.remoteUrl ??
       "",
   );
+  const clone =
+    needsProject && matches.length !== 1 && targetId && mayClone && mayCreate && remoteUrl
+      ? () =>
+          navigation.push("AddProjectDestination", {
+            environmentId: targetId,
+            remoteUrl,
+            repositoryTitle: source?.title ?? getCloneDirectoryName(remoteUrl),
+            repositoryName: getCloneDirectoryName(remoteUrl),
+            handoff: {
+              environmentId: threadRef.environmentId,
+              threadId: threadRef.threadId,
+              ...(turnItemId === undefined ? {} : { turnItemId }),
+            },
+          })
+      : undefined;
 
   return {
     projectId: project?.id,
-    clone:
-      needsProject && project === undefined && targetId && mayClone && mayCreate && remoteUrl
-        ? () =>
-            navigation.push("AddProjectDestination", {
-              environmentId: targetId,
-              remoteUrl,
-              repositoryTitle: source?.title ?? getCloneDirectoryName(remoteUrl),
-              repositoryName: getCloneDirectoryName(remoteUrl),
-              handoff: {
-                environmentId: threadRef.environmentId,
-                threadId: threadRef.threadId,
-                ...(turnItemId === undefined ? {} : { turnItemId }),
-              },
-            })
-        : undefined,
     picker:
-      needsProject && candidates.length > 0 ? (
+      candidates.length > 0 || clone ? (
         <GroupedSection title={m(msg("Choose a project"))}>
           {candidates.map((candidate) => (
             <ProjectChoiceRow
@@ -149,6 +153,17 @@ export function useHandoffProject(
               }}
             />
           ))}
+          {clone ? (
+            <Button
+              label={m(prepareClone ? msg("Link and set up clone…") : msg("Add project and move"))}
+              tone="text"
+              disabled={disabled}
+              onPress={() => {
+                if (prepareClone) prepareClone(clone);
+                else clone();
+              }}
+            />
+          ) : null}
         </GroupedSection>
       ) : null,
   };

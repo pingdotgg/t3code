@@ -12,7 +12,9 @@ import {
 import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
+import { View } from "react-native";
 
+import { Button } from "../../components/ui/Button";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { useProject, useProjects, useThreadShell } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
@@ -23,10 +25,14 @@ export function useHandoffProject(
   targetId: EnvironmentId | undefined,
   needsProject: boolean,
   disabled: boolean,
-  projectChoices?: ReadonlyArray<ThreadHandoffProjectChoice>,
-  turnItemId?: TurnItemId,
+  options: {
+    readonly projectChoices?: ReadonlyArray<ThreadHandoffProjectChoice> | undefined;
+    readonly turnItemId?: TurnItemId;
+    readonly prepareClone?: ((open: () => void) => void) | undefined;
+  },
 ) {
   const gt = useGT();
+  const { projectChoices, turnItemId, prepareClone } = options;
   const navigation = useNavigation();
   const thread = useThreadShell(threadRef);
   const source = useProject(
@@ -60,24 +66,24 @@ export function useHandoffProject(
       source?.repositoryIdentity?.locator.remoteUrl ??
       "",
   );
+  const clone =
+    needsProject && matches.length !== 1 && targetId && mayClone && mayCreate && remoteUrl
+      ? () =>
+          navigation.dispatch(
+            StackActions.push("AddProjectDestination", {
+              environmentId: targetId,
+              remoteUrl,
+              repositoryTitle: source?.title,
+              repositoryName: getCloneDirectoryName(remoteUrl),
+              handoff: { ...threadRef, turnItemId },
+            }),
+          )
+      : undefined;
 
   return {
     projectId: project?.id,
-    clone:
-      needsProject && project === undefined && targetId && mayClone && mayCreate && remoteUrl
-        ? () =>
-            navigation.dispatch(
-              StackActions.push("AddProjectDestination", {
-                environmentId: targetId,
-                remoteUrl,
-                repositoryTitle: source?.title,
-                repositoryName: getCloneDirectoryName(remoteUrl),
-                handoff: { ...threadRef, turnItemId },
-              }),
-            )
-        : undefined,
     picker:
-      needsProject && candidates.length > 0 ? (
+      candidates.length > 0 || clone ? (
         <SettingsSection title={gt`Choose a project`}>
           {candidates.map((candidate, index) => (
             <ListChoiceRow
@@ -92,6 +98,19 @@ export function useHandoffProject(
               }}
             />
           ))}
+          {clone ? (
+            <View className={candidates.length > 0 ? "border-t border-border-subtle" : undefined}>
+              <Button
+                label={prepareClone ? gt`Link and set up clone…` : gt`Add project and move`}
+                tone="text"
+                disabled={disabled}
+                onPress={() => {
+                  if (prepareClone) prepareClone(clone);
+                  else clone();
+                }}
+              />
+            </View>
+          ) : null}
         </SettingsSection>
       ) : null,
   };

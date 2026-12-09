@@ -90,7 +90,7 @@ export function ThreadHandoffSheet() {
     picked,
     needsProject,
     starting !== null || outboxWaiting,
-    chosen?.projectChoices,
+    { projectChoices: chosen?.projectChoices },
   );
 
   return (
@@ -168,16 +168,13 @@ export function ThreadHandoffSheet() {
         </GroupedSection>
       )}
       {project.picker}
-      {needsProject && picked !== undefined && (project.clone || project.projectId) ? (
+      {needsProject && picked !== undefined && project.projectId ? (
         <Button
-          label={project.clone ? m(msg("Add project and move")) : m(msg("Move"))}
+          label={m(msg("Move"))}
           tone="primary"
           fullWidth
           disabled={starting !== null || outboxWaiting}
-          onPress={() => {
-            if (project.clone) project.clone();
-            else void choose(picked, project.projectId);
-          }}
+          onPress={() => void choose(picked, project.projectId)}
         />
       ) : null}
       {error === null ? null : (

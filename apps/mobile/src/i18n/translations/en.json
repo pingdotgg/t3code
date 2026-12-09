@@ -3462,10 +3462,10 @@
     ["machine"],
     ". Link it from Settings on a device that can."
   ],
-  "abb2b1c0ab8a69cf": [
-    "This machine is not linked to ",
+  "3edc8018a4039ff9": [
+    "Choose what agents here may do on ",
     ["machine"],
-    " yet. Moving the thread links them first, with a code this device creates there. Choose what agents here may do there."
+    ". Moving the thread or setting up a clone links the machines first. The link stays active if you cancel the clone."
   ],
   "522b0a03d2b2eae6": "What agents here may do there",
   "0f07629ec19e8b16": "No project is available on this machine.",
@@ -3918,6 +3918,7 @@
   "efb476970bebe324": "Interrupted",
   "9e54267112d61252": "Other",
   "4c363d865e9f082e": "Choose a project",
+  "542292b6ce962741": "Link and set up clone…",
   "5d3ec9d6b326fe06": "Could not start triage",
   "38f9abb166d8185b": [
     ["message"],

@@ -75,7 +75,7 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
     picked,
     needsProject,
     starting !== null || outboxWaiting,
-    chosen?.projectChoices,
+    { projectChoices: chosen?.projectChoices },
   );
   const content = (
     <ScrollView
@@ -134,15 +134,12 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
         })
       )}
       {project.picker}
-      {needsProject && picked !== undefined && (project.clone || project.projectId) ? (
+      {needsProject && picked !== undefined && project.projectId ? (
         <Button
-          label={project.clone ? gt`Add project and move` : gt`Move`}
+          label={gt`Move`}
           tone="primary"
           disabled={starting !== null || outboxWaiting}
-          onPress={() => {
-            if (project.clone) project.clone();
-            else void choose(picked, project.projectId);
-          }}
+          onPress={() => void choose(picked, project.projectId)}
         />
       ) : null}
       {error === null ? null : (

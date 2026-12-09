@@ -3517,10 +3517,10 @@
     ["machine"],
     ". Vincúlala desde Ajustes en un dispositivo que pueda."
   ],
-  "abb2b1c0ab8a69cf": [
-    "Esta máquina aún no está vinculada a ",
+  "3edc8018a4039ff9": [
+    "Elige qué pueden hacer los agentes de este equipo en ",
     ["machine"],
-    ". Al mover el hilo, primero se vinculan con un código que este dispositivo crea allí. Elige qué pueden hacer allí los agentes de aquí."
+    ". Al mover el hilo o preparar la clonación se vinculan primero los equipos. El vínculo sigue activo si cancelas la clonación."
   ],
   "522b0a03d2b2eae6": "Qué pueden hacer allí los agentes de aquí",
   "0f07629ec19e8b16": "No hay ningún proyecto disponible en esta máquina.",
@@ -3984,6 +3984,7 @@
   "efb476970bebe324": "Interrumpido",
   "9e54267112d61252": "Otros",
   "4c363d865e9f082e": "Elige un proyecto",
+  "542292b6ce962741": "Vincular y preparar la clonación…",
   "5d3ec9d6b326fe06": "No se pudo iniciar el análisis",
   "38f9abb166d8185b": [["message"], " Ejecuta ", ["command"], " en una terminal de esa máquina."],
   "53aa3165c34a2082": "Copiar comando",

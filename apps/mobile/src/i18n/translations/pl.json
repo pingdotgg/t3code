@@ -3628,10 +3628,10 @@
     ["machine"],
     ". Powiąż go w Ustawieniach na urządzeniu, które może."
   ],
-  "abb2b1c0ab8a69cf": [
-    "Ten komputer nie jest jeszcze powiązany z ",
+  "3edc8018a4039ff9": [
+    "Wybierz, co agenci z tego urządzenia mogą robić na ",
     ["machine"],
-    ". Przeniesienie wątku najpierw je powiąże, używając kodu, który to urządzenie tam utworzy. Wybierz, co agenci stąd mogą tam robić."
+    ". Przeniesienie wątku lub przygotowanie klonowania najpierw łączy urządzenia. Połączenie pozostaje aktywne po anulowaniu klonowania."
   ],
   "522b0a03d2b2eae6": "Co agenci tutaj mogą robić tam",
   "0f07629ec19e8b16": "Na tej maszynie nie ma dostępnego projektu.",
@@ -4092,6 +4092,7 @@
   "efb476970bebe324": "Przerwano",
   "9e54267112d61252": "Inne",
   "4c363d865e9f082e": "Wybierz projekt",
+  "542292b6ce962741": "Połącz i przygotuj klonowanie…",
   "5d3ec9d6b326fe06": "Nie udało się uruchomić triage",
   "38f9abb166d8185b": [["message"], " Uruchom ", ["command"], " w terminalu na tej maszynie."],
   "53aa3165c34a2082": "Kopiuj polecenie",
