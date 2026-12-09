@@ -14772,6 +14772,113 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  // regression: #51826 a steer Claude queued during a wake turn was marked read when the wake result settled the run
+  it.effect("keeps a wake run open for a steer Claude queued during it", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const now = yield* DateTime.now;
+
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-claude-wake-steer-1"),
+          text: "Run the build in the background.",
+          attachments: [],
+        }),
+      );
+      yield* Queue.offer(harness.sdkMessages, wakeTaskStarted);
+      yield* Queue.offer(harness.sdkMessages, turnOneResult);
+      yield* harness.awaitTerminal(1);
+
+      yield* harness.offerAndWait(wakeNotification);
+      yield* harness.offerAndWait(wakeTurnInit);
+      const wakeInput = makeClaudeTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now,
+        attemptId: RunAttemptId.make("attempt-claude-wake-steer-2"),
+        text: "Background task completed.",
+        attachments: [],
+        providerTurnOrdinal: 2,
+        messageCreatedBy: "agent",
+        messageCreationSource: "provider",
+      });
+      yield* harness.runtime.startTurn(wakeInput);
+      yield* harness.offerAndWait(wakeAssistant);
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+
+      const promptsBeforeSteer = harness.offeredMessages.length;
+      yield* harness.runtime.steerTurn({
+        threadId: harness.threadId,
+        runId: wakeInput.runId,
+        providerThread: harness.providerThread,
+        providerTurnId: idAllocator.derive.providerTurn({
+          driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+          nativeTurnId: "turn:attempt-claude-wake-steer-2",
+        }),
+        message: {
+          createdBy: "agent",
+          creationSource: "provider",
+          messageId: MessageId.make("message-delegated-result"),
+          text: "Delegated task reached a terminal state.",
+          attachments: [],
+        },
+      });
+      const steerUuid = harness.promptUuid(promptsBeforeSteer);
+      const lifecycle = (state: string, uuid: string) =>
+        harness.offerAndWait(
+          claudeSdkFrame({
+            type: "command_lifecycle",
+            command_uuid: steerUuid,
+            state,
+            uuid,
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+      yield* lifecycle("queued", "00000000-0000-4000-8000-000000051801");
+
+      // A wake turn has no prompt, so its result echoes nothing.
+      yield* harness.offerAndWait(wakeResult);
+      yield* lifecycle("started", "00000000-0000-4000-8000-000000051802");
+      yield* harness.offerAndWait(
+        makeAssistantTextFrame({
+          uuid: "00000000-0000-4000-8000-000000051803",
+          text: "Read the delegated result.",
+        }),
+      );
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          ...makeResultFrame({
+            uuid: "00000000-0000-4000-8000-000000051804",
+            result: "Read the delegated result.",
+          }),
+          user_message_uuid: steerUuid,
+        }),
+      );
+      yield* harness.awaitTerminal(2);
+      const wakeTerminal = harness.events.indexOf(harness.terminalEvents()[1]!);
+      const steerReply = harness.events.findIndex(
+        (event) =>
+          event.type === "message.updated" && event.message.text === "Read the delegated result.",
+      );
+      assert.isTrue(
+        steerReply !== -1 && steerReply < wakeTerminal,
+        "the wake run stays open until Claude answers the steer it marked read",
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("does not offer a wake again when it is cancelled before its first root frame", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarness;
