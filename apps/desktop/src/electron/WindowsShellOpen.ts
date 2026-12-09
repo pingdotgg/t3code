@@ -1,8 +1,7 @@
-// @effect-diagnostics globalTimers:off -- The deadline runs at a worker callback boundary outside any Effect fiber.
-// @effect-diagnostics nodeBuiltinImport:off -- This desktop-only helper owns a Node worker and its fallback process.
+// @effect-diagnostics globalTimers:off -- The deadline runs at a child-process callback boundary outside any Effect fiber.
+// @effect-diagnostics nodeBuiltinImport:off -- This desktop-only helper owns a Node child process.
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
-import * as NodeWorkerThreads from "node:worker_threads";
 
 const OPEN_TIMEOUT_MS = 5_000;
 
@@ -10,10 +9,10 @@ export type WindowsShellOpenRequest = { readonly requestId: number; readonly pat
 type WindowsShellOpenResult = { readonly requestId: number; readonly opened: boolean };
 
 // Electron's shell.openPath always opens Explorer; a default-verb ShellExecute lets a replacement
-// file manager open the folder. ShellExecute can run shell extensions and wait on DDE, so it runs
-// in a worker with a deadline instead of on the Electron main thread.
-export function makeWindowsFolderOpener(workerPath: string, timeoutMs = OPEN_TIMEOUT_MS) {
-  let worker: NodeWorkerThreads.Worker | undefined;
+// file manager open the folder. ShellExecute can run shell extensions and wait on DDE, and ffi-rs
+// keeps unsynchronized global state, so the call runs in a child process with a deadline.
+export function makeWindowsFolderOpener(helperPath: string, timeoutMs = OPEN_TIMEOUT_MS) {
+  let helper: NodeChildProcess.ChildProcess | undefined;
   let nextRequestId = 1;
   const pending = new Map<
     number,
@@ -30,16 +29,22 @@ export function makeWindowsFolderOpener(workerPath: string, timeoutMs = OPEN_TIM
     clearTimeout(request.timeout);
     request.resolve(result);
   };
-  // A worker stuck in a native call cannot be interrupted; drop it and start a new one next time.
-  const discard = (target: NodeWorkerThreads.Worker, result: "failed" | "timed-out") => {
-    if (worker !== target) return;
-    worker = undefined;
+  // A helper stuck in a native call cannot be interrupted; drop it and start a new one next time.
+  const discard = (target: NodeChildProcess.ChildProcess, result: "failed" | "timed-out") => {
+    if (helper !== target) return;
+    helper = undefined;
     for (const requestId of pending.keys()) finish(requestId, result);
-    void target.terminate();
+    target.kill();
   };
   const start = () => {
-    const next = new NodeWorkerThreads.Worker(workerPath);
+    const next = NodeChildProcess.fork(helperPath, [], {
+      execPath: process.execPath,
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+      execArgv: [],
+      stdio: ["ignore", "ignore", "inherit", "ipc"],
+    });
     next.unref();
+    next.channel?.unref();
     next.on("message", (message: WindowsShellOpenResult) =>
       finish(message.requestId, message.opened ? "opened" : "failed"),
     );
@@ -50,9 +55,9 @@ export function makeWindowsFolderOpener(workerPath: string, timeoutMs = OPEN_TIM
 
   return (path: string) =>
     new Promise<"opened" | "failed" | "timed-out">((resolve) => {
-      let target: NodeWorkerThreads.Worker;
+      let target: NodeChildProcess.ChildProcess;
       try {
-        target = worker ??= start();
+        target = helper ??= start();
       } catch {
         resolve("failed");
         return;
@@ -61,15 +66,16 @@ export function makeWindowsFolderOpener(workerPath: string, timeoutMs = OPEN_TIM
       const timeout = setTimeout(() => discard(target, "timed-out"), timeoutMs);
       timeout.unref();
       pending.set(requestId, { resolve, timeout });
-      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
-      target.postMessage({ requestId, path } satisfies WindowsShellOpenRequest);
+      target.send({ requestId, path } satisfies WindowsShellOpenRequest, (error) => {
+        if (error) discard(target, "failed");
+      });
     });
 }
 
 let opener: ((path: string) => Promise<"opened" | "failed" | "timed-out">) | undefined;
 
 export function openWindowsFolder(path: string) {
-  // The worker sits next to the main bundle, as WindowsForegroundFocusWorker does.
+  // The helper sits next to the main bundle, as WindowsForegroundFocusWorker does.
   opener ??= makeWindowsFolderOpener(
     NodePath.join(__dirname, "electron", "WindowsShellOpenWorker.cjs"),
   );
