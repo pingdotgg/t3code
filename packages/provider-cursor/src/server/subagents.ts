@@ -52,7 +52,7 @@ export const cursorUserSubagents = Effect.fn("cursorUserSubagents")(function* (
       () => Effect.succeed([]),
     ),
   );
-  const agents: Record<string, AgentDefinition> = {};
+  const agents = new Map<string, AgentDefinition>();
   for (const entry of entries.toSorted()) {
     const extension = path.extname(entry).toLowerCase();
     if (!SUBAGENT_EXTENSIONS.has(extension)) continue;
@@ -61,9 +61,9 @@ export const cursorUserSubagents = Effect.fn("cursorUserSubagents")(function* (
       .pipe(Effect.orElseSucceed(() => undefined));
     const subagent =
       contents === undefined ? undefined : parseCursorSubagent(entry, extension, contents);
-    if (subagent !== undefined && !(subagent.name in agents)) {
-      agents[subagent.name] = subagent.definition;
+    if (subagent !== undefined && !agents.has(subagent.name)) {
+      agents.set(subagent.name, subagent.definition);
     }
   }
-  return agents;
+  return Object.fromEntries(agents);
 });
