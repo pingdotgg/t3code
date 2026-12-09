@@ -199,6 +199,26 @@ describe("wordsHast", () => {
     );
   });
 
+  it("flattens a subagent result to one line without losing literal text", () => {
+    const preview = (markdown: string) =>
+      wordsHtml(markdown, {
+        extensions: { preview: { fallback: "fallback", maxLength: 2_048, html: "text" } },
+      });
+    expect(preview("## Done\n**Result:** fixed _all_ of `snake_case`\n- one\n- two")).toBe(
+      "Done Result: fixed all of snake_case one two",
+    );
+    expect(preview("The parser treats # as a comment marker.")).toBe(
+      "The parser treats # as a comment marker.",
+    );
+    expect(preview("**Added** `__init__.py` under `src/**/*.ts`, see issue #12")).toBe(
+      "Added __init__.py under src/**/*.ts, see issue #12",
+    );
+    expect(preview("Fixed <Button> in <div>x</div>")).toBe(
+      "Fixed &#x3C;Button> in &#x3C;div>x&#x3C;/div>",
+    );
+    expect(preview("---")).toBe("fallback");
+  });
+
   it("keeps escaped asterisks literal in a preview without touching formulas", () => {
     const options = {
       math: true,
