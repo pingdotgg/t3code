@@ -11741,7 +11741,6 @@
   "bcc0e4ea2546fc24": "The next message re-sends the whole context at full input price.",
   "f08f8283d845532b": "Warm",
   "74dee61f208a04b1": "Cold",
-  "101e0487f3ac308f": [["count"], " tok"],
   "034c7e16b16c6e4f": "This agent",
   "44188d7bce7a4e29": "Inline subagents",
   "3da6cfb265a58ad8": "Subagents and compaction the provider ran inside this thread's own turns. It reports only token totals, so they are priced at this thread's average rate.",

@@ -337,7 +337,6 @@ function ShareBar({
   readonly total: number;
   readonly label: string;
 }) {
-  const gt = useGT();
   return (
     <div className="flex flex-col gap-2">
       <div
@@ -387,7 +386,7 @@ function ShareBar({
               </TooltipPopup>
             </Tooltip>
             <span className="shrink-0 text-2xs whitespace-nowrap text-muted-foreground tabular-nums">
-              {gt`${{ count: compact.format(segment.tokens) }} tok`}
+              {compact.format(segment.tokens)}
             </span>
             <span className="w-14 shrink-0 text-right whitespace-nowrap text-foreground tabular-nums">
               {formatUsd(segment.usd)}
@@ -581,7 +580,7 @@ export function ThreadDetailsTotals({
   const reported = useReportedTotals();
   const loaded = subagents.flatMap((thread) => {
     const entry = reported.get(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)));
-    return entry && entry.turns > 0 ? [entry] : [];
+    return entry ? [entry] : [];
   });
   // The cost bar and cache status describe this thread; spend and models add its subagent threads.
   const combined = loaded.reduce(mergeTotals, totals);
