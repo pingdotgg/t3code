@@ -88,7 +88,8 @@ export function DesktopWebLinkCoordinator() {
   const primaryEnvironment = usePrimaryEnvironment();
   const openPullRequestsInApp = useClientSettings((settings) => settings.pullRequestLinksOpenInApp);
   const openChangeRequest = useOpenChangeRequestLink();
-  const { scratchEnvironmentId, openScratchProject } = useScratchProject();
+  const { scratchEnvironmentId, scratchWorkspaceRootFor, openScratchProject } =
+    useScratchProject();
   const openThread = useNewThreadHandler();
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
   const createAssetUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
@@ -153,9 +154,12 @@ export function DesktopWebLinkCoordinator() {
 
   const startThread = async (
     url: string,
-    preferredEnvironmentId: EnvironmentId | null,
+    activeEnvironmentId: EnvironmentId | null,
   ): Promise<ScopedThreadRef | null> => {
-    const environmentId = scratchEnvironmentId(preferredEnvironmentId);
+    const environmentId =
+      activeEnvironmentId !== null && scratchWorkspaceRootFor(activeEnvironmentId) !== null
+        ? activeEnvironmentId
+        : scratchEnvironmentId(primaryEnvironment?.environmentId ?? null);
     if (environmentId === null) {
       reportFailure(url);
       return null;
@@ -187,7 +191,7 @@ export function DesktopWebLinkCoordinator() {
       (await startThread(
         url,
         // Files need this machine's environment; a webpage follows the thread on screen.
-        isFile ? primaryEnvironmentId : (activeThreadRef?.environmentId ?? primaryEnvironmentId),
+        isFile ? primaryEnvironmentId : (activeThreadRef?.environmentId ?? null),
       ));
     if (threadRef === null) return;
     const result = isFile
