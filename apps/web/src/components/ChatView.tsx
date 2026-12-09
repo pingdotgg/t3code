@@ -2305,15 +2305,12 @@ export default function ChatView(props: ChatViewProps) {
       : null;
   const canvasPreview = useThreadPreviewCanvasSource(activeThreadRef, shownPreviewMiniPlayer);
   const detailsCardThread = embedded ? null : activeThreadRef;
-  const threadDetailsOpenByDefault = useClientSettings(
-    (settings) => settings.threadDetailsOpenByDefault,
-  );
   const threadPanelInlineOpen = useRightPanelStore((state) =>
     selectThreadPanelOpen(
       state.threadPanelVisibilityByThreadKey,
       detailsCardThread,
       "inline",
-      threadDetailsOpenByDefault,
+      state.threadPanelInlineOpenByDefault,
     ),
   );
   // Selects only the mode, so canvas resizes rerender the chat view only when the
@@ -2334,7 +2331,7 @@ export default function ChatView(props: ChatViewProps) {
       state.threadPanelVisibilityByThreadKey,
       activeThreadRef,
       threadPanelPresentation,
-      threadDetailsOpenByDefault,
+      state.threadPanelInlineOpenByDefault,
     ),
   );
   const supportsThreadPullRequests = serverConfig !== null;

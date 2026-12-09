@@ -49,6 +49,7 @@ import {
   subscribeClientSettings,
 } from "./hooks/useSettings";
 import { syncBrowserChromeTheme } from "./hooks/useTheme";
+import { useRightPanelStore } from "./rightPanelStore";
 import { startThreadVisitedMigration } from "./hooks/useThreadVisitedMigration";
 import { installDesktopPasteAsText } from "./lib/desktopPasteAsText";
 import {
@@ -239,6 +240,15 @@ function startBrowserChromeThemeSync(router: AppRouter): void {
   router.subscribe("onResolved", resync);
 }
 
+function startThreadPanelDefaultSync(): void {
+  const sync = () =>
+    useRightPanelStore
+      .getState()
+      .setThreadPanelInlineOpenByDefault(getClientSettings().threadDetailsOpenByDefault);
+  sync();
+  subscribeClientSettings(sync);
+}
+
 /** Chat overlays belong to the thread they were opened in, so leaving its route drops them. */
 function startThreadOverlayRetention(router: AppRouter): void {
   router.subscribe("onResolved", () => {
@@ -288,6 +298,7 @@ export function startAppServices(): AppRouter {
   startBrowserChromeThemeSync(router);
   startDefaultThemeAdoption();
   startModelPreferencesMigration();
+  startThreadPanelDefaultSync();
   startGitHubStarPromptSync();
   startAgentOpenedPreviews();
   if (isElectron) startElectronBrowserHost();

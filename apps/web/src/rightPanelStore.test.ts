@@ -1,6 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { useClosedViewStore } from "./closedViewStore";
 import {
@@ -17,18 +17,15 @@ import {
   useRightPanelStore,
 } from "./rightPanelStore";
 
-const clientSettings = vi.hoisted(() => ({ threadDetailsOpenByDefault: true }));
-vi.mock("./hooks/useSettings", () => ({ getClientSettings: () => clientSettings }));
-
 const refA = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-A"));
 const refB = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-B"));
 
 beforeEach(() => {
-  clientSettings.threadDetailsOpenByDefault = true;
   useClosedViewStore.setState({ entries: [] });
   useRightPanelStore.setState({
     byThreadKey: {},
     threadPanelVisibilityByThreadKey: {},
+    threadPanelInlineOpenByDefault: true,
     terminalObservationsByThreadKey: {},
     userActionRevisionByThreadKey: {},
     closeRevisionByThreadKey: {},
@@ -46,29 +43,36 @@ async function reloadRightPanelStore() {
 }
 
 describe("rightPanelStore", () => {
-  it("keeps a thread's own details card choice when the card is hidden by default", async () => {
-    clientSettings.threadDetailsOpenByDefault = false;
-    const inlineOpen = (ref: typeof refA) =>
-      selectThreadPanelOpen(
-        useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
+  it("keeps each thread's own details card choice while the default changes", async () => {
+    const refC = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-C"));
+    const setDefault = (open: boolean) =>
+      useRightPanelStore.getState().setThreadPanelInlineOpenByDefault(open);
+    const inlineOpen = (ref: typeof refA) => {
+      const state = useRightPanelStore.getState();
+      return selectThreadPanelOpen(
+        state.threadPanelVisibilityByThreadKey,
         ref,
         "inline",
-        clientSettings.threadDetailsOpenByDefault,
+        state.threadPanelInlineOpenByDefault,
       );
+    };
+    useRightPanelStore.getState().toggleThreadPanel(refB, "inline");
+    setDefault(false);
     expect(inlineOpen(refA)).toBe(false);
 
     useRightPanelStore.getState().toggleThreadPanel(refA, "inline");
     useRightPanelStore.getState().openFile(refA, "src/app.ts");
+    useRightPanelStore.getState().openFile(refB, "src/app.ts");
     expect(inlineOpen(refA)).toBe(true);
-    expect(inlineOpen(refB)).toBe(false);
 
     await reloadRightPanelStore();
+    setDefault(false);
     expect(inlineOpen(refA)).toBe(true);
+    expect(inlineOpen(refC)).toBe(false);
 
-    clientSettings.threadDetailsOpenByDefault = true;
-    expect(inlineOpen(refB)).toBe(true);
-    useRightPanelStore.getState().toggleThreadPanel(refB, "inline");
+    setDefault(true);
     expect(inlineOpen(refB)).toBe(false);
+    expect(inlineOpen(refC)).toBe(true);
   });
 
   it("opens a hosted side chat's panel actions in its parent's panel until unhosted", () => {
