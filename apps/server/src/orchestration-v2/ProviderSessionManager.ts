@@ -64,6 +64,7 @@ import {
 } from "@t3tools/provider-core/server/mcpSession";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as McpGateway from "../mcp/McpGateway.ts";
+import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
 import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import {
   environmentReferenceNames,
@@ -747,6 +748,34 @@ export const layerWithOptions = (
               gatewaySignInRequired: (server: string) =>
                 mcpGateway.value.signInRequired(threadId, server),
             };
+      const mcpSignInNotices = yield* Effect.serviceOption(McpSignInNotices.McpSignInNotices);
+      /**
+       * An agent that can't sign MCP servers in drops one that asks for a sign-in without a word,
+       * so T3 offers its own sign-in, which routes the server through the gateway.
+       */
+      const announceGatewaySignIns = (
+        runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        threadId: ThreadId,
+      ) =>
+        runtime.mcpSignIn !== undefined ||
+        Option.isNone(mcpGateway) ||
+        Option.isNone(mcpSignInNotices)
+          ? Effect.void
+          : mcpGateway.value.unsignedServers(threadId).pipe(
+              Effect.flatMap((servers) =>
+                Effect.forEach(servers, (server) =>
+                  mcpSignInNotices.value
+                    .announce(threadId, server)
+                    .pipe(
+                      Effect.flatMap((shown) =>
+                        shown ? mcpGateway.value.signInAnnounced(threadId, server) : Effect.void,
+                      ),
+                    ),
+                ),
+              ),
+              Effect.forkIn(layerScope),
+              Effect.asVoid,
+            );
       const mcpPrepareLock = yield* KeyedLock.make<ThreadId>();
       /** Serialize prepares per thread so concurrent rotations cannot revoke each other's credentials. */
       const prepareMcpSession = (
@@ -3116,6 +3145,7 @@ export const layerWithOptions = (
             busyTurn(input, () =>
               agentFeedbackMode.pipe(
                 Effect.flatMap((agentFeedback) => runtime.startTurn({ ...input, agentFeedback })),
+                Effect.tap(() => announceGatewaySignIns(runtime, input.threadId)),
                 turnMetrics("send", input.modelSelection.model),
               ),
             ),

@@ -15,13 +15,14 @@ export class McpSignInNotices extends Context.Service<
     /**
      * Shows the thread a Sign in notice for a server T3 holds no usable grant for. The agent's
      * own client never sees the upstream, so only T3 can ask; once per run. `requested` marks
-     * the sign-in that finishes a server an agent just added for the user.
+     * the sign-in that finishes a server an agent just added for the user. False when the thread
+     * had no live run to show it on, or the write failed.
      */
     readonly announce: (
       threadId: ThreadId,
       server: string,
       requested?: boolean,
-    ) => Effect.Effect<void>;
+    ) => Effect.Effect<boolean>;
   }
 >()("t3/mcp/McpSignInNotices") {}
 
@@ -37,7 +38,7 @@ const make = Effect.gen(function* () {
           (candidate.status === "running" || candidate.status === "waiting") &&
           candidate.providerThreadId !== null,
       );
-      if (run === undefined) return;
+      if (run === undefined) return false;
       const now = yield* DateTime.now;
       const kind = requested ? "requested-sign-in" : "sign-in";
       const commandId = CommandId.make(`command:mcp-gateway:${kind}:${run.id}:${server}`);
@@ -79,6 +80,7 @@ const make = Effect.gen(function* () {
           },
         ],
       });
+      return true;
     },
     (effect, threadId: ThreadId, server: string, _requested?: boolean) =>
       effect.pipe(
@@ -87,7 +89,7 @@ const make = Effect.gen(function* () {
             threadId,
             server,
             cause: Predicate.hasProperty(cause, "_tag") ? cause._tag : "unknown",
-          }),
+          }).pipe(Effect.as(false)),
         ),
       ),
   );

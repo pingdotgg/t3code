@@ -12,6 +12,7 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 
 import * as McpClientOAuth from "./McpClientOAuth.ts";
@@ -20,6 +21,7 @@ import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
 import { agentTools } from "./resolveAgentTools.ts";
 
 export const MCP_GATEWAY_PATH_PREFIX = "/mcp/up/";
+const SIGN_IN_STATUS_WAIT = "10 seconds";
 
 export interface McpGatewayUpstream {
   readonly name: ResolvedMcpServer["name"];
@@ -38,6 +40,10 @@ interface ThreadBinding {
   readonly sessions: Map<string, Set<string>>;
   /** Routed servers T3 holds no usable grant for, as the relay last found. */
   readonly signInRequired: Set<string>;
+  /** Unrouted servers already checked for a sign-in this route. */
+  readonly signInChecked: Set<string>;
+  /** Checked servers that need a sign-in and whose notice no run has shown yet. */
+  readonly signInUnannounced: Set<string>;
   /** Done once the binding is replaced or revoked; open relays end with it. */
   readonly revoked: Deferred.Deferred<void>;
 }
@@ -87,6 +93,13 @@ export class McpGateway extends Context.Service<
     ) => Effect.Effect<McpGatewayRoute | undefined>;
     /** Whether the thread's routed server waits on a T3 sign-in. */
     readonly signInRequired: (threadId: ThreadId, name: string) => Effect.Effect<boolean>;
+    /**
+     * Servers the thread's route left with the agent, with no configured headers, that ask for an
+     * OAuth sign-in T3 holds no grant for, for agents that can't sign in themselves. Each is checked
+     * once per route and reported until `signInAnnounced` records its notice.
+     */
+    readonly unsignedServers: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<string>>;
+    readonly signInAnnounced: (threadId: ThreadId, name: string) => Effect.Effect<void>;
     /** Whether the thread's current route sends this server through the gateway. */
     readonly routes: (threadId: ThreadId, name: string) => Effect.Effect<boolean>;
     readonly forgetThread: (threadId: ThreadId) => Effect.Effect<void>;
@@ -196,6 +209,8 @@ const make = Effect.gen(function* () {
         routed,
         sessions: new Map(),
         signInRequired: new Set(),
+        signInChecked: new Set(),
+        signInUnannounced: new Set(),
         revoked: yield* Deferred.make<void>(),
       };
       yield* Ref.update(bindings, (map) => new Map(map).set(input.threadId, binding));
@@ -249,6 +264,33 @@ const make = Effect.gen(function* () {
     } satisfies McpGatewayRoute;
   });
 
+  const unsignedServers = Effect.fn("McpGateway.unsignedServers")(function* (threadId: ThreadId) {
+    const binding = (yield* Ref.get(bindings)).get(threadId);
+    if (binding === undefined) return [];
+    const unchecked = [...binding.candidates.values()].filter(
+      (candidate) =>
+        !binding.routed.has(candidate.name) && !binding.signInChecked.has(candidate.name),
+    );
+    for (const candidate of unchecked) binding.signInChecked.add(candidate.name);
+    const found = yield* Effect.forEach(
+      unchecked,
+      (candidate) =>
+        Effect.gen(function* () {
+          // Configured headers may already authenticate it; `status` only reads OAuth metadata.
+          if (candidate.transport.headers.length > 0) return [];
+          // Signed in since the route was made: the session reopens through the gateway.
+          if (yield* oauth.holdsToken(candidate)) return [];
+          const status = yield* oauth
+            .status(candidate)
+            .pipe(Effect.timeoutOption(SIGN_IN_STATUS_WAIT), Effect.map(Option.getOrUndefined));
+          return status === "signedOut" ? [candidate.name] : [];
+        }),
+      { concurrency: 4 },
+    );
+    for (const name of found.flat()) binding.signInUnannounced.add(name);
+    return [...binding.signInUnannounced];
+  });
+
   const policyChanged = Effect.gen(function* () {
     const fresh = yield* Deferred.make<void>();
     const ended = yield* Ref.getAndSet(policyEpoch, fresh);
@@ -259,6 +301,13 @@ const make = Effect.gen(function* () {
     route,
     signInTarget,
     upstream,
+    unsignedServers,
+    signInAnnounced: Effect.fn("McpGateway.signInAnnounced")(function* (
+      threadId: ThreadId,
+      name: string,
+    ) {
+      (yield* Ref.get(bindings)).get(threadId)?.signInUnannounced.delete(name);
+    }),
     signInRequired: Effect.fn("McpGateway.signInRequired")(function* (
       threadId: ThreadId,
       name: string,

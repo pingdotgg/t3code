@@ -152,9 +152,14 @@ const layerCommandOutputHubProvided = CommandOutputHub.layer.pipe(
   Layer.provide(Layer.merge(layerEventSink, ProjectionStore.layer)),
 );
 
+const layerMcpSignInNotices = McpSignInNotices.layer.pipe(
+  Layer.provide(Layer.mergeAll(ProjectionStore.layer, layerEventSink, IdAllocator.layer)),
+);
+
 const layerProviderSessionManagerProvided = ProviderSessionManager.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      layerMcpSignInNotices,
       layerCommandOutputHubProvided,
       ProviderAdapterRegistry.layerFromProviderInstanceRegistry,
       layerEventSink,
@@ -428,9 +433,7 @@ const layerMcpSignInProvided = McpSignIn.layer.pipe(
       layerThreadManagementProvided,
       layerProviderSessionManagerProvided,
       ProjectionStore.layer,
-      McpSignInNotices.layer.pipe(
-        Layer.provide(Layer.mergeAll(ProjectionStore.layer, layerEventSink, IdAllocator.layer)),
-      ),
+      layerMcpSignInNotices,
     ),
   ),
 );
