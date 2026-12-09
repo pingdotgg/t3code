@@ -23282,5 +23282,11 @@
   "56a3cb02e961194c": "Aucun sous-agent pour le moment",
   "1108860eb12b1a2c": "Ouvrir proactivement les panneaux des sous-agents, des pull requests et des modifications",
   "5343a6d5a58c9fee": "Ouvre d’abord les sous-agents actifs et les pull requests associées. Sinon, ouvre Modifications pour des changements touchant au moins 3 fichiers ou 50 lignes.",
-  "03f05e395eb0ecad": "proactif ouvrir automatiquement sous-agents agents diff pull request pr panneau de droite agent fin"
+  "03f05e395eb0ecad": "proactif ouvrir automatiquement sous-agents agents diff pull request pr panneau de droite agent fin",
+  "6834025c038f028b": "Supprimer quand même",
+  "123bc36a4f0f106d": [["environments"], " est hors ligne, sa copie n’a donc pas été effacée."],
+  "19df22548856a49e": [
+    { "i": 1, "v": "v" },
+    " est hors ligne, sa copie des données de ce profil y reste donc. Supprimer le profil quand même ?"
+  ]
 }

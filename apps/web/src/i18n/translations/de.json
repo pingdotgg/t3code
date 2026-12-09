@@ -23246,5 +23246,14 @@
   "56a3cb02e961194c": "Noch keine Subagenten",
   "1108860eb12b1a2c": "Subagenten-, Pull-Request- und Änderungs-Panels proaktiv öffnen",
   "5343a6d5a58c9fee": "Aktive Subagenten und verknüpfte Pull Requests zuerst öffnen. Andernfalls „Änderungen“ bei Bearbeitungen an mindestens 3 Dateien oder 50 Zeilen öffnen.",
-  "03f05e395eb0ecad": "proaktiv automatisch öffnen subagenten agenten diff pull request pr rechter bereich agent abschluss"
+  "03f05e395eb0ecad": "proaktiv automatisch öffnen subagenten agenten diff pull request pr rechter bereich agent abschluss",
+  "6834025c038f028b": "Trotzdem entfernen",
+  "123bc36a4f0f106d": [
+    ["environments"],
+    " ist offline, daher wurde die Kopie dort nicht gelöscht."
+  ],
+  "19df22548856a49e": [
+    { "i": 1, "v": "v" },
+    " ist offline, daher bleibt die Kopie der Profildaten dort erhalten. Profil trotzdem entfernen?"
+  ]
 }

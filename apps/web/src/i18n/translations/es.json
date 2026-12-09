@@ -23175,5 +23175,11 @@
   "56a3cb02e961194c": "Aún no hay subagentes",
   "1108860eb12b1a2c": "Abrir los paneles de subagentes, pull requests y cambios de forma proactiva",
   "5343a6d5a58c9fee": "Abre primero los subagentes activos y las pull requests vinculadas. Si no hay, abre Cambios cuando se editan al menos 3 archivos o 50 líneas.",
-  "03f05e395eb0ecad": "proactivo abrir automáticamente subagentes agentes diff pull request pr panel derecho agente finalización"
+  "03f05e395eb0ecad": "proactivo abrir automáticamente subagentes agentes diff pull request pr panel derecho agente finalización",
+  "6834025c038f028b": "Eliminar de todos modos",
+  "123bc36a4f0f106d": [["environments"], " está sin conexión, así que su copia no se borró."],
+  "19df22548856a49e": [
+    { "i": 1, "v": "v" },
+    " está sin conexión, así que su copia de los datos de este perfil se queda allí. ¿Eliminar el perfil de todos modos?"
+  ]
 }

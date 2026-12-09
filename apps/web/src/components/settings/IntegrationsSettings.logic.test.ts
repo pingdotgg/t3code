@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
+import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
 import { type EnvironmentId } from "@t3tools/contracts";
 
 import { clearBrowserProfileData } from "./IntegrationsSettings";
@@ -38,13 +39,19 @@ describe("clearBrowserProfileData with server browsers", () => {
     };
     const clear = vi.fn((target: EnvironmentId) =>
       target === secondEnvironmentId
-        ? Promise.reject(new Error(`Environment ${target} is not connected.`))
+        ? Promise.reject(
+            new EnvironmentRpcUnavailableError({
+              environmentId: target,
+              message: `Environment ${target} is not connected.`,
+            }),
+          )
         : Promise.resolve(),
     );
-    await clearBrowserProfileData(bridge, [environmentId], "profile-a", {
+    const offline = await clearBrowserProfileData(bridge, [environmentId], "profile-a", {
       environmentIds: [environmentId, secondEnvironmentId],
       clear,
     });
     expect(clear).toHaveBeenCalledWith(environmentId, "profile-a");
+    expect(offline).toEqual([secondEnvironmentId]);
   });
 });

@@ -24808,5 +24808,14 @@
   "56a3cb02e961194c": "Brak subagentów",
   "1108860eb12b1a2c": "Proaktywnie otwieraj panele subagentów, pull requestów i zmian",
   "5343a6d5a58c9fee": "Najpierw otwieraj aktywnych subagentów i powiązane pull requesty. Poza tym otwieraj Zmiany dla edycji w co najmniej 3 plikach lub 50 wierszach.",
-  "03f05e395eb0ecad": "proaktywnie automatycznie otwórz subagenci agenci diff pull request pr prawy panel agent zakończenie"
+  "03f05e395eb0ecad": "proaktywnie automatycznie otwórz subagenci agenci diff pull request pr prawy panel agent zakończenie",
+  "6834025c038f028b": "Usuń mimo to",
+  "123bc36a4f0f106d": [
+    ["environments"],
+    " jest offline, więc jego kopia nie została wyczyszczona."
+  ],
+  "19df22548856a49e": [
+    { "i": 1, "v": "v" },
+    " jest offline, więc jego kopia danych tego profilu tam zostaje. Usunąć profil mimo to?"
+  ]
 }
