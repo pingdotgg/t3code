@@ -277,12 +277,14 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
 // { rel: "icon", href: "/old.svg" },
 /* { rel: "icon", href: "/old.svg" }, */
 {/* <link rel="icon" href="/old.svg" /> */}
+const special = /[/*]/;
 const css = \`
   src/*
 \`;
 const links = [{ rel: "icon",
   // href: "/old.svg",
-  href: "/brand//current.svg" }];`,
+  href: "/brand//current.svg" }];
+/* trailing comment */`,
         );
         yield* writeTextFile(commentedCwd, "public/old.svg", "<svg>old</svg>");
         yield* writeTextFile(commentedCwd, "public/brand/current.svg", "<svg>current</svg>");
@@ -294,7 +296,7 @@ const links = [{ rel: "icon",
         yield* writeTextFile(
           unclosedSlashStarCwd,
           "app/root.tsx",
-          `<p>src/* files</p>\nconst special = /[/*]/;\nconst links = [{ rel: "icon", href: "/current.svg" }];`,
+          `<p>src/* files</p>\nconst getRe = () => /[/*]/;\nconst links = [{ rel: "icon", href: "/current.svg" }];`,
         );
         yield* writeTextFile(unclosedSlashStarCwd, "public/current.svg", "<svg>current</svg>");
         expect(yield* resolver.resolvePath(unclosedSlashStarCwd)).toBe(

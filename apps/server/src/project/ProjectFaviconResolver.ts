@@ -85,9 +85,32 @@ const ICON_SOURCE_FILES = [
 // A comment (to `-->`, `--!>` or the end) hides the links inside it, as in a browser.
 const HTML_LINK_RE =
   /<!--(?:-?>|[\s\S]*?--!?>|[\s\S]*)|<link\b(?:[^<>=]|=(?=([\t\n\f\r ]*(?:"[^"]*"|'[^']*')|))\1)*>/gi;
-// Strings and escapes are consumed too, so a `//` or `/*` inside them does not start a comment.
-const JS_COMMENT_OR_STRING_RE =
-  /\\[^\r\n]|"(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*'|`(?:\\[\s\S]|[^`\\])*`|\/\*[\s\S]*?(?:\*\/|$)|\/\/[^\r\n]*/g;
+// Strings, escapes, regex literals, and comments share one linear pass.
+const REGEX_PREFIX_RE =
+  /(?:^|=>|(?<!\+)\+|(?<!-)-|[=([{,;:!?&|^~*%\r\n]|\b(?:return|case|throw|in|of|typeof|void|delete|await|yield|new|else|do|default))$/;
+const REGEX_BODY_RE = /(?:\\[^\r\n]|\[(?:\\[^\r\n]|[^\]\\\r\n])*\]|[^/\\\r\n[])+\//y;
+function stripJsComments(source: string): string {
+  const tokens =
+    /\\[^\r\n]|"(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*'|`(?:\\[\s\S]|[^`\\])*`|\/\*[\s\S]*?(?:\*\/|$)|\/\/[^\r\n]*|\//g;
+  let out = "",
+    cursor = 0,
+    noRegexBefore = -1;
+  for (let match = tokens.exec(source); match; match = tokens.exec(source)) {
+    const token = match[0];
+    if (token === "/" && match.index >= noRegexBefore) {
+      let prev = match.index;
+      while (prev > 0 && (source[prev - 1] === " " || source[prev - 1] === "\t")) prev--;
+      if (!REGEX_PREFIX_RE.test(source.slice(Math.max(0, prev - 10), prev))) continue;
+      REGEX_BODY_RE.lastIndex = match.index + 1;
+      if (REGEX_BODY_RE.test(source)) tokens.lastIndex = REGEX_BODY_RE.lastIndex;
+      else noRegexBefore = source.indexOf("\n", match.index + 1) + 1 || source.length;
+    } else if (token.startsWith("//") || (token.length >= 4 && token.endsWith("*/"))) {
+      out += `${source.slice(cursor, match.index)} `;
+      cursor = tokens.lastIndex;
+    }
+  }
+  return cursor === 0 ? source : out + source.slice(cursor);
+}
 // `rel` is an unordered, whitespace-separated token list; any `icon` token marks an icon link.
 const ICON_REL_VALUE = String.raw`(?:"(?:[^"]*[\t\n\f\r ])?icon(?=[\t\n\f\r "])|'(?:[^']*[\t\n\f\r ])?icon(?=[\t\n\f\r ']))`;
 // HTML attribute syntax: a name, then an optional double-quoted, single-quoted, or unquoted value.
@@ -189,15 +212,8 @@ export function decodeHtmlAttribute(value: string, html: boolean): string {
 }
 
 function* extractIconHrefs(source: string, html: boolean): Generator<string> {
-  const scannable = html
-    ? source
-    : source.replace(JS_COMMENT_OR_STRING_RE, (token) =>
-        token.startsWith("//") ||
-        (token.length >= 4 && token.startsWith("/*") && token.endsWith("*/"))
-          ? " "
-          : token,
-      );
-  for (const [tag] of scannable.matchAll(HTML_LINK_RE)) {
+  if (!html) source = stripJsComments(source);
+  for (const [tag] of source.matchAll(HTML_LINK_RE)) {
     if (tag.startsWith("<!--")) continue;
     const attributes = new Map<string, { value: string; quoted: boolean }>();
     for (const [, name, doubleQuoted, singleQuoted, unquoted] of tag
@@ -223,7 +239,7 @@ function* extractIconHrefs(source: string, html: boolean): Generator<string> {
     const path = decodeHtmlAttribute(href.value, html).split(/[?#]/, 1)[0];
     if (path) yield path;
   }
-  for (const run of scannable.split("}")) {
+  for (const run of source.split("}")) {
     if (!ICON_REL_RE.test(run)) continue;
     const [, quote, href] = run.match(ICON_HREF_RE) ?? [];
     if (href) {
