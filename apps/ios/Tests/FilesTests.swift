@@ -18,11 +18,11 @@ final class FilesTests: XCTestCase {
         var otherFile = write
         otherFile["relativePath"] = "app/b"
         XCTAssertThrowsError(try FileEdits.checkWrite(otherFile, environment: machine, savingOnce: once))
-        FileEdits.allowReplacement(true, environment: machine, cwd: "/shared")
+        FileEdits.setSavePolicy(.replace, environment: machine, cwd: "/shared")
         XCTAssertNoThrow(try FileEdits.checkWrite(write, environment: machine))
         XCTAssertNoThrow(try FileEdits.checkWrite(repair, environment: machine))
         XCTAssertThrowsError(try FileEdits.checkWrite(write, environment: UUID().uuidString))
-        FileEdits.allowReplacement(false, environment: machine, cwd: "/shared/app/")
+        FileEdits.setSavePolicy(.copies, environment: machine, cwd: "/shared/app/")
         XCTAssertNoThrow(try FileEdits.checkWrite(copy, environment: machine))
         XCTAssertThrowsError(try FileEdits.checkWrite(write, environment: machine))
         XCTAssertThrowsError(try FileEdits.checkWrite(repair, environment: machine))

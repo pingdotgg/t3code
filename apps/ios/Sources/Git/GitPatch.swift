@@ -7,6 +7,47 @@ struct GitPatch: Sendable {
         let number: Int?
         let text: Substring
         var oldNumber: Int?
+        var comparisonRow: Int?
+    }
+
+    struct WordComparison: Sendable {
+        let other: Substring
+        let isAddition: Bool
+
+        func ranges(in source: String) -> [NSRange] {
+            // Use the displayed text on both sides, including expanded tabs.
+            guard !other.isEmpty, source.utf8.count <= 3_000, other.utf8.count <= 3_000 else { return [] }
+            let counterpart = other.replacingOccurrences(of: "\t", with: "    ")
+            guard source.utf16.count <= 1_000, counterpart.utf16.count <= 1_000 else { return [] }
+            let pattern = #/\w+|\s+|./#
+            let here = source.matches(of: pattern).map(\.output)
+            let there = counterpart.matches(of: pattern).map(\.output)
+            // Bound the worst case for punctuation-heavy or generated lines.
+            guard here.count + there.count <= 256 else { return [] }
+            let (before, after) = isAddition ? (there, here) : (here, there)
+            let edits = after.difference(from: before) { $0.utf8.elementsEqual($1.utf8) }
+            var ranges: [Range<String.Index>] = []
+            for edit in isAddition ? edits.insertions : edits.removals {
+                let word: Substring
+                switch edit {
+                case .insert(_, let token, _), .remove(_, let token, _): word = token
+                }
+                guard word.first?.isWhitespace == false else { continue }
+                if let last = ranges.last, source[last.upperBound..<word.startIndex].utf16.count <= 1 {
+                    ranges[ranges.count - 1] = last.lowerBound..<word.endIndex
+                } else {
+                    guard ranges.count < 4 else { return [] }
+                    ranges.append(word.startIndex..<word.endIndex)
+                }
+            }
+            func nonWhitespaceLength(_ text: Substring) -> Int {
+                text.reduce(0) { $0 + ($1.isWhitespace ? 0 : $1.utf16.count) }
+            }
+            // Broad rewrites already have the full-line tint.
+            let changed = ranges.reduce(0) { $0 + nonWhitespaceLength(source[$1]) }
+            guard changed > 0, changed * 100 <= nonWhitespaceLength(source[...]) * 45 else { return [] }
+            return ranges.map { NSRange($0, in: source) }
+        }
     }
 
     var path: String
@@ -15,6 +56,12 @@ struct GitPatch: Sendable {
     var additions = 0
     var deletions = 0
     var isDeleted = false
+
+    func comparison(at row: Int) -> WordComparison? {
+        let line = lines[row]
+        guard let other = line.comparisonRow else { return nil }
+        return WordComparison(other: lines[other].text, isAddition: line.kind == .addition)
+    }
 
     func location(for line: Line) -> String {
         let source = line.kind == .deletion ? previousPath ?? path : path
@@ -48,6 +95,7 @@ struct GitPatch: Sendable {
         var old = 0
         var new = 0
         var inHunk = false
+        var nextDeletion: Int?
         let prefix = folder.isEmpty || folder == "." ? "" : folder + "/"
         func finish() {
             guard !file.lines.isEmpty else { return }
@@ -77,16 +125,24 @@ struct GitPatch: Sendable {
                 old = start(fields[1])
                 new = start(fields[2])
                 inHunk = true
+                nextDeletion = nil
                 file.lines.append(.init(kind: .header, number: nil, text: line))
             } else if inHunk && line.first == "+" {
-                file.lines.append(.init(kind: .addition, number: new, text: line.dropFirst()))
+                let row = file.lines.count
+                file.lines.append(.init(kind: .addition, number: new, text: line.dropFirst(), comparisonRow: nextDeletion))
+                if let removed = nextDeletion {
+                    file.lines[removed].comparisonRow = row
+                    nextDeletion = file.lines[removed + 1].kind == .deletion ? removed + 1 : nil
+                }
                 file.additions += 1
                 new &+= 1
             } else if inHunk && line.first == "-" {
+                if file.lines.last?.kind != .deletion { nextDeletion = file.lines.count }
                 file.lines.append(.init(kind: .deletion, number: old, text: line.dropFirst(), oldNumber: old))
                 file.deletions += 1
                 old &+= 1
             } else if inHunk && line.first == " " {
+                nextDeletion = nil
                 file.lines.append(.init(kind: .context, number: new, text: line.dropFirst(), oldNumber: old))
                 old &+= 1
                 new &+= 1

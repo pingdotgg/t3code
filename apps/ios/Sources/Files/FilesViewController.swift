@@ -67,7 +67,7 @@ struct WorkspaceFiles {
         case reader(SourceFileViewController)
     }
 
-    @MainActor fileprivate func destination(path: String, line: Int?, resumeEdit: Bool) -> Destination {
+    @MainActor fileprivate func destination(path: String, line: Int?, column: Int? = nil, resumeEdit: Bool) -> Destination {
         let prefix = cwd + (cwd.hasSuffix("/") ? "" : "/")
         let relative = path.utf8.starts(with: prefix.utf8)
             ? String(decoding: path.utf8.dropFirst(prefix.utf8.count), as: UTF8.self) : path
@@ -77,7 +77,7 @@ struct WorkspaceFiles {
         {
             return .preview(relative)
         }
-        return .reader(SourceFileViewController(files: self, path: relative, line: line, resumeEdit: resumeEdit))
+        return .reader(SourceFileViewController(files: self, path: relative, line: line, column: column, resumeEdit: resumeEdit))
     }
 
     @MainActor func open(path: String, line: Int?, resumeEdit: Bool = false, from source: UIViewController) {
@@ -426,9 +426,9 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
         }
     }
 
-    func open(path: String, line: Int? = nil, resumeEdit: Bool = false) {
+    func open(path: String, line: Int? = nil, column: Int? = nil, resumeEdit: Bool = false) {
         guard files.environment.permissions.contains("filesystem:read") else { return }
-        let destination = files.destination(path: path, line: line, resumeEdit: resumeEdit)
+        let destination = files.destination(path: path, line: line, column: column, resumeEdit: resumeEdit)
         guard appeared, let source = navigationController?.topViewController, source.viewIfLoaded?.window != nil else {
             pending = destination
             return

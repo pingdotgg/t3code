@@ -272,8 +272,8 @@ final class GitDiffViewController: UITableViewController {
             for index in tableView.indexPathsForVisibleRows ?? [] {
                 guard !Task.isCancelled else { return }
                 guard let cell = tableView.cellForRow(at: index) as? GitLineCell, cell.needsHighlight else { continue }
-                let language = (files[index.section].path as NSString).pathExtension
-                await cell.highlight(language)
+                let file = files[index.section]
+                await cell.highlight((file.path as NSString).pathExtension, comparison: file.comparison(at: index.row))
             }
         }
     }
@@ -397,6 +397,7 @@ final class GitLineCell: UITableViewCell {
     nonisolated static let previewLimit = 2_048
     private let gutter = UILabel()
     private let code = UILabel()
+    private var revision = 0
     private(set) var needsHighlight = false
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
@@ -423,6 +424,7 @@ final class GitLineCell: UITableViewCell {
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
     func display(_ line: GitPatch.Line, fonts: (code: UIFont, gutter: UIFont)) {
+        revision &+= 1
         let color: UIColor
         let sign: String
         let spoken: String
@@ -451,10 +453,12 @@ final class GitLineCell: UITableViewCell {
         accessibilityLabel = "\(spoken) \(number) \(source)"
     }
 
-    func highlight(_ language: String) async {
+    func highlight(_ language: String, comparison: GitPatch.WordComparison? = nil) async {
         guard let source = code.text else { return }
-        let text = await Self.color(source, language: language, font: code.font)
-        guard !Task.isCancelled, needsHighlight, code.text == source else { return }
+        // The same text can be paired with a different edit after reuse.
+        let request = revision
+        let text = await Self.color(source, language: language, font: code.font, comparison: comparison)
+        guard !Task.isCancelled, needsHighlight, request == revision else { return }
         code.attributedText = text
         needsHighlight = false
     }
@@ -467,9 +471,16 @@ final class GitLineCell: UITableViewCell {
         return style
     }
 
-    @concurrent private static func color(_ source: String, language: String, font: UIFont) async
-        -> sending NSAttributedString
-    {
-        ChatCode.highlight(source, language: language, font: font, paragraph: paragraph(source, font: font))
+    @concurrent private static func color(
+        _ source: String, language: String, font: UIFont, comparison: GitPatch.WordComparison?
+    ) async -> sending NSAttributedString {
+        let text = ChatCode.highlight(source, language: language, font: font, paragraph: paragraph(source, font: font))
+        if let comparison, !Task.isCancelled {
+            let tint = comparison.isAddition ? UIColor.systemGreen : .systemRed
+            for range in comparison.ranges(in: source) {
+                text.addAttribute(.backgroundColor, value: tint.withAlphaComponent(0.28), range: range)
+            }
+        }
+        return text
     }
 }

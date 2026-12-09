@@ -15,14 +15,15 @@ actor FileEdits {
     }
 
     enum SavePolicy: Equatable {
-        case ask, copies, replace, protectedFolder(String), unsupported
+        case checked, copies, replace, protectedFolder(String), unsupported
     }
 
     private static func choices(_ machine: String) -> [String: Bool] {
         if let saved = UserDefaults.standard.dictionary(forKey: "fileReplacement/" + machine) as? [String: Bool] {
             return saved
         }
-        // Earlier versions stored only explicit protection. Absence never grants replacement.
+        // Earlier versions stored only explicit protection. An unset checkout
+        // still requires a grant for this specific file on every save.
         let protected = UserDefaults.standard.stringArray(forKey: "copyOnly/" + machine) ?? []
         return Dictionary(uniqueKeysWithValues: Set(protected).map { ($0, false) })
     }
@@ -32,14 +33,14 @@ actor FileEdits {
         guard let root = CheckoutPath.root(cwd), let folders = CheckoutPath.folders(for: path, in: cwd) else {
             return .unsupported
         }
-        guard !choices.isEmpty else { return .ask }
+        guard !choices.isEmpty else { return .checked }
         func protected(_ folder: String) -> Bool {
             CheckoutPath.spellings(folder).contains { choices[digest($0)] == false }
         }
         if choices[digest(cwd)] == false || protected(root) { return .copies }
         // A parent project can also reach a protected subfolder from Changes.
         if let folder = folders.first(where: protected) { return .protectedFolder(folder) }
-        return choices[digest(cwd)] == true ? .replace : .ask
+        return choices[digest(cwd)] == true ? .replace : .checked
     }
 
     static func checkWrite(_ payload: JSON, environment: String, savingOnce: Key? = nil) throws {
@@ -61,20 +62,25 @@ actor FileEdits {
         let policy = savePolicy(environment: environment, cwd: cwd, path: path)
         if let savingOnce {
             let target = Key(environment: environment, cwd: cwd, path: path)
-            guard policy == .ask || policy == .replace, target.machine == savingOnce.machine,
+            guard policy == .checked || policy == .replace, target.machine == savingOnce.machine,
                   target.file == savingOnce.file, write else { throw OriginalProtected() }
         } else {
             guard policy == .replace, write || repair else { throw OriginalProtected() }
         }
     }
 
-    @MainActor static func allowReplacement(_ allow: Bool, environment: String, cwd: String) {
+    @MainActor static func setSavePolicy(_ policy: SavePolicy, environment: String, cwd: String) {
         let machine = digest(environment)
         var saved = choices(machine)
         let root = CheckoutPath.root(cwd) ?? cwd
         saved[digest(cwd)] = nil
         for spelling in CheckoutPath.spellings(root) { saved[digest(spelling)] = nil }
-        saved[digest(allow ? cwd : root)] = allow
+        switch policy {
+        case .checked: break
+        case .copies: saved[digest(root)] = false
+        case .replace: saved[digest(cwd)] = true
+        case .protectedFolder, .unsupported: return
+        }
         UserDefaults.standard.set(saved, forKey: "fileReplacement/" + machine)
         UserDefaults.standard.removeObject(forKey: "copyOnly/" + machine)
         NotificationCenter.default.post(name: protectionChanged, object: nil)

@@ -24,26 +24,39 @@ struct TerminalLocation: Equatable {
     let path: String
     let line: Int
     let absolute: Bool
+    var column: Int?
 
     // Only an absolute diagnostic identifies the file after the shell changes directories.
     static func visible(in text: String, cwd: String) -> [Self] {
         let root = cwd.hasSuffix("/") ? cwd : cwd + "/"
         var result: [Self] = []
         for row in text.split(separator: "\n") {
-            var source = row.drop(while: { $0 == " " })
+            var source = row.drop(while: { $0 == " " || $0 == "\t" })
             let rust = source.hasPrefix("--> ")
-            source = source.trimmingPrefix(rust ? "--> " : "In file included from ")
+            let include = source.hasPrefix("In file included from ")
+            let continuation = source.hasPrefix("from ") && (source.startIndex != row.startIndex || source.last == ",")
+            if rust { source = source.trimmingPrefix("--> ") }
+            if include { source = source.trimmingPrefix("In file included from ") }
+            if continuation { source = source.trimmingPrefix("from ") }
             let absolute = source.utf8.starts(with: root.utf8)
             if absolute { source = String(decoding: source.utf8.dropFirst(root.utf8.count), as: UTF8.self)[...] }
             if source.hasPrefix("./") { source = source.dropFirst(2) }
-            let diagnostic = rust ? #/([^:]+):([0-9]+):[0-9]+[ \t]*$/# : #/([^:]+):([0-9]+):(?:[0-9]+:)?(?:\s|$)/#
-            guard let match = source.prefixMatch(of: diagnostic),
+            guard let match = source.prefixMatch(of: #/([^:]+):([0-9]+)(?::([0-9]+))?/#),
                   let line = Int32(match.2), line > 0 else { continue }
+            let tail = source[match.range.upperBound...]
+            if rust {
+                guard match.3 != nil, tail.allSatisfy(\.isWhitespace) else { continue }
+            } else if (include || continuation) && tail.first == "," {
+                guard tail.dropFirst().allSatisfy(\.isWhitespace) else { continue }
+            } else {
+                guard tail.first == ":", tail.dropFirst().first?.isWhitespace != false else { continue }
+            }
             let file = String(match.1)
             // Don't treat a shell prompt and the command after it as a relative filename.
             if !absolute && file.contains(#/(?:^| )[$%#>] /#) { continue }
             guard isFilePath(file), !(file as NSString).pathExtension.isEmpty else { continue }
-            let location = Self(path: file, line: Int(line), absolute: absolute)
+            let column = match.3.flatMap { Int32($0) } ?? 0
+            let location = Self(path: file, line: Int(line), absolute: absolute, column: column > 0 ? Int(column) : nil)
             if !result.contains(location) { result.append(location) }
             if result.count == 6 { break }
         }

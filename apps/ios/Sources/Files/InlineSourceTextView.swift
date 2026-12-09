@@ -201,17 +201,30 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
     }
 
     // A link marks a line without selecting text that the first keystroke would replace.
-    func revealLine(_ range: NSRange) {
+    func revealLine(_ range: NSRange, column: Int? = nil, countsBytes: Bool = true) {
         guard NSMaxRange(range) <= textStorage.length else { return }
-        let caret = NSRange(location: range.location, length: 0)
+        var caret = NSRange(location: range.location, length: 0)
+        var end = range.location
+        textStorage.mutableString.getLineStart(nil, end: nil, contentsEnd: &end, for: caret)
+        if let column, column > 1, end > range.location {
+            // Swift and Clang count UTF-8 bytes. UIKit uses UTF-16 offsets.
+            // Stop before a partial character when the file has changed.
+            let line = textStorage.mutableString.substring(with: NSRange(location: range.location, length: end - range.location))
+            var remaining = column - 1
+            for character in line {
+                let width = countsBytes ? character.utf8.count : character.unicodeScalars.count
+                if width > remaining { break }
+                remaining -= width
+                caret.location += character.utf16.count
+                if remaining == 0 { break }
+            }
+        }
         selectedRange = caret
         // TextKit can revise line heights after the marker fades. Keep the linked
         // insertion point until the reader scrolls or selects something else.
         reading = nil
         followedInsertion = (caret, false, bounds.inset(by: adjustedContentInset).height / 3)
         revealPosition(at: caret.location)
-        var end = range.location
-        textStorage.mutableString.getLineStart(nil, end: nil, contentsEnd: &end, for: caret)
         let marker = UIView()
         marker.isUserInteractionEnabled = false
         marker.backgroundColor = UIColor.systemYellow.withAlphaComponent(0.2)

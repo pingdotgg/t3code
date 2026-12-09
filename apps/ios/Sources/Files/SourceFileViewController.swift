@@ -153,6 +153,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private let path: String
     private var editKey: FileEdits.Key
     private var line: Int?
+    private let column: Int?
     private let text = InlineSourceTextView()
     private lazy var search = ToolFindBar(text: text)
     private lazy var searchHeight = search.heightAnchor.constraint(equalToConstant: 0)
@@ -177,10 +178,15 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private var refresh: Task<Void, Never>?
     private var refreshNotice = false
     private var offlineNotice = false
-    private var policy: FileEdits.SavePolicy = .ask
+    private var policy: FileEdits.SavePolicy = .checked
     private var agentWorking = false
     private var exchangeUnavailable = false
     private var copyOnly: Bool { exchangeUnavailable || document?.writes.exchange == false }
+    private var offersCopy: Bool { agentWorking || copyOnly || (policy != .checked && policy != .replace) }
+    // A tap on Save authorizes this file only. Retry and repair keep their confirmation steps.
+    private var checkedSave: Bool {
+        !exchangeUnavailable && document?.writes.exchange == true && edit?.backup == nil && !writeConflict
+    }
     private var writeConflict = false
     private var appeared = false
     private var render: Task<Void, Never>?
@@ -295,12 +301,13 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         return document
     }
 
-    init(files: WorkspaceFiles, path: String, line: Int?, resumeEdit: Bool = false) {
+    init(files: WorkspaceFiles, path: String, line: Int?, column: Int? = nil, resumeEdit: Bool = false) {
         self.resumeEdit = resumeEdit
         self.files = files
         self.path = path
         editKey = .init(environment: files.environment.id, cwd: files.cwd, path: path)
         self.line = line
+        self.column = column
         super.init(nibName: nil, bundle: nil)
         title = (path as NSString).lastPathComponent
         renderedMarkdown = isMarkdown && line == nil
@@ -659,25 +666,26 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             return .init(heading, [.init(String(localized: "This folder protects the original."), detail: folder, symbol: "lock")],
                          footer: String(localized: "Open this project and choose Save Options from a filename."))
         }
-        let choose: (Bool) -> Void = { [weak self, weak page] replace in
+        let choose: (FileEdits.SavePolicy) -> Void = { [weak self, weak page] policy in
             guard let self, let page, page.viewIfLoaded?.window != nil, let navigation = page.navigationController,
                   navigation.topViewController === page else { return }
             guard savePolicy == current else {
                 page.sections = [saveOptions(on: page)]
                 return
             }
-            FileEdits.allowReplacement(replace, environment: files.environment.id, cwd: files.cwd)
+            FileEdits.setSavePolicy(policy, environment: files.environment.id, cwd: files.cwd)
             navigation.popViewController(animated: true)
         }
         let scope = "\(machine) · \(checkoutName)\n\(files.cwd)"
+        let checked = SettingsList.Row(String(localized: "Save checked edits"), symbol: current == .checked ? "checkmark" : "doc",
+                                       color: .systemBlue) { choose(.checked) }
         let copies = SettingsList.Row(String(localized: "Save copies only"), symbol: current == .copies ? "checkmark" : "lock",
-                                      color: .systemBlue) { choose(false) }
-        let warning = SettingsList.Row(String(localized: "Save and Repair can overwrite edits made at the same time. This setting applies to all chats in this folder. Tap Save or Repair separately."),
-                                       symbol: "exclamationmark.triangle")
-        let replace = SettingsList.Row(String(localized: "Allow Save in Place"),
+                                      color: .systemBlue) { choose(.copies) }
+        let replace = SettingsList.Row(String(localized: "Allow retries and repair"),
                                        symbol: current == .replace ? "checkmark" : "lock.open",
-                                       color: .systemBlue) { choose(true) }
-        return .init(heading, [.init(scope), copies, warning, replace])
+                                       color: .systemBlue) { choose(.replace) }
+        return .init(heading, [.init(scope), checked, copies, replace],
+                     footer: String(localized: "Applies to all chats in this checkout. Save checks the original first. Use copies if others may edit the file. Repair always asks before replacing a damaged file."))
     }
 
     private func showSaveOptions() {
@@ -704,7 +712,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                                 image: UIImage(systemName: "folder")) { _ in UIPasteboard.general.string = checkout }
         var items = [copy] + actions + [copyRoot]
         if files.environment.permissions.contains("filesystem:write") {
-            let allowed = !copyOnly && savePolicy == .replace
+            let allowed = !offersCopy
             items.insert(UIAction(title: String(localized: "Save Options"), subtitle: checkoutName,
                                   image: UIImage(systemName: allowed ? "lock.open" : "lock")) {
                 [weak self] _ in self?.showSaveOptions()
@@ -814,7 +822,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             }
             if let target {
                 line = nil
-                text.revealLine(target)
+                text.revealLine(target, column: column, countsBytes: ext != "rs")
             }
         }
     }
@@ -935,7 +943,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         if let position = recovered?.position {
             text.restore(position)
         } else if let target {
-            text.revealLine(target)
+            text.revealLine(target, column: column, countsBytes: ext != "rs")
         } else if text.isEditable, NSMaxRange(selection) <= text.textStorage.length {
             text.selectedRange = selection
             text.scrollRangeToVisible(selection)
@@ -1391,16 +1399,19 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             } else if showsDone {
                 title = String(localized: "Done")
                 symbol = "checkmark"
-            } else if agentWorking || copyOnly || (policy != .ask && policy != .replace) {
+            } else if offersCopy {
                 title = String(localized: "Save Copy…")
                 symbol = compact ? "plus.square.on.square" : nil
             } else {
-                title = policy == .ask ? String(localized: "Save…") : String(localized: "Save")
+                let asks = policy == .checked && !checkedSave
+                title = asks ? String(localized: "Save…") : String(localized: "Save")
                 symbol = sharesBar ? "square.and.arrow.down" : nil
-                if sharesBar, policy == .ask { suffix = "…" }
+                if sharesBar, asks { suffix = "…" }
             }
             // UIKit fades native bar item titles out before replacing them, even during a fast save.
             if control.accessibilityLabel != title || (control.configuration?.image != nil) != (symbol != nil) {
+                // Activity can end between touch-down on Save Copy and touch-up.
+                if control.isTracking { control.cancelTracking(with: nil) }
                 UIView.performWithoutAnimation {
                     var config = control.configuration
                     let inset: CGFloat = suffix == nil ? 14 : 5
@@ -1547,10 +1558,21 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     @objc private func save() {
         guard !saving, canEditDraft else { return }
+        let copy = offersCopy
         text.unmarkText()
-        guard needsRecovery else { return }
+        guard needsRecovery, let edit else { return }
         text.finishTypingGroup()
-        saveDraft()
+        if copy {
+            if agentWorking {
+                offerCopies(edit, from: self, reason: String(localized: "An agent is working in this checkout."))
+            } else if document?.writes.createOnly == true {
+                saveCopy(edit)
+            } else {
+                offerCopies(edit, from: self, reason: String(localized: "Keep the original"))
+            }
+            return
+        }
+        saveDraft(savingOnce: policy == .checked && checkedSave ? editKey : nil)
     }
 
     private var reviewCopies: UIAction {
@@ -1609,7 +1631,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                              reason: String? = nil) {
         // An unconfirmed write clears the document. Retry still needs fresh consent and a checked read.
         let canCheck = !exchangeUnavailable && (document?.writes.exchange ?? (draft.backup != nil))
-        if reason == nil, savePolicy == .ask, damage == nil, canCheck {
+        if reason == nil, savePolicy == .checked, damage == nil, canCheck {
             confirm(draft, from: page,
                     question: String(localized: "This save could overwrite changes made after the file check."), warning: nil,
                     action: String(localized: "Save This File Once"), offerCopy: true) {
@@ -1696,8 +1718,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             }, at: deferWrite ? writeIndex : rows.count)
         }
         if intent == .write && !copyOnly && damage?.writes.exchange != false {
-            let detail = savePolicy == .ask ? String(localized: "Allow Save in Place") : checkoutName
-            rows.append(.init(String(localized: "Save Options"), detail: detail, symbol: "gearshape",
+            rows.append(.init(String(localized: "Save Options"), detail: checkoutName, symbol: "gearshape",
                               color: .systemBlue, accessory: .disclosure) { [weak self, weak page] in
                 guard let self, let page, page.navigationController?.topViewController === page else { return }
                 page.tableView.tableHeaderView = nil
@@ -1755,8 +1776,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 return
             }
             let policy = savePolicy
-            if policy != .replace && !(policy == .ask && savingOnce != nil && repair == nil) {
-                if policy != .ask, repair == nil, document?.writes.createOnly == true { saveCopy(draft) }
+            if policy != .replace && !(policy == .checked && savingOnce != nil && repair == nil) {
+                if policy != .checked, repair == nil, document?.writes.createOnly == true { saveCopy(draft) }
                 else { offerCopies(draft, from: self, damage: repair) }
                 return
             }
