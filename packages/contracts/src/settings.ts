@@ -1483,8 +1483,8 @@ export const ServerSettings = Schema.Struct({
   /** Lets clients reach this machine's loopback ports over `/api/preview/tunnel`. */
   enablePreviewTunnel: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /**
-   * A custom domain of the NetBird account; a shared server gets `<random>.<domain>`. Empty uses
-   * NetBird's own domain.
+   * A custom domain of the NetBird account; a shared server gets `a-<random>.<domain>`. Empty
+   * uses NetBird's own domain.
    */
   publicShareDomain: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   cloudSpeechCredentials: CloudSpeechCredentials.pipe(
