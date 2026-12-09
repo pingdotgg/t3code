@@ -392,7 +392,7 @@ export function buildKeybindingRows(
   return rowsWithConflicts;
 }
 
-// Labels and queries can arrive decomposed (macOS input, pasted text), so "é" must match "e\u0301".
+// Queries often omit accents and labels can arrive decomposed, so "creer" and "cre\u0301er" match "Créer".
 function matchesSearchQuery(text: string, query: string): boolean {
   return foldSearchText(text).includes(foldSearchText(query.trim()));
 }
