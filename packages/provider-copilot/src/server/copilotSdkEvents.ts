@@ -102,9 +102,9 @@ const longContextCost = (prices: ModelBillingTokenPrices | undefined): string | 
   const output = priceRatio(prices?.longContext?.outputPrice, prices?.outputPrice);
   if (input === undefined || output === undefined) return undefined;
   if (input <= 1 && output <= 1) return undefined;
-  return input === output
-    ? `Cost multiplier: ${input}x`
-    : `Cost multiplier: ${input}x input, ${output}x output`;
+  // The long rate applies only to requests larger than the default window.
+  const rate = input === output ? `${input}x` : `${input}x input, ${output}x output`;
+  return `${rate} cost beyond the default window`;
 };
 
 /** The context windows a model can be pinned to; empty when Copilot offers only one. */

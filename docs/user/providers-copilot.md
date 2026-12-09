@@ -37,7 +37,7 @@ Models that support reasoning show a **Reasoning** level in the model picker. Se
 
 Models that Copilot offers with two context windows show a **Context** choice. **Long** accepts
 larger inputs and is billed at Copilot's long-context rate; when Copilot publishes a higher rate for
-Long, the choice shows how much more it costs. The window and reasoning level a model starts with are
+Long, the choice shows it. That rate applies only to requests larger than the default window. The window and reasoning level a model starts with are
 marked **Default**.
 
 ## MCP tools and the context window
