@@ -388,6 +388,19 @@ describe("sidebar render isolation", () => {
     expect(mountedOnOpen[0]?.getAttribute("aria-setsize")).toBe("122");
     expect(requestedMenuProjectCwds().size).toBeLessThan(mountedOnOpen.length);
 
+    // Highlight an early option via keyboard before manually scrolling far away;
+    // aria-activedescendant must keep resolving to that same mounted option.
+    const searchInputEl = searchInput.element() as HTMLInputElement;
+    await userEvent.keyboard("{ArrowDown}");
+    let activeIdBeforeScroll = "";
+    await vi.waitFor(() => {
+      const activeId = searchInputEl.getAttribute("aria-activedescendant");
+      expect(activeId).toBeTruthy();
+      const activeOption = document.getElementById(activeId!);
+      expect(activeOption?.textContent).toContain("project-000");
+      activeIdBeforeScroll = activeId!;
+    });
+
     // Jumping past middle rows settles on the destination without fetching skipped rows.
     const listRoot = document.querySelector<HTMLElement>('[data-slot="combobox-list"]')!;
     const scrollEl = Array.from(listRoot.querySelectorAll<HTMLElement>("*")).find(
@@ -408,6 +421,16 @@ describe("sidebar render isolation", () => {
       expect(hasDeepLoaded).toBe(true);
     });
     expect(requestedMenuProjectCwds().has("/projects/project-030")).toBe(false);
+    expect(searchInputEl.getAttribute("aria-activedescendant")).toBe(activeIdBeforeScroll);
+    const activeOptionAfterScroll = document.getElementById(activeIdBeforeScroll);
+    expect(activeOptionAfterScroll).not.toBeNull();
+    expect(activeOptionAfterScroll?.textContent).toContain("project-000");
+    // Only the active row stays pinned offscreen; neighboring top rows still unmount.
+    expect(
+      Array.from(document.querySelectorAll('[data-slot="combobox-item"]')).some((item) =>
+        item.textContent?.includes("project-002"),
+      ),
+    ).toBe(false);
 
     // Search stays isolated from thread rows, commits via Enter, and deep reopen skips row 0..5.
     const beforeSearch = rowRenders();

@@ -1,5 +1,4 @@
 import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
-import { type LegendListRef } from "@legendapp/list/react";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import type {
   EnvironmentId,
@@ -26,11 +25,7 @@ import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { isProjectPinShortcut, ProjectPinButton } from "../ProjectPinButton";
 import { ADD_PROJECT_SCOPE_ITEM_VALUE, reduceSidebarProjectScopeMenuState } from "../Sidebar.logic";
-import {
-  handleUnmountedVirtualizedComboboxEnter,
-  scrollVirtualizedComboboxIndexIntoView,
-  VirtualizedComboboxList,
-} from "../VirtualizedComboboxList";
+import { useVirtualizedCombobox, VirtualizedComboboxList } from "../VirtualizedComboboxList";
 import { Button } from "../ui/button";
 import {
   Combobox,
@@ -108,10 +103,9 @@ export function SidebarProjectScopeMenu({
   const hasPopupContent = menuState.open || popupMounted;
   const baseFilter = ComboboxPrimitive.useFilter();
   const { canPinProjectGroup, toggleProjectGroupPin } = useProjectPin();
-  const listRef = useRef<LegendListRef | null>(null);
+  const combobox = useVirtualizedCombobox();
   // Safari may click after Ctrl+click opens settings; suppress that selection until the picker reopens.
   const suppressNextScopeChangeRef = useRef(false);
-  const highlightedKeyRef = useRef<string | null>(null);
 
   // Keeping string keys available while closed lets Base UI track selectedIndex before open
   // without allocating row maps or search sets.
@@ -172,11 +166,12 @@ export function SidebarProjectScopeMenu({
     event.preventDefault();
     event.stopPropagation();
     suppressNextScopeChangeRef.current = true;
+    combobox.clearHighlight();
     dispatchMenu({ type: "project-settings-opened" });
     onOpenProjectSettings(projectGroup);
   };
 
-  const commitKeySelection = (key: string, closeAfter: boolean) => {
+  const commitKeySelection = (key: string) => {
     if (key === ADD_PROJECT_SCOPE_ITEM_VALUE) {
       dispatchMenu({ type: "open-changed", open: false });
       onOpenAddProject();
@@ -186,9 +181,6 @@ export function SidebarProjectScopeMenu({
       onSetProjectScopeKeys([]);
     } else {
       onSetProjectScopeKeys([key]);
-    }
-    if (closeAfter) {
-      dispatchMenu({ type: "open-changed", open: false });
     }
   };
 
@@ -215,18 +207,14 @@ export function SidebarProjectScopeMenu({
           suppressNextScopeChangeRef.current = false;
           setPopupMounted(true);
         }
-        if (!open) highlightedKeyRef.current = null;
+        if (!open) combobox.clearHighlight();
         dispatchMenu({ type: "open-changed", open });
       }}
       onOpenChangeComplete={(open) => {
         if (!open) setPopupMounted(false);
       }}
       onItemHighlighted={(key, eventDetails) => {
-        highlightedKeyRef.current = typeof key === "string" ? key : null;
-        if (!menuState.open || eventDetails.index < 0 || eventDetails.reason === "pointer") {
-          return;
-        }
-        scrollVirtualizedComboboxIndexIntoView(listRef.current, eventDetails.index);
+        combobox.onItemHighlighted(menuState.open, key, eventDetails);
       }}
       value={selectedKey}
       onValueChange={(key, eventDetails) => {
@@ -246,7 +234,7 @@ export function SidebarProjectScopeMenu({
           onToggleProjectScopeKey(key);
           return;
         }
-        commitKeySelection(key, false);
+        commitKeySelection(key);
       }}
     >
       <ComboboxTrigger
@@ -310,7 +298,7 @@ export function SidebarProjectScopeMenu({
             if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) {
               return;
             }
-            const scopeKey = highlightedKeyRef.current;
+            const scopeKey = combobox.getHighlightedKey();
             const project = scopeKey ? projectGroupByScopeKey.get(scopeKey) : null;
             // The thread pin shortcut pins the highlighted project here.
             if (
@@ -330,16 +318,6 @@ export function SidebarProjectScopeMenu({
               onToggleProjectScopeKey(project.projectKey);
               return;
             }
-            if (
-              handleUnmountedVirtualizedComboboxEnter(event, {
-                list: listRef.current,
-                highlightedValue: scopeKey,
-                filteredItems: filteredKeys,
-                onSelect: (key) => commitKeySelection(key, true),
-              })
-            ) {
-              return;
-            }
             if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) {
               return;
             }
@@ -357,7 +335,7 @@ export function SidebarProjectScopeMenu({
         </ComboboxEmpty>
         <VirtualizedComboboxList
           items={filteredKeys}
-          listRef={listRef}
+          controller={combobox}
           extraData={listExtraData}
           initialSelectedIndex={initialSelectedIndex}
           searchQuery={menuState.query}

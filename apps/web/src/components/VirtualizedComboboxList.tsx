@@ -1,11 +1,11 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import {
-  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type RefObject,
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 
 import { useLegendListRef } from "~/hooks/useLegendListRef";
@@ -24,11 +24,57 @@ const LIST_STYLE = {
 } as const;
 const VIRTUALIZED_COMBOBOX_SCROLL_MARGIN = { start: 24, end: 24 } as const;
 
+interface HighlightSnapshot {
+  readonly key: string | null;
+  readonly index: number;
+}
+
+const EMPTY_HIGHLIGHT: HighlightSnapshot = { key: null, index: -1 };
+
+// Keeps live highlight state outside the parent menu so pointer hover never re-renders the popup.
+class VirtualizedComboboxHighlightStore {
+  private current: HighlightSnapshot = EMPTY_HIGHLIGHT;
+  private readonly listeners = new Set<() => void>();
+
+  readonly getSnapshot = (): HighlightSnapshot => this.current;
+
+  readonly getKey = (): string | null => this.current.key;
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  set(key: string | null, index: number): void {
+    const nextIndex = key !== null && index >= 0 ? index : -1;
+    const nextKey = nextIndex >= 0 ? key : null;
+    if (this.current.key === nextKey && this.current.index === nextIndex) {
+      return;
+    }
+    this.current = nextIndex < 0 ? EMPTY_HIGHLIGHT : { key: nextKey, index: nextIndex };
+    for (const listener of this.listeners) {
+      listener();
+    }
+  }
+
+  readonly clear = (): void => {
+    this.set(null, -1);
+  };
+}
+
 function identityKey(value: string) {
   return value;
 }
 
-export function scrollVirtualizedComboboxIndexIntoView(list: LegendListRef | null, index: number) {
+function resolvePinnedIndex(items: readonly string[], highlight: HighlightSnapshot): number {
+  if (highlight.key === null) return -1;
+  if (items[highlight.index] === highlight.key) return highlight.index;
+  return items.indexOf(highlight.key);
+}
+
+function scrollVirtualizedComboboxIndexIntoView(list: LegendListRef | null, index: number) {
   if (!list || index < 0) return;
   if (index === 0) {
     void list.scrollToOffset({ offset: 0, animated: false });
@@ -41,50 +87,46 @@ export function scrollVirtualizedComboboxIndexIntoView(list: LegendListRef | nul
   });
 }
 
+export interface VirtualizedComboboxController {
+  readonly listRef: RefObject<LegendListRef | null>;
+  readonly getHighlightedKey: () => string | null;
+  readonly clearHighlight: () => void;
+  readonly onItemHighlighted: (
+    open: boolean,
+    key: string | undefined,
+    eventDetails: { readonly index: number; readonly reason: string },
+  ) => void;
+  readonly subscribeHighlight: (listener: () => void) => () => void;
+  readonly getHighlightSnapshot: () => HighlightSnapshot;
+}
+
 /**
- * Base UI commits Enter by clicking the mounted option DOM node. When a virtualized highlight is
- * unmounted (e.g., scrolled away or wrapped before LegendList mounts it), commit directly instead.
+ * Coordinates LegendList scrolling and live highlighted-row pinning for a virtualized Combobox
+ * without storing highlight state in the parent menu.
  */
-export function handleUnmountedVirtualizedComboboxEnter(
-  event: ReactKeyboardEvent<HTMLInputElement>,
-  options: {
-    readonly list: LegendListRef | null;
-    readonly highlightedValue: string | null;
-    readonly filteredItems: readonly string[];
-    readonly onSelect: (value: string) => void;
-  },
-): boolean {
-  if (
-    event.defaultPrevented ||
-    event.key !== "Enter" ||
-    event.shiftKey ||
-    event.ctrlKey ||
-    event.altKey ||
-    event.metaKey ||
-    event.nativeEvent.isComposing ||
-    event.keyCode === 229 ||
-    options.highlightedValue === null ||
-    !options.filteredItems.includes(options.highlightedValue)
-  ) {
-    return false;
-  }
-  if (
-    options.list
-      ?.getScrollableNode()
-      ?.querySelector('[data-slot="combobox-item"][data-highlighted]')
-  ) {
-    return false;
-  }
-  (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
-  event.preventDefault();
-  event.stopPropagation();
-  options.onSelect(options.highlightedValue);
-  return true;
+export function useVirtualizedCombobox(): VirtualizedComboboxController {
+  const listRef = useRef<LegendListRef | null>(null);
+  const [highlightStore] = useState(() => new VirtualizedComboboxHighlightStore());
+
+  return {
+    listRef,
+    getHighlightedKey: highlightStore.getKey,
+    clearHighlight: highlightStore.clear,
+    onItemHighlighted: (open, key, eventDetails) => {
+      highlightStore.set(typeof key === "string" ? key : null, eventDetails.index);
+      if (!open || eventDetails.index < 0 || eventDetails.reason === "pointer") {
+        return;
+      }
+      scrollVirtualizedComboboxIndexIntoView(listRef.current, eventDetails.index);
+    },
+    subscribeHighlight: highlightStore.subscribe,
+    getHighlightSnapshot: highlightStore.getSnapshot,
+  };
 }
 
 export interface VirtualizedComboboxListProps {
   readonly items: readonly string[];
-  readonly listRef: RefObject<LegendListRef | null>;
+  readonly controller: VirtualizedComboboxController;
   readonly getItemType?: ((item: string, index: number) => string) | undefined;
   readonly renderItem: (item: string, index: number) => ReactNode;
   readonly extraData?: unknown;
@@ -99,7 +141,8 @@ export interface VirtualizedComboboxListProps {
 
 /**
  * Virtualized list body for searchable Combobox popups.
- * Sizes compactly for short lists, opens directly at deep selections, and tracks scroll fades.
+ * Sizes compactly for short lists, opens directly at deep selections, pins the active option,
+ * and tracks scroll fades.
  */
 export function VirtualizedComboboxList(props: VirtualizedComboboxListProps) {
   if (props.items.length === 0) return null;
@@ -108,7 +151,7 @@ export function VirtualizedComboboxList(props: VirtualizedComboboxListProps) {
 
 function VirtualizedComboboxListInner({
   items,
-  listRef,
+  controller,
   getItemType,
   renderItem,
   extraData,
@@ -117,6 +160,14 @@ function VirtualizedComboboxListInner({
   searchQuery,
   "aria-multiselectable": ariaMultiselectable,
 }: VirtualizedComboboxListProps) {
+  const { listRef } = controller;
+  const highlight = useSyncExternalStore(
+    controller.subscribeHighlight,
+    controller.getHighlightSnapshot,
+    controller.getHighlightSnapshot,
+  );
+  const pinnedIndex = resolvePinnedIndex(items, highlight);
+
   const estimatedContentHeight = items.length * estimatedItemSize + LIST_VERTICAL_PADDING * 2;
   const estimatedHeight = Math.min(estimatedContentHeight, MAX_LIST_HEIGHT);
   const [initialScrollIndex] = useState(() =>
@@ -198,6 +249,7 @@ function VirtualizedComboboxListInner({
           {...(initialScrollIndex ? { initialScrollIndex } : { initialScrollOffset: 0 })}
           keyExtractor={identityKey}
           {...(getItemType ? { getItemType } : {})}
+          {...(pinnedIndex >= 0 ? { alwaysRender: { indices: [pinnedIndex] } } : {})}
           extraData={combinedExtraData}
           renderItem={({ item, index }) => renderItem(item, index)}
           estimatedItemSize={estimatedItemSize}

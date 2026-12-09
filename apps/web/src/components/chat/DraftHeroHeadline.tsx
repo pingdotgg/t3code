@@ -1,5 +1,4 @@
 import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
-import { type LegendListRef } from "@legendapp/list/react";
 import type { DraftId } from "~/composerDraftStore";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import {
@@ -45,11 +44,7 @@ import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { isProjectPinShortcut, ProjectPinButton } from "../ProjectPinButton";
 import { useSortedProjectGroups } from "../CommandPaletteLookups";
-import {
-  handleUnmountedVirtualizedComboboxEnter,
-  scrollVirtualizedComboboxIndexIntoView,
-  VirtualizedComboboxList,
-} from "../VirtualizedComboboxList";
+import { useVirtualizedCombobox, VirtualizedComboboxList } from "../VirtualizedComboboxList";
 import {
   Combobox,
   ComboboxEmpty,
@@ -319,8 +314,7 @@ function DraftHeroProjectPicker({
   const hasPopupContent = pickerOpen || popupMounted;
   const [pickerQuery, setPickerQuery] = useState("");
   const baseFilter = ComboboxPrimitive.useFilter();
-  const listRef = useRef<LegendListRef | null>(null);
-  const highlightedPickerValueRef = useRef<string | null>(null);
+  const combobox = useVirtualizedCombobox();
   const { canPinProjectGroup, toggleProjectGroupPin } = useProjectPin();
 
   const projectPickerEntries = hasPopupContent
@@ -376,7 +370,7 @@ function DraftHeroProjectPicker({
   const commitSelection = (key: string) => {
     setPickerOpen(false);
     setPickerQuery("");
-    highlightedPickerValueRef.current = null;
+    combobox.clearHighlight();
     if (key === ADD_PROJECT_VALUE) {
       onOpenAddProject();
       return;
@@ -405,17 +399,13 @@ function DraftHeroProjectPicker({
       itemToStringLabel={labelForKey}
       open={pickerOpen}
       onItemHighlighted={(key, eventDetails) => {
-        highlightedPickerValueRef.current = typeof key === "string" ? key : null;
-        if (!pickerOpen || eventDetails.index < 0 || eventDetails.reason === "pointer") {
-          return;
-        }
-        scrollVirtualizedComboboxIndexIntoView(listRef.current, eventDetails.index);
+        combobox.onItemHighlighted(pickerOpen, key, eventDetails);
       }}
       onOpenChange={(open) => {
         setPickerOpen(open);
         if (open) setPopupMounted(true);
         setPickerQuery("");
-        if (!open) highlightedPickerValueRef.current = null;
+        if (!open) combobox.clearHighlight();
       }}
       onOpenChangeComplete={(open) => {
         if (!open) setPopupMounted(false);
@@ -457,20 +447,13 @@ function DraftHeroProjectPicker({
           onChange={(event) => setPickerQuery(event.target.value)}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-            const highlighted = highlightedPickerValueRef.current;
+            const highlighted = combobox.getHighlightedKey();
             const group = highlighted ? projectEntryByKey.get(highlighted)?.group : undefined;
             if (group && canPinProjectGroup(group) && isProjectPinShortcut(event, keybindings)) {
               event.preventDefault();
               event.stopPropagation();
               toggleProjectGroupPin(group);
-              return;
             }
-            handleUnmountedVirtualizedComboboxEnter(event, {
-              list: listRef.current,
-              highlightedValue: highlighted,
-              filteredItems: filteredKeys,
-              onSelect: commitSelection,
-            });
           }}
         />
         <ComboboxEmpty>
@@ -478,7 +461,7 @@ function DraftHeroProjectPicker({
         </ComboboxEmpty>
         <VirtualizedComboboxList
           items={filteredKeys}
-          listRef={listRef}
+          controller={combobox}
           extraData={listExtraData}
           initialSelectedIndex={initialSelectedIndex}
           searchQuery={pickerQuery}

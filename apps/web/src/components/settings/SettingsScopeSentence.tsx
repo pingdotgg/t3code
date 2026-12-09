@@ -1,9 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { type LegendListRef } from "@legendapp/list/react";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { CheckIcon, ChevronDownIcon, FolderIcon, LayersIcon } from "lucide-react";
-import { Fragment, useRef, useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 
 import {
@@ -19,11 +18,7 @@ import { primaryServerKeybindingsAtom } from "../../state/server";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { isProjectPinShortcut, ProjectPinButton } from "../ProjectPinButton";
-import {
-  handleUnmountedVirtualizedComboboxEnter,
-  scrollVirtualizedComboboxIndexIntoView,
-  VirtualizedComboboxList,
-} from "../VirtualizedComboboxList";
+import { useVirtualizedCombobox, VirtualizedComboboxList } from "../VirtualizedComboboxList";
 import { Button } from "../ui/button";
 import {
   Combobox,
@@ -248,8 +243,7 @@ function ScopeMenu({
   const hasPopupContent = open || popupMounted;
   const [query, setQuery] = useState("");
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const listRef = useRef<LegendListRef | null>(null);
-  const highlightedValueRef = useRef<string | null>(null);
+  const combobox = useVirtualizedCombobox();
   const rawOptions = hasPopupContent ? getOptions() : EMPTY_SCOPE_OPTIONS;
   const orderedOptions = useOrderWhileOpen(rawOptions, getScopeOptionValue, hasPopupContent);
   const pinShortcutLabel = hasPopupContent
@@ -319,7 +313,7 @@ function ScopeMenu({
     const commitSelection = (choiceValue: string) => {
       setOpen(false);
       setQuery("");
-      highlightedValueRef.current = null;
+      combobox.clearHighlight();
       onChange(choiceValue);
     };
     const listExtraData = { value, pinShortcutLabel, pinnedBreakChoiceIndex, needle };
@@ -335,11 +329,7 @@ function ScopeMenu({
         itemToStringLabel={(choiceValue) => optionByValue.get(choiceValue)?.label ?? choiceValue}
         value={selectedValue}
         onItemHighlighted={(choiceValue, eventDetails) => {
-          highlightedValueRef.current = typeof choiceValue === "string" ? choiceValue : null;
-          if (!open || eventDetails.index < 0 || eventDetails.reason === "pointer") {
-            return;
-          }
-          scrollVirtualizedComboboxIndexIntoView(listRef.current, eventDetails.index);
+          combobox.onItemHighlighted(open, choiceValue, eventDetails);
         }}
         onOpenChange={(nextOpen) => {
           setOpen(nextOpen);
@@ -347,7 +337,7 @@ function ScopeMenu({
             setPopupMounted(true);
           } else {
             setQuery("");
-            highlightedValueRef.current = null;
+            combobox.clearHighlight();
           }
         }}
         onOpenChangeComplete={(nextOpen) => {
@@ -366,7 +356,7 @@ function ScopeMenu({
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-              const highlightedValue = highlightedValueRef.current;
+              const highlightedValue = combobox.getHighlightedKey();
               if (highlightedValue && isProjectPinShortcut(event, keybindings)) {
                 const option = optionByValue.get(highlightedValue);
                 if (option?.pin) {
@@ -374,14 +364,7 @@ function ScopeMenu({
                   event.stopPropagation();
                   option.pin.onToggle();
                 }
-                return;
               }
-              handleUnmountedVirtualizedComboboxEnter(event, {
-                list: listRef.current,
-                highlightedValue,
-                filteredItems: filteredValues,
-                onSelect: commitSelection,
-              });
             }}
           />
           <ComboboxEmpty>
@@ -389,7 +372,7 @@ function ScopeMenu({
           </ComboboxEmpty>
           <VirtualizedComboboxList
             items={filteredValues}
-            listRef={listRef}
+            controller={combobox}
             estimatedItemSize={estimatedItemSize}
             getItemType={
               needle.length === 0 && pinnedBreakChoiceIndex > 0
