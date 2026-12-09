@@ -70,32 +70,36 @@ const openFileSoftLimit = (pid: string) =>
     /^Max open files +(\d+|unlimited) /m,
   )?.[1];
 
-// Chromium forks its zygotes before this script runs, so they and every renderer keep the
-// launching shell's soft open-file limit (often 1024); Node raises only this process's.
-// A dev frontend's module burst needs more than that in one renderer, which then hangs.
+// Chromium forks its zygotes before this script runs, so renderers keep the shell's soft
+// open-file limit (often 1024) and hang on a dev frontend's module burst; Node raises only
+// this process's. Sandboxed, the renderer zygote is a grandchild, so walk all descendants.
 function raiseZygoteOpenFileLimits() {
   try {
     const target = openFileSoftLimit("self");
     if (target === undefined) return;
-    for (const task of NodeFS.readdirSync("/proc/self/task")) {
-      const children = NodeFS.readFileSync(`/proc/self/task/${task}/children`, "utf8");
-      for (const pid of children.split(" ")) {
-        try {
-          if (
-            /^\d+$/.test(pid) &&
-            // Chromium rewrites its children's cmdline into one space-joined string.
-            NodeFS.readFileSync(`/proc/${pid}/cmdline`, "utf8")
-              .split(/[\0 ]/)
-              .includes("--type=zygote") &&
-            openFileSoftLimit(pid) !== target
-          ) {
-            NodeChildProcess.execFileSync("prlimit", ["--pid", pid, `--nofile=${target}:`], {
-              stdio: "ignore",
-              timeout: 1000,
-            });
-          }
-        } catch {}
-      }
+    const pending = ["self"];
+    for (let pid = pending.pop(); pid !== undefined; pid = pending.pop()) {
+      try {
+        for (const task of NodeFS.readdirSync(`/proc/${pid}/task`)) {
+          const children = NodeFS.readFileSync(`/proc/${pid}/task/${task}/children`, "utf8");
+          pending.push(...children.split(" ").filter((child) => /^\d+$/.test(child)));
+        }
+      } catch {}
+      try {
+        if (
+          pid !== "self" &&
+          // Chromium rewrites its children's cmdline into one space-joined string.
+          NodeFS.readFileSync(`/proc/${pid}/cmdline`, "utf8")
+            .split(/[\0 ]/)
+            .includes("--type=zygote") &&
+          openFileSoftLimit(pid) !== target
+        ) {
+          NodeChildProcess.execFileSync("prlimit", ["--pid", pid, `--nofile=${target}:`], {
+            stdio: "ignore",
+            timeout: 1000,
+          });
+        }
+      } catch {}
     }
   } catch {}
 }
