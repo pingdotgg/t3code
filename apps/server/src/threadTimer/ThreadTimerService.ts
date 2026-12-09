@@ -82,6 +82,7 @@ export class ThreadTimerService extends Context.Service<
       readonly budgetSeconds: number;
       readonly label?: string | null | undefined;
       readonly nowMs?: number | undefined;
+      readonly notifyActiveTurn?: boolean | undefined;
     }) => Effect.Effect<ThreadTimerStartResult, ThreadTimerError>;
     readonly status: (input: {
       readonly threadId: ThreadId;
@@ -389,6 +390,35 @@ const make = Effect.gen(function* () {
         );
       yield* armExpiryFiber(record, nowMs);
       yield* publishSnapshot().pipe(Effect.ignore);
+      // Client-initiated starts notify the agent immediately: a running turn gets steered,
+      // an idle thread starts a turn so the budget never goes unheard until expiry. The
+      // slash-command and MCP paths skip this because the model already sees those directly.
+      // Best-effort: a failed dispatch never fails the start itself.
+      if (input.notifyActiveTurn === true) {
+        const steerIdentity = `thread-timer-started:${input.threadId}:${nowMs}`;
+        const steerText = `[Time budget started${normalizedLabel ? ` (${normalizedLabel})` : ""}: ${formatTimerDuration(budgetSeconds)} budget]`;
+        yield* threads.getThreadRecords(input.threadId, []).pipe(
+          Effect.flatMap((target) =>
+            threads.sendToThread({
+              projectId: target.thread.projectId,
+              commandId: CommandId.make(steerIdentity),
+              threadId: input.threadId,
+              messageId: MessageId.make(steerIdentity),
+              text: steerText,
+              attachments: [],
+              mode: "auto",
+              createdBy: "agent",
+              creationSource: "server",
+            }),
+          ),
+          Effect.catch((error) =>
+            Effect.logDebug("thread-timer.start-notify-skipped", {
+              threadId: input.threadId,
+              error,
+            }),
+          ),
+        );
+      }
       yield* Effect.logInfo("thread-timer.started", {
         threadId: input.threadId,
         budgetSeconds,
@@ -675,6 +705,7 @@ const make = Effect.gen(function* () {
             threadId: input.threadId,
             budgetSeconds: input.budgetSeconds,
             ...(input.label === undefined ? {} : { label: input.label }),
+            notifyActiveTurn: true,
           });
           break;
         }

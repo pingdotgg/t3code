@@ -138,12 +138,15 @@ export function formatExpiryNotification(record: ThreadTimerRecord, nowMs: numbe
   return `[Time budget expired${labelSuffix}: ${elapsed} elapsed]`;
 }
 
-function isTimerExpiryNotificationText(text: string): boolean {
-  return text.trimStart().startsWith(EXPIRY_NOTIFICATION_PREFIX);
+function isTimerNotificationText(text: string): boolean {
+  const trimmed = text.trimStart();
+  return (
+    trimmed.startsWith(EXPIRY_NOTIFICATION_PREFIX) || trimmed.startsWith("[Time budget started")
+  );
 }
 
 export function withPassiveTimerLine(text: string, line: string | null): string {
-  if (line === null || line === "" || isTimerExpiryNotificationText(text)) {
+  if (line === null || line === "" || isTimerNotificationText(text)) {
     return text;
   }
   return text === "" ? line : `${line}\n\n${text}`;

@@ -185,6 +185,11 @@ export function ThreadDetailsTimer({
   const totalClock = timer !== null ? formatClockSeconds(timer.budgetSeconds) : null;
 
   if (timer === null) {
+    // No persistent idle row: the section only exists once a timer does, or while the
+    // bare `/timer` setup panel is open.
+    if (!setupOpen) {
+      return null;
+    }
     return (
       <section className="border-t border-border/65 px-4.5 py-3">
         <div className="flex items-center justify-between gap-2">
@@ -194,23 +199,11 @@ export function ThreadDetailsTimer({
               {gt`Time budget`}
             </span>
           </span>
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={busy}
-            onClick={() => setSetupOpen(!setupOpen)}
-          >
-            {setupOpen ? gt`Close` : gt`Set`}
+          <Button size="xs" variant="outline" disabled={busy} onClick={() => setSetupOpen(false)}>
+            {gt`Close`}
           </Button>
         </div>
-        {setupOpen ? (
-          <TimerSetupPanel
-            busy={busy}
-            submitLabel={gt`Start`}
-            onStart={startTimer}
-            onCancel={null}
-          />
-        ) : null}
+        <TimerSetupPanel busy={busy} submitLabel={gt`Start`} onStart={startTimer} onCancel={null} />
       </section>
     );
   }
