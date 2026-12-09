@@ -600,13 +600,11 @@ export function materializeFixtureInput(input: {
             );
             if (shouldRunInBackground) {
               activeRunDispatchKeys.add(key);
-            } else if (
-              !(
-                nextStep !== undefined &&
-                (nextStep.type === "steer" || nextStep.type === "restart") &&
-                nextStep.targetRunIndex === runIndex
-              )
-            ) {
+            } else if (!(
+              nextStep !== undefined &&
+              (nextStep.type === "steer" || nextStep.type === "restart") &&
+              nextStep.targetRunIndex === runIndex
+            )) {
               steps.push({ type: "await_thread_idle", threadId: ids.threadId });
             }
           }

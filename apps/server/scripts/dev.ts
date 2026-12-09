@@ -71,20 +71,50 @@ const onChange = (path: string, event: NodeFS.WatchEventType) => {
   debounce ??= setTimeout(flush, 200);
 };
 
+// oxlint-disable-next-line t3code/no-global-process-runtime -- The standalone launcher has no Effect runtime.
+const linux = NodeOS.platform() === "linux";
+// Linux recursive watches stay on a replaced directory's old inode, so watch each directory
+// itself and reattach a child whenever its name is renamed.
+const watchSrc = (src: string, nested = false): { close(): void } | undefined => {
+  const children = new Map<string, { close(): void }>();
+  let watcher: NodeFS.FSWatcher | undefined;
+  const close = () => [watcher, ...children.values()].forEach((handle) => handle?.close());
+  const attach = (name: string) => {
+    children.get(name)?.close();
+    children.delete(name);
+    const child = watchSrc(NodePath.join(src, name), true);
+    if (child) children.set(name, child);
+  };
+  try {
+    if (nested && !NodeFS.lstatSync(src, { throwIfNoEntry: false })?.isDirectory()) return;
+    watcher = NodeFS.watch(src, { recursive: !linux }, (event, name) => {
+      if (linux && name && event === "rename") attach(name);
+      onChange(name ? NodePath.join(src, name) : src, event);
+    });
+    for (const name of linux ? NodeFS.readdirSync(src) : []) attach(name);
+    return { close };
+  } catch (error) {
+    close();
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
+    if (linux && error instanceof Error && "code" in error && error.code === "ENOTDIR") return;
+    throw error;
+  }
+};
+
 // Watch only each workspace package's src and package.json, never its node_modules.
+// A renamed src root keeps its watch on the old tree: reattach, or wait for the next rename if gone.
 const watchers = packageDirs.flatMap((dir) => {
   const src = NodePath.join(dir, "src");
+  let srcWatcher = watchSrc(src);
   return [
     NodeFS.watch(dir, (event, name) => {
       if (name === "package.json") onChange(NodePath.join(dir, name), event);
+      if (name !== "src" || event !== "rename") return;
+      srcWatcher?.close();
+      srcWatcher = watchSrc(src);
+      onChange(src, event);
     }),
-    ...(NodeFS.existsSync(src)
-      ? [
-          NodeFS.watch(src, { recursive: true }, (event, name) =>
-            onChange(name ? NodePath.join(src, name) : src, event),
-          ),
-        ]
-      : []),
+    { close: () => srcWatcher?.close() },
   ];
 });
 

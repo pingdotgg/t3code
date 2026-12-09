@@ -8,7 +8,10 @@ import {
   type RunId,
   ThreadId,
 } from "@t3tools/contracts";
-import { subagentResultForRun } from "@t3tools/provider-core/server/subagentProjection";
+import {
+  SUBAGENT_RESULT_TURN_ITEM_TYPES,
+  subagentResultForRun,
+} from "@t3tools/provider-core/server/subagentProjection";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import * as Digest from "effect/crypto/Digest";
@@ -42,6 +45,7 @@ import { withoutRoutineSpans } from "@t3tools/shared/observability";
 
 // A turn can run for hours. Each look is bounded so a wait that lost its event is asked again.
 const WAIT_SLICE = Duration.minutes(10);
+const ISSUE_LINK_TIMEOUT = Duration.seconds(30);
 
 // A message refused before it was stored says why (such as its length), so the script can fix it.
 const isRejected = Schema.is(OrchestratorCommandRejectedError);
@@ -70,7 +74,9 @@ const make = Effect.gen(function* () {
   const linked = yield* WorkflowAgentLinks.make;
   const forge = yield* WorkflowForge;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
-  // A tracker that is down must not cost the step its agent.
+  const scope = yield* Effect.scope;
+  // The step records its turn only once `start` returns, so a slow or down tracker must not
+  // hold that up or cost the step its agent.
   const showIssue = (issue: IssueAddress | undefined, threadId: string) =>
     issue === undefined
       ? Effect.void
@@ -91,12 +97,20 @@ const make = Effect.gen(function* () {
               source: "agent",
             }),
           ),
+          Effect.timeout(ISSUE_LINK_TIMEOUT),
           Effect.catch((error) =>
             Effect.logWarning("Could not link a workflow agent's thread to its issue", {
               threadId,
-              reason: error.message,
+              cause: error,
             }),
           ),
+          Effect.onInterrupt(() =>
+            Effect.logWarning("Stopped linking a workflow agent's thread to its issue", {
+              threadId,
+            }),
+          ),
+          Effect.forkIn(scope),
+          Effect.asVoid,
         );
   // What the agent opened or linked while it worked is part of what its step touched.
   const noteLinked = (threadId: ThreadId, sinceMillis: number | undefined) =>
@@ -312,7 +326,13 @@ const make = Effect.gen(function* () {
           return { ending, detail: run.status, reply: "" };
         }
         const records = yield* threads
-          .getThreadRecords(threadId, ["messages", "turnItems", "providerTurns"])
+          .getThreadRecords(threadId, ["messages", "turnItems", "providerTurns"], {
+            messageRoles: ["assistant"],
+            messageRunIds: [run.id],
+            turnItemRunId: run.id,
+            turnItemTypes: SUBAGENT_RESULT_TURN_ITEM_TYPES,
+            providerTurnAttemptIds: run.activeAttemptId === null ? [] : [run.activeAttemptId],
+          })
           .pipe(Effect.mapError(failed("Could not read the turn's reply")));
         return {
           ending: "completed" as const,
