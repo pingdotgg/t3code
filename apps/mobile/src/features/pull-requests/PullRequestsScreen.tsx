@@ -238,7 +238,15 @@ export function PullRequestsScreen(
         coveredRepositories,
         projectRefs,
       ),
-    [result.entries, controls, query, result.data, connectedEnvironmentIds, coveredRepositories, projectRefs],
+    [
+      result.entries,
+      controls,
+      query,
+      result.data,
+      connectedEnvironmentIds,
+      coveredRepositories,
+      projectRefs,
+    ],
   );
   const facets = pullRequestListFacets(result.entries);
   const [knownFacets, setKnownFacets] = useState({ environmentId, source: facets, ...facets });

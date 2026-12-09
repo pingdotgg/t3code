@@ -289,7 +289,11 @@ export function filterPullRequestList<
   const filtered = entries.filter((entry) => {
     if (controls.state !== "all" && entry.state !== controls.state) return false;
     if (projectRefs) {
-      if (!projectRefs.some((ref) => ref.projectId === entry.projectId && ref.environmentId === entry.environmentId))
+      if (
+        !projectRefs.some(
+          (ref) => ref.projectId === entry.projectId && ref.environmentId === entry.environmentId,
+        )
+      )
         return false;
     } else {
       if (controls.projectId && entry.projectId !== controls.projectId) return false;
