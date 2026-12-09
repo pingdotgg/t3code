@@ -894,7 +894,9 @@
 "Not responding to Stop · Force stop" = "停止要求に応答なし · 強制停止";
 "Not responding to Stop" = "停止要求に応答していません";
 "Not saved offline" = "オフライン用に未保存";
+"Not sent · Checkout changed" = "未送信 · チェックアウトが変更されました";
 "Not sent · Review message" = "未送信 · メッセージを確認";
+"Not sent · Review thread" = "未送信 · スレッドを確認";
 "Not sent. Review the draft." = "未送信です。下書きを確認してください。";
 "Not signed in" = "サインインしていません";
 "Nothing needs your attention." = "対応が必要な項目はありません。";
@@ -1102,6 +1104,7 @@
 "Requests to this webhook will no longer run the task." = "この Webhook へのリクエストではタスクが実行されなくなります。";
 "Require approval for new T3 Connect devices" = "新しい T3 Connect デバイスに承認を必須にする";
 "Required %@" = "必要なバージョン %@";
+"Requires branch %@" = "ブランチ「%@」が必要です";
 "Reset" = "リセット";
 "Reset %@." = "%@ にリセットされました。";
 "Reset all to defaults" = "すべて既定に戻す";

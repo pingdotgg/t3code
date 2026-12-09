@@ -1,6 +1,10 @@
 import Foundation
 
 struct OfflineSend: Codable, Equatable, Sendable {
+    enum PauseReason: String, Codable, Error {
+        case checkout, thread
+    }
+
     let environmentID: String
     var attempt: PendingSend
     let projectID: String
@@ -12,6 +16,12 @@ struct OfflineSend: Codable, Equatable, Sendable {
     var cachedModelFingerprint: Data?
     var followsAcceptedSelection: Bool?
     var paused = false
+    var pauseReason: PauseReason?
+
+    var expectedBranch: String? {
+        guard pauseReason == .checkout else { return nil }
+        return attempt.workspace?["expectedBranch"].string ?? attempt.workspace?["branch"].string ?? branch
+    }
 
     var key: String { launchDraft ?? environmentID + "/thread/" + attempt.threadID }
 
@@ -54,12 +64,19 @@ struct OfflineSend: Codable, Equatable, Sendable {
         return !attempt.message.freshContext || catalog.supportsFreshContext
     }
 
+    func matchesCheckout(_ thread: ThreadSummary, project: Project) -> Bool {
+        let path = thread.worktreePath ?? project.workspaceRoot
+        guard path.utf8.elementsEqual(directory.utf8) else { return false }
+        guard let branch else { return thread.branch == nil }
+        return thread.branch?.utf8.elementsEqual(branch.utf8) == true
+    }
+
     func resolvedSelection(_ detail: ThreadDetail, project: Project, catalog: ProviderCatalog) -> ChatSelection? {
         let thread = detail.thread
         let handoff = thread.raw["handoff"]["state"].string
         guard let previous, accepts(project: project, catalog: catalog),
               !detail.isCached, thread.id == attempt.threadID, thread.projectId == projectID, thread.archivedAt == nil,
-              thread.branch == branch, (thread.worktreePath ?? project.workspaceRoot).utf8.elementsEqual(directory.utf8),
+              matchesCheckout(thread, project: project),
               !thread.isProviderAgent, handoff != "departing", handoff != "departed",
               detail.pendingRequests.isEmpty, !thread.needsAttention,
               let model = thread.modelSelection, thread.runtimeMode == previous.runtimeMode,
@@ -130,7 +147,7 @@ extension WorkspaceController {
                     if !ComposerViewController.transition(reply, to: .unconfirmed),
                        !Task.isCancelled, canOperate, self.socketID == socketID,
                        await rpc.connectedSocketID == socketID {
-                        ComposerViewController.transition(reply, to: .review)
+                        ComposerViewController.transition(reply, to: .review(error as? OfflineSend.PauseReason))
                     }
                 }
             }
@@ -141,9 +158,11 @@ extension WorkspaceController {
         func validatedProject() throws -> Project {
             try Task.checkCancellation()
             guard self.socketID == socketID, canOperate, catalogReady, let project = project(send.projectID),
-                  let catalog, send.accepts(project: project, catalog: catalog.forProject(project)),
+                  let catalog,
                   let draft = ComposerDrafts.readIfValid(send.key), draft.queue.first == send,
                   draft.workspace == workspace, draft.reviewOrigin == nil else { throw WorkspaceError.unavailable }
+            guard project.workspaceRoot.utf8.elementsEqual(send.directory.utf8) else { throw OfflineSend.PauseReason.checkout }
+            guard send.accepts(project: project, catalog: catalog.forProject(project)) else { throw WorkspaceError.unavailable }
             return project
         }
         let attempt = send.attempt
@@ -162,6 +181,7 @@ extension WorkspaceController {
             for file in files {
                 _ = try? await rpc.call("attachments.delete", ["attachmentId": file["id"]], whileActive: subscription)
             }
+            if error is ComposerProblem { throw OfflineSend.PauseReason.checkout }
             throw error
         }
         let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -215,8 +235,11 @@ extension WorkspaceController {
             try Task.checkCancellation()
             guard self.socketID == socketID, canOperate, catalogReady,
                   let project = project(reply.projectID), let catalog, !reply.requiresHostUpdate(catalog),
-                  let choice = reply.resolvedSelection(detail, project: project, catalog: catalog.forProject(project)),
                   ComposerDrafts.readIfValid(reply.key)?.queue.first == reply else { throw WorkspaceError.unavailable }
+            guard let choice = reply.resolvedSelection(detail, project: project, catalog: catalog.forProject(project)) else {
+                throw reply.matchesCheckout(detail.thread, project: project)
+                    ? OfflineSend.PauseReason.thread : OfflineSend.PauseReason.checkout
+            }
             return choice
         }
         let stream = await data.thread(reply.attempt.threadID, includePreview: false)

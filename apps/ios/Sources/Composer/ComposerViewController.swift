@@ -172,7 +172,10 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         _ = Self.promote(draft, from: oldID, to: draftID)
     }
 
-    enum DeliveryState { case review, sending, checking, sent, unconfirmed, retry, rejected }
+    enum DeliveryState: Equatable {
+        case review(OfflineSend.PauseReason?)
+        case sending, checking, sent, unconfirmed, retry, rejected
+    }
 
     // Keep the message and its ID together on disk until the host confirms receipt.
     private static var delivering = Set<String>()
@@ -189,14 +192,13 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         }
         guard var value = ComposerDrafts.readIfValid(key), value.queue.first == reply else { return false }
         switch state {
-        case .review, .sending:
+        case .review(let reason):
             guard value.waitingToSend else { return false }
-            if state == .review {
-                value.queue[0].paused = true
-            } else {
-                guard delivering.insert(attempt.messageID).inserted else { return false }
-                value.pendingSend = attempt
-            }
+            value.queue[0].paused = true
+            value.queue[0].pauseReason = reason
+        case .sending:
+            guard value.waitingToSend, delivering.insert(attempt.messageID).inserted else { return false }
+            value.pendingSend = attempt
         case .checking:
             guard value.pendingSend == attempt, delivering.insert(attempt.messageID).inserted else { return false }
         case .unconfirmed, .retry, .rejected, .sent:
@@ -361,18 +363,25 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         }
         var items: [UIMenuElement] = []
         if first.paused, !needsHostUpdate(first) {
-            items.append(UIAction(title: String(localized: "Try again"), image: UIImage(systemName: "arrow.clockwise"),
-                                  attributes: enabled ? [] : .disabled) { [weak self] _ in
+            let retry = UIAction(title: String(localized: "Try again"), image: UIImage(systemName: "arrow.clockwise"),
+                                 attributes: enabled ? [] : .disabled) { [weak self] _ in
                 guard let self, let key = draftKey, draft.queue.first == first, ComposerDrafts.readIfValid(key) == draft else { return }
                 draft.queue[0].paused = false
+                draft.queue[0].pauseReason = nil
                 save()
                 persist()
                 renderControls()
                 (parent as? ChatController)?.workspace?.deliverOfflineSends()
-            })
+            }
+            if let branch = first.expectedBranch {
+                retry.subtitle = String(localized: "Requires branch \(branch)")
+            }
+            items.append(retry)
         }
         for (index, item) in draft.queue.enumerated() {
-            let title = draft.queue.count > 1 ? String(localized: "Move message \(index + 1) to draft") : String(localized: "Cancel send")
+            let title: String
+            if draft.queue.count > 1 { title = String(localized: "Move message \(index + 1) to draft") }
+            else { title = first.paused ? String(localized: "Return to draft") : String(localized: "Cancel send") }
             let action = UIAction(title: title, image: UIImage(systemName: "arrow.uturn.backward"),
                                   attributes: sendBusy ? .disabled : []) { [weak self] _ in self?.restoreOffline(item) }
             action.subtitle = item.preview
@@ -395,7 +404,13 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
             if deliveringMessage { title = String(localized: "Sending…") }
             else if draft.pendingSend != nil { title = String(localized: "Send unconfirmed · Check send") }
             else if first.paused && needsHostUpdate(first) { title = String(localized: "Update the host to send queued messages.") }
-            else if first.paused { title = String(localized: "Not sent · Review message") }
+            else if first.paused {
+                switch first.pauseReason {
+                case .checkout: title = String(localized: "Not sent · Checkout changed")
+                case .thread: title = String(localized: "Not sent · Review thread")
+                case nil: title = String(localized: "Not sent · Review message")
+                }
+            }
             else if catalogReady, catalog?.providers.first(where: { $0.id == first.selection.instanceId })?.checkingModels == true {
                 title = String(localized: "Checking model…")
             }

@@ -894,7 +894,9 @@
 "Not responding to Stop · Force stop" = "未响应停止请求 · 强制停止";
 "Not responding to Stop" = "未响应停止请求";
 "Not saved offline" = "未离线保存";
+"Not sent · Checkout changed" = "未发送 · 工作副本已更改";
 "Not sent · Review message" = "未发送 · 检查消息";
+"Not sent · Review thread" = "未发送 · 检查会话";
 "Not sent. Review the draft." = "未发送。请检查草稿。";
 "Not signed in" = "未登录";
 "Nothing needs your attention." = "没有待处理事项。";
@@ -1102,6 +1104,7 @@
 "Requests to this webhook will no longer run the task." = "发往此 Webhook 的请求将不再运行任务。";
 "Require approval for new T3 Connect devices" = "新 T3 Connect 设备需要批准";
 "Required %@" = "所需版本 %@";
+"Requires branch %@" = "需要分支 %@";
 "Reset" = "重置";
 "Reset %@." = "已于 %@ 重置。";
 "Reset all to defaults" = "全部恢复默认值";

@@ -894,7 +894,9 @@
 "Not responding to Stop · Force stop" = "Inget svar · Tvinga stopp";
 "Not responding to Stop" = "Svarar inte på stopp";
 "Not saved offline" = "Inte sparat offline";
+"Not sent · Checkout changed" = "Inte skickat · Utcheckningen ändrades";
 "Not sent · Review message" = "Inte skickat · Granska meddelande";
+"Not sent · Review thread" = "Inte skickat · Granska tråden";
 "Not sent. Review the draft." = "Inte skickat. Granska utkastet.";
 "Not signed in" = "Inte inloggad";
 "Nothing needs your attention." = "Inget kräver din uppmärksamhet.";
@@ -1102,6 +1104,7 @@
 "Requests to this webhook will no longer run the task." = "Anrop till den här webhooken kommer inte längre att köra uppgiften.";
 "Require approval for new T3 Connect devices" = "Kräv godkännande för nya T3 Connect-enheter";
 "Required %@" = "Kräver version %@";
+"Requires branch %@" = "Kräver grenen %@";
 "Reset" = "Återställ";
 "Reset %@." = "Återställdes %@.";
 "Reset all to defaults" = "Återställ alla standardvärden";

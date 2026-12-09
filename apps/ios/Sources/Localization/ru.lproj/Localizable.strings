@@ -894,7 +894,9 @@
 "Not responding to Stop · Force stop" = "Нет ответа · Остановить принудительно";
 "Not responding to Stop" = "Нет ответа на запрос остановки";
 "Not saved offline" = "Не сохранено для работы офлайн";
+"Not sent · Checkout changed" = "Не отправлено · Рабочая копия изменилась";
 "Not sent · Review message" = "Не отправлено · Проверить сообщение";
+"Not sent · Review thread" = "Не отправлено · Проверить тред";
 "Not sent. Review the draft." = "Не отправлено. Проверьте черновик.";
 "Not signed in" = "Вход не выполнен";
 "Nothing needs your attention." = "Ничего не требует внимания.";
@@ -1102,6 +1104,7 @@
 "Requests to this webhook will no longer run the task." = "Запросы к этому вебхуку больше не будут запускать задачу.";
 "Require approval for new T3 Connect devices" = "Требовать подтверждение новых устройств T3 Connect";
 "Required %@" = "Требуется версия %@";
+"Requires branch %@" = "Нужна ветка %@";
 "Reset" = "Сбросить";
 "Reset %@." = "Сброшен %@.";
 "Reset all to defaults" = "Восстановить все настройки по умолчанию";

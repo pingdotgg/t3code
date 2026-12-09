@@ -894,7 +894,9 @@
 "Not responding to Stop · Force stop" = "Sem resposta · Forçar parada";
 "Not responding to Stop" = "Sem resposta ao pedido de parada";
 "Not saved offline" = "Não salvo para uso offline";
+"Not sent · Checkout changed" = "Não enviada · Checkout alterado";
 "Not sent · Review message" = "Não enviada · Revisar mensagem";
+"Not sent · Review thread" = "Não enviada · Revisar thread";
 "Not sent. Review the draft." = "Não enviado. Revise o rascunho.";
 "Not signed in" = "Sessão não iniciada";
 "Nothing needs your attention." = "Nada requer sua atenção.";
@@ -1102,6 +1104,7 @@
 "Requests to this webhook will no longer run the task." = "Solicitações a este webhook não executarão mais a tarefa.";
 "Require approval for new T3 Connect devices" = "Exigir aprovação de novos dispositivos do T3 Connect";
 "Required %@" = "Versão necessária %@";
+"Requires branch %@" = "Requer a branch %@";
 "Reset" = "Redefinir";
 "Reset %@." = "Redefinido em %@.";
 "Reset all to defaults" = "Restaurar todos os padrões";

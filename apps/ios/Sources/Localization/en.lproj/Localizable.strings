@@ -117,6 +117,7 @@
 "Remove incomplete connection (%@)" = "Remove incomplete connection (%@)";
 "Requested model unavailable. Uses %@ · %@." = "Requested model unavailable. Uses %@ · %@.";
 "Required %@" = "Required %@";
+"Requires branch %@" = "Requires branch %@";
 "Reset %@." = "Reset %@.";
 "Resets %@" = "Resets %@";
 "Resets %@." = "Resets %@.";

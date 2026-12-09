@@ -212,7 +212,7 @@ struct SidebarDraft: Equatable, Sendable {
         if current.queue.first?.paused == true, current.queue.first?.attempt == first.attempt, current.pendingSend == nil {
             return Self.read(preview.id, environmentID: workspace.environment.id, value: current)
         }
-        guard current == draft, ComposerViewController.transition(first, to: .review) else { return nil }
+        guard current == draft, ComposerViewController.transition(first, to: .review(nil)) else { return nil }
         workspace.offlineSends.removeValue(forKey: preview.id)?.cancel()
         return Self.read(preview.id, environmentID: workspace.environment.id)
     }
