@@ -45,6 +45,21 @@ function isReloadedRoute(): boolean {
   return entry !== undefined && "type" in entry && entry.type === "reload";
 }
 
+function navigateToTab(
+  navigate: ReturnType<typeof useNavigate>,
+  content: LayoutTabContent,
+  replace: boolean,
+): boolean {
+  // A page tab returns to its own saved filters, scope, and section.
+  if (isLayoutPageContent(content)) {
+    void navigate({ href: layoutPageHref(content), replace });
+    return true;
+  }
+  if (content.kind !== "chat") return false;
+  void navigate({ ...layoutChatRoute(content), replace });
+  return true;
+}
+
 /**
  * Show the route's thread in the layout: focus the tab showing it, hand a
  * promoted draft's tab to its thread, open it where a new tab was requested,
@@ -233,23 +248,14 @@ export function useLayoutRouteSync(
       const focusedKey = focused ? layoutTabContentKey(focused.content) : null;
       const beforeKey = before ? layoutTabContentKey(before.content) : null;
       const routeKey = routeKeyRef.current;
-      if (focusedKey !== beforeKey && focusedKey !== routeKey) {
-        // A page tab returns to its own saved filters, scope, and section.
-        if (focused && isLayoutPageContent(focused.content)) {
-          void navigate({ href: layoutPageHref(focused.content) });
-          return;
-        }
-        if (focused?.content.kind === "chat") {
-          void navigate({
-            ...layoutChatRoute(focused.content),
-            replace:
-              before?.id === focused.id &&
-              before.content.kind === "chat" &&
-              before.content.target.kind === "draft" &&
-              focused.content.target.kind === "server",
-          });
-          return;
-        }
+      if (focused && focusedKey !== beforeKey && focusedKey !== routeKey) {
+        const promoted =
+          before?.id === focused.id &&
+          before.content.kind === "chat" &&
+          before.content.target.kind === "draft" &&
+          focused.content.kind === "chat" &&
+          focused.content.target.kind === "server";
+        if (navigateToTab(navigate, focused.content, promoted)) return;
       }
       // Keep the URL while any tab still shows its thread; leave for the index after the last
       // such tab closes.
@@ -272,19 +278,8 @@ export function useLayoutRouteSync(
     catchUpOnMount.current = false;
     if (readAppModalPaused()) return;
     const focused = selectFocusedTab(useLayoutStore.getState().layout);
-    if (
-      focused &&
-      isLayoutPageContent(focused.content) &&
-      layoutTabContentKey(focused.content) !== routeKeyRef.current
-    ) {
-      void navigate({ href: layoutPageHref(focused.content), replace: true });
-      return;
-    }
-    if (
-      focused?.content.kind === "chat" &&
-      layoutTabContentKey(focused.content) !== routeKeyRef.current
-    ) {
-      void navigate({ ...layoutChatRoute(focused.content), replace: true });
+    if (focused && layoutTabContentKey(focused.content) !== routeKeyRef.current) {
+      navigateToTab(navigate, focused.content, true);
     }
   }, [navigate, readAppModalPaused]);
 
