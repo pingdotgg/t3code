@@ -2883,7 +2883,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
   // regression: #45844 coordinator wakes an existing idle swarm worker and waits on the board
   // without launching a new subagent, leaving no open tools or subagents while the worker works.
   it.effect(
-    "keeps a silent coordinator turn open while a woken swarm worker makes progress and retires once it parks or stalls",
+    "keeps a silent coordinator turn open while a woken swarm worker makes progress or runs a background command, and retires once that work ends",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -3003,8 +3003,55 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           "continued worker progress must keep rearming the coordinator watchdog",
         );
 
-        // Once the worker parks on mentions, 15 silent minutes must retire the turn.
+        // The worker backgrounds a render and parks on mentions: its transcript stops, but
+        // retiring the agent would kill the render.
+        const taskId = `${workerId}/task-4`;
+        const rendering =
+          stepLine(0, "Starting work") +
+          stepLine(1, "Editing files") +
+          stepLine(2, "Running verification") +
+          `${JSON.stringify({
+            step_index: 3,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            tool_calls: [
+              { name: "run_command", args: { CommandLine: '"blender -b scene.blend"' } },
+            ],
+          })}\n${JSON.stringify({
+            step_index: 4,
+            type: "RUN_COMMAND",
+            status: "RUNNING",
+            created_at: "2026-12-06T05:13:40Z",
+            content: `Tool is running as a background task with task id: ${taskId}`,
+          })}\n${JSON.stringify({
+            step_index: 5,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            tool_calls: [{ name: "swarm_wait", args: { since: 4 } }],
+          })}\n`;
+        yield* writeFile(workerId, "logs", "transcript.jsonl", rendering);
         yield* writeMembers("mentions");
+        for (const _ of [15, 30]) {
+          yield* TestClock.adjust("15 minutes");
+          assert.equal(yield* Queue.take(opened.inactivityChecks), "rearm");
+        }
+        assert.isUndefined(
+          terminal.pollUnsafe(),
+          "a parked worker's running background command must keep the agent alive",
+        );
+
+        // Once the render ends, the parked roster entry alone holds nothing.
+        yield* writeFile(
+          workerId,
+          "logs",
+          "transcript.jsonl",
+          `${rendering}${JSON.stringify({
+            step_index: 6,
+            type: "SYSTEM_MESSAGE",
+            status: "DONE",
+            content: `sender=${taskId} content=Task id "${taskId}" finished with result:`,
+          })}\n`,
+        );
         yield* TestClock.adjust("15 minutes");
         assert.equal(yield* Queue.take(opened.inactivityChecks), "retired");
         const failed = (yield* Fiber.join(terminal)).at(-1);

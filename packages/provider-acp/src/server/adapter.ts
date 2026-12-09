@@ -446,8 +446,11 @@ export function acpPerTurnPromptUsage(
   };
 }
 
+/** Work the agent runs outside the turn's own tools and subagents. */
 export interface AcpPromptBackgroundActivity {
+  /** Work is running now, so the deadline waits even when `progressToken` is unchanged. */
   readonly holdsDeadline: boolean;
+  /** Changes when the work advances; a change since the last check extends the deadline. */
   readonly progressToken: string;
 }
 
@@ -854,9 +857,12 @@ export interface AcpAdapterV2Flavor {
   /**
    * Checks provider-managed background activity (such as a native swarm worker running outside
    * this turn's ACP tool/subagent stream) before `promptInactivityTimeout` retires an open prompt.
+   * `agentStartedAt` is the clock millis when the current agent process started: work recorded
+   * before it cannot be alive. A prompt retired while this still reports work ends as failed.
    */
   readonly readPromptBackgroundActivity?: (
     sessionId: string,
+    agentStartedAt: number,
   ) => Effect.Effect<AcpPromptBackgroundActivity | undefined>;
   /** Grok can retain task_already_running until process exit. */
   readonly restartRuntimeAfterInterrupt?: boolean;
@@ -4003,6 +4009,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           };
         };
         let runtimeScope: Scope.Closeable | undefined;
+        let runtimeStartedAt = 0;
         let runtime!: AcpSessionRuntime.AcpSessionRuntime["Service"];
         let runtimeMcpBridge: AcpMcpOverAcpBridge | undefined;
         // The process environment carries this thread's identity and MCP access.
@@ -9935,6 +9942,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* Scope.close(runtimeScope, Exit.void);
           }
           runtimeScope = yield* Scope.make();
+          runtimeStartedAt = yield* Clock.currentTimeMillis;
           runtimeThreadId = threadId;
           const mcpContext = yield* readMcpContext(threadId);
           runtimeMcpBridge = yield* makeRuntimeMcpBridge(mcpContext, runtimeScope);
@@ -9986,6 +9994,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           // Keep live callbacks active until replacement startup succeeds.
           const replacementGeneration = yield* allocateRuntimeCallbackGeneration;
           const replacementScope = yield* Scope.make();
+          const replacementStartedAt = yield* Clock.currentTimeMillis;
           const replacementAgentRequests = new Set<string>();
           type CandidateLifecycle =
             | { readonly _tag: "Starting" }
@@ -10085,6 +10094,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   yield* quarantineNativeTransportAtGeneration(previousGeneration);
                   runtime = replacementExit.value.replacementRuntime;
                   runtimeScope = replacementScope;
+                  runtimeStartedAt = replacementStartedAt;
                   runtimeThreadId = threadId;
                   runtimeMcpBridge = replacementMcpBridge;
                   openAgentRequests = replacementAgentRequests;
@@ -11371,7 +11381,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const readPromptBackgroundActivity = Effect.fn("AcpAdapterV2.readPromptBackgroundActivity")(
           function* (sessionId: string) {
             if (flavor.readPromptBackgroundActivity === undefined) return undefined;
-            return yield* flavor.readPromptBackgroundActivity(sessionId).pipe(
+            return yield* flavor.readPromptBackgroundActivity(sessionId, runtimeStartedAt).pipe(
               Effect.catchCause((cause) =>
                 Effect.logWarning("failed to read ACP prompt background activity", {
                   driver,
@@ -11476,22 +11486,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         }).pipe(Effect.as(undefined)),
                       ),
                     );
-              if (recorded === "completed") {
+              // Retirement stops background work the last check still saw, so a finished reply
+              // does not make the turn completed.
+              const stopsBackgroundWork = context.lastBackgroundProgressToken !== undefined;
+              if (recorded === "completed" && !stopsBackgroundWork) {
                 yield* finalizeTurn(context, "completed");
                 return "retired" as const;
               }
+              const failed = recorded === "completed" ? undefined : recorded;
               const minutes = Math.max(1, Math.round(timeoutMillis / 60_000));
               yield* finalizeTurn(
                 context,
                 "failed",
-                recorded?.failure ??
+                failed?.failure ??
                   makeProviderFailure({
                     class: "provider_error",
                     message: `${flavor.runtimeHarness ?? driver} sent nothing for ${minutes} ${minutes === 1 ? "minute" : "minutes"}, so T3 Code stopped the turn and restarted the agent. Send a message to continue.`,
                   }),
-                recorded === undefined
-                  ? undefined
-                  : { threadDisposition: recorded.threadDisposition },
+                failed === undefined ? undefined : { threadDisposition: failed.threadDisposition },
               );
               return "retired" as const;
             }),

@@ -1439,6 +1439,41 @@ interface DiskSwarmMember {
   readonly working: boolean;
 }
 
+const BACKGROUND_TASK_STARTED = /^Tool is running as a background task with task id: (\S+)$/mu;
+const BACKGROUND_TASK_ENDED = /Task id "([^"]+)" finished with result|Task "([^"]+)" cancelled/gu;
+const RUNNING_STEP_STATUSES = new Set(["RUNNING", "PENDING", "IN_PROGRESS"]);
+const isRunningStep = (step: TranscriptStep) =>
+  RUNNING_STEP_STATUSES.has(step.status?.trim().toUpperCase() ?? "");
+
+/**
+ * agy returns a backgrounded command to the model as a `RUNNING` step that names a task id,
+ * and never rewrites that step. The end arrives later as a finish notice or a cancel result.
+ * A task announced before `agentStartedAt` belonged to an earlier agent process and died with it.
+ */
+function hasLiveBackgroundTask(steps: ReadonlyArray<TranscriptStep>, agentStartedAt: number) {
+  const live = new Set<string>();
+  for (const step of steps) {
+    // Model and user text can quote these lines.
+    if (step.type === "PLANNER_RESPONSE" || step.type === "USER_INPUT") continue;
+    const content = step.content;
+    if (content === undefined) continue;
+    for (const ended of content.matchAll(BACKGROUND_TASK_ENDED)) {
+      live.delete(ended[1] ?? ended[2] ?? "");
+    }
+    if (!isRunningStep(step)) continue;
+    const taskId = BACKGROUND_TASK_STARTED.exec(content)?.[1];
+    const startedAt = parseTranscriptTimestamp(step.created_at);
+    if (
+      taskId !== undefined &&
+      startedAt !== undefined &&
+      DateTime.toEpochMillis(startedAt) >= agentStartedAt
+    ) {
+      live.add(taskId);
+    }
+  }
+  return live.size > 0;
+}
+
 async function readDiskSwarmMembersByConversationId(
   profileRoot: string,
   rootSessionId: string,
@@ -1976,21 +2011,24 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
 async function readWorkerTranscriptProgress(
   profileRoot: string,
   conversationId: string,
+  agentStartedAt: number,
 ): Promise<
   | {
       readonly bytes: number;
       readonly lastStepIndex: number;
       readonly hasOpenToolCall: boolean;
+      readonly hasLiveBackgroundTask: boolean;
     }
   | undefined
 > {
+  const empty = { lastStepIndex: -1, hasOpenToolCall: false, hasLiveBackgroundTask: false };
   const transcript = await antigravityManagedPath(
     profileRoot,
     ["antigravity-acp", "brain", conversationId, ".system_generated", "logs", "transcript.jsonl"],
     "file",
   );
   // A missing or unverifiable transcript gives a constant token, which never extends the deadline.
-  if (transcript === undefined) return { bytes: 0, lastStepIndex: -1, hasOpenToolCall: false };
+  if (transcript === undefined) return { bytes: 0, ...empty };
   const handle = await NodeFSP.open(
     transcript.path,
     NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0),
@@ -1998,7 +2036,7 @@ async function readWorkerTranscriptProgress(
   try {
     const stat = await handle.stat();
     if (!stat.isFile()) return undefined;
-    if (stat.size === 0) return { bytes: 0, lastStepIndex: -1, hasOpenToolCall: false };
+    if (stat.size === 0) return { bytes: 0, ...empty };
     const tailStart = Math.max(0, stat.size - TRANSCRIPT_BYTE_CAP);
     const readStart = Math.max(0, tailStart - 1);
     const buffer = Buffer.alloc(stat.size - readStart);
@@ -2008,7 +2046,7 @@ async function readWorkerTranscriptProgress(
     if (tailStart > 0) {
       const newline = bytes.indexOf(0x0a);
       if (newline === -1) {
-        return { bytes: stat.size, lastStepIndex: -1, hasOpenToolCall: false };
+        return { bytes: stat.size, ...empty };
       }
       lineStart = newline + 1;
     }
@@ -2020,10 +2058,6 @@ async function readWorkerTranscriptProgress(
         return Option.isSome(decoded) ? [decoded.value] : [];
       });
     const lastStepIndex = steps.at(-1)?.step_index ?? -1;
-    const isRunning = (step: TranscriptStep) => {
-      const status = step.status?.trim().toUpperCase();
-      return status === "RUNNING" || status === "PENDING" || status === "IN_PROGRESS";
-    };
     const resultSteps: Array<TranscriptStep> = [];
     let planner: TranscriptStep | undefined;
     for (let index = steps.length - 1; index >= 0; index -= 1) {
@@ -2044,24 +2078,31 @@ async function readWorkerTranscriptProgress(
       (planner.tool_calls ?? []).some((call, callIndex) => {
         if (call.name === "swarm_wait") return false;
         const result = resultSteps[callIndex];
-        return result === undefined || isRunning(result);
+        return result === undefined || isRunningStep(result);
       });
-    return { bytes: stat.size, lastStepIndex, hasOpenToolCall };
+    return {
+      bytes: stat.size,
+      lastStepIndex,
+      hasOpenToolCall,
+      hasLiveBackgroundTask: hasLiveBackgroundTask(steps, agentStartedAt),
+    };
   } finally {
     await handle.close();
   }
 }
 
 /**
- * Reports active native swarm worker progress for the prompt inactivity watchdog when a
- * coordinator waits on an existing worker without launching a new subagent in this turn.
- * Fails closed to `undefined` when no working member exists or records cannot be verified.
+ * Native swarm work the watchdog cannot see over ACP. A worker the roster marks working counts by
+ * its transcript progress and open tool call; any live worker counts while its background command
+ * runs. A parked roster entry alone reports nothing. Fails closed to `undefined`.
  */
 export const readAntigravityPromptBackgroundActivity = Effect.fn(
   "readAntigravityPromptBackgroundActivity",
 )(function* (input: {
   readonly profileDirectory: string;
   readonly rootSessionId: string;
+  /** Clock millis when the current agent process started. */
+  readonly agentStartedAt: number;
 }): Effect.fn.Return<AcpPromptBackgroundActivity | undefined> {
   if (!NATIVE_ID.test(input.rootSessionId)) return undefined;
   const read = async (): Promise<AcpPromptBackgroundActivity | undefined> => {
@@ -2071,33 +2112,34 @@ export const readAntigravityPromptBackgroundActivity = Effect.fn(
       profileRoot,
       input.rootSessionId,
     );
-    const workingIds = [...swarmMembers.entries()].flatMap(([conversationId, member]) =>
-      member.working ? [conversationId] : [],
-    );
-    if (workingIds.length === 0 || workingIds.length > MAX_DETACHED_CHILDREN) return undefined;
-    workingIds.sort();
-    const entries: Array<{
-      readonly conversationId: string;
-      readonly bytes: number;
-      readonly lastStepIndex: number;
-      readonly hasOpenToolCall: boolean;
-    }> = [];
-    for (const conversationId of workingIds) {
+    const memberIds = [...swarmMembers.entries()]
+      .flatMap(([conversationId, member]) =>
+        member.killed || member.stopped ? [] : [conversationId],
+      )
+      .sort();
+    if (memberIds.length === 0 || memberIds.length > MAX_DETACHED_CHILDREN) return undefined;
+    let holdsDeadline = false;
+    let atWork = false;
+    const progress: Array<string> = [];
+    for (const conversationId of memberIds) {
       const subagent = await readDetachedSubagent(profileRoot, input.rootSessionId, conversationId);
       if (subagent?.state === "SUBAGENT_STATE_KILLED") continue;
-      const progress = await readWorkerTranscriptProgress(profileRoot, conversationId).catch(
-        () => undefined,
-      );
-      if (progress === undefined) continue;
-      entries.push({ conversationId, ...progress });
+      const transcript = await readWorkerTranscriptProgress(
+        profileRoot,
+        conversationId,
+        input.agentStartedAt,
+      ).catch(() => undefined);
+      if (transcript === undefined) continue;
+      const working = swarmMembers.get(conversationId)?.working === true;
+      if (!working && !transcript.hasLiveBackgroundTask) continue;
+      atWork = true;
+      holdsDeadline ||= transcript.hasLiveBackgroundTask || (working && transcript.hasOpenToolCall);
+      if (working) {
+        progress.push(`${conversationId}:${transcript.bytes}:${transcript.lastStepIndex}`);
+      }
     }
-    if (entries.length === 0) return undefined;
-    return {
-      holdsDeadline: entries.some((entry) => entry.hasOpenToolCall),
-      progressToken: entries
-        .map((entry) => `${entry.conversationId}:${entry.bytes}:${entry.lastStepIndex}`)
-        .join(","),
-    };
+    if (!atWork) return undefined;
+    return { holdsDeadline, progressToken: progress.join(",") };
   };
   return yield* Effect.tryPromise({
     try: read,

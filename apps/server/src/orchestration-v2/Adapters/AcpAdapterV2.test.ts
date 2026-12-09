@@ -5491,6 +5491,20 @@ describe("AcpAdapterV2", () => {
         const [defected] = yield* defectHarness.terminals(1);
         assert.equal(defected?.status, "failed");
         assert.include(defected?.failure?.message, "15 minutes");
+
+        // A finished reply does not make the turn completed when retirement stops stalled work.
+        const stalledHarness = yield* makePromptInactivityHarness({
+          environment: () => ({ T3_ACP_HANG_PROMPT_FOREVER: "1" }),
+          watchPromptOutcome: () => Effect.succeed(() => Effect.succeed("completed" as const)),
+          readPromptBackgroundActivity: () =>
+            Effect.succeed({ holdsDeadline: false, progressToken: "worker-1:40:1" }),
+        });
+        yield* stalledHarness.startTurn(1);
+        yield* TestClock.adjust("15 minutes");
+        assert.equal(yield* Queue.take(stalledHarness.inactivityChecks), "retired");
+        const [stalled] = yield* stalledHarness.terminals(1);
+        assert.equal(stalled?.status, "failed");
+        assert.include(stalled?.failure?.message, "15 minutes");
       }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 

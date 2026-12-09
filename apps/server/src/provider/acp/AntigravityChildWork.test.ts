@@ -1307,8 +1307,13 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             [convId, ".system_generated", "logs", "transcript.jsonl"],
             `${steps.map((step) => JSON.stringify(step)).join("\n")}\n`,
           );
+        const agentStartedAt = Date.parse("2026-12-06T05:00:00Z");
         const activity = (rootSessionId = ROOT) =>
-          readAntigravityPromptBackgroundActivity({ profileDirectory: profile, rootSessionId });
+          readAntigravityPromptBackgroundActivity({
+            profileDirectory: profile,
+            rootSessionId,
+            agentStartedAt,
+          });
 
         // Missing roster or invalid session id fails closed.
         expect(yield* activity()).toBeUndefined();
@@ -1485,6 +1490,73 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           { step_index: 7, type: "GENERIC", status: "DONE", content: "board quiet" },
         ]);
         expect((yield* activity())?.holdsDeadline).toBe(true);
+
+        // regression: #45844 a worker parked on a backgrounded render, as agy 1.5.20 records it.
+        const taskId = `${workerOne}/task-9`;
+        const render = (createdAt: string) => [
+          {
+            step_index: 8,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            tool_calls: [
+              { name: "run_command", args: { CommandLine: '"blender -b scene.blend"' } },
+            ],
+          },
+          {
+            step_index: 9,
+            type: "RUN_COMMAND",
+            status: "RUNNING",
+            created_at: createdAt,
+            content: `Created At: ${createdAt}\nTool is running as a background task with task id: ${taskId}\nTask Description: blender -b scene.blend`,
+          },
+          {
+            step_index: 10,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            content: `Rendering as ${taskId}.`,
+            tool_calls: [{ name: "swarm_wait", args: { since: 7 } }],
+          },
+        ];
+        const parked = (wakeMode: string) =>
+          writeMembers({
+            coordinator: { conversation_id: ROOT, role: "coordinator", wake_mode: "mentions" },
+            worker: {
+              conversation_id: workerOne,
+              role: "worker",
+              desired_state: "RUNNING",
+              phase: "RUNNING",
+              wake_mode: wakeMode,
+            },
+          });
+        yield* parked("mentions");
+        yield* writeTranscript(workerOne, render("2026-12-06T05:13:40Z"));
+        expect(yield* activity()).toEqual({ holdsDeadline: true, progressToken: "" });
+
+        // The finish notice and a cancel result both end the task; the roster entry alone holds nothing.
+        yield* writeTranscript(workerOne, [
+          ...render("2026-12-06T05:13:40Z"),
+          {
+            step_index: 11,
+            type: "SYSTEM_MESSAGE",
+            status: "DONE",
+            content: `[Message] sender=${taskId} priority=MESSAGE_PRIORITY_HIGH content=Task id "${taskId}" finished with result:\n\nThe command exited with code 0.`,
+          },
+        ]);
+        expect(yield* activity()).toBeUndefined();
+        yield* writeTranscript(workerOne, [
+          ...render("2026-12-06T05:13:40Z"),
+          {
+            step_index: 11,
+            type: "GENERIC",
+            status: "DONE",
+            content: `Task "${taskId}" cancelled.`,
+          },
+        ]);
+        expect(yield* activity()).toBeUndefined();
+
+        // A task from before the current agent process died with that process.
+        yield* writeTranscript(workerOne, render("2026-12-06T04:59:00Z"));
+        expect(yield* activity()).toBeUndefined();
       }),
   );
 });
