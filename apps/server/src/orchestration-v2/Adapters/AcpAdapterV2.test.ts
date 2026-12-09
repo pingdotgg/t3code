@@ -1362,7 +1362,7 @@ describe("AcpAdapterV2", () => {
             Effect.sync(() => {
               checks += 1;
               const outcome =
-                checks === 2 || checks === 9
+                checks === 2
                   ? undefined
                   : {
                       failure: notFound,
@@ -1390,6 +1390,25 @@ describe("AcpAdapterV2", () => {
                       .flatMap((block) => (block.type === "text" ? [block.text] : []))
                       .join("\n"),
                   );
+                  // Check 6's prompt makes progress through a new tool call; 3, 7 and 8 through a plan.
+                  if (checks === 6) {
+                    for (const update of [
+                      {
+                        sessionUpdate: "tool_call",
+                        toolCallId: "command-6",
+                        kind: "execute",
+                        title: "Run command",
+                        status: "in_progress",
+                        rawInput: { command: "pwd" },
+                      },
+                      {
+                        sessionUpdate: "tool_call_update",
+                        toolCallId: "command-6",
+                        status: "completed",
+                      },
+                    ] satisfies Array<EffectAcpSchema.SessionUpdate>)
+                      yield* handler({ sessionId: "mock-session-1", update });
+                  }
                   const update: EffectAcpSchema.SessionUpdate | undefined =
                     checks === 4
                       ? {
@@ -1399,7 +1418,7 @@ describe("AcpAdapterV2", () => {
                             text: `NOT_FOUND (code 404): ${notFound.message}`,
                           },
                         }
-                      : checks === 3 || (checks >= 6 && checks <= 8)
+                      : checks === 3 || checks === 7 || checks === 8
                         ? {
                             sessionUpdate: "plan",
                             entries: [
@@ -1481,127 +1500,6 @@ describe("AcpAdapterV2", () => {
         capped?.type === "turn.terminal" && capped.status === "failed" ? capped.failure : null,
         notFound,
       );
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  // regression: #47016 a resume that made progress must not use up the turn's only resume
-  it.live("resumes a later outcome failure after the resumed prompt made progress", () =>
-    Effect.gen(function* () {
-      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
-      let handler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
-      const instanceId = ProviderInstanceId.make("acp-test-prompt-resume-progress");
-      const threadId = ThreadId.make("thread-acp-prompt-resume-progress");
-      const notFound = {
-        class: "provider_error",
-        message: "Requested entity was not found.",
-        code: "NOT_FOUND",
-        retryable: true,
-      } as const;
-      const promptTexts: Array<string> = [];
-      // The first prompt and the first resume both end on a transient 404; the second resume succeeds.
-      let checks = 0;
-      const adapter = yield* makeAcpAdapterV2({
-        instanceId,
-        selfInvocation: yield* resolveSelfInvocation(),
-        flavor: {
-          driver: ACP_TEST_DRIVER,
-          capabilities: AcpProviderCapabilitiesV2,
-          steersWithPrompt: () => true,
-          watchPromptOutcome: () =>
-            Effect.sync(() => {
-              checks += 1;
-              const outcome =
-                checks <= 2
-                  ? {
-                      failure: notFound,
-                      threadDisposition: "reusable" as const,
-                      resumeWith: "continue",
-                    }
-                  : undefined;
-              return () => Effect.succeed(outcome);
-            }),
-          makeRuntime: makeMockRuntime({
-            childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
-            mockAgentPath: yield* bundledMockAgentPath,
-            wrapRuntime: (runtime) => ({
-              ...runtime,
-              handleSessionUpdate: (next) =>
-                Effect.sync(() => {
-                  handler = next;
-                }).pipe(Effect.andThen(runtime.handleSessionUpdate(next))),
-              prompt: (payload) =>
-                Effect.gen(function* () {
-                  const index = promptTexts.length;
-                  promptTexts.push(
-                    payload.prompt
-                      .flatMap((block) => (block.type === "text" ? [block.text] : []))
-                      .join("\n"),
-                  );
-                  assert.isDefined(handler);
-                  // Every prompt does real work before the backend fails it.
-                  const updates = [
-                    {
-                      sessionUpdate: "agent_message_chunk",
-                      messageId: `reply-${index}`,
-                      content: { type: "text", text: `Step ${index} done.` },
-                    },
-                    {
-                      sessionUpdate: "tool_call",
-                      toolCallId: `command-${index}`,
-                      kind: "execute",
-                      title: "Run command",
-                      status: "in_progress",
-                      rawInput: { command: "pwd" },
-                    },
-                    {
-                      sessionUpdate: "tool_call_update",
-                      toolCallId: `command-${index}`,
-                      status: "completed",
-                    },
-                  ] satisfies Array<EffectAcpSchema.SessionUpdate>;
-                  for (const update of updates)
-                    yield* handler!({ sessionId: "mock-session-1", update });
-                  return { stopReason: "end_turn" as const };
-                }),
-            }),
-          }),
-        },
-      });
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd: process.cwd(),
-      });
-      const modelSelection = { instanceId, model: "default" } as const;
-      const runtime = yield* adapter.openSession({
-        threadId,
-        providerSessionId: ProviderSessionId.make("provider-session-acp-prompt-resume-progress"),
-        modelSelection,
-        runtimePolicy,
-      });
-      const providerThread = yield* runtime.ensureThread({
-        threadId,
-        modelSelection,
-        runtimePolicy,
-      });
-      yield* runtime.startTurn(
-        makeTurnInput({
-          threadId,
-          providerThread,
-          instanceId,
-          runtimePolicy,
-          now: yield* DateTime.now,
-        }),
-      );
-      const events = Array.from(
-        yield* runtime.events.pipe(
-          Stream.takeUntil((event) => event.type === "turn.terminal"),
-          Stream.runCollect,
-        ),
-      );
-      const terminal = events.at(-1);
-      assert.deepEqual(promptTexts.slice(1), ["continue", "continue"]);
-      assert.equal(terminal?.type === "turn.terminal" ? terminal.status : null, "completed");
     }).pipe(Effect.provide(layerTest)),
   );
 

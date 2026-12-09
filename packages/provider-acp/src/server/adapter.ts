@@ -7976,7 +7976,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           ) {
             yield* emitProviderRetry(context, "completed");
           }
-          // agy sends the upstream error as assistant text, so text alone isn't progress.
+          // Some agents report a backend failure as assistant text, so text alone is not progress.
           if (
             (update.sessionUpdate === "tool_call"
               ? !context.tools.has(update.toolCallId)
