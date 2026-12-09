@@ -137,6 +137,7 @@ final class WorkspaceSessions {
             for chat in machine.openChats where chat.isViewLoaded { chat.updateHeading() }
         }
         updateInbox()
+        active?.visibleWorkspace.palette?.refreshSources(machines)
         widgets?.reset()
         onStatus?()
     }
@@ -221,6 +222,7 @@ final class WorkspaceSessions {
 
     func changed(_ machine: WorkspaceController, status: Bool = false) {
         widgets?.changed()
+        active?.visibleWorkspace.palette?.refreshSources(machines, changed: machine)
         active?.inbox?.machineChanged(machine)
         updatePicker()
         if status {

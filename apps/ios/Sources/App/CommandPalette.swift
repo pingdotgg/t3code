@@ -70,6 +70,7 @@ struct PaletteIndex: Sendable {
         var current: String?
         var drafts: [SidebarDraft] = []
         var scratchRoot: String?
+        var offline = false
         var search: (@Sendable (String) async throws -> [ThreadSummary])?
 
         @MainActor static func workspace(_ workspace: WorkspaceController, name: String? = nil, thread: String? = nil) -> Self {
@@ -79,6 +80,7 @@ struct PaletteIndex: Sendable {
             if !sidebar.hasTagSettings { shell.threads = [] }
             var source = Self(name: name, shell: shell, tags: sidebar.tagVisibility, canCreate: sidebar.canDraft,
                               current: thread, drafts: sidebar.drafts, scratchRoot: sidebar.scratchWorkspaceRoot)
+            source.offline = readable && !workspace.shellReady
             if readable && workspace.shellReady && sidebar.hasTagSettings {
                 source.search = { [data = workspace.data] in try await data.search($0, environmentLabel: name) }
             }
@@ -92,6 +94,14 @@ struct PaletteIndex: Sendable {
         let title: String
         let detail: String?
         let symbol: String
+
+        func matches(_ other: Row) -> Bool {
+            guard hostID == other.hostID else { return false }
+            if case .message(let lhs, _) = target, case .message(let rhs, _) = other.target {
+                return lhs.id == rhs.id && lhs.searchMessageID == rhs.searchMessageID
+            }
+            return target == other.target
+        }
     }
 
     private struct Entry: Sendable {
@@ -118,6 +128,7 @@ struct PaletteIndex: Sendable {
     private var entries: [Entry] = []
     private let choosingDraft: Bool
     private var hosts: [String: Host] = [:]
+    private var offline: [String] = []
 
     init(actions: [WorkspaceAction], machines: [SavedEnvironment], sources: [Source], choosingDraft: Bool = false) {
         self.choosingDraft = choosingDraft
@@ -139,6 +150,9 @@ struct PaletteIndex: Sendable {
                     detail: detail, symbol: "desktopcomputer"), extra: machine.id)
         }
         for source in sources {
+            if source.offline {
+                offline.append([source.name, String(localized: "Offline")].compactMap { $0 }.joined(separator: " · "))
+            }
             let shell = source.shell
             let tags = source.tags
             let projects = Dictionary(shell.projects.map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })
@@ -240,66 +254,135 @@ struct PaletteIndex: Sendable {
         return result
     }
 
-    // Append each machine's hits as they arrive. A slow machine must not block a
-    // working one or move a result the user has already selected.
+    private func searchesMessages(_ query: String) -> Bool {
+        let trimmed = ThreadSearchQuery.trim(query)
+        return trimmed.utf16.count >= 2 && !trimmed.hasPrefix(">")
+    }
+
+    func offlineStatus(_ query: String) -> String? {
+        guard !offline.isEmpty, searchesMessages(query) else { return nil }
+        return offline.joined(separator: "\n")
+    }
+
+    func searchHosts(_ query: String) -> Set<String> {
+        guard searchesMessages(query) else { return [] }
+        return Set(hosts.compactMap { $0.value.search == nil ? nil : $0.key })
+    }
+
+    // Deliver each machine's hits as they arrive. A failed lookup is not an empty result.
+    @discardableResult
     @concurrent func searchMessages(_ query: String, local: [Row],
-                                    append: @MainActor @Sendable ([Row]) -> Void) async {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.utf16.count >= 2, !trimmed.hasPrefix(">") else { return }
-        await withTaskGroup(of: [Row].self) { group in
-            for (id, host) in hosts {
-                guard let search = host.search else { continue }
+                                    on machines: Set<String>? = nil,
+                                    append: @MainActor @Sendable ([Row]) -> Void) async -> Set<String> {
+        let trimmed = ThreadSearchQuery.trim(query)
+        return await withTaskGroup(of: (String, [Row]?).self) { group in
+            for id in machines ?? searchHosts(trimmed) {
+                guard let search = hosts[id]?.search else { continue }
                 group.addTask {
-                    guard !Task.isCancelled, let hits = try? await search(trimmed), !Task.isCancelled else { return [] }
-                    return messageRows(hits, hostID: id, query: trimmed, local: local)
+                    guard !Task.isCancelled, let hits = try? await search(trimmed), !Task.isCancelled else { return (id, nil) }
+                    return (id, messageRows(hits, hostID: id, query: trimmed, local: local))
                 }
             }
-            for await rows in group where !rows.isEmpty {
-                guard !Task.isCancelled else { return }
-                await append(rows)
+            var failures = Set<String>()
+            for await (id, rows) in group {
+                guard !Task.isCancelled else { break }
+                guard let rows else { failures.insert(id); continue }
+                if !rows.isEmpty { await append(rows) }
             }
+            return failures
         }
     }
 }
 
 final class CommandPalette: UITableViewController {
+    // Ordinary shell deltas arrive while agents stream. Only changes to search
+    // availability, visibility or the shell's search revision invalidate a source.
+    private struct SourceState: Equatable {
+        let owner: ObjectIdentifier
+        let readySocket: Int?
+        let receivedShell: Bool
+        let loadingPreviews: Bool
+        let revision: Int?
+        let hidden: Set<String>?
+        let revealed: Bool
+
+        @MainActor init(_ workspace: WorkspaceController) {
+            owner = ObjectIdentifier(workspace)
+            readySocket = workspace.shellReady ? workspace.socketID : nil
+            receivedShell = workspace.receivedShell
+            loadingPreviews = workspace.sidebar.loadingPreviews
+            revision = workspace.snapshot.searchRevision
+            hidden = workspace.sidebar.tagVisibility.hidden
+            revealed = workspace.sidebar.tagVisibility.revealed
+        }
+    }
+
     private let choosingDraft: Bool
-    private let index: Task<PaletteIndex, Never>
+    private weak var active: WorkspaceController?
+    private weak var chat: ChatController?
+    private var states: [String: SourceState] = [:]
+    private var index: Task<PaletteIndex, Never>
     private let run: (PaletteIndex.Row, String) -> Void
     private let search = NavigationSearchField()
     private var rows: [PaletteIndex.Row] = []
+    private var hits: [PaletteIndex.Row] = []
+    private var searched = Set<String>()
     private var lookup: Task<Void, Never>?
     private var selection = 0
+    private var restoringSelection: PaletteIndex.Row?
     private var resultsReady = false
     private var submitWhenReady = false
 
-    convenience init(active: WorkspaceController, machines: [WorkspaceController], chat: ChatController?,
-                     run: @escaping (PaletteIndex.Row, String) -> Void) {
+    init(active: WorkspaceController, machines: [WorkspaceController], chat: ChatController?,
+         run: @escaping (PaletteIndex.Row, String) -> Void) {
+        self.active = active
+        self.chat = chat
+        choosingDraft = false
+        self.run = run
+        states = Dictionary(uniqueKeysWithValues: machines.map { ($0.environment.id, SourceState($0)) })
+        index = Self.makeIndex(active, machines, chat)
+        super.init(style: .plain)
+    }
+
+    private static func makeIndex(_ active: WorkspaceController, _ machines: [WorkspaceController],
+                                  _ chat: ChatController?) -> Task<PaletteIndex, Never> {
         let all = [active] + machines.filter { $0.environment.id != active.environment.id }
         let environments = all.map(\.environment)
         let sources = all.map { workspace -> PaletteIndex.Source in
             .workspace(workspace, name: all.count > 1 ? MachineInbox.name(workspace.environment, among: environments) : nil,
                        thread: workspace === active ? chat?.threadID : nil)
         }
-        self.init(actions: active.availableActions(for: chat).filter { $0 != .nextMachine },
-                  machines: Array(environments.dropFirst()),
-                  sources: sources, choosingDraft: false, run: run)
+        let actions = active.availableActions(for: chat).filter { $0 != .nextMachine }
+        return Task.detached(priority: .userInitiated) {
+            PaletteIndex(actions: actions, machines: Array(environments.dropFirst()), sources: sources)
+        }
     }
 
-    convenience init(data: WorkspaceData?, shell: ShellSnapshot, current: String?, actions: [WorkspaceAction],
-                     machines: [SavedEnvironment], tags: SidebarTags, choosingDraft: Bool = false,
-                     run: @escaping (PaletteIndex.Target) -> Void) {
+    func refreshSources(_ machines: [WorkspaceController], changed: WorkspaceController? = nil) {
+        guard let active, !isBeingDismissed, navigationController?.isBeingDismissed != true else { return }
+        if let changed, states[changed.environment.id] == SourceState(changed) { return }
+        guard machines.contains(active) else { cancel(); return }
+        let next = Dictionary(uniqueKeysWithValues: machines.map { ($0.environment.id, SourceState($0)) })
+        guard states != next else { return }
+        // Adding a namesake can also change the machine labels used in search.
+        searched = states.keys == next.keys ? searched.filter { states[$0] == next[$0] } : []
+        hits.removeAll { !searched.contains($0.hostID) }
+        states = next
+        index.cancel()
+        index = Self.makeIndex(active, machines, chat)
+        if isViewLoaded { searchFor(search.text ?? "", refreshing: true) }
+    }
+
+    // The Share picker belongs to one machine and must never adopt another source.
+    init(data: WorkspaceData?, shell: ShellSnapshot, current: String?, actions: [WorkspaceAction],
+         machines: [SavedEnvironment], tags: SidebarTags, choosingDraft: Bool = false,
+         run: @escaping (PaletteIndex.Target) -> Void) {
         var source = PaletteIndex.Source(shell: shell, tags: tags, canCreate: actions.contains(.newThread), current: current)
         if let data { source.search = { try await data.search($0) } }
-        self.init(actions: actions, machines: machines, sources: [source], choosingDraft: choosingDraft) { row, _ in run(row.target) }
-    }
-
-    private init(actions: [WorkspaceAction], machines: [SavedEnvironment], sources: [PaletteIndex.Source],
-                 choosingDraft: Bool, run: @escaping (PaletteIndex.Row, String) -> Void) {
         self.choosingDraft = choosingDraft
-        self.run = run
-        index = Task.detached(priority: .userInitiated) {
-            PaletteIndex(actions: actions, machines: machines, sources: sources, choosingDraft: choosingDraft)
+        self.run = { row, _ in run(row.target) }
+        index = Task.detached(priority: .userInitiated) { [source] in
+            PaletteIndex(actions: actions, machines: machines, sources: [source], choosingDraft: choosingDraft)
         }
         super.init(style: .plain)
     }
@@ -336,22 +419,76 @@ final class CommandPalette: UITableViewController {
         searchFor(search.text ?? "")
     }
 
-    private func searchFor(_ query: String) {
+    private func searchFor(_ query: String, refreshing: Bool = false) {
         lookup?.cancel()
+        if !refreshing {
+            searched.removeAll()
+            hits.removeAll()
+            restoringSelection = nil
+        } else if restoringSelection == nil, resultsReady, rows.indices.contains(selection) {
+            restoringSelection = rows[selection]
+        }
         resultsReady = false
         submitWhenReady = false
-        lookup = Task { [weak self, index] in
+        lookup = Task { [weak self, index, searched, hits] in
+            defer {
+                if !Task.isCancelled {
+                    self?.lookup = nil
+                    self?.submitWhenReady = false
+                    if self?.restoringSelection != nil {
+                        self?.restoringSelection = nil
+                        self?.highlight()
+                    }
+                }
+            }
             let index = await index.value
             guard !Task.isCancelled else { return }
             let local = await Self.match(index, query)
             guard !Task.isCancelled else { return }
-            self?.show(local, reset: true)
-            do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
-            await index.searchMessages(query, local: local) { [weak self] hits in
-                guard !Task.isCancelled, let self else { return }
-                self.show(self.rows + hits, reset: false)
+            let pending = index.searchHosts(query).subtracting(searched)
+            let offline = index.offlineStatus(query)
+            self?.show(local + hits, reset: true)
+            self?.searchStatus(pending: !pending.isEmpty, offline: offline)
+            guard !pending.isEmpty, !Task.isCancelled else { return }
+            if !refreshing {
+                do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
             }
+            let failed = await index.searchMessages(query, local: local, on: pending) { [weak self] matches in
+                guard !Task.isCancelled, let self else { return }
+                self.searched.formUnion(matches.map(\.hostID))
+                self.hits += matches
+                self.show(self.rows + matches, reset: false)
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.searched.formUnion(pending.subtracting(failed))
+            searchStatus(pending: false, failed: !failed.isEmpty, offline: offline)
         }
+    }
+
+    private func searchStatus(pending: Bool, failed: Bool = false, offline: String?) {
+        if !pending, !failed, rows.isEmpty || offline == nil {
+            tableView.tableFooterView = nil
+            var empty = UIContentUnavailableConfiguration.search()
+            if let offline { empty.secondaryText = offline }
+            contentUnavailableConfiguration = rows.isEmpty ? empty : nil
+            return
+        }
+        contentUnavailableConfiguration = nil
+        var config = UIButton.Configuration.plain()
+        config.title = failed ? String(localized: "Message search failed. Tap to retry.")
+            : pending ? String(localized: "Searching messages…") : offline
+        if failed || pending { config.subtitle = offline }
+        config.titleAlignment = .center
+        config.titleLineBreakMode = .byWordWrapping
+        config.baseForegroundColor = failed ? .tintColor : .secondaryLabel
+        let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
+            guard let self else { return }
+            searchFor(search.text ?? "", refreshing: true)
+        })
+        button.isUserInteractionEnabled = failed
+        button.accessibilityTraits = failed ? .button : .staticText
+        button.frame.size.height = max(44, button.sizeThatFits(tableView.bounds.size).height)
+        tableView.tableFooterView = button
     }
 
     @concurrent private static func match(_ index: PaletteIndex, _ query: String) async -> [PaletteIndex.Row] {
@@ -365,17 +502,22 @@ final class CommandPalette: UITableViewController {
         if reset {
             selection = 0
             tableView.reloadData()
-            tableView.setContentOffset(CGPoint(x: 0, y: -tableView.adjustedContentInset.top), animated: false)
+            if restoringSelection == nil {
+                tableView.setContentOffset(CGPoint(x: 0, y: -tableView.adjustedContentInset.top), animated: false)
+            }
         } else if result.count > oldCount {
             tableView.insertRows(at: (oldCount..<result.count).map { IndexPath(row: $0, section: 0) }, with: .none)
         }
-        contentUnavailableConfiguration = rows.isEmpty ? UIContentUnavailableConfiguration.search() : nil
+        if let selected = restoringSelection, let index = rows.firstIndex(where: { $0.matches(selected) }) {
+            selection = index
+            restoringSelection = nil
+        }
         highlight()
-        if submitWhenReady, !rows.isEmpty { choose(selection) }
+        if submitWhenReady, restoringSelection == nil, !rows.isEmpty { choose(selection) }
     }
 
     private func highlight() {
-        guard rows.indices.contains(selection) else { return }
+        guard restoringSelection == nil, rows.indices.contains(selection) else { return }
         tableView.selectRow(at: IndexPath(row: selection, section: 0), animated: false, scrollPosition: .none)
     }
 
@@ -410,8 +552,8 @@ final class CommandPalette: UITableViewController {
 
     override func tableView(_ tableView: UITableView, didSelectRowAt path: IndexPath) { choose(path.row) }
     @objc private func submitSearch() {
-        if resultsReady && !rows.isEmpty { choose(selection) }
-        else { submitWhenReady = true }
+        if resultsReady, restoringSelection == nil, !rows.isEmpty { choose(selection) }
+        else if lookup != nil { submitWhenReady = true }
     }
 
     private func choose(_ row: Int) {
@@ -439,7 +581,8 @@ final class CommandPalette: UITableViewController {
         dismiss(animated: true)
     }
     @objc private func moveSelection(_ command: UIKeyCommand) {
-        guard !rows.isEmpty else { return }
+        guard resultsReady, !rows.isEmpty else { return }
+        restoringSelection = nil
         selection = (selection + (command.input == UIKeyCommand.inputDownArrow ? 1 : -1) + rows.count) % rows.count
         highlight()
         tableView.scrollToRow(at: IndexPath(row: selection, section: 0), at: .none, animated: false)

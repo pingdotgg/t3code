@@ -354,7 +354,6 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     private func wireSidebar() {
         sidebar.onTagVisibilityChange = { [weak self] in
-            self?.palette?.dismiss(animated: true)
             self?.restoreIfNeeded()
             if let self { sessions?.changed(self) }
         }
