@@ -80,7 +80,7 @@ Mobile keeps local copies of draft attachments so you can preview them and queue
 
 ## Quote an assistant response
 
-- **Web and desktop**: Select text in an assistant message or an expanded proposed plan and choose **Cite in composer**, or press `Mod+Shift+L`. Click the comment button on the chip to add or edit a comment (`Esc` closes it); click the chip to jump back to the source. To remove the citation, place the caret beside its chip and delete it like other inline context.
+- **Web and desktop**: Select text in an assistant message or an expanded proposed plan and choose **Cite** in the toolbar next to the selection, or press `Mod+Shift+L`. Click the comment button on the chip to add or edit a comment (`Esc` closes it); click the chip to jump back to the source. To remove the citation, place the caret beside its chip and delete it like other inline context.
 - **Mobile**: Long-press an assistant response or proposed plan, select text, and tap **Cite**. Tap a quote chip to edit its comment, remove it, or choose **Go to message** to jump to the source.
 
 Quoted text and comments count toward the message length limit and are preserved across copy/paste, reloading, and [stashed prompts](#prompt-stash). If the source is unavailable or has changed, the saved quote remains readable.
@@ -93,7 +93,7 @@ On web and desktop, press `ArrowUp` in an empty composer to recall earlier promp
 
 Enable **Settings → Labs → Suggest next prompt** (web and desktop) to show a predicted next message in the empty composer after a Claude or Codex turn completes.
 
-- Press `Tab` to accept or `Escape` to dismiss.
+- Press `Tab` or `Right Arrow` to accept or `Escape` to dismiss.
 - Each suggestion uses one cached request against your plan's usage. Claude skips suggestions on the first turn and near usage limits.
 - Codex requires CLI version 0.165+ (update in **Settings → Providers**). Open Claude threads pick up the setting after restarting.
 

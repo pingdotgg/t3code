@@ -31,6 +31,7 @@ import {
   useClientSettings,
   updateClientSettings,
 } from "../../hooks/useSettings";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useEnvironments } from "../../state/environments";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
@@ -526,6 +527,7 @@ function LocalSpeechModelBrowser({
 
 export function ReadAloudSettingsSection() {
   const gt = useGT();
+  const speedFormat = new Intl.NumberFormat(useFormattingLocale());
   const settings = useClientSettings((value) => value.readAloud);
   const { environments } = useEnvironments();
 
@@ -622,9 +624,12 @@ export function ReadAloudSettingsSection() {
     remote && settings.provider !== "local"
       ? (settings.provider as CloudSpeechSynthesisProvider)
       : null;
-  const [keys] = useCloudRead(cloudProvider ? prepared : null, getCloudSpeechKeys);
+  const [keys, refreshKeys] = useCloudRead(cloudProvider ? prepared : null, getCloudSpeechKeys);
   const keyMissing =
-    cloudProvider !== null && AsyncResult.isSuccess(keys) && keys.value?.[cloudProvider] === false;
+    cloudProvider !== null &&
+    AsyncResult.isSuccess(keys) &&
+    !keys.waiting &&
+    keys.value?.[cloudProvider] === false;
   const pendingEnvironment = environments.find(
     (entry) => entry.environmentId === pendingCloud?.environmentId,
   );
@@ -822,6 +827,7 @@ export function ReadAloudSettingsSection() {
           close={() => {
             setPendingCloud(null);
             refreshCatalog();
+            refreshKeys();
           }}
         />
       )}
@@ -902,12 +908,12 @@ export function ReadAloudSettingsSection() {
                 }}
               >
                 <SelectTrigger size="sm" aria-label={gt`Read-aloud speed`}>
-                  <SelectValue />
+                  <SelectValue>{speedFormat.format(settings.speed)}×</SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
                   {READ_ALOUD_SPEEDS.map((speed) => (
                     <SelectItem key={speed} value={String(speed)}>
-                      {speed}×
+                      {speedFormat.format(speed)}×
                     </SelectItem>
                   ))}
                 </SelectPopup>

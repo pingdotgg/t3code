@@ -87,6 +87,7 @@ import * as Exit from "effect/Exit";
 import * as Cause from "effect/Cause";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -1604,7 +1605,7 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
 
 // Build the production RPC layer; unrelated capabilities fail if this test calls them.
 const layerUnusedConfigRpcServices = Layer.mergeAll(
-  Layer.succeed(BuiltInDrivers.SourceControlDrivers, []),
+  Layer.mock(BuiltInDrivers.SourceControlDrivers)({ kinds: [], loaded: () => [] }),
   Layer.mock(DocumentText.DocumentText)({}),
   Layer.mock(ServerSecretStore.ServerSecretStore)({}),
   Layer.mock(SecretCheck.SecretCheck)({}),
@@ -2282,6 +2283,111 @@ it.effect(
     ),
 );
 
+it.effect("a scratch folder whose Git check recovers after the snapshot reaches the client", () =>
+  Effect.gen(function* () {
+    const gitAnswers = yield* Deferred.make<void>();
+    const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
+    const configRpcServices = Layer.mergeAll(
+      layerUnusedConfigRpcServices,
+      Layer.mock(ExternalLauncher.ExternalLauncher)({
+        resolveAvailableEditors: () => Effect.succeed([]),
+        resolveSettledAvailableEditors: () => Effect.succeed([]),
+        resolveFileManagerRevealKind: () => Effect.undefined,
+        resolveSettledFileManagerRevealKind: () => Effect.undefined,
+      }),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({
+        getProviders: Effect.succeed([]),
+        streamChanges: Stream.never,
+      }),
+      Layer.mock(UsageLimitSources.UsageLimitSources)({ streamChanges: Stream.make([]) }),
+      Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
+        resolveTargets: () => Effect.succeed([]),
+        resolveSettledTargets: () => Effect.succeed([]),
+      }),
+      Layer.mock(DirectEndpoints.DirectEndpoints)({
+        resolve: () => Effect.succeed([]),
+        resolveAvailable: () => Effect.succeed([]),
+      }),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+        scratchRoot: Effect.succeedNone,
+        settledScratchRoot: Deferred.await(gitAnswers).pipe(Effect.as(Option.some("/t3/scratch"))),
+        namedProjectsRoot: process.cwd(),
+      }),
+      Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+      Layer.mock(ServerEnvironment.ServerEnvironment)({
+        getDescriptor: Effect.succeed({
+          environmentId: EnvironmentId.make("config-scratch-test"),
+          label: "Config scratch test",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "0.0.0",
+          capabilities: { repositoryIdentity: false },
+        }),
+      }),
+      Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+        getDescriptor: () =>
+          Effect.succeed({
+            policy: "loopback-browser",
+            bootstrapMethods: [],
+            sessionMethods: ["browser-session-cookie"],
+            sessionCookieName: "config-scratch-test-session",
+          }),
+      }),
+    );
+    const server = yield* RpcServer.makeNoSerialization(RpcGroup.make(WsSubscribeServerConfigRpc), {
+      ...WS_RPC_SERVER_OPTIONS,
+      onFromServer: (response) =>
+        response._tag === "Chunk"
+          ? Effect.forEach(response.values, (event) => Queue.offer(responses, event), {
+              discard: true,
+            })
+          : Effect.void,
+    }).pipe(
+      Effect.provide(
+        layerWsRpc(
+          {
+            sessionId: AuthSessionId.make("config-scratch-test"),
+            subject: "config-scratch-test",
+            method: "browser-session-cookie",
+            scopes: [],
+          },
+          {},
+          yield* ServerBrowser.ServerBrowser,
+          () => Effect.void,
+          { secretReferences: true },
+        ).pipe(Layer.provide(configRpcServices)),
+      ),
+    );
+    const requestId = RpcMessage.RequestId("config-scratch");
+    yield* server.write(0, {
+      _tag: "Request",
+      id: requestId,
+      tag: WS_METHODS.subscribeServerConfig,
+      payload: {},
+      headers: Headers.empty,
+    });
+
+    const snapshot = yield* Queue.take(responses);
+    if (snapshot.type !== "snapshot") return yield* Effect.die("Missing initial snapshot");
+    assert.isUndefined(snapshot.config.scratchWorkspaceRoot);
+    yield* server.write(0, { _tag: "Ack", requestId });
+
+    yield* Deferred.succeed(gitAnswers, undefined);
+    const recovered = yield* Queue.take(responses);
+    if (recovered.type !== "snapshot") return yield* Effect.die("Expected a config snapshot");
+    assert.equal(recovered.config.scratchWorkspaceRoot, "/t3/scratch");
+
+    yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Layer.fresh(layerConfigSources),
+        Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+        Layer.mock(ServerBrowser.ServerBrowser)({}),
+      ),
+    ),
+  ),
+);
+
 it.effect("access changes made while the snapshot loads reach the client after it", () =>
   Effect.gen(function* () {
     const pairingChanges = yield* PubSub.unbounded<PairingGrantStore.BootstrapCredentialChange>();
@@ -2641,10 +2747,13 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
     // A client that takes digests and deltas, against a catalog of over 200 KB.
     const heavy: ServerProvider = {
       ...provider,
-      slashCommands: Array.from({ length: 250 }, (_, index) => ({
-        name: `command-${index}`,
-        description: "d".repeat(400),
-      })),
+      slashCommands: [
+        ...Array.from({ length: 250 }, (_, index) => ({
+          name: `command-${index}`,
+          description: "d".repeat(400),
+        })),
+        { name: "compact", description: "Compact the conversation" },
+      ],
       skills: Array.from({ length: 200 }, (_, index) => ({
         name: `skill-${index}`,
         description: "d".repeat(500),
@@ -2672,7 +2781,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
     assert.isString(digest);
     assert.deepEqual(
       [light.config.providers[0]?.slashCommands, light.config.providers[0]?.skills],
-      [[], []],
+      [[{ name: "compact" }], []],
     );
     // Budget for the first config a phone decodes: the catalog stays out of it.
     assert.isBelow(JSON.stringify(light.config.providers).length, 1024);

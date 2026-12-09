@@ -203,6 +203,31 @@ describe("HostResources.layer", () => {
     ),
   );
 
+  it.effect("keeps host memory when agents run in a slice outside the server's capped cgroup", () =>
+    Effect.gen(function* () {
+      setup();
+      const snapshot = yield* read;
+
+      // memory.max caps only the server; agents use the host's memory beside it.
+      assert.strictEqual(snapshot.totalMemoryBytes, 4 * GiB);
+      assert.strictEqual(snapshot.availableMemoryBytes, 2 * GiB);
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          ...unlimitedCgroup,
+          [`${cgroup}/memory.max`]: [`${GiB}\n`],
+        }).pipe(
+          Layer.provide(
+            Layer.succeed(AgentScope.AgentScope, {
+              ...AgentScope.AgentScope.defaultValue(),
+              controlGroups: Effect.succeed({ slice: "/t3-agents.slice", scopes: [] }),
+            }),
+          ),
+        ),
+      ),
+    ),
+  );
+
   it.effect("keeps host values when the cgroup has no limits", () =>
     Effect.gen(function* () {
       setup(0.25);
@@ -641,6 +666,29 @@ describe("HostResources pressure on Linux", () => {
             "some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n",
             "some avg10=90.00 avg60=75.00\nfull avg10=0.00 avg60=0.00\n",
           ],
+        }),
+      ),
+    ),
+  );
+
+  // Docker without systemd: no agents slice, and /proc/pressure is the whole host's.
+  it.effect("grades a container's own memory pressure, not the host's", () =>
+    Effect.gen(function* () {
+      setup();
+      const pressure = yield* (yield* HostResources.HostResources).readPressure;
+      expect(pressure.memory).toBe("none");
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          "/proc/self/cgroup": ["0::/\n"],
+          "/proc/pressure/memory": ["some avg10=4.70 avg60=4.00\nfull avg10=2.80 avg60=2.40\n"],
+          "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/proc/pressure/io": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/sys/fs/cgroup/memory.pressure": [
+            "some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n",
+          ],
+          "/sys/fs/cgroup/memory.max": [`${192 * GiB}\n`],
+          "/sys/fs/cgroup/memory.current": [`${18 * GiB}\n`],
         }),
       ),
     ),

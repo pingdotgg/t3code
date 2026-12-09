@@ -20,6 +20,7 @@ import {
   ThreadId,
   TurnItemId,
   type ModelSelection,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
 import {
@@ -721,6 +722,8 @@ it.effect.each([
   { notice: "delegated task question", goal: null, steers: false, summary: "/review is ready" },
   { notice: "background command", goal: "active", steers: true },
   { notice: "background command", goal: null, steers: false },
+  { notice: "pull request watch", goal: "active", steers: true },
+  { notice: "pull request watch", goal: null, steers: false },
 ] as const)(
   "a $notice notice steers into the running turn: $steers (goal $goal)",
   ({ notice, goal, steers, ...row }) =>
@@ -761,40 +764,79 @@ it.effect.each([
           });
         }
         const messageId = MessageId.make("message:notice");
-        const notification =
-          notice === "delegated task question"
-            ? {
-                source: {
-                  kind: "delegated_task" as const,
-                  taskIds: [NodeId.make("task:question")],
-                  childThreadId: ThreadId.make("thread:question-child"),
-                },
-                outcome: "updated" as const,
-                summary: "summary" in row ? row.summary : "Delegated task has a question",
-              }
-            : {
-                source: { kind: "command" as const },
-                outcome: "completed" as const,
-                summary: "Background command finished",
-              };
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make("notice-wake"),
-          threadId,
-          messageId,
-          text: `${notification.summary}\nexit 0: built 12 files`,
-          notification,
-          attachments: [],
-          dispatchMode: { type: "queue_after_active" },
-          createdBy: "agent",
-          creationSource: "server",
-        });
+        const summary =
+          notice === "pull request watch"
+            ? "Pull request checks passed"
+            : notice === "delegated task question"
+              ? "summary" in row
+                ? row.summary
+                : "Delegated task has a question"
+              : "Background command finished";
+        const text =
+          notice === "pull request watch" ? summary : `${summary}\nexit 0: built 12 files`;
+        let notification: NonNullable<OrchestrationV2ConversationMessage["notification"]>;
+        if (notice === "pull request watch") {
+          const key = { host: "github.com", repository: "example/repo", number: 1 };
+          yield* orchestrator.dispatch({
+            type: "thread.pull-request.watch",
+            commandId: CommandId.make("notice-watch"),
+            threadId,
+            ...key,
+            watching: true,
+            link: { url: "https://github.com/example/repo/pull/1", source: "agent" },
+          });
+          const watch = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
+          assert.isDefined(watch);
+          yield* orchestrator.dispatch({
+            type: "thread.pull-request-watch.sync",
+            commandId: CommandId.make("notice-watch-sync"),
+            threadId,
+            ...key,
+            startedAt: watch.startedAt,
+            watch,
+            wake: {
+              messageId,
+              text,
+              notification: { source: { kind: "monitor" }, outcome: "updated", summary },
+            },
+          });
+          notification = {
+            source: {
+              kind: "monitor",
+              pullRequest: { ...key, watchStartedAt: watch.startedAt, headSha: watch.headSha },
+            },
+            outcome: "updated",
+            summary,
+          };
+        } else {
+          notification =
+            notice === "delegated task question"
+              ? {
+                  source: {
+                    kind: "delegated_task",
+                    taskIds: [NodeId.make("task:question")],
+                    childThreadId: ThreadId.make("thread:question-child"),
+                  },
+                  outcome: "updated",
+                  summary,
+                }
+              : { source: { kind: "command" }, outcome: "completed", summary };
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("notice-wake"),
+            threadId,
+            messageId,
+            text,
+            notification,
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "agent",
+            creationSource: "server",
+          });
+        }
         yield* worker.drain();
         const after = yield* orchestrator.getThreadProjection(threadId);
-        assert.deepEqual(
-          steered,
-          steers ? [`${notification.summary}\nexit 0: built 12 files`] : [],
-        );
+        assert.deepEqual(steered, steers ? [text] : []);
         assert.lengthOf(started, 1);
         assert.equal(
           after.runs.some((run) => run.status === "queued"),
@@ -3284,7 +3326,7 @@ it.effect("restarts by stopping the running turn when the provider cannot interr
   }),
 );
 
-it.effect("replays an accepted steer after its target turn completes", () =>
+it.effect.each(["steer", "queue"] as const)("follows a %s send to completion", (mode) =>
   Effect.gen(function* () {
     const name = "steer-retry-after-completion";
     const { events, started, steered, layer, startFirstTurn } =
@@ -3301,19 +3343,29 @@ it.effect("replays an accepted steer after its target turn completes", () =>
         messageId: MessageId.make("message:steer"),
         text: "Please report the test result",
         attachments: [],
-        mode: "steer",
+        mode,
         createdBy: "agent",
         creationSource: "mcp",
       } as const;
       const accepted = yield* threadManagement.sendToThread(input);
-      assert.equal(accepted.delivery, "steered");
+      assert.equal(accepted.delivery, mode === "queue" ? "queued" : "steered");
+      const active = started[0]!;
+      if (mode === "queue") {
+        yield* orchestrator.dispatch({
+          type: "queued-message.promote-to-steer",
+          commandId: CommandId.make("promote"),
+          threadId,
+          queuedRunId: accepted.run.id,
+          targetRunId: active.runId,
+        });
+      }
       yield* worker.drain();
 
       const waiting = yield* orchestrator.streamDomainEvents.pipe(
         Stream.filter(
           (event) =>
             event.type === "run.updated" &&
-            event.payload.id === accepted.run.id &&
+            event.payload.id === active.runId &&
             event.payload.status === "completed",
         ),
         Stream.take(1),
@@ -3331,13 +3383,28 @@ it.effect("replays an accepted steer after its target turn completes", () =>
         driver,
         providerThreadId: turn.providerThreadId,
         providerTurnId: turn.id,
-        runOrdinal: accepted.run.ordinal,
+        runOrdinal: active.runOrdinal,
         status: "completed",
         failure: null,
         threadDisposition: "reusable",
       });
       yield* Fiber.join(waiting);
       yield* worker.drain();
+
+      if (mode === "queue") {
+        assert.lengthOf(started, 1);
+        assert.lengthOf(steered, 1);
+        const waited = yield* threadManagement.waitForThread({
+          projectId: input.projectId,
+          threadId,
+          runId: accepted.run.id,
+          timeoutMs: 1_000,
+          untilDelegatedWorkSettled: true,
+        });
+        assert.equal(waited.run?.id, active.runId);
+        assert.equal(waited.resultRun?.id, active.runId);
+        return;
+      }
 
       const replayed = yield* threadManagement.sendToThread(input);
       assert.equal(replayed.dispatch.replayed, true);

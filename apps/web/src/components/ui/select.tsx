@@ -8,6 +8,7 @@ import type * as React from "react";
 import { cn } from "~/lib/utils";
 import { MENU_ROW_TEXT_CLASS } from "./menu-row-text";
 import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
+import { usePortalContainer } from "./portal-container";
 
 function Select<Value, Multiple extends boolean | undefined = false>(
   props: SelectPrimitive.Root.Props<Value, Multiple>,
@@ -172,7 +173,7 @@ function SelectPopup({
         : -SELECT_POPUP_OVERHANG
       : alignOffsetProp;
   return (
-    <SelectPrimitive.Portal>
+    <SelectPrimitive.Portal container={usePortalContainer()}>
       <OpenPopupRegistration />
       <SelectPrimitive.Positioner
         align={align}

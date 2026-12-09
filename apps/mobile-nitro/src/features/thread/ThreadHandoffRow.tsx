@@ -121,7 +121,13 @@ export function ThreadMovedDivider(props: {
         size={12}
         color={theme.muted}
       />
-      <Text fontSize={12} fontWeight="medium" color={theme.muted} numberOfLines={1}>
+      <Text
+        fontSize={12}
+        fontWeight="medium"
+        color={theme.muted}
+        numberOfLines={1}
+        iosRenderer="label"
+      >
         {entry.entry.target.label}
       </Text>
     </View>
@@ -200,7 +206,13 @@ export function UserMessageSwitchNote(props: {
         />
       ) : null}
       {label ? (
-        <Text fontSize={12} numberOfLines={1} color={color} layout={{ flexShrink: 1 }}>
+        <Text
+          fontSize={12}
+          numberOfLines={1}
+          iosRenderer="label"
+          color={color}
+          layout={{ flexShrink: 1 }}
+        >
           {label}
         </Text>
       ) : null}

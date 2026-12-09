@@ -19,10 +19,13 @@ import { COMMAND_DIALOG_POPUP_CLASS, DIALOG_BACKDROP_CLASS } from "~/components/
 import { Button } from "~/components/ui/button";
 import { Kbd, KbdGroup } from "~/components/ui/kbd";
 import { closeOpenPopups } from "~/components/ui/open-popups";
+import { usePortalContainer } from "./portal-container";
 
 const CommandDialog = CommandDialogPrimitive.Root;
 
-const CommandDialogPortal = CommandDialogPrimitive.Portal;
+function CommandDialogPortal(props: CommandDialogPrimitive.Portal.Props) {
+  return <CommandDialogPrimitive.Portal container={usePortalContainer()} {...props} />;
+}
 
 function CommandDialogTrigger(props: CommandDialogPrimitive.Trigger.Props) {
   return <CommandDialogPrimitive.Trigger data-slot="command-dialog-trigger" {...props} />;

@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE } from "@t3tools/contracts";
+
 import { createPreviewStreamClient, type PreviewStreamControl } from "./serverBrowserStream.ts";
 
 class FakeSocket extends EventTarget {
@@ -178,6 +180,37 @@ describe("preview stream control", () => {
 describe("preview stream downloads", () => {
   beforeEach(() => vi.stubGlobal("WebSocket", FakeSocket));
   afterEach(() => vi.unstubAllGlobals());
+
+  it("reports why the server's browser cannot start and does not reconnect", () => {
+    vi.useFakeTimers();
+    try {
+      const onUnavailable = vi.fn();
+      const onUnauthorized = vi.fn();
+      createPreviewStreamClient(target, {
+        onFrame: vi.fn(),
+        onControl: vi.fn(),
+        onViewport: vi.fn(),
+        onConnectedChange: vi.fn(),
+        onUnauthorized,
+        onUnavailable,
+      });
+      const socket = FakeSocket.current;
+      const reason = "T3 is installing its headless browser (unpacking). Try again in a minute.";
+      socket.message(JSON.stringify({ type: "unavailable", message: reason }));
+      socket.dispatchEvent(
+        Object.assign(new Event("close"), {
+          code: PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
+          reason: "truncated",
+        }),
+      );
+      vi.advanceTimersByTime(10_000);
+      expect(onUnavailable).toHaveBeenCalledWith(reason);
+      expect(onUnauthorized).not.toHaveBeenCalled();
+      expect(FakeSocket.current).toBe(socket);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("offers a download at a URL carrying the stream's ticket", () => {
     const onDownload = vi.fn();

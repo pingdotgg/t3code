@@ -1,5 +1,6 @@
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { createElement, Fragment } from "react";
 
 import { render } from "../../test/render";
 import { LayoutPaneContext, type LayoutPaneState } from "../layout/layoutPaneContext";
@@ -129,6 +130,29 @@ describe("command dispatcher", () => {
     expect(event.defaultPrevented).toBe(true);
   });
 
+  it("gives a scope only the keys of its own window", () => {
+    // A thread pop-out's composer registers after the main window's; it must not take their keys.
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    const popout = frame.contentWindow as Window & typeof globalThis;
+    const main = vi.fn();
+    const other = vi.fn();
+    using stack = new DisposableStack();
+    stack.defer(() => frame.remove());
+    stack.defer(registerCommands({ "chat.new": main }, { keybindings }));
+    stack.defer(registerCommands({ "chat.new": other }, { keybindings, view: popout }));
+
+    press("k");
+    expect(main).toHaveBeenCalledOnce();
+    expect(other).not.toHaveBeenCalled();
+
+    popout.dispatchEvent(
+      new popout.KeyboardEvent("keydown", { key: "k", cancelable: true, bubbles: true }),
+    );
+    expect(other).toHaveBeenCalledOnce();
+    expect(main).toHaveBeenCalledOnce();
+  });
+
   it("routes a menu action to its newest handler", () => {
     const older = vi.fn();
     const newer = vi.fn();
@@ -167,46 +191,48 @@ function PaneCommands({ onNew, thread }: { onNew: () => void; thread?: boolean }
   return null;
 }
 
-function Panes({
-  focused,
+function panes(
+  focused: "a" | "b" | null,
+  handlers: { a: () => void; b: () => void; related: () => void },
   related = false,
-  handlers,
-}: {
-  focused: "a" | "b" | null;
-  related?: boolean;
-  handlers: { a: () => void; b: () => void; related: () => void };
-}) {
-  return (
-    <>
-      <LayoutPaneContext value={pane("a", focused === "a" ? "focused" : "none")}>
-        <PaneCommands onNew={handlers.a} />
-      </LayoutPaneContext>
-      <LayoutPaneContext value={pane("b", focused === "b" ? "focused" : "none")}>
-        <PaneCommands onNew={handlers.b} />
-      </LayoutPaneContext>
-      <LayoutPaneContext value={pane("c", related ? "related" : "none")}>
-        <PaneCommands onNew={handlers.related} thread />
-      </LayoutPaneContext>
-    </>
+) {
+  return createElement(
+    Fragment,
+    null,
+    createElement(
+      LayoutPaneContext,
+      { value: pane("a", focused === "a" ? "focused" : "none") },
+      createElement(PaneCommands, { onNew: handlers.a }),
+    ),
+    createElement(
+      LayoutPaneContext,
+      { value: pane("b", focused === "b" ? "focused" : "none") },
+      createElement(PaneCommands, { onNew: handlers.b }),
+    ),
+    createElement(
+      LayoutPaneContext,
+      { value: pane("c", related ? "related" : "none") },
+      createElement(PaneCommands, { onNew: handlers.related, thread: true }),
+    ),
   );
 }
 
 describe("usePaneCommands", () => {
   it("routes a key to the focused pane alone and follows focus to another pane", async () => {
     const handlers = { a: vi.fn(), b: vi.fn(), related: vi.fn() };
-    await using screen = await render(<Panes focused="a" handlers={handlers} />);
+    await using screen = await render(panes("a", handlers));
 
     press("k");
     expect(handlers.a).toHaveBeenCalledOnce();
     expect(handlers.b).not.toHaveBeenCalled();
     expect(handlers.related).not.toHaveBeenCalled();
 
-    await screen.rerender(<Panes focused="b" handlers={handlers} />);
+    await screen.rerender(panes("b", handlers));
     press("k");
     expect(handlers.a).toHaveBeenCalledOnce();
     expect(handlers.b).toHaveBeenCalledOnce();
 
-    await screen.rerender(<Panes focused={null} related handlers={handlers} />);
+    await screen.rerender(panes(null, handlers, true));
     press("k");
     expect(handlers.a).toHaveBeenCalledOnce();
     expect(handlers.b).toHaveBeenCalledOnce();
