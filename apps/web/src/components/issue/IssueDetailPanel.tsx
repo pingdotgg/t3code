@@ -70,6 +70,7 @@ import {
 } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useDebouncedValue } from "~/state/queries";
+import { environmentSummaries } from "~/state/presentation";
 import { useEnvironmentScope } from "~/state/session";
 import { environmentThreadShells } from "~/state/threads";
 import { useOpenLink } from "~/browser/useOpenLink";
@@ -491,7 +492,22 @@ export function IssueDetailPanel({
   const { comments, nextCursor, loadingOlder, canLoadOlder } = useAtomValue(pager.view);
   const detail = detailQuery.data;
   const canWrite = useAtomValue(issueEnvironment.comment.permissionAtom(environmentId));
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const composerTargetDraftEnvironmentId = useComposerDraftStore((store) =>
+    typeof composerDraftTarget === "string"
+      ? (store.draftThreadsByThreadKey[composerDraftTarget]?.environmentId ?? null)
+      : null,
+  );
+  const operateEnvironmentId =
+    composerDraftTarget === undefined
+      ? environmentId
+      : typeof composerDraftTarget === "string"
+        ? (composerTargetDraftEnvironmentId ?? threadRef?.environmentId ?? null)
+        : composerDraftTarget.environmentId;
+  const canOperate = useEnvironmentScope(operateEnvironmentId, AuthOrchestrationOperateScope);
+  const environmentConnected = useAtomValue(
+    environmentSummaries.connectedEnvironmentIdsAtom,
+    (ids) => ids.includes(environmentId),
+  );
   const listsThreads =
     useServerConfigs().get(environmentId)?.environment.capabilities.issueLinkedThreads === true;
   const linkedThreadsTarget =
@@ -522,6 +538,9 @@ export function IssueDetailPanel({
   ) {
     setLastLinkedThreads({ key: linkedThreadsKey, data: linkedThreadsQuery.data });
   }
+  const hasLoadedLinkedThreads =
+    linkedThreadsQuery.isSuccess ||
+    (lastLinkedThreads.key === linkedThreadsKey && lastLinkedThreads.data !== null);
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const hidingAnywhere = useAnyEnvironmentHiding();
   const loadedThreadRefs = useEnvironmentThreadRefs(environmentId);
@@ -548,6 +567,7 @@ export function IssueDetailPanel({
   const [titleDraft, setTitleDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const [changingState, setChangingState] = useState(false);
+  const startingThreadRef = useRef(false);
   const [startingThread, setStartingThread] = useState(false);
   const listPanelRef = useContext(PullRequestMarkdownPanelContext);
   const panelRef = threadRef ?? listPanelRef;
@@ -699,6 +719,13 @@ export function IssueDetailPanel({
     const store = useComposerDraftStore.getState();
     const currentPrompt = store.getComposerDraft(composerDraftTarget)?.prompt ?? "";
     const nextPrompt = appendIssueReferenceToComposer(currentPrompt, detail);
+    if (nextPrompt === currentPrompt) {
+      toastManager.add({
+        type: "info",
+        title: m(msg("Already in the composer")),
+      });
+      return;
+    }
     if (typeof composerDraftTarget === "string") {
       const draftSession = store.getDraftSession(composerDraftTarget);
       if (
@@ -711,13 +738,6 @@ export function IssueDetailPanel({
         });
       }
     }
-    if (nextPrompt === currentPrompt) {
-      toastManager.add({
-        type: "info",
-        title: m(msg("Already in the composer")),
-      });
-      return;
-    }
     store.setPrompt(composerDraftTarget, nextPrompt);
     toastManager.add({
       type: "success",
@@ -727,7 +747,8 @@ export function IssueDetailPanel({
   };
 
   const startNewIssueThread = async () => {
-    if (startingThread || !canOperate) return;
+    if (startingThreadRef.current || !canOperate) return;
+    startingThreadRef.current = true;
     setStartingThread(true);
     const projectRef = scopeProjectRef(environmentId, reference.projectId);
     const opened = await newThread(projectRef, {
@@ -736,6 +757,7 @@ export function IssueDetailPanel({
       (session) => session,
       () => null,
     );
+    startingThreadRef.current = false;
     setStartingThread(false);
     if (opened === null) {
       toastManager.add({
@@ -746,8 +768,12 @@ export function IssueDetailPanel({
       return;
     }
     const store = useComposerDraftStore.getState();
+    const openedSession = store.getDraftSession(opened.draftId);
     store.setDraftThreadContext(opened.draftId, {
-      linkedIssue: draftLinkedIssueFromDetail(reference, detail),
+      linkedIssue: draftLinkedIssueFromDetail(
+        { ...reference, projectId: openedSession?.projectId ?? reference.projectId },
+        detail,
+      ),
     });
     const currentPrompt = store.getComposerDraft(opened.draftId)?.prompt ?? "";
     const nextPrompt = appendIssueWorkPrompt(currentPrompt, detail);
@@ -796,7 +822,13 @@ export function IssueDetailPanel({
         <Button
           size="xs"
           variant="default"
-          disabled={startingThread || (listsThreads && linkedThreadsQuery.isPending)}
+          disabled={
+            startingThread ||
+            (environmentConnected &&
+              listsThreads &&
+              linkedThreadsQuery.isPending &&
+              !hasLoadedLinkedThreads)
+          }
           aria-label={startingThread ? gt`Opening…` : gt`Work on issue`}
           onClick={() => void startNewIssueThread()}
         >

@@ -1,6 +1,7 @@
 import {
   AuthOrchestrationOperateScope,
   CommandId,
+  EnvironmentAuthorizationError,
   EnvironmentId,
   IssueTrackerKind,
   MessageId,
@@ -54,6 +55,10 @@ const state = vi.hoisted(() => ({
   manager: null as unknown as ReturnType<
     typeof import("./thread-outbox-manager").createThreadOutboxManager
   >,
+  pendingIssueLinks: null as unknown as ReturnType<
+    typeof import("./pending-issue-links").createPendingIssueLinksManager
+  >,
+  storedIssueLinks: [] as ReadonlyArray<import("./pending-issue-links").PendingIssueLink>,
   thread: {
     environmentId: "secondary",
     id: "thread",
@@ -155,6 +160,25 @@ vi.mock("./thread-outbox", async () => {
       state.manager.update(message, revision),
   };
 });
+vi.mock("./pending-issue-links", async () => {
+  const { createPendingIssueLinksManager } = await import("./pending-issue-links");
+  const { appAtomRegistry } = await import("./atom-registry");
+  state.pendingIssueLinks = createPendingIssueLinksManager({
+    registry: appAtomRegistry,
+    storage: {
+      load: async () => state.storedIssueLinks,
+      write: async (links) => {
+        state.storedIssueLinks = links;
+      },
+    },
+  });
+  return {
+    pendingIssueLinksManager: state.pendingIssueLinks,
+    flushPendingIssueLinks: async () => {
+      await state.pendingIssueLinks.serialize(async () => {});
+    },
+  };
+});
 vi.mock("./use-thread-outbox", async (importOriginal) => {
   const { Atom } = await import("effect/reactivity");
   return {
@@ -207,6 +231,7 @@ const message = (overrides: Partial<QueuedThreadMessage> = {}): QueuedThreadMess
 });
 const remaining = () =>
   Object.values(appAtomRegistry.get(state.manager.queuedMessagesByThreadKeyAtom)).flat();
+const pendingIssueLinks = () => appAtomRegistry.get(state.pendingIssueLinks.linksAtom);
 const environments = workspaceConnections.environmentsAtom as unknown as Atom.Writable<
   ReadonlyArray<{ environmentId: string; connectionState: string }>
 >;
@@ -273,6 +298,8 @@ beforeEach(() => {
   state.familyMount.mockReset().mockReturnValue(() => {});
   appAtomRegistry.set(state.threadShells, [state.thread]);
   appAtomRegistry.set(state.manager.queuedMessagesByThreadKeyAtom, {});
+  state.storedIssueLinks = [];
+  appAtomRegistry.set(state.pendingIssueLinks.linksAtom, []);
   appAtomRegistry.set(dispatchingQueuedMessageIdsAtom, {});
   appAtomRegistry.set(editingQueuedMessageIdsAtom, {});
   appAtomRegistry.set(pendingThreadCreationOutcomesAtom, {});
@@ -561,7 +588,7 @@ describe("queued task launches", () => {
     title: "Fix bug",
   };
 
-  it("retries only linkIssue when linking fails transiently after startTurn succeeds", async () => {
+  it("decouples pending issue links from the thread outbox so follow-ups are not blocked and retries only linkIssue", async () => {
     const connected = [{ environmentId: "secondary", connectionState: "connected" }];
     state.cleanups.push(() => appAtomRegistry.set(environments, connected));
     setOperateGrant("secondary", true);
@@ -571,10 +598,10 @@ describe("queued task launches", () => {
       .mockResolvedValueOnce(AsyncResult.success({}));
 
     await runDrain();
+    await vi.waitFor(() => expect(state.linkIssue).toHaveBeenCalledOnce());
     expect(state.start).toHaveBeenCalledOnce();
-    expect(state.linkIssue).toHaveBeenCalledOnce();
-    expect(remaining()).toHaveLength(1);
-    expect(remaining()[0]?.creation?.threadCreated).toBe(true);
+    expect(remaining()).toEqual([]);
+    expect(pendingIssueLinks()).toHaveLength(1);
     expect(
       buildPendingNewTasks({
         queuedMessages: remaining(),
@@ -589,17 +616,28 @@ describe("queued task launches", () => {
       }),
     ).toEqual([]);
 
+    // A follow-up message on the created thread delivers even while the issue link is backing off.
+    appAtomRegistry.set(state.threadShells, [state.thread, { ...state.thread, id: "new-thread" }]);
+    await state.manager.enqueue(
+      message({
+        threadId: ThreadId.make("new-thread"),
+        messageId: MessageId.make("follow-up"),
+        commandId: CommandId.make("follow-up-command"),
+        text: "Follow-up prompt",
+      }),
+    );
+    await runDrain();
+    expect(state.start).toHaveBeenCalledTimes(2);
+    expect(remaining()).toEqual([]);
+    expect(pendingIssueLinks()).toHaveLength(1);
+
     appAtomRegistry.set(environments, [
       { environmentId: "secondary", connectionState: "disconnected" },
     ]);
-    const settled = Promise.withResolvers<void>();
-    const release = appAtomRegistry.subscribe(dispatchingQueuedMessageIdsAtom, (ids) => {
-      if (Object.keys(ids).length === 0) settled.resolve();
-    });
     appAtomRegistry.set(environments, connected);
-    await settled.promise.finally(release);
+    await vi.waitFor(() => expect(pendingIssueLinks()).toEqual([]));
 
-    expect(state.start).toHaveBeenCalledOnce();
+    expect(state.start).toHaveBeenCalledTimes(2);
     expect(state.linkIssue).toHaveBeenCalledTimes(2);
     expect(state.linkIssue.mock.calls[0]?.[0].input).toMatchObject({
       threadId: "new-thread",
@@ -607,26 +645,74 @@ describe("queued task launches", () => {
       key: "42",
       source: "manual",
     });
-    expect(remaining()).toEqual([]);
   });
 
-  it("links a persisted threadCreated entry after restart and drops permanently refused links", async () => {
+  it("links persisted pending issue links after restart, retains across auth loss, and drops permanent refusals", async () => {
     setOperateGrant("secondary", true);
-    await state.manager.enqueue(queuedTask({ linkedIssue, threadCreated: true }));
-    await runDrain();
+    await state.pendingIssueLinks.enqueue({
+      environmentId: EnvironmentId.make("secondary"),
+      threadId: ThreadId.make("new-thread"),
+      commandId: CommandId.make("persisted:link-issue"),
+      linkedIssue,
+    });
+    startDelivery();
+    await vi.waitFor(() => expect(pendingIssueLinks()).toEqual([]));
     expect(state.start).not.toHaveBeenCalled();
     expect(state.linkIssue).toHaveBeenCalledOnce();
-    expect(remaining()).toEqual([]);
 
-    await state.manager.enqueue(queuedTask({ linkedIssue }));
+    state.linkIssue
+      .mockImplementationOnce(async () => {
+        setOperateGrant("secondary", false);
+        return AsyncResult.failure(
+          Cause.fail(
+            new EnvironmentAuthorizationError({
+              message: "Operate scope required",
+              requiredScope: AuthOrchestrationOperateScope,
+            }),
+          ),
+        );
+      })
+      .mockResolvedValueOnce(AsyncResult.success({}));
+    await state.manager.enqueue(
+      queuedTask({
+        linkedIssue,
+      }),
+    );
+    await runDrain();
+    await vi.waitFor(() => expect(state.linkIssue).toHaveBeenCalledTimes(2));
+    expect(remaining()).toEqual([]);
+    expect(pendingIssueLinks()).toHaveLength(1);
+
+    setOperateGrant("secondary", true);
+    await vi.waitFor(() => expect(pendingIssueLinks()).toEqual([]));
+    expect(state.linkIssue).toHaveBeenCalledTimes(3);
+
     state.linkIssue.mockResolvedValueOnce(
       AsyncResult.failure(
         Cause.fail(new OrchestrationDispatchCommandError({ message: "Thread not found" })),
       ),
     );
+    await state.manager.enqueue(
+      message({
+        threadId: ThreadId.make("refused-thread"),
+        messageId: MessageId.make("refused-message"),
+        commandId: CommandId.make("refused-command"),
+        text: "Refused link",
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        creation: {
+          projectId: ProjectId.make("project"),
+          projectCwd: "/repo",
+          workspaceMode: "local",
+          branch: null,
+          worktreePath: null,
+          linkedIssue,
+        },
+      }),
+    );
     await runDrain();
-    expect(state.start).toHaveBeenCalledOnce();
-    expect(state.linkIssue).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(pendingIssueLinks()).toEqual([]));
+    expect(state.start).toHaveBeenCalledTimes(2);
+    expect(state.linkIssue).toHaveBeenCalledTimes(4);
     expect(remaining()).toEqual([]);
   });
 });

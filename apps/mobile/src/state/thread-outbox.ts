@@ -1,4 +1,5 @@
 import { appAtomRegistry } from "./atom-registry";
+import { flushPendingIssueLinks } from "./pending-issue-links";
 import { createThreadOutboxManager } from "./thread-outbox-manager";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
 import { expoThreadOutboxStorage, flushThreadOutboxWrites } from "./thread-outbox-storage";
@@ -14,6 +15,7 @@ export const threadOutboxManager = createThreadOutboxManager({
 export async function flushThreadOutbox(): Promise<void> {
   await threadOutboxManager.serialize(async () => {});
   await flushThreadOutboxWrites();
+  await flushPendingIssueLinks();
 }
 
 export function enqueueThreadOutboxMessage(message: QueuedThreadMessage): Promise<void> {

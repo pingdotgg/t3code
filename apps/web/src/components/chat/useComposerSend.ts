@@ -1654,7 +1654,12 @@ export function useComposerSend(input: ComposerSendInput) {
           ? useComposerDraftStore.getState().getDraftSession(draftId)
           : null;
       const checkoutPullRequestUrl = checkoutPullRequestUrlToLink(draftSessionAtSend);
-      const draftLinkedIssue = draftSessionAtSend?.linkedIssue ?? null;
+      const draftLinkedIssue =
+        draftSessionAtSend?.linkedIssue !== undefined &&
+        draftSessionAtSend.environmentId === environmentId &&
+        draftSessionAtSend.linkedIssue.projectId === activeProject.id
+          ? draftSessionAtSend.linkedIssue
+          : null;
       if (backgroundThreadRef) beginBackgroundDraftSubmissionByRef(backgroundThreadRef);
       const startPromise = startThreadTurn({
         environmentId,

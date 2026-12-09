@@ -1,11 +1,19 @@
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ProjectId, ThreadId, type IssueDetail } from "@t3tools/contracts";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  type IssueDetail,
+  type IssueLinkedThreadsResult,
+} from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import { Atom } from "effect/reactivity";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import { appAtomRegistry, AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import { act, render } from "../../../test/render";
 const detail = vi.hoisted(() => ({
   tracker: "github",
@@ -56,6 +64,16 @@ const detail = vi.hoisted(() => ({
 
 const state = vi.hoisted(() => ({
   canOperate: true,
+  operateByEnv: {} as Record<string, boolean>,
+  serverConfigs: new Map<
+    string,
+    { environment: { capabilities: { issueLinkedThreads?: boolean } } }
+  >(),
+  connectedEnvironmentIdsAtom: null as unknown as Atom.Writable<ReadonlyArray<EnvironmentId>>,
+  linkedThreadsAtoms: new Map<
+    string,
+    Atom.Writable<AsyncResult.AsyncResult<IssueLinkedThreadsResult, never>>
+  >(),
   openLink: vi.fn(async () => {}),
   newThread: vi.fn(
     async (
@@ -88,9 +106,29 @@ vi.mock(import("~/state/use-atom-command"), async (original) => {
           : actual.useAtomCommand(command, options)) as typeof actual.useAtomCommand,
   };
 });
+vi.mock(import("~/state/entities"), async (original) => ({
+  ...(await original()),
+  useServerConfigs: (() => state.serverConfigs) as never,
+}));
+vi.mock(import("~/state/presentation"), async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  const { EnvironmentId } = await import("@t3tools/contracts");
+  const actual = await original();
+  state.connectedEnvironmentIdsAtom = Atom.make<ReadonlyArray<EnvironmentId>>([
+    EnvironmentId.make("env-1"),
+  ]).pipe(Atom.keepAlive);
+  return {
+    ...actual,
+    environmentSummaries: {
+      ...actual.environmentSummaries,
+      connectedEnvironmentIdsAtom: state.connectedEnvironmentIdsAtom,
+    },
+  };
+});
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
-  useEnvironmentScope: () => state.canOperate,
+  useEnvironmentScope: (environmentId: EnvironmentId | null) =>
+    environmentId === null ? false : (state.operateByEnv[environmentId] ?? state.canOperate),
 }));
 vi.mock(import("~/state/issues"), async (original) => {
   const { Atom } = await import("effect/reactivity");
@@ -141,6 +179,16 @@ vi.mock(import("~/state/issues"), async (original) => {
           : input.key === "SUP-13"
             ? otherIssueAtom
             : detailAtom) as never,
+      linkedThreads: (({ input }: { input: { key: string } }) => {
+        let atom = state.linkedThreadsAtoms.get(input.key);
+        if (!atom) {
+          atom = Atom.make<AsyncResult.AsyncResult<IssueLinkedThreadsResult, never>>(
+            AsyncResult.success({ threads: [] }),
+          ).pipe(Atom.keepAlive);
+          state.linkedThreadsAtoms.set(input.key, atom);
+        }
+        return atom;
+      }) as never,
       candidates: (() => candidatesAtom) as never,
       comment: { ...actual.issueEnvironment.comment, permissionAtom: () => allowed },
     },
@@ -334,5 +382,100 @@ describe("IssueDetailPanel", () => {
       .not.toBeInTheDocument();
     state.canOperate = true;
     useComposerDraftStore.getState().clearDraftThread(draftId);
+  });
+
+  it("checks operate scope on the composer target's environment rather than the issue surface's environment", async () => {
+    const issueEnv = EnvironmentId.make("env-issue");
+    const composerEnv = EnvironmentId.make("env-composer");
+    const composerTarget = scopeThreadRef(composerEnv, ThreadId.make("thread-other-env"));
+    state.operateByEnv = { [issueEnv]: false, [composerEnv]: true };
+    try {
+      await using screen = await render(
+        <IssueDetailPanel
+          environmentId={issueEnv}
+          reference={reference}
+          composerDraftTarget={composerTarget}
+        />,
+      );
+      await expect.element(screen.getByRole("button", { name: "Add to composer" })).toBeVisible();
+
+      state.operateByEnv = { [issueEnv]: true, [composerEnv]: false };
+      await screen.rerender(
+        <IssueDetailPanel
+          environmentId={issueEnv}
+          reference={reference}
+          composerDraftTarget={composerTarget}
+        />,
+      );
+      await expect
+        .element(screen.getByRole("button", { name: "Add to composer" }))
+        .not.toBeInTheDocument();
+    } finally {
+      state.operateByEnv = {};
+    }
+  });
+
+  it("keeps Work on issue enabled during background refreshes and guards double-clicks", async () => {
+    const environmentId = EnvironmentId.make("env-1");
+    state.canOperate = true;
+    state.serverConfigs = new Map([
+      [environmentId, { environment: { capabilities: { issueLinkedThreads: true } } }],
+    ]);
+    const issue7Linked = Atom.make<AsyncResult.AsyncResult<IssueLinkedThreadsResult, never>>(
+      AsyncResult.initial(true),
+    ).pipe(Atom.keepAlive);
+    const issue13Linked = Atom.make<AsyncResult.AsyncResult<IssueLinkedThreadsResult, never>>(
+      AsyncResult.initial(true),
+    ).pipe(Atom.keepAlive);
+    state.linkedThreadsAtoms.set("7", issue7Linked);
+    state.linkedThreadsAtoms.set("SUP-13", issue13Linked);
+    appAtomRegistry.set(state.connectedEnvironmentIdsAtom, [environmentId]);
+
+    const openDeferred = Promise.withResolvers<{ readonly draftId: DraftId } | null>();
+    state.newThread.mockReset().mockImplementation(() => openDeferred.promise);
+
+    try {
+      await using screen = await render(
+        <AppAtomRegistryProvider>
+          <IssueDetailPanel environmentId={environmentId} reference={reference} />
+        </AppAtomRegistryProvider>,
+      );
+      const workButton = screen.getByRole("button", { name: "Work on issue" });
+      // Initial load for this issue keeps the button disabled.
+      await expect.element(workButton).toBeDisabled();
+
+      // Once loaded with 0 threads, the button is enabled.
+      await act(() => appAtomRegistry.set(issue7Linked, AsyncResult.success({ threads: [] })));
+      await expect.element(workButton).toBeEnabled();
+
+      // A background refresh (waiting: true, or even a temporary reset) keeps it enabled.
+      await act(() =>
+        appAtomRegistry.set(issue7Linked, AsyncResult.success({ threads: [] }, { waiting: true })),
+      );
+      await expect.element(workButton).toBeEnabled();
+      await act(() => appAtomRegistry.set(issue7Linked, AsyncResult.initial(true)));
+      await expect.element(workButton).toBeEnabled();
+
+      // Double-clicking before newThread resolves calls newThread only once.
+      const buttonEl = workButton.element() as HTMLButtonElement;
+      buttonEl.click();
+      buttonEl.click();
+      expect(state.newThread).toHaveBeenCalledOnce();
+      await act(async () => openDeferred.resolve(null));
+
+      // Switching to a different issue disables while its first read is pending.
+      await screen.rerender(
+        <AppAtomRegistryProvider>
+          <IssueDetailPanel
+            environmentId={environmentId}
+            reference={{ ...reference, tracker: "jira" as never, scope: "SUP", key: "SUP-13" }}
+          />
+        </AppAtomRegistryProvider>,
+      );
+      await expect.element(screen.getByRole("button", { name: "Work on issue" })).toBeDisabled();
+    } finally {
+      state.serverConfigs = new Map();
+      state.linkedThreadsAtoms.clear();
+    }
   });
 });

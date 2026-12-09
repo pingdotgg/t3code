@@ -1812,7 +1812,12 @@ function createDraftThreadState(
     options?.checkoutPullRequest,
     projectChanged,
   );
-  const linkedIssue = resolveLinkedIssue(existingThread, options?.linkedIssue, projectChanged);
+  const linkedIssue = resolveLinkedIssue(
+    existingThread,
+    options?.linkedIssue,
+    projectRef,
+    existingThread?.logicalProjectKey === logicalProjectKey,
+  );
   const group = options?.group === undefined ? existingThread?.group : options.group;
   return {
     threadId,
@@ -1877,14 +1882,23 @@ function checkoutPullRequestsEqual(
   return left === right || (left?.url === right?.url && left?.branch === right?.branch);
 }
 
-/** An explicit value wins; otherwise a draft's linked issue stays with its project. */
+/** An explicit value wins; otherwise a draft's linked issue follows its logical project across machines. */
 function resolveLinkedIssue(
   existing: DraftThreadState | undefined,
   explicit: DraftLinkedIssue | null | undefined,
-  projectChanged: boolean,
+  projectRef: ScopedProjectRef,
+  sameLogicalProject: boolean,
 ): DraftLinkedIssue | undefined {
   if (explicit !== undefined) return explicit ?? undefined;
-  return projectChanged ? undefined : existing?.linkedIssue;
+  if (!existing?.linkedIssue) return undefined;
+  const projectChanged =
+    existing.environmentId !== projectRef.environmentId ||
+    existing.projectId !== projectRef.projectId;
+  if (!projectChanged) return existing.linkedIssue;
+  if (sameLogicalProject && existing.environmentId !== projectRef.environmentId) {
+    return { ...existing.linkedIssue, projectId: projectRef.projectId };
+  }
+  return undefined;
 }
 
 function scopedThreadRefsEqual(
@@ -3169,7 +3183,12 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               options.checkoutPullRequest,
               projectChanged,
             );
-            const linkedIssue = resolveLinkedIssue(existing, options.linkedIssue, projectChanged);
+            const linkedIssue = resolveLinkedIssue(
+              existing,
+              options.linkedIssue,
+              nextProjectRef,
+              true,
+            );
             const worktreeRepositories =
               options.worktreeRepositories === undefined
                 ? projectChanged

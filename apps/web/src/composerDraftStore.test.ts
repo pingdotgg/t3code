@@ -1844,8 +1844,11 @@ describe("composerDraftStore linked issue", () => {
 
   const store = () => useComposerDraftStore.getState();
 
-  it("keeps a linked issue across branch updates and clears it on project change", () => {
-    store().setProjectDraftThreadId(projectRef, draftId, {
+  it("keeps a linked issue across branch updates and logical-project machine remaps, and clears it on different projects", () => {
+    const logicalKey = "repo:github.com/acme/widgets";
+    const remoteProjectId = ProjectId.make("project-issue-remote");
+    const remoteProjectRef = scopeProjectRef(OTHER_TEST_ENVIRONMENT_ID, remoteProjectId);
+    store().setLogicalProjectDraftThreadId(logicalKey, projectRef, draftId, {
       threadId,
       branch: "main",
       linkedIssue,
@@ -1855,7 +1858,28 @@ describe("composerDraftStore linked issue", () => {
     store().setDraftThreadContext(draftId, { branch: "feat/fix-7" });
     expect(store().getDraftSession(draftId)?.linkedIssue).toEqual(linkedIssue);
 
+    // Load-balancing / machine switch within the same logical project remaps projectId.
+    store().setDraftThreadContext(draftId, {
+      projectRef: remoteProjectRef,
+      environmentSelection: "auto",
+      loadBalancedEnvironmentId: OTHER_TEST_ENVIRONMENT_ID,
+    });
+    expect(store().getDraftSession(draftId)?.linkedIssue).toEqual({
+      ...linkedIssue,
+      projectId: remoteProjectId,
+    });
+
+    // Moving back across machines under the same logical project preserves and remaps again.
+    store().setLogicalProjectDraftThreadId(logicalKey, projectRef, draftId);
+    expect(store().getDraftSession(draftId)?.linkedIssue).toEqual(linkedIssue);
+
+    // Switching to a different project on the same machine clears the linked issue.
     store().setDraftThreadContext(draftId, { projectRef: otherProjectRef });
+    expect(store().getDraftSession(draftId)?.linkedIssue).toBeUndefined();
+
+    // Moving to a different logical project on another machine clears the linked issue.
+    store().setLogicalProjectDraftThreadId(logicalKey, projectRef, draftId, { linkedIssue });
+    store().setLogicalProjectDraftThreadId("repo:github.com/acme/other", remoteProjectRef, draftId);
     expect(store().getDraftSession(draftId)?.linkedIssue).toBeUndefined();
   });
 });

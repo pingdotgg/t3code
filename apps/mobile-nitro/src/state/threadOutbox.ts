@@ -16,6 +16,7 @@ import {
 import {
   AuthOrchestrationOperateScope,
   CommandId,
+  EnvironmentAuthorizationError,
   EnvironmentId,
   MessageId,
   ModelSelection,
@@ -114,6 +115,7 @@ const OutboxFile = Schema.Struct({
 const decodeFile = Schema.decodeUnknownOption(Schema.fromJsonString(OutboxFile));
 const isQueuedNewChat = Schema.is(QueuedNewChat);
 const isPendingIssueLink = Schema.is(PendingIssueLink);
+const isEnvironmentAuthorizationError = Schema.is(EnvironmentAuthorizationError);
 const encodeFile = Schema.encodeSync(
   Schema.fromJsonString(
     Schema.Struct({
@@ -137,17 +139,37 @@ const pendingIssueLinksAtom = Atom.make<ReadonlyArray<PendingIssueLink>>([]).pip
 type MessageIdSet = Readonly<Partial<Record<MessageId, true>>>;
 const retryingAtom = Atom.make<MessageIdSet>({}).pipe(Atom.keepAlive);
 const heldAtom = Atom.make<MessageIdSet>({}).pipe(Atom.keepAlive);
-type CommandIdSet = Readonly<Partial<Record<CommandId, true>>>;
-const retryingIssueLinksAtom = Atom.make<CommandIdSet>({}).pipe(Atom.keepAlive);
+
+type PendingIssueLinkDeliveryState =
+  | { readonly phase: "queued"; readonly attempt: number }
+  | { readonly phase: "sending"; readonly attempt: number }
+  | {
+      readonly phase: "backingOff";
+      readonly attempt: number;
+      readonly timer: ReturnType<typeof setTimeout>;
+    };
+
+const pendingIssueLinkDeliveryAtom = Atom.make<
+  Readonly<Partial<Record<CommandId, PendingIssueLinkDeliveryState>>>
+>({}).pipe(Atom.keepAlive, Atom.withLabel("nitro:thread-outbox:issue-link-delivery"));
 
 function toggle(atom: typeof retryingAtom, messageId: MessageId, on: boolean) {
   const { [messageId]: _current, ...rest } = appAtomRegistry.get(atom);
   appAtomRegistry.set(atom, on ? { ...rest, [messageId]: true } : rest);
 }
 
-function toggleIssueLinkRetry(commandId: CommandId, on: boolean) {
-  const { [commandId]: _current, ...rest } = appAtomRegistry.get(retryingIssueLinksAtom);
-  appAtomRegistry.set(retryingIssueLinksAtom, on ? { ...rest, [commandId]: true } : rest);
+function setIssueLinkDeliveryState(
+  commandId: CommandId,
+  next: PendingIssueLinkDeliveryState | null,
+) {
+  const current = appAtomRegistry.get(pendingIssueLinkDeliveryAtom);
+  const previous = current[commandId];
+  if (previous?.phase === "backingOff") clearTimeout(previous.timer);
+  const { [commandId]: _removed, ...rest } = current;
+  appAtomRegistry.set(
+    pendingIssueLinkDeliveryAtom,
+    next === null ? rest : { ...rest, [commandId]: next },
+  );
 }
 
 const environmentReadyAtom = Atom.family((environmentId: EnvironmentId) =>
@@ -234,10 +256,14 @@ export function withLaunchingThreads(
 }
 
 const deliverableIssueLinksAtom = Atom.make((get) => {
-  const retrying = get(retryingIssueLinksAtom);
-  return get(pendingIssueLinksAtom).filter(
-    (link) => retrying[link.commandId] !== true && get(environmentReadyAtom(link.environmentId)),
-  );
+  const states = get(pendingIssueLinkDeliveryAtom);
+  return get(pendingIssueLinksAtom).filter((link) => {
+    const state = states[link.commandId];
+    return (
+      (state === undefined || state.phase === "queued") &&
+      get(environmentReadyAtom(link.environmentId))
+    );
+  });
 }).pipe(Atom.withLabel("nitro:thread-outbox:deliverable-issue-links"));
 
 let writes: Promise<void> = Promise.resolve();
@@ -245,25 +271,25 @@ let writes: Promise<void> = Promise.resolve();
 const readOutbox = () => appAtomRegistry.get(threadOutboxAtom);
 const readPendingIssueLinks = () => appAtomRegistry.get(pendingIssueLinksAtom);
 
-function persistOutbox(
-  chats: ReadonlyArray<QueuedNewChat>,
-  links: ReadonlyArray<PendingIssueLink>,
-): Promise<void> {
-  appAtomRegistry.set(threadOutboxAtom, chats);
-  appAtomRegistry.set(pendingIssueLinksAtom, links);
+// Snapshot live atoms inside the serialized writer so synchronous subscriber re-entrancy
+// never lets an outer caller overwrite newer atoms or persist a stale payload.
+function writeOutboxSnapshot(): Promise<void> {
   writes = writes
     .catch(() => undefined)
-    .then(() =>
-      t3Platform().writeCacheFile(
+    .then(() => {
+      const chats = readOutbox();
+      const links = readPendingIssueLinks();
+      return t3Platform().writeCacheFile(
         OUTBOX_FILE,
         encodeFile({ chats, ...(links.length > 0 ? { pendingIssueLinks: links } : {}) }),
-      ),
-    );
+      );
+    });
   return writes;
 }
 
 function setOutbox(chats: ReadonlyArray<QueuedNewChat>): Promise<void> {
-  return persistOutbox(chats, readPendingIssueLinks());
+  appAtomRegistry.set(threadOutboxAtom, chats);
+  return writeOutboxSnapshot();
 }
 
 function replaceChat(messageId: MessageId, change: (chat: QueuedNewChat) => QueuedNewChat | null) {
@@ -275,16 +301,13 @@ function replaceChat(messageId: MessageId, change: (chat: QueuedNewChat) => Queu
   return setOutbox(chats);
 }
 
-function replacePendingIssueLink(
-  commandId: CommandId,
-  change: (link: PendingIssueLink) => PendingIssueLink | null,
-) {
-  const links = readPendingIssueLinks().flatMap((link) => {
-    if (link.commandId !== commandId) return [link];
-    const next = change(link);
-    return next === null ? [] : [next];
-  });
-  return persistOutbox(readOutbox(), links);
+function removePendingIssueLink(commandId: CommandId): Promise<void> {
+  appAtomRegistry.set(
+    pendingIssueLinksAtom,
+    readPendingIssueLinks().filter((link) => link.commandId !== commandId),
+  );
+  setIssueLinkDeliveryState(commandId, null);
+  return writeOutboxSnapshot();
 }
 
 type Outcome =
@@ -293,8 +316,6 @@ type Outcome =
 const waiters = new Map<MessageId, (outcome: Outcome | { readonly _tag: "Queued" }) => void>();
 const attempts = new Map<MessageId, number>();
 const inFlight = new Set<MessageId>();
-const issueLinkAttempts = new Map<CommandId, number>();
-const issueLinksInFlight = new Set<CommandId>();
 
 function settle(messageId: MessageId, outcome: Outcome | { readonly _tag: "Queued" }) {
   waiters.get(messageId)?.(outcome);
@@ -316,8 +337,6 @@ function finish(chat: QueuedNewChat) {
   attempts.delete(chat.messageId);
   discardAttachmentFiles(chat.attachments);
   settle(chat.messageId, { _tag: "Delivered" });
-  const chats = readOutbox().filter((entry) => entry.messageId !== chat.messageId);
-  const currentLinks = readPendingIssueLinks();
   const pendingLink: PendingIssueLink | null =
     chat.linkedIssue !== undefined &&
     !threadHasLinkedIssue(chat.environmentId, chat.threadId, chat.linkedIssue)
@@ -328,11 +347,17 @@ function finish(chat: QueuedNewChat) {
           linkedIssue: chat.linkedIssue,
         }
       : null;
-  const nextLinks =
-    pendingLink !== null && !currentLinks.some((entry) => entry.commandId === pendingLink.commandId)
-      ? [...currentLinks, pendingLink]
-      : currentLinks;
-  return persistOutbox(chats, nextLinks);
+  appAtomRegistry.set(
+    threadOutboxAtom,
+    readOutbox().filter((entry) => entry.messageId !== chat.messageId),
+  );
+  if (pendingLink !== null) {
+    const currentLinks = readPendingIssueLinks();
+    if (!currentLinks.some((entry) => entry.commandId === pendingLink.commandId)) {
+      appAtomRegistry.set(pendingIssueLinksAtom, [...currentLinks, pendingLink]);
+    }
+  }
+  return writeOutboxSnapshot();
 }
 
 function scheduleRetry(chat: QueuedNewChat) {
@@ -442,19 +467,30 @@ async function deliver(chat: QueuedNewChat) {
   }
 }
 
-function scheduleIssueLinkRetry(link: PendingIssueLink) {
-  const attempt = (issueLinkAttempts.get(link.commandId) ?? 0) + 1;
-  issueLinkAttempts.set(link.commandId, attempt);
-  toggleIssueLinkRetry(link.commandId, true);
-  setTimeout(() => toggleIssueLinkRetry(link.commandId, false), threadOutboxRetryDelayMs(attempt));
+function scheduleIssueLinkRetry(commandId: CommandId, attempt: number) {
+  const nextAttempt = attempt + 1;
+  const timer = setTimeout(() => {
+    const current = appAtomRegistry.get(pendingIssueLinkDeliveryAtom)[commandId];
+    if (current?.phase !== "backingOff" || current.timer !== timer) return;
+    setIssueLinkDeliveryState(commandId, { phase: "queued", attempt: nextAttempt });
+  }, threadOutboxRetryDelayMs(nextAttempt));
+  setIssueLinkDeliveryState(commandId, {
+    phase: "backingOff",
+    attempt: nextAttempt,
+    timer,
+  });
 }
 
 async function deliverPendingIssueLink(link: PendingIssueLink) {
-  issueLinksInFlight.add(link.commandId);
+  const previous = appAtomRegistry.get(pendingIssueLinkDeliveryAtom)[link.commandId];
+  if (previous !== undefined && previous.phase !== "queued") return;
+  const attempt = previous?.attempt ?? 0;
+  setIssueLinkDeliveryState(link.commandId, { phase: "sending", attempt });
+  let settled = false;
   try {
     if (threadHasLinkedIssue(link.environmentId, link.threadId, link.linkedIssue)) {
-      issueLinkAttempts.delete(link.commandId);
-      await replacePendingIssueLink(link.commandId, () => null);
+      settled = true;
+      await removePendingIssueLink(link.commandId);
       return;
     }
     const result = await runAtomCommand(
@@ -481,13 +517,27 @@ async function deliverPendingIssueLink(link: PendingIssueLink) {
           },
         }),
       );
-      issueLinkAttempts.delete(link.commandId);
-      await replacePendingIssueLink(link.commandId, () => null);
+      settled = true;
+      await removePendingIssueLink(link.commandId);
       return;
     }
     const error = Cause.squash(result.cause);
-    if (Cause.hasInterrupts(result.cause) || shouldRetryThreadOutboxDelivery(error)) {
-      scheduleIssueLinkRetry(link);
+    const hasOperateScope = sessionHasScope(
+      appAtomRegistry.get(environmentSession.sessionStateAtom(link.environmentId)),
+      AuthOrchestrationOperateScope,
+    );
+    if (!hasOperateScope) {
+      settled = true;
+      setIssueLinkDeliveryState(link.commandId, { phase: "queued", attempt: 0 });
+      return;
+    }
+    if (
+      Cause.hasInterrupts(result.cause) ||
+      isEnvironmentAuthorizationError(error) ||
+      shouldRetryThreadOutboxDelivery(error)
+    ) {
+      settled = true;
+      scheduleIssueLinkRetry(link.commandId, attempt);
       return;
     }
     console.warn("[thread-outbox] could not link issue to created thread", {
@@ -495,10 +545,12 @@ async function deliverPendingIssueLink(link: PendingIssueLink) {
       threadId: link.threadId,
       error,
     });
-    issueLinkAttempts.delete(link.commandId);
-    await replacePendingIssueLink(link.commandId, () => null);
+    settled = true;
+    await removePendingIssueLink(link.commandId);
   } finally {
-    issueLinksInFlight.delete(link.commandId);
+    if (!settled) {
+      scheduleIssueLinkRetry(link.commandId, attempt);
+    }
   }
 }
 
@@ -565,7 +617,8 @@ function drain(sending: ReadonlyArray<QueuedNewChat>) {
 
 function drainPendingIssueLinks(links: ReadonlyArray<PendingIssueLink>) {
   for (const link of links) {
-    if (!issueLinksInFlight.has(link.commandId)) void deliverPendingIssueLink(link);
+    const state = appAtomRegistry.get(pendingIssueLinkDeliveryAtom)[link.commandId];
+    if (state === undefined || state.phase === "queued") void deliverPendingIssueLink(link);
   }
 }
 

@@ -1,24 +1,13 @@
 import {
-  IssueTrackerKind,
-  ProjectId,
-  TrimmedNonEmptyString,
+  ThreadIssueLink,
   type IssueDetail,
   type IssueLinkedThreadsResult,
   type IssueRef,
   type ThreadId,
 } from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 
-export const DraftLinkedIssue = Schema.Struct({
-  tracker: IssueTrackerKind,
-  host: TrimmedNonEmptyString,
-  scope: TrimmedNonEmptyString,
-  key: TrimmedNonEmptyString,
-  projectId: ProjectId,
-  url: TrimmedNonEmptyString,
-  displayKey: TrimmedNonEmptyString,
-  title: TrimmedNonEmptyString,
-});
+export const DraftLinkedIssue = ThreadIssueLink.mapFields(Struct.omit(["source", "linkedAt"]));
 export type DraftLinkedIssue = typeof DraftLinkedIssue.Type;
 
 export interface IssueAgentContext {
@@ -140,12 +129,12 @@ function containsIssueUrl(text: string, url: string): boolean {
   while (index !== -1) {
     const before = index === 0 ? undefined : text[index - 1];
     const after = text[index + url.length];
-    const validBefore = before === undefined || /[\s(<"']/.test(before);
+    const validBefore = before === undefined || /[\s(<"'`]/.test(before);
     const nextAfter = text[index + url.length + 1];
     const validAfter =
       after === undefined ||
-      /[\s)>"']/.test(after) ||
-      (/[.,;:!?]/.test(after) && (nextAfter === undefined || /\s/.test(nextAfter)));
+      /[\s)>"'`]/.test(after) ||
+      (/[.,;:!?]/.test(after) && (nextAfter === undefined || /[\s)>"'`]/.test(nextAfter)));
     if (validBefore && validAfter) return true;
     index = text.indexOf(url, index + 1);
   }

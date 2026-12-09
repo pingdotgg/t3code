@@ -147,6 +147,15 @@ describe("Issue agent tasks", () => {
     ).toBe("Check https://github.com/pingdotgg/t3code/issues/42.");
     expect(
       appendIssueReferenceToComposer(
+        "Check `https://github.com/pingdotgg/t3code/issues/42`",
+        issue,
+      ),
+    ).toBe("Check `https://github.com/pingdotgg/t3code/issues/42`");
+    expect(
+      appendIssueReferenceToComposer("(See https://github.com/pingdotgg/t3code/issues/42.)", issue),
+    ).toBe("(See https://github.com/pingdotgg/t3code/issues/42.)");
+    expect(
+      appendIssueReferenceToComposer(
         "Check [#420](https://github.com/pingdotgg/t3code/issues/420)",
         issue,
       ),

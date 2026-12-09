@@ -56,7 +56,6 @@ const QueuedThreadCreationSchema = Schema.Struct({
   startFromOrigin: Schema.optional(Schema.Boolean),
   pullRequestReference: Schema.optional(Schema.String),
   linkedIssue: Schema.optional(DraftLinkedIssue),
-  threadCreated: Schema.optional(Schema.Boolean),
   repositories: Schema.optional(Schema.Array(Schema.String)),
   startsFromRepositoryDefaults: Schema.optional(Schema.Boolean),
 });
@@ -94,8 +93,6 @@ export interface QueuedThreadCreation {
   readonly startFromOrigin?: boolean;
   readonly pullRequestReference?: string;
   readonly linkedIssue?: DraftLinkedIssue;
-  /** True once the thread was created and only its post-creation issue link remains. */
-  readonly threadCreated?: boolean;
   /** Tracked repositories the new worktree takes, by path; absent leaves the choice to the server. */
   readonly repositories?: ReadonlyArray<string>;
   /** The project folder is no Git repository, so a new worktree needs no base branch. */
@@ -246,7 +243,7 @@ export function resolveThreadOutboxDispatchStep(input: {
 }
 
 export function isQueuedThreadCreationSendable(message: QueuedThreadMessage): boolean {
-  if (!message.creation || message.creation.threadCreated === true) {
+  if (!message.creation) {
     return false;
   }
   const hasContent = message.text.trim().length > 0 || message.attachments.length > 0;

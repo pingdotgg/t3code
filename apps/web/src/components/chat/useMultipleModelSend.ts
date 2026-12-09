@@ -134,6 +134,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     let releasedComposer = false;
     let canRestoreDraft = () => false;
     let startedCount = 0;
+    let draftLinkedIssue: DraftLinkedIssue | null = null;
     // Anything thrown here (an attachment the server can no longer take)
     // fails every selection; the draft restore below still runs.
     const sendResult = await settlePromise(async () => {
@@ -148,7 +149,21 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
         boundAttachmentIds(attachments, attachmentsSnapshot),
       );
       const title = deriveComposerSendTitle(sendSnapshot);
+      // Every thread a group draft starts joins the draft's group.
+      const draftSession = draftId
+        ? useComposerDraftStore.getState().getDraftSession(draftId)
+        : null;
+      const group = draftSendGroup(draftSession?.group, environmentId);
+      draftLinkedIssue =
+        draftSession?.linkedIssue !== undefined &&
+        draftSession.environmentId === environmentId &&
+        draftSession.linkedIssue.projectId === project.id
+          ? draftSession.linkedIssue
+          : null;
       clearComposerDraftContent(composerDraftTarget);
+      if (draftId && draftSession?.linkedIssue !== undefined) {
+        useComposerDraftStore.getState().setDraftThreadContext(draftId, { linkedIssue: null });
+      }
       if (currentRouteThreadKeyRef.current === routeThreadKey) {
         promptRef.current = "";
         composerRef.current?.resetCursorState();
@@ -165,12 +180,6 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
           clearedDraftSnapshot &&
         appAtomRegistry.get(fanoutSelectionsAtom) === submittedSelections;
       setThreadError(threadId, null);
-      // Every thread a group draft starts joins the draft's group.
-      const draftSession = draftId
-        ? useComposerDraftStore.getState().getDraftSession(draftId)
-        : null;
-      const group = draftSendGroup(draftSession?.group, environmentId);
-      const draftLinkedIssue = draftSession?.linkedIssue ?? null;
       const starts = Promise.all(
         targets.map(async (target) => {
           const started = await startFanoutThread({
@@ -274,6 +283,19 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
       appAtomRegistry.set(fanoutSelectionsAtom, failedSelections);
       if (clearedDraft) {
         restoreComposerDraft(composerDraftTarget, sendSnapshot);
+        if (draftId && draftLinkedIssue) {
+          const currentSession = useComposerDraftStore.getState().getDraftSession(draftId);
+          if (
+            currentSession &&
+            currentSession.environmentId === environmentId &&
+            currentSession.projectId === project.id &&
+            currentSession.linkedIssue === undefined
+          ) {
+            useComposerDraftStore
+              .getState()
+              .setDraftThreadContext(draftId, { linkedIssue: draftLinkedIssue });
+          }
+        }
         if (composerRef.current && currentRouteThreadKeyRef.current === routeThreadKey) {
           promptRef.current = sendSnapshot.draftText;
           composerRef.current.resetCursorState({
