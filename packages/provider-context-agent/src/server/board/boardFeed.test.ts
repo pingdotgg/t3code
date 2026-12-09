@@ -3,12 +3,15 @@ import type { ContextAgentGoalBoard } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
+import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as UrlParams from "effect/http/UrlParams";
 
 import { makeContextAgentBoardFeeds } from "./boardFeed.ts";
 import recordedBoard from "./fixtures/board.json" with { type: "json" };
@@ -109,7 +112,11 @@ const stepMessage = {
 interface EventStream {
   readonly send: (frame: string) => void;
   readonly end: () => void;
+  /** Drops the connection as a network failure would. */
+  readonly drop: () => void;
   readonly cancelled: Deferred.Deferred<void>;
+  /** The offset the reader asked to read after. */
+  readonly after: string | null;
 }
 
 /** An app with one conversation; each read is counted, each event stream handed to the test. */
@@ -119,6 +126,8 @@ const makeEngine = Effect.gen(function* () {
     known: true,
     /** The card agent's conversation, as its transcript page answers it. */
     messages: [taskMessage] as ReadonlyArray<object>,
+    /** The card agent's run still going; left out, the app answers as one older than runs. */
+    activeRun: undefined as { readonly runId: string } | null | undefined,
     /** What the board, kanban and conversation reads answer. */
     board: {
       plan: { version: 1, status: "executing", summary: "Parse it" },
@@ -135,30 +144,42 @@ const makeEngine = Effect.gen(function* () {
   };
   const reads = yield* Ref.make<Record<string, number>>({});
   const streams = yield* Queue.unbounded<EventStream>();
+  const runStreams = yield* Queue.unbounded<EventStream>();
   const encoder = new TextEncoder();
+  /** An SSE response whose frames the test sends, handed over on `queue`. */
+  const eventStream = (
+    request: HttpClientRequest.HttpClientRequest,
+    queue: Queue.Queue<EventStream>,
+  ) =>
+    Effect.gen(function* () {
+      const cancelled = Deferred.makeUnsafe<void>();
+      let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+      const body = new ReadableStream<Uint8Array>({
+        start: (opened) => {
+          controller = opened;
+        },
+        cancel: () => {
+          Deferred.doneUnsafe(cancelled, Exit.void);
+        },
+      });
+      yield* Queue.offer(queue, {
+        send: (frame) => controller?.enqueue(encoder.encode(frame)),
+        end: () => controller?.close(),
+        drop: () => controller?.error(new Error("connection dropped")),
+        cancelled,
+        after: Option.getOrNull(UrlParams.getFirst(request.urlParams, "after")),
+      });
+      return HttpClientResponse.fromWeb(request, new Response(body, { status: 200 }));
+    });
   const client = HttpClient.make((request) =>
     Effect.gen(function* () {
       // The conversation's own read is counted as `session`.
       const path =
         new URL(request.url).pathname.replace(`/api/sessions/${SESSION}`, "").slice(1) || "session";
       yield* Ref.update(reads, (counts) => ({ ...counts, [path]: (counts[path] ?? 0) + 1 }));
-      if (path === "events") {
-        const cancelled = Deferred.makeUnsafe<void>();
-        let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
-        const body = new ReadableStream<Uint8Array>({
-          start: (opened) => {
-            controller = opened;
-          },
-          cancel: () => {
-            Deferred.doneUnsafe(cancelled, Exit.void);
-          },
-        });
-        yield* Queue.offer(streams, {
-          send: (frame) => controller?.enqueue(encoder.encode(frame)),
-          end: () => controller?.close(),
-          cancelled,
-        });
-        return HttpClientResponse.fromWeb(request, new Response(body, { status: 200 }));
+      if (path === "events") return yield* eventStream(request, streams);
+      if (path === "subagents/card-c1-g1/runs/run-1/events") {
+        return yield* eventStream(request, runStreams);
       }
       const answer = (body: object, status = 200) =>
         HttpClientResponse.fromWeb(request, Response.json(body, { status }));
@@ -185,6 +206,7 @@ const makeEngine = Effect.gen(function* () {
             subagent: state.agents[0],
             messages: state.messages,
             older: state.messages.length > 2 ? "cursor" : null,
+            ...(state.activeRun === undefined ? {} : { activeRun: state.activeRun }),
           });
         case "subagents/no-such-agent":
           return answer({ error: "subagent_not_found" }, 404);
@@ -193,7 +215,7 @@ const makeEngine = Effect.gen(function* () {
       }
     }),
   );
-  return { state, reads, streams, client };
+  return { state, reads, streams, runStreams, client };
 });
 
 const ready = 'event: ready\ndata: {"revision":1}\n\n';
@@ -211,7 +233,19 @@ const watch = <A>(subscribe: Stream.Stream<A>, scope: Scope.Scope) =>
     return seen;
   });
 
-const options = { debounce: 0, reconnectDelay: 0, idleTimeToLive: 0 };
+const options = { debounce: 0, reconnectDelay: 0, idleTimeToLive: 0, runFlushEvery: 5 };
+
+/** One event of a followed run, as the app's run log streams it. */
+const runEvent = (seq: number, event: object) =>
+  `id: memory:v1:run-1:${seq}\nevent: message\ndata: ${JSON.stringify(event)}\n\n`;
+
+/** Takes snapshots until one passes `check`; a burst of events may show in fewer snapshots. */
+const takeUntil = <A>(seen: Queue.Queue<A>, check: (update: A) => boolean): Effect.Effect<A> =>
+  Effect.gen(function* () {
+    const update = yield* Queue.take(seen);
+    if (check(update)) return update;
+    return yield* takeUntil(seen, check);
+  });
 
 describe("context-agent board feed", () => {
   it.effect("shares one stream and refetches only what each change touches", () =>
@@ -364,6 +398,92 @@ describe("context-agent board feed", () => {
         decisions: 1,
         approvals: 1,
         "subagents/card-c1-g1": 2,
+      });
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
+
+  // On the real clock: a followed run's events gather for a moment before its view goes out.
+  it.live("follows an agent's running run, so a step shows before it is saved", () =>
+    Effect.gen(function* () {
+      const engine = yield* makeEngine;
+      engine.state.activeRun = { runId: "run-1" };
+      const feeds = yield* makeContextAgentBoardFeeds(engine.client, options);
+      const scope = yield* Scope.make();
+      const opened = yield* watch(
+        feeds.subscribeAgent({ ...target, subagentId: "card-c1-g1", limit: 50 }),
+        scope,
+      );
+      const stream = yield* Queue.take(engine.streams);
+      stream.send(ready);
+      assert.deepEqual((yield* Queue.take(opened))?.messages, [
+        { id: "u1", role: "user", text: "Card c1: Write the parser", tools: [] },
+      ]);
+
+      // The run is read from its start; its step shows with its call running.
+      const run = yield* Queue.take(engine.runStreams);
+      assert.strictEqual(run.after, "-1");
+      run.send(
+        runEvent(1, { type: "CUSTOM", name: "run.accepted", value: {} }) +
+          runEvent(2, { type: "TEXT_MESSAGE_START", messageId: "a2", role: "assistant" }) +
+          runEvent(3, { type: "TEXT_MESSAGE_CONTENT", messageId: "a2", delta: "Running " }) +
+          runEvent(4, { type: "TEXT_MESSAGE_CONTENT", messageId: "a2", delta: "the tests." }) +
+          runEvent(5, {
+            type: "TOOL_CALL_START",
+            toolCallId: "t3",
+            toolCallName: "run_command",
+            parentMessageId: "a2",
+          }),
+      );
+      const running = yield* takeUntil(opened, (update) => update?.messages[1]?.tools.length === 1);
+      assert.deepEqual(running?.messages[1], {
+        id: "a2",
+        role: "assistant",
+        text: "Running the tests.",
+        tools: [{ id: "t3", name: "run_command", state: "running" }],
+      });
+
+      // A dropped connection reads on after the last event it read.
+      run.drop();
+      const again = yield* Queue.take(engine.runStreams);
+      assert.strictEqual(again.after, "memory:v1:run-1:5");
+      again.send(
+        runEvent(6, {
+          type: "TOOL_CALL_RESULT",
+          messageId: "r1",
+          toolCallId: "t3",
+          content: JSON.stringify({ error: "exit_code", cause: "Failed", detail: "exit 1" }),
+          role: "tool",
+        }),
+      );
+      const failed = yield* takeUntil(
+        opened,
+        (update) => update?.messages[1]?.tools[0]?.state === "failed",
+      );
+      assert.lengthOf(failed?.messages ?? [], 2);
+
+      // Saved, the step is the app's message under the same id, not a second one.
+      engine.state.messages = [
+        taskMessage,
+        {
+          id: "a2",
+          role: "assistant",
+          parts: [
+            { type: "text", content: "Running the tests." },
+            { type: "tool-call", id: "t3", name: "run_command", arguments: "{}", state: "error" },
+            { type: "tool-result", toolCallId: "t3", content: "exit 1", state: "error" },
+          ],
+        },
+      ];
+      engine.state.activeRun = null;
+      again.end();
+      stream.send(changed("subagents"));
+      const saved = yield* takeUntil(opened, (update) => update?.messages.length === 2);
+      assert.deepEqual(saved?.messages[1], {
+        id: "a2",
+        role: "assistant",
+        text: "Running the tests.",
+        tools: [{ id: "t3", name: "run_command", state: "failed" }],
       });
       yield* Scope.close(scope, Exit.void);
     }),

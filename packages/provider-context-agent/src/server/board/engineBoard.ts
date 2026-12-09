@@ -140,7 +140,7 @@ const decodeRefusal = Schema.decodeUnknownOption(
 );
 
 /** The conversation's own URL, or `path` under it. */
-const sessionUrl = (appUrl: string, sessionId: string, path: string) =>
+export const sessionUrl = (appUrl: string, sessionId: string, path: string) =>
   `${normalizeAppUrl(appUrl)}/api/sessions/${encodeURIComponent(sessionId)}${path === "" ? "" : `/${path}`}`;
 
 /**
@@ -702,11 +702,14 @@ const decodeTranscript = Schema.decodeUnknownOption(
         }),
       ),
       older: Schema.NullOr(Schema.String),
+      /** The run still going, which `followAgentRun` follows; an older app leaves it out. */
+      activeRun: Schema.optional(Schema.NullOr(Schema.Struct({ runId: Schema.String }))),
     }),
   ),
 );
 
-const cutShort = (text: string) =>
+/** The text a transcript message keeps of a longer one. */
+export const cutShort = (text: string) =>
   text.length <= MESSAGE_TEXT_LIMIT ? text : `${text.slice(0, MESSAGE_TEXT_LIMIT)}\n\n…`;
 
 /**
@@ -756,6 +759,8 @@ export interface EngineAgentTranscript {
   readonly agent: EngineBoardAgent;
   readonly messages: ReadonlyArray<ContextAgentTranscriptMessage>;
   readonly hasOlder: boolean;
+  /** The agent's run still going, whose steps are not saved yet; null when none is. */
+  readonly activeRunId: string | null;
 }
 
 /**
@@ -782,6 +787,7 @@ export const readAgentTranscript = (
               Option.toArray(transcriptMessage(message)),
             ),
             hasOlder: page.older !== null,
+            activeRunId: page.activeRun?.runId ?? null,
           })),
         ),
       ),
