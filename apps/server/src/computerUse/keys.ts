@@ -113,7 +113,7 @@ const CHARACTER_KEYS: Record<string, number> = {
   "`": 50,
 };
 
-type KeyChord = {
+export type KeyChord = {
   /** Virtual key code of the main key. */
   readonly keyCode: number;
   /** CGEventFlags for the held modifiers. */

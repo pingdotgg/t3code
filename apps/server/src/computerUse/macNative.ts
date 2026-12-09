@@ -743,6 +743,16 @@ export async function loadMacNative() {
           }
         : null;
     },
+    /** Whether `pid`'s focused element is a password field. */
+    focusedIsSecure(pid: number) {
+      const focused = attribute(application(pid), "AXFocusedUIElement");
+      return (
+        !!focused &&
+        /password|secure/i.test(
+          `${toString(attribute(focused, "AXRole"))} ${toString(attribute(focused, "AXSubrole"))}`,
+        )
+      );
+    },
     /** Top-level menu bar items of `pid`. xa11y's tree omits the menu bar. */
     menuBar(pid: number): MenuItem[] {
       const app = call<bigint>("ax", "AXUIElementCreateApplication", Ref, [T.I32], [pid]);

@@ -9,7 +9,14 @@ import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeUtil from "node:util";
 import { type FocusGuard, focusGuardFor, makeFocusGuard, OPEN_SETTLE_MS } from "./focusGuard.ts";
-import { isShortcut, menuModifierMask, modifierKeyCode, parseKeyChord, textKey } from "./keys.ts";
+import {
+  isShortcut,
+  type KeyChord,
+  menuModifierMask,
+  modifierKeyCode,
+  parseKeyChord,
+  textKey,
+} from "./keys.ts";
 import { loadMacNative, type MacNative, type MenuItem, type PointerWindow } from "./macNative.ts";
 import {
   clickTransitions,
@@ -761,6 +768,18 @@ function pressMenuPath(native: MacNative, pid: number, path: readonly string[]):
   return item.press() ? { ok: true, via: "menu" } : { ok: false, code: "failed" };
 }
 
+const TAB = parseKeyChord("tab")!.keyCode;
+const ESCAPE = parseKeyChord("escape")!.keyCode;
+
+/** Escape, Tab and Shift+Tab, the keys that leave a password field without typing into it. */
+function leavesField(chord: KeyChord) {
+  const modifiers = chord.modifiers.join("+");
+  return (
+    (chord.keyCode === TAB && (modifiers === "" || modifiers === "shift")) ||
+    (chord.keyCode === ESCAPE && modifiers === "")
+  );
+}
+
 async function pressKey(
   native: MacNative,
   pid: number,
@@ -768,6 +787,9 @@ async function pressKey(
 ): Promise<WorkerResponse> {
   const chord = parseKeyChord(action.key);
   if (!chord) return { ok: false, code: "unsupported_action" };
+  // Focus can stay on a password field when a step names another control.
+  if (!leavesField(chord) && native.focusedIsSecure(pid))
+    return { ok: false, code: "password_field" };
   if (isShortcut(chord) && chord.character) {
     const bar = native.menuBar(pid);
     const mask = menuModifierMask(chord);
@@ -1105,11 +1127,13 @@ async function valueAfterTyping(element: Element, target: ElementTarget, before:
 
 /** Posts `text` to the app's focused element as one key press per character. */
 function postText(native: MacNative, pid: number, text: string) {
+  if (native.focusedIsSecure(pid)) return false;
   for (const character of text) {
     const key = textKey(character);
     native.postKey(pid, key.keyCode, true, 0, key.text);
     native.postKey(pid, key.keyCode, false, 0, key.text);
   }
+  return true;
 }
 
 /**
@@ -1142,8 +1166,7 @@ async function typeText(
     // Focus can stay on another field, so trust a selection only where the target's value is.
     const focus = native.focusedText(pid);
     const selected = focus?.value === before ? focus.selected : null;
-    postText(native, pid, action.text);
-    return took(selected);
+    return postText(native, pid, action.text) && took(selected);
   });
   if (keyed) return { ok: true, via: "keyboard_event" };
   await element.typeText(action.text);
@@ -1181,8 +1204,9 @@ async function act(
   if (action.kind === "type" && !request.target) {
     // Like press: keys go to whatever has focus. A value can only be replaced on a target.
     if (action.replace) return { ok: false, code: "unsupported_action" };
-    postText(native, app.pid, action.text);
-    return { ok: true, via: "keyboard_event" };
+    return postText(native, app.pid, action.text)
+      ? { ok: true, via: "keyboard_event" }
+      : { ok: false, code: "password_field" };
   }
   if (action.kind === "click_at" || action.kind === "move_at" || action.kind === "drag")
     return pointerGesture(xa11y, native, app, request, resolved);
@@ -1193,11 +1217,16 @@ async function act(
       return { ok: false, code: "unsupported_action" };
     if (!element.editable) {
       // Some fields, such as Slack's search box, take keys but not accessibility text.
-      await whileActive(native, app.pid, keyWindowFor(native, app.pid, window), async () => {
-        await focusElement(element);
-        postText(native, app.pid, action.text);
-      });
-      return { ok: true, via: "keyboard_event" };
+      const posted = await whileActive(
+        native,
+        app.pid,
+        keyWindowFor(native, app.pid, window),
+        async () => {
+          await focusElement(element);
+          return postText(native, app.pid, action.text);
+        },
+      );
+      return posted ? { ok: true, via: "keyboard_event" } : { ok: false, code: "password_field" };
     }
     return typeText(native, app.pid, resolved, request.target, action);
   }

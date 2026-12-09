@@ -10,7 +10,7 @@ Let agents read and operate native macOS apps on the machine running your T3 Cod
 
 ## What agents can do
 
-Agents can open an allowed app, read its controls and menu bar, and act on them: press buttons, type, choose menu commands, scroll, and press keys and shortcuts. An agent can send up to 20 steps in one call. Each step aimed at a control checks that it is still the one the agent saw, and the batch stops at the first change it cannot account for. Typing or a key press with no control named goes to whatever has focus in the app.
+Agents can open an allowed app, read its controls and menu bar, and act on them: press buttons, type, choose menu commands, scroll, and press keys and shortcuts. An agent can send up to 20 steps in one call. Each step aimed at a control checks that it is still the one the agent saw, and the batch stops at the first change it cannot account for. Typing or a key press with no control named goes to whatever has focus in the app, unless that is a password field.
 
 Almost everything runs in the background. The app stays behind your windows, your pointer does not move, keys go only to the target app, and if an app brings itself to the front while opening, T3 Code tries to put your app back in front. A few things need the app in front:
 
