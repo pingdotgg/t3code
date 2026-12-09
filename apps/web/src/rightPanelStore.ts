@@ -369,7 +369,7 @@ type FileSurface = Extract<RightPanelSurface, { kind: "file" }>;
 
 export const FILE_EXPLORER_STORAGE_KEY = "t3code.fileExplorerOpen";
 
-export function isFileExplorerOpen(): boolean {
+function isFileExplorerOpen(): boolean {
   try {
     return getLocalStorageItem(FILE_EXPLORER_STORAGE_KEY, Schema.Boolean) ?? true;
   } catch (error) {
