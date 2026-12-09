@@ -1,5 +1,4 @@
 import { ThreadDetailsMoreButton } from "./ThreadDetailsControl";
-import { LegendList } from "@legendapp/list/react";
 import type {
   EnvironmentId,
   ProjectId,
@@ -13,8 +12,8 @@ import {
   resolveThreadPullRequestChains,
   threadPullRequestKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
-import { useGT, useMessages } from "gt-react";
-import type { ComponentProps, MouseEvent as ReactMouseEvent } from "react";
+import { useMessages } from "gt-react";
+import { useState, type ComponentProps, type MouseEvent as ReactMouseEvent } from "react";
 
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
@@ -27,6 +26,7 @@ import { useProjects, useQuietThreadShell } from "~/state/entities";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { setThreadDetailsExpanded, useThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
+import { observeIntersection } from "~/lib/observeIntersection";
 
 import { useOpenPrLink } from "../../lib/openPullRequestLink";
 import {
@@ -36,8 +36,6 @@ import {
 } from "../ThreadStatusIndicators";
 
 import { ThreadDetailsPrRow } from "./ThreadDetailsPrRow";
-
-const MAX_UNVIRTUALIZED_LINKED_PR_ROWS = 8;
 
 function ThreadDetailsPrLinkRow({
   environmentId,
@@ -68,20 +66,32 @@ function ThreadDetailsPrLinkRow({
         ) ?? null);
   const linked = useLinkedPullRequestStatus(environmentId, projectId, link);
   const pr = linked?.pr ?? null;
+  // Each row reads detail and checks from the forge, so a long expanded list only reads
+  // the rows that have been scrolled into view.
+  const [seen, setSeen] = useState(false);
+  const observe = (node: HTMLDivElement | null) => {
+    if (!node || seen) return;
+    return observeIntersection(node, (entry) => {
+      if (entry.isIntersecting) setSeen(true);
+    });
+  };
   return (
-    <ThreadDetailsPrRow
-      environmentId={environmentId}
-      pr={pr}
-      number={link.number}
-      reference={link}
-      status={prStatusIndicator(pr, linked?.sourceControlProvider, m)}
-      project={project}
-      label={`#${link.number}${pr?.title ? `: ${pr.title}` : ""}`}
-      onOpen={onOpen}
-      onStopWatching={onStopWatching}
-      composerTarget={composerTarget}
-      {...(onActed ? { onActed } : {})}
-    />
+    <div ref={observe}>
+      <ThreadDetailsPrRow
+        loadDetail={seen}
+        environmentId={environmentId}
+        pr={pr}
+        number={link.number}
+        reference={link}
+        status={prStatusIndicator(pr, linked?.sourceControlProvider, m)}
+        project={project}
+        label={`#${link.number}${pr?.title ? `: ${pr.title}` : ""}`}
+        onOpen={onOpen}
+        onStopWatching={onStopWatching}
+        composerTarget={composerTarget}
+        {...(onActed ? { onActed } : {})}
+      />
+    </div>
   );
 }
 
@@ -99,7 +109,6 @@ function ThreadDetailsPrRows({
   currentLink: ThreadPullRequestLink | null;
   onOpenLink: (event: ReactMouseEvent<HTMLElement>, url: string) => void;
 }) {
-  const gt = useGT();
   const expanded = useThreadDetailsExpanded(threadRef, "pullRequests");
   const watch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: true });
   const stopWatching = (link: ThreadPullRequestLink | null) =>
@@ -125,45 +134,24 @@ function ThreadDetailsPrRows({
           .filter((link) => threadPullRequestKeyOf(link) !== threadPullRequestKeyOf(currentLink));
   if (rest.length === 0) return currentRow;
 
-  const renderLink = (link: ThreadPullRequestLink) => (
-    <ThreadDetailsPrLinkRow
-      key={threadPullRequestKeyOf(link)}
-      environmentId={row.environmentId}
-      projectId={projectId}
-      link={link}
-      onOpen={(event) => onOpenLink(event, link.url)}
-      onActed={row.onActed}
-      onStopWatching={stopWatching(link)}
-      composerTarget={row.composerTarget}
-    />
-  );
-
   return (
     <>
       {currentRow}
       {expanded ? (
-        rest.length > MAX_UNVIRTUALIZED_LINKED_PR_ROWS ? (
-          // Mounting a row starts detail and check reads in the thread's environment.
-          <LegendList
-            data={rest}
-            keyExtractor={threadPullRequestKeyOf}
-            renderItem={({ item }) => renderLink(item)}
-            extraData={renderLink}
-            estimatedItemSize={44}
-            drawDistance={88}
-            recycleItems={false}
-            tabIndex={0}
-            role="region"
-            aria-label={gt`Pull requests`}
-            data-thread-details-pr-list
-            style={{ height: "min(16rem, 50dvh)" }}
-            className="overflow-x-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-          />
-        ) : (
-          <div data-thread-details-pr-list className="flex flex-col">
-            {rest.map(renderLink)}
-          </div>
-        )
+        <div data-thread-details-pr-list className="flex flex-col">
+          {rest.map((link) => (
+            <ThreadDetailsPrLinkRow
+              key={threadPullRequestKeyOf(link)}
+              environmentId={row.environmentId}
+              projectId={projectId}
+              link={link}
+              onOpen={(event) => onOpenLink(event, link.url)}
+              onActed={row.onActed}
+              onStopWatching={stopWatching(link)}
+              composerTarget={row.composerTarget}
+            />
+          ))}
+        </div>
       ) : null}
       <ThreadDetailsMoreButton
         expanded={expanded}

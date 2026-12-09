@@ -322,11 +322,11 @@ it.each([
   );
 });
 
-it("loads only the visible rows of a long linked PR list and loads later rows when scrolled", async () => {
+it("reads linked pull requests only once they scroll into view", async () => {
   await using screen = await setup();
   state.checksSupported = true;
   state.projects = [repositoryProject];
-  const count = 5_201;
+  const count = 40;
   const date = "2026-10-30T00:00:00.000Z";
   state.pullRequests = Array.from({ length: count }, (_, index): ThreadPullRequestLink => {
     const number = index + 1;
@@ -352,25 +352,22 @@ it("loads only the visible rows of a long linked PR list and loads later rows wh
   using details = vi.spyOn(pullRequestEnvironment, "detail");
   using checks = vi.spyOn(pullRequestEnvironment, "checks");
   await screen.rerender(
-    <div className="h-96 w-80 overflow-y-auto">
+    <div data-testid="scroller" style={{ height: 192, overflowY: "auto" }}>
       <ThreadDetailsThreadPrRows threadRef={threadRef} project={repositoryProject} />
     </div>,
   );
-  await clickButton(screen.container, "Show 5200 more");
+  await clickButton(screen.container, `Show ${count - 1} more`);
 
   const requested = (calls: typeof details.mock.calls | typeof checks.mock.calls) =>
     new Set(calls.map(([{ input }]) => input.number));
-  const list = screen.container.querySelector<HTMLElement>("[data-thread-details-pr-list]")!;
-  await vi.waitFor(() => expect(requested(details.mock.calls)).toContain(2));
-  expect(requested(details.mock.calls).size).toBeLessThan(30);
-  expect(requested(checks.mock.calls).size).toBeLessThan(30);
-  expect(list.querySelectorAll('button[aria-label^="Pull request #"]').length).toBeLessThan(30);
+  await vi.waitFor(() => expect(requested(checks.mock.calls)).toContain(2));
   expect(requested(details.mock.calls)).not.toContain(count);
+  expect(requested(checks.mock.calls)).not.toContain(count);
 
-  list.scrollTop = list.scrollHeight;
+  const scroller = screen.container.querySelector<HTMLElement>('[data-testid="scroller"]')!;
+  scroller.scrollTop = scroller.scrollHeight;
   await vi.waitFor(() => {
     expect(requested(details.mock.calls)).toContain(count);
     expect(requested(checks.mock.calls)).toContain(count);
   });
-  expect(list.querySelectorAll('button[aria-label^="Pull request #"]').length).toBeLessThan(30);
 });

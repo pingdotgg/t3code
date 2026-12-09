@@ -91,6 +91,7 @@ export function ThreadDetailsPrRow({
   pr,
   number,
   reference: linkedReference,
+  loadDetail = true,
   status,
   project,
   label,
@@ -103,6 +104,8 @@ export function ThreadDetailsPrRow({
   pr: ThreadPr;
   number: number;
   reference?: Pick<PullRequestRef, "host" | "repository" | "number"> | null;
+  /** False keeps the row on its snapshot without reading detail or checks. */
+  loadDetail?: boolean;
   status: PrStatusIndicator | null;
   project: EnvironmentProject | null;
   label: string;
@@ -126,7 +129,7 @@ export function ThreadDetailsPrRow({
           : null
       : null;
   const detailAtom =
-    reference === null
+    reference === null || !loadDetail
       ? null
       : pullRequestEnvironment.detail({
           environmentId,
