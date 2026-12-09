@@ -1863,17 +1863,20 @@ export const t3Default = (
       const { title, status, items } = DEFAULT_THREAD;
       return { thread: { threadId, title, status }, items, nextPosition: 3, hasMore: false };
     }
-    case "t3_thread_send":
-      return sample.testCase.setup.world?.pendingQuestions?.[valueText(input.threadId)] ===
-        undefined
-        ? { ok: true }
-        : {
-            threadId: input.threadId,
-            messageId: "message-1",
-            runId: "run-1",
-            status: "running",
-            delivery: input.mode === "queue" ? "queued" : "steered",
-          };
+    case "t3_thread_send": {
+      if (sample.testCase.setup.world?.pendingQuestions?.[valueText(input.threadId)] === undefined)
+        return { ok: true };
+      // ThreadManagementService.sendToThread: a fresh or result-asking send always queues.
+      const queued =
+        input.mode === "queue" || input.freshContext === true || input.outputSchema !== undefined;
+      return {
+        threadId: input.threadId,
+        messageId: "message-1",
+        runId: queued ? "run-2" : "run-1",
+        status: queued ? "queued" : "running",
+        delivery: queued ? "queued" : input.mode === "restart" ? "restarted" : "steered",
+      };
+    }
     case "t3_pending_request": {
       const question = pendingQuestion(sample, input.threadId);
       if (input.action === "list") return { requestIds: question ? [question.requestId] : [] };
@@ -2291,6 +2294,15 @@ const peerFailure = (kind: string) => {
   }
 };
 
+// The answer shapes Orchestrator's decodeUserInputAnswers accepts.
+const isUserInputAnswer = Schema.is(
+  Schema.Union([
+    Schema.String,
+    Schema.Array(Schema.String),
+    Schema.Struct({ answers: Schema.Array(Schema.String) }),
+  ]),
+);
+
 /**
  * Refusals the real tools give for this world, so the tools arm meets the same walls as the CLI.
  * Messages are PullRequestService's and GitManager's.
@@ -2316,11 +2328,15 @@ const productRefusal = (sample: Sample, name: string, input: Readonly<Record<str
     if (asking === undefined) return "The user-input request was already answered.";
     if (input.action === "respond") {
       // No answer, or a key that names no question (the orchestrator refuses it), answers nothing.
-      const keys = isRecord(input.answers) ? Object.keys(input.answers) : [];
+      const answers = isRecord(input.answers) ? input.answers : {};
+      const keys = Object.keys(answers);
       if (keys.length === 0) return "This action needs `answers`.";
       const unknownKey = keys.find((key) => !asking.questions.some(({ id }) => id === key));
       if (unknownKey !== undefined)
         return `No question has the id "${unknownKey}". Key each answer by a question id.`;
+      const malformedKey = keys.find((key) => !isUserInputAnswer(answers[key]));
+      if (malformedKey !== undefined)
+        return `Answer "${malformedKey}" must be a string, an array of strings, or { answers: string[] }.`;
     }
   }
   if (
