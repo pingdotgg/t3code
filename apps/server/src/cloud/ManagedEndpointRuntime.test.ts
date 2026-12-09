@@ -314,6 +314,8 @@ describe("CloudManagedEndpointRuntime", () => {
     '2026-10-16T20:29:43Z ERR Failed to dial a quic connection error="failed to dial to edge with quic: timeout: no recent network activity" connIndex=1\n';
   const quicDatagramWarning =
     '2026-10-16T20:29:41Z ERR Connection terminated error="datagram manager error: timeout: no recent network activity" connIndex=1\n';
+  const http2Registered =
+    "2026-10-16T20:30:00Z INF Registered tunnel connection connIndex=0 protocol=http2\n";
 
   const makeTransportSpawner = Effect.fnUntraced(function* (
     options: {
@@ -480,8 +482,14 @@ describe("CloudManagedEndpointRuntime", () => {
           expect(fixture.spawned[0]!.args).not.toContain("--protocol");
           yield* fixture.emit(0, quicDialWarning.repeat(30));
           expect(yield* Queue.take(fixture.started)).toBe(1);
-          yield* fixture.observe(runtime, 1);
           expect(fixture.spawned[1]!.args.slice(-3)).toEqual(["--protocol", "http2", "run"]);
+          const hint = context
+            .pipe(Context.get(ServerSecretStore.ServerSecretStore))
+            .get("cloud-endpoint-http2-fallback");
+          // Only a connection registered over HTTP/2 confirms the fallback.
+          expect(Option.isNone(yield* hint)).toBe(true);
+          yield* fixture.observe(runtime, 1, http2Registered);
+          expect(Option.isSome(yield* hint)).toBe(true);
         }).pipe(Effect.scoped);
 
         yield* TestClock.adjust(Duration.hours(1));
@@ -492,6 +500,7 @@ describe("CloudManagedEndpointRuntime", () => {
             yield* restarted.applyConfig(tunnelConfig);
             if (transport === undefined) {
               expect(next.spawned[0]!.args.slice(-3)).toEqual(["--protocol", "http2", "run"]);
+              yield* next.observe(restarted, 0, http2Registered);
             } else {
               expect(next.spawned[0]!.args).not.toContain("--protocol");
               expect(next.spawned[0]!.options.env?.TUNNEL_TRANSPORT_PROTOCOL).toBe(transport);
@@ -514,6 +523,41 @@ describe("CloudManagedEndpointRuntime", () => {
           expect(next.spawned[1]!.args.slice(-3)).toEqual(["--protocol", "http2", "run"]);
         }).pipe(Effect.scoped);
       }),
+  );
+
+  it.effect.each([
+    { name: "fails to start", failure: "spawn" },
+    { name: "exits unregistered", failure: "exit" },
+    { name: "stays unregistered", failure: "watchdog" },
+  ] as const)("returns to automatic transport when the HTTP/2 connector $name", ({ failure }) =>
+    Effect.gen(function* () {
+      const fixture = yield* makeTransportSpawner(failure === "spawn" ? { failSpawn: 1 } : {});
+      const runtime = yield* buildCloudManagedEndpointRuntime(fixture.spawner);
+      yield* runtime.applyConfig(tunnelConfig);
+      expect(yield* Queue.take(fixture.started)).toBe(0);
+      yield* fixture.emit(0, quicDialWarning.repeat(30));
+      if (failure === "spawn") {
+        expect(Option.getOrNull(yield* Stream.runHead(runtime.recoveryRequests))).toEqual(
+          tunnelConfig,
+        );
+        yield* runtime.applyConfig(tunnelConfig);
+      } else {
+        expect(yield* Queue.take(fixture.started)).toBe(1);
+        if (failure === "exit") {
+          yield* Deferred.succeed(fixture.exits[1]!, ChildProcessSpawner.ExitCode(1));
+        } else {
+          yield* TestClock.adjust(Duration.minutes(3));
+        }
+      }
+      expect(fixture.spawned[1]!.args.slice(-3)).toEqual(["--protocol", "http2", "run"]);
+      expect(yield* Queue.take(fixture.started)).toBe(2);
+      expect(fixture.spawned[2]!.args).not.toContain("--protocol");
+      // Stalls seen before the rollback do not count toward a new switch.
+      yield* fixture.observe(runtime, 2, quicDialWarning.repeat(29));
+      expect(fixture.spawned).toHaveLength(3);
+      yield* fixture.emit(2, quicDialWarning);
+      expect(yield* Queue.take(fixture.started)).toBe(3);
+    }),
   );
 
   it.effect("falls back to HTTP/2 when QUIC registration keeps timing out at startup", () =>
