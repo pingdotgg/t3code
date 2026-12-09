@@ -993,7 +993,27 @@ private constructor(
       return 0
     }
 
-    private fun isIndentedCode(line: String): Boolean = line.startsWith("    ") || line.startsWith("\t")
+    private fun columns(text: String, end: Int = text.length): Int {
+      var column = 0
+      for (index in 0 until end) column += if (text[index] == '\t') 4 - column % 4 else 1
+      return column
+    }
+
+    private fun indentation(line: String): Int {
+      var end = 0
+      while (end < line.length && (line[end] == ' ' || line[end] == '\t')) end++
+      return columns(line, end)
+    }
+
+    private fun dropIndent(line: String, columns: Int): String {
+      var index = 0
+      var column = 0
+      while (index < line.length && column < columns && (line[index] == ' ' || line[index] == '\t')) {
+        column += if (line[index] == '\t') 4 - column % 4 else 1
+        index++
+      }
+      return " ".repeat((column - columns).coerceAtLeast(0)) + line.substring(index)
+    }
 
     private fun codeSegment(code: String, langHint: String, quoteDepth: Int, context: RenderContext, listIndent: Int = 0): CodeSegment {
       val style = context.style
@@ -1181,11 +1201,11 @@ private constructor(
           val tableTask = if (tableUnordered != null) TASK_RE.matchEntire(tableBody) else null
           val tableChecked = tableTask?.groupValues?.get(1)?.equals("x", true) == true
           val tableHeader = tableTask?.groupValues?.get(2) ?: tableBody
-          val continuationIndent = line.length - line.trimStart().length
+          val continuationIndent = indentation(line)
           val owner = if (afterList) listIndents.lastOrNull { continuationIndent >= it.content } else null
           val tableInList = tableUnordered != null || tableOrdered != null || owner != null
           val tableListDepth = if (tableUnordered != null || tableOrdered != null) {
-            ((tableUnordered?.groupValues?.get(1) ?: tableOrdered!!.groupValues[1]).length / 2).coerceAtMost(4)
+            (columns(tableUnordered?.groupValues?.get(1) ?: tableOrdered!!.groupValues[1]) / 2).coerceAtMost(4)
           } else if (owner != null) (owner.marker / 2).coerceAtMost(4) else 0
           val tableStart = i
           if (tableUnordered != null || tableOrdered != null) {
@@ -1206,7 +1226,7 @@ private constructor(
             )
             val indent = context.dp((tableListDepth * 14).toFloat())
             listContentMargin = indent + context.dp(if (tableTask != null) TASK_MARKER_DP else 16f)
-            rememberListIndent(continuationIndent, line.length - tableBody.length, listContentMargin)
+            rememberListIndent(continuationIndent, columns(line, line.length - tableBody.length), listContentMargin)
             sb.setSpan(LeadingMarginSpan.Standard(indent, listContentMargin), markerStart, sb.length, EXCLUSIVE)
           } else if (owner != null) {
             listContentMargin = owner.margin
@@ -1270,7 +1290,7 @@ private constructor(
           fun continuesItem(at: Int): Boolean {
             val next = lines.getOrNull(at) ?: return false
             return next.isNotBlank() &&
-              next.startsWith("  ") &&
+              indentation(next) >= 2 &&
               !UL_RE.matches(next) &&
               !OL_RE.matches(next) &&
               !startsBlock(next.trim())
@@ -1300,7 +1320,7 @@ private constructor(
             closeItem()
             if (sb.length > listStart) sb.append('\n')
             itemStart = sb.length
-            val indentDepth = ((u?.groupValues?.get(1) ?: o?.groupValues?.get(1) ?: "").length / 2).coerceAtMost(4)
+            val indentDepth = (columns(u?.groupValues?.get(1) ?: o?.groupValues?.get(1) ?: "") / 2).coerceAtMost(4)
             val bodyRaw = u?.groupValues?.get(2) ?: o?.groupValues?.get(3) ?: ""
             val task = if (u != null) TASK_RE.matchEntire(bodyRaw) else null
             val checked = task != null && task.groupValues[1].equals("x", true)
@@ -1313,8 +1333,8 @@ private constructor(
             itemMargin = itemIndent + context.dp(if (task != null) TASK_MARKER_DP else 16f)
             listContentMargin = itemMargin
             rememberListIndent(
-              (u?.groupValues?.get(1) ?: o!!.groupValues[1]).length,
-              cur.length - bodyRaw.length,
+              columns(u?.groupValues?.get(1) ?: o!!.groupValues[1]),
+              columns(cur, cur.length - bodyRaw.length),
               itemMargin,
             )
             val body = task?.groupValues?.get(2) ?: bodyRaw
@@ -1348,7 +1368,7 @@ private constructor(
           continue
         }
 
-        val continuationIndent = line.length - line.trimStart().length
+        val continuationIndent = indentation(line)
         val continuationOwner = if (afterList) listIndents.lastOrNull { continuationIndent >= it.content } else null
         if (continuationOwner != null) {
           listContentMargin = continuationOwner.margin
@@ -1357,18 +1377,11 @@ private constructor(
           }
         }
         val codePrefix = continuationOwner?.content ?: 0
-        if (isIndentedCode(line.drop(codePrefix))) {
+        if (continuationIndent >= codePrefix + 4) {
           afterList = continuationOwner != null
           val codeLines = ArrayList<String>()
-          while (i < lines.size && (lines[i].isBlank() || isIndentedCode(lines[i].drop(codePrefix)))) {
-            val codeLine = lines[i].drop(codePrefix)
-            codeLines.add(
-              when {
-                codeLine.startsWith("\t") -> codeLine.substring(1)
-                codeLine.startsWith("    ") -> codeLine.substring(4)
-                else -> ""
-              },
-            )
+          while (i < lines.size && (lines[i].isBlank() || indentation(lines[i]) >= codePrefix + 4)) {
+            codeLines.add(dropIndent(lines[i], codePrefix + 4))
             i++
           }
           while (codeLines.isNotEmpty() && codeLines[codeLines.size - 1].isBlank()) codeLines.removeAt(codeLines.size - 1)

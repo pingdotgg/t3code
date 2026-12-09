@@ -14,6 +14,22 @@ import {
 describe("markdownParts", () => {
   it("normalizes retained parenthesized and protocol-relative image destinations", () => {
     {
+      for (const embed of [
+        "![Source](./src/app.ts:42)",
+        '<img src="./src/app.ts:42" alt="Source">',
+      ]) {
+        const doc = nativeMarkdownDocument(`- Results\n  | Item |\n  | --- |\n  ${embed}`);
+        expect(doc.text).toContain("[Source](<./src/app.ts:42>)");
+        expect(doc.text).not.toContain("![Source]");
+        expect(markdownLinksJson(doc.text, "#0096af", doc.plainFileLinks)).toBe("");
+      }
+      expect(nativeMarkdownDocument("![Report](./report.pdf)").text).toBe(
+        "[Report](<./report.pdf>)",
+      );
+      expect(nativeMarkdownDocument("![](./report.pdf)").text).toBe("[report.pdf](<./report.pdf>)");
+      expect(nativeMarkdownDocument("![Plot](./plot.png)").text).toContain("![Plot]");
+    }
+    {
       const source =
         '- Results\n  Plot\n  | --- |\n  <img src="//cdn.example.com/plot.png" alt="Plot">';
       const doc = nativeMarkdownDocument(source);

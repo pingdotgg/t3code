@@ -765,10 +765,16 @@ function transformNativeMarkdown(
             let boundaryStart = next.position.start.offset;
             while (boundaryStart > 0 && !/[\r\n]/.test(source[boundaryStart - 1]!))
               boundaryStart -= 1;
+            const boundaryEnding =
+              source[boundaryStart - 1] === "\r"
+                ? "\r"
+                : source.slice(boundaryStart - 2, boundaryStart) === "\r\n"
+                  ? "\r\n"
+                  : "\n";
             tableEdits.push({
               start: boundaryStart,
               end: boundaryStart,
-              content: `${markers.trimEnd()}${ending}`,
+              content: `${markers.trimEnd()}${boundaryEnding}`,
             });
           }
           for (const row of child.children) {

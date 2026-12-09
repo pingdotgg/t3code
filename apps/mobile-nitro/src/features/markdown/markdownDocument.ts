@@ -1,4 +1,5 @@
-import { mediaMimeType } from "@t3tools/shared/mediaPreview";
+import { mediaMimeType, mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
+import { fileBasename } from "@t3tools/shared/path";
 import {
   markdownCodeRanges,
   markdownLinkLabelRanges,
@@ -226,6 +227,7 @@ function nativeHtmlFenceSource(markdown: string): string {
 export const nativeMarkdownDocument = cached((markdown: string) => {
   const imageHrefByUrl = new Map<string, string>();
   const videoByAlias = new Map<string, MarkdownImage>();
+  const plainFileLinks = new Set<string>();
   const videoLinks: Array<{ url: string; destination: string }> = [];
   let videoPrefix: string | undefined;
   const imageUrlByHref = new Map<string, string>();
@@ -256,6 +258,7 @@ export const nativeMarkdownDocument = cached((markdown: string) => {
       videoByAlias.set(alias, { ...image, url });
       return alias;
     },
+    (href) => plainFileLinks.add(normalizeMarkdownLinkDestination(href)),
   );
   for (const [url, href] of serializedHrefByUrl)
     if (!imageHrefByUrl.has(url)) imageHrefByUrl.set(url, href);
@@ -266,6 +269,7 @@ export const nativeMarkdownDocument = cached((markdown: string) => {
     imageHrefByUrl,
     imageUrlByHref,
     videoByAlias,
+    plainFileLinks,
     videoLinksJson: videoLinks.length === 0 ? "" : JSON.stringify(videoLinks),
   };
 });
@@ -291,14 +295,21 @@ function linkUrls(markdown: string): ReadonlySet<string> {
 /** The URLs of the document's markdown links and linked inline code spans. */
 export const markdownLinkUrls = cached(linkUrls);
 
-const fileLinksByColor = new Map<string, (markdown: string) => string>();
+const fileLinksByColor = new Map<
+  string,
+  (markdown: string) => { entries: ReadonlyArray<MarkdownLinkEntry>; json: string }
+>();
 
 /**
  * The document's file links as pills of their file name and icon, like apps/mobile's
  * useEnrichedLinkVariants: the per-document `linksJson` of the native view. Source control host
  * links are style-wide variants (markdownStyle.ts), so they need nothing here.
  */
-export function markdownLinksJson(markdown: string, fileColor: string): string {
+export function markdownLinksJson(
+  markdown: string,
+  fileColor: string,
+  plainFileLinks?: ReadonlySet<string>,
+): string {
   let compute = fileLinksByColor.get(fileColor);
   if (compute === undefined) {
     compute = cached((text) => {
@@ -315,11 +326,16 @@ export function markdownLinksJson(markdown: string, fileColor: string): string {
           pill: markdownLinkPill(fileLinkLabel(target, new Map())),
         });
       }
-      return entries.length === 0 ? "" : JSON.stringify(entries);
+      return { entries, json: entries.length === 0 ? "" : JSON.stringify(entries) };
     });
     fileLinksByColor.set(fileColor, compute);
   }
-  return compute(markdown);
+  const { entries, json } = compute(markdown);
+  if (plainFileLinks === undefined || plainFileLinks.size === 0) return json;
+  const styled = entries.filter(
+    (entry) => !plainFileLinks.has(normalizeMarkdownLinkDestination(entry.url)),
+  );
+  return styled.length === 0 ? "" : JSON.stringify(styled);
 }
 
 export interface MarkdownImage {
@@ -833,12 +849,24 @@ export function rewriteInlineMarkdownImageUrls(
   return rewriteImageUrls(markdown, replacements, false, onRewrittenImage);
 }
 
+function fileImageLabel(url: string, alt: string): string | undefined {
+  const file = parseMarkdownFileLink(url);
+  if (file === null) return undefined;
+  const basename = fileBasename(file.path);
+  const extension = /\.[^./\\]+$/.exec(basename)?.[0];
+  return file.line !== undefined ||
+    (extension !== undefined && mediaMimeTypeFromExtension(extension) === null)
+    ? alt || basename
+    : undefined;
+}
+
 function rewriteImageUrls(
   markdown: string,
   replacements: ReadonlyMap<string, string>,
   normalizeForNative: boolean,
   onRewrittenImage?: (href: string, renderedUrl: string, markdownUrl: string) => void,
   onRewrittenVideo?: (url: string, image: MarkdownImage, markdownUrl: string) => string,
+  onRewrittenFile?: (href: string) => void,
 ): string {
   const hasHtmlImage = /<img(?=[\s/>])/i.test(markdown);
   if (
@@ -861,7 +889,7 @@ function rewriteImageUrls(
     const link = linkLabels[linkIndex];
     return link !== undefined && position >= link[0];
   };
-  const videoLink = (prefix: string, label: string, destination: string) => {
+  const imageLink = (prefix: string, label: string, destination: string) => {
     const escaped =
       prefix.endsWith("!") && !isEscapedAt(prefix, prefix.length - 1)
         ? `${prefix.slice(0, -1)}\\!`
@@ -894,19 +922,28 @@ function rewriteImageUrls(
           const decodedUrl =
             parsed.destStart < 0 ? parsed.image.url : decodeMarkdownDestination(parsed.image.url);
           const nativeUrl = decodedUrl.startsWith("//") ? `https:${decodedUrl}` : decodedUrl;
-          if (normalizeForNative && mediaMimeType(nativeUrl)?.startsWith("video/")) {
-            const label = (parsed.image.alt || "▶").replace(/[\\[\]|]/g, "\\$&");
+          const fileLabel = normalizeForNative
+            ? fileImageLabel(decodedUrl, parsed.image.alt)
+            : undefined;
+          if (
+            normalizeForNative &&
+            (fileLabel !== undefined || mediaMimeType(nativeUrl)?.startsWith("video/"))
+          ) {
+            const label = (fileLabel ?? (parsed.image.alt || "▶")).replace(/[\\[\]|]/g, "\\$&");
             out += line.slice(cursor, parsed.start);
             if (inLinkLabel(lineStart + parsed.start)) out += label;
             else {
               const destination = imageDestination(nativeUrl.replaceAll("\\", "\\\\"))!;
               const target =
-                onRewrittenVideo?.(
-                  decodeMarkdownDestination(destination),
-                  parsed.image,
-                  destination,
-                ) ?? destination;
-              out = videoLink(out, label, target);
+                fileLabel === undefined
+                  ? (onRewrittenVideo?.(
+                      decodeMarkdownDestination(destination),
+                      parsed.image,
+                      destination,
+                    ) ?? destination)
+                  : destination;
+              if (fileLabel !== undefined) onRewrittenFile?.(destination);
+              out = imageLink(out, label, target);
             }
             cursor = parsed.end;
             pos = parsed.end;
@@ -956,24 +993,32 @@ function rewriteImageUrls(
         );
         if (parsed !== null && replacement !== undefined) {
           changed = true;
-          onRewrittenImage?.(parsed.url, decodeMarkdownDestination(replacement), replacement);
-          const escapedAlt = parsed.alt.replace(/\r\n|[\r\n]/g, " ").replace(/[\\[\]|]/g, "\\$&");
+          const fileLabel = normalizeForNative ? fileImageLabel(parsed.url, parsed.alt) : undefined;
+          if (fileLabel === undefined)
+            onRewrittenImage?.(parsed.url, decodeMarkdownDestination(replacement), replacement);
+          const escapedAlt = (fileLabel ?? parsed.alt)
+            .replace(/\r\n|[\r\n]/g, " ")
+            .replace(/[\\[\]|]/g, "\\$&");
           out += line.slice(cursor, pos);
           const marker =
-            normalizeForNative && mediaMimeType(parsed.url)?.startsWith("video/") ? "" : "!";
+            normalizeForNative &&
+            (fileLabel !== undefined || mediaMimeType(parsed.url)?.startsWith("video/"))
+              ? ""
+              : "!";
           if (marker === "" && inLinkLabel(lineStart + pos)) out += escapedAlt || "▶";
           else {
             const target =
-              marker === ""
+              marker === "" && fileLabel === undefined
                 ? (onRewrittenVideo?.(
                     decodeMarkdownDestination(replacement),
                     parsed,
                     replacement,
                   ) ?? replacement)
                 : replacement;
+            if (fileLabel !== undefined) onRewrittenFile?.(replacement);
             out =
               marker === ""
-                ? videoLink(out, escapedAlt || "▶", target)
+                ? imageLink(out, escapedAlt || "▶", target)
                 : `${out}![${escapedAlt}](<${target}>)`;
           }
           cursor = pos + tag.length;

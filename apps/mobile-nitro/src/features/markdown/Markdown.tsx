@@ -95,7 +95,10 @@ export function prewarmMarkdown(
       prewarmHost.prewarm(
         prepared.text,
         styleJson,
-        joinLinksJson(prepared.videoLinksJson, markdownLinksJson(prepared.text, fileColor)),
+        joinLinksJson(
+          prepared.videoLinksJson,
+          markdownLinksJson(prepared.text, fileColor, prepared.plainFileLinks),
+        ),
         width,
       );
     }
@@ -105,7 +108,10 @@ export function prewarmMarkdown(
   prewarmHost.prewarm(
     prepared.text,
     styleJson,
-    joinLinksJson(prepared.videoLinksJson, markdownLinksJson(prepared.text, fileColor)),
+    joinLinksJson(
+      prepared.videoLinksJson,
+      markdownLinksJson(prepared.text, fileColor, prepared.plainFileLinks),
+    ),
     width,
   );
 }
@@ -221,10 +227,14 @@ const MarkdownText = memo(function MarkdownText(props: {
     imageHrefByUrl,
     videoLinksJson,
     videoByAlias,
+    plainFileLinks,
   } = nativeMarkdownDocument(props.text);
   const linksJson = joinLinksJson(
     videoLinksJson,
-    joinLinksJson(props.linksJson ?? "", markdownLinksJson(preparedText, fileLinkColor(theme))),
+    joinLinksJson(
+      props.linksJson ?? "",
+      markdownLinksJson(preparedText, fileLinkColor(theme), plainFileLinks),
+    ),
   );
   const { onLinkPress, onLinkMenuAction, onImagePress, onTaskListItemPress, onBlockSlotsLayout } =
     props;
