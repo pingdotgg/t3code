@@ -199,7 +199,8 @@ import {
 } from "../speech/readAloudHighlight";
 
 it("paints the block and the repeated word being read aloud, and clears them on stop", async () => {
-  const markdown = "Intro.\n\n- The cat saw the **cat** nap.\n  - nested cat";
+  const markdown =
+    "Status amber complete.\n\nStatus cedar complete.\n\n- The cat saw the **cat** nap.\n  - nested cat";
   await using _screen = await render(
     <div ref={readAloudHighlightRoot("reply")}>
       <ChatMarkdown cwd={undefined} text={markdown} />
@@ -214,9 +215,15 @@ it("paints the block and the repeated word being read aloud, and clears them on 
   const marked = () => document.documentElement.hasAttribute("data-read-aloud-highlights");
   expect(marked()).toBe(true);
   const spoken = readAloudText(markdown, true);
+  const painted = (name: string) => [...(CSS.highlights.get(name) ?? [])].map(String);
+  for (const word of ["amber", "cedar"]) {
+    const start = spoken.indexOf(word);
+    await act(() => readAloudWords.emit({ start, end: start + word.length }));
+    expect(painted("t3-read-aloud-block")).toEqual([`Status ${word} complete.`]);
+    expect(painted("t3-read-aloud-word")).toEqual([word]);
+  }
   const second = spoken.indexOf("cat nap");
   await act(() => readAloudWords.emit({ start: second, end: second + 3 }));
-  const painted = (name: string) => [...(CSS.highlights.get(name) ?? [])].map(String);
   expect(painted("t3-read-aloud-word")).toEqual(["cat"]);
   expect(
     [...(CSS.highlights.get("t3-read-aloud-word") ?? [])][0]?.startContainer.parentElement?.tagName,
