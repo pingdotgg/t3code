@@ -52,10 +52,14 @@ round 1 at `56ec625726`, round 2 at `b7c18c6535`. All items passed. The four rev
 | First token, extensions on then off | 20.7s  | 9.6s  |
 | Title, with 15 personal MCP servers | 7.5s   | 5.5s  |
 
-Before any of it the first token took 9.2s. The pull request does not change the size of the
-first request: `fork-check.ts live` on CLI 1.0.122 measured 16,121 tokens with on-demand MCP on
-and 41,000 with it off on the base, and 16,133 and 41,010 on this branch. The 22.7k and 65k of the signed-in rounds came from the same check on CLI 1.0.120 on another
-day. Why they were higher is not known, so do not compare them with these.
+Before any of it the first token took 9.2s.
+
+What config discovery adds to a thread's first request has not been measured. `fork-check.ts
+live` cannot show it: its on-demand MCP check runs in a throwaway Copilot home that holds only a
+test MCP server, in a one-file repository, so discovery finds nothing there. That check gave
+16,121 tokens on the base and 16,133 on this branch (CLI 1.0.122), and 22.7k in the signed-in
+rounds on CLI 1.0.120; why those differ is not known. To measure it, compare one real turn on the
+base with one on this branch in a Copilot home that has skills.
 
 Not seen: the `/model` change in a running app (unit test only), and anything on a phone. The
 owner does not care about mobile for this work.
@@ -65,16 +69,21 @@ What a newcomer would get wrong:
 - The `$` menu hides a skill named like a Copilot command, because Copilot runs the command.
   The names come from the CLI's complete command list (`serverCommands(true)`). The default list
   leaves out the six that need a session.
-- Only a name the thread's own session lists as a skill is turned into `/name`. Copilot marks
-  each command as built-in or skill, and a built-in wins a shared name. The adapter keeps that
-  list per folder and replaces it whenever Copilot lists its commands again (`sessionSkills` in
-  `adapter.ts`). `$session is undefined` must stay a plain message; a test covers it.
-- A `/name` the session does not know is not lost: Copilot passes it to the model as text
-  (checked on the 1.0.123 runtime).
+- Only a name the newest session in the thread's folder lists as a skill is turned into
+  `/name`. Copilot marks each command as built-in or skill. The adapter keeps one list per
+  folder, not per thread, and replaces it whenever a session there lists its commands again
+  (`sessionSkills` in `adapter.ts`). A skill that shares a name or alias with another command,
+  in any case, is left out, because Copilot would run the command. `$session is undefined` must
+  stay a plain message; a test covers it.
+- Two threads in one folder share that list, and editing a project's folder leaves a live
+  session under the old one. In both cases the worst outcome is a skill name reaching the model
+  as text: the runtime only runs a command its own session lists.
+- A `/name` the session does not list is not lost: Copilot passed it to the model as text in
+  the one probe made (the 1.0.123 runtime, one name).
 - A failed skill read fails the scan on purpose, so the previous list stays. Returning an empty
   list would be cached for five minutes.
-- A new skill shows up in the `$` menu after at most five minutes. By code reading, Refresh in Settings >
-  Providers reloads the provider and rescans a project's skills only when the model list changed.
+- A new skill shows up in the `$` menu after at most five minutes. By code reading, Refresh in
+  Settings > Providers rescans a project's skills only when the model list changed.
 - Skills also appear in the `/` menu as `/skill:<name>`. That is the shared composer, not ours.
 
 Left as they are:
