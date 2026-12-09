@@ -269,6 +269,10 @@ export function evaluatePullRequestWatch(
       failed.length === 0 &&
       awaitingApproval.length === 0 &&
       checks.every((check) => check.status !== "pending");
+    // A required check that skipped or finished neutral has not passed, whatever the others did.
+    const notPassed = required.filter(
+      (check) => check.status === "skipped" || check.status === "neutral",
+    );
     // A read can miss a hold, so nothing owed is dropped while one is known.
     owedChecks = !gateFailed && told.length > 0 && awaitingApproval.length > 0 ? owedChecks : owed;
     if (passedNow && (told.length === 0 || gateGrew)) {
@@ -285,7 +289,7 @@ export function evaluatePullRequestWatch(
         required.length > 0
           ? unfinished.filter((check) => check.required !== true).map((check) => check.name)
           : [];
-    } else if (settled && owed.length > 0) {
+    } else if (settled && owed.length > 0 && notPassed.length === 0) {
       changes.push({ kind: "checks-passed", count: checks.length, required: false });
       owedChecks = [];
     } else if (gateFailed) {
@@ -308,11 +312,8 @@ export function evaluatePullRequestWatch(
         });
       }
     }
-    // A gate check that skipped or finished neutral never becomes a pass, so say once that the
-    // required checks have not passed rather than leaving the watch silent on a blocking state.
-    const notPassed = required.filter(
-      (check) => check.status === "skipped" || check.status === "neutral",
-    );
+    // Say once that the required checks have not passed rather than leaving the watch silent on
+    // a blocking state.
     const announcing =
       !checksBaseline &&
       awaitingApproval.length === 0 &&
