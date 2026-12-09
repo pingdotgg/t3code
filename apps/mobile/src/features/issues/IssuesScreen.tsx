@@ -11,7 +11,6 @@ import {
   createIssuePageRereader,
   type EnvironmentIssueEntry,
   type HeldIssuePage,
-  type IssueProjectFilter,
 } from "@t3tools/client-runtime/issue-list";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -59,7 +58,7 @@ import {
 import { isSelectedIssueRow, issueParamsKey } from "./issueParams";
 import { IssueListRow } from "./IssueListRow";
 import type { PullRequestFilterMenu } from "../pull-requests/PullRequestListFilters";
-import { issueListFiltersAtom, issueSearchQuery } from "./issueListFilters";
+import { issueListFiltersAtom, issueProjectFilterAtom, issueSearchQuery } from "./issueListFilters";
 import { issueViewMatches, type IssueSavedViewScope } from "./issueSavedViews";
 import { SavedViewsMenu } from "../layout/workspace/SavedViewsMenu";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -144,7 +143,7 @@ export function IssuesScreen(
   const query = tab.searchMode === "resting" ? "" : debouncedQuery;
   const [state, setState] = useState<IssueListState>("open");
   const [involvement, setInvolvement] = useState<IssueInvolvement>("all");
-  const [project, setProject] = useState<IssueProjectFilter | null>(null);
+  const [project, setProject] = useAtom(issueProjectFilterAtom);
   const navigation = useNavigation();
   const [{ labels, assignee }, setFilters] = useAtom(issueListFiltersAtom);
   const { themeAppearance } = useAppearancePreferences();

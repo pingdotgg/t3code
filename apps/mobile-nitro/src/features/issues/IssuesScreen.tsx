@@ -319,16 +319,23 @@ export function IssuesScreen() {
   // The pull-to-refresh spinner follows the reads it started.
   if (pulled && !list.isPending) setPulled(false);
 
-  const [pages, setPages] = useState<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map());
+  const [pagesState, setPagesState] = useState<{
+    readonly generation: number;
+    readonly map: ReadonlyMap<EnvironmentId, HeldIssuePage>;
+    readonly loadingMore: boolean;
+  }>({ generation: 0, map: new Map(), loadingMore: false });
+  const listKey = JSON.stringify(targets);
   // The label and assignee filters change on their picker screen; pages past the head go with them.
   const filtersKey = JSON.stringify([labels, assignee?.login ?? null]);
-  const [pagesFilters, setPagesFilters] = useState(filtersKey);
-  if (pagesFilters !== filtersKey) {
-    setPagesFilters(filtersKey);
-    setPages(new Map());
+  const [pagesScope, setPagesScope] = useState({ filtersKey, listKey });
+  if (pagesScope.filtersKey !== filtersKey || pagesScope.listKey !== listKey) {
+    setPagesScope({ filtersKey, listKey });
+    setPagesState((current) => ({
+      generation: current.generation + 1,
+      map: new Map(),
+      loadingMore: false,
+    }));
   }
-  const [loadingMore, setLoadingMore] = useState(false);
-  const listKey = JSON.stringify(targets);
   const activeListKey = useRef<string | null>(null);
   useLayoutEffect(() => {
     activeListKey.current = listKey;
@@ -337,17 +344,20 @@ export function IssuesScreen() {
     };
   }, [listKey]);
   const held = useMemo(
-    () => holdIssuePages(list.answers, pages, listKey),
-    [list.answers, pages, listKey],
+    () => holdIssuePages(list.answers, pagesState.map, listKey),
+    [list.answers, pagesState.map, listKey],
   );
   const continuable = [...held].filter(([, page]) => Object.keys(page.nextCursors).length > 0);
 
   const loadMore = (retry: boolean) => {
-    if (loadingMore || continuable.length === 0) return;
+    if (pagesState.loadingMore || continuable.length === 0) return;
     // A failed page waits for Try again rather than re-firing on every Load more.
     if (!retry && [...held.values()].some((page) => page.moreFailure)) return;
-    setLoadingMore(true);
     const requestListKey = listKey;
+    const requestGeneration = pagesState.generation;
+    setPagesState((current) =>
+      current.generation === requestGeneration ? { ...current, loadingMore: true } : current,
+    );
     void Promise.all(
       continuable.map(async ([environmentId, page]) => {
         const result = await runAtomCommand(
@@ -368,9 +378,16 @@ export function IssuesScreen() {
         ] as const;
       }),
     ).then((loaded) => {
-      setLoadingMore(false);
       if (activeListKey.current !== requestListKey) return;
-      setPages(new Map([...held, ...loaded]));
+      setPagesState((current) =>
+        current.generation === requestGeneration
+          ? {
+              generation: current.generation,
+              map: new Map([...held, ...loaded]),
+              loadingMore: false,
+            }
+          : current,
+      );
     });
   };
 
@@ -400,7 +417,12 @@ export function IssuesScreen() {
     [environments, held, list, m, project, query, scopedProjects, sort],
   );
 
-  const resetPages = () => setPages(new Map());
+  const resetPages = () =>
+    setPagesState((current) => ({
+      generation: current.generation + 1,
+      map: new Map(),
+      loadingMore: false,
+    }));
   const filterScopes = issueFilterScopes(held, scopedProjects);
   const projectChoices = issueProjectChoices(projects, {
     environmentLabels: new Map(
@@ -614,7 +636,7 @@ export function IssuesScreen() {
               type: "more" as const,
               // Each page mounts a new footer, so one still in view asks for the next.
               key: `more:${model.entries.length}:${model.moreFailure === null ? "" : "error"}`,
-              data: { loading: loadingMore, failure: model.moreFailure },
+              data: { loading: pagesState.loadingMore, failure: model.moreFailure },
             },
           ]
         : []),
