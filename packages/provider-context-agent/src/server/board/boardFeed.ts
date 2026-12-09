@@ -17,6 +17,8 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import * as FiberHandle from "effect/FiberHandle";
+import * as Filter from "effect/Filter";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
@@ -30,7 +32,9 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { normalizeAppUrl } from "../status.ts";
+import { followAgentRun, type LiveAgentRun } from "./agentRun.ts";
 import {
+  cutShort,
   type EngineAgentTranscript,
   type EngineBoard,
   type EngineBoardAgent,
@@ -71,6 +75,8 @@ export interface ContextAgentBoardFeedOptions {
   readonly debounce?: Duration.Input;
   readonly reconnectDelay?: Duration.Input;
   readonly idleTimeToLive?: Duration.Input;
+  /** How long a followed run's events gather before its agent's view goes out again. */
+  readonly runFlushEvery?: Duration.Input;
 }
 
 /** Every topic changed: the stream opened, and anything may have changed while none was open. */
@@ -289,27 +295,59 @@ function boardSnapshot(
   } satisfies ContextAgentBoardSnapshot);
 }
 
+/** One agent's saved conversation as its view shows it, and its run still going, if any. */
+interface AgentView {
+  readonly update: ContextAgentCardAgentUpdate;
+  readonly activeRunId: string | null;
+}
+
+const UNKNOWN_AGENT: AgentView = { update: null, activeRunId: null };
+
 /**
  * One agent's view: null once the app does not know the conversation or the agent, or the agent
  * is not the board's; none until its conversation was read.
  */
-function agentSnapshot(
-  sessionId: string,
-  reads: AgentReads,
-): Option.Option<ContextAgentCardAgentUpdate> {
+function agentView(sessionId: string, reads: AgentReads): Option.Option<AgentView> {
   if (reads.transcript._tag === "unknownSession" || reads.cards._tag === "unknownSession") {
-    return Option.some(null);
+    return Option.some(UNKNOWN_AGENT);
   }
   if (reads.transcript._tag !== "read") return Option.none();
   const transcript = reads.transcript.value;
-  if (transcript === null) return Option.some(null);
+  if (transcript === null) return Option.some(UNKNOWN_AGENT);
   const titles = reads.cards._tag === "read" ? reads.cards.value : new Map<string, string>();
   return Option.some({
-    sessionId,
-    agent: toBoardAgent(transcript.agent, titles),
-    messages: transcript.messages,
-    hasOlder: transcript.hasOlder,
+    update: {
+      sessionId,
+      agent: toBoardAgent(transcript.agent, titles),
+      messages: transcript.messages,
+      hasOlder: transcript.hasOlder,
+    },
+    activeRunId: transcript.activeRunId,
   });
+}
+
+/**
+ * The view with the steps of its running run that are not saved yet after the saved messages. A
+ * saved step has the id of the message the run wrote for it and replaces it; a step with neither
+ * text nor calls yet shows nothing.
+ */
+function withLiveRun(
+  view: AgentView,
+  run: Option.Option<LiveAgentRun>,
+  limit: number,
+): ContextAgentCardAgentUpdate {
+  const update = view.update;
+  if (update === null || Option.isNone(run) || run.value.runId !== view.activeRunId) return update;
+  const saved = new Set(update.messages.map((message) => message.id));
+  const unsaved = run.value.messages
+    .filter(
+      (message) => !saved.has(message.id) && (message.text !== "" || message.tools.length > 0),
+    )
+    .map((message) => ({ ...message, text: cutShort(message.text) }));
+  if (unsaved.length === 0) return update;
+  const messages = [...update.messages, ...unsaved];
+  const kept = messages.slice(-limit);
+  return { ...update, messages: kept, hasOlder: update.hasOlder || kept.length < messages.length };
 }
 
 /** Reads the conversation's change stream and reconnects after it ends; it never fails. */
@@ -526,39 +564,78 @@ export const makeContextAgentBoardFeeds = Effect.fn("makeContextAgentBoardFeeds"
     idleTimeToLive,
   });
   const agents = yield* RcMap.make({
-    lookup: (target: ContextAgentCardAgentTarget) =>
-      Effect.flatMap(
-        RcMap.get(sessions, { appUrl: target.appUrl, sessionId: target.sessionId }),
-        (changes) =>
-          followParts({
-            parts: (topic) => partsOf(AGENT_TOPIC_PARTS, topic),
-            empty: UNREAD_AGENT,
-            read: (parts) =>
-              Effect.map(
-                Effect.all(
-                  {
-                    transcript: read(
-                      "transcript",
-                      parts,
-                      readAgentTranscript(httpClient, target.appUrl, target.sessionId, target),
-                    ),
-                    cards: read(
-                      "cards",
-                      parts,
-                      readCardTitles(httpClient, target.appUrl, target.sessionId),
-                    ),
-                  },
-                  { concurrency: "unbounded" },
+    lookup: Effect.fn("ContextAgentBoardFeeds.followAgent")(function* (
+      target: ContextAgentCardAgentTarget,
+    ) {
+      const changes = yield* RcMap.get(sessions, {
+        appUrl: target.appUrl,
+        sessionId: target.sessionId,
+      });
+      const view = yield* followParts({
+        parts: (topic) => partsOf(AGENT_TOPIC_PARTS, topic),
+        empty: UNREAD_AGENT,
+        read: (parts) =>
+          Effect.map(
+            Effect.all(
+              {
+                transcript: read(
+                  "transcript",
+                  parts,
+                  readAgentTranscript(httpClient, target.appUrl, target.sessionId, target),
                 ),
-                (fetched) =>
-                  (previous: AgentReads): AgentReads => ({
-                    transcript: latestRead(previous.transcript, fetched.transcript),
-                    cards: latestRead(previous.cards, fetched.cards),
-                  }),
+                cards: read(
+                  "cards",
+                  parts,
+                  readCardTitles(httpClient, target.appUrl, target.sessionId),
+                ),
+              },
+              { concurrency: "unbounded" },
+            ),
+            (fetched) =>
+              (previous: AgentReads): AgentReads => ({
+                transcript: latestRead(previous.transcript, fetched.transcript),
+                cards: latestRead(previous.cards, fetched.cards),
+              }),
+          ),
+        build: (reads) => agentView(target.sessionId, reads),
+      })(changes, options);
+      // The run the saved conversation names as still going is followed while anyone views
+      // the agent; a run that ended or gave way to another is dropped.
+      const live = yield* SubscriptionRef.make(Option.none<LiveAgentRun>());
+      const follower = yield* FiberHandle.make();
+      const followRun = (runId: string | null) =>
+        Effect.andThen(
+          runId === null
+            ? FiberHandle.clear(follower)
+            : FiberHandle.run(
+                follower,
+                followAgentRun(
+                  httpClient,
+                  { ...target, runId },
+                  {
+                    ...(options.runFlushEvery === undefined
+                      ? {}
+                      : { flushEvery: options.runFlushEvery }),
+                    ...(options.reconnectDelay === undefined
+                      ? {}
+                      : { reconnectDelay: options.reconnectDelay }),
+                  },
+                ).pipe(Stream.runForEach((run) => SubscriptionRef.set(live, Option.some(run)))),
               ),
-            build: (reads) => agentSnapshot(target.sessionId, reads),
-          })(changes, options),
-      ),
+          SubscriptionRef.set(live, Option.none()),
+        );
+      yield* SubscriptionRef.changes(view.latest).pipe(
+        Stream.filterMap(
+          Filter.fromPredicateOption((shown: Option.Option<AgentView>) =>
+            Option.map(shown, ({ activeRunId }) => activeRunId),
+          ),
+        ),
+        Stream.changes,
+        Stream.runForEach(followRun),
+        Effect.forkScoped,
+      );
+      return { view, live };
+    }),
     idleTimeToLive,
   });
   const boardKey = (target: ContextAgentBoardTarget): ContextAgentBoardTarget => ({
@@ -587,7 +664,10 @@ export const makeContextAgentBoardFeeds = Effect.fn("makeContextAgentBoardFeeds"
             subagentId: target.subagentId,
             limit: target.limit,
           }),
-          latestValues,
+          ({ view, live }) =>
+            Stream.zipLatestWith(latestValues(view), SubscriptionRef.changes(live), (shown, run) =>
+              withLiveRun(shown, run, target.limit),
+            ).pipe(Stream.changes),
         ),
       ),
   } satisfies ContextAgentBoardFeeds;
