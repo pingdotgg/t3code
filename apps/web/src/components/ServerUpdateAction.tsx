@@ -466,7 +466,11 @@ export function OutdatedServerUpdateAction({
       type: "success",
       title: m(msg`${{ serverLabel }} updated`),
       ...(switchedOn
-        ? { description: m(msg`Reconnected on ca-desktop@${{ version: result.value.targetVersion }}.`) }
+        ? {
+            description: m(
+              msg`Reconnected on ca-desktop@${{ version: result.value.targetVersion }}.`,
+            ),
+          }
         : {}),
     });
   };
