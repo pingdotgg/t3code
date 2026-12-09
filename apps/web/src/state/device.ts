@@ -127,7 +127,7 @@ export const deviceDetailAtom = Atom.family((key: DeviceDetailKey) =>
   ),
 );
 
-const readDeviceDetail = (get: Atom.Context, key: DeviceDetailKey) =>
+const readDeviceDetail = (get: Atom.AtomContext, key: DeviceDetailKey) =>
   deviceEnvironment.detail
     .run(get.registry, {
       environmentId: key.environmentId,
