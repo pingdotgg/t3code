@@ -61,6 +61,8 @@ export interface AntigravityAcpRuntimeInput extends Omit<
   /** Conversational sessions only; helpers and probes leave the system prompt untouched. */
   readonly sessionSystemPromptAppend?: string;
   readonly authMethod?: AntigravityAuthMethod;
+  /** Servers the profile's own config already loads; agy keeps a session copy as `<name>_<hash>`. */
+  readonly profileMcpNames?: ReadonlyArray<string>;
 }
 
 function parseAntigravityVersion(version: string | null | undefined) {
@@ -121,9 +123,26 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
   EffectAcpErrors.AcpError,
   SecureRandom.SecureRandom | Scope.Scope
 > {
+  const profileMcpNames = new Set(input.profileMcpNames);
+  const withoutProfileMcp = <Options extends AcpSessionRuntime.AcpSessionActivationOptions>(
+    options: Options,
+  ): Options => {
+    const filter = (servers: ReadonlyArray<EffectAcpSchema.McpServer> | undefined) =>
+      servers?.filter((server) => !("name" in server && profileMcpNames.has(String(server.name))));
+    return {
+      ...options,
+      ...(options.mcpServers === undefined ? {} : { mcpServers: filter(options.mcpServers) }),
+      ...(options.acpMcpServers === undefined
+        ? {}
+        : { acpMcpServers: filter(options.acpMcpServers) }),
+      ...(options.httpMcpServers === undefined
+        ? {}
+        : { httpMcpServers: filter(options.httpMcpServers) }),
+    };
+  };
   const context = yield* Layer.build(
     AcpSessionRuntime.layer({
-      ...input,
+      ...withoutProfileMcp(input),
       authMethodId: input.authMethod ?? "oauth-personal",
       authenticateEagerly: true,
       resumeMethod: "resume",
@@ -155,7 +174,20 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
       ),
     ),
   );
-  return yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(Effect.provide(context));
+  const runtime = yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
+    Effect.provide(context),
+  );
+  if (profileMcpNames.size === 0) return runtime;
+  return {
+    ...runtime,
+    newSession: (options) => runtime.newSession(options && withoutProfileMcp(options)),
+    loadSession: (sessionId, options) =>
+      runtime.loadSession(sessionId, options && withoutProfileMcp(options)),
+    resumeSession: (sessionId, options) =>
+      runtime.resumeSession(sessionId, options && withoutProfileMcp(options)),
+    forkSession: (sessionId, options, meta) =>
+      runtime.forkSession(sessionId, options && withoutProfileMcp(options), meta),
+  };
 });
 
 export function antigravityPermissionMode(runtimeMode: RuntimeMode): string {
