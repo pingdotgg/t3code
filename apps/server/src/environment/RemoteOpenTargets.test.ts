@@ -165,4 +165,22 @@ describe("RemoteOpenTargets", () => {
       expect(targets).toEqual([{ kind: "mdns", host: "bb-1.local", username: "t3-user" }]);
     }),
   );
+
+  // Under WSL2 NAT, <hostname>.local resolves to the Windows host, not the distro.
+  it.effect("does not advertise the mDNS name from inside WSL", () =>
+    Effect.gen(function* () {
+      const targets = yield* resolveTargets({
+        sshd: { ipv4: true, ipv6: true },
+        tailscale: { status: { exitCode: 1, stdout: "" }, prefs: { exitCode: 1, stdout: "" } },
+        hostname: "win-pc",
+        username: "t3-user",
+      }).pipe(
+        Effect.provideService(HostProcess.Environment, {
+          WSL_DISTRO_NAME: "Ubuntu",
+          WSL_INTEROP: "/run/WSL/1_interop",
+        }),
+      );
+      expect(targets.map((target) => target.kind)).not.toContain("mdns");
+    }),
+  );
 });
