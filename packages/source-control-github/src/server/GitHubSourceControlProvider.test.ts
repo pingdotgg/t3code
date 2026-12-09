@@ -527,6 +527,63 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
   });
 });
 
+describe("GitHubSourceControlProvider not-found answers", () => {
+  const remotes = remotesOutput(["origin", "git@github.com:acme/web.git"]);
+  const unresolved = () =>
+    new Response(
+      encodeJson({
+        data: null,
+        errors: [
+          {
+            type: "NOT_FOUND",
+            message: "Could not resolve to a Repository with the name 'acme/web'.",
+          },
+        ],
+      }),
+      { headers: { "content-type": "application/json" } },
+    );
+  const credential = (account?: string) => (host: string) =>
+    Effect.succeed({
+      host,
+      token: Redacted.make("secret-token"),
+      source: "gh" as const,
+      ...(account === undefined ? {} : { account }),
+      fingerprint: `${host}:fingerprint-of-secret`,
+    });
+
+  it.effect("a head lookup names the repository and the account, not a PR number", () => {
+    const { layer } = harness({ remotes, credential: credential("work"), graphql: unresolved });
+    return Effect.gen(function* () {
+      const gh = yield* GitHubSourceControlProvider.make;
+      const lookup = yield* gh
+        .listChangeRequests({ cwd: "/repo", headSelector: "feature", state: "open", limit: 1 })
+        .pipe(Effect.flip, Effect.forkChild);
+      yield* TestClock.adjust("500 millis");
+      const error = yield* Fiber.join(lookup);
+      assert.strictEqual(
+        error.detail,
+        "GitHub could not find the repository acme/web on github.com, or the credential cannot see it. T3 Code used the gh account work for github.com. If another account can see it, pick that account in Settings → Source control & issues.",
+      );
+      // The caller of a head lookup, such as PR creation, passed no number or URL to check.
+      assert.notInclude(error.message, "Pull request not found");
+      assert.notInclude(error.message, "secret");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("a read by number says which account could not see the pull request", () => {
+    const { layer } = harness({ remotes, credential: credential("work"), graphql: unresolved });
+    return Effect.gen(function* () {
+      const gh = yield* GitHubSourceControlProvider.make;
+      const error = yield* gh.getChangeRequest({ cwd: "/repo", reference: "42" }).pipe(Effect.flip);
+      assert.strictEqual(
+        error.detail,
+        "Pull request not found. Check the PR number or URL and try again. T3 Code used the gh account work for github.com. If another account can see it, pick that account in Settings → Source control & issues.",
+      );
+      assert.notInclude(error.message, "secret");
+    }).pipe(Effect.provide(layer));
+  });
+});
+
 describe("GitHubSourceControlProvider.getChangeRequest", () => {
   it.effect("reads a pull request by number, and by URL on its own repository", () => {
     const { layer, graphqlCalls } = harness({
