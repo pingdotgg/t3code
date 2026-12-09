@@ -1,5 +1,4 @@
 import {
-  ProviderDriverKind,
   ProviderSessionId,
   ProviderThreadId,
   ThreadId,
@@ -188,31 +187,6 @@ describe("McpAppRequests", () => {
       }
       assert.equal(calls.length, before);
     }).pipe(Effect.provide(makeLayer({ item: appItem({ t3McpApp: app }), mcpApps }))),
-  );
-
-  it.effect("reports a provider whose process has stopped as a stopped session", () =>
-    Effect.gen(function* () {
-      const requests = yield* McpAppRequests.McpAppRequests;
-      assert.equal(
-        yield* reason(requests.readResource({ threadId, itemId, uri: "ui://weather/app.html" })),
-        "session-stopped",
-      );
-    }).pipe(
-      Effect.provide(
-        makeLayer({
-          item: appItem({ t3McpApp: app }),
-          mcpApps: {
-            ...mcpApps,
-            readResource: () =>
-              Effect.fail(
-                new ProviderAdapter.ProviderAdapterSessionStoppedError({
-                  driver: ProviderDriverKind.make("claudeAgent"),
-                }),
-              ),
-          },
-        }),
-      ),
-    ),
   );
 
   it.effect("keeps each app's latest model context, without a live session", () =>

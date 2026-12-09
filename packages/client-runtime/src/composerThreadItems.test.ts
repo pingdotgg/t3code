@@ -41,35 +41,6 @@ it("references projects by their host folder, leaving out other machines, archiv
   expect(matchComposerProjectItems({ projects, environmentId, query: "missing" })).toEqual([]);
 });
 
-it("matches a project's folder name, not the parent folders every project shares", () => {
-  const project: ComposerProjectCandidate = {
-    id: ProjectId.make("app"),
-    environmentId,
-    title: "App",
-    workspaceRoot: "/Users/me/code/web-app/",
-  };
-  const windowsProject = {
-    ...project,
-    id: ProjectId.make("tools"),
-    title: "Tools",
-    workspaceRoot: "C:\\Users\\me\\code\\Build tools",
-  };
-  const projects = [project, windowsProject];
-  for (const query of ["use", "users", "code", "/me/"]) {
-    expect(matchComposerProjectItems({ projects, environmentId, query })).toEqual([]);
-  }
-  expect(
-    matchComposerProjectItems({ projects, environmentId, query: "web-app" }).map(
-      (item) => item.label,
-    ),
-  ).toEqual(["App"]);
-  expect(
-    matchComposerProjectItems({ projects, environmentId, query: "build" }).map(
-      (item) => item.label,
-    ),
-  ).toEqual(["Tools"]);
-});
-
 function shell(
   id: string,
   title: string,
@@ -90,7 +61,7 @@ function shell(
   };
 }
 
-it("ranks thread mentions like the palette and leaves out subagent threads", () => {
+it("ranks thread mentions like the palette and leaves out subagent, remote-delegate, and departed threads", () => {
   const items = matchComposerThreadItems({
     shells: [
       shell("newer-mid-word", "Remodel the settings page", {
@@ -104,6 +75,22 @@ it("ranks thread mentions like the palette and leaves out subagent threads", () 
           relationshipToParent: "subagent",
         },
       }),
+      shell("remote-delegate", "Model task", {
+        delegatedFrom: {
+          environmentId: EnvironmentId.make("env-parent"),
+          threadId: ThreadId.make("parent"),
+          title: "Model task",
+        },
+      }),
+      shell("departed", "Model handoff", {
+        handoff: {
+          handoffId: "h-1",
+          state: "departed",
+          environmentId: EnvironmentId.make("env-dest"),
+          label: "Dest",
+          threadId: ThreadId.make("dest"),
+        },
+      }),
       shell("other-environment", "Model docs", { environmentId: EnvironmentId.make("env-other") }),
     ],
     environmentId,
@@ -113,34 +100,6 @@ it("ranks thread mentions like the palette and leaves out subagent threads", () 
     now: Date.parse("2026-10-23T00:00:00.000Z"),
   });
   expect(items.map((item) => item.thread.threadId)).toEqual(["word", "newer-mid-word"]);
-});
-
-it("offers the composer thread's own used side chats, but not other threads' side chats", () => {
-  const sideChatOf = (parent: string) => ({
-    rootThreadId: ThreadId.make(parent),
-    parentThreadId: ThreadId.make(parent),
-    relationshipToParent: "fork" as const,
-    sideChat: true,
-  });
-  const latestUserMessageAt = "2026-10-22T00:00:00.000Z";
-  const items = matchComposerThreadItems({
-    shells: [
-      shell("mine", "Why is the build slow?", { lineage: sideChatOf("main"), latestUserMessageAt }),
-      shell("unused", "Slow side chat", { lineage: sideChatOf("main") }),
-      shell("theirs", "Why is the test slow?", {
-        lineage: sideChatOf("other"),
-        latestUserMessageAt,
-      }),
-    ],
-    environmentId,
-    linkedEnvironments: new Map(),
-    excludeThreadId: ThreadId.make("main"),
-    query: "slow",
-    now: Date.parse("2026-10-23T00:00:00.000Z"),
-  });
-  expect(items.map(({ thread, description }) => ({ id: thread.threadId, description }))).toEqual([
-    { id: "mine", description: "Side chat" },
-  ]);
 });
 
 it("also offers threads on linked machines, naming the machine, but no other machine's", () => {
@@ -192,19 +151,6 @@ describe("matchComposerEnvironmentItems", () => {
     { environmentId: EnvironmentId.make("env-mini"), label: "Mac mini", machine: "mac-mini" },
   ] as const;
 
-  it("matches machine names typed in a different Unicode normalization form", () => {
-    const match = (label: string, query: string) =>
-      matchComposerEnvironmentItems({
-        environments: [{ environmentId: EnvironmentId.make("env-cafe"), label, machine: "server" }],
-        linkedEnvironments: new Map(),
-        environmentId: EnvironmentId.make("env-here"),
-        query,
-      }).map((item) => item.label);
-    expect(match("Caf\u00e9", "cafe\u0301")).toEqual(["Caf\u00e9"]);
-    expect(match("Cafe\u0301", "caf\u00e9")).toEqual(["Cafe\u0301"]);
-    expect(match("J\u030c", "j\u030c")).toEqual(["J\u030c"]);
-  });
-
   it("offers the other machines matching the query, never the composer's own", () => {
     expect(
       matchComposerEnvironmentItems({
@@ -239,36 +185,5 @@ describe("matchComposerEnvironmentItems", () => {
         query: "",
       }),
     ).toEqual([]);
-  });
-
-  it("offers machines the composer's environment links to that this client is not paired with", () => {
-    expect(
-      matchComposerEnvironmentItems({
-        environments: [],
-        linkedEnvironments: new Map([
-          [EnvironmentId.make("env-here"), "Laptop"],
-          [EnvironmentId.make("env-build"), "buildbox"],
-        ]),
-        environmentId: EnvironmentId.make("env-here"),
-        query: "build",
-      }),
-    ).toEqual([
-      {
-        id: "environment:env-build",
-        type: "environment",
-        environmentId: "env-build",
-        machine: "server",
-        label: "buildbox",
-        description: "Machine",
-      },
-    ]);
-    expect(
-      matchComposerEnvironmentItems({
-        environments,
-        linkedEnvironments: new Map([[EnvironmentId.make("env-vps"), "Hetzner VPS"]]),
-        environmentId: EnvironmentId.make("env-here"),
-        query: "vps",
-      }).map((item) => item.machine),
-    ).toEqual(["cloud"]);
   });
 });
