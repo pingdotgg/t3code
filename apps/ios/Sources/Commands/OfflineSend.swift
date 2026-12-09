@@ -2,7 +2,7 @@ import Foundation
 
 struct OfflineSend: Codable, Equatable, Sendable {
     let environmentID: String
-    let attempt: PendingSend
+    var attempt: PendingSend
     let projectID: String
     let directory: String
     let branch: String?
@@ -10,6 +10,7 @@ struct OfflineSend: Codable, Equatable, Sendable {
     let previous: ChatSelection?
     var launchDraft: String?
     var cachedModelFingerprint: Data?
+    var followsAcceptedSelection: Bool?
     var paused = false
 
     var key: String { launchDraft ?? environmentID + "/thread/" + attempt.threadID }
@@ -36,11 +37,17 @@ struct OfflineSend: Codable, Equatable, Sendable {
                     selection: self.selection, previous: selection, paused: paused)
     }
 
+    func requiresHostUpdate(_ catalog: ProviderCatalog) -> Bool {
+        if launchDraft == nil { return !catalog.supportsGuardedReplies }
+        return attempt.workspace?["expectedBranch"].string != nil && !catalog.supportsRootBranchCheck
+    }
+
     func accepts(project: Project, catalog: ProviderCatalog) -> Bool {
         guard !paused, project.id == projectID, project.raw["archivedAt"] == .null,
               let provider = catalog.providers.first(where: { $0.id == selection.instanceId }),
               !provider.checkingModels, provider.allowsLaunch(selection) else { return false }
         if launchDraft != nil {
+            if requiresHostUpdate(catalog) { return false }
             return project.workspaceRoot.utf8.elementsEqual(directory.utf8) &&
                 !project.isScratch(root: catalog.scratchWorkspaceRoot) && !attempt.message.freshContext
         }
@@ -57,12 +64,30 @@ struct OfflineSend: Codable, Equatable, Sendable {
               detail.pendingRequests.isEmpty, !thread.needsAttention,
               let model = thread.modelSelection, thread.runtimeMode == previous.runtimeMode,
               thread.interactionMode == previous.interactionMode,
+              thread.runtimeMode == selection.runtimeMode, thread.interactionMode == selection.interactionMode,
               let live = catalog.selection(modelSelection: model, runtimeMode: thread.runtimeMode,
                                            interactionMode: thread.interactionMode) else { return nil }
+        // An accepted message may start immediately or wait behind an active run.
+        // Only the first case changes the thread's model before the next send.
+        if followsAcceptedSelection == true, live == selection { return selection }
         guard let cachedModelFingerprint else { return live == previous ? selection : nil }
         guard OfflineModel.digest(live) == cachedModelFingerprint else { return nil }
         if selection != previous { return selection }
         return catalog.providers.first { $0.id == live.instanceId }?.allowsLaunch(live) == true ? live : nil
+    }
+
+    func command(for thread: ThreadSummary, choice: ChatSelection, attachments: [JSON]) -> JSON {
+        let message = attempt.message
+        let turn = ChatTurn(messageID: attempt.messageID, text: message.text.trimmingCharacters(in: .whitespacesAndNewlines),
+                            selection: choice, attachments: attachments)
+        var command = turn.dispatch(threadID: thread.id, delivery: .queue, freshContext: message.freshContext)
+        command["expectedThread"] = [
+            "projectId": .string(thread.projectId), "branch": thread.branch.map(JSON.string) ?? .null,
+            "worktreePath": thread.worktreePath.map(JSON.string) ?? .null,
+            "runtimeMode": .string(thread.runtimeMode), "interactionMode": .string(thread.interactionMode),
+            "modelSelection": thread.modelSelection ?? .null
+        ]
+        return command
     }
 }
 
@@ -189,7 +214,7 @@ extension WorkspaceController {
         func validate(_ detail: ThreadDetail) throws -> ChatSelection {
             try Task.checkCancellation()
             guard self.socketID == socketID, canOperate, catalogReady,
-                  let project = project(reply.projectID), let catalog,
+                  let project = project(reply.projectID), let catalog, !reply.requiresHostUpdate(catalog),
                   let choice = reply.resolvedSelection(detail, project: project, catalog: catalog.forProject(project)),
                   ComposerDrafts.readIfValid(reply.key)?.queue.first == reply else { throw WorkspaceError.unavailable }
             return choice
@@ -215,10 +240,16 @@ extension WorkspaceController {
                 }
                 throw error
             }
-            let commands = ChatCommands(rpc: rpc, subscription: subscription)
-            try await commands.send(thread: current.thread, text: message.text.trimmingCharacters(in: .whitespacesAndNewlines),
-                                    selection: choice, attachments: files, delivery: .queue,
-                                    freshContext: message.freshContext, messageID: reply.attempt.messageID)
+            // A queued reply must never update modes in separate, unguarded calls.
+            let payload = reply.command(for: current.thread, choice: choice, attachments: files)
+            do {
+                _ = try await rpc.call("orchestration.dispatchCommand", payload, whileActive: subscription)
+            } catch let error as RPCError where error.detail["rejected"] == true &&
+                error.detail["commandId"].string == reply.attempt.messageID &&
+                error.detail["commandType"] == "message.dispatch" {
+                ComposerViewController.transition(reply, to: .rejected)
+                return
+            }
             ComposerViewController.transition(reply, to: .sent)
             return
         }

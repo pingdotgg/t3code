@@ -46,6 +46,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
     }
     var pendingSend: PendingSend? { draft.pendingSend }
     var queuedForDelivery: Bool { !draft.queue.isEmpty }
+    var editingQueuedRunID: String? { draft.edit?.runID }
 
     private var target: (id: String, rpc: RPCClient)?
     // An import can span a new thread's first send, which changes its storage key.
@@ -171,7 +172,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         _ = Self.promote(draft, from: oldID, to: draftID)
     }
 
-    enum DeliveryState { case review, sending, checking, sent, unconfirmed, retry }
+    enum DeliveryState { case review, sending, checking, sent, unconfirmed, retry, rejected }
 
     // Keep the message and its ID together on disk until the host confirms receipt.
     private static var delivering = Set<String>()
@@ -183,7 +184,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
     static func transition(_ reply: OfflineSend, to state: DeliveryState, created: ThreadSummary? = nil) -> Bool {
         let key = reply.key
         let attempt = reply.attempt
-        if state == .sent || state == .unconfirmed || state == .retry {
+        if state == .sent || state == .unconfirmed || state == .retry || state == .rejected {
             guard delivering.remove(attempt.messageID) != nil else { return false }
         }
         guard var value = ComposerDrafts.readIfValid(key), value.queue.first == reply else { return false }
@@ -198,11 +199,13 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
             }
         case .checking:
             guard value.pendingSend == attempt, delivering.insert(attempt.messageID).inserted else { return false }
-        case .unconfirmed, .retry, .sent:
+        case .unconfirmed, .retry, .rejected, .sent:
             guard value.pendingSend == attempt else { return false }
-            if state == .retry {
+            if state == .retry || state == .rejected {
                 value.pendingSend = nil
                 value.queue[0].paused = true
+                // Only a definitive refusal consumes the ID. A lost response must reuse it.
+                if state == .rejected { value.queue[0].attempt.messageID = UUID().uuidString }
             } else if state == .sent {
                 guard (reply.launchDraft == nil && created == nil) ||
                     (reply.launchDraft != nil && created?.id == attempt.threadID && created?.projectId == reply.projectID &&
@@ -215,6 +218,8 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
                         defer { previous = next.selection }
                         return next.asReply(to: created, after: previous)
                     }
+                } else if reply.selection != reply.previous, value.queue.first?.selection == reply.selection {
+                    value.queue[0].followsAcceptedSelection = true
                 }
                 if !value.hasContent && value.queue.isEmpty {
                     value.modelHint = nil
@@ -355,7 +360,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
             return [check]
         }
         var items: [UIMenuElement] = []
-        if first.paused {
+        if first.paused, !needsHostUpdate(first) {
             items.append(UIAction(title: String(localized: "Try again"), image: UIImage(systemName: "arrow.clockwise"),
                                   attributes: enabled ? [] : .disabled) { [weak self] _ in
                 guard let self, let key = draftKey, draft.queue.first == first, ComposerDrafts.readIfValid(key) == draft else { return }
@@ -376,6 +381,11 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         return items
     }
 
+    private func needsHostUpdate(_ send: OfflineSend) -> Bool {
+        guard catalogReady, let catalog else { return false }
+        return send.requiresHostUpdate(catalog)
+    }
+
     private func updateOfflineButton(problem: String?) {
         let title: String
         let symbol: String
@@ -384,7 +394,11 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
             warning = first.paused || (draft.pendingSend != nil && !deliveringMessage)
             if deliveringMessage { title = String(localized: "Sending…") }
             else if draft.pendingSend != nil { title = String(localized: "Send unconfirmed · Check send") }
+            else if first.paused && needsHostUpdate(first) { title = String(localized: "Update the host to send queued messages.") }
             else if first.paused { title = String(localized: "Not sent · Review message") }
+            else if catalogReady, catalog?.providers.first(where: { $0.id == first.selection.instanceId })?.checkingModels == true {
+                title = String(localized: "Checking model…")
+            }
             else if draft.queue.count > 1 { title = String(localized: "\(draft.queue.count) messages queued") }
             else { title = String(localized: "Queued · \(first.preview)") }
             symbol = warning ? "exclamationmark.triangle" : "clock"

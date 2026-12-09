@@ -24,7 +24,7 @@ final class NewConversationTests: XCTestCase {
 
     func testSameCheckoutUsesTheFolderEvenWhenTheProjectDefaultsToNewWorktrees() {
         var thread = ThreadSummary(id: "t", projectId: "p", title: "Source", branch: "main")
-        XCTAssertEqual(thread.checkout, ["type": "root"])
+        XCTAssertEqual(thread.checkout, ["type": "root", "expectedBranch": "main"])
         thread.worktreePath = "/work/topic"
         thread.branch = "topic"
         XCTAssertEqual(thread.checkout, ["type": "existing_worktree", "worktreePath": "/work/topic", "branch": "topic"])

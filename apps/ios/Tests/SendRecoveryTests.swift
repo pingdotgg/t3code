@@ -74,6 +74,37 @@ final class SendRecoveryTests: XCTestCase {
     }
 
     @MainActor
+    func testOnlyAConfirmedRejectionGivesAnOfflineReplyANewID() throws {
+        let environment = UUID().uuidString
+        defer { ComposerDrafts.remove(environmentID: environment) }
+        let selection = ChatSelection(instanceId: "mac", model: "swift")
+        let message = ComposerDraft(text: "Check the patch").message
+        let attempt = PendingSend(threadID: "t", workspace: nil, message: message)
+        var reply = OfflineSend(environmentID: environment, attempt: attempt, projectID: "p",
+                                directory: "/work", branch: nil, selection: selection, previous: selection)
+        var draft = ComposerDraft(text: "Keep typing")
+        draft.queue = [reply]
+        ComposerDrafts.save(draft, for: reply.key)
+        XCTAssertTrue(ComposerViewController.transition(reply, to: .sending))
+        XCTAssertTrue(ComposerViewController.transition(reply, to: .unconfirmed))
+        XCTAssertTrue(ComposerViewController.transition(reply, to: .checking))
+        XCTAssertTrue(ComposerViewController.transition(reply, to: .retry))
+        draft = ComposerDrafts.read(reply.key)
+        XCTAssertEqual(draft.queue.first?.attempt, attempt)
+        draft.queue[0].paused = false
+        ComposerDrafts.save(draft, for: reply.key)
+        XCTAssertTrue(ComposerViewController.transition(reply, to: .sending))
+        XCTAssertTrue(ComposerViewController.transition(reply, to: .rejected))
+        let saved = ComposerDrafts.read(reply.key)
+        reply = try XCTUnwrap(saved.queue.first)
+        XCTAssertTrue(reply.paused)
+        XCTAssertNotEqual(reply.attempt.messageID, attempt.messageID)
+        XCTAssertEqual(reply.attempt.message, message)
+        XCTAssertEqual(saved.text, draft.text)
+        XCTAssertNil(saved.pendingSend)
+    }
+
+    @MainActor
     func testOfflineLaunchMovesFollowUpsInOrderAndProtectsAnUnconfirmedMessage() throws {
         let environment = UUID().uuidString
         defer { ComposerDrafts.remove(environmentID: environment) }

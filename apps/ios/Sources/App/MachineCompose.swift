@@ -87,7 +87,7 @@ final class MachineCompose: UITableViewController {
         }
     }
 
-    private let copying: (source: WorkspaceController, draft: SavedDraft)?
+    private let copying: (source: WorkspaceController, draft: SavedDraft, index: Int)?
     var isCopying: Bool { copying != nil }
     private let activate: (String, @escaping (WorkspaceController) -> Void) -> Void
     private var machines: [WorkspaceController] = []
@@ -96,7 +96,7 @@ final class MachineCompose: UITableViewController {
     private var visible: [Section] = []
     private let search = NavigationSearchField()
 
-    init(machines: [WorkspaceController], copying: (source: WorkspaceController, draft: SavedDraft)? = nil,
+    init(machines: [WorkspaceController], copying: (source: WorkspaceController, draft: SavedDraft, index: Int)? = nil,
          activate: @escaping (String, @escaping (WorkspaceController) -> Void) -> Void) {
         self.copying = copying
         self.activate = activate
@@ -180,8 +180,12 @@ final class MachineCompose: UITableViewController {
         let id = section.machine.id
         if let copying {
             tableView.deselectRow(at: path, animated: true)
-            guard case .project(let project) = target, let machine = machines.first(where: { $0.environment.id == id }),
-                  let nav = navigationController, nav.view.isUserInteractionEnabled else { return }
+            guard case .project(let projectID) = target, let nav = navigationController, nav.view.isUserInteractionEnabled else { return }
+            guard let machine = machines.first(where: { $0.environment.id == id }),
+                  let project = machine.draftProject(projectID) else {
+                reportFailure(ComposerProblem("This item is no longer available."))
+                return
+            }
             nav.isModalInPresentation = true
             nav.view.isUserInteractionEnabled = false
             let cell = tableView.cellForRow(at: path)
@@ -194,9 +198,11 @@ final class MachineCompose: UITableViewController {
                     nav.isModalInPresentation = false
                     nav.view.isUserInteractionEnabled = true
                 }
-                let draft = try await copying.draft.copy(from: copying.source, to: machine, projectID: project)
+                let draft = try await copying.draft.copy(messageAt: copying.index, from: copying.source, to: machine, project: project)
                 nav.presentingViewController?.dismiss(animated: true) { [activate = self.activate] in
-                    activate(id) { $0.openDraft(draft) }
+                    activate(id) { destination in
+                        if destination === machine { destination.openDraft(draft) }
+                    }
                 }
             }
             return
@@ -235,7 +241,7 @@ final class MachineCompose: UITableViewController {
         guard case .draft(let id) = section.rows[path.row].target,
               let workspace = machines.first(where: { $0.environment.id == section.machine.id }),
               let draft = SavedDraft.read(id, environmentID: section.machine.id),
-              draft.canDiscard(open: workspace.openDraftIDs) else { return nil }
+              draft.queuedCount == 0, draft.canDiscard(open: workspace.openDraftIDs) else { return nil }
         let discard = UIContextualAction(style: .normal, title: String(localized: "Discard")) { [weak self, weak workspace] _, _, done in
             done(true)
             guard let self, let workspace else { return }

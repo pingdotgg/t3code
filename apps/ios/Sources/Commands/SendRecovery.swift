@@ -11,7 +11,7 @@ struct PendingSend: Codable, Equatable, Sendable {
         summary.modelSelection = selection.modelSelection
         summary.runtimeMode = selection.runtimeMode
         summary.interactionMode = selection.interactionMode
-        summary.branch = workspace?["branch"].string
+        summary.branch = workspace?["expectedBranch"].string ?? workspace?["branch"].string
         summary.worktreePath = workspace?["worktreePath"].string
         summary.isRunning = true
         return summary
@@ -58,24 +58,34 @@ extension ChatCommands {
     }
 
     static func validateWorkspace(_ workspace: JSON, project: Project, listRefs: (JSON) async throws -> JSON) async throws -> JSON {
-        if workspace["type"] == "root" { return workspace }
         let unavailable = ComposerProblem("This workspace is no longer available. Choose a workspace before sending.")
-        let existing = workspace["type"] == "existing_worktree"
-        let ref = workspace[existing ? "branch" : "baseRef"].string
-        guard existing || (workspace["type"] == "worktree" && ref != nil) else { throw unavailable }
+        let kind = workspace["type"].string
+        let ref: String?
+        switch kind {
+        case "root":
+            if workspace["expectedBranch"] == .null { return workspace }
+            ref = workspace["expectedBranch"].string
+        case "existing_worktree": ref = workspace["branch"].string
+        case "worktree": ref = workspace["baseRef"].string
+        default: throw unavailable
+        }
+        guard kind == "existing_worktree" || ref != nil else { throw unavailable }
         var input: JSON = [
             "cwd": .string(project.workspaceRoot), "includeMatchingRemoteRefs": true, "refresh": true
         ]
         if let ref { input["query"] = .string(ref) }
         while true {
             let page = try await listRefs(input)
-            if !existing, ref == "HEAD", page["isRepo"] == true || project.raw["trackedFolders"].array?.isEmpty == false {
+            if kind == "worktree", ref == "HEAD",
+               page["isRepo"] == true || project.raw["trackedFolders"].array?.isEmpty == false {
                 return workspace
             }
             guard page["isRepo"] == true else { throw unavailable }
             for branch in page["refs"].array ?? [] {
-                if let ref, branch["name"].string != ref { continue }
-                if existing {
+                if let ref, branch["name"].string?.utf8.elementsEqual(ref.utf8) != true { continue }
+                if kind == "root" {
+                    if branch["current"] == true && branch["isRemote"] != true { return workspace }
+                } else if kind == "existing_worktree" {
                     if let path = workspace["worktreePath"].string, branch["worktreePath"].string == path { return workspace }
                 } else if workspace["startFromOrigin"] != true || branch["isRemote"] == true || page["hasPrimaryRemote"] == true {
                     return workspace

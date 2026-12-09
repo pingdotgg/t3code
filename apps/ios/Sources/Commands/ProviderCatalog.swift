@@ -84,6 +84,9 @@ struct ProviderCatalog: Equatable, Sendable {
     let maxFileUploadBytes: Int?
     let supportsTriage: Bool
     let supportsGuardedTriage: Bool
+    let supportsGuardedReplies: Bool
+    let supportsRootBranchCheck: Bool
+    let supportsProjectFromScratch: Bool
     let supportsForceStop: Bool
     let supportsIssueLinkedThreads: Bool
     let supportsFreshContext: Bool
@@ -104,6 +107,9 @@ struct ProviderCatalog: Equatable, Sendable {
         maxFileUploadBytes = capabilities["fileAttachments"]["maxUploadBytes"].int
         supportsTriage = capabilities["triage"].bool == true
         supportsGuardedTriage = capabilities["threadTriagePrecondition"].bool == true
+        supportsGuardedReplies = capabilities["messageDispatchPrecondition"].bool == true
+        supportsRootBranchCheck = capabilities["rootBranchPrecondition"].bool == true
+        supportsProjectFromScratch = capabilities["threadProjectFromScratch"].bool == true
         supportsForceStop = capabilities["threadForceStop"].bool == true
         supportsIssueLinkedThreads = capabilities["issueLinkedThreads"].bool == true
         supportsFreshContext = capabilities["freshContext"].bool == true

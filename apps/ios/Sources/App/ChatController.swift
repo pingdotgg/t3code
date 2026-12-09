@@ -948,7 +948,7 @@ final class ChatController: UIViewController {
         guard canOperate, !composer.queuedForDelivery else { return }
         let useWorktree = workspace?.catalog?.prefersWorktree(for: project) == true
         let selection: JSON = selectedWorkspace ?? ["type": useWorktree ? "worktree" : "root"]
-        let picker = NewWorkspacePicker(rpc: rpc, project: project, selection: selection) { [weak self] in
+        let picker = NewWorkspacePicker(rpc: rpc, project: project, selection: selection, pinCurrentBranch: true) { [weak self] in
             guard let self, canOperate, !composer.queuedForDelivery else { return }
             selectedWorkspace = $0
         }

@@ -4,6 +4,7 @@ final class NewWorkspacePicker: UITableViewController, UISearchBarDelegate {
     private let rpc: RPCClient
     private let project: Project
     private let selection: JSON
+    private let pinCurrentBranch: Bool
     private let onSelect: (JSON) -> Void
     private let search = UISearchBar()
     private var request: Task<Void, Never>?
@@ -15,10 +16,12 @@ final class NewWorkspacePicker: UITableViewController, UISearchBarDelegate {
     private var error: String?
     private var loading = false
 
-    init(rpc: RPCClient, project: Project, selection: JSON = ["type": "root"], onSelect: @escaping (JSON) -> Void) {
+    init(rpc: RPCClient, project: Project, selection: JSON = ["type": "root"], pinCurrentBranch: Bool = false,
+         onSelect: @escaping (JSON) -> Void) {
         self.rpc = rpc
         self.project = project
         self.selection = selection
+        self.pinCurrentBranch = pinCurrentBranch
         self.onSelect = onSelect
         super.init(style: .insetGrouped)
     }
@@ -35,7 +38,7 @@ final class NewWorkspacePicker: UITableViewController, UISearchBarDelegate {
         case "worktree":
             let base = workspace["baseRef"].string ?? "HEAD"
             return workspace["branch"].string ?? String(localized: "New from \(base)")
-        default: return String(localized: "Current checkout")
+        default: return workspace["expectedBranch"].string ?? String(localized: "Current checkout")
         }
     }
 
@@ -132,7 +135,10 @@ final class NewWorkspacePicker: UITableViewController, UISearchBarDelegate {
             content.text = String(localized: "Current checkout")
             content.secondaryText = currentBranch ?? project.workspaceRoot
             content.image = UIImage(systemName: "folder")
-            if selection["type"] == "root" { cell.accessoryType = .checkmark }
+            if selection["type"] == "root",
+               selection["expectedBranch"].string.map({ currentBranch?.utf8.elementsEqual($0.utf8) == true }) ?? true {
+                cell.accessoryType = .checkmark
+            }
         case 0:
             let ref = checkouts[indexPath.row - 1]
             content.text = ref["name"].string
@@ -169,7 +175,9 @@ final class NewWorkspacePicker: UITableViewController, UISearchBarDelegate {
         tableView.deselectRow(at: indexPath, animated: true)
         switch indexPath.section {
         case 0 where indexPath.row == 0:
-            choose(["type": "root"])
+            var checkout: JSON = ["type": "root"]
+            if pinCurrentBranch, let currentBranch { checkout["expectedBranch"] = .string(currentBranch) }
+            choose(checkout)
         case 0:
             let ref = checkouts[indexPath.row - 1]
             choose(["type": "existing_worktree", "worktreePath": ref["worktreePath"], "branch": ref["name"]])
