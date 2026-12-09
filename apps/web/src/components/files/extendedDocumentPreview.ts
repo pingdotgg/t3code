@@ -1038,7 +1038,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
             255: "ibm866",
           } as Record<number, string>
         )[arg];
-        if (label) fonts.set(state.font, new TextDecoder(label));
+        if (label) fonts.set(state.font, new TextDecoder(label, { ignoreBOM: true }));
       } else if (word === "fontfile") state.fontFile = true;
       else if (word === "upr") {
         const body = unicodeBody(i);
