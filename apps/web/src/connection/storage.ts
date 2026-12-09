@@ -92,6 +92,8 @@ const isQueryBatch = Schema.is(Schema.Struct({ rows: Schema.Number, bytes: Schem
 const ConnectionCatalogDocumentJson = Schema.fromJsonString(ConnectionCatalogDocument);
 const decodeConnectionCatalogDocument = Schema.decodeUnknownEffect(ConnectionCatalogDocumentJson);
 const encodeConnectionCatalogDocument = Schema.encodeEffect(ConnectionCatalogDocumentJson);
+const decodeConnectionCatalogDocumentSync = Schema.decodeUnknownSync(ConnectionCatalogDocumentJson);
+const encodeConnectionCatalogDocumentSync = Schema.encodeSync(ConnectionCatalogDocumentJson);
 const decodeStoredShellSnapshot = Schema.decodeUnknownEffect(StoredShellSnapshotJson);
 const decodeStoredThreadSnapshot = Schema.decodeUnknownEffect(StoredThreadSnapshotJson);
 const decodeStoredServerConfig = Schema.decodeUnknownEffect(StoredServerConfigJson);
@@ -470,6 +472,40 @@ function saveQueryOnConnection(
   }).pipe(Effect.withSpan("web.connectionStorage.saveQuery"));
 }
 
+function updateCatalogOnConnection(
+  database: IDBDatabase,
+  transform: (raw: string | null) => string,
+) {
+  return Effect.callback<void, ConnectionTransientError>((resume) => {
+    try {
+      const transaction = database.transaction(CATALOG_STORE_NAME, "readwrite");
+      transaction.addEventListener("abort", () => {
+        resume(
+          Effect.fail(
+            catalogError("write", transaction.error ?? m(msg("Unknown IndexedDB write error"))),
+          ),
+        );
+      });
+      transaction.addEventListener("complete", () => {
+        resume(Effect.void);
+      });
+      const store = transaction.objectStore(CATALOG_STORE_NAME);
+      const request = store.get(CATALOG_KEY);
+      request.addEventListener("success", () => {
+        try {
+          const raw: unknown = request.result;
+          store.put(transform(typeof raw === "string" ? raw : null), CATALOG_KEY);
+        } catch (cause) {
+          resume(Effect.fail(catalogError("write", cause)));
+          transaction.abort();
+        }
+      });
+    } catch (cause) {
+      resume(Effect.fail(catalogError("write", cause)));
+    }
+  }).pipe(Effect.withSpan("web.connectionStorage.updateCatalog"));
+}
+
 function readDatabaseValue(database: DatabaseHandle, storeName: string, key: IDBValidKey) {
   return withDatabase(database, (opened) => readDatabaseValueOnConnection(opened, storeName, key));
 }
@@ -538,6 +574,10 @@ export interface CatalogBackend {
     sshTunnelClaim?: string,
   ) => Effect.Effect<void, ConnectionTransientError>;
   readonly quarantine?: (raw: string) => Effect.Effect<void, ConnectionTransientError>;
+  /** Reads and writes the stored document in one transaction, so no other tab writes between. */
+  readonly update?: (
+    transform: (raw: string | null) => string,
+  ) => Effect.Effect<void, ConnectionTransientError>;
 }
 
 function makeCatalogBackend(database: DatabaseHandle): CatalogBackend {
@@ -572,6 +612,8 @@ function makeCatalogBackend(database: DatabaseHandle): CatalogBackend {
       Effect.map((value) => (typeof value === "string" ? value : null)),
     ),
     write: (raw) => writeDatabaseValue(database, CATALOG_STORE_NAME, CATALOG_KEY, raw),
+    update: (transform) =>
+      withDatabase(database, (opened) => updateCatalogOnConnection(opened, transform)),
     quarantine: (raw) =>
       writeDatabaseValue(database, CATALOG_STORE_NAME, `${CATALOG_KEY}:corrupt:${Date.now()}`, raw),
   };
@@ -585,30 +627,6 @@ interface CatalogStore {
     transform: (catalog: ConnectionCatalogDocumentType) => ConnectionCatalogDocumentType,
     sshTunnelClaim?: string,
   ) => Effect.Effect<void, ConnectionTransientError>;
-}
-
-const CATALOG_LOCK_NAME = "t3code:connection-catalog";
-
-// Tabs and windows share the stored catalog, so overlapping read-modify-writes would drop one
-// tab's change unless they take turns.
-function withCrossTabCatalogLock<A, E>(effect: Effect.Effect<A, E>) {
-  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
-  if (locks === undefined) return effect;
-  const acquire = Effect.callback<() => void>((resume) => {
-    let release = () => {};
-    const held = new Promise<void>((resolve) => (release = resolve));
-    locks
-      .request(CATALOG_LOCK_NAME, () => {
-        resume(Effect.succeed(release));
-        return held;
-      })
-      .catch(() => resume(Effect.succeed(release)));
-  });
-  return Effect.acquireUseRelease(
-    acquire,
-    () => effect,
-    (release) => Effect.sync(release),
-  );
 }
 
 export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStore")(function* (
@@ -664,13 +682,27 @@ export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStor
   const update: CatalogStore["update"] = Effect.fn("web.connectionStorage.updateCatalog")(
     function* (transform, sshTunnelClaim) {
       yield* lock.withPermits(1)(
-        withCrossTabCatalogLock(
-          Effect.gen(function* () {
+        Effect.gen(function* () {
+          const atomicUpdate = backend.update;
+          if (atomicUpdate === undefined) {
             const next = transform(yield* loadUnlocked(true));
             yield* backend.write(yield* encodeCatalog(next), sshTunnelClaim);
             yield* Ref.set(state, Option.some(next));
-          }),
-        ),
+            return;
+          }
+          // Recovers a corrupt document before the transaction, which can only decode.
+          yield* loadUnlocked();
+          let next = EMPTY_CONNECTION_CATALOG_DOCUMENT;
+          yield* atomicUpdate((raw) => {
+            next = transform(
+              raw === null || raw.trim() === ""
+                ? EMPTY_CONNECTION_CATALOG_DOCUMENT
+                : decodeConnectionCatalogDocumentSync(raw),
+            );
+            return encodeConnectionCatalogDocumentSync(next);
+          });
+          yield* Ref.set(state, Option.some(next));
+        }),
       );
     },
   );
