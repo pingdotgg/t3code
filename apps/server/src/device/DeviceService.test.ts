@@ -734,6 +734,26 @@ it.effect.each([
   }),
 );
 
+it.effect("stops the emulator its failed boot left running", () =>
+  Effect.gen(function* () {
+    // The hub reports this when its wait for adb fails while the emulator it spawned keeps running.
+    const { service, requests } = yield* fixture(Effect.void, {
+      error: "Failed while waiting for Pixel_API_35 to come online",
+      errors: [{ message: "[android-utils] Failed to run `avdmanager list avd`:" }],
+    });
+    yield* service.configure({ enabled: true });
+    const error = yield* service
+      .open({
+        threadId: ThreadId.make("boot-left-running"),
+        deviceId: "Pixel_API_35",
+        platform: "android",
+      })
+      .pipe(Effect.flip);
+    expect(error._tag).toBe("DeviceBootError");
+    expect(requests.some((url) => url.endsWith("/shutdown"))).toBe(true);
+  }),
+);
+
 it.effect.each(["shutdown", "close"] as const)(
   "%s releases iOS capture and the session's launcher so reopening uses a fresh session",
   (operation) =>
