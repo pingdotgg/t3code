@@ -215,6 +215,33 @@ describe("GhosttyTerminalCore snapshots", () => {
     expect(core.encodeKey(event)).toBe("\x1b[1081;5u");
   });
 
+  it("keeps the last keyboard layout when a focus refresh fails", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    let layout: Promise<Map<string, string>> = Promise.resolve(new Map([["KeyZ", "z"]]));
+    const keyboard = { getLayoutMap: () => layout };
+    const focusTarget = new EventTarget();
+    using _tracking = { [Symbol.dispose]: trackKeyboardLayout(keyboard, focusTarget) };
+    await layout;
+    const core = await createCore();
+    core.write("\x1b[>8u");
+    layout = Promise.reject(new Error("Permission denied"));
+    focusTarget.dispatchEvent(new Event("focus"));
+    await layout.catch(() => undefined);
+    const optionZ = {
+      code: "KeyZ",
+      key: "Ω",
+      repeat: false,
+      shiftKey: false,
+      ctrlKey: false,
+      altKey: true,
+      metaKey: false,
+      isComposing: false,
+      getModifierState: () => false,
+    } as unknown as KeyboardEvent;
+
+    expect(core.encodeKey(optionZ)).toBe("\x1b[122;3u");
+  });
+
   it("preserves styles, wide cells, and selection after shared memory grows", async () => {
     const core = await createCore();
     const runtime = await loadGhosttyRuntime();
