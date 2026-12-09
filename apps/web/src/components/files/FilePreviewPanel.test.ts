@@ -449,6 +449,24 @@ describe("document preview contents", () => {
     expect(result.pages[0]!.html).toBe("<strong><p>Filled blue label</p></strong>");
   });
 
+  it("keeps bold from the presentation style of an ODP title", async () => {
+    // Impress's Sunset template makes titles bold in its title style, after the style's bullet list.
+    const ns =
+      'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"';
+    const archive = new JSZip()
+      .file(
+        "styles.xml",
+        `<office:document-styles ${ns}><office:styles><style:style style:name="Sunset-title" style:family="presentation"><style:graphic-properties draw:fill="none"><text:list-style style:name="Sunset-title"><text:list-level-style-bullet text:level="1" text:bullet-char="●"><style:text-properties fo:font-size="45%"/></text:list-level-style-bullet></text:list-style></style:graphic-properties><style:text-properties fo:font-size="33pt" fo:font-style="normal" fo:font-weight="bold"/></style:style></office:styles></office:document-styles>`,
+      )
+      .file(
+        "content.xml",
+        `<office:document-content ${ns}><office:automatic-styles><style:style style:name="pr1" style:family="presentation" style:parent-style-name="Sunset-title"><style:graphic-properties fo:min-height="2.5cm"/></style:style></office:automatic-styles><office:body><office:presentation><draw:page draw:name="page1"><draw:frame presentation:style-name="pr1" draw:layer="layout" presentation:class="title"><draw:text-box><text:p>Quarterly results</text:p></draw:text-box></draw:frame></draw:page></office:presentation></office:body></office:document-content>`,
+      );
+    const result = await openDocument(archive, "odp");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe("<strong><p>Quarterly results</p></strong>");
+  });
+
   it("leaves ODT words without underline or strikethrough when their span turns them off", async () => {
     const archive = new JSZip().file(
       "content.xml",
@@ -567,14 +585,19 @@ describe("document preview contents", () => {
       )
       .file(
         "book.css",
-        '@import "base.css" layer(base);\n@import "grid.css" layer supports(display: grid) screen;',
+        '@layer grid, base;\n@import "base.css" layer(base);\n@import "grid.css" layer supports(display: grid) screen;',
       )
       .file("base.css", "p{color:navy}")
-      .file("grid.css", '@import "cell.css" print;p{display:grid}')
+      .file("grid.css", '@layer/* ; { */cell;@import "cell.css" print;p{display:grid}')
       .file("cell.css", "p{margin:0}");
     const page = await (await openEpub(archive)).page(0);
     expect(page.styles).toEqual([
+      { css: "@layer grid, base;", media: "" },
       { css: "@layer base{p{color:navy}}", media: "" },
+      {
+        css: "@supports (display: grid){@layer --t3-epub-anonymous-0{@layer/* ; { */cell;}}",
+        media: "screen",
+      },
       {
         css: "@supports (display: grid){@layer --t3-epub-anonymous-0{@media print{p{margin:0}}}}",
         media: "screen",
