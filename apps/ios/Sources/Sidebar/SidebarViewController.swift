@@ -124,6 +124,7 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
     private var queued: [QueuedTriage] = []
     private var dismissUndo: [String: () -> Void] = [:]
     private var delivery: Task<Void, Never>?
+    private(set) var deliveryNotice: String?
     private var sendingTriage: String?
     private lazy var undo = SidebarUndo(presenter: self) { [weak self] in self?.updateToolbar() }
     private lazy var pressure = HostPressureNotice(presenter: self, machines: { [weak self] in
@@ -173,6 +174,9 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
         case .connection(let message):
             cell.action(message, symbol: "wifi.exclamationmark", color: .systemOrange)
             cell.accessibilityHint = String(localized: "Retry connection")
+        case .deliveryNotice(let message):
+            cell.action(message, symbol: "xmark.circle", color: .systemOrange)
+            cell.accessibilityHint = String(localized: "Dismiss")
         case .searchStatus(let message):
             cell.action(message, symbol: "magnifyingglass", color: .secondaryLabel)
         case .hideAgain:
@@ -285,8 +289,13 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
             changed = true
         }
         guard changed else { return }
+        owner?.updateRetryPriority()
         refresh()
         if let owner { owner.sessions?.changed(owner) }
+    }
+
+    var hasPendingDelivery: Bool {
+        !queued.isEmpty || savedDrafts.values.contains(where: \.queued)
     }
 
     var canDraft: Bool {
@@ -616,6 +625,7 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
         }
         if let message = pageError ?? searchStatus { next.rows.append(.searchStatus(message)) }
         if tagVisibility.revealed { next.rows.insert(.hideAgain, at: 0) }
+        if let deliveryNotice { next.rows.insert(.deliveryNotice(deliveryNotice), at: 0) }
         if let statusMessage {
             let message = displayedShell.isCached ? String(localized: "Offline") + " · " + statusMessage : statusMessage
             next.rows.insert(.connection(message), at: 0)
@@ -659,7 +669,7 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
     private func updateEmptyState() {
         guard list.rows.allSatisfy({ row in
             switch row {
-            case .connection, .hideAgain: true
+            case .connection, .deliveryNotice, .hideAgain: true
             default: false
             }
         }) else {
@@ -714,6 +724,7 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
         case .group(let group): toggleCollapsed(group)
         case .older: loadPage()
         case .connection: onRetry?()
+        case .deliveryNotice: dismissDeliveryNotice()
         case .hideAgain: toggleHiddenThreads()
         case .searchStatus:
             if pageError != nil { loadPage() } else { searchRemote() }
@@ -1040,7 +1051,7 @@ extension SidebarViewController {
     }
 
     func canTriageOffline(_ thread: ThreadSummary) -> Bool {
-        !canWrite && canDraft && thread.archivedAt == nil && !online
+        !canWrite && canDraft && thread.archivedAt == nil && !online && owner?.catalog?.supportsGuardedTriage != false
     }
 
     private func queue(_ action: SidebarTriage, for thread: ThreadSummary, undo: SidebarUndo, machine: String?) {
@@ -1065,6 +1076,13 @@ extension SidebarViewController {
 
     private func queueChanged() {
         QueuedTriage.save(queued, for: environmentID)
+        owner?.updateRetryPriority()
+        refresh()
+        if let owner { owner.sessions?.changed(owner) }
+    }
+
+    func dismissDeliveryNotice() {
+        deliveryNotice = nil
         refresh()
         if let owner { owner.sessions?.changed(owner) }
     }
@@ -1081,10 +1099,17 @@ extension SidebarViewController {
             }
             while !Task.isCancelled, let item = queued.first, owner.canOperate, owner.socketID == socket {
                 do {
-                    let latest = try await owner.data.lookupThread(item.threadID)
+                    guard owner.catalog?.supportsGuardedTriage == true else {
+                        deliveryNotice = String(localized: "Skipped \(item.intent.title). Update the host to use offline actions.")
+                        removeQueued(item)
+                        continue
+                    }
+                    let latest = try await owner.data.versionedThread(item.threadID)
                     guard !Task.isCancelled, owner.canOperate, owner.socketID == socket else { return }
                     guard queued.first == item else { continue }
-                    guard let command = item.command(for: latest), !visibleThreads([latest]).isEmpty else {
+                    guard let command = item.command(for: latest.thread, sequence: latest.sequence),
+                          !visibleThreads([latest.thread]).isEmpty else {
+                        deliveryNotice = item.skippedNotice
                         removeQueued(item)
                         continue
                     }
@@ -1093,7 +1118,10 @@ extension SidebarViewController {
                     try await owner.rpc.dispatchTriage(command, on: socket)
                 } catch {
                     guard await owner.rpc.connectedSocketID == socket, !Task.isCancelled else { return }
-                    undo.report([error.localizedDescription])
+                    guard queued.first == item else { continue }
+                    deliveryNotice = (error as? RPCError)?.detail["_tag"] == "OrchestratorCommandPreviouslyRejectedError"
+                        ? item.skippedNotice
+                        : String(localized: "Could not apply \(item.intent.title). Check the thread.")
                 }
                 guard !Task.isCancelled, self.owner === owner else { return }
                 sendingTriage = nil

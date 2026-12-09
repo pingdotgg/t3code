@@ -375,7 +375,8 @@ private final class WorkflowRunViewController: WorkflowDetailList {
             page.replace(details)
         }
         title = run["title"].string ?? String(localized: "Run")
-        let state = [WorkflowContent.status(run["status"]), Self.date(run["startedAt"]), WorkflowContent.duration(run)].compactMap { $0 }.joined(separator: " · ")
+        let state = [WorkflowContent.status(run["status"]), Self.date(run["endedAt"]) ?? Self.date(run["startedAt"]),
+                     WorkflowContent.duration(run)].compactMap { $0 }.joined(separator: " · ")
         var summary = [Row(run["workflow"].string ?? title ?? "", detail: state)]
         if let paused {
             summary.append(Row(paused, detail: run["detail"].string, symbol: "exclamationmark.circle", color: .systemOrange,
@@ -472,7 +473,8 @@ private final class WorkflowRunViewController: WorkflowDetailList {
     }
 
     private func stepRows(_ step: JSON) -> [Row] {
-        let timing = [WorkflowContent.stepKind(step), Self.date(step["startedAt"]), WorkflowContent.duration(step)].compactMap { $0 }.joined(separator: " · ")
+        let timing = [WorkflowContent.stepKind(step), Self.date(step["endedAt"]) ?? Self.date(step["startedAt"]),
+                      WorkflowContent.duration(step)].compactMap { $0 }.joined(separator: " · ")
         var rows = [Row(WorkflowContent.stepStatus(step) ?? "", detail: timing, color: step["status"] == "failed" ? .systemOrange : .label)]
         if let attempts = step["attempts"].int, attempts > 1 { rows.append(Row(String(localized: "\(attempts) attempts"))) }
         let decision = WorkflowDecision(step)

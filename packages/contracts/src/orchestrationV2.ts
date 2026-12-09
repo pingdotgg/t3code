@@ -3526,6 +3526,7 @@ export const OrchestrationV2Command = Schema.Union([
     type: Schema.Literal("thread.settle"),
     commandId: CommandId,
     threadId: ThreadId,
+    ifUnchangedSinceSequence: Schema.optional(NonNegativeInt),
     expectedLatestRunId: Schema.optional(RunId),
     settledAt: Schema.optional(Schema.DateTimeUtc),
   }),
@@ -3541,6 +3542,7 @@ export const OrchestrationV2Command = Schema.Union([
     type: Schema.Literal("thread.unsettle"),
     commandId: CommandId,
     threadId: ThreadId,
+    ifUnchangedSinceSequence: Schema.optional(NonNegativeInt),
     reason: Schema.Literal("user"),
     // Undo of a settle restores the Active anchor it cleared instead of moving the thread to the top.
     restoreUnsettledAt: Schema.optional(Schema.NullOr(IsoDateTime)),
@@ -3549,12 +3551,14 @@ export const OrchestrationV2Command = Schema.Union([
     type: Schema.Literal("thread.snooze"),
     commandId: CommandId,
     threadId: ThreadId,
+    ifUnchangedSinceSequence: Schema.optional(NonNegativeInt),
     snoozedUntil: IsoDateTime,
   }),
   Schema.Struct({
     type: Schema.Literal("thread.unsnooze"),
     commandId: CommandId,
     threadId: ThreadId,
+    ifUnchangedSinceSequence: Schema.optional(NonNegativeInt),
     reason: Schema.Literal("user"),
   }),
   Schema.Struct({

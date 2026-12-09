@@ -31,7 +31,7 @@ final class TokenUsageViewController: SettingsList {
     private var provider: String?
     private var report: UsageReport?
     private var usage = TokenUsage(.null)
-    private var loads: [Task<Void, Never>] = []
+    private var loads: [String: Task<Void, Never>] = [:]
     private var merge: Task<Void, Never>?
     private var summaries: [String: JSON] = [:]
     private var limits: [String: JSON] = [:]
@@ -51,7 +51,7 @@ final class TokenUsageViewController: SettingsList {
 
     required init?(coder: NSCoder) { fatalError() }
     deinit {
-        for task in loads { task.cancel() }
+        for task in loads.values { task.cancel() }
         merge?.cancel()
     }
 
@@ -137,13 +137,13 @@ final class TokenUsageViewController: SettingsList {
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         if showingLimits || !failures.isEmpty {
-            for task in loads { task.cancel() }
+            for task in loads.values { task.cancel() }
             loads.removeAll()
         }
     }
 
     private func fetch(refresh: Bool = false) {
-        for task in loads { task.cancel() }
+        for task in loads.values { task.cancel() }
         loads.removeAll()
         merge?.cancel()
         let window = UsageWindow(days: overview.days)
@@ -159,69 +159,80 @@ final class TokenUsageViewController: SettingsList {
             resizeOverview()
             sections = [Section(nil, [Row(String(localized: "Loading usage…"))])]
         }
-        for host in included {
-            let task = Task { [weak self, showingLimits] in
-                do {
-                    if await host.rpc.connectedSocketID == nil {
-                        guard !Task.isCancelled else { return }
-                        self?.failures[host.id] = String(localized: "Offline")
-                        self?.update(host, window: window)
-                        // An inactive machine can still be reconnecting when Usage opens.
-                        for await state in await host.rpc.statusUpdates(connect: false) {
-                            if state == .closed || Task.isCancelled { return }
-                            if state == .connected { break }
-                        }
-                        guard !Task.isCancelled, self != nil else { return }
-                        self?.failures[host.id] = nil
+        for host in included { load(host, window: window, refresh: refresh) }
+    }
+
+    private func load(_ host: Machine, window: UsageWindow, refresh: Bool) {
+        loads[host.id]?.cancel()
+        loads[host.id] = Task { [weak self, showingLimits] in
+            do {
+                if await host.rpc.connectedSocketID == nil {
+                    if refresh { await host.rpc.wake() }
+                    guard !Task.isCancelled else { return }
+                    self?.failures[host.id] = String(localized: "Offline")
+                    self?.update(host, window: window)
+                    // An inactive machine can still be reconnecting when Usage opens.
+                    for await state in await host.rpc.statusUpdates(connect: false) {
+                        if state == .closed || Task.isCancelled { return }
+                        if state == .connected { break }
                     }
-                    if showingLimits {
-                        guard host.canReadProviders else { throw ComposerProblem("No permission to read usage limits.") }
-                        let events = try await host.rpc.stream("subscribeServerConfig", [
-                            "omitKeybindings": true, "usageLimitSources": true,
-                            "workspaceSnapshotsOnDemand": true, "providerCatalogsOnDemand": true,
-                            "providerCatalogDigests": true
-                        ])
-                        if refresh {
-                            _ = try await host.rpc.call("server.refreshProviders", ["limitsOnly": true, "omitProviders": true])
-                        }
-                        var config: JSON = [:]
-                        for try await event in events {
-                            guard !Task.isCancelled, let self else { return }
-                            switch event["type"].string {
-                            case "snapshot": config = event["config"]
-                            case "providerStatuses": config["providers"] = event["payload"]["providers"]
-                            case "usageLimitSourcesUpdated": config["usageLimitSources"] = event["payload"]["sources"]
-                            default: continue
-                            }
-                            limits[host.id] = config
-                            update(host, window: window)
-                        }
-                    } else {
-                        var input = window.request
-                        input["awaitRefresh"] = .bool(refresh)
-                        input["provisional"] = .bool(!refresh)
-                        while !Task.isCancelled {
-                            let value = try await host.rpc.call("server.getUsageSummary", input)
-                            guard !Task.isCancelled, let self else { return }
-                            guard let version = value["contractVersion"].int, (4...6).contains(version) else {
-                                throw EnvironmentAuthError.incompatibleServer
-                            }
-                            summaries[host.id] = value
-                            update(host, window: window)
-                            guard input["awaitRefresh"] != true,
-                                  value["sources"].array?.contains(where: { $0["refreshing"] == true }) == true else { break }
-                            input["awaitRefresh"] = true
-                            input["provisional"] = false
-                        }
-                    }
-                } catch {
-                    guard !Task.isCancelled, let self else { return }
-                    failures[host.id] = error.localizedDescription
-                    update(host, window: window)
+                    guard !Task.isCancelled, self != nil else { return }
+                    self?.failures[host.id] = nil
                 }
+                if showingLimits {
+                    guard host.canReadProviders else { throw ComposerProblem("No permission to read usage limits.") }
+                    let events = try await host.rpc.stream("subscribeServerConfig", [
+                        "omitKeybindings": true, "usageLimitSources": true,
+                        "workspaceSnapshotsOnDemand": true, "providerCatalogsOnDemand": true,
+                        "providerCatalogDigests": true
+                    ])
+                    if refresh {
+                        _ = try await host.rpc.call("server.refreshProviders", ["limitsOnly": true, "omitProviders": true])
+                    }
+                    var config: JSON = [:]
+                    for try await event in events {
+                        guard !Task.isCancelled, let self else { return }
+                        switch event["type"].string {
+                        case "snapshot": config = event["config"]
+                        case "providerStatuses": config["providers"] = event["payload"]["providers"]
+                        case "usageLimitSourcesUpdated": config["usageLimitSources"] = event["payload"]["sources"]
+                        default: continue
+                        }
+                        limits[host.id] = config
+                        update(host, window: window)
+                    }
+                } else {
+                    var input = window.request
+                    input["awaitRefresh"] = .bool(refresh)
+                    input["provisional"] = .bool(!refresh)
+                    while !Task.isCancelled {
+                        let value = try await host.rpc.call("server.getUsageSummary", input)
+                        guard !Task.isCancelled, let self else { return }
+                        guard let version = value["contractVersion"].int, (4...6).contains(version) else {
+                            throw EnvironmentAuthError.incompatibleServer
+                        }
+                        summaries[host.id] = value
+                        update(host, window: window)
+                        guard input["awaitRefresh"] != true,
+                              value["sources"].array?.contains(where: { $0["refreshing"] == true }) == true else { break }
+                        input["awaitRefresh"] = true
+                        input["provisional"] = false
+                    }
+                }
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                failures[host.id] = error.localizedDescription
+                update(host, window: window)
             }
-            loads.append(task)
         }
+    }
+
+    private func retry(_ host: Machine) {
+        guard failures.removeValue(forKey: host.id) != nil else { return }
+        pending.insert(host.id)
+        if showingLimits { showLimits() }
+        else { renderSections(selected: overview.chart.selected) }
+        load(host, window: report?.window ?? UsageWindow(days: overview.days), refresh: true)
     }
 
     private func update(_ host: Machine, window: UsageWindow) {
@@ -244,7 +255,7 @@ final class TokenUsageViewController: SettingsList {
         included.compactMap { host in
             if let error = failures[host.id] {
                 return Row(host.name, detail: error, symbol: "arrow.clockwise", color: .systemOrange) { [weak self] in
-                    self?.fetch(refresh: true)
+                    self?.retry(host)
                 }
             }
             guard pending.contains(host.id) else { return nil }

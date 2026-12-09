@@ -176,8 +176,12 @@ actor WorkspaceData {
     }
 
     func lookupThread(_ id: String) async throws -> ThreadSummary {
-        if let thread = shellState?.threads[id] { return thread }
-        if feeds[id] != nil, let state = threads[id] { return state.detail.thread }
+        try await versionedThread(id).thread
+    }
+
+    func versionedThread(_ id: String) async throws -> (thread: ThreadSummary, sequence: Int) {
+        if let row = shellState?.versionedThread(id) { return row }
+        if feeds[id] != nil, let state = threads[id] { return (state.detail.thread, state.sequence) }
         // Family queries exclude archived threads. This bounded read also seeds the subscription
         // cursor, so opening a deep link does not download the same transcript twice.
         let path = try Self.threadPath(id) + "/bounded?compactTurnItems=1&dedupeBodies=1&compactIds=1&deferWork=1"
@@ -191,14 +195,14 @@ actor WorkspaceData {
         let state = try ThreadProjection(snapshot: JSON(data: bytes))
         guard state.detail.thread.id == id else { throw WorkspaceReadError.invalidSnapshot }
         guard state.detail.thread.raw["deletedAt"] == .null else { throw WorkspaceReadError.deletedThread }
-        if let thread = shellState?.threads[id] { return thread }
-        if let current = threads[id], current.sequence >= state.sequence { return current.detail.thread }
+        if let row = shellState?.versionedThread(id) { return row }
+        if let current = threads[id], current.sequence >= state.sequence { return (current.detail.thread, current.sequence) }
         if feeds[id] == nil {
             threads[id] = state
             recent.removeAll { $0 == id }
             retire(id)
         }
-        return state.detail.thread
+        return (state.detail.thread, state.sequence)
     }
 
     func liveThread(_ id: String, on subscription: RPCSubscription) -> ThreadDetail? {

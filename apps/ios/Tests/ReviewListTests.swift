@@ -106,7 +106,7 @@ final class ReviewListTests: XCTestCase {
         var list = ReviewList()
         list.receive(["entries": [hidden], "viewers": ["git": "ava"],
                       "providers": [["host": "git", "searchesOnHost": false]], "nextCursors": ["git": "next"]],
-                     kind: .pullRequest, projectID: "p", filters: filters)
+                     kind: .pullRequest, projectIDs: ["p"], filters: filters)
         XCTAssertTrue(list.items.isEmpty)
         let page = try XCTUnwrap(list.next)
         XCTAssertEqual(filters.request(.pullRequest, projectID: "p", next: page)["cursors"], ["git": "next"])
@@ -116,7 +116,7 @@ final class ReviewListTests: XCTestCase {
         var unmatched = row
         unmatched["number"] = 3
         list.receive(["entries": [row, older, unmatched], "truncated": true],
-                     kind: .pullRequest, projectID: "p", filters: filters, page: page)
+                     kind: .pullRequest, projectIDs: ["p"], filters: filters, page: page)
         XCTAssertEqual(list.items.map(\.key), ["#20", "#2"])
         let wider = filters.request(.pullRequest, projectID: "p", next: try XCTUnwrap(list.next))
         XCTAssertEqual(wider["limit"], 80)
@@ -136,12 +136,12 @@ final class ReviewListTests: XCTestCase {
         var list = ReviewList()
         list.receive(["entries": [row], "trackers": [["host": "tracker", "tracker": "jira", "configured": true,
                                                       "capabilities": ["search": false, "labels": true]]],
-                      "nextCursors": ["team": "next"]], kind: .issue, projectID: "p", filters: filters)
+                      "nextCursors": ["team": "next"]], kind: .issue, projectIDs: ["p"], filters: filters)
         XCTAssertEqual(list.issueScopes(for: "labels"), [scope])
         XCTAssertTrue(list.issueScopes(for: "create").isEmpty)
         let page = try XCTUnwrap(list.next)
         list.receive(["errors": [["message": "Retry"]], "nextCursors": ["team": "next"]],
-                     kind: .issue, projectID: "p", filters: filters, page: page)
+                     kind: .issue, projectIDs: ["p"], filters: filters, page: page)
         XCTAssertEqual(list.next, page)
         XCTAssertEqual(list.notice, "Retry")
         var older = row
@@ -152,7 +152,7 @@ final class ReviewListTests: XCTestCase {
         var unmatched = older
         unmatched["key"] = "3"
         unmatched["displayKey"] = "OTHER-3"
-        list.receive(["entries": [older, unmatched]], kind: .issue, projectID: "p", filters: filters, page: page)
+        list.receive(["entries": [older, unmatched]], kind: .issue, projectIDs: ["p"], filters: filters, page: page)
         XCTAssertEqual(list.items.map(\.title), ["Newer", "Older"])
         XCTAssertNil(list.next)
         XCTAssertNil(list.notice)

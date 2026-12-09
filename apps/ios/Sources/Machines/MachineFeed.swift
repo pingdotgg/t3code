@@ -63,10 +63,15 @@ import Foundation
         }
         if let status = workspace.sidebar.statusMessage { return status }
         if !online { return String(localized: "Loading threads…") }
+        if let notice = workspace.sidebar.deliveryNotice { return notice }
         if pageFailed { return String(localized: "Could not load threads. Tap to retry.") }
         if filter.archived && page != nil { return String(localized: "Loading threads…") }
         if let searchFailure { return searchFailure }
         return search == nil ? nil : String(localized: "Searching messages…")
+    }
+
+    var canDismissNotice: Bool {
+        online && workspace?.sidebar.statusMessage == nil && workspace?.sidebar.deliveryNotice != nil
     }
 
     var canRetry: Bool {
@@ -74,7 +79,8 @@ import Foundation
         return workspace.sidebar.statusMessage != nil || searchFailure != nil || pageFailed
     }
 
-    func retry() {
+    func actOnNotice() {
+        if canDismissNotice { workspace?.sidebar.dismissDeliveryNotice(); return }
         guard canRetry else { return }
         if pageFailed && online { loadPage() }
         else if searchFailure != nil { searchMessages() }

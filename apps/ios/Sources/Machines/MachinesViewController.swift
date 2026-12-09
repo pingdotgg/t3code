@@ -120,11 +120,13 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
             content.image = UIImage(named: "t3-monitor")
             content.imageProperties.tintColor = .secondaryLabel
             cell.contentConfiguration = content
-            let retry = feeds[id]?.canRetry == true
-            cell.accessoryView = retry ? UIImageView(image: UIImage(systemName: "arrow.clockwise")) : nil
-            cell.selectionStyle = retry ? .default : .none
-            cell.accessibilityTraits = retry ? .button : .staticText
-            cell.accessibilityHint = retry ? String(localized: "Try again") : nil
+            let dismiss = feeds[id]?.canDismissNotice == true
+            let actionable = dismiss || feeds[id]?.canRetry == true
+            let symbol = dismiss ? "xmark.circle" : "arrow.clockwise"
+            cell.accessoryView = actionable ? UIImageView(image: UIImage(systemName: symbol)) : nil
+            cell.selectionStyle = actionable ? .default : .none
+            cell.accessibilityTraits = actionable ? .button : .staticText
+            cell.accessibilityHint = actionable ? (dismiss ? String(localized: "Dismiss") : String(localized: "Try again")) : nil
             return cell
         }
     }
@@ -408,7 +410,8 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
             guard let feed = feeds[id], let machine = feed.workspace,
                   machine.environment.permissions.contains("orchestration:read") else { return nil }
             let projects = machine.projects.filter { $0.raw["archivedAt"] == .null }
-            return ReviewSource(rpc: machine.rpc, environment: machine.environment, projectID: projectIDs[id],
+            let matches = filter(for: id).projectIDs(in: projects)
+            return ReviewSource(rpc: machine.rpc, environment: machine.environment, projectIDs: matches,
                                 name: feed.name, projects: Dictionary(uniqueKeysWithValues: projects.map { ($0.id, $0.title) }))
         }
         guard !sources.isEmpty else { return }
@@ -697,7 +700,7 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
             }
         case .notice(let id):
             selectCurrent()
-            feeds[id]?.retry()
+            feeds[id]?.actOnNotice()
         case nil: break
         }
     }

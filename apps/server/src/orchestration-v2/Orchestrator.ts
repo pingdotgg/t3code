@@ -17601,6 +17601,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         threadId: commandThreadId(command),
         commandType: command.type,
+        ...("ifUnchangedSinceSequence" in command && command.ifUnchangedSinceSequence !== undefined
+          ? { ifUnchangedSinceSequence: command.ifUnchangedSinceSequence }
+          : {}),
         acceptedAt,
         events:
           cancelledTask === undefined

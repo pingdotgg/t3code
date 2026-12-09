@@ -106,7 +106,7 @@ final class ReviewListPicker: UITableViewController, UISearchBarDelegate {
         } else {
             requests = sources.map { source in
                 var input: JSON = ["kind": .string(field.rawValue)]
-                if let projectID = source.projectID { input["projectId"] = .string(projectID) }
+                source.scope(&input, for: .pullRequest)
                 return (source.rpc, input)
             }
         }

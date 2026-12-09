@@ -94,6 +94,12 @@ final class ShellProjection {
         }
     }
 
+    // A page can include a newer version of this row than the stream has delivered.
+    func versionedThread(_ id: String) -> (thread: ThreadSummary, sequence: Int)? {
+        guard let thread = threads[id] else { return nil }
+        return (thread, max(sequence, changedAt[id] ?? 0))
+    }
+
     static let pageSize = 50
 
     func matches(_ result: JSON) -> [ThreadSummary] {

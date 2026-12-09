@@ -2576,6 +2576,59 @@ it.effect("replays a thread.create receipt without changing the thread", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("queued settle cannot clear a newer pin, even on retry", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:guarded-settle");
+    const other = ThreadId.make("thread:unrelated");
+    const create = (id: ThreadId) =>
+      orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`create:${id}`),
+        threadId: id,
+        projectId: ProjectId.make("project:guarded-settle"),
+        title: "Offline triage",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+    yield* create(threadId);
+    const { sequence } = yield* create(other);
+    const queued = {
+      type: "thread.settle",
+      commandId: CommandId.make("settle:stale"),
+      threadId,
+      ifUnchangedSinceSequence: sequence,
+    } as const;
+    const pin = yield* orchestrator.dispatch({
+      type: "thread.pin",
+      commandId: CommandId.make("pin:online"),
+      threadId,
+    });
+    const failure = yield* orchestrator.dispatch(queued).pipe(Effect.flip);
+    assert.equal(failure._tag, "OrchestratorCommandPreviouslyRejectedError");
+    const replay = yield* orchestrator
+      .dispatch({ ...queued, ifUnchangedSinceSequence: pin.sequence })
+      .pipe(Effect.flip);
+    assert.equal(replay._tag, failure._tag);
+    assert.exists((yield* projections.getThread(threadId))?.pinnedAt);
+    assert.equal(yield* orchestrator.getThreadEventSequence(threadId), pin.sequence);
+
+    // An event in another conversation does not invalidate the same snapshot.
+    yield* orchestrator.dispatch({
+      ...queued,
+      threadId: other,
+      commandId: CommandId.make("settle:valid"),
+    });
+    assert.equal((yield* projections.getThread(other))?.settledOverride, "settled");
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("explicit settle clears snooze atomically and stays idempotent after re-snoozing", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

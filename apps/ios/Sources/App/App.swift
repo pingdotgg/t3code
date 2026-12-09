@@ -93,6 +93,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneDidBecomeActive(_ scene: UIScene) {
+        sessions.sceneActive = true
         workspace?.setForeground(true)
         for controller in sessions.machines { controller.wake() }
         workspace?.checkSharedItems()
@@ -101,6 +102,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
+        sessions.sceneActive = false
         workspace?.setForeground(false)
         let open = sessions.machines
         for controller in open { controller.saveReadingPosition() }

@@ -157,7 +157,8 @@ struct SidebarList: Sendable {
     }
 
     enum Row: Hashable, Sendable {
-        case connection(String), searchStatus(String), hideAgain, group(Group), draft(String), thread(String), older(loading: Bool)
+        case connection(String), deliveryNotice(String), searchStatus(String), hideAgain
+        case group(Group), draft(String), thread(String), older(loading: Bool)
     }
 
     enum State: Sendable {

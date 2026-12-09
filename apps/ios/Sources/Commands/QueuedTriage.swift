@@ -47,13 +47,16 @@ struct QueuedTriage: Codable, Equatable, Sendable {
     }
 
     // A new run, a new question or another user's triage must win over a stale swipe.
-    func command(for thread: ThreadSummary, now: Date = Date()) -> JSON? {
+    func command(for thread: ThreadSummary, sequence: Int, now: Date = Date()) -> JSON? {
         guard threadID == thread.id, projectID == thread.projectId, thread.archivedAt == nil,
               needsAttention == thread.needsAttention, activity == thread.dates.activityAt,
               settled == thread.isSettled, pinned == thread.isPinned,
               snoozed == thread.snoozedUntil, question == thread.raw["pendingRuntimeRequest"]["createdAt"].workspaceDate
         else { return nil }
-        var input: JSON = ["commandId": .string(commandID), "threadId": .string(threadID)]
+        var input: JSON = [
+            "commandId": .string(commandID), "threadId": .string(threadID),
+            "ifUnchangedSinceSequence": .number(Double(sequence)),
+        ]
         switch intent {
         case .settle(true): input["type"] = "thread.settle"
         case .settle(false):
@@ -68,6 +71,13 @@ struct QueuedTriage: Codable, Equatable, Sendable {
             input["reason"] = "user"
         }
         return input
+    }
+
+    var skippedNotice: String {
+        if case .snooze(let date?) = intent, date <= Date() {
+            return String(localized: "Skipped Snooze. The wake time passed.")
+        }
+        return String(localized: "Skipped \(intent.title). The thread changed.")
     }
 
     static func load(_ machine: String) -> [QueuedTriage] {

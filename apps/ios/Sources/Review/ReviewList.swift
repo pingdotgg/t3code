@@ -97,9 +97,14 @@ struct ReviewList {
         return rows.flatMap { $0.entry[field].array ?? [] }
     }
 
-    mutating func receive(_ result: JSON, kind: ReviewKind, projectID: String?, filters: ReviewListFilters,
+    mutating func receive(_ result: JSON, kind: ReviewKind, projectIDs: Set<String>?, filters: ReviewListFilters,
                           page: Page? = nil) {
-        let entries = (result["entries"].array ?? []).filter { projectID == nil || $0["projectId"].string == projectID }
+        // Hosts can predate multi-project filters or cap their size. Scope every page locally too.
+        func included(_ row: JSON) -> Bool {
+            guard let projectIDs else { return true }
+            return row["projectId"].string.map(projectIDs.contains) == true
+        }
+        let entries = (result["entries"].array ?? []).filter(included)
         let providers = result[kind == .issue ? "trackers" : "providers"].array ?? []
         let failure = result["errors"].array?.first?["message"].string ??
             providers.first { $0["configured"].bool == false }?["detail"].string
@@ -111,7 +116,7 @@ struct ReviewList {
         for host in providers where !hosts.contains(host) { hosts.append(host) }
         for (host, viewer) in result["viewers"].object ?? [:] { viewers[host] = viewer }
         if kind == .issue {
-            for entry in result["scopes"].array ?? entries where projectID == nil || entry["projectId"].string == projectID {
+            for entry in result["scopes"].array ?? entries where included(entry) {
                 let scope: JSON = ["projectId": entry["projectId"], "host": entry["host"],
                                    "tracker": entry["tracker"], "scope": entry["scope"]]
                 if !scopes.contains(scope) { scopes.append(scope) }

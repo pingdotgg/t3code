@@ -3,13 +3,28 @@ import UIKit
 struct ReviewSource: Sendable {
     let rpc: RPCClient
     let environment: SavedEnvironment
-    let projectID: String?
+    let projectIDs: Set<String>?
+    var projectID: String? { projectIDs?.count == 1 ? projectIDs?.first : nil }
     let name: String
     var projects: [String: String] = [:]
     var id: String { environment.id }
 
     func label(for reference: JSON) -> String {
         [name, reference["projectId"].string.flatMap { projects[$0] }].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    func scope(_ input: inout JSON, for kind: ReviewKind) {
+        guard let projectIDs else { return }
+        if let projectID {
+            input["projectId"] = .string(projectID)
+        } else if kind == .pullRequest {
+            if projectIDs.count <= 100 { input["projectIds"] = .array(projectIDs.sorted().map(JSON.string)) }
+        } else {
+            let excluded = projects.keys.filter { !projectIDs.contains($0) }
+            if !excluded.isEmpty, excluded.count <= 1_000 {
+                input["excludeProjectIds"] = .array(excluded.sorted().map(JSON.string))
+            }
+        }
     }
 
     @concurrent func load(_ kind: ReviewKind, filters: ReviewListFilters, existing: ReviewList,
@@ -19,10 +34,11 @@ struct ReviewSource: Sendable {
             guard await rpc.connectedSocketID != nil else { throw URLError(.notConnectedToInternet) }
             let page = append ? list.next : nil
             if refresh && kind == .pullRequest { _ = try await rpc.call("pullRequests.invalidate", [:]) }
-            let input = filters.request(kind, projectID: projectID, next: page, refresh: refresh)
+            var input = filters.request(kind, projectID: projectID, next: page, refresh: refresh)
+            scope(&input, for: kind)
             let result = try await rpc.call(kind.rawValue + ".list", input)
             try Task.checkCancellation()
-            list.receive(result, kind: kind, projectID: projectID, filters: filters, page: page)
+            list.receive(result, kind: kind, projectIDs: projectIDs, filters: filters, page: page)
         } catch {
             list.notice = error.localizedDescription
         }
@@ -56,7 +72,7 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
     private let create = UIBarButtonItem(image: UIImage(systemName: "plus"))
 
     convenience init(rpc: RPCClient, environment: SavedEnvironment, projectID: String, showIssues: Bool = false) {
-        self.init(sources: [.init(rpc: rpc, environment: environment, projectID: projectID, name: environment.name)],
+        self.init(sources: [.init(rpc: rpc, environment: environment, projectIDs: [projectID], name: environment.name)],
                   showIssues: showIssues)
     }
 
@@ -423,7 +439,7 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
     }
 
     private func createIssue(in scope: JSON, source: ReviewSource) {
-        let destination = [scoped ? nil : source.name, scope["host"].string, scope["scope"].string].compactMap { $0 }.joined(separator: " · ")
+        let destination = [scoped ? nil : source.label(for: scope), scope["host"].string, scope["scope"].string].compactMap { $0 }.joined(separator: " · ")
         var created: ReviewItem?
         let editor = ReviewReplyViewController(title: String(localized: "New issue"), context: destination,
                                                action: String(localized: "Create"), subject: "", requiresBody: false) {

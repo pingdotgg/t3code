@@ -23,6 +23,11 @@ final class WorkspaceSessions {
     private(set) var saved: [SavedEnvironment] = []
     private(set) var machines: [WorkspaceController] = []
     private(set) weak var active: WorkspaceController?
+    var sceneActive = false {
+        didSet {
+            for machine in machines { machine.updateRetryPriority() }
+        }
+    }
     private(set) var recentThreads: [RecentChatID] = []
     private var inbox: MachinesViewController?
     private var singleMachine: Bool
@@ -122,6 +127,7 @@ final class WorkspaceSessions {
         recentThreads.removeAll { machine($0.machine) == nil }
         active?.visibleWorkspace.chat?.viewIfLoaded?.setNeedsLayout()
         for machine in machines {
+            machine.updateRetryPriority()
             machine.start()
             for chat in machine.openChats where chat.isViewLoaded { chat.updateHeading() }
         }

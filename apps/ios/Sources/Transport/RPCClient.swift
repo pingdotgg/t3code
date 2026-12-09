@@ -25,7 +25,8 @@ actor RPCClient {
     private var workers: [Task<Void, Never>] = []
     private var connectionAttempt: Task<Void, Never>?
     private var backoff = 0.5
-    private var isForeground = false
+    enum RetryPriority: Int { case idle, visible, queued }
+    private var retryPriority = RetryPriority.idle
     private var retryQuicklyUntil = ContinuousClock.now
     private var connectedAt = ContinuousClock.now
     private var lastFrame = ContinuousClock.now
@@ -155,11 +156,11 @@ actor RPCClient {
         if socket != nil || connectionAttempt != nil { wake() }
     }
 
-    func setForeground(_ foreground: Bool) {
-        guard isForeground != foreground else { return }
-        isForeground = foreground
-        // A selected machine may still be waiting on a long offscreen retry.
-        if foreground, case .disconnected = status, connectionAttempt != nil { wake() }
+    func setRetryPriority(_ priority: RetryPriority) {
+        let previous = retryPriority
+        retryPriority = priority
+        // Don't leave a new send waiting on an idle machine's long retry timer.
+        if priority.rawValue > previous.rawValue, case .disconnected = status, connectionAttempt != nil { wake() }
     }
 
     func wake() {
@@ -384,7 +385,11 @@ actor RPCClient {
             default: break
             }
         }
-        let limit = isForeground ? min(backoff, 5) : backoff
+        let limit = switch retryPriority {
+        case .idle: backoff
+        case .visible: min(backoff, 5)
+        case .queued: min(backoff, 2)
+        }
         connectIfNeeded(after: .random(in: (limit / 2)...limit))
         backoff = min(.now < retryQuicklyUntil ? 2 : 30, backoff * 2)
     }
