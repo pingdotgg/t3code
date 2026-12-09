@@ -30,4 +30,21 @@ describe("clearBrowserProfileData with server browsers", () => {
     ).rejects.toBe(failure);
     expect(bridge.clearCookies).toHaveBeenCalledWith(environmentId, "profile-a");
   });
+
+  it("still clears every reachable copy when another environment is offline", async () => {
+    const bridge = {
+      clearCookies: vi.fn().mockResolvedValue(undefined),
+      clearCache: vi.fn().mockResolvedValue(undefined),
+    };
+    const clear = vi.fn((target: EnvironmentId) =>
+      target === secondEnvironmentId
+        ? Promise.reject(new Error(`Environment ${target} is not connected.`))
+        : Promise.resolve(),
+    );
+    await clearBrowserProfileData(bridge, [environmentId], "profile-a", {
+      environmentIds: [environmentId, secondEnvironmentId],
+      clear,
+    });
+    expect(clear).toHaveBeenCalledWith(environmentId, "profile-a");
+  });
 });
