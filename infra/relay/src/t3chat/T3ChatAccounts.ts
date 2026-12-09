@@ -11,11 +11,10 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import { RelayT3ChatLink } from "@t3tools/contracts/relay";
+import { RelayT3ChatLink, T3CHAT_LINK_REQUEST_TTL_SECONDS } from "@t3tools/contracts/relay";
 
 import * as RelayConfiguration from "../Config.ts";
 
-const LINK_TOKEN_TTL_SECONDS = 10 * 60;
 const T3CHAT_REQUEST_TIMEOUT = "5 seconds";
 
 const decodeLinkResponse = Schema.decodeUnknownEffect(
@@ -144,7 +143,7 @@ export const make = Effect.gen(function* () {
       const token = signLinkToken(Redacted.value(linkSecret), {
         sub: input.userId,
         email,
-        exp: Math.floor(now.epochMilliseconds / 1_000) + LINK_TOKEN_TTL_SECONDS,
+        exp: Math.floor(now.epochMilliseconds / 1_000) + T3CHAT_LINK_REQUEST_TTL_SECONDS,
       });
       const url = new URL("/link/t3code", baseUrl);
       url.searchParams.set("token", token);

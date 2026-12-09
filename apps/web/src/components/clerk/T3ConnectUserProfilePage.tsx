@@ -135,9 +135,8 @@ function T3ConnectEnvironmentRow(props: {
   );
 }
 
-function T3ConnectTunnelUsage() {
+function T3ConnectTunnelUsage({ t3Chat }: { readonly t3Chat: ReturnType<typeof useT3ChatLink> }) {
   const usage = useManagedTunnelUsage();
-  const t3Chat = useT3ChatLink();
   const gt = useGT();
   const m = useMessages();
   if (usage.used === null || usage.limit === null) return null;
@@ -275,7 +274,9 @@ export function T3ConnectUserProfilePage() {
   );
   const usage = useManagedTunnelUsage();
   const hostRequests = useManagedRelayHostRequests();
+  const t3Chat = useT3ChatLink();
   const refreshAll = () => {
+    t3Chat.forgetExpiredLink();
     usage.refresh();
     hostRequests.refresh();
   };
@@ -296,7 +297,7 @@ export function T3ConnectUserProfilePage() {
     >
       <div>
         <T3ConnectHostRequests />
-        <T3ConnectTunnelUsage />
+        <T3ConnectTunnelUsage t3Chat={t3Chat} />
         {environmentsState.error ? (
           <div className="mb-4 border-t border-destructive/35 py-3 text-xs" role="alert">
             <p className="font-medium text-destructive-foreground">

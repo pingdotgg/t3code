@@ -3,6 +3,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { T3CHAT_LINK_REQUEST_TTL_SECONDS } from "@t3tools/contracts/relay";
 import { msg } from "gt-react";
 import { useState } from "react";
 
@@ -42,7 +43,10 @@ export function useT3ChatLink() {
   const unlinkCommand = useAtomCommand(unlinkManagedRelayT3ChatCommand, { reportFailure: false });
   const [pending, setPending] = useState<"link" | "unlink" | null>(null);
   // Kept so a blocked popup still leaves the user a link to open.
-  const [linkUrl, setLinkUrl] = useState<string | null>(null);
+  const [linkRequest, setLinkRequest] = useState<{
+    readonly url: string;
+    readonly expiresAtMillis: number;
+  } | null>(null);
 
   const link = async () => {
     const accountId = linkState.accountId;
@@ -50,7 +54,10 @@ export function useT3ChatLink() {
     setPending("link");
     const result = await createLinkRequest({ accountId });
     if (result._tag === "Success") {
-      setLinkUrl(result.value);
+      setLinkRequest({
+        url: result.value,
+        expiresAtMillis: Date.now() + T3CHAT_LINK_REQUEST_TTL_SECONDS * 1_000,
+      });
       await readLocalApi()
         ?.shell.openExternal(result.value)
         .catch(() => undefined);
@@ -66,7 +73,7 @@ export function useT3ChatLink() {
     setPending("unlink");
     const result = await unlinkCommand({ accountId });
     if (result._tag === "Success") {
-      setLinkUrl(null);
+      setLinkRequest(null);
       linkState.refresh();
     } else if (!isAtomCommandInterrupted(result)) {
       reportFailure(m(msg("Could not unlink T3 Chat")), squashAtomCommandFailure(result));
@@ -74,5 +81,10 @@ export function useT3ChatLink() {
     setPending(null);
   };
 
-  return { linkState, pending, linkUrl, link, unlink };
+  /** Drops an expired link request so the user can start a new one. */
+  const forgetExpiredLink = () => {
+    if (linkRequest && Date.now() >= linkRequest.expiresAtMillis) setLinkRequest(null);
+  };
+
+  return { linkState, pending, linkUrl: linkRequest?.url ?? null, link, unlink, forgetExpiredLink };
 }
