@@ -1417,6 +1417,7 @@ describe("buildLocalAcpCommandSuggestions", () => {
       }),
       id: "kimi",
       name: "Kimi",
+      icon: "https://cdn.agentclientprotocol.com/registry/v1/latest/kimi.svg",
     } satisfies AcpRegistrySupport.AcpRegistryAgent;
     const npxOnly = {
       ...makeAgent({ npx: { package: "@example/acp@1.2.3" } }),
@@ -1441,7 +1442,14 @@ describe("buildLocalAcpCommandSuggestions", () => {
       });
 
       expect(suggestions).toEqual([
-        { id: "kimi", label: "Kimi", command: "kimi", args: ["--acp"], source: "registry" },
+        {
+          id: "kimi",
+          label: "Kimi",
+          command: "kimi",
+          args: ["--acp"],
+          icon: "https://cdn.agentclientprotocol.com/registry/v1/latest/kimi.svg",
+          source: "registry",
+        },
       ]);
       expect(lookups).toEqual(["kimi"]);
     });
@@ -1460,6 +1468,7 @@ describe("buildLocalAcpCommandSuggestions", () => {
       }),
       id: "kimi",
       name: "Kimi",
+      icon: "https://cdn.agentclientprotocol.com/registry/v1/latest/kimi.svg",
     } satisfies AcpRegistrySupport.AcpRegistryAgent;
     const managedPath = "/t3/tools/kimi/1.2.3/linux-x86_64/bin/kimi";
     const { lookups, resolve } = resolveAvailable(new Set([managedPath]));
@@ -1478,6 +1487,7 @@ describe("buildLocalAcpCommandSuggestions", () => {
           label: "Kimi",
           command: managedPath,
           args: ["--profile", "acp"],
+          icon: "https://cdn.agentclientprotocol.com/registry/v1/latest/kimi.svg",
           source: "managed",
         },
       ]);

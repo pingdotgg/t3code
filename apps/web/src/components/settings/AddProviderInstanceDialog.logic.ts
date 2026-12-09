@@ -81,6 +81,26 @@ export function filterDetectedLocalAcpCommands(
   );
 }
 
+export function detectedLocalCommandConfig(
+  config: Readonly<Record<string, unknown>>,
+  command: AcpLocalCommandSuggestion,
+  registryIconUrl: string | null,
+): Record<string, unknown> {
+  const next: Record<string, unknown> = {
+    ...config,
+    source: "local",
+    agentId: command.id,
+    commandPath: command.command,
+    commandArgs: [...command.args],
+  };
+  if (registryIconUrl === null) {
+    delete next.registryIconUrl;
+  } else {
+    next.registryIconUrl = registryIconUrl;
+  }
+  return next;
+}
+
 export function resolveWizardNavigation(
   currentStep: number,
   requestedStep: number,

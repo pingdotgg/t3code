@@ -2,6 +2,7 @@ import type { AcpLocalCommandSuggestion } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  detectedLocalCommandConfig,
   filterDetectedLocalAcpCommands,
   resolveWizardNavigation,
 } from "./AddProviderInstanceDialog.logic";
@@ -38,6 +39,56 @@ describe("filterDetectedLocalAcpCommands", () => {
         new Set(),
       ),
     ).toEqual(commands);
+  });
+});
+
+describe("detectedLocalCommandConfig", () => {
+  const icon = "https://cdn.agentclientprotocol.com/registry/v1/latest/kimi.svg";
+  const command = (source: "managed" | "registry"): AcpLocalCommandSuggestion => ({
+    id: "kimi",
+    label: "Kimi",
+    command: "kimi",
+    args: ["--acp"],
+    icon,
+    source,
+  });
+
+  it("keeps the detected agent identity and resolved icon", () => {
+    expect(
+      detectedLocalCommandConfig(
+        { authMethodId: "keep", registryIconUrl: "https://old.example/icon.svg" },
+        command("registry"),
+        icon,
+      ),
+    ).toEqual({
+      authMethodId: "keep",
+      source: "local",
+      agentId: "kimi",
+      commandPath: "kimi",
+      commandArgs: ["--acp"],
+      registryIconUrl: icon,
+    });
+  });
+
+  it("drops a stale icon when the detected command has none", () => {
+    expect(
+      detectedLocalCommandConfig(
+        { source: "local", registryIconUrl: "https://old.example/icon.svg" },
+        {
+          id: "kimi",
+          label: "Kimi",
+          command: "kimi",
+          args: ["--acp"],
+          source: "managed",
+        },
+        null,
+      ),
+    ).toEqual({
+      source: "local",
+      agentId: "kimi",
+      commandPath: "kimi",
+      commandArgs: ["--acp"],
+    });
   });
 });
 

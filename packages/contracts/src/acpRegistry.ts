@@ -97,6 +97,7 @@ export const AcpLocalCommandSuggestion = Schema.Struct({
   label: TrimmedNonEmptyString.check(Schema.isMaxLength(160)),
   command: NonBlankString.check(Schema.isMaxLength(4_096)),
   args: Schema.Array(LocalAcpCommandArgument).check(Schema.isMaxLength(64)),
+  icon: Schema.optionalKey(AcpRegistryUrl),
   source: AcpLocalCommandSource,
 });
 export type AcpLocalCommandSuggestion = typeof AcpLocalCommandSuggestion.Type;

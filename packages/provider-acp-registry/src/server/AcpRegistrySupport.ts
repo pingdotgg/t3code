@@ -768,6 +768,7 @@ export const buildLocalAcpCommandSuggestions = Effect.fn("buildLocalAcpCommandSu
         label: install.agent.name,
         command: install.executablePath,
         args: distribution.args,
+        ...(install.agent.icon === undefined ? {} : { icon: install.agent.icon }),
         source: "managed",
       });
     }
@@ -794,6 +795,7 @@ export const buildLocalAcpCommandSuggestions = Effect.fn("buildLocalAcpCommandSu
         label: agent.name,
         command,
         args: distribution.args,
+        ...(agent.icon === undefined ? {} : { icon: agent.icon }),
         source: "registry",
       });
     }

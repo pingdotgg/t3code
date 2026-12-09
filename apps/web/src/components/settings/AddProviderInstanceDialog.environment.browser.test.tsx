@@ -34,7 +34,14 @@ const preparedAgent = vi.hoisted((): AcpRegistrySearchAgent => ({
 }));
 
 const detectedLocalCommands = vi.hoisted((): ReadonlyArray<AcpLocalCommandSuggestion> => [
-  { id: "kimi", label: "Kimi", command: "kimi", args: ["--acp"], source: "registry" },
+  {
+    id: "kimi",
+    label: "Kimi",
+    command: "kimi",
+    args: ["--acp"],
+    icon: "https://cdn.agentclientprotocol.com/registry/v1/latest/kimi.svg",
+    source: "registry",
+  },
 ]);
 
 vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
@@ -86,15 +93,6 @@ vi.mock(import("./DetectedLocalAcpCommands"), async (original) => ({
     isPending: false,
     error: null,
   })) as never,
-  DetectedLocalAcpCommands: ((props: {
-    onSelect: (command: AcpLocalCommandSuggestion) => void;
-  }) => (
-    <div>
-      <button type="button" onClick={() => props.onSelect(detectedLocalCommands[0]!)}>
-        Use detected Kimi
-      </button>
-    </div>
-  )) as never,
 }));
 vi.mock(import("./ProviderWizardAuthenticationStep"), async (original) => ({
   ...(await original()),
@@ -263,12 +261,17 @@ describe("AddProviderInstanceDialog environment routing", () => {
     expect(signInStep()).toBeNull();
   });
 
-  it("prefills a detected local command without saving it", async () => {
+  it("prefills a detected local command with its icon without saving it", async () => {
     setup();
     await using _screen = await render(dialog());
     await click("Show more");
     await click("Use local command");
-    await click("Use detected Kimi");
+    const detectedRow = [...document.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("Kimi"),
+    );
+    expect(detectedRow, "detected Kimi row").toBeDefined();
+    expect(detectedRow!.querySelector('[data-slot="acp-icon-fallback"], img')).not.toBeNull();
+    await act(async () => detectedRow!.click());
 
     expect(input("#add-provider-acpRegistry-manual-commandPath").value).toBe("kimi");
     expect(input('input[aria-label="Argument 1"]').value).toBe("--acp");

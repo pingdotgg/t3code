@@ -51,6 +51,7 @@ import {
   ADD_PROVIDER_WIZARD_STEPS,
   ACP_REGISTRY_WIZARD_STEPS,
   LOCAL_ACP_WIZARD_STEPS,
+  detectedLocalCommandConfig,
   resolveAcpRegistryWizardNavigation,
   resolveWizardNavigation,
   updateProviderIdentityDraft,
@@ -391,12 +392,13 @@ export function AddProviderInstanceDialog({
   };
 
   const handleDetectedLocalCommand = (command: AcpLocalCommandSuggestion) => {
-    setConfigDraft({
-      ...configDraft,
-      source: "local",
-      commandPath: command.command,
-      commandArgs: [...command.args],
-    });
+    setConfigDraft(
+      detectedLocalCommandConfig(
+        configDraft,
+        command,
+        resolveOfficialAcpRegistryIconUrl(command.icon),
+      ),
+    );
     setIdentityDraft({ label: command.label });
     setHasAttemptedSubmit(false);
   };

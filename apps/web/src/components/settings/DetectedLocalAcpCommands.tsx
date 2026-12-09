@@ -2,11 +2,13 @@ import {
   type AcpLocalCommandSuggestion,
   type EnvironmentId,
   type ProviderInstanceConfig,
+  ProviderDriverKind,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
+import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ScrollArea } from "../ui/scroll-area";
 import { filterDetectedLocalAcpCommands } from "./AddProviderInstanceDialog.logic";
 import { providerClients } from "./providerDriverMeta";
@@ -55,13 +57,23 @@ export function DetectedLocalAcpCommands({
               <button
                 key={`${command.source}:${command.id}`}
                 type="button"
-                className="flex min-w-0 items-baseline justify-between gap-3 border-b border-border/60 px-3 py-2 text-left last:border-b-0 hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                className="flex min-w-0 items-center gap-3 border-b border-border/60 px-3 py-2 text-left last:border-b-0 hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 onClick={() => onSelect(command)}
               >
-                <span className="truncate text-sm font-medium text-foreground">
+                <ProviderInstanceIcon
+                  driverKind={ProviderDriverKind.make("acpRegistry")}
+                  displayName={command.label}
+                  acpRegistryAgentId={command.id}
+                  acpRegistryIconUrl={command.icon}
+                  iconClassName="size-6 rounded-md text-muted-foreground"
+                />
+                <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
                   {command.label}
                 </span>
-                <code className="min-w-0 truncate text-2xs text-muted-foreground" dir="ltr">
+                <code
+                  className="min-w-0 max-w-[60%] truncate text-2xs text-muted-foreground"
+                  dir="ltr"
+                >
                   {[command.command, ...command.args].join(" ")}
                 </code>
               </button>
