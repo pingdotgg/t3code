@@ -5,7 +5,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { T3CHAT_LINK_REQUEST_TTL_SECONDS } from "@t3tools/contracts/relay";
 import { msg } from "gt-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   createManagedRelayT3ChatLinkRequestCommand,
@@ -48,15 +48,26 @@ export function useT3ChatLink() {
     readonly expiresAtMillis: number;
   } | null>(null);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops the link when the relay's token expires
+  useEffect(() => {
+    if (!linkRequest) return;
+    const timer = setTimeout(
+      () => setLinkRequest(null),
+      Math.max(0, linkRequest.expiresAtMillis - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [linkRequest]);
+
   const link = async () => {
     const accountId = linkState.accountId;
     if (!accountId || pending) return;
     setPending("link");
+    const requestedAtMillis = Date.now();
     const result = await createLinkRequest({ accountId });
     if (result._tag === "Success") {
       setLinkRequest({
         url: result.value,
-        expiresAtMillis: Date.now() + T3CHAT_LINK_REQUEST_TTL_SECONDS * 1_000,
+        expiresAtMillis: requestedAtMillis + T3CHAT_LINK_REQUEST_TTL_SECONDS * 1_000,
       });
       await readLocalApi()
         ?.shell.openExternal(result.value)
@@ -81,7 +92,7 @@ export function useT3ChatLink() {
     setPending(null);
   };
 
-  /** Drops an expired link request so the user can start a new one. */
+  /** Refresh fallback for timers a sleeping or throttled tab delayed. */
   const forgetExpiredLink = () => {
     if (linkRequest && Date.now() >= linkRequest.expiresAtMillis) setLinkRequest(null);
   };
