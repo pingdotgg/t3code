@@ -22,6 +22,7 @@ import {
 } from "../../threadAccess.ts";
 import { providerOptionDescriptors, refuseAgentModePick } from "../../delegatedTaskModes.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
+import { assertFullAccessNamingLink, assertNotLinked } from "../../linkOrigin.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
@@ -110,6 +111,19 @@ const required = <A>(value: A | undefined, name: string) =>
 const writesThread = <P extends { readonly threadId?: ThreadId | undefined }, A, E, R>(
   handle: (params: P) => Effect.Effect<A, E, R>,
 ) => McpToolAccess.writesThreads((params: P) => [params.threadId], handle);
+
+// A group's rule files threads machine-wide, so only a caller that may change settings sets one.
+const ownerOnly = (what: string) =>
+  readCaller().pipe(
+    Effect.tap((caller) => assertNotLinked(caller, what)),
+    Effect.tap((caller) =>
+      assertFullAccessNamingLink(
+        caller,
+        `Only a full-access/default calling thread or a full-access client can ${what}.`,
+        what,
+      ),
+    ),
+  );
 
 // The tool is hidden while the setting is off. A call that still arrives is refused here too.
 const threadGroupsOn = McpInvocationContext.McpInvocationContext.pipe(
@@ -490,10 +504,28 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           message: `Thread is already in the group "${current.name}" (${current.id}). Use ungroup first to move it.`,
         });
       }
+      if (input.action === "set_rule") {
+        yield* ownerOnly("change a group's rule");
+        if (current === null) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "set_rule needs a thread that is in a group.",
+          });
+        }
+        return yield* threads
+          .setGroupRule({ groupId: current.id, rule: input.rule ?? null })
+          .pipe(Effect.mapError(dispatchFailure));
+      }
       const result = yield* threads
         .dispatch(
           input.action === "group" && input.group
-            ? { ...common, type: "thread.group.set", group: input.group, expectedGroup: current }
+            ? {
+                ...common,
+                type: "thread.group.set",
+                // Rules change through set_rule only; the thread's own group keeps its rule.
+                group: { id: input.group.id, name: input.group.name },
+                expectedGroup: current,
+              }
             : { ...common, type: "thread.group.set", group: null },
         )
         .pipe(Effect.mapError(dispatchFailure));
