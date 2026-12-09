@@ -50,6 +50,10 @@
 "Could not read this response." = "이 응답을 읽을 수 없습니다.";
 "Jump to current" = "현재 위치로 이동";
 "Linked machine" = "연결된 머신";
+"Off in project settings" = "프로젝트 설정에서 꺼짐";
+"Off in provider settings" = "제공업체 설정에서 꺼짐";
+"Off in your account settings" = "계정 설정에서 꺼짐";
+"Off in your organization’s settings" = "조직 설정에서 꺼짐";
 "On the other machine, turn on Linked environments in Settings → Labs." = "다른 기기의 설정 → Labs에서 연결된 환경을 켜세요.";
 "Pause reading" = "읽기 일시정지";
 "Play in background" = "백그라운드에서 재생";
@@ -59,6 +63,7 @@
 "Read code blocks in this reply?" = "이 응답의 코드 블록을 소리 내어 읽을까요?";
 "Read from here" = "여기부터 읽기";
 "Reading aloud" = "소리 내어 읽는 중";
+"Reconnect to change permissions or Plan mode." = "권한이나 계획 모드를 변경하려면 다시 연결하세요.";
 "Remove some references before sending." = "일부 참조를 삭제한 후 보내세요.";
 "Resume reading" = "읽기 다시 시작";
 "Skip code blocks" = "코드 블록 건너뛰기";
@@ -67,6 +72,9 @@
 "Stop preview" = "미리 듣기 중지";
 "Stop reading" = "읽기 중지";
 "System voices" = "시스템 음성";
+"This conversation cannot switch providers. Choose a model from the current provider." = "이 대화에서는 제공업체를 바꿀 수 없습니다. 현재 제공업체의 모델을 선택하세요.";
+"This model is unavailable. Choose another model." = "이 모델은 사용할 수 없습니다. 다른 모델을 선택하세요.";
+"This provider is off for this project. Choose another model." = "이 프로젝트에서는 이 제공업체를 사용할 수 없습니다. 다른 모델을 선택하세요.";
 "Voices on your machines" = "내 컴퓨터의 음성";
 "Use this machine’s voice" = "이 컴퓨터의 음성 사용";
 "To read a reply from this machine, T3 sends the text back to it." = "이 컴퓨터에서 받은 답변을 읽을 때 T3가 해당 텍스트를 같은 컴퓨터로 다시 보냅니다.";
@@ -1821,6 +1829,8 @@
 "You do not have terminal access." = "터미널 접근 권한이 없습니다.";
 "Your answer" = "내 답변";
 "Your messages" = "내 메시지";
+"Your organization does not allow this provider. Choose another model." = "조직에서 이 제공업체를 허용하지 않습니다. 다른 모델을 선택하세요.";
+"Your organization requires a lower permission level." = "조직 정책에 따라 더 낮은 권한 수준을 선택하세요.";
 "Your review" = "나에게 검토 요청됨";
 "Zen" = "집중 모드";
 "Zen hides intermediate replies. Approvals, questions and errors stay visible." = "집중 모드에서는 중간 답변을 숨깁니다. 승인 요청, 질문, 오류는 계속 표시됩니다.";

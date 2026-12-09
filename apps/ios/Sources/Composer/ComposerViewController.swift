@@ -83,6 +83,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     private var lastDefault: DraftModel?
     private var catalog: ProviderCatalog?
     private var catalogReady = false
+    private var lockedProviderID: String?
     private var catalogProblem: String?
     private weak var modelPicker: ModelPickerController?
     private var confirmedDuringDiscovery = false
@@ -157,6 +158,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         current = nil
         catalog = nil
         catalogReady = false
+        lockedProviderID = nil
         confirmedDuringDiscovery = false
         running = false
         redirectingApproval = false
@@ -329,6 +331,10 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         if selection == nil || (chat.thread != nil && current == nil) {
             return String(localized: "Reconnect to check the model before sending.")
         }
+        if let thread = chat.thread, let selection,
+           selection.runtimeMode != thread.runtimeMode || selection.interactionMode != thread.interactionMode {
+            return String(localized: "Reconnect to change permissions or Plan mode.")
+        }
         if chat.thread == nil && offlineWorkspace(in: chat) == nil {
             return String(localized: "Reconnect to check the workspace before sending.")
         }
@@ -468,7 +474,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         if offlineButton.configuration?.title != title {
             var config = UIButton.Configuration.plain()
             config.title = title
-            config.titleLineBreakMode = .byTruncatingTail
+            config.titleLineBreakMode = draft.queue.isEmpty ? .byWordWrapping : .byTruncatingTail
             config.image = UIImage(systemName: symbol)
             config.imagePadding = 6
             config.baseForegroundColor = warning ? .systemOrange : .tintColor
@@ -489,6 +495,27 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         guard canLaunch, selection == submitted else {
             throw ComposerProblem("The model or its settings changed. Check the model before sending.")
         }
+    }
+
+    private func selectionProblem(_ choice: ChatSelection, modelOnly: Bool = false) -> String? {
+        if let lockedProviderID, lockedProviderID != choice.instanceId {
+            return String(localized: "This conversation cannot switch providers. Choose a model from the current provider.")
+        }
+        guard catalogReady, let catalog else { return nil }
+        return modelOnly ? catalog.modelDenial(choice) : catalog.selectionDenial(choice)
+    }
+
+    func validateSelection(_ choice: ChatSelection, modelOnly: Bool = false) throws {
+        if let reason = selectionProblem(choice, modelOnly: modelOnly) { throw RPCError(reason) }
+    }
+
+    private var draftProblem: String? {
+        guard let choice = selection, draft.pendingSend == nil else { return nil }
+        if let edit = draft.edit {
+            guard choice.modelSelection != edit.originalSelection?.modelSelection else { return nil }
+            return selectionProblem(choice, modelOnly: true)
+        }
+        return selectionProblem(choice)
     }
 
     func beginSend(_ message: DraftMessage, threadID: String?, workspace: JSON?,
@@ -603,14 +630,15 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     }
 
     func update(catalog: ProviderCatalog?, selection: ChatSelection?, isRunning: Bool, canSend: Bool,
-                catalogReady: Bool = true, supportsSteer: Bool? = nil, redirectingApproval: Bool = false) {
+                catalogReady: Bool = true, lockedProviderID: String? = nil, supportsSteer: Bool? = nil,
+                redirectingApproval: Bool = false) {
         let selection = selection.flatMap { choice in
             threadID == nil && catalog?.matchesConfiguredModel(choice) == false ? nil : choice
         }
         let steer = supportsSteer == true
         let problem = catalogReady ? nil : (parent as? ChatController)?.workspace?.catalogProblem
         guard self.catalog != catalog || self.catalogReady != catalogReady || catalogProblem != problem || current != selection ||
-                running != isRunning || enabled != canSend || self.supportsSteer != steer ||
+                running != isRunning || enabled != canSend || self.supportsSteer != steer || self.lockedProviderID != lockedProviderID ||
                 self.redirectingApproval != redirectingApproval else {
             if isViewLoaded { updateSend() }
             return
@@ -625,6 +653,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         }
         self.catalog = catalog
         self.catalogReady = catalogReady
+        self.lockedProviderID = lockedProviderID
         catalogProblem = problem
         current = selection
         running = isRunning
@@ -633,6 +662,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         if let draftKey, canFollowThread || draft.modelHint != modelHint, ComposerDrafts.read(draftKey) == draft {
             save()
         }
+        modelPicker?.lockedProviderID = lockedProviderID
         modelPicker?.update(catalog: catalogReady ? catalog : nil, selection: displayedModel, problem: problem)
         if isViewLoaded {
             renderControls()
@@ -1132,8 +1162,10 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         let list = ModelPickerController(catalog: catalogReady ? catalog : nil, selection: displayedModel, problem: catalogProblem,
                                          environment: environmentID, rpc: target.rpc)
         modelPicker = list
+        list.lockedProviderID = lockedProviderID
         list.onSelect = { [weak self, draftIdentity] provider, model in
             guard let self, self.draftIdentity == draftIdentity, threadID == nil || enabled, catalogReady, let catalog,
+                  lockedProviderID == nil || lockedProviderID == provider.id,
                   catalog.providers.contains(provider), provider.models.contains(model) else {
                 throw ComposerProblem("The model or its settings changed. Check the model before sending.")
             }
@@ -1154,7 +1186,8 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
                 }
                 choice.instanceId = provider.id
                 choice.model = model.id
-                if !provider.runtimeModes.contains(choice.runtimeMode) {
+                if !provider.runtimeModes.contains(choice.runtimeMode),
+                   self.threadID == nil || catalog.runtimeModeDenial(choice.runtimeMode) == nil {
                     choice.runtimeMode = provider.runtimeModes.first ?? "approval-required"
                 }
                 if !provider.supportsPlan { choice.interactionMode = "default" }
@@ -1308,15 +1341,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
                 self?.setInteractionMode(plan ? "default" : "plan")
             })
         }
-        let permissions = (provider?.runtimeModes ?? []).map { value in
-            UIAction(title: accessLabel(value), state: selection?.runtimeMode == value ? .on : .off) { [weak self] _ in
-                self?.choose { $0.runtimeMode = value }
-            }
-        }
-        if !permissions.isEmpty {
-            sections.append(UIMenu(title: String(localized: "Permissions"), subtitle: selection.map { accessLabel($0.runtimeMode) },
-                                   image: UIImage(systemName: "shield"), children: permissions))
-        }
+        if let provider { sections.append(permissionMenu(for: provider)) }
         if supportsSteer {
             let actions = ComposerFollowUp.allCases.map { action in
                 UIAction(title: action.title, state: preferences.followUp == action ? .on : .off) { _ in
@@ -1326,6 +1351,66 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             sections.append(UIMenu(title: String(localized: "Default follow-up"), options: .displayInline, children: actions))
         }
         return sections
+    }
+
+    private func permissionMenu(for provider: ChatProvider) -> UIMenu {
+        let deferred = UIDeferredMenuElement.uncached { [weak self] done in
+            guard let self, let target, catalogReady, self.provider?.id == provider.id else { done([]); return }
+            let folder = cwd
+            let socket = catalog?.synchronizedSocketID
+            Task { [weak self] in
+                var limits: [JSON] = []
+                if provider.driver == "claudeAgent", provider.supportedRuntimeModes.contains("auto"),
+                   let folder, !folder.isEmpty {
+                    limits = await Self.permissionLimits(rpc: target.rpc, instance: provider.id, folder: folder)
+                }
+                guard let self, self.target?.id == target.id, self.target?.rpc === target.rpc,
+                      catalogReady, catalog?.synchronizedSocketID == socket, cwd == folder,
+                      self.provider == provider, draft.edit == nil else { done([]); return }
+                done(provider.supportedRuntimeModes.map { mode in
+                    let reason = self.catalog?.runtimeModeDenial(mode) ?? Self.limitReason(mode, in: limits)
+                    return UIAction(title: self.accessLabel(mode), subtitle: reason,
+                                    attributes: reason == nil ? [] : .disabled,
+                                    state: self.selection?.runtimeMode == mode ? .on : .off) { [weak self] _ in
+                        guard let self, self.target?.id == target.id, self.target?.rpc === target.rpc,
+                              catalogReady, catalog?.synchronizedSocketID == socket, cwd == folder,
+                              self.provider?.id == provider.id, self.provider?.runtimeModes.contains(mode) == true,
+                              draft.edit == nil, reason == nil else { return }
+                        choose { $0.runtimeMode = mode }
+                    }
+                })
+            }
+        }
+        return UIMenu(title: String(localized: "Permissions"), subtitle: selection.map { accessLabel($0.runtimeMode) },
+                      image: UIImage(systemName: "shield"), children: [deferred])
+    }
+
+    // The folder lookup is advisory. A slow or older host must not hold the menu open.
+    private static func permissionLimits(rpc: RPCClient, instance: String, folder: String) async -> [JSON] {
+        await withTaskGroup(of: [JSON].self) { group in
+            defer { group.cancelAll() }
+            group.addTask {
+                let reply = try? await rpc.call("server.getProviderRuntimeModeLimits", [
+                    "instanceId": .string(instance), "cwd": .string(folder)
+                ])
+                return reply?["limits"].array ?? []
+            }
+            group.addTask {
+                try? await Task.sleep(for: .milliseconds(900))
+                return []
+            }
+            return await group.next() ?? []
+        }
+    }
+
+    private static func limitReason(_ mode: String, in limits: [JSON]) -> String? {
+        guard let limit = limits.first(where: { $0["mode"].string == mode }) else { return nil }
+        switch limit["reason"].string {
+        case "managed-settings": return String(localized: "Off in your organization’s settings")
+        case "user-settings": return String(localized: "Off in your account settings")
+        case "project-settings": return String(localized: "Off in project settings")
+        default: return String(localized: "Off in provider settings")
+        }
     }
 
     private var followUp: ComposerFollowUp? {
@@ -1357,13 +1442,13 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         let busy = sendBusy
         let hasContent = draft.hasContent
         let offline = self.offline
-        let problem = offline && hasContent && !busy ? offlineProblem : nil
+        let problem = offline ? (hasContent && !busy ? offlineProblem : nil) : draftProblem
         updateOfflineButton(problem: problem)
         column.includeVisibleRows()
         let canQueue = offline && draft.pendingSend == nil && draft.queue.first?.paused != true &&
             (parent as? ChatController)?.thread?.archivedAt == nil && problem == nil
         let online = enabled && draft.queue.isEmpty && (editing || (threadID == nil ? canLaunch : selection != nil))
-        let ready = !busy && hasContent && (offline ? canQueue : online)
+        let ready = !busy && hasContent && problem == nil && (offline ? canQueue : online)
         editor.submitTitle = offline ? String(localized: "Send when connected")
             : editing ? String(localized: "Update queued message") : followUp?.title ?? String(localized: "Send")
         send.accessibilityLabel = editor.submitTitle
@@ -1458,6 +1543,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
                 }
                 if side {
                     guard let onSideChat else { throw WorkspaceError.unavailable }
+                    try validateSelection(selection)
                     let uploads = try await upload(submitted.attachments)
                     guard enabled, subscription == activeSubscription else { throw RPCSubscription.changed }
                     try await onSideChat(ComposerSubmission(text: text, attachments: uploads, selection: selection,
@@ -1866,8 +1952,15 @@ extension ComposerViewController {
                     text = commands.expandingSkill(in: text)
                 }
                 guard text.utf16.count <= ComposerDraft.maxInputLength else { throw ComposerProblem("Messages can contain up to 120,000 characters.") }
+                if let problem = draftProblem { throw RPCError(problem) }
                 let uploads = try await ComposerAttachment.upload(draft.attachments, rpc: target.rpc)
                 guard enabled, subscription == activeSubscription else { throw RPCSubscription.changed }
+                if let problem = draftProblem {
+                    for file in uploads {
+                        _ = try? await target.rpc.call("attachments.delete", ["attachmentId": file["id"]], whileActive: subscription)
+                    }
+                    throw RPCError(problem)
+                }
                 let payload = edit.command(threadID: threadID, text: text, choice: draft.choice, uploads: uploads,
                                            references: wire.context)
                 guard validateReferences(in: (text, payload["context"])) else { return }

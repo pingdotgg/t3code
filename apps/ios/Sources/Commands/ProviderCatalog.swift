@@ -45,6 +45,7 @@ struct ChatProvider: Identifiable, Equatable, Sendable {
     let id: String
     let name: String
     let models: [ChatModel]
+    let supportedRuntimeModes: [String]
     let runtimeModes: [String]
     let supportsPlan: Bool
     var supportsRollback: Bool?
@@ -63,6 +64,42 @@ struct ChatProvider: Identifiable, Equatable, Sendable {
     }
 }
 
+// A saved selection can outlive its picker row, including a hidden model or an old alias.
+private struct InstanceAccess: Equatable, Sendable {
+    let driver: String?
+    let blockedByPolicy: Bool
+    let enabled: Bool
+    let requiredModels: Set<String>?
+
+    init(instance: JSON, provider: JSON = .null, allowedDrivers: [String]?, fallbackEnabled: Bool = true) {
+        let driver = provider["driver"].string ?? instance["driver"].string
+        self.driver = driver
+        blockedByPolicy = driver.map { allowedDrivers?.contains($0) == false } ?? false
+        let top = instance["enabled"].bool
+        let nested = instance["config"]["enabled"].bool
+        // Match resolveProviderInstanceEnabled for configured instances.
+        let defaultEnabled = instance["driver"].string.map {
+            !["cursor", "fx", "kiro", "muse", "pi", "opencode", "antigravity"].contains($0)
+        } ?? fallbackEnabled
+        enabled = top != false && nested != false && (top ?? nested ?? defaultEnabled)
+
+        // Only Antigravity requires a live inventory match, including aliases hidden from the picker.
+        if driver == "antigravity" {
+            let usable = provider["installed"].bool != false && provider["auth"]["status"] != "unauthenticated" &&
+                provider["availability"] != "unavailable"
+            requiredModels = usable ? Set((provider["models"].array ?? []).flatMap {
+                ([$0["slug"]] + ($0["aliases"].array ?? [])).compactMap(\.string)
+            }) : []
+        } else {
+            requiredModels = nil
+        }
+    }
+
+    func isEnabled(override: Bool?) -> Bool {
+        driver != "grok" && (override ?? enabled)
+    }
+}
+
 struct ProviderCatalog: Equatable, Sendable {
     private static let modes = ["approval-required", "auto-accept-edits", "auto", "full-access"]
     private static let names = ["claudeAgent": "Claude", "codex": "Codex", "opencode": "OpenCode",
@@ -71,7 +108,10 @@ struct ProviderCatalog: Equatable, Sendable {
     let synchronizedSocketID: Int?
     private(set) var providers: [ChatProvider]
     private let available: [ChatProvider]
-    private let disabled: Set<String>
+    private let access: [String: InstanceAccess]
+    private var projectInstances: [String: JSON] = [:]
+    private let allDriversBlocked: Bool
+    private let modeCeiling: Int?
     private var preferredModel: JSON
     private var requestedProjectModel: JSON?
     private var preferredMode: String
@@ -127,7 +167,9 @@ struct ProviderCatalog: Equatable, Sendable {
         secretSources = SecretSource.configured(in: config)
         favorites = settings["favorites"].array ?? []
         let drivers = limits["providers"]["allowedDrivers"].array?.compactMap(\.string)
+        allDriversBlocked = drivers?.isEmpty == true
         let ceiling = limits["maxRuntimeMode"].string.flatMap { Self.modes.firstIndex(of: $0) }
+        modeCeiling = ceiling
         let modes = Array(Self.modes.prefix(ceiling.map { $0 + 1 } ?? Self.modes.count))
         preferredModel = settings["defaultModelSelection"]
         preferredMode = settings["defaultRuntimeMode"].string ?? "approval-required"
@@ -139,19 +181,19 @@ struct ProviderCatalog: Equatable, Sendable {
         scratchWorkspaceRoot = config["scratchWorkspaceRoot"].string
         projectSettingsFolded = settings["projectSettingsFolded"].bool == true
         let snapshots = config["providers"].array ?? []
-        let disabledIDs = Set(snapshots.compactMap { provider -> String? in
-            guard let id = provider["instanceId"].string else { return nil }
-            let instance = settings["providerInstances"][id]
-            return provider["enabled"].bool == false || instance["enabled"].bool == false ||
-                instance["config"]["enabled"].bool == false ? id : nil
-        })
-        disabled = disabledIDs
+        let instances = settings["providerInstances"].object
+        var access: [String: InstanceAccess] = [:]
         available = snapshots.compactMap { provider in
-            guard let id = provider["instanceId"].string,
+            guard let id = provider["instanceId"].string else { return nil }
+            // A snapshot can outlive a removed account. Only the two default instances can run unconfigured.
+            let fallback = instances == nil ? provider["enabled"].bool != false : id == "codex" || id == "claudeAgent"
+            let rule = InstanceAccess(instance: instances?[id] ?? .null, provider: provider, allowedDrivers: drivers,
+                                      fallbackEnabled: fallback)
+            access[id] = rule
+            guard !rule.blockedByPolicy, drivers == nil || rule.driver != nil,
                   provider["installed"].bool != false,
                   provider["auth"]["status"].string != "unauthenticated",
-                  provider["availability"].string != "unavailable",
-                  drivers?.contains(provider["driver"].string ?? "") != false else { return nil }
+                  provider["availability"].string != "unavailable" else { return nil }
             let preferences = settings["providerModelPreferences"][id]
             let hidden = Set((preferences["hiddenModels"].array ?? []).compactMap(\.string))
             let order = (preferences["modelOrder"].array ?? []).compactMap(\.string)
@@ -174,21 +216,26 @@ struct ProviderCatalog: Equatable, Sendable {
                 let rank = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
                 models.sort { rank[$0.id, default: .max] < rank[$1.id, default: .max] }
             }
-            let supported = provider["supportedRuntimeModes"].array?.compactMap(\.string)
-            let allowed = modes.filter { supported?.contains($0) != false }
+            let reported = provider["supportedRuntimeModes"].array ?? []
+            let supported = reported.isEmpty ? Self.modes : Self.modes.filter { reported.contains(.string($0)) }
+            let allowed = supported.filter(modes.contains)
             guard !models.isEmpty, !allowed.isEmpty else { return nil }
             let label = provider["displayName"].string ?? settings["providerInstances"][id]["displayName"].string
             return ChatProvider(
                 id: id, name: label ?? Self.names[id] ?? id.replacingOccurrences(of: "-", with: " ").capitalized,
-                models: models, runtimeModes: allowed,
+                models: models, supportedRuntimeModes: supported, runtimeModes: allowed,
                 supportsPlan: provider["showInteractionModeToggle"].bool == true,
                 supportsRollback: provider["supportsConversationRollback"].bool,
                 machineCommands: ["slashCommands": provider["slashCommands"], "skills": provider["skills"],
-                                  "driver": provider["driver"]],
+                                  "driver": rule.driver.map(JSON.string) ?? .null],
                 status: provider["status"].string, checkingModels: checkingModels
             )
         }
-        providers = disabledIDs.isEmpty ? available : available.filter { !disabledIDs.contains($0.id) }
+        for (id, instance) in instances ?? [:] where access[id] == nil {
+            access[id] = InstanceAccess(instance: instance, allowedDrivers: drivers)
+        }
+        self.access = access
+        providers = available.filter { access[$0.id]?.isEnabled(override: nil) == true }
     }
 
     func forProject(_ projectID: String) -> Self {
@@ -203,8 +250,9 @@ struct ProviderCatalog: Equatable, Sendable {
         let overrides = overrides[id] ?? .null
         var result = self
         result.preferredMode = overrides["defaultRuntimeMode"].string ?? preferredMode
-        if let instances = overrides["providerInstances"].object {
-            result.providers = available.filter { instances[$0.id]?["enabled"].bool ?? !disabled.contains($0.id) }
+        result.projectInstances = overrides["providerInstances"].object ?? [:]
+        if result.projectInstances != projectInstances {
+            result.providers = available.filter { result.isEnabled($0.id) }
         }
         if let model = overrides.object?["defaultModelSelection"] ?? legacyModel {
             result.requestedProjectModel = model
@@ -216,6 +264,34 @@ struct ProviderCatalog: Equatable, Sendable {
             }
         }
         return result
+    }
+
+    private func isEnabled(_ id: String) -> Bool {
+        let override = projectInstances[id]?["enabled"].bool
+        return access[id]?.isEnabled(override: override) ?? (override != false)
+    }
+
+    func modelDenial(_ selection: ChatSelection) -> String? {
+        let rule = access[selection.instanceId]
+        if allDriversBlocked || rule?.blockedByPolicy == true {
+            return String(localized: "Your organization does not allow this provider. Choose another model.")
+        }
+        if !isEnabled(selection.instanceId) {
+            return String(localized: "This provider is off for this project. Choose another model.")
+        }
+        if rule?.requiredModels?.contains(selection.model) == false {
+            return String(localized: "This model is unavailable. Choose another model.")
+        }
+        return nil
+    }
+
+    func runtimeModeDenial(_ mode: String) -> String? {
+        guard let modeCeiling, let rank = Self.modes.firstIndex(of: mode), rank > modeCeiling else { return nil }
+        return String(localized: "Your organization requires a lower permission level.")
+    }
+
+    func selectionDenial(_ selection: ChatSelection) -> String? {
+        modelDenial(selection) ?? runtimeModeDenial(selection.runtimeMode)
     }
 
     var defaultSelection: ChatSelection? { selection(modelSelection: nil) }
@@ -265,8 +341,10 @@ struct ProviderCatalog: Equatable, Sendable {
         }
         if supplied == nil, provider?.checkingModels == true { return nil }
         guard let instance = provider?.id ?? id, let slug = raw["model"].string else { return nil }
-        let requested = runtimeMode ?? preferredMode
-        let mode = provider?.runtimeModes.contains(requested) == false ? "approval-required" : requested
+        // Keep the thread's real mode visible. Changing it can restart work that was waiting on policy.
+        let fallback = provider?.runtimeModes.first ?? "approval-required"
+        let canUseDefault = provider?.runtimeModes.contains(preferredMode) ?? (runtimeModeDenial(preferredMode) == nil)
+        let mode = runtimeMode ?? (canUseDefault ? preferredMode : fallback)
         let plan = interactionMode == "plan" && provider?.supportsPlan != false
         var options = raw["options"].object ?? [:]
         for item in raw["options"].array ?? [] {

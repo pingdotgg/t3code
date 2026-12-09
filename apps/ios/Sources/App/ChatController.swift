@@ -582,6 +582,7 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
         prompts.onImplementPlan = { [weak self] threadID, planID, text in
             guard let self, let thread, thread.id == threadID, let commands = liveCommands else { throw WorkspaceError.unavailable }
             guard let selection = composer.selection else { throw WorkspaceError.noModel }
+            try composer.validateSelection(selection)
             try await commands.implementPlan(thread: thread, planID: planID, text: text, selection: selection)
             composer.setInteractionMode("default")
             timeline.followAfterSend()
@@ -617,10 +618,12 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
             let message = submission.message
             let context = message.context
             guard activeSubscription == commands.subscription else { throw RPCSubscription.changed }
+            try composer.validateSelection(submission.selection)
             if try await prompts.handleApprovalBeforeSend(text: submission.text, hasAttachments: !message.attachments.isEmpty || context != nil) {
                 try composer.acknowledge(message)
                 return
             }
+            try composer.validateSelection(submission.selection)
             let uploads = try await composer.upload(message.attachments)
             guard activeSubscription == commands.subscription else { throw RPCSubscription.changed }
             guard canCompose, canOperate else { throw WorkspaceError.readOnly }
@@ -638,6 +641,7 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
                 refreshComposer()
                 try composer.validateLaunch(submission.selection)
             }
+            try composer.validateSelection(submission.selection)
             attempt = try composer.beginSend(message, threadID: threadID, workspace: target, selection: submission.selection)
             if let thread {
                 try await commands.send(thread: thread, text: submission.text, selection: submission.selection,
@@ -682,6 +686,7 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
             guard let self, workspace?.chat === self, canCompose, let commands = liveCommands,
                   let thread, thread.id == id, thread.archivedAt == nil else { throw WorkspaceError.readOnly }
             guard let selection = composer.selection else { throw WorkspaceError.noModel }
+            try composer.validateSelection(selection)
             try await commands.send(thread: thread, text: text, selection: selection, delivery: .queue)
             timeline.followAfterSend()
         }
@@ -779,7 +784,7 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
             updateHeading()
         }
         if moved || subscriptionChanged || wasWritable != canCompose || runningChanged || old?.stopRequest != next.stopRequest ||
-            old?.supportsSteer != next.supportsSteer || old?.isCached != next.isCached ||
+            old?.supportsSteer != next.supportsSteer || old?.lockedProviderID != next.lockedProviderID || old?.isCached != next.isCached ||
             old?.thread.modelSelection != next.thread.modelSelection || old?.thread.runtimeMode != next.thread.runtimeMode ||
             old?.thread.interactionMode != next.thread.interactionMode || old?.thread.archivedAt != next.thread.archivedAt ||
             old?.thread.worktreePath != next.thread.worktreePath {
@@ -1042,6 +1047,7 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
                         canSend: canCompose && canOperate && thread?.archivedAt == nil &&
                             (thread != nil || workspace?.catalogReady == true),
                         catalogReady: workspace?.catalogReady == true,
+                        lockedProviderID: detail?.lockedProviderID,
                         supportsSteer: detail?.supportsSteer, redirectingApproval: prompts.redirectingApproval)
         updateWorkspaceTitle()
     }

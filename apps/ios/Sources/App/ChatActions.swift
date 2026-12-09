@@ -281,9 +281,11 @@ extension ChatController {
 
     func startSideChat(from id: String, submission: ComposerSubmission) async throws {
         guard let commands = liveCommands, canCompose else { throw RPCSubscription.changed }
+        try composer.validateSelection(submission.selection)
         let newID = try await commands.fork(threadID: id, sideChat: true)
         guard let created = try await family(newID).first(where: { $0.id == newID }) else { throw WorkspaceError.unavailable }
         guard activeSubscription == commands.subscription, canCompose else { throw RPCSubscription.changed }
+        try composer.validateSelection(submission.selection)
         try await commands.send(thread: created, text: submission.text, selection: submission.selection,
                                 attachments: submission.attachments, context: submission.context)
         if view.window != nil { workspace?.open(created, linked: true) }

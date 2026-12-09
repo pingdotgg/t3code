@@ -50,6 +50,10 @@
 "Could not read this response." = "Diese Antwort konnte nicht vorgelesen werden.";
 "Jump to current" = "Zur aktuellen Stelle";
 "Linked machine" = "Verknüpfter Rechner";
+"Off in project settings" = "In den Projekteinstellungen deaktiviert";
+"Off in provider settings" = "In den Anbietereinstellungen deaktiviert";
+"Off in your account settings" = "In deinen Kontoeinstellungen deaktiviert";
+"Off in your organization’s settings" = "In den Einstellungen der Organisation deaktiviert";
 "On the other machine, turn on Linked environments in Settings → Labs." = "Aktiviere auf dem anderen Rechner unter Einstellungen → Labs die verknüpften Umgebungen.";
 "Pause reading" = "Vorlesen pausieren";
 "Play in background" = "Im Hintergrund abspielen";
@@ -59,6 +63,7 @@
 "Read code blocks in this reply?" = "Codeblöcke in dieser Antwort vorlesen?";
 "Read from here" = "Ab hier vorlesen";
 "Reading aloud" = "Wird vorgelesen";
+"Reconnect to change permissions or Plan mode." = "Stelle die Verbindung wieder her, um Berechtigungen oder den Planmodus zu ändern.";
 "Remove some references before sending." = "Entferne vor dem Senden einige Verweise.";
 "Resume reading" = "Vorlesen fortsetzen";
 "Skip code blocks" = "Codeblöcke überspringen";
@@ -67,6 +72,9 @@
 "Stop preview" = "Vorschau beenden";
 "Stop reading" = "Vorlesen beenden";
 "System voices" = "Systemstimmen";
+"This conversation cannot switch providers. Choose a model from the current provider." = "In diesem Chat kannst du den Anbieter nicht wechseln. Wähle ein Modell des aktuellen Anbieters.";
+"This model is unavailable. Choose another model." = "Dieses Modell ist nicht verfügbar. Wähle ein anderes Modell.";
+"This provider is off for this project. Choose another model." = "Dieser Anbieter ist für dieses Projekt deaktiviert. Wähle ein anderes Modell.";
 "Voices on your machines" = "Stimmen auf deinen Rechnern";
 "Use this machine’s voice" = "Stimme dieses Rechners verwenden";
 "To read a reply from this machine, T3 sends the text back to it." = "Um eine Antwort dieses Rechners vorzulesen, sendet T3 den Text an ihn zurück.";
@@ -1821,6 +1829,8 @@
 "You do not have terminal access." = "Du hast keinen Terminalzugriff.";
 "Your answer" = "Deine Antwort";
 "Your messages" = "Deine Nachrichten";
+"Your organization does not allow this provider. Choose another model." = "Deine Organisation erlaubt diesen Anbieter nicht. Wähle ein anderes Modell.";
+"Your organization requires a lower permission level." = "Deine Organisation verlangt eine niedrigere Berechtigungsstufe.";
 "Your review" = "Dein Review";
 "Zen" = "Zen";
 "Zen hides intermediate replies. Approvals, questions and errors stay visible." = "Zen blendet Zwischenantworten aus. Genehmigungsanfragen, Fragen und Fehler bleiben sichtbar.";

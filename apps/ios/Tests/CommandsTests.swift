@@ -98,9 +98,14 @@ final class CommandsTests: XCTestCase {
         ])
         let restored = personal.selection(modelSelection: selection.modelSelection)
         XCTAssertEqual(restored, selection)
-        let existing = personal.selection(modelSelection: ["instanceId": "work", "model": "older"])
-        XCTAssertEqual(existing?.instanceId, "work")
-        XCTAssertEqual(existing?.model, "older")
+        let existing = try XCTUnwrap(personal.selection(modelSelection: ["instanceId": "work", "model": "older"]))
+        XCTAssertEqual(existing.instanceId, "work")
+        XCTAssertEqual(existing.model, "older")
+        XCTAssertNotNil(personal.selectionDenial(existing))
+        XCTAssertNil(catalog.selectionDenial(existing))
+        let restricted = try XCTUnwrap(personal.selection(modelSelection: selection.modelSelection, runtimeMode: "full-access"))
+        XCTAssertEqual(restricted.runtimeMode, "full-access")
+        XCTAssertNotNil(personal.selectionDenial(restricted))
     }
 
     func testLaunchKeepsAttachmentAndWorkspaceInOneCommand() {

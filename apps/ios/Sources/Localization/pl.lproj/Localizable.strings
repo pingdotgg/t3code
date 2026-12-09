@@ -50,6 +50,10 @@
 "Could not read this response." = "Nie udało się odczytać tej odpowiedzi.";
 "Jump to current" = "Przejdź do bieżącego miejsca";
 "Linked machine" = "Połączony komputer";
+"Off in project settings" = "Wyłączone w ustawieniach projektu";
+"Off in provider settings" = "Wyłączone w ustawieniach dostawcy";
+"Off in your account settings" = "Wyłączone w ustawieniach konta";
+"Off in your organization’s settings" = "Wyłączone w ustawieniach organizacji";
 "On the other machine, turn on Linked environments in Settings → Labs." = "Na drugim komputerze włącz opcję Połączone środowiska w Ustawienia → Labs.";
 "Pause reading" = "Wstrzymaj czytanie";
 "Play in background" = "Odtwarzaj w tle";
@@ -59,6 +63,7 @@
 "Read code blocks in this reply?" = "Odczytać bloki kodu w tej odpowiedzi?";
 "Read from here" = "Czytaj od tego miejsca";
 "Reading aloud" = "Czytanie na głos";
+"Reconnect to change permissions or Plan mode." = "Połącz się ponownie, aby zmienić uprawnienia lub tryb planowania.";
 "Remove some references before sending." = "Przed wysłaniem usuń część odwołań.";
 "Resume reading" = "Wznów czytanie";
 "Skip code blocks" = "Pomijaj bloki kodu";
@@ -67,6 +72,9 @@
 "Stop preview" = "Zatrzymaj podgląd";
 "Stop reading" = "Zatrzymaj czytanie";
 "System voices" = "Głosy systemowe";
+"This conversation cannot switch providers. Choose a model from the current provider." = "W tej rozmowie nie można zmienić dostawcy. Wybierz model obecnego dostawcy.";
+"This model is unavailable. Choose another model." = "Ten model jest niedostępny. Wybierz inny.";
+"This provider is off for this project. Choose another model." = "Ten dostawca jest wyłączony w tym projekcie. Wybierz inny model.";
 "Voices on your machines" = "Głosy na Twoich komputerach";
 "Use this machine’s voice" = "Użyj głosu z tego komputera";
 "To read a reply from this machine, T3 sends the text back to it." = "Aby odczytać odpowiedź z tego komputera, T3 odsyła do niego jej treść.";
@@ -1821,6 +1829,8 @@
 "You do not have terminal access." = "Nie masz dostępu do terminala.";
 "Your answer" = "Twoja odpowiedź";
 "Your messages" = "Twoje wiadomości";
+"Your organization does not allow this provider. Choose another model." = "Organizacja nie zezwala na tego dostawcę. Wybierz inny model.";
+"Your organization requires a lower permission level." = "Organizacja wymaga niższego poziomu uprawnień.";
 "Your review" = "Czekają na Twój przegląd";
 "Zen" = "Zen";
 "Zen hides intermediate replies. Approvals, questions and errors stay visible." = "Tryb Zen ukrywa odpowiedzi pośrednie. Prośby o zatwierdzenie, pytania i błędy pozostają widoczne.";

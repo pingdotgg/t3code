@@ -50,6 +50,10 @@
 "Could not read this response." = "Не удалось прочитать этот ответ.";
 "Jump to current" = "К текущему месту";
 "Linked machine" = "Связанный компьютер";
+"Off in project settings" = "Отключено в настройках проекта";
+"Off in provider settings" = "Отключено в настройках провайдера";
+"Off in your account settings" = "Отключено в настройках аккаунта";
+"Off in your organization’s settings" = "Отключено в настройках организации";
 "On the other machine, turn on Linked environments in Settings → Labs." = "На другом компьютере включите «Связанные окружения» в разделе «Настройки → Labs».";
 "Pause reading" = "Приостановить чтение";
 "Play in background" = "Воспроизводить в фоне";
@@ -59,6 +63,7 @@
 "Read code blocks in this reply?" = "Прочитать блоки кода в этом ответе?";
 "Read from here" = "Читать отсюда";
 "Reading aloud" = "Чтение вслух";
+"Reconnect to change permissions or Plan mode." = "Подключитесь снова, чтобы изменить разрешения или режим планирования.";
 "Remove some references before sending." = "Удалите часть ссылок перед отправкой.";
 "Resume reading" = "Продолжить чтение";
 "Skip code blocks" = "Пропускать блоки кода";
@@ -67,6 +72,9 @@
 "Stop preview" = "Остановить пример";
 "Stop reading" = "Остановить чтение";
 "System voices" = "Системные голоса";
+"This conversation cannot switch providers. Choose a model from the current provider." = "В этом чате нельзя сменить провайдера. Выберите модель текущего провайдера.";
+"This model is unavailable. Choose another model." = "Эта модель недоступна. Выберите другую.";
+"This provider is off for this project. Choose another model." = "Для этого проекта провайдер отключён. Выберите другую модель.";
 "Voices on your machines" = "Голоса на ваших компьютерах";
 "Use this machine’s voice" = "Голос этого компьютера";
 "To read a reply from this machine, T3 sends the text back to it." = "Чтобы прочитать ответ с этого компьютера, T3 отправляет ему текст обратно.";
@@ -1821,6 +1829,8 @@
 "You do not have terminal access." = "У вас нет доступа к терминалу.";
 "Your answer" = "Ваш ответ";
 "Your messages" = "Ваши сообщения";
+"Your organization does not allow this provider. Choose another model." = "Организация не разрешает этого провайдера. Выберите другую модель.";
+"Your organization requires a lower permission level." = "Организация требует более низкого уровня разрешений.";
 "Your review" = "Ждут вашего ревью";
 "Zen" = "Дзен";
 "Zen hides intermediate replies. Approvals, questions and errors stay visible." = "Режим «Дзен» скрывает промежуточные ответы. Запросы на подтверждение, вопросы и ошибки остаются видны.";

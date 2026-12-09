@@ -65,6 +65,9 @@ final class ModelPickerController: UITableViewController {
 
     var onSelect: ((ChatProvider, ChatModel) throws -> Void)?
     var onRetry: (() -> Void)?
+    var lockedProviderID: String? {
+        didSet { if isViewLoaded, oldValue != lockedProviderID { filter() } }
+    }
     private var problem: String?
     private var providers: [ChatProvider]?
     private var selection: Display
@@ -130,6 +133,7 @@ final class ModelPickerController: UITableViewController {
         let promoted = terms.isEmpty ? Set(favorites + recent) : []
         var available: [ComposerModelKey: Row] = [:]
         sections = (providers ?? []).compactMap { provider in
+            if let lockedProviderID, provider.id != lockedProviderID { return nil }
             let rows = provider.models.compactMap { model -> Row? in
                 guard terms.allSatisfy({ "\(provider.name) \(model.name) \(model.id)".localizedStandardContains(String($0)) }) else { return nil }
                 let row = Row(provider: provider, model: model)

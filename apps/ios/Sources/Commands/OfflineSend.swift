@@ -75,6 +75,7 @@ struct OfflineSend: Codable, Equatable, Sendable {
         let thread = detail.thread
         let handoff = thread.raw["handoff"]["state"].string
         guard let previous, accepts(project: project, catalog: catalog),
+              detail.lockedProviderID == nil || detail.lockedProviderID == selection.instanceId,
               !detail.isCached, thread.id == attempt.threadID, thread.projectId == projectID, thread.archivedAt == nil,
               matchesCheckout(thread, project: project),
               !thread.isProviderAgent, handoff != "departing", handoff != "departed",

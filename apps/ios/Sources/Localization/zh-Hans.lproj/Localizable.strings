@@ -50,6 +50,10 @@
 "Could not read this response." = "无法朗读此回复。";
 "Jump to current" = "跳到当前位置";
 "Linked machine" = "已关联的机器";
+"Off in project settings" = "已在项目设置中关闭";
+"Off in provider settings" = "已在提供商设置中关闭";
+"Off in your account settings" = "已在账户设置中关闭";
+"Off in your organization’s settings" = "已在组织设置中关闭";
 "On the other machine, turn on Linked environments in Settings → Labs." = "在另一台机器上，前往“设置 → Labs”并启用“关联环境”。";
 "Pause reading" = "暂停朗读";
 "Play in background" = "在后台播放";
@@ -59,6 +63,7 @@
 "Read code blocks in this reply?" = "要朗读此回复中的代码块吗？";
 "Read from here" = "从这里朗读";
 "Reading aloud" = "正在朗读";
+"Reconnect to change permissions or Plan mode." = "请重新连接以更改权限或规划模式。";
 "Remove some references before sending." = "请先移除部分引用再发送。";
 "Resume reading" = "继续朗读";
 "Skip code blocks" = "跳过代码块";
@@ -67,6 +72,9 @@
 "Stop preview" = "停止试听";
 "Stop reading" = "停止朗读";
 "System voices" = "系统语音";
+"This conversation cannot switch providers. Choose a model from the current provider." = "此对话无法切换提供商。请从当前提供商中选择模型。";
+"This model is unavailable. Choose another model." = "此模型不可用。请选择其他模型。";
+"This provider is off for this project. Choose another model." = "此项目已停用该提供商。请选择其他模型。";
 "Voices on your machines" = "设备上的语音";
 "Use this machine’s voice" = "使用此设备的语音";
 "To read a reply from this machine, T3 sends the text back to it." = "朗读来自此设备的回复时，T3 会将文本发回该设备。";
@@ -1821,6 +1829,8 @@
 "You do not have terminal access." = "你无权访问终端。";
 "Your answer" = "你的回答";
 "Your messages" = "你的消息";
+"Your organization does not allow this provider. Choose another model." = "你的组织不允许使用此提供商。请选择其他模型。";
+"Your organization requires a lower permission level." = "你的组织要求使用更低的权限级别。";
 "Your review" = "请求你审查";
 "Zen" = "禅模式";
 "Zen hides intermediate replies. Approvals, questions and errors stay visible." = "禅模式会隐藏中间回复。审批请求、问题和错误仍会显示。";

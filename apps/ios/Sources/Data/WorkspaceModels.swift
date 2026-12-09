@@ -99,6 +99,7 @@ struct ThreadDetail: Equatable, Sendable {
     var queuedItems: [JSON] = []
     var requestItems: [JSON] = []
     var supportsSteer = true
+    var lockedProviderID: String?
     var activeCompactionCommand = false
     var isCached = false
     var offlineModel: OfflineModel?

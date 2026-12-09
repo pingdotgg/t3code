@@ -457,7 +457,25 @@ final class ThreadProjection {
         let active = providerThreads.first { $0["id"] == detail.thread.raw["activeProviderThreadId"] }
         detail.goal = active.flatMap(ThreadGoal.init(providerThread:))
         detail.nonForkableProviderThreadIDs = ReplyFork.unsupportedProviderThreads(providerThreads, sessions: sessions)
-        let providerChanged = oldGoal != detail.goal || nonForkable != detail.nonForkableProviderThreadIDs
+        let previousLock = detail.lockedProviderID
+        let run = detail.thread.activeRunId.flatMap { detail.rewindRuns[$0] }
+        let providerID = run?["providerThreadId"].string ?? detail.thread.raw["activeProviderThreadId"].string
+        let provider = providerThreads.first { $0["id"].string == providerID }
+            ?? providerThreads.first { $0["appThreadId"].string == detail.thread.id && $0["providerSessionId"] != .null }
+        let session: JSON?
+        if let key = provider?["providerSessionId"].string {
+            session = sessions.first { $0["id"].string == key }
+        } else {
+            session = sessions.last { $0["status"] != "stopped" && $0["status"] != "error" }
+        }
+        let instance = detail.thread.modelSelection?["instanceId"].string ?? detail.thread.modelSelection?["provider"].string
+        // A stopped provider can still hand off from its saved thread history.
+        let saved = active?["appThreadId"].string == detail.thread.id && active?["providerInstanceId"].string == instance
+        let canSwitch = session.map { $0["capabilities"]["sessions"]["supportsProviderSwitchingViaHandoff"] == true }
+            ?? (detail.thread.activeRunId == nil && (detail.rewindRuns.isEmpty || detail.thread.raw["historyOrigin"] == "v1_import" || saved))
+        detail.lockedProviderID = canSwitch ? nil : instance
+        let providerChanged = oldGoal != detail.goal || nonForkable != detail.nonForkableProviderThreadIDs ||
+            previousLock != detail.lockedProviderID
         if let sessionID = active?["providerSessionId"].string {
             detail.supportsRollback = sessions.first { $0["id"].string == sessionID }.map { session in
                 let capabilities = session["capabilities"]
@@ -470,16 +488,11 @@ final class ThreadProjection {
         } else {
             detail.supportsRollback = false
         }
-        guard let id = detail.thread.activeRunId, let run = detail.rewindRuns[id] else {
+        guard let id = detail.thread.activeRunId, let run else {
             detail.supportsSteer = true
             detail.activeCompactionCommand = false
             return providerChanged || !previous || wasCompacting || rollback != detail.supportsRollback
         }
-        let providerID = run["providerThreadId"].string ?? detail.thread.raw["activeProviderThreadId"].string
-        let provider = providerThreads.first { $0["id"].string == providerID }
-            ?? providerThreads.first { $0["appThreadId"].string == detail.thread.id && $0["providerSessionId"] != .null }
-        let session = provider?["providerSessionId"].string.flatMap { key in sessions.first { $0["id"].string == key } }
-            ?? sessions.last { $0["status"] != "stopped" && $0["status"] != "error" }
         let turns = session?["capabilities"]["turns"] ?? .null
         let starting = run["status"] == "preparing" || run["status"] == "starting"
         let supported = turns == .null || turns["supportsActiveSteering"].bool == true ||
