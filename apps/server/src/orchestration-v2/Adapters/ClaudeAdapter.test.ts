@@ -8588,6 +8588,52 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         );
       }).pipe(Effect.provide(layerAdapterTest)),
   );
+  it.effect("keeps a wake run open for a steer Claude queued before the wake's result", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const wakeAttempt = RunAttemptId.make("attempt-claude-wake-steer-2");
+
+      yield* h.startTurn("Run the build in the background.");
+      yield* h.claude.emitAll([wakeTaskStarted, turnOneResult]);
+      yield* h.awaitTerminal(1);
+      yield* h.claude.emitAndWait(wakeNotification);
+      yield* h.claude.emitAndWait(wakeTurnInit);
+      const wake = yield* h.startWakeTurn("Background task completed.", {
+        attemptId: wakeAttempt,
+        providerTurnOrdinal: 2,
+      });
+      yield* h.claude.emitAndWait(wakeAssistant);
+
+      // A delegated task finishes while the wake turn is still answering.
+      yield* h.steerTurn(wake, "Delegated task finished.", {
+        messageId: MessageId.make("message-delegated-completion"),
+      });
+      const steerStatus = () =>
+        h.harness
+          .eventsOf("steer.updated")
+          .findLast((e) => e.messageId === "message-delegated-completion")?.status;
+      yield* h.harness.awaitMatchingEvent(() => steerStatus() === "pending");
+      yield* h.claude.emitAndWait(F.commandLifecycle(h.claude.promptUuid(1), "queued"));
+
+      // The wake's result echoes no prompt: the wake turn had none.
+      yield* h.claude.emitAndWait(wakeResult);
+      yield* h.claude.emitAndWait(F.commandLifecycle(h.claude.promptUuid(1), "started"));
+      yield* h.harness.awaitMatchingEvent(() => steerStatus() === "completed");
+      yield* h.claude.emitAndWait(F.assistantText("Reading the delegated result."));
+      yield* h.claude.emitAndWait(
+        F.result({ result: "Read.", userMessageUuid: h.claude.promptUuid(1) }),
+      );
+      assert.equal((yield* h.awaitTerminal(2)).status, "completed");
+      assert.isTrue(
+        h.harness
+          .eventsOf("message.updated")
+          .some(
+            (e) =>
+              e.message.runId === wake.runId && e.message.text === "Reading the delegated result.",
+          ),
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
 });
 
 describe("ClaudeAdapter subagents, workflows & native goals", () => {
