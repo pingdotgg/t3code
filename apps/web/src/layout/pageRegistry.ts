@@ -27,7 +27,7 @@ interface WorkspaceTabPage extends WorkspacePageCommon, WorkspaceTabPageRoute {
   launcherLabel: string | Msg;
 }
 
-export type WorkspacePageDescriptor = WorkspaceModalPage | WorkspaceTabPage;
+type WorkspacePageDescriptor = WorkspaceModalPage | WorkspaceTabPage;
 
 export const WORKSPACE_PAGE_REGISTRY = {
   settings: {

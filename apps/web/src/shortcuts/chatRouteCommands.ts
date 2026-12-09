@@ -44,6 +44,7 @@ import {
 } from "../layout/layoutActions";
 import { readSelectedLayoutTabIds } from "../layout/paneTabSelection";
 import { useLayoutStore } from "../layout/layoutStore";
+import { layoutRoutePage } from "../layout/pageNavigation";
 import { selectFocusedPane, selectFocusedTab } from "../layout/layoutModel";
 import { isModalDialogOpen } from "../lib/modalDialog";
 
@@ -157,9 +158,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
 
   const layoutShowing = () =>
     readRouteTarget() !== null ||
-    router.state.location.pathname === "/pull-requests" ||
-    router.state.location.pathname === "/issues" ||
-    router.state.location.pathname === "/workflows" ||
+    layoutRoutePage(router.state.location) !== null ||
     (router.state.location.pathname === "/" && readProjects().length > 0);
   const layoutCommand =
     (action: () => void, allowRepeat = false): CommandHandler =>
