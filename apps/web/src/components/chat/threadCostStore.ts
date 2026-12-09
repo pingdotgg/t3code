@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-import type { ThreadTotals } from "./ThreadDetailsTotals.logic";
+import type { LiveTokens, LiveTurn, ThreadTotals } from "./ThreadDetailsTotals.logic";
 
 /**
  * Remembers each thread's last computed cost so the sidebar can show it for threads that are not
@@ -93,5 +93,61 @@ export function useReportedTotals(): ReadonlyMap<string, ThreadTotals> {
     subscribe,
     () => reported,
     () => reported,
+  );
+}
+
+/**
+ * Running sum of a turn's model requests. The provider's live snapshot is only the latest request,
+ * and a new request is recognised by its input size changing. Requests seen before this card
+ * opened are not recoverable, so a late start counts only what it watched.
+ */
+interface LiveState {
+  base: LiveTokens;
+  last: LiveTokens;
+  updatedAt: number;
+}
+
+const liveStates = new Map<string, LiveState>();
+let liveEstimates: ReadonlyMap<string, LiveTokens> = new Map();
+
+export function observeLiveTurns(turns: ReadonlyArray<LiveTurn>) {
+  let changed = false;
+  const next = new Map(liveEstimates);
+  for (const turn of turns) {
+    const updatedAt = Date.parse(turn.usage.updatedAt);
+    const state = liveStates.get(turn.id);
+    if (state && updatedAt <= state.updatedAt) continue;
+    const last: LiveTokens = {
+      inputTokens: turn.usage.inputTokens,
+      cachedInputTokens: turn.usage.cachedInputTokens,
+      outputTokens: turn.usage.outputTokens,
+    };
+    const base = state
+      ? state.last.inputTokens === last.inputTokens
+        ? state.base
+        : {
+            inputTokens: state.base.inputTokens + state.last.inputTokens,
+            cachedInputTokens: state.base.cachedInputTokens + state.last.cachedInputTokens,
+            outputTokens: state.base.outputTokens + state.last.outputTokens,
+          }
+      : { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 };
+    liveStates.set(turn.id, { base, last, updatedAt });
+    next.set(turn.id, {
+      inputTokens: base.inputTokens + last.inputTokens,
+      cachedInputTokens: base.cachedInputTokens + last.cachedInputTokens,
+      outputTokens: base.outputTokens + last.outputTokens,
+    });
+    changed = true;
+  }
+  if (!changed) return;
+  liveEstimates = next;
+  for (const listener of listeners) listener();
+}
+
+export function useLiveEstimates(): ReadonlyMap<string, LiveTokens> {
+  return useSyncExternalStore(
+    subscribe,
+    () => liveEstimates,
+    () => liveEstimates,
   );
 }

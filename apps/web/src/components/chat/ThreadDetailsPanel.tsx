@@ -31,6 +31,7 @@ import {
   type ThreadDetailsUsageInput,
 } from "./ThreadDetailsUsage";
 import { ThreadDetailsTotals } from "./ThreadDetailsTotals";
+import type { LiveTurn } from "./ThreadDetailsTotals.logic";
 import { ThreadDetailsTasks } from "./ThreadDetailsTasks";
 import type { TaskListPlan } from "../../session-logic";
 import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
@@ -100,6 +101,8 @@ interface ThreadDetailsPanelProps extends Pick<
   usage: ThreadDetailsUsageInput;
   taskList: TaskListPlan | null;
 }
+
+const EMPTY_LIVE_TURNS: ReadonlyArray<LiveTurn> = [];
 
 export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   const visible = useClientSettings(resolveThreadDetailsVisibility);
@@ -326,6 +329,8 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                     environmentId={props.environmentId}
                     threadId={props.threadId}
                     totals={props.usage.totals}
+                    liveTurns={props.usage.liveTurns ?? EMPTY_LIVE_TURNS}
+                    model={props.usage.totalsModel ?? null}
                   />
                 ) : null}
               </>

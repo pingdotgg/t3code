@@ -113,6 +113,88 @@ function prefixRank(key: string): number {
   return rank === -1 ? FIRST_PARTY_PREFIXES.length : rank;
 }
 
+/** Token counts for work a turn has not finished reporting yet. */
+export interface LiveTokens {
+  readonly inputTokens: number;
+  readonly cachedInputTokens: number;
+  readonly outputTokens: number;
+}
+
+export interface LiveTurn {
+  readonly id: string;
+  readonly model: string | null;
+  readonly usage: LiveTokens & { readonly updatedAt: string };
+}
+
+/** Turns with a live usage snapshot but no final totals: running, interrupted or cancelled. */
+export function liveTurnsOf(
+  turns: ReadonlyArray<
+    Pick<OrchestrationV2ProviderTurn, "id" | "model" | "tokenUsage" | "turnTokenUsage">
+  >,
+): LiveTurn[] {
+  return turns.flatMap((turn) => {
+    const usage = turn.tokenUsage;
+    if (turn.turnTokenUsage !== undefined || usage === undefined) return [];
+    return [
+      {
+        id: turn.id,
+        model: turn.model ?? null,
+        usage: {
+          inputTokens: usage.inputTokens ?? 0,
+          cachedInputTokens: usage.cachedInputTokens ?? 0,
+          outputTokens: usage.outputTokens ?? 0,
+          updatedAt: usage.updatedAt,
+        },
+      },
+    ];
+  });
+}
+
+/**
+ * Adds in-flight turns to settled totals. A live snapshot describes only the latest model request,
+ * so `estimates` carries the sum over the requests seen so far; without one, the snapshot alone is
+ * the lower bound.
+ */
+export function addLiveTurns(
+  totals: ThreadTotals,
+  live: ReadonlyArray<LiveTurn>,
+  estimates: ReadonlyMap<string, LiveTokens>,
+  fallbackModel: string | null,
+): ThreadTotals {
+  if (live.length === 0) return totals;
+  const byModel = new Map<string, ModelTokens>();
+  for (const [model, tokens] of totals.byModel) byModel.set(model, { ...tokens });
+  let inputTokens = totals.inputTokens;
+  let cachedInputTokens = totals.cachedInputTokens;
+  let outputTokens = totals.outputTokens;
+  for (const turn of live) {
+    const tokens = estimates.get(turn.id) ?? turn.usage;
+    inputTokens += tokens.inputTokens;
+    cachedInputTokens += tokens.cachedInputTokens;
+    outputTokens += tokens.outputTokens;
+    const model = turn.model ?? fallbackModel ?? "unknown";
+    const entry = byModel.get(model) ?? {
+      inputTokens: 0,
+      cachedInputTokens: 0,
+      cacheCreationTokens: 0,
+      outputTokens: 0,
+    };
+    entry.inputTokens += tokens.inputTokens;
+    entry.cachedInputTokens += tokens.cachedInputTokens;
+    entry.outputTokens += tokens.outputTokens;
+    byModel.set(model, entry);
+  }
+  return {
+    ...totals,
+    inputTokens,
+    cachedInputTokens,
+    outputTokens,
+    totalTokens: inputTokens + outputTokens,
+    turns: totals.turns + live.length,
+    byModel,
+  };
+}
+
 /** Adds two threads' totals, so a thread and its subagent threads read as one spend. */
 export function mergeTotals(a: ThreadTotals, b: ThreadTotals): ThreadTotals {
   const byModel = new Map<string, ModelTokens>();

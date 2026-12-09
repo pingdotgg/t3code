@@ -15,15 +15,24 @@ import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import {
   formatUsd,
   parsePriceTable,
+  addLiveTurns,
+  liveTurnsOf,
   mergeTotals,
   priceThread,
   sumThreadTotals,
   type CostParts,
   type PriceTable,
   type ThreadCost,
+  type LiveTurn,
   type ThreadTotals,
 } from "./ThreadDetailsTotals.logic";
-import { reportThreadTotals, saveThreadCost, useReportedTotals } from "./threadCostStore";
+import {
+  observeLiveTurns,
+  reportThreadTotals,
+  saveThreadCost,
+  useLiveEstimates,
+  useReportedTotals,
+} from "./threadCostStore";
 
 const PRICES_URL =
   "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json";
@@ -451,7 +460,17 @@ function ChildAgentReporter({
 }) {
   const detail = useQuietThreadProjection(scopeThreadRef(environmentId, threadId));
   const projection = detail?.projection ?? null;
-  const totals = projection ? sumThreadTotals(keptProviderTurns(projection), model) : null;
+  const turns = projection ? keptProviderTurns(projection) : null;
+  const liveTurns = turns ? liveTurnsOf(turns) : [];
+  const estimates = useLiveEstimates();
+  const totals = turns
+    ? addLiveTurns(sumThreadTotals(turns, model), liveTurns, estimates, model)
+    : null;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records this subagent's in-flight usage snapshots in the shared live store.
+  useEffect(() => {
+    observeLiveTurns(liveTurns);
+  }, [liveTurns]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands this subagent thread's totals to the parent card through the shared store.
   useEffect(() => {
@@ -552,14 +571,26 @@ function AgentBreakdown({
 export function ThreadDetailsTotals({
   environmentId,
   threadId,
-  totals,
+  totals: settled,
+  liveTurns,
+  model,
 }: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly totals: ThreadTotals;
+  readonly liveTurns: ReadonlyArray<LiveTurn>;
+  readonly model: string | null;
 }) {
   const gt = useGT();
   const prices = usePriceTable();
+  const estimates = useLiveEstimates();
+  const totals = addLiveTurns(settled, liveTurns, estimates, model);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records this thread's in-flight usage snapshots in the shared live store.
+  useEffect(() => {
+    observeLiveTurns(liveTurns);
+  }, [liveTurns]);
+
   const children = useChildThreadInputs(scopeThreadRef(environmentId, threadId));
   // Shells leave out idle subagents, so the thread family fills in the finished ones.
   const family = useEnvironmentQuery(
