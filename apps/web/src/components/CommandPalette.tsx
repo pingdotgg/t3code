@@ -42,7 +42,7 @@ import {
   getFilesystemBrowsePath,
   getFilesystemBrowseTabCompletion,
 } from "@t3tools/client-runtime/state/filesystem";
-import { isThreadIdleForWorktreePromotion } from "@t3tools/client-runtime/state/models";
+import { canPromoteThreadToWorktree } from "@t3tools/client-runtime/state/models";
 import {
   isAtomCommandInterrupted,
   settlePromise,
@@ -937,13 +937,16 @@ function OpenCommandPaletteDialog(props: {
       activeThreadProject,
       scratchWorkspaceRootFor(activeThreadProject.environmentId),
     );
-  const activeThreadEligibleForWorktree =
-    activeThread !== null &&
-    activeThreadProject !== null &&
-    !activeThreadProjectIsScratch &&
-    activeThreadProject.archivedAt == null &&
-    canPromoteActiveThreadInEnvironment &&
-    isThreadIdleForWorktreePromotion(activeThread);
+  const activeThreadEligibleForWorktree = canPromoteThreadToWorktree({
+    thread: activeThread,
+    project: activeThreadProject,
+    serverSupportsWorktreePromotion: canPromoteActiveThreadInEnvironment,
+    canOperateThread: canPromoteActiveThreadInEnvironment,
+    scratchWorkspaceRoot:
+      activeThreadProject !== null
+        ? scratchWorkspaceRootFor(activeThreadProject.environmentId)
+        : null,
+  });
   const activeThreadTracksFolders = (activeThreadProject?.trackedFolders?.length ?? 0) > 0;
   const activeThreadVcsStatusQuery = useEnvironmentQuery(
     activeThreadEligibleForWorktree && activeThread !== null && activeThreadProject !== null

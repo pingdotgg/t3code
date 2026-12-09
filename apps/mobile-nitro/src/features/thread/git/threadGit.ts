@@ -1,8 +1,15 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { resolveChangeRequestLinkTarget } from "@t3tools/client-runtime/change-request-links";
-import { isThreadIdleForWorktreePromotion } from "@t3tools/client-runtime/state/models";
-import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import { type AtomCommandResult, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  canPromoteThreadToWorktree,
+  isThreadIdleForWorktreePromotion,
+  supportsThreadWorktreePromotion,
+} from "@t3tools/client-runtime/state/models";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  runAtomCommand,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   changeRequestTerminologyFor,
   createVcsStatusRevalidationAtomFamily,
@@ -124,18 +131,21 @@ export function useThreadGit(threadRef: ScopedThreadRef) {
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(threadRef.environmentId));
   const serverSupportsWorktreePromotion =
     serverConfig?.environment.capabilities.threadWorktreePromotion === true;
-  const supportsWorktreePromotion =
-    shell !== null &&
-    worktreePath === null &&
-    project !== null &&
-    !isScratchProject(project, serverConfig?.scratchWorkspaceRoot) &&
-    project.archivedAt == null &&
-    serverSupportsWorktreePromotion;
-  const canPromoteToWorktree =
-    supportsWorktreePromotion &&
-    canOperate &&
-    shell !== null &&
-    isThreadIdleForWorktreePromotion(shell);
+  const supportsWorktreePromotion = supportsThreadWorktreePromotion({
+    thread: shell,
+    project,
+    serverSupportsWorktreePromotion,
+    scratchWorkspaceRoot: serverConfig?.scratchWorkspaceRoot,
+    worktreePath,
+  });
+  const canPromoteToWorktree = canPromoteThreadToWorktree({
+    thread: shell,
+    project,
+    serverSupportsWorktreePromotion,
+    canOperateThread: canOperate,
+    scratchWorkspaceRoot: serverConfig?.scratchWorkspaceRoot,
+    worktreePath,
+  });
   return {
     target,
     shell,
@@ -238,7 +248,9 @@ async function mutate<T>(
           execute,
         );
   if (AsyncResult.isFailure(result)) {
-    showFailure(failureMessage(result, m(msg("Git action failed."))));
+    if (!isAtomCommandInterrupted(result)) {
+      showFailure(failureMessage(result, m(msg("Git action failed."))));
+    }
     return null;
   }
   return result.value;
@@ -328,6 +340,13 @@ export function promoteThreadToWorktree(
   const trimmedBranch = input?.newBranch?.trim() ?? "";
   const sanitizedBranch = trimmedBranch.length > 0 ? sanitizeFeatureBranchName(trimmedBranch) : "";
   if (trimmedBranch.length > 0 && sanitizedBranch.length === 0) return Promise.resolve(null);
+  if (
+    appAtomRegistry.get(
+      vcsActionManager.stateAtom({ environmentId: target.environmentId, cwd: target.cwd }),
+    ).isRunning
+  ) {
+    return Promise.resolve(null);
+  }
   return mutate(
     target,
     "create_worktree",
@@ -348,7 +367,18 @@ export function promoteThreadToWorktree(
       );
       if (AsyncResult.isFailure(result)) return AsyncResult.failure(result.cause);
       await refreshStatus(target, { quiet: true, cwd: result.value.worktreePath });
-      showResult(m(msg("Moved to new worktree")), result.value.branch);
+      const warnings: Array<string> = [];
+      if (result.value.setupScript.status === "failed") {
+        warnings.push(m(msg("Setup script failed.")));
+      }
+      if (result.value.leftOutDetail !== undefined) {
+        warnings.push(result.value.leftOutDetail);
+      }
+      const description =
+        warnings.length === 0
+          ? result.value.branch
+          : `${result.value.branch} · ${warnings.join(" ")}`;
+      showResult(m(msg("Moved to new worktree")), description);
       return AsyncResult.success({
         worktree: {
           path: result.value.worktreePath,
@@ -364,11 +394,21 @@ export function createThreadWorktree(
   target: ThreadGitTarget,
   input: { readonly baseBranch?: string; readonly newBranch?: string },
 ) {
-  const serverSupportsPromotion =
-    target.worktreePath === null &&
-    appAtomRegistry.get(serverEnvironment.configValueAtom(target.environmentId))?.environment
-      .capabilities.threadWorktreePromotion === true;
-  if (serverSupportsPromotion) {
+  const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(target));
+  const project = appAtomRegistry.get(projectAtomOrNone(target.environmentId, shell?.projectId));
+  const serverConfig = appAtomRegistry.get(serverEnvironment.configValueAtom(target.environmentId));
+  const supportsPromotion = supportsThreadWorktreePromotion({
+    thread: shell,
+    project,
+    serverSupportsWorktreePromotion:
+      serverConfig?.environment.capabilities.threadWorktreePromotion === true,
+    scratchWorkspaceRoot: serverConfig?.scratchWorkspaceRoot,
+    worktreePath: target.worktreePath,
+  });
+  if (supportsPromotion) {
+    if (shell === null || !isThreadIdleForWorktreePromotion(shell)) {
+      return Promise.resolve(null);
+    }
     return promoteThreadToWorktree(target, input);
   }
   const trimmedBase = input.baseBranch?.trim() ?? "";

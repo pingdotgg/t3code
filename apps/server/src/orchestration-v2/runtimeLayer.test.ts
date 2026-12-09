@@ -11722,6 +11722,7 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
     () =>
       Effect.gen(function* () {
         const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+        const projects = yield* ProjectService.ProjectService;
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const { folder, createThread } = yield* setup("promote-worktree-guard");
         const scratchThreadId = yield* createThread("scratch", `${folder}/scratch`);
@@ -11755,6 +11756,84 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
           })
           .pipe(Effect.flip);
         assert.match(String(busyError.cause), /Finish or stop the thread's current work/);
+
+        const projectId = ProjectId.make("promote-worktree-guard-project");
+        yield* projects.create({
+          commandId: CommandId.make("promote-worktree-guard-project-create"),
+          projectId,
+          title: "Promotion Guard Project",
+          workspaceRoot: `${folder}/project`,
+        });
+        const archivedThreadId = ThreadId.make("promote-worktree-guard-archived");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("promote-worktree-guard-archived-create"),
+          threadId: archivedThreadId,
+          projectId,
+          title: "Archived",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make("promote-worktree-guard-archived-archive"),
+          threadId: archivedThreadId,
+        });
+        const archivedError = yield* orchestrator
+          .dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("promote-worktree-guard-archived-update"),
+            threadId: archivedThreadId,
+            branch: "t3/archived",
+            worktreePath: "/tmp/archived-worktree",
+            expectedWorktreePath: null,
+            expectedIdle: true,
+          })
+          .pipe(Effect.flip);
+        assert.match(String(archivedError.cause), /Archived threads cannot be moved to a worktree/);
+
+        const archivedProjectThreadId = ThreadId.make(
+          "promote-worktree-guard-archived-project-thread",
+        );
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("promote-worktree-guard-archived-project-thread-create"),
+          threadId: archivedProjectThreadId,
+          projectId,
+          title: "Active in archived project",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        yield* projects.update({
+          commandId: CommandId.make("promote-worktree-guard-project-archive"),
+          projectId,
+          archived: true,
+        });
+        const archivedProjectError = yield* orchestrator
+          .dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("promote-worktree-guard-archived-project-update"),
+            threadId: archivedProjectThreadId,
+            branch: "t3/archived-project",
+            worktreePath: "/tmp/archived-project-worktree",
+            expectedWorktreePath: null,
+            expectedIdle: true,
+          })
+          .pipe(Effect.flip);
+        assert.match(
+          String(archivedProjectError.cause),
+          /Archived projects cannot create new worktrees/,
+        );
       }),
   );
 });

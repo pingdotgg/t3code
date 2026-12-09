@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
   EnvironmentId,
+  GitCommandError,
   type OrchestrationV2ThreadProjection,
   type Project,
   ProjectId,
@@ -31,6 +32,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ThreadWorktreePromotionService from "../project/ThreadWorktreePromotionService.ts";
+import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import type * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -105,7 +107,15 @@ interface HarnessOptions {
   readonly notARepo?: boolean;
   readonly newWorktreesStartFromOrigin?: boolean;
   readonly projectNewWorktreesStartFromOrigin?: boolean;
-  readonly setupScript?: "started" | "no-script" | "fails" | "dies";
+  readonly setupScript?:
+    | "started"
+    | "no-script"
+    | "fails"
+    | "dies"
+    | ProjectSetupScriptRunner.ProjectSetupScriptRunnerResult;
+  readonly taskPlan?: TaskFolders.TaskFolderPlan | null;
+  readonly taskFolderCreate?: TaskFolders.TaskFolders["Service"]["create"];
+  readonly hasCommit?: (input: { readonly cwd: string; readonly refName: string }) => boolean;
   readonly dispatchFails?: boolean;
   readonly dispatchDies?: boolean;
   readonly dispatchInterrupts?: boolean;
@@ -219,7 +229,15 @@ const makeHarness = (options: HarnessOptions = {}) => {
   const createWorktree = vi.fn(
     (input: { readonly newRefName?: string | undefined; readonly path: string | null }) =>
       options.createWorktreeFails
-        ? (Effect.fail("simulated worktree creation failure") as never)
+        ? (Effect.fail(
+            new GitCommandError({
+              operation: "GitVcsDriver.createWorktree",
+              command: "git worktree add",
+              cwd: workspaceRoot,
+              reason: "ref_not_found",
+              detail: "fatal: raw git stderr secret path /private/token",
+            }),
+          ) as never)
         : (options.createWorktreeGate ?? Effect.void).pipe(
             Effect.andThen(
               Effect.succeed({
@@ -230,6 +248,9 @@ const makeHarness = (options: HarnessOptions = {}) => {
               }),
             ),
           ),
+  );
+  const hasCommit = vi.fn((input: { readonly cwd: string; readonly refName: string }) =>
+    Effect.succeed(options.hasCommit ? options.hasCommit(input) : true),
   );
   const listRefs = vi.fn((input: { readonly cwd: string; readonly query?: string | undefined }) =>
     Effect.succeed({
@@ -262,7 +283,10 @@ const makeHarness = (options: HarnessOptions = {}) => {
   );
   const refreshStatus = vi.fn((_: string) => Effect.die("refreshStatus stub"));
   const refreshAfterCheckout = vi.fn((_: string) => Effect.void);
-  const runForThread = vi.fn((input: { readonly worktreePath: string }) => {
+  const runForThread = vi.fn((input: ProjectSetupScriptRunner.ProjectSetupScriptRunnerInput) => {
+    if (typeof options.setupScript === "object" && options.setupScript !== null) {
+      return Effect.succeed(options.setupScript);
+    }
     switch (options.setupScript ?? "started") {
       case "no-script":
         return Effect.succeed({ status: "no-script" } as const);
@@ -278,7 +302,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
       default:
         return Effect.succeed({
           status: "started",
-          async: false,
+          async: true,
           scriptId: "setup",
           scriptName: "Setup",
           scriptCommand: "vp install",
@@ -287,9 +311,30 @@ const makeHarness = (options: HarnessOptions = {}) => {
         } as const);
     }
   });
+  const taskFolderCreate = vi.fn(
+    (input: Parameters<TaskFolders.TaskFolders["Service"]["create"]>[0]) =>
+      options.taskFolderCreate
+        ? options.taskFolderCreate(input)
+        : Effect.succeed({
+            taskFolder: {
+              root: `/worktrees/task/${input.branch}`,
+              projectId,
+              projectRoot: workspaceRoot,
+              anchor: workspaceRoot,
+              projectPath: `/worktrees/task/${input.branch}/project`,
+              projectIsWorktree: input.plan.projectIsRepository,
+              repositories: [],
+            },
+            branch: input.branch,
+            laidOutByProject: false,
+            repositoriesStartedFromOrigin: false,
+            skippedRepositories: [],
+          }),
+  );
 
   const layer = WorktreeMcpService.layer.pipe(
     Layer.provideMerge(ThreadWorktreePromotionService.layer),
+    Layer.provideMerge(WorktreeSetupTracker.layer),
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
@@ -316,6 +361,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
           listRefs,
           listLocalBranchNames,
           localStatus,
+          hasCommit,
           fetchWorktreeBaseCommit,
           createWorktree,
           removeWorktree,
@@ -326,7 +372,8 @@ const makeHarness = (options: HarnessOptions = {}) => {
           runForThread,
         } satisfies Partial<ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]>),
         Layer.mock(TaskFolders.TaskFolders)({
-          plan: () => Effect.succeed(null),
+          plan: () => Effect.succeed(options.taskPlan ?? null),
+          create: taskFolderCreate,
           find: () => Effect.succeed(null),
         }),
         Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({
@@ -364,6 +411,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
     deleteLocalBranch,
     localStatus,
     runForThread,
+    taskFolderCreate,
   };
 };
 
@@ -569,13 +617,6 @@ describe("ThreadWorktreePromotionService (user caller)", () => {
     "auto-generates a temporary branch, enforces expectedIdle, and runs setup scripts",
     () => {
       const harness = makeHarness({
-        thread: {
-          linkOrigin: {
-            sessionId: "mcp-session:linked",
-            label: "Linked laptop",
-            access: "auto-accept-edits",
-          },
-        },
         localBranches: ["dev", "t3"],
       });
       return Effect.gen(function* () {
@@ -586,6 +627,9 @@ describe("ThreadWorktreePromotionService (user caller)", () => {
           scriptName: "Setup",
           terminalId: "setup-terminal",
         });
+        expect(harness.runForThread).toHaveBeenCalledWith(
+          expect.objectContaining({ observeCompletion: {} }),
+        );
         expect(harness.dispatch).toHaveBeenCalledWith(
           expect.objectContaining({
             type: "thread.metadata.update",
@@ -595,6 +639,176 @@ describe("ThreadWorktreePromotionService (user caller)", () => {
             expectedIdle: true,
           }),
         );
+      });
+    },
+  );
+
+  it.effect("respects fenced linkOrigin policy for user-initiated promotion", () => {
+    const seenCommands: Array<TaskFolders.ProjectCommands> = [];
+    const harness = makeHarness({
+      thread: {
+        linkOrigin: {
+          sessionId: "mcp-session:linked",
+          label: "Linked laptop",
+          access: "auto-accept-edits",
+        },
+      },
+      taskPlan: {
+        projectId,
+        projectRoot: workspaceRoot,
+        projectIsRepository: true,
+        anchor: workspaceRoot,
+        repositories: [],
+        optionalRepositories: [],
+        trackedRepositories: [],
+        laysOutFolder: false,
+      },
+      taskFolderCreate: (input) =>
+        Effect.gen(function* () {
+          const policy =
+            typeof input.projectCommands === "string"
+              ? input.projectCommands
+              : yield* input.projectCommands;
+          seenCommands.push(policy);
+          return {
+            taskFolder: {
+              root: `/worktrees/task/${input.branch}`,
+              projectId,
+              projectRoot: workspaceRoot,
+              anchor: workspaceRoot,
+              projectPath: `/worktrees/task/${input.branch}/project`,
+              projectIsWorktree: true,
+              repositories: [],
+            },
+            branch: input.branch,
+            laidOutByProject: false,
+            repositoriesStartedFromOrigin: false,
+            skippedRepositories: [],
+          };
+        }),
+    });
+    return Effect.gen(function* () {
+      const result = yield* runUserPromote(harness);
+      expect(seenCommands).toEqual(["request-not-permitted"]);
+      expect(result.setupScript).toEqual({ status: "skipped" });
+      expect(harness.runForThread).not.toHaveBeenCalled();
+    });
+  });
+
+  it.effect(
+    "holds the workspace during blocking setup scripts and reports bounded failure on non-zero exit",
+    () =>
+      Effect.gen(function* () {
+        const completionGate =
+          yield* Deferred.make<ProjectSetupScriptRunner.ProjectSetupScriptCompletion>();
+        const harness = makeHarness({
+          setupScript: {
+            status: "started",
+            async: false,
+            scriptId: "setup",
+            scriptName: "Setup",
+            scriptCommand: "vp install",
+            terminalId: "setup-terminal",
+            cwd: "/worktrees/project/t3/blocking",
+            completion: Deferred.await(completionGate),
+          },
+        });
+        const outcome = yield* Effect.gen(function* () {
+          const service = yield* ThreadWorktreePromotionService.ThreadWorktreePromotionService;
+          const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+          const fiber = yield* Effect.forkChild(
+            service.promote({ threadId, caller: { kind: "user" }, branch: "feature/blocking" }),
+          );
+          yield* Effect.yieldNow;
+          expect(yield* tracker.workspaceIsHeld(threadId)).toBe(true);
+          yield* Deferred.succeed(completionGate, { exitCode: 2, durationMs: 42 });
+          const result = yield* Fiber.join(fiber);
+          expect(yield* tracker.workspaceIsHeld(threadId)).toBe(false);
+          return result;
+        }).pipe(Effect.provide(harness.layer));
+        expect(outcome.setupScript).toEqual({
+          status: "failed",
+          detail: "Setup script exited with code 2.",
+        });
+      }),
+  );
+
+  it.effect("uses bounded diagnostics when setup script startup fails or defects", () => {
+    const harness = makeHarness({ setupScript: "dies" });
+    return Effect.gen(function* () {
+      const result = yield* runUserPromote(harness);
+      expect(result.setupScript).toEqual({
+        status: "failed",
+        detail: "Could not start the setup script.",
+      });
+    });
+  });
+
+  it.effect(
+    "distinguishes failed cleanup when a thread is archived during worktree creation",
+    () => {
+      const harness = makeHarness({
+        threadArchivedOnRecheck: true,
+        removeWorktreeFails: true,
+      });
+      return Effect.gen(function* () {
+        const exit = yield* Effect.exit(runUserPromote(harness));
+        expectTypedFailure(exit, {
+          _tag: "ThreadWorktreePromotionError",
+          code: "invalid_request",
+        });
+        if (Exit.isFailure(exit)) {
+          const message = String(Cause.squash(exit.cause));
+          expect(message).toContain("could not be removed automatically");
+          expect(message).not.toContain("was rolled back");
+        }
+      });
+    },
+  );
+
+  it.effect("rejects an explicit unavailable baseRef on a plain multi-repo project", () => {
+    const harness = makeHarness({
+      notARepo: true,
+      taskPlan: {
+        projectId,
+        projectRoot: workspaceRoot,
+        projectIsRepository: false,
+        anchor: workspaceRoot,
+        repositories: [{ name: "api", path: "/repo/project/api" }],
+        optionalRepositories: [],
+        trackedRepositories: ["/repo/project/api"],
+        laysOutFolder: false,
+      },
+      hasCommit: () => false,
+    });
+    return Effect.gen(function* () {
+      const exit = yield* Effect.exit(runUserPromote(harness, { baseRef: "release" }));
+      expectTypedFailure(exit, {
+        _tag: "ThreadWorktreePromotionError",
+        code: "invalid_request",
+      });
+      expect(harness.taskFolderCreate).not.toHaveBeenCalled();
+    });
+  });
+
+  it.effect(
+    "keeps raw git diagnostics in cause while exposing structured promotion reasons",
+    () => {
+      const harness = makeHarness({ createWorktreeFails: true });
+      return Effect.gen(function* () {
+        const exit = yield* Effect.exit(runUserPromote(harness));
+        expectTypedFailure(exit, {
+          _tag: "ThreadWorktreePromotionError",
+          code: "operation_failed",
+        });
+        if (Exit.isFailure(exit)) {
+          const error = Cause.squash(
+            exit.cause,
+          ) as ThreadWorktreePromotionService.ThreadWorktreePromotionError;
+          expect(error.reason).toBe("The requested base ref was not found.");
+          expect(error.reason).not.toContain("secret path");
+          expect(error.cause).toBeInstanceOf(GitCommandError);
+        }
       });
     },
   );

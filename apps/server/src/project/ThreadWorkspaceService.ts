@@ -431,12 +431,17 @@ const make = Effect.gen(function* () {
             (error) => new ThreadWorkspaceError({ reason: error.reason, cause: error }),
           ),
         );
+      const leftOutDetail =
+        outcome.leftOutDetail !== undefined && outcome.leftOutDetail.trim().length > 0
+          ? outcome.leftOutDetail.trim()
+          : undefined;
       return {
         worktreePath: outcome.worktreePath,
         branch: outcome.branch,
         baseRef: outcome.baseRef,
         startedFromOrigin: outcome.startedFromOrigin,
         setupScript: outcome.setupScript,
+        ...(leftOutDetail === undefined ? {} : { leftOutDetail }),
       };
     },
     (effect, input) => moves.withLock(input.threadId, effect),

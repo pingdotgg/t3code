@@ -611,6 +611,7 @@ export const ThreadPromoteToWorktreeResult = Schema.Struct({
   baseRef: GitRefName,
   startedFromOrigin: Schema.Boolean,
   setupScript: WorktreeMcpSetupScriptStatus,
+  leftOutDetail: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type ThreadPromoteToWorktreeResult = typeof ThreadPromoteToWorktreeResult.Type;
 

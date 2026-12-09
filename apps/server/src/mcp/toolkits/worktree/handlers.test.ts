@@ -26,6 +26,7 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../../../project/ProjectSetupScriptRunner.ts";
 import * as ThreadWorktreePromotionService from "../../../project/ThreadWorktreePromotionService.ts";
+import * as WorktreeSetupTracker from "../../../project/WorktreeSetupTracker.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as VcsStatusBroadcaster from "../../../vcs/VcsStatusBroadcaster.ts";
@@ -108,6 +109,7 @@ const handoffFrom = <A, E>(
   );
   const service = WorktreeMcpService.layer.pipe(
     Layer.provideMerge(ThreadWorktreePromotionService.layer),
+    Layer.provide(WorktreeSetupTracker.layer),
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ThreadManagementService.ThreadManagementService)({

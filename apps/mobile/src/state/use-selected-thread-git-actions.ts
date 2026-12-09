@@ -1,10 +1,16 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { isThreadIdleForWorktreePromotion } from "@t3tools/client-runtime/state/models";
-import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import {
+  canPromoteThreadToWorktree,
+  isThreadIdleForWorktreePromotion,
+  supportsThreadWorktreePromotion,
+} from "@t3tools/client-runtime/state/models";
 
 import { EnvironmentProject, EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  type AtomCommandResult,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   createVcsStatusRevalidationAtomFamily,
   type GitActionRequestInput,
@@ -17,11 +23,12 @@ import {
   AuthSourceControlWriteScope,
   EnvironmentAuthorizationError,
   type GitRunStackedActionResult,
+  type ThreadPromoteToWorktreeResult,
 } from "@t3tools/contracts";
 import { sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-react-native";
-import { m } from "../i18n/messages";
+import { m, type MessageResolver } from "../i18n/messages";
 import { AsyncResult } from "effect/reactivity";
 
 import { projectEnvironment } from "./projects";
@@ -49,6 +56,20 @@ import { useSelectedThreadWorktree } from "./use-selected-thread-worktree";
 function refreshFailureMessage(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
   return errorDisplayMessage(error, m) ?? m(msg("Failed to refresh git status."));
+}
+
+export function formatWorktreePromotionDescription(
+  result: Pick<ThreadPromoteToWorktreeResult, "branch" | "setupScript" | "leftOutDetail">,
+  resolve: MessageResolver = m,
+): string {
+  const warnings: Array<string> = [];
+  if (result.setupScript.status === "failed") {
+    warnings.push(resolve(msg("Setup script failed.")));
+  }
+  if (result.leftOutDetail !== undefined) {
+    warnings.push(result.leftOutDetail);
+  }
+  return warnings.length === 0 ? result.branch : `${result.branch} · ${warnings.join(" ")}`;
 }
 
 // Selecting a thread or reconnecting its environment refreshes the checkout's
@@ -105,17 +126,21 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
     serverConfig?.environment.capabilities.threadWorktreePromotion === true;
   const supportsWorktreePromotion =
     followsThreadBranch &&
-    selectedThread !== null &&
-    selectedThread.worktreePath === null &&
-    selectedThreadProject !== null &&
-    !isScratchProject(selectedThreadProject, serverConfig?.scratchWorkspaceRoot) &&
-    selectedThreadProject.archivedAt == null &&
-    serverSupportsWorktreePromotion;
+    supportsThreadWorktreePromotion({
+      thread: selectedThread,
+      project: selectedThreadProject,
+      serverSupportsWorktreePromotion,
+      scratchWorkspaceRoot: serverConfig?.scratchWorkspaceRoot,
+    });
   const canPromoteToWorktree =
-    supportsWorktreePromotion &&
-    canOperateThread &&
-    selectedThread !== null &&
-    isThreadIdleForWorktreePromotion(selectedThread);
+    followsThreadBranch &&
+    canPromoteThreadToWorktree({
+      thread: selectedThread,
+      project: selectedThreadProject,
+      serverSupportsWorktreePromotion,
+      canOperateThread,
+      scratchWorkspaceRoot: serverConfig?.scratchWorkspaceRoot,
+    });
   const canCreateFeatureBranch = followsThreadBranch
     ? canChangeThreadBranch
     : canWriteSourceControl;
@@ -259,6 +284,9 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
         ? await run()
         : await vcsActionManager.track(appAtomRegistry, target, { operation, label }, run);
     if (AsyncResult.isFailure(result)) {
+      if (isAtomCommandInterrupted(result)) {
+        return null;
+      }
       const error = Cause.squash(result.cause);
       const message = errorDisplayMessage(error, m) ?? m(msg("Git action failed."));
       setPendingConnectionError(message);
@@ -408,7 +436,7 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
           reportGitActionResult({
             type: "success",
             title: m(msg("Moved to new worktree")),
-            description: result.value.branch,
+            description: formatWorktreePromotionDescription(result.value, m),
           });
           return AsyncResult.success({
             worktree: {

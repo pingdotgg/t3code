@@ -14090,5 +14090,6 @@
   "856887db7d2d43c8": "Isolar esta thread em uma nova branch de worktree",
   "52e6b006b1dede88": "Movendo para worktree",
   "3db70727fe49e7da": "Movido para novo worktree",
-  "1233bc04fbbaaf15": "Falha ao mover para novo worktree"
+  "1233bc04fbbaaf15": "Falha ao mover para novo worktree",
+  "c7af90c204e2faee": "Falha no script de setup."
 }

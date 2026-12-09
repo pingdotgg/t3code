@@ -74,23 +74,27 @@ export async function promoteThreadToWorktree(
     return null;
   }
   appAtomRegistry.set(promotingThreadKeysAtom, new Set(current).add(key));
-  const result = await (options?.promote
-    ? options.promote({
-        environmentId: threadRef.environmentId,
-        input: { threadId: threadRef.threadId },
-      })
-    : runAtomCommand(
-        appAtomRegistry,
-        projectEnvironment.promoteThreadToWorktree,
-        {
+  let result: AtomCommandResult<ThreadPromoteToWorktreeResult, unknown>;
+  try {
+    result = await (options?.promote
+      ? options.promote({
           environmentId: threadRef.environmentId,
           input: { threadId: threadRef.threadId },
-        },
-        { reportFailure: false },
-      ));
-  const next = new Set(appAtomRegistry.get(promotingThreadKeysAtom));
-  next.delete(key);
-  appAtomRegistry.set(promotingThreadKeysAtom, next);
+        })
+      : runAtomCommand(
+          appAtomRegistry,
+          projectEnvironment.promoteThreadToWorktree,
+          {
+            environmentId: threadRef.environmentId,
+            input: { threadId: threadRef.threadId },
+          },
+          { reportFailure: false },
+        ));
+  } finally {
+    const next = new Set(appAtomRegistry.get(promotingThreadKeysAtom));
+    next.delete(key);
+    appAtomRegistry.set(promotingThreadKeysAtom, next);
+  }
   if (result._tag === "Success") {
     toastManager.add(
       stackedThreadToast({
@@ -99,6 +103,24 @@ export async function promoteThreadToWorktree(
         description: result.value.branch,
       }),
     );
+    if (result.value.setupScript.status === "failed") {
+      toastManager.add(
+        stackedThreadToast({
+          type: "warning",
+          title: m(msg("Worktree setup script failed")),
+          description: result.value.setupScript.detail,
+        }),
+      );
+    }
+    if (result.value.leftOutDetail !== undefined) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "warning",
+          title: m(msg("Some repositories were left out")),
+          description: result.value.leftOutDetail,
+        }),
+      );
+    }
     return result.value;
   }
   if (!isAtomCommandInterrupted(result)) {

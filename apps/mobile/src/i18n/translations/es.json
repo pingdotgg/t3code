@@ -14110,5 +14110,6 @@
   "856887db7d2d43c8": "Aislar este hilo en una nueva rama de worktree",
   "52e6b006b1dede88": "Moviendo a worktree",
   "3db70727fe49e7da": "Movido a un nuevo worktree",
-  "1233bc04fbbaaf15": "No se pudo mover a un nuevo worktree"
+  "1233bc04fbbaaf15": "No se pudo mover a un nuevo worktree",
+  "c7af90c204e2faee": "Error en el script de configuración."
 }

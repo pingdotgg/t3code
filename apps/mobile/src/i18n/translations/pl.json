@@ -15193,5 +15193,6 @@
   "856887db7d2d43c8": "Odizoluj ten wątek na nowej gałęzi worktree",
   "52e6b006b1dede88": "Przenoszenie do worktree",
   "3db70727fe49e7da": "Przeniesiono do nowego worktree",
-  "1233bc04fbbaaf15": "Nie udało się przenieść do nowego worktree"
+  "1233bc04fbbaaf15": "Nie udało się przenieść do nowego worktree",
+  "c7af90c204e2faee": "Skrypt konfiguracji zakończył się błędem."
 }

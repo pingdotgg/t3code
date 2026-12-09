@@ -1,10 +1,9 @@
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import {
-  isThreadIdleForWorktreePromotion,
+  canPromoteThreadToWorktree,
   threadRuntimeCanArchive,
 } from "@t3tools/client-runtime/state/models";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
-import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -388,12 +387,13 @@ function CommandPaletteContent() {
     : null;
   const activeThreadEligibleForWorktree =
     isOpen &&
-    canPromoteWorktreeInEnvironment &&
-    activeThread != null &&
-    activeThreadProject !== null &&
-    !isScratchProject(activeThreadProject, activeServerConfig?.scratchWorkspaceRoot) &&
-    activeThreadProject.archivedAt == null &&
-    isThreadIdleForWorktreePromotion(activeThread);
+    canPromoteThreadToWorktree({
+      thread: activeThread,
+      project: activeThreadProject,
+      serverSupportsWorktreePromotion: canPromoteWorktreeInEnvironment,
+      canOperateThread: canPromoteWorktreeInEnvironment,
+      scratchWorkspaceRoot: activeServerConfig?.scratchWorkspaceRoot,
+    });
   const activeThreadVcsStatusResult = useOptionalAtomValue(
     activeThreadEligibleForWorktree && activeThread != null && activeThreadProject !== null
       ? vcsEnvironment.status({

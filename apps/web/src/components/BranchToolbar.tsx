@@ -312,12 +312,10 @@ const RunContextSelector = memo(function RunContextSelector({
     <>
       {icon}
       <ComposerContextLabel displayMode={displayMode}>
-        {autoEnvironmentLabel ??
-          (showEnvironmentIndicator
-            ? (activeEnvironment?.label ?? gt`Run on`)
-            : isPromotingToWorktree && canPromoteWorkspace
-              ? promotingLabel
-              : workspaceLabel)}
+        {isPromotingToWorktree && canPromoteWorkspace
+          ? promotingLabel
+          : (autoEnvironmentLabel ??
+            (showEnvironmentIndicator ? (activeEnvironment?.label ?? gt`Run on`) : workspaceLabel))}
       </ComposerContextLabel>
       {/* Trailing in the panel, so every row label starts on the same edge. */}
       {isPanel && showEnvironmentIndicator ? workspaceIcon : null}

@@ -9,6 +9,10 @@ const state = vi.hoisted(() => ({
   scopes: new Set<string>(),
   primaryScopes: new Set<string>(),
   supportsPromotion: false,
+  promotionSetupScript: { status: "no-script" } as
+    | { readonly status: "no-script" }
+    | { readonly status: "failed"; readonly detail: string },
+  promotionLeftOutDetail: undefined as string | undefined,
   branch: "main",
   worktrees: [] as string[],
   promotions: [] as Array<{
@@ -80,6 +84,12 @@ vi.mock("./projects", () => ({
       return AsyncResult.success({
         worktreePath: "/repo-promoted",
         branch,
+        baseRef: input.baseRef ?? "main",
+        startedFromOrigin: false,
+        setupScript: state.promotionSetupScript,
+        ...(state.promotionLeftOutDetail === undefined
+          ? {}
+          : { leftOutDetail: state.promotionLeftOutDetail }),
       });
     },
   },
@@ -187,6 +197,8 @@ describe("thread Git mutation permissions", () => {
     state.scopes = new Set([AuthSourceControlWriteScope]);
     state.primaryScopes = new Set([AuthSourceControlWriteScope, AuthOrchestrationOperateScope]);
     state.supportsPromotion = false;
+    state.promotionSetupScript = { status: "no-script" };
+    state.promotionLeftOutDetail = undefined;
     state.branch = "main";
     state.worktrees = [];
     state.promotions = [];
@@ -291,6 +303,8 @@ describe("thread Git mutation permissions", () => {
 
   it("uses threads.promoteToWorktree for idle local threads on capable servers", async () => {
     state.supportsPromotion = true;
+    state.promotionSetupScript = { status: "no-script" };
+    state.promotionLeftOutDetail = undefined;
     state.scopes = new Set([AuthOrchestrationOperateScope]);
     const actions = useSelectedThreadGitActions();
     expect(actions.supportsWorktreePromotion).toBe(true);
@@ -303,7 +317,32 @@ describe("thread Git mutation permissions", () => {
     expect(state.promotions).toEqual([{ environmentId: "environment", threadId: "thread" }]);
     expect(state.worktrees).toEqual([]);
     expect(state.metadataRequests).toEqual([]);
-    expect(state.results.map((entry) => entry.type)).toEqual(["success"]);
+    expect(state.results).toEqual([
+      expect.objectContaining({ type: "success", description: "t3/promoted" }),
+    ]);
+  });
+
+  it("surfaces setup failure and left-out repository warnings without marking the move failed", async () => {
+    state.supportsPromotion = true;
+    state.promotionSetupScript = {
+      status: "failed",
+      detail: "Could not open the setup script terminal.",
+    };
+    state.promotionLeftOutDetail = "Could not create the docs worktree. Continued without it.";
+    state.scopes = new Set([AuthOrchestrationOperateScope]);
+    const actions = useSelectedThreadGitActions();
+
+    const result = await actions.onCreateSelectedThreadWorktree({});
+    expect(result).toEqual({
+      worktree: { path: "/repo-promoted", refName: "t3/promoted" },
+    });
+    expect(state.results).toEqual([
+      expect.objectContaining({
+        type: "success",
+        description:
+          "t3/promoted · Setup script failed. Could not create the docs worktree. Continued without it.",
+      }),
+    ]);
   });
 
   it("blocks promotion while a local thread is running and falls back for worktree threads", async () => {

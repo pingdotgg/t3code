@@ -84,7 +84,7 @@ import { useUsageLimitsPanel } from "./chat/useUsageLimitsPanel";
 import { useWorktreeSetup } from "./chat/useWorktreeSetup";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
-import { isThreadIdleForWorktreePromotion } from "@t3tools/client-runtime/state/models";
+import { canPromoteThreadToWorktree } from "@t3tools/client-runtime/state/models";
 import {
   canMoveThreadWorkspaceAtom,
   canPromoteThreadToWorktreeAtom,
@@ -2675,13 +2675,16 @@ export default function ChatView(props: ChatViewProps) {
   const canPromoteActiveThreadToWorktree =
     isServerThread &&
     envLocked &&
-    activeProject?.archivedAt == null &&
-    serverCanPromoteToWorktree &&
     workspaceModesOffered &&
     !isSendBusy &&
     !isPreparingWorktree &&
-    serverThread !== null &&
-    isThreadIdleForWorktreePromotion(serverThread);
+    canPromoteThreadToWorktree({
+      thread: serverThread,
+      project: activeProject,
+      serverSupportsWorktreePromotion: serverCanPromoteToWorktree,
+      canOperateThread: serverCanPromoteToWorktree,
+      scratchWorkspaceRoot: activeProjectIsScratch ? activeProject?.workspaceRoot : null,
+    });
   const handlePromoteToWorktree = () => {
     if (!canPromoteActiveThreadToWorktree || serverThread === null) return;
     void promoteThreadToWorktree(scopeThreadRef(serverThread.environmentId, serverThread.id));

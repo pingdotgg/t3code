@@ -23217,5 +23217,7 @@
   "4aac86fe315944c1": "Movendo para worktree…",
   "6bd4c46bc29e6252": "Mover para novo worktree",
   "3db70727fe49e7da": "Movido para novo worktree",
-  "1233bc04fbbaaf15": "Falha ao mover para novo worktree"
+  "1233bc04fbbaaf15": "Falha ao mover para novo worktree",
+  "4f86e8bdea30ccbe": "Falha no script de setup do worktree",
+  "ab9142991cdd8544": "Alguns repositórios foram omitidos"
 }

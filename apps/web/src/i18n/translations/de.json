@@ -23280,5 +23280,7 @@
   "4aac86fe315944c1": "In Worktree wird verschoben…",
   "6bd4c46bc29e6252": "In neuen Worktree verschieben",
   "3db70727fe49e7da": "In neuen Worktree verschoben",
-  "1233bc04fbbaaf15": "Verschieben in neuen Worktree fehlgeschlagen"
+  "1233bc04fbbaaf15": "Verschieben in neuen Worktree fehlgeschlagen",
+  "4f86e8bdea30ccbe": "Worktree-Setup-Skript fehlgeschlagen",
+  "ab9142991cdd8544": "Einige Repositorys wurden ausgelassen"
 }

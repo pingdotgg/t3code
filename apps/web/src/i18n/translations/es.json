@@ -23209,5 +23209,7 @@
   "4aac86fe315944c1": "Moviendo a worktree…",
   "6bd4c46bc29e6252": "Mover a un nuevo worktree",
   "3db70727fe49e7da": "Movido a un nuevo worktree",
-  "1233bc04fbbaaf15": "No se pudo mover a un nuevo worktree"
+  "1233bc04fbbaaf15": "No se pudo mover a un nuevo worktree",
+  "4f86e8bdea30ccbe": "Error en el script de configuración del worktree",
+  "ab9142991cdd8544": "Se omitieron algunos repositorios"
 }
