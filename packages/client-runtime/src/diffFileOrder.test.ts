@@ -138,6 +138,7 @@ describe("orderDiffFilesForReview", () => {
         file("src/a.ts", ['import { b } from "./b";']),
         file("src/b.ts"),
         file("dist/a.js"),
+        file("Package.resolved"),
       ]),
     ).toEqual([
       "src/b.ts",
@@ -145,6 +146,7 @@ describe("orderDiffFilesForReview", () => {
       "src/__tests__/b.ts",
       "src/a.test.ts",
       "dist/a.js",
+      "Package.resolved",
       "pnpm-lock.yaml",
     ]);
   });
