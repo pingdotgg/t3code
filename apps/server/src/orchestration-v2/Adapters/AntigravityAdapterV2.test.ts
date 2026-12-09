@@ -2206,19 +2206,17 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   };
   const finalizeGate = options?.finalizeGate;
   const trailingTranscriptGate = options?.trailingTranscriptGate;
-  const needsFlavorOverrides =
-    options?.hasPendingReply !== undefined ||
-    finalizeGate !== undefined ||
-    trailingTranscriptGate !== undefined;
-  const baseFlavor = needsFlavorOverrides
-    ? makeAntigravityAcpAdapterFlavor({
-        ...adapterOptions,
-        random: crypto,
-        fileSystem: yield* FileSystem.FileSystem,
-        path,
-        host: yield* ProviderHost.ProviderHost,
-      })
-    : undefined;
+  const baseFlavor =
+    options === undefined ||
+    (options.discoverSkills !== undefined && Object.keys(options).length === 1)
+      ? undefined
+      : makeAntigravityAcpAdapterFlavor({
+          ...adapterOptions,
+          random: crypto,
+          fileSystem: yield* FileSystem.FileSystem,
+          path,
+          host: yield* ProviderHost.ProviderHost,
+        });
   const adapter =
     baseFlavor === undefined
       ? yield* makeAntigravityAdapterV2(adapterOptions)

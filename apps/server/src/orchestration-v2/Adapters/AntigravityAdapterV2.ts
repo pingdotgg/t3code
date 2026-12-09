@@ -484,10 +484,6 @@ export const makeAntigravityAdapterV2 = Effect.fn("makeAntigravityAdapterV2")(fu
     path: yield* Path.Path,
     host: yield* ProviderHost.ProviderHost,
   };
-  const rewriteSkillMentions = makeAntigravitySkillRewriter({
-    discoverSkills: options.discoverSkills,
-    fileSystem: services.fileSystem,
-  });
   const adapter = yield* makeAcpAdapterV2({
     instanceId: options.instanceId,
     flavor: makeAntigravityAcpAdapterFlavor({ ...options, ...services }),
@@ -497,7 +493,12 @@ export const makeAntigravityAdapterV2 = Effect.fn("makeAntigravityAdapterV2")(fu
       ? {}
       : { continuationRequests: options.continuationRequests }),
   });
-  if (options.discoverSkills === undefined) return adapter;
+  const discoverSkills = options.discoverSkills;
+  if (discoverSkills === undefined) return adapter;
+  const rewriteSkillMentions = makeAntigravitySkillRewriter({
+    discoverSkills,
+    fileSystem: services.fileSystem,
+  });
   return {
     ...adapter,
     openSession: (openInput) =>
