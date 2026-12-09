@@ -8,6 +8,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import { acquireServiceSelectionLock } from "./cloud/serviceSelectionLock.ts";
+import { boundServiceLog, SERVICE_LOG_CHECK_INTERVAL_MS } from "./cloud/serviceLog.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./cloud/userManagerOom.ts";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 import { isNoCopyOnWrite, markNoCopyOnWrite, setNoCopyOnWrite } from "./noCopyOnWrite.ts";
@@ -278,27 +279,6 @@ function repointServiceUnit(contents: string, version: string): string {
     return contents.replace(program, () => `${prefix}${version}${suffix}`);
   }
   return contents;
-}
-
-const SERVICE_LOG_MAX_BYTES = 10 * 1024 * 1024;
-const SERVICE_LOG_CHECK_INTERVAL_MS = 10 * 60_000;
-
-/**
- * The service manager holds the log open for appending, so it is copied aside and emptied in
- * place rather than renamed. The copy is best effort: on a full disk the truncate frees space.
- */
-async function boundServiceLog(logPath: string): Promise<void> {
-  const size = await NodeFSP.stat(logPath).then(
-    (stats) => stats.size,
-    () => 0,
-  );
-  if (size <= SERVICE_LOG_MAX_BYTES) return;
-  const archivePath = `${logPath}.1`;
-  const pendingArchivePath = `${archivePath}.tmp`;
-  await NodeFSP.copyFile(logPath, pendingArchivePath)
-    .then(() => NodeFSP.rename(pendingArchivePath, archivePath))
-    .catch(() => NodeFSP.rm(pendingArchivePath, { force: true }).catch(() => undefined));
-  await NodeFSP.truncate(logPath, 0).catch(() => undefined);
 }
 
 async function serviceLogPath(
