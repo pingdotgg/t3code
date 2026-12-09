@@ -19,13 +19,9 @@ export interface TrackerScopeOption {
   readonly addable: boolean;
 }
 
-/** Rendered matches are capped so a picker with thousands of scopes stays cheap to open. */
-const MAX_VISIBLE = 50;
-
 /**
  * A multi-select for a tracker's scopes that filters as the user types. Tracker instances can
- * offer well over a thousand project keys; a plain list of items renders them all, so matches
- * are capped and the user narrows by name or key instead.
+ * offer thousands of project keys; filtering narrows the list instead of scrolling it.
  */
 export function TrackerScopePicker({
   options,
@@ -47,15 +43,13 @@ export function TrackerScopePicker({
   const [query, setQuery] = useState("");
   const allKeys = options.map((scope) => scope.key);
   const query_ = query.trim().toLowerCase();
-  const matched =
+  const visible =
     query_.length === 0
       ? options
       : options.filter(
           (scope) =>
             scope.name.toLowerCase().includes(query_) || scope.key.toLowerCase().includes(query_),
         );
-  const visible = matched.slice(0, MAX_VISIBLE);
-  const hidden = matched.length - visible.length;
   const label =
     value.length === 0
       ? gt`Not bound`
@@ -66,6 +60,7 @@ export function TrackerScopePicker({
       multiple
       items={allKeys}
       filteredItems={visible.map((scope) => scope.key)}
+      // Rendering every match is deliberate; filtering is the narrowing mechanism, not a cap.
       filter={null}
       autoHighlight
       value={[...value]}
@@ -112,11 +107,6 @@ export function TrackerScopePicker({
               );
             })
           )}
-          {hidden > 0 ? (
-            <p className="px-2 py-1.5 text-xs text-muted-foreground">
-              {gt`${{ count: hidden }} more, keep typing to narrow.`}
-            </p>
-          ) : null}
         </ComboboxList>
       </ComboboxPopup>
     </Combobox>
