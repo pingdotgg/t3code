@@ -1,4 +1,3 @@
-import { FX_HOOKS_SESSION_META } from "./subagents.ts";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import {
   type ModelSelection,

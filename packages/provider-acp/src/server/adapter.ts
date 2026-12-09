@@ -8772,7 +8772,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (
             carryover === null ||
             carryover.sessionId !== rootSessionId ||
-            !carryover.projectsLateTerminals ||
+            !carryover.projectsLateUpdates ||
             notification.sessionId === rootSessionId
           )
             return false;
