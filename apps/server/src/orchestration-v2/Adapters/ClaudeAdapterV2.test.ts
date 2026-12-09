@@ -3619,6 +3619,122 @@ function makeFakeClaudeCli(answerSetServers = true) {
   return { spawn, spawns, controlRequests, closed };
 }
 
+describe("ClaudeAdapterV2 pinned gateway startup", () => {
+  it.effect.each([
+    "exact",
+    "wrong nonce",
+    "wrong scope",
+    "prefixed",
+    "no newline",
+    "stock",
+  ] as const)("gates delivery on readiness: %s", (mode) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const cli = NodePath.join(dir, "cli.js");
+      const started = NodePath.join(dir, "started");
+      const received = NodePath.join(dir, "received");
+      const cursor = "938468f6-bd77-4672-921b-125d60c5aebb";
+      const nativeSessionId = "75473e27-8278-419a-82d0-65527632bc56";
+      const model = "claude-sonnet-4-6";
+      const scope = "a".repeat(64);
+      yield* fs.writeFileString(
+        cli,
+        String.raw`
+        const readline = require("node:readline");
+        const fs = require("node:fs");
+        const mode = ${JSON.stringify(mode)};
+        const { T3_CLIPROXY_RECOVERY_READY_NONCE: nonce, T3_CLIPROXY_REQUIRED_CODE_MODE_SCOPE: scope,
+          T3_CLIPROXY_REQUIRED_CODE_MODE_MODEL: model, CLAUDE_CODE_RESUME_INTERRUPTED_TURN: replay } = process.env;
+        const args = process.argv.slice(2);
+        fs.writeFileSync(${JSON.stringify(started)}, JSON.stringify({ args, nonce, scope, model, replay }));
+        const ready = "T3CodeModeRecoveryReady " + (mode === "wrong nonce" ? "f".repeat(32) : nonce) + " " + (mode === "wrong scope" ? "b".repeat(64) : scope);
+        const input = readline.createInterface({ input: process.stdin });
+        input.on("line", (line) => {
+          const frame = JSON.parse(line);
+          if (frame.type === "control_request") {
+            console.log(JSON.stringify({ type: "control_response", response: {
+              subtype: "success", request_id: frame.request_id, response: {},
+            }}));
+          }
+          if (frame.type === "user") {
+            fs.writeFileSync(${JSON.stringify(received)}, JSON.stringify(frame.message));
+            console.log(JSON.stringify({ type: "result", subtype: "success", result: "continued" }));
+          }
+        });
+        if (mode === "exact") {
+          process.stderr.write(ready.slice(0, 29), () => process.stderr.write(ready.slice(29) + "\n"));
+        } else {
+          process.stderr.write(mode === "stock" ? "stock startup\n" :
+            (mode === "prefixed" ? "log: " : "") + ready + (mode === "no newline" ? "" : "\n"),
+            () => process.exit(0));
+        }
+      `,
+      );
+      const runner = yield* ClaudeAdapterV2.ClaudeAgentSdkQueryRunner;
+      const opened = yield* runner
+        .open({
+          threadId: ThreadId.make("thread-pinned-gateway"),
+          providerSessionId: ProviderSessionId.make("provider-session-pinned-gateway"),
+          recoveryScope: scope,
+          options: {
+            ...ClaudeAdapterV2.makeClaudeQueryOptions({
+              modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+              nativeThreadId: nativeSessionId,
+              resume: true,
+              resumeSessionAt: cursor,
+              cwd: dir,
+              environment: {
+                PATH: `${NodePath.dirname(process.execPath)}${NodePath.delimiter}/usr/bin`,
+                CLAUDE_CODE_RESUME_INTERRUPTED_TURN: "1",
+              },
+            }),
+            pathToClaudeCodeExecutable: cli,
+            fallbackModel: "another-model",
+            extraArgs: { "fallback-model": "another-model", model: "another-model" },
+          },
+        })
+        .pipe(Effect.exit);
+      const launch = JSON.parse(yield* fs.readFileString(started));
+      assert.match(launch.nonce, /^[a-f0-9]{32}$/);
+      assert.equal(launch.scope, scope);
+      assert.equal(launch.model, model);
+      assert.equal(launch.replay, "0");
+      assert.include(launch.args, `--model=${model}`);
+      assert.include(launch.args, `--resume=${nativeSessionId}`);
+      assert.include(launch.args, `--resume-session-at=${cursor}`);
+      assert.isFalse(launch.args.some((arg: string) => arg.startsWith("--fallback-model")));
+      if (mode !== "exact") {
+        assert.isTrue(Exit.isFailure(opened));
+        assert.isFalse(yield* fs.exists(received));
+        return;
+      }
+      if (!Exit.isSuccess(opened)) return yield* Effect.failCause(opened.cause);
+      const session = opened.value;
+      yield* Effect.gen(function* () {
+        yield* session.offer({
+          type: "user",
+          parent_tool_use_id: null,
+          message: { role: "user", content: "Continue, do not replay." },
+        });
+        const result = yield* session.messages.pipe(Stream.runHead);
+        assert.equal(Option.getOrUndefined(result)?.type, "result");
+        assert.deepEqual(JSON.parse(yield* fs.readFileString(received)), {
+          role: "user",
+          content: "Continue, do not replay.",
+        });
+      }).pipe(Effect.ensuring(session.close.pipe(Effect.ignore)));
+    }).pipe(
+      Effect.provide(ClaudeAdapterV2.layerQueryRunner.pipe(Layer.provide(PortScanner.layerTest))),
+      Effect.provideService(
+        ProviderEventLoggers.ProviderEventLoggers,
+        ProviderEventLoggers.NoOpProviderEventLoggers,
+      ),
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    ),
+  );
+});
+
 describe("ClaudeAdapterV2 MCP credential channel", () => {
   const t3McpServer = {
     type: "http" as const,
@@ -11461,8 +11577,220 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         );
       }
       assert.notExists(terminal.failure.resetAt);
+      if (input.omitTerminalEcho) assert.isFalse(terminal.failure.retryable);
       assert.lengthOf(harness.offeredMessages, 1);
       assert.isEmpty(harness.continuationRequests);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.effect.each([
+    { scenario: "first-request 429", safe: true },
+    { scenario: "429 after a saved tool result without assistant echo", tool: true, safe: true },
+    { scenario: "preexisting prompt elsewhere in transcript", detached: true },
+    { scenario: "different model", model: "claude-haiku-4-5" },
+    { scenario: "changed terminal head", advanced: true },
+    { scenario: "independent native quota on a pinned recovery", nativeOnly: true, safe: true },
+  ])("requires a durable gateway checkpoint: $scenario", (scenario) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const config = yield* fs.makeTempDirectoryScoped();
+      const sessionId = "e27098d0-13ea-4409-a05a-a5aa179c9beb";
+      const assistantUuid = "00000000-0000-4000-8000-000000000650";
+      const scope = "a".repeat(64);
+      const harness = yield* makeWakeHarnessWithOptions({
+        environment: { CLAUDE_CONFIG_DIR: config },
+        nativeSessionId: sessionId,
+        freshQueueOnReopen: true,
+      });
+      const now = yield* DateTime.now;
+      const original = makeClaudeTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now,
+        attemptId: RunAttemptId.make("attempt-durable-pool-limit"),
+        text: "Run the requested operation.",
+        attachments: [],
+      });
+      yield* harness.runtime.startTurn(original);
+      const promptUuid = harness.promptUuid(0);
+      const checkpoint = { nativeThreadId: sessionId, promptUuid, assistantUuid, scope };
+      const reset = DateTime.toEpochMillis(now) / 1000 + 3600;
+      const quota = { reset_at: reset, leased_messages_ordinal: scenario.tool ? 2 : 1, scope };
+      const model = scenario.model ?? "claude-sonnet-4-6";
+      const rows = [
+        {
+          type: "user",
+          uuid: promptUuid,
+          parentUuid: null,
+          message: { role: "user", content: original.message.text },
+        },
+        ...(scenario.tool
+          ? [
+              {
+                type: "assistant",
+                uuid: "tool-call",
+                parentUuid: promptUuid,
+                message: { model, content: [{ type: "tool_use", id: "toolu_saved" }] },
+              },
+              {
+                type: "user",
+                uuid: "tool-result",
+                parentUuid: "tool-call",
+                message: {
+                  role: "user",
+                  content: [{ type: "tool_result", tool_use_id: "toolu_saved", content: "Done" }],
+                },
+              },
+            ]
+          : []),
+        { type: "api-request", querySource: "sdk", params: { model } },
+        {
+          type: "assistant",
+          uuid: assistantUuid,
+          parentUuid: scenario.detached
+            ? "another-prompt"
+            : scenario.tool
+              ? "tool-result"
+              : promptUuid,
+          message: { model: "<synthetic>", content: [] },
+          isApiErrorMessage: true,
+          apiErrorStatus: 429,
+          apiErrorParams: { cliproxy_pool_exhausted: quota },
+        },
+        ...(scenario.advanced
+          ? [
+              {
+                type: "user",
+                uuid: "new-prompt",
+                parentUuid: assistantUuid,
+                message: { role: "user", content: "Later" },
+              },
+            ]
+          : []),
+      ];
+      const projects = NodePath.join(config, "projects", "workspace");
+      yield* fs.makeDirectory(projects, { recursive: true });
+      const transcript = NodePath.join(projects, `${sessionId}.jsonl`);
+      yield* fs.writeFileString(
+        transcript,
+        rows
+          .map((row) =>
+            JSON.stringify({
+              ...row,
+              sessionId,
+              isSidechain: false,
+            }),
+          )
+          .join("\n") + "\n",
+      );
+      const quotaAssistant = claudeSdkFrame({
+        ...makeAssistantErrorFrame({
+          uuid: assistantUuid,
+          error: "rate_limit",
+          apiErrorParams: { cliproxy_pool_exhausted: quota },
+        }),
+        session_id: sessionId,
+        message: { model: "<synthetic>", content: [], usage: {} },
+        api_error_status: 429,
+        ...(scenario.tool ? {} : { user_message_uuid: promptUuid }),
+      });
+      const quotaResult = (echo: string) =>
+        claudeSdkFrame({
+          ...makeResultFrame({
+            uuid: "00000000-0000-4000-8000-000000000652",
+            result: "API Error: 429",
+            terminalReason: "api_error",
+            isError: true,
+            apiErrorStatus: 429,
+          }),
+          session_id: sessionId,
+          user_message_uuid: echo,
+        });
+      yield* Queue.offerAll(harness.sdkMessages, [quotaAssistant, quotaResult(promptUuid)]);
+      const first = yield* Queue.take(harness.terminalReceipts);
+      assert.equal(first.status, "failed");
+      if (first.status !== "failed") return;
+      assert.equal(first.failure.code, "cliproxy_pool_exhausted");
+      assert.equal(first.failure.retryable, scenario.safe === true);
+      if (!scenario.safe) {
+        assert.notExists(first.failure.resetAt);
+        assert.notExists(first.failure.claudePoolCheckpoint);
+        return;
+      }
+      assert.equal(first.failure.resetAt, DateTime.formatIso(DateTime.makeUnsafe(reset * 1000)));
+      assert.deepEqual(first.failure.claudePoolCheckpoint, checkpoint);
+      const recovery = {
+        ...original,
+        attemptId: RunAttemptId.make("attempt-pinned-pool-limit"),
+        runId: RunId.make("run-pinned-pool-limit"),
+        providerTurnOrdinal: 2,
+        message: { ...original.message, text: "Continue from the saved turn." },
+        claudePoolCheckpoint: checkpoint,
+      };
+      // A replacement may not reopen at a newer head or another model.
+      assert.isTrue(
+        Exit.isFailure(
+          yield* harness.runtime
+            .startTurn({
+              ...recovery,
+              modelSelection: CLAUDE_TEST_RESTART_MODEL_SELECTION,
+            })
+            .pipe(Effect.exit),
+        ),
+      );
+      assert.lengthOf(harness.offeredMessages, 1);
+      yield* harness.runtime.startTurn(recovery);
+      assert.lengthOf(harness.processQueues, 2);
+      assert.equal(harness.getOpenedOptions()?.resume, sessionId);
+      assert.equal(harness.getOpenedOptions()?.resumeSessionAt, assistantUuid);
+      assert.lengthOf(harness.offeredMessages, 2);
+      assert.include(
+        JSON.stringify(harness.offeredMessages[1]?.message),
+        "Continue from the saved turn.",
+      );
+      const recoveryPrompt = harness.promptUuid(1);
+      const process = harness.processQueues[1]!;
+      if (scenario.nativeOnly) {
+        yield* Queue.offer(
+          process,
+          claudeSdkFrame({
+            type: "rate_limit_event",
+            rate_limit_info: { status: "rejected", rateLimitType: "five_hour", resetsAt: reset },
+            uuid: "00000000-0000-4000-8000-000000000653",
+            session_id: sessionId,
+          }),
+        );
+      } else {
+        yield* Queue.offer(
+          process,
+          claudeSdkFrame({ ...quotaAssistant, user_message_uuid: recoveryPrompt }),
+        );
+      }
+      yield* Queue.offer(process, quotaResult(recoveryPrompt));
+      const second = yield* Queue.take(harness.terminalReceipts);
+      assert.equal(second.status, "failed");
+      if (second.status !== "failed") return;
+      assert.equal(second.failure.class, "usage_limit");
+      assert.isFalse(second.failure.retryable);
+      assert.notExists(second.failure.resetAt);
+      assert.notExists(second.failure.claudePoolCheckpoint);
+      yield* harness.runtime.startTurn({
+        ...original,
+        attemptId: RunAttemptId.make("attempt-ordinary-after-pinned"),
+        runId: RunId.make("run-ordinary-after-pinned"),
+        providerTurnOrdinal: 3,
+      });
+      assert.lengthOf(harness.processQueues, 3);
+      assert.notExists(harness.getOpenedOptions()?.resumeSessionAt);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

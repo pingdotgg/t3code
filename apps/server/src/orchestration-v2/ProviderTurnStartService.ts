@@ -693,6 +693,7 @@ export const layer: Layer.Layer<
         return;
       }
       captureStartingRun(run);
+      const claudePoolCheckpoint = run.claudePoolCheckpoint;
       const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
       const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
       const providerThread = projection.providerThreads.find(
@@ -756,7 +757,10 @@ export const layer: Layer.Layer<
           handoff.delivery === undefined &&
           isPendingForRun(handoff, true),
       );
-      const sideChatHandoff = run.freshContext === true ? undefined : carriedSideChatHandoffs[0];
+      const sideChatHandoff =
+        run.freshContext === true || claudePoolCheckpoint !== undefined
+          ? undefined
+          : carriedSideChatHandoffs[0];
       const nativeForkTransfer = projection.contextTransfers.find(
         (transfer) =>
           transfer.type === "fork" &&
@@ -844,6 +848,34 @@ export const layer: Layer.Layer<
           });
         },
       );
+      const settlePinnedStartFailure = (error: Error) =>
+        settleStartFailure({
+          signal: "claude-pool-checkpoint-start-failure",
+          title: "Couldn't resume the pinned Claude session",
+          error,
+        });
+      if (
+        claudePoolCheckpoint !== undefined &&
+        (providerThread.driver !== CLAUDE_PROVIDER ||
+          providerThread.providerInstanceId !== run.providerInstanceId ||
+          run.modelSelection.instanceId !== run.providerInstanceId ||
+          providerThread.status === "error" ||
+          providerThread.nativeThreadRef?.driver !== CLAUDE_PROVIDER ||
+          providerThread.nativeThreadRef.nativeId !== claudePoolCheckpoint.nativeThreadId ||
+          run.freshContext === true ||
+          nativeForkTransfer !== undefined ||
+          run.contextHandoffId !== null ||
+          run.manualContinuationOfRunId !== undefined ||
+          run.restartContinuationOfRunId !== undefined ||
+          message.text.trimStart().startsWith("/") ||
+          message.attachments.length > 0)
+      ) {
+        return yield* settlePinnedStartFailure(
+          new Error(
+            "This wake must start on its existing Claude session without changing context.",
+          ),
+        );
+      }
       if (
         expandAssistantCitationsForProvider(providerMessage.text).length >
         PROVIDER_SEND_TURN_MAX_INPUT_CHARS
@@ -970,7 +1002,11 @@ export const layer: Layer.Layer<
           return;
         }
       }
-      const recreateResult = yield* Effect.result(restoreMissingWorktree(projection.thread));
+      const recreateResult = yield* Effect.result(
+        claudePoolCheckpoint === undefined
+          ? restoreMissingWorktree(projection.thread)
+          : Effect.undefined,
+      );
       if (recreateResult._tag === "Failure") {
         if (input.willRetry === true) return yield* recreateResult.failure;
         yield* settleStartFailure({
@@ -984,7 +1020,10 @@ export const layer: Layer.Layer<
       if (recreateResult.success !== undefined)
         yield* worktreeRestore.markSetupPending(recreateResult.success.worktreePath);
       const recreated =
-        recreateResult.success ?? (yield* worktreeRestore.pendingSetup(projection.thread));
+        recreateResult.success ??
+        (claudePoolCheckpoint === undefined
+          ? yield* worktreeRestore.pendingSetup(projection.thread)
+          : undefined);
       if (recreated !== undefined) {
         const { project, worktreePath } = recreated;
         // Opening the setup terminal takes its own workspace lease.
@@ -1097,6 +1136,11 @@ export const layer: Layer.Layer<
       const abandonedTurn = abandonedTurns.at(-1)?.turn;
       let providerTurns = projection.providerTurns;
       if (abandonedTurn !== undefined) {
+        if (claudePoolCheckpoint !== undefined) {
+          return yield* settlePinnedStartFailure(
+            new Error("The pinned Claude session still has an unsettled turn."),
+          );
+        }
         const liveSession = yield* providerSessions.get(providerSessionId);
         if (Option.isSome(liveSession)) {
           // The run already ended without stopping its provider — a failed start, an
@@ -1213,9 +1257,20 @@ export const layer: Layer.Layer<
       }
       const session = sessionResult.success;
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
+      if (
+        claudePoolCheckpoint !== undefined &&
+        (session.driver !== CLAUDE_PROVIDER ||
+          session.instanceId !== run.providerInstanceId ||
+          session.providerSessionId !== providerSessionId)
+      ) {
+        return yield* settlePinnedStartFailure(
+          new Error("The provider instance for the pinned Claude session changed."),
+        );
+      }
       // A compaction carries no inline history, so with a full summary still pending the native
       // session holds none of the conversation: compacting it would summarize nothing.
       if (
+        claudePoolCheckpoint === undefined &&
         session.injectHistory === undefined &&
         providerMessage.attachments.length === 0 &&
         providerMessage.text.trim().toLowerCase() === "/compact" &&
@@ -1259,11 +1314,14 @@ export const layer: Layer.Layer<
         });
         return;
       }
-      const cutTurn = unsettledStoppedProviderTurn(
-        { runs: projection.runs, providerTurns },
-        run,
-        providerThread,
-      );
+      const cutTurn =
+        claudePoolCheckpoint === undefined
+          ? unsettledStoppedProviderTurn(
+              { runs: projection.runs, providerTurns },
+              run,
+              providerThread,
+            )
+          : undefined;
       // A cut turn the provider did not keep may itself have carried an earlier stopped request,
       // which is lost with it, so keep asking back to a turn the provider kept.
       const droppedCutTurns: Array<NonNullable<typeof cutTurn>> = [];
@@ -1362,15 +1420,18 @@ export const layer: Layer.Layer<
         });
         return undefined;
       });
-      let effectiveHandoffs = handoffs;
+      let effectiveHandoffs = claudePoolCheckpoint === undefined ? handoffs : [];
       let resumeFellBack = false;
-      const messageText = withMessageSenderNote(
-        providerMessage,
-        projectComposerContextForProvider({
-          text: providerMessage.text,
-          records: providerMessage.context?.records ?? [],
-        }),
-      );
+      const messageText =
+        claudePoolCheckpoint !== undefined
+          ? message.text
+          : withMessageSenderNote(
+              providerMessage,
+              projectComposerContextForProvider({
+                text: providerMessage.text,
+                records: providerMessage.context?.records ?? [],
+              }),
+            );
       const slashCommand = isSlashCommandMessage(providerMessage);
       const goalDriver =
         session.driver === "codex" ||
@@ -1379,28 +1440,36 @@ export const layer: Layer.Layer<
       const goalCommand = goalDriver && parseGoalCommand(providerMessage) !== null;
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const userText =
-        run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
+        claudePoolCheckpoint !== undefined ||
+        run.outputSchema === undefined ||
+        goalCommand ||
+        isProviderCommand(providerMessage)
           ? messageText
           : `${messageText}\n\n${outputInstructions(run.outputSchema)}`;
       // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.
-      const noteContinuation = isRestartNoteContinuation(
-        run,
-        projection.runs,
-        projection.providerTurns,
-        projection.attempts,
-      );
+      const noteContinuation =
+        claudePoolCheckpoint === undefined &&
+        isRestartNoteContinuation(
+          run,
+          projection.runs,
+          projection.providerTurns,
+          projection.attempts,
+        );
       let compactionMessageIdSet: ReadonlySet<string> | undefined;
       const compactionMessageIds = () =>
         (compactionMessageIdSet ??= new Set(
           projection.messages.filter(isSlashCommandMessage).map((candidate) => candidate.id),
         ));
-      const restartCancelledWork = pendingRestartCancelledBackgroundWork({
-        runs: projection.runs,
-        providerTurns: projection.providerTurns,
-        compactionMessageIds,
-        run,
-        attempts: projection.attempts,
-      });
+      const restartCancelledWork =
+        claudePoolCheckpoint !== undefined
+          ? []
+          : pendingRestartCancelledBackgroundWork({
+              runs: projection.runs,
+              providerTurns: projection.providerTurns,
+              compactionMessageIds,
+              run,
+              attempts: projection.attempts,
+            });
       // The turn start context omits settled tasks, so read them only after a Stop disposed some.
       // A failed read fails the start: a turn that ran without the note would count as telling it.
       const stoppedRunIds = projection.runs
@@ -1409,7 +1478,9 @@ export const layer: Layer.Layer<
         )
         .map((source) => source.id);
       const stoppedTasks =
-        stoppedRunIds.length === 0 || compactionMessageIds().has(run.userMessageId)
+        claudePoolCheckpoint !== undefined ||
+        stoppedRunIds.length === 0 ||
+        compactionMessageIds().has(run.userMessageId)
           ? []
           : pendingStoppedDelegatedTasks({
               providerThreadId: run.providerThreadId,
@@ -1804,6 +1875,35 @@ export const layer: Layer.Layer<
         session.hasPendingBackgroundWork ??
         Effect.succeed(false);
       const loadedProviderThread = yield* Effect.gen(function* () {
+        if (claudePoolCheckpoint !== undefined) {
+          // Only the adapter may validate the transcript cursor and open the pinned query.
+          // Do not probe a replacement thread or rehydrate any history to make a wake fit.
+          const resumed = yield* Effect.result(
+            session.resumeThread({
+              providerThread,
+              threadId: projection.thread.id,
+              modelSelection: run.modelSelection,
+              runtimePolicy: resolvedRuntimePolicy,
+            }),
+          );
+          if (resumed._tag === "Failure") {
+            yield* settlePinnedStartFailure(resumed.failure);
+            return undefined;
+          }
+          if (
+            resumed.success.nativeThreadRef?.driver !== CLAUDE_PROVIDER ||
+            resumed.success.nativeThreadRef.nativeId !== claudePoolCheckpoint.nativeThreadId ||
+            resumed.success.providerInstanceId !== run.providerInstanceId ||
+            resumed.success.providerSessionId !== providerSessionId ||
+            resumed.success.id !== providerThread.id
+          ) {
+            yield* settlePinnedStartFailure(
+              new Error("The provider returned a different session for the pinned Claude wake."),
+            );
+            return undefined;
+          }
+          return resumed.success;
+        }
         if (nativeForkTransfer !== undefined) {
           let sourceProjection = yield* projectionStore.getThreadRecords(
             nativeForkTransfer.sourceThreadId,
@@ -2294,7 +2394,10 @@ export const layer: Layer.Layer<
         legacyInputRunIds,
         budget,
       } = handoffContext;
-      const retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
+      const retryHandoff =
+        claudePoolCheckpoint !== undefined
+          ? { handoffs: [], attachments: [] }
+          : (resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext)));
       const carriesPendingContext =
         effectiveHandoffs.length > 0 ||
         retryHandoff.handoffs.length > 0 ||
@@ -2652,6 +2755,7 @@ export const layer: Layer.Layer<
           error: ProviderAdapter.ProviderAdapterV2Error,
         ) {
           if (
+            claudePoolCheckpoint !== undefined ||
             resumeFellBack ||
             !nativeSessionLoadFailed(error) ||
             outcomeUnknown(error) ||
@@ -2768,7 +2872,7 @@ export const layer: Layer.Layer<
         attempt: runningAttempt,
         attemptId: attempt.id,
         baseline,
-        recoverLostNativeSession,
+        ...(claudePoolCheckpoint === undefined ? { recoverLostNativeSession } : {}),
         loadInheritedBackgroundTurnItems: runControls.loadInheritedBackgroundTurnItems,
         relatedThreadIds: routableSubagents.flatMap((subagent) =>
           subagent.childThreadId === null ? [] : [subagent.childThreadId],
@@ -2789,7 +2893,40 @@ export const layer: Layer.Layer<
           (legacyInputRunIds.size > 0 &&
             sameNativeThread &&
             !acceptedAttempts.some((source) => source.nativeThreadId !== undefined)),
-        shouldStartProviderTurn: runControls.shouldStartProviderTurn,
+        shouldStartProviderTurn:
+          claudePoolCheckpoint === undefined
+            ? runControls.shouldStartProviderTurn
+            : () =>
+                Effect.gen(function* () {
+                  if (!(yield* runControls.shouldStartProviderTurn())) return false;
+                  const current = yield* projectionStore.getThreadRecords(
+                    threadId,
+                    ["providerThreads"],
+                    {
+                      providerThreadIds: [providerThread.id],
+                    },
+                  );
+                  const native = current.providerThreads.find(
+                    (candidate) => candidate.id === providerThread.id,
+                  );
+                  if (
+                    current.thread.worktreePath !== projection.thread.worktreePath ||
+                    current.thread.projectId !== projection.thread.projectId ||
+                    native?.status === "error" ||
+                    native?.providerSessionId !== providerSessionId ||
+                    native.providerInstanceId !== run.providerInstanceId ||
+                    native.nativeThreadRef?.driver !== CLAUDE_PROVIDER ||
+                    native.nativeThreadRef.nativeId !== claudePoolCheckpoint.nativeThreadId
+                  ) {
+                    return yield* new ProjectionStore.ProjectionStoreReadError({
+                      threadId,
+                      cause: new Error(
+                        "The workspace or native session for the pinned Claude wake changed.",
+                      ),
+                    });
+                  }
+                  return true;
+                }),
         shouldFinalizeRun: runControls.shouldFinalizeRun,
         hasUnpairedRunInterruptRequest: runControls.hasUnpairedRunInterruptRequest,
         loadRunInterruptReason: runControls.loadRunInterruptReason,

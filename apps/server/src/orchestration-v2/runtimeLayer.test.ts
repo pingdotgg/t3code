@@ -15062,6 +15062,9 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
 
   it.effect.each([
     "resume",
+    "pool-exact",
+    "pool-changed-model",
+    "pool-changed-native",
     "resume-started",
     "resume-untagged",
     "queued-resume",
@@ -15083,13 +15086,23 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const events = yield* EventSink.EventSinkV2;
+      const pool = scenario.startsWith("pool-");
+      const selection = pool
+        ? { instanceId: claudeInstanceId, model: "claude-fable-5-2" }
+        : modelSelection;
+      const poolCheckpoint = {
+        nativeThreadId: "00000000-0000-4000-8000-000000000001",
+        promptUuid: "00000000-0000-4000-8000-000000000002",
+        assistantUuid: "00000000-0000-4000-8000-000000000003",
+        scope: "a".repeat(64),
+      };
       const threadId = ThreadId.make(`recovery:${scenario}`);
       const projectId = ProjectId.make(`recovery:project:${scenario}`);
       yield* seedProject({
         projectId,
         title: "Recovery project",
         workspaceRoot: process.cwd(),
-        defaultModelSelection: modelSelection,
+        defaultModelSelection: selection,
         createdAt: DateTime.formatIso(yield* DateTime.now),
       });
       yield* orchestrator.dispatch({
@@ -15098,7 +15111,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         threadId,
         projectId,
         title: "Limited thread",
-        modelSelection,
+        modelSelection: selection,
         runtimeMode: "full-access",
         interactionMode: "default",
         branch: null,
@@ -15143,6 +15156,46 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       yield* events.write({
         commandId: CommandId.make(`recovery:failure:${scenario}`),
         events: [
+          ...(pool
+            ? (() => {
+                const providerThread = projection.providerThreads.find(
+                  (row) => row.id === run.providerThreadId,
+                )!;
+                return [
+                  {
+                    id: EventId.make(`recovery:native:${scenario}`),
+                    type: "provider-thread.updated" as const,
+                    threadId,
+                    occurredAt: now,
+                    payload: {
+                      ...providerThread,
+                      nativeThreadRef: {
+                        driver: claudeDriver,
+                        strength: "strong" as const,
+                        nativeId:
+                          scenario === "pool-changed-native"
+                            ? "another-session"
+                            : poolCheckpoint.nativeThreadId,
+                      },
+                    },
+                  },
+                  ...(scenario === "pool-changed-model"
+                    ? [
+                        {
+                          id: EventId.make(`recovery:model:${scenario}`),
+                          type: "thread.model-selection-updated" as const,
+                          threadId,
+                          occurredAt: now,
+                          payload: {
+                            ...projection.thread,
+                            modelSelection: { ...selection, model: "different-model" },
+                          },
+                        },
+                      ]
+                    : []),
+                ];
+              })()
+            : []),
           {
             id: EventId.make(`recovery:run:${scenario}`),
             type: "run.updated",
@@ -15174,8 +15227,9 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
               failure: {
                 class: "usage_limit",
                 message: "Plan limit reached.",
-                code: "usageLimitExceeded",
-                retryable: null,
+                code: pool ? "cliproxy_pool_exhausted" : "usageLimitExceeded",
+                retryable: pool ? true : null,
+                ...(pool ? { claudePoolCheckpoint: poolCheckpoint } : {}),
                 resetAt,
               },
             },
@@ -15575,6 +15629,27 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         yield* orchestrator.dispatch(resume);
       }
       const after = yield* orchestrator.getThreadProjection(threadId);
+      if (pool) {
+        assert.lengthOf(after.runs, scenario === "pool-exact" ? 2 : 1);
+        assert.isFalse(after.thread.limitRecovery?.autoResume);
+        if (scenario === "pool-exact") {
+          const continuation = after.runs.at(-1)!;
+          assert.deepEqual(continuation.claudePoolCheckpoint, poolCheckpoint);
+          assert.deepEqual(continuation.modelSelection, selection);
+          assert.equal(continuation.providerThreadId, run.providerThreadId);
+          assert.equal(after.messages.at(-1)?.text, "Continue where you left off.");
+          yield* (yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService).reconcile(
+            "startup",
+          );
+          const restarted = (yield* orchestrator.getShellSnapshot()).threads.find(
+            (row) => row.id === threadId,
+          )!;
+          assert.isNull(
+            limitRecoveryCommand(restarted, true, DateTime.toEpochMillis(yield* DateTime.now)),
+          );
+        }
+        return;
+      }
       if (
         scenario === "resume" ||
         scenario === "resume-started" ||
