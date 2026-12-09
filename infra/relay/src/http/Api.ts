@@ -596,24 +596,21 @@ const cleanUpRevokedRegistration = Effect.fn("relay.api.client.cleanUpRevokedReg
       );
     const target = yield* ownedAllocation;
     if (target === null) return "revoked" as const;
-    const endpointKey = input.managedEndpointNamespace
-      ? HeldHooks.endpointKeyForTunnelName(input.managedEndpointNamespace, target.tunnelName)
-      : null;
-    if (endpointKey !== null) {
-      const inbox = yield* HookInbox.HookInbox;
-      // A later registration shares this inbox, so keep requests received after the revocation.
-      // On failure keep the allocation: the retry derives the inbox key from it.
-      const cleared = yield* inbox.clear({ endpointKey, receivedThrough: input.revokedAt }).pipe(
-        Effect.as(true),
-        Effect.catch((error) =>
-          Effect.logWarning("Could not clear held webhook requests", {
-            environmentId: input.environmentId,
-            errorTag: error._tag,
-          }).pipe(Effect.as(false)),
-        ),
-      );
-      if (!cleared) return "revoked_teardown_incomplete" as const;
-    }
+    // On failure keep the allocation: the retry derives the inbox key from it.
+    const cleared = yield* HeldHooks.clearReceivedThrough({
+      namespace: input.managedEndpointNamespace,
+      tunnelName: target.tunnelName,
+      receivedThrough: input.revokedAt,
+    }).pipe(
+      Effect.as(true),
+      Effect.catch((error) =>
+        Effect.logWarning("Could not clear held webhook requests", {
+          environmentId: input.environmentId,
+          errorTag: error._tag,
+        }).pipe(Effect.as(false)),
+      ),
+    );
+    if (!cleared) return "revoked_teardown_incomplete" as const;
     // Forced: the removed host may still be connected, and Cloudflare refuses to delete a connected tunnel.
     if (yield* provider.deprovision({ ...key, target, forceDisconnect: true })) {
       return "revoked" as const;

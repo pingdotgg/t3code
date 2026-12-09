@@ -720,7 +720,6 @@ describe("relay managed tunnel recovery", () => {
             getForUser: () => Effect.succeed(linkedEnvironmentRecord),
             provision: () =>
               Effect.succeed({
-                allocationId: "00000000-0000-4000-8000-0000000000b1",
                 endpoint: linkedEnvironmentRecord.endpoint,
                 runtime,
               }),
@@ -760,7 +759,6 @@ describe("relay managed tunnel recovery", () => {
               Effect.sync(() => {
                 provisioned = true;
                 return {
-                  allocationId: "00000000-0000-4000-8000-0000000000b1",
                   endpoint: linkedEnvironmentRecord.endpoint,
                   runtime: { providerKind: "cloudflare_tunnel", connectorToken: "token" },
                 };

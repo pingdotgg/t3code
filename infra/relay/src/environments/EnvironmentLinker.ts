@@ -18,6 +18,8 @@ import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
 
 import * as DpopProofs from "../auth/DpopProofs.ts";
+import * as HeldHooks from "../hooks/HeldHooks.ts";
+import * as HookInbox from "../hooks/HookInbox.ts";
 import * as RelayTokens from "../auth/RelayTokens.ts";
 import * as RelayDb from "../db.ts";
 import * as EnvironmentCredentials from "./EnvironmentCredentials.ts";
@@ -150,6 +152,7 @@ const make = Effect.gen(function* () {
   const relayTokens = yield* RelayTokens.RelayTokens;
   const config = yield* RelayConfiguration.RelayConfiguration;
   const signature = yield* Signature.Signature;
+  const inbox = yield* HookInbox.HookInbox;
 
   return EnvironmentLinker.of({
     link: Effect.fn("relay.environment_linker.link")(function* (input) {
@@ -315,6 +318,27 @@ const make = Effect.gen(function* () {
       if (existing === null) {
         const key = { userId: input.userId, environmentId: verified.environmentId };
         const leftover = yield* managedEndpointProvider.prepareDeprovision(key);
+        // A removal whose held-webhook clear failed kept its allocation for the inbox key. Finish
+        // that clear first; requests received after the revocation belong to the next link.
+        const revokedAt =
+          leftover === null ? null : (yield* links.getRegistrationState(key))?.revokedAt;
+        if (leftover !== null && revokedAt) {
+          yield* HeldHooks.clearReceivedThrough({
+            namespace: config.managedEndpointNamespace,
+            tunnelName: leftover.tunnelName,
+            receivedThrough: revokedAt,
+          }).pipe(
+            Effect.provideService(HookInbox.HookInbox, inbox),
+            Effect.mapError(
+              (cause) =>
+                new ManagedEndpointProvider.ManagedEndpointDeprovisioningFailed({
+                  ...key,
+                  stage: "clear-held-hooks",
+                  cause,
+                }),
+            ),
+          );
+        }
         const removed = yield* managedEndpointProvider.deprovision({
           ...key,
           target: leftover,
@@ -362,23 +386,6 @@ const make = Effect.gen(function* () {
           stage: "validate_endpoint",
         });
       }
-      // A removal that wins the upsert fence may predate this attempt's allocation and so not own
-      // it. Remove only the allocation this attempt provisioned, and only if the link is gone.
-      const dropOrphanedAllocation = Effect.gen(function* () {
-        if (existing === null || provisioned === null) return;
-        const key = { userId: input.userId, environmentId: verified.environmentId };
-        if ((yield* links.getForUser(key))?.registrationId === existing.registrationId) return;
-        const target = yield* managedEndpointProvider.prepareDeprovision(key);
-        if (target?.allocationId !== provisioned.allocationId) return;
-        yield* managedEndpointProvider.deprovision({ ...key, target, forceDisconnect: true });
-      }).pipe(
-        Effect.catch((error) =>
-          Effect.logWarning("Could not remove a refresh's orphaned allocation", {
-            environmentId: verified.environmentId,
-            errorTag: error._tag,
-          }),
-        ),
-      );
       const environmentCredential = yield* transactions
         .withTransaction(
           links
@@ -407,7 +414,6 @@ const make = Effect.gen(function* () {
                 })
               : cause,
           ),
-          Effect.tapError(() => dropOrphanedAllocation),
         );
       return {
         environmentId: verified.environmentId,

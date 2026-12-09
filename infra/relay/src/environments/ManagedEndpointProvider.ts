@@ -103,6 +103,7 @@ const ManagedEndpointDeprovisioningStage = Schema.Literals([
   "delete-tunnel",
   "disconnect-tunnel",
   "remove-allocation",
+  "clear-held-hooks",
 ]);
 
 export class ManagedEndpointDeprovisioningFailed extends Schema.TaggedError<ManagedEndpointDeprovisioningFailed>()(
@@ -142,7 +143,6 @@ export type ManagedEndpointProviderError =
   | ManagedTunnelLimits.ManagedTunnelLimitExceeded;
 
 export interface ManagedEndpointProvisioningResult {
-  readonly allocationId: string;
   readonly endpoint: RelayManagedEndpoint;
   readonly runtime: RelayManagedEndpointRuntimeConfig;
 }
@@ -711,7 +711,6 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError((cause) => failed("get-tunnel-token", cause)));
     yield* Effect.annotateCurrentSpan({ "relay.managed_endpoint.reused_ready_tunnel": true });
     return Option.some<ManagedEndpointProvisioningResult>({
-      allocationId: allocation.allocationId,
       endpoint: managedEndpointForHostname(allocation.hostname),
       runtime: {
         providerKind: "cloudflare_tunnel",
@@ -1605,7 +1604,6 @@ const make = Effect.gen(function* () {
       }
 
       return {
-        allocationId: allocation.allocationId,
         endpoint: managedEndpointForHostname(hostname),
         runtime: {
           providerKind: "cloudflare_tunnel",
