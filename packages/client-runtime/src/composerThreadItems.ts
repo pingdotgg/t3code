@@ -159,7 +159,7 @@ export function matchComposerEnvironmentItems(
   },
   resolve: M = mFallback,
 ): ComposerEnvironmentItem[] {
-  const query = input.query.trim().toLowerCase().normalize("NFC");
+  const query = foldSearchQuery(input.query);
   if (query.length === 0) return [];
   const paired = new Set(input.environments.map((environment) => environment.environmentId));
   const linkedOnly = Array.from(input.linkedEnvironments, ([environmentId, label]) => ({
@@ -171,7 +171,7 @@ export function matchComposerEnvironmentItems(
     .filter(
       (environment) =>
         environment.environmentId !== input.environmentId &&
-        environment.label.toLowerCase().normalize("NFC").includes(query),
+        foldSearchQuery(environment.label).includes(query),
     )
     .map((environment) => ({
       id: `environment:${environment.environmentId}`,

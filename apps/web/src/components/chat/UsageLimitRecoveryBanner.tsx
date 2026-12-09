@@ -240,7 +240,7 @@ function RecoveryActions(props: RecoveryProps) {
   }
   // Inline errors would widen the actions column and crush the title.
   return (
-    <div className="flex flex-wrap items-center gap-0.5">
+    <div className="flex flex-nowrap items-center gap-0.5">
       {/* An active snooze must stay reversible while auto-resume is scheduled. */}
       {snoozed || !scheduled ? (
         <Button
