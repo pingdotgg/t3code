@@ -566,6 +566,23 @@ export type IssueError = IssueUnavailableError | IssueOperationError;
 export const ThreadIssueLinkSource = Schema.Literals(["manual", "agent"]);
 export type ThreadIssueLinkSource = typeof ThreadIssueLinkSource.Type;
 
+export const EXTERNAL_ISSUE_TRACKER = IssueTrackerKind.make("external");
+
+export function parseExternalIssueUrl(value: string): URL | null {
+  if (!/^https?:\/\//i.test(value)) return null;
+  try {
+    const url = new URL(value);
+    return (url.protocol === "https:" || url.protocol === "http:") &&
+      url.host !== "" &&
+      url.username === "" &&
+      url.password === ""
+      ? url
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Identity of an issue as a thread link sees it: tracker-level, so the same issue linked through
  * two projects compares equal. `host` is always written here, unlike `IssueRef`, because a link
@@ -595,9 +612,11 @@ export const ThreadIssueLink = Schema.Struct({
 });
 export type ThreadIssueLink = typeof ThreadIssueLink.Type;
 
-/** Issue keys are numbers or case-insensitive like ENG-7, and older links may store either case. */
+/** Integrated trackers use case-insensitive keys, and older links may store either case. */
 export function threadIssueKeyOf(key: ThreadIssueKey): string {
-  return `${key.tracker}\u0000${key.host.trim().toLowerCase()}\u0000${key.scope.trim().toLowerCase()}\u0000${key.key.trim().toLowerCase()}`;
+  const issueKey = key.key.trim();
+  const normalizedKey = key.tracker === EXTERNAL_ISSUE_TRACKER ? issueKey : issueKey.toLowerCase();
+  return `${key.tracker}\u0000${key.host.trim().toLowerCase()}\u0000${key.scope.trim().toLowerCase()}\u0000${normalizedKey}`;
 }
 
 export function threadIssueKeysEqual(left: ThreadIssueKey, right: ThreadIssueKey): boolean {

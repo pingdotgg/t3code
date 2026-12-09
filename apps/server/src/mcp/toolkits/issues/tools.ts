@@ -350,7 +350,7 @@ const SetIssueStateTool = Tool.make("set_issue_state", {
 
 const LinkIssueTool = Tool.make("link_issue", {
   description:
-    "Link an issue to a thread so T3 Code shows it beside the thread. Link every issue you work on or file.",
+    "Link each issue you work on or file to the thread. For a custom HTTP(S) URL, pass url and key.",
   parameters: Schema.Struct({ ...IssueTargetInput.fields, ...ThreadTargetInput.fields }),
   success: LinkIssueResult,
   failure: IssueToolError,
@@ -363,7 +363,7 @@ const LinkIssueTool = Tool.make("link_issue", {
   .annotate(Tool.OpenWorld, false);
 
 const UnlinkIssueTool = Tool.make("unlink_issue", {
-  description: "Remove an issue link from a thread. The issue itself is not changed.",
+  description: "Unlink an issue from the thread. For a custom HTTP(S) URL, pass url and key.",
   parameters: Schema.Struct({ ...IssueTargetInput.fields, ...ThreadTargetInput.fields }),
   success: UnlinkIssueResult,
   failure: IssueToolError,
