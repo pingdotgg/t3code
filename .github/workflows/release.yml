@@ -1422,6 +1422,7 @@ jobs:
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
 
@@ -1429,6 +1430,15 @@ jobs:
             echo "Missing one or more required Vercel secrets: VERCEL_TOKEN, VERCEL_ORG_ID." >&2
             exit 1
           fi
+
+          # Vercel's shared build IPs hit GitHub's unauthenticated rate limit (403),
+          # so read the count here with the job token and pass only the number.
+          github_stars="$(
+            curl --fail --silent --show-error --retry 3 \
+              --header "Authorization: Bearer $GITHUB_TOKEN" \
+              "https://api.github.com/repos/pingdotgg/t3code" \
+              | jq --exit-status '.stargazers_count'
+          )"
 
           VERCEL_PROJECT_ID="$(
             curl --fail --silent --show-error \
@@ -1444,6 +1454,7 @@ jobs:
               --prod \
               --skip-domain \
               --yes \
+              --build-env "T3CODE_GITHUB_STARS=$github_stars" \
               --token "$VERCEL_TOKEN" \
               --scope "${VERCEL_TEAM_SLUG:-$VERCEL_ORG_ID}"
           )"
