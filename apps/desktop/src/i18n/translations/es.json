@@ -217,5 +217,9 @@
   "0b5b18ce5695dd0c": "Ha cambiado la identidad del servidor de la interfaz",
   "15966797423d9820": "¿Confías en este servidor de interfaz?",
   "b98a6454af6f04d4": "Con HTTP sin cifrar, otras personas pueden ver tu código y el tráfico de recarga en caliente. Usa HTTPS o Tailscale en redes compartidas.",
-  "4a406815f8830c75": "Compara esta huella con la que aparece en el terminal del servidor. Continúa solo si coinciden y confías en la red."
+  "4a406815f8830c75": "Compara esta huella con la que aparece en el terminal del servidor. Continúa solo si coinciden y confías en la red.",
+  "3dc72d36f773ee32": "Salir",
+  "21da1557b49dac2b": "Permanecer",
+  "91e43e48467582a4": "¿Salir de esta página?",
+  "024cc23f99870bbd": "Es posible que los cambios que hiciste no se guarden."
 }

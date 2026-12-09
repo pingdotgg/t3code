@@ -1,4 +1,10 @@
-import type { EnvironmentId, ProviderThreadId, ThreadId } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import {
+  AuthSettingsWriteScope,
+  type EnvironmentId,
+  type ProviderThreadId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { formatMcpServerDisplayName } from "@t3tools/client-runtime/work-log/presentation";
 import {
@@ -16,6 +22,8 @@ import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/
 import { Button } from "../../components/ui/Button";
 import { Sheet } from "../../components/ui/Sheet";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
+import { serverEnvironment } from "../../state/server";
+import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 
@@ -46,6 +54,15 @@ export function McpSignInSheet(props: {
   });
   const complete = useAtomCommand(threadEnvironment.mcpSignInComplete, {
     label: "finish MCP sign-in",
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const canDismiss = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
+  const dismissedServers = useAtomValue(
+    serverEnvironment.settingsValueAtom(props.environmentId),
+  )?.dismissedMcpSignIns;
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    label: "stop MCP sign-in notices",
     reportFailure: false,
     reportDefect: false,
   });
@@ -166,6 +183,30 @@ export function McpSignInSheet(props: {
             loading={busy}
             disabled={busy || callbackUrl.trim().length === 0}
             onPress={() => void finish()}
+            fullWidth
+          />
+        ) : null}
+        {canDismiss &&
+        dismissedServers !== undefined &&
+        !dismissedServers.includes(props.target.server) ? (
+          <Button
+            label={gt`Don't ask again`}
+            tone="secondary"
+            disabled={busy}
+            onPress={async () => {
+              setBusy(true);
+              setError(null);
+              const result = await updateSettings({
+                environmentId: props.environmentId,
+                input: {
+                  patch: { dismissedMcpSignIns: [...dismissedServers, props.target.server] },
+                },
+              });
+              if (closed.current) return;
+              setBusy(false);
+              if (result._tag === "Success") close();
+              else failed(result);
+            }}
             fullWidth
           />
         ) : null}

@@ -1624,6 +1624,10 @@ function claudeMessagesBeforeTrailingAborts(messages: ReadonlyArray<ClaudeHistor
   return end;
 }
 
+// Claude Code's own resume prompt. An empty one leaves the request ending on the cut reply, which
+// models without prefill reject; Claude Code then turns tool search off for the session.
+const CLAUDE_RESUME_PROMPT = "Continue from where you left off.";
+
 export function claudeResumeSessionAt(
   messages: ReadonlyArray<ClaudeHistoryMessage>,
 ): string | undefined {
@@ -10149,6 +10153,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 (yield* gatewaySignInRequired(context.input.threadId, status.name)));
             if (!needsSignIn) continue;
             if (announcedMcpSignIns.has(key)) continue;
+            if (yield* ServerSettings.mcpSignInNoticeDismissed(serverSettings, status.name))
+              continue;
             announcedMcpSignIns.add(key);
             const nativeItemId = `mcp-sign-in:${context.providerTurnId}:${status.name}`;
             const now = yield* DateTime.now;
@@ -15654,7 +15660,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 : turnInput.resume
                   ? {
                       type: "user" as const,
-                      message: { role: "user" as const, content: [] },
+                      message: {
+                        role: "user" as const,
+                        content: [{ type: "text" as const, text: CLAUDE_RESUME_PROMPT }],
+                      },
                       parent_tool_use_id: null,
                       uuid: promptUuid,
                     }
