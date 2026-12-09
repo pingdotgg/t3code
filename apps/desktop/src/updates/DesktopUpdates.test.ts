@@ -543,57 +543,56 @@ describe("DesktopUpdates", () => {
     }),
   );
 
-  it.effect(
-    "defers a quiet install when a window appears while waiting for an in-flight check",
-    () =>
-      Effect.gen(function* () {
-        const checkStarted = yield* Deferred.make<void>();
-        const releaseCheck = yield* Deferred.make<void>();
-        let windowVisible = false;
-        const harness = makeHarness({
-          checkForUpdates: Deferred.succeed(checkStarted, undefined).pipe(
-            Effect.andThen(Deferred.await(releaseCheck)),
-          ),
-        });
+  it.effect("refuses a quiet install at once while a check runs; a manual install waits", () =>
+    Effect.gen(function* () {
+      const checkStarted = yield* Deferred.make<void>();
+      const releaseCheck = yield* Deferred.make<void>();
+      const harness = makeHarness({
+        checkForUpdates: Deferred.succeed(checkStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseCheck)),
+        ),
+      });
 
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            const updates = yield* DesktopUpdates.DesktopUpdates;
-            const desktopState = yield* DesktopState.DesktopState;
-            yield* updates.configure;
-            harness.emit("update-downloaded", { version: "1.2.4" });
-            yield* flushCallbacks;
-            yield* updates.armQuietRelaunch;
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          const desktopState = yield* DesktopState.DesktopState;
+          yield* updates.configure;
+          harness.emit("update-downloaded", { version: "1.2.4" });
+          yield* flushCallbacks;
+          yield* updates.armQuietRelaunch;
 
-            const checkFiber = yield* updates.check("poll").pipe(Effect.forkScoped);
-            yield* Deferred.await(checkStarted);
+          const checkFiber = yield* updates.check("poll").pipe(Effect.forkScoped);
+          yield* Deferred.await(checkStarted);
 
-            const installFiber = yield* updates
-              .installQuiet({
-                expectedVersion: "1.2.4",
-                isStillOccluded: Effect.sync(() => !windowVisible),
-              })
-              .pipe(Effect.forkScoped);
-            yield* flushCallbacks;
+          // A quiet install holds the server's restart lease, so it must not wait for the check.
+          let quietSettled = false;
+          const quietFiber = yield* updates
+            .installQuiet({ expectedVersion: "1.2.4", isStillOccluded: Effect.succeed(true) })
+            .pipe(Effect.ensuring(Effect.sync(() => (quietSettled = true))), Effect.forkScoped);
+          yield* flushCallbacks;
+          assert.isTrue(quietSettled);
+          const quiet = yield* Fiber.join(quietFiber);
+          assert.isFalse(quiet.accepted);
+          assert.isFalse(quiet.failed);
+          assert.isFalse(yield* Ref.get(desktopState.quitting));
 
-            windowVisible = true;
-            yield* Deferred.succeed(releaseCheck, undefined);
+          let manualSettled = false;
+          const manualFiber = yield* updates.install.pipe(
+            Effect.ensuring(Effect.sync(() => (manualSettled = true))),
+            Effect.forkScoped,
+          );
+          yield* flushCallbacks;
+          assert.isFalse(manualSettled);
+          assert.equal(harness.quitAndInstalls(), 0);
 
-            assert.isTrue((yield* Fiber.join(checkFiber)).checked);
-            const result = yield* Fiber.join(installFiber);
-            assert.isFalse(result.accepted);
-            assert.isFalse(result.failed);
-            assert.equal(harness.quitAndInstalls(), 0);
-            assert.isUndefined(harness.quietRelaunchMarker());
-            assert.equal(result.state.status, "downloaded");
-            assert.isFalse(yield* Ref.get(desktopState.quitting));
-
-            const normalInstall = yield* updates.install;
-            assert.isTrue(normalInstall.accepted);
-            assert.equal(harness.quitAndInstalls(), 1);
-          }),
-        ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
-      }),
+          yield* Deferred.succeed(releaseCheck, undefined);
+          assert.isTrue((yield* Fiber.join(checkFiber)).checked);
+          assert.isTrue((yield* Fiber.join(manualFiber)).accepted);
+          assert.equal(harness.quitAndInstalls(), 1);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    }),
   );
 
   it.effect("restores download state and permits retry after interruption", () =>

@@ -1054,7 +1054,8 @@ export const make = Effect.gen(function* () {
               return "refused" as const;
             }
             if (Option.isSome(activeAction)) {
-              return activeAction.value === "check"
+              // A quiet install holds the server's restart lease, so it never waits for a check.
+              return activeAction.value === "check" && quietOptions === undefined
                 ? ("wait-for-check" as const)
                 : ("refused" as const);
             }
@@ -1069,31 +1070,6 @@ export const make = Effect.gen(function* () {
           }),
         );
         if (admission === "refused") {
-          return { accepted: false, completed: false, failed: false };
-        }
-
-        if (quietOptions !== undefined) {
-          const stillOccluded = yield* quietOptions.isStillOccluded.pipe(
-            Effect.onError(() => finishUpdateAction("install")),
-          );
-          if (!stillOccluded) {
-            const version = (yield* Ref.get(updateStateRef)).downloadedVersion;
-            yield* finishUpdateAction("install");
-            yield* logUpdaterWarning(
-              "a window became visible while waiting for install admission; deferring quiet install",
-              { version },
-            );
-            return { accepted: false, completed: false, failed: false };
-          }
-        }
-
-        // A check admission waited for may end after the user cancelled the quiet relaunch.
-        if (quietOptions !== undefined && !(yield* isQuietInstallWanted)) {
-          const version = (yield* Ref.get(updateStateRef)).downloadedVersion;
-          yield* finishUpdateAction("install");
-          yield* logUpdaterWarning("the quiet relaunch was cancelled; dropping the quiet install", {
-            version,
-          });
           return { accepted: false, completed: false, failed: false };
         }
 
@@ -1120,7 +1096,8 @@ export const make = Effect.gen(function* () {
               yield* resetInstallAction;
               return { accepted: false, completed: false, failed: false };
             }
-            // The fence can wait while it retires exited tunnels, so check the user's view again.
+            // The last check before the markers: a window or a cancel can arrive after the
+            // observer's check, and the fence can wait while it retires exited tunnels.
             if (!(yield* quietOptions.isStillOccluded) || !(yield* isQuietInstallWanted)) {
               yield* logUpdaterWarning(
                 "A window appeared or the request was cancelled; deferring the quiet install.",
