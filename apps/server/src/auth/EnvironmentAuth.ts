@@ -655,6 +655,11 @@ export class EnvironmentAuth extends Context.Service<
       request: HttpServerRequest.HttpServerRequest,
       boundSessionId: string | undefined,
     ) => Effect.Effect<boolean>;
+    /**
+     * Completes when the proxy session a served asset link is bound to is revoked or its lease
+     * ends unrenewed, so a transfer still in progress stops with it.
+     */
+    readonly awaitAssetSessionEnd: (boundSessionId: string) => Effect.Effect<void>;
     /** Ends the caller's own proxy session. Other sessions go through `revokeClientSession`. */
     readonly revokeOwnProxySession: (
       session: Pick<AuthenticatedSession, "sessionId" | "proxy">,
@@ -1501,6 +1506,11 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  // Untraced: a span here would stay open for as long as the transfer runs.
+  const awaitAssetSessionEnd: EnvironmentAuth["Service"]["awaitAssetSessionEnd"] = (
+    boundSessionId,
+  ) => sessions.awaitInvalidation(AuthSessionId.make(boundSessionId)).pipe(Effect.ignore);
+
   const revokeOwnProxySession: EnvironmentAuth["Service"]["revokeOwnProxySession"] = Effect.fn(
     "EnvironmentAuth.revokeOwnProxySession",
   )(function* (session) {
@@ -2225,6 +2235,7 @@ export const make = Effect.gen(function* () {
     createProxySession,
     revokeOwnProxySession,
     admitAssetRequest,
+    awaitAssetSessionEnd,
     createPairingLink,
     issueConnectCredential,
     approveConnectDevice,

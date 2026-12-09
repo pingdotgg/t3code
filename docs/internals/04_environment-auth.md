@@ -71,7 +71,9 @@ person; this server decides whether they may use this machine.
   (`deniedBy`), and asset links no session is bound to. Guest links go with T3 Connect, which
   serves them. In-process agent credentials are not sessions and are unaffected.
 - **Not covered.** Attachment upload URLs and speech stream tokens stay capability URLs minted
-  over an authenticated session; they are not bound to the person.
+  over an authenticated session; they are not bound to the person. A bound link's media stream
+  stops with its session, but a plain file already being sent when the session ends is sent to
+  its end: it is one bounded read the platform owns, with no stream to cut.
 
 ## Non-standard principals
 

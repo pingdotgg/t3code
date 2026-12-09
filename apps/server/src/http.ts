@@ -38,6 +38,7 @@ import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import { cast, pipe } from "effect/Function";
 import {
+  HttpBody,
   HttpClient,
   HttpClientResponse,
   HttpEffect,
@@ -795,13 +796,25 @@ export const layerAssetRoute = HttpRouter.add(
         ),
       );
     });
+    const boundSessionId = link.boundSessionId;
+    if (boundSessionId === undefined) return response;
     // A bound link ends with its session, so a browser may keep the bytes but must ask again
     // before reusing them. That request is admitted, or refused, like any other. A response
     // that already forbids storing, such as a page carrying a document proof, stays that way.
-    return link.boundSessionId === undefined ||
-      /\bno-store\b/i.test(response.headers["cache-control"] ?? "")
+    const served = /\bno-store\b/i.test(response.headers["cache-control"] ?? "")
       ? response
       : HttpServerResponse.setHeader(response, "cache-control", "private, no-cache");
+    // Media streams for as long as it plays, so it stops when the session does.
+    const body = served.body;
+    if (body._tag !== "Stream") return served;
+    return HttpServerResponse.setBody(
+      served,
+      HttpBody.stream(
+        Stream.interruptWhen(body.stream, serverAuth.awaitAssetSessionEnd(boundSessionId)),
+        body.contentType,
+        body.contentLength,
+      ),
+    );
   }),
   SIGNED_URL_ROUTE_OPTIONS,
 );

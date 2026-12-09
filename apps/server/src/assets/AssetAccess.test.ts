@@ -62,6 +62,9 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 // The route asks auth whether a link may be served; these tests cover what it serves.
 const layerAssetLinksOpen = Layer.mock(EnvironmentAuth.EnvironmentAuth)({
   admitAssetRequest: () => Effect.succeed(true),
+  // "session-ended" stands for a session that is revoked while its link is being served.
+  awaitAssetSessionEnd: (boundSessionId) =>
+    boundSessionId === "session-ended" ? Effect.void : Effect.never,
 });
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -2036,6 +2039,38 @@ describe("AssetAccess", () => {
         );
         expect(page.status).toBe(200);
         expect(page.headers.get("cache-control")).toBe("private, no-store");
+
+        // Media streams for as long as it plays. A bound stream stops when its session ends
+        // instead of running on to the end of the file.
+        const clip = yield* Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bound-media-" });
+          const filePath = path.join(root, "recording.mp4");
+          yield* fs.writeFileString(filePath, "frames ".repeat(4_096));
+          const issue = (boundSessionId: string) =>
+            issueAssetUrl({
+              resource: {
+                _tag: "media-file",
+                threadId: ThreadId.make("thread-1"),
+                path: filePath,
+              },
+              workspaceRoot: root,
+              boundSessionId,
+            });
+          return { live: yield* issue("session-alice"), ended: yield* issue("session-ended") };
+        }).pipe(Effect.provide(shared));
+        const received = (relativeUrl: string) =>
+          Effect.promise(async () => {
+            const media = await handler(new Request(`http://localhost${relativeUrl}`));
+            const bytes = await media.arrayBuffer().then(
+              (buffer) => buffer.byteLength,
+              () => 0,
+            );
+            return [media.status, bytes] as const;
+          });
+        expect(yield* received(clip.live.relativeUrl)).toEqual([200, 7 * 4_096]);
+        expect((yield* received(clip.ended.relativeUrl))[1]).toBeLessThan(7 * 4_096);
       }),
     ),
   );
