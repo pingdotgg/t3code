@@ -25,6 +25,7 @@ beforeEach(() => {
   useRightPanelStore.setState({
     byThreadKey: {},
     threadPanelVisibilityByThreadKey: {},
+    threadPanelInlineOpenByDefault: true,
     terminalObservationsByThreadKey: {},
     userActionRevisionByThreadKey: {},
     closeRevisionByThreadKey: {},
@@ -42,6 +43,39 @@ async function reloadRightPanelStore() {
 }
 
 describe("rightPanelStore", () => {
+  it("keeps each thread's own details card choice while the default changes", async () => {
+    const refC = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-C"));
+    const setDefault = (open: boolean) =>
+      useRightPanelStore.getState().setThreadPanelInlineOpenByDefault(open);
+    const inlineOpen = (ref: typeof refA) => {
+      const state = useRightPanelStore.getState();
+      return selectThreadPanelOpen(
+        state.threadPanelVisibilityByThreadKey,
+        ref,
+        "inline",
+        state.threadPanelInlineOpenByDefault,
+      );
+    };
+    useRightPanelStore.getState().toggleThreadPanel(refB, "inline");
+    setDefault(false);
+    expect(inlineOpen(refA)).toBe(false);
+
+    useRightPanelStore.getState().toggleThreadPanel(refA, "inline");
+    useRightPanelStore.getState().openFile(refA, "src/app.ts");
+    useRightPanelStore.getState().openFile(refB, "src/app.ts");
+    useRightPanelStore.getState().setThreadPanelOpen(refC, "popover", true);
+    expect(inlineOpen(refA)).toBe(true);
+
+    await reloadRightPanelStore();
+    setDefault(false);
+    expect(inlineOpen(refA)).toBe(true);
+    expect(inlineOpen(refC)).toBe(false);
+
+    setDefault(true);
+    expect(inlineOpen(refB)).toBe(false);
+    expect(inlineOpen(refC)).toBe(true);
+  });
+
   it("opens a hosted side chat's panel actions in its parent's panel until unhosted", () => {
     const store = useRightPanelStore.getState();
     const unhost = hostRightPanel(refB, refA);
@@ -325,6 +359,7 @@ describe("rightPanelStore", () => {
         useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
         refA,
         "popover",
+        true,
       );
     store.open(refA, "subagents");
     store.setThreadPanelOpen(refA, "popover", true);

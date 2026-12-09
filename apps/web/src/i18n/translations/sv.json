@@ -23016,5 +23016,10 @@
   "56a3cb02e961194c": "Inga subagenter ännu",
   "1108860eb12b1a2c": "Öppna panelerna för subagenter, pull requests och ändringar proaktivt",
   "5343a6d5a58c9fee": "Öppna aktiva subagenter och länkade pull requests först. Annars öppnas Ändringar för redigeringar av minst 3 filer eller 50 rader.",
-  "03f05e395eb0ecad": "proaktiv öppna automatiskt subagenter agenter diff pull request pr högerpanel agent slutförd"
+  "03f05e395eb0ecad": "proaktiv öppna automatiskt subagenter agenter diff pull request pr högerpanel agent slutförd",
+  "dab9aea4c2b8b0af": "Återställ visning av tråddetaljer till standard",
+  "9b6cf113432ce154": "Visa tråddetaljer",
+  "3235c53959bacf7d": "tråd detaljer kort panel dölj dold standard nya trådar utrymme",
+  "58b7b16215c6e911": "Visar kortet med tråddetaljer i trådar där du inte har växlat det. Knappen i rubrikfältet växlar det fortfarande i alla trådar.",
+  "6599b1e09cad2bc5": "Visa tråddetaljer som standard"
 }
