@@ -1,4 +1,5 @@
 import {
+  PROVIDER_DISPLAY_NAMES,
   providerInstanceConfigEnabledFlag,
   ProviderInstanceId,
   type ProviderInstanceConfig,
@@ -13,6 +14,7 @@ import {
   withSettingsSecrets,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
@@ -305,9 +307,12 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
       snapshot: yield* buildUnavailableProviderSnapshot({
         driverKind: entry.driver,
         instanceId,
-        displayName: entry.displayName,
+        displayName: entry.displayName ?? PROVIDER_DISPLAY_NAMES[entry.driver],
         accentColor: entry.accentColor,
-        reason: `Driver '${entry.driver}' is not registered in this build.`,
+        reason:
+          entry.driver === "grok"
+            ? "The legacy Grok Build ACP integration was retired. You can read existing threads and start new work with Grok Build."
+            : `Driver '${entry.driver}' is not registered in this build.`,
       }),
     };
   }
@@ -408,8 +413,16 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
     };
   }
 
+  // Added after the driver's finalizers so it runs first: sessions learn of teardown before
+  // their processes are stopped.
+  const retired = yield* Deferred.make<void>();
+  yield* Scope.addFinalizer(childScope, Deferred.done(retired, Exit.void));
+  const created = createResult.success;
   const { instance, setPresentation } = withLivePresentation(
-    createResult.success,
+    {
+      ...created,
+      orchestrationAdapter: { ...created.orchestrationAdapter, retired: Deferred.await(retired) },
+    },
     entry,
     driver.metadata.snapshotOmitsDisplayName ? undefined : driver.metadata.displayName,
   );
@@ -520,7 +533,8 @@ const makeReconcile = <R>(input: {
             presentationChanged = true;
             if (existing.entry.usageAccess !== entry.usageAccess) {
               const { snapshot } = existing.instance;
-              yield* (snapshot.refreshUsage ?? snapshot.refresh).pipe(
+              // The user changed access, so read now instead of waiting out a provider's interval.
+              yield* (snapshot.refreshUsage?.({ fresh: true }) ?? snapshot.refresh).pipe(
                 Effect.ignore,
                 Effect.forkIn(existing.scope),
               );

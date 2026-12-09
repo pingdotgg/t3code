@@ -1,5 +1,6 @@
 import {
   AuthMcpClientAccess,
+  ENVIRONMENT_NAME_MAX_LENGTH,
   EnvironmentId,
   PeerLinkError,
   peerLinkFailureKind,
@@ -25,12 +26,20 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { resolveServerEnvironmentLabel } from "../environment/ServerEnvironmentLabel.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { expandHomePath } from "../os-jank.ts";
-import { authLocationFlags, type CliAuthLocationFlags, resolveCliAuthConfig } from "./config.ts";
+import * as ProcessRunner from "../processRunner.ts";
+import {
+  authLocationFlags,
+  baseDirFlag,
+  type CliAuthLocationFlags,
+  resolveCliAuthConfig,
+} from "./config.ts";
+import { readSettingsObject, resolveSettingsPaths, updateSettingsFile } from "./theme.ts";
 
 /**
  * Links live in this environment's database and secret store, so these
@@ -295,6 +304,7 @@ const environmentUnlinkCommand = Command.make("unlink", {
   ...authLocationFlags,
   environmentId: Argument.String("environment-id").pipe(
     Argument.withDescription("The linked environment's id, from `t3 environment list`."),
+    Argument.withSchema(Schema.String.pipe(Schema.decodeTo(Schema.toType(EnvironmentId)))),
   ),
 }).pipe(
   Command.withDescription(
@@ -303,9 +313,7 @@ const environmentUnlinkCommand = Command.make("unlink", {
   Command.withHandler((flags) =>
     runWithPeerLinks(flags, (links) =>
       Effect.gen(function* () {
-        const { removed, endedThere } = yield* links.unlink(
-          EnvironmentId.make(flags.environmentId),
-        );
+        const { removed, endedThere } = yield* links.unlink(flags.environmentId);
         yield* Console.log(
           !removed
             ? `No linked environment ${flags.environmentId}.\n`
@@ -318,9 +326,79 @@ const environmentUnlinkCommand = Command.make("unlink", {
   ),
 );
 
+export class EnvironmentNameUsageError extends Schema.TaggedError<EnvironmentNameUsageError>()(
+  "EnvironmentNameUsageError",
+  { detail: Schema.String },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
+/**
+ * Writes `environmentName` in settings.json, so it works with the server stopped; a running
+ * server reads the file as it is saved and renames itself on every connected client.
+ */
+const environmentNameCommand = Command.make("name", {
+  baseDir: baseDirFlag,
+  reset: Flag.Boolean("reset").pipe(
+    Flag.withDescription("Use the machine's name again."),
+    Flag.withDefault(false),
+  ),
+  name: Argument.String("name").pipe(
+    Argument.withDescription("The new name. Leave it out to show the current one."),
+    Argument.optional,
+  ),
+}).pipe(
+  Command.withDescription("Show or change this environment's name on every device."),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const { settingsPath } = yield* resolveSettingsPaths(flags.baseDir);
+      const name = Option.map(flags.name, (value) => value.trim());
+      if (flags.reset && Option.isSome(name)) {
+        return yield* new EnvironmentNameUsageError({
+          detail: "Pass a name or --reset, not both.",
+        });
+      }
+      if (flags.reset) {
+        yield* updateSettingsFile(settingsPath, ({ environmentName: _name, ...rest }) => rest);
+        yield* Console.log("This environment uses its machine name again.\n");
+        return;
+      }
+      if (Option.isNone(name)) {
+        const { settings } = yield* readSettingsObject(settingsPath);
+        const saved =
+          typeof settings.environmentName === "string" ? settings.environmentName.trim() : "";
+        if (saved.length > 0) {
+          yield* Console.log(`${saved}\n`);
+          return;
+        }
+        const machineName = yield* resolveServerEnvironmentLabel({ cwdBaseName: "" }).pipe(
+          Effect.provide(ProcessRunner.layer),
+        );
+        yield* Console.log(`${machineName} (the machine name)\n`);
+        return;
+      }
+      if (name.value.length === 0 || name.value.length > ENVIRONMENT_NAME_MAX_LENGTH) {
+        return yield* new EnvironmentNameUsageError({
+          detail: `Use a name of 1 to ${ENVIRONMENT_NAME_MAX_LENGTH} characters, or --reset for the machine name.`,
+        });
+      }
+      yield* updateSettingsFile(settingsPath, (settings) => ({
+        ...settings,
+        environmentName: name.value,
+      }));
+      yield* Console.log(`Renamed this environment to ${name.value}.\n`);
+    }),
+  ),
+);
+
 export const environmentCommand = Command.make("environment").pipe(
-  Command.withDescription("Link other T3 Code environments, so agents here can work there."),
+  Command.withDescription(
+    "Name this environment, or link other T3 Code environments so agents here can work there.",
+  ),
   Command.withSubcommands([
+    environmentNameCommand,
     environmentLinkCommand,
     environmentListCommand,
     environmentUnlinkCommand,

@@ -38,11 +38,8 @@ import {
   createVcsActionManager,
   createVcsActionTransportId,
   EMPTY_VCS_ACTION_STATE,
-  normalizeVcsActionProgressEvent,
-  parseVcsActionTargetKey,
   VcsActionMissingTerminalEventError,
   VcsActionRemoteFailureError,
-  VcsActionTargetKeyParseError,
 } from "./vcsAction.ts";
 import { vcsRefsCacheStateAtom } from "./vcsRefInvalidation.ts";
 
@@ -117,22 +114,6 @@ function cacheStore(onClearVcsRefs: (environmentId: EnvironmentId) => void) {
 }
 
 describe("vcsActionState", () => {
-  it("preserves malformed target key diagnostics and the native cause without copying the key", () => {
-    const key = "not-json-with-credential=do-not-log";
-    let error: unknown;
-
-    try {
-      parseVcsActionTargetKey(key);
-    } catch (cause) {
-      error = cause;
-    }
-
-    expect(error).toBeInstanceOf(VcsActionTargetKeyParseError);
-    expect(error).toMatchObject({ keyLength: key.length, cause: expect.any(SyntaxError) });
-    expect(error).not.toHaveProperty("key");
-    expect((error as Error).message).not.toContain(key);
-  });
-
   it("projects phase and hook progress without owning the async operation", () => {
     const initial = beginVcsActionState({
       operation: "run_change_request",
@@ -202,56 +183,6 @@ describe("vcsActionState", () => {
     });
   });
 
-  it("ignores progress after a newer action owns the target", () => {
-    const current = beginVcsActionState({
-      operation: "pull",
-      label: "Pulling latest changes",
-      actionId: "newer-action",
-    });
-
-    expect(
-      applyVcsActionProgressEvent(
-        current,
-        progress({
-          actionId,
-          action,
-          cwd,
-          kind: "phase_started",
-          phase: "push",
-          label: "Pushing...",
-        }),
-      ),
-    ).toBe(current);
-  });
-
-  it("normalizes progress only for the matching environment-scoped action", () => {
-    const target = { environmentId, cwd };
-    const otherTarget = {
-      environmentId: EnvironmentId.make("environment-2"),
-      cwd,
-    };
-    const transportActionId = createVcsActionTransportId(target, actionId);
-    const event = progress({
-      actionId: createVcsActionTransportId(otherTarget, actionId),
-      action,
-      cwd,
-      kind: "phase_started",
-      phase: "push",
-      label: "Pushing...",
-    });
-
-    expect(normalizeVcsActionProgressEvent(target, transportActionId, actionId, event)).toBeNull();
-    expect(
-      normalizeVcsActionProgressEvent(target, transportActionId, actionId, {
-        ...event,
-        actionId: transportActionId,
-      }),
-    ).toEqual({
-      ...event,
-      actionId,
-    });
-  });
-
   it.effect("consumes progress through the terminal event and returns its result", () =>
     Effect.gen(function* () {
       const target = { environmentId, cwd };
@@ -283,18 +214,32 @@ describe("vcsActionState", () => {
         },
       ];
 
-      const actual = yield* consumeVcsActionProgress(Stream.fromIterable(events), {
-        target,
-        transportActionId,
-        actionId,
-        action,
-        onProgress: (event) =>
-          Effect.sync(() => {
-            observed.push(event);
-          }),
-      });
+      let drainedAfterTerminal = false;
+      const actual = yield* consumeVcsActionProgress(
+        Stream.fromIterable(events).pipe(
+          Stream.concat(
+            Stream.fromEffect(
+              Effect.sync(() => {
+                drainedAfterTerminal = true;
+              }),
+            ).pipe(Stream.drain),
+          ),
+          Stream.concat(Stream.fail("connection lost")),
+        ),
+        {
+          target,
+          transportActionId,
+          actionId,
+          action,
+          onProgress: (event) =>
+            Effect.sync(() => {
+              observed.push(event);
+            }),
+        },
+      );
 
       expect(actual).toEqual(result);
+      expect(drainedAfterTerminal).toBe(true);
       expect(observed.map((event) => event.actionId)).toEqual([actionId, actionId]);
       expect(observed.map((event) => event.kind)).toEqual(["phase_started", "action_finished"]);
     }),

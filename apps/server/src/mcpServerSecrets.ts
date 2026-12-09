@@ -5,6 +5,7 @@
  */
 import type {
   McpServerConfig,
+  McpServerOAuth,
   McpServerProjectOverride,
   McpServerVariable,
   ProjectSettingsOverrides,
@@ -22,45 +23,69 @@ const encode = (value: string) => Buffer.from(value, "utf8").toString("base64url
 function mcpServerSecretName(input: {
   readonly owner: McpServerOwner;
   readonly server: string;
-  readonly variableKind: "env" | "header";
+  readonly variableKind: VariableKind;
   readonly variable: string;
 }): string {
   const owner = input.owner.kind === "environment" ? "env" : `project-${encode(input.owner.id)}`;
   return `mcp-${owner}-${encode(input.server)}-${input.variableKind}-${encode(input.variable)}`;
 }
 
+type VariableKind = "env" | "header" | "oauth";
+
 interface VariableSite {
   readonly owner: McpServerOwner;
   readonly server: string;
-  readonly variableKind: "env" | "header";
+  readonly variableKind: VariableKind;
   readonly variable: McpServerVariable;
 }
 
-function variablesOf(entry: ServerEntry): {
-  readonly kind: "env" | "header";
-  readonly variables: ReadonlyArray<McpServerVariable>;
-} | null {
+type OAuthClientSecret = NonNullable<McpServerOAuth["clientSecret"]>;
+
+/** As a variable, an OAuth client secret shares a header's handling. */
+const oauthSecretVariable = (secret: OAuthClientSecret): McpServerVariable => ({
+  name: "clientSecret",
+  value: secret.value,
+  sensitive: secret.sensitive,
+  ...(secret.valueRedacted === undefined ? {} : { valueRedacted: secret.valueRedacted }),
+  ...(secret.storedAs === undefined
+    ? {}
+    : { storedAs: { server: secret.storedAs.server, variable: "clientSecret" } }),
+});
+
+const oauthSecretOf = (variable: McpServerVariable): OAuthClientSecret => ({
+  value: variable.value,
+  sensitive: variable.sensitive,
+  ...(variable.valueRedacted === undefined ? {} : { valueRedacted: variable.valueRedacted }),
+  ...(variable.storedAs === undefined ? {} : { storedAs: { server: variable.storedAs.server } }),
+});
+
+function variablesOf(
+  entry: ServerEntry,
+): ReadonlyArray<{ readonly kind: VariableKind; readonly variable: McpServerVariable }> {
   const transport = entry.transport;
-  if (transport === undefined) return null;
-  return transport.type === "stdio"
-    ? { kind: "env", variables: transport.env }
-    : { kind: "header", variables: transport.headers };
+  if (transport === undefined) return [];
+  if (transport.type === "stdio") {
+    return transport.env.map((variable) => ({ kind: "env", variable }));
+  }
+  const secret = transport.oauth?.clientSecret;
+  return [
+    ...transport.headers.map((variable) => ({ kind: "header" as const, variable })),
+    ...(secret === undefined
+      ? []
+      : [{ kind: "oauth" as const, variable: oauthSecretVariable(secret) }]),
+  ];
 }
 
 function* variableSites(settings: ServerSettings): Generator<VariableSite> {
   for (const [server, entry] of Object.entries(settings.mcpServers)) {
-    const variables = variablesOf(entry);
-    if (variables === null) continue;
-    for (const variable of variables.variables) {
-      yield { owner: { kind: "environment" }, server, variableKind: variables.kind, variable };
+    for (const { kind, variable } of variablesOf(entry)) {
+      yield { owner: { kind: "environment" }, server, variableKind: kind, variable };
     }
   }
   for (const [id, overrides] of Object.entries(settings.projectSettingsOverrides)) {
     for (const [server, entry] of Object.entries(overrides.mcpServers ?? {})) {
-      const variables = variablesOf(entry);
-      if (variables === null) continue;
-      for (const variable of variables.variables) {
-        yield { owner: { kind: "project", id }, server, variableKind: variables.kind, variable };
+      for (const { kind, variable } of variablesOf(entry)) {
+        yield { owner: { kind: "project", id }, server, variableKind: kind, variable };
       }
     }
   }
@@ -101,7 +126,8 @@ function mapVariables(
         },
       };
     }
-    if (transport.headers.length === 0) return entry;
+    const secret = transport.oauth?.clientSecret;
+    if (transport.headers.length === 0 && secret === undefined) return entry;
     return {
       ...entry,
       transport: {
@@ -109,6 +135,21 @@ function mapVariables(
         headers: transport.headers.map((variable) =>
           map({ owner, server, variableKind: "header", variable }),
         ),
+        ...(transport.oauth === undefined || secret === undefined
+          ? {}
+          : {
+              oauth: {
+                ...transport.oauth,
+                clientSecret: oauthSecretOf(
+                  map({
+                    owner,
+                    server,
+                    variableKind: "oauth",
+                    variable: oauthSecretVariable(secret),
+                  }),
+                ),
+              },
+            }),
       },
     };
   };
@@ -218,7 +259,7 @@ export function forgetMissingMcpServerSecrets(
   const missing: string[] = [];
   const next = mapVariables(settings, (site) => {
     const { valueRedacted, ...rest } = site.variable;
-    // A value typed into the file is kept: it's what the next load moves to the store.
+    // A value typed into the file is kept as written.
     if (
       !rest.sensitive ||
       !valueRedacted ||
@@ -255,7 +296,7 @@ export function materializeMcpServerSecrets(
 ): ServerSettings {
   if (secrets.size === 0) return settings;
   return mapVariables(settings, (site) => {
-    // A value typed into the file that couldn't move to the store yet is newer than the stored one.
+    // A value typed into the file wins over a stored one.
     if (
       !site.variable.sensitive ||
       !site.variable.valueRedacted ||

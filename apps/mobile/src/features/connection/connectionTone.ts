@@ -19,19 +19,19 @@ export function connectionTone(
   switch (state) {
     case "connected":
       return {
-        label: resolve(msg("Connected", { $context: "connection status" })),
+        label: resolve(msg({ context: "connection status" })`Connected`),
         pillClassName: "bg-adaptive-emerald-500-a12-a16",
         textClassName: "text-adaptive-emerald-700-300",
       };
     case "reconnecting":
       return {
-        label: resolve(msg("Reconnecting", { $context: "connection status" })),
+        label: resolve(msg({ context: "connection status" })`Reconnecting`),
         pillClassName: "bg-warning",
         textClassName: "text-warning-foreground",
       };
     case "connecting":
       return {
-        label: resolve(msg("Connecting", { $context: "connection status" })),
+        label: resolve(msg({ context: "connection status" })`Connecting`),
         pillClassName: "bg-update",
         textClassName: "text-update-foreground",
       };
@@ -49,13 +49,13 @@ export function connectionTone(
       };
     case "offline":
       return {
-        label: resolve(msg("Offline", { $context: "connection status" })),
+        label: resolve(msg({ context: "connection status" })`Offline`),
         pillClassName: "bg-danger",
         textClassName: "text-danger-foreground",
       };
     case "available":
       return {
-        label: resolve(msg("Available", { $context: "connection status" })),
+        label: resolve(msg({ context: "connection status" })`Available`),
         pillClassName: "bg-subtle",
         textClassName: "text-foreground-secondary",
       };

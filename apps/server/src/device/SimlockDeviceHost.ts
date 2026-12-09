@@ -11,6 +11,7 @@ import {
   DeviceOperationError,
   type DevicePlatform,
   type DevicePlatformAvailability,
+  type ServerSettingsError,
   type SettingsSecretValue,
   type SimlockDeviceHostConfig,
 } from "@t3tools/contracts";
@@ -241,6 +242,10 @@ export type AgentDeviceCli = Effect.Effect<
 export const make = Effect.fn("SimlockDeviceHost.make")(function* (
   config: SimlockDeviceHostConfig,
   agentDeviceCli: AgentDeviceCli,
+  /** This host as settings save it now, which may be newer than `config`. */
+  savedConfig: Effect.Effect<SimlockDeviceHostConfig | undefined, ServerSettingsError>,
+  /** Runs after a lease ends without a close, so sessions on it stop being listed. */
+  onLeaseEnded: Effect.Effect<void>,
 ) {
   const http = yield* HttpClient.HttpClient;
   const fs = yield* FileSystem.FileSystem;
@@ -278,7 +283,10 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
     });
 
   // Read on each use, so a rotated or unlocked secret applies without rebuilding the host.
-  const currentToken = resolveSimlockToken(secrets, config.gatewayUrl, config, environment).pipe(
+  // The saved token may already belong to a gateway that replaced this host's; resolving it
+  // against the current settings only sends it while this host's gateway is still the saved one.
+  const currentToken = savedConfig.pipe(
+    Effect.flatMap((saved) => resolveSimlockToken(secrets, config.gatewayUrl, saved, environment)),
     Effect.mapError((error) => unavailable(error.message, error)),
     Effect.flatMap((token) =>
       token
@@ -513,7 +521,8 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
         error.reason._tag === "StatusCodeError" &&
         error.reason.response.status === 404
       ) {
-        return yield* forget(lease);
+        yield* forget(lease);
+        return yield* onLeaseEnded;
       }
       yield* Effect.logWarning("Could not renew Simlock lease", { leaseId: lease.leaseId, error });
     }
@@ -521,6 +530,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
       leaseId: lease.leaseId,
     });
     yield* release(lease);
+    yield* onLeaseEnded;
   });
 
   const reserveSlot = slotLock.withPermit(
