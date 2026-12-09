@@ -682,6 +682,8 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly repository: string;
       readonly host: string;
       readonly number: number;
+      /** False reads only the pull-request-wide fields, for a pull request with no threads. */
+      readonly withThreads?: boolean;
     }) => Effect.Effect<GitHubReviewThreadComments, GitHubPullRequestApiError>;
 
     readonly getReviewThreadComments: (input: {
@@ -2495,7 +2497,13 @@ export const make = Effect.gen(function* () {
           input,
           50,
           (requestedReviewers) =>
-            client.ReviewThreads({ owner, name, number: input.number, requestedReviewers }),
+            client.ReviewThreads({
+              owner,
+              name,
+              number: input.number,
+              requestedReviewers,
+              withThreads: input.withThreads ?? true,
+            }),
         ).pipe(graphql(target), Effect.map(toReviewThreadPage), Effect.flatMap(found(target)));
         const entries: GitHubReviewThreadEntry[] = [...first.threads];
         const avatarsByLogin = new Map(first.avatarsByLogin);

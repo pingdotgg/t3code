@@ -88,13 +88,21 @@ fragment ReviewThreadPage on PullRequestReviewThreadConnection {
 #
 # `viewerCanUpdate` and `viewerDidAuthor` belong to the pull request this query is already
 # standing on, so what the reader may do with it arrives with the conversation.
-query ReviewThreads($owner: String!, $name: String!, $number: Int!, $requestedReviewers: Int!) {
+query ReviewThreads(
+  $owner: String!
+  $name: String!
+  $number: Int!
+  $requestedReviewers: Int!
+  $withThreads: Boolean!
+) {
   viewer {
     login
   }
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      reviewThreads(first: 100) {
+      # Most of this query's cost; left out when the activity read counted no threads. GitHub
+      # scores by page sizes, not results, so an empty connection still costs about 11 points.
+      reviewThreads(first: 100) @include(if: $withThreads) {
         ...ReviewThreadPage
       }
       viewerCanUpdate

@@ -646,35 +646,55 @@ describe("getChangeRequestActivity", () => {
     });
   const retryAt = 1_900_000_000_000;
 
-  it.effect("skips the review-threads read when the activity reports no threads", () =>
-    Effect.gen(function* () {
-      let threadReads = 0;
-      const layer = Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
-        getPullRequestActivity: () =>
-          Effect.succeed({
-            author: null,
-            comments: [],
-            commits: [],
-            truncated: false,
-            reviewThreadCount: 0,
-          }),
-        listReviewThreadComments: () =>
-          Effect.sync(() => {
-            threadReads += 1;
-            throw new Error("listReviewThreadComments must not run without review threads");
-          }),
-      });
-      const provider = yield* make.pipe(Effect.provide(layer));
-      const detail = yield* provider.getChangeRequestActivity({
-        cwd: "/w",
-        repository: "acme/web",
-        host: "github.com",
-        number: 7,
-      });
-      expect(threadReads).toBe(0);
-      expect(detail.reviewThreads).toEqual([]);
-      expect(detail.reviewThreadsTruncated).toBe(false);
-    }),
+  it.effect.each([
+    { reviewThreadCount: 0, withThreads: false },
+    { reviewThreadCount: 2, withThreads: true },
+  ])(
+    "reads review threads only when the activity counts $reviewThreadCount, keeping reviewers",
+    ({ reviewThreadCount, withThreads }) =>
+      Effect.gen(function* () {
+        const reads: Array<boolean | undefined> = [];
+        const alice = { login: "alice", name: null, avatarUrl: null };
+        const layer = Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+          getPullRequestActivity: () =>
+            Effect.succeed({
+              author: null,
+              comments: [],
+              commits: [],
+              truncated: false,
+              reviewThreadCount,
+            }),
+          listReviewThreadComments: (input) =>
+            Effect.sync(() => {
+              reads.push(input.withThreads);
+              return {
+                comments: [],
+                dismissalsByReviewId: new Map<string, string>(),
+                reviewThreads: [],
+                commentCount: 0,
+                truncated: false,
+                reviewThreadsTruncated: false,
+                reactions: [],
+                reactionsById: new Map<string, ReadonlyArray<PullRequestReaction>>(),
+                editedAtById: new Map<string, string>(),
+                reviewers: [alice],
+                avatarsByLogin: new Map<string, string>(),
+                botLogins: new Set<string>(),
+                commits: [],
+                viewer: { canUpdate: true, didAuthor: false },
+              };
+            }),
+        });
+        const provider = yield* make.pipe(Effect.provide(layer));
+        const activity = yield* provider.getChangeRequestActivity({
+          cwd: "/w",
+          repository: "acme/web",
+          host: "github.com",
+          number: 7,
+        });
+        expect(reads).toEqual([withThreads]);
+        expect(activity.reviewers).toEqual([alice]);
+      }),
   );
 
   it.effect.each([

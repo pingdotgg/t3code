@@ -2924,6 +2924,35 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("leaves the threads out of a read for a pull request without any", () =>
+    Effect.gen(function* () {
+      const { data } = JSON.parse(
+        reviewThreadsPage([], null, [
+          { __typename: "User", login: "alice", name: null, avatarUrl: "https://avatars/a" },
+        ]),
+      );
+      delete data.repository.pullRequest.reviewThreads;
+      mockedExecute.mockReturnValueOnce(Effect.succeed(output(encodeJson({ data }))));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const conversation = yield* cli.listReviewThreadComments({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        number: 7,
+        withThreads: false,
+      });
+
+      expect(callAt(0)).toMatchObject({
+        operationName: "ReviewThreads",
+        variables: { withThreads: false },
+      });
+      expect(conversation.reviewers.map((reviewer) => reviewer.login)).toEqual(["alice"]);
+      expect(conversation.reviewThreads).toEqual([]);
+      assert.isFalse(conversation.reviewThreadsTruncated);
+    }),
+  );
+
   it.effect("leaves a long thread paged until the reader asks for more", () =>
     Effect.gen(function* () {
       mockedExecute.mockReturnValueOnce(

@@ -548,45 +548,37 @@ export const make = Effect.gen(function* () {
       ),
 
     getChangeRequestActivity: (input) => {
-      const emptyThreadRead = () => ({
-        comments: [],
-        dismissalsByReviewId: new Map<string, string>(),
-        reactions: [],
-        reactionsById: new Map<string, ReadonlyArray<PullRequestReaction>>(),
-        editedAtById: new Map<string, string>(),
-        reviewThreads: [],
-        commentCount: 0,
-        truncated: true,
-        reviewThreadsTruncated: true,
-        reviewers: [],
-        avatarsByLogin: new Map<string, string>(),
-        botLogins: new Set<string>(),
-        commits: [],
-        viewer: { canUpdate: true, didAuthor: false },
-      });
-      // The threads read costs about a point per review thread whatever the page size, and a
-      // pull request without threads has nothing to read back. The activity query carries
-      // reviewThreads.totalCount for free, so the expensive read only runs when threads exist.
-      const threadRead = (pullRequest: { readonly reviewThreadCount: number }) =>
-        pullRequest.reviewThreadCount === 0
-          ? Effect.succeed({
-              ...emptyThreadRead(),
-              truncated: false,
-              reviewThreadsTruncated: false,
-            })
-          : cli.listReviewThreadComments(input).pipe(
-              Effect.catchIf(
-                (error) =>
-                  error._tag !== "GitHubApiRateLimitError" &&
-                  error._tag !== "SourceControlRateLimitPausedError",
-                () => Effect.succeed(emptyThreadRead()),
-              ),
-            );
+      // The activity read counts review threads for free; with none, the threads read leaves
+      // out its costliest connection but still brings reviewers, reactions and dismissals.
+      const threadRead = (reviewThreadCount: number) =>
+        cli.listReviewThreadComments({ ...input, withThreads: reviewThreadCount > 0 }).pipe(
+          Effect.catchIf(
+            (error) =>
+              error._tag !== "GitHubApiRateLimitError" &&
+              error._tag !== "SourceControlRateLimitPausedError",
+            () =>
+              Effect.succeed({
+                comments: [],
+                dismissalsByReviewId: new Map<string, string>(),
+                reactions: [],
+                reactionsById: new Map<string, ReadonlyArray<PullRequestReaction>>(),
+                editedAtById: new Map<string, string>(),
+                reviewThreads: [],
+                commentCount: 0,
+                truncated: true,
+                reviewThreadsTruncated: true,
+                reviewers: [],
+                avatarsByLogin: new Map<string, string>(),
+                botLogins: new Set<string>(),
+                commits: [],
+                viewer: { canUpdate: true, didAuthor: false },
+              }),
+          ),
+        );
       return cli.getPullRequestActivity(input).pipe(
         Effect.flatMap((pullRequest) =>
-          Effect.map(
-            threadRead(pullRequest),
-            (reviewThreads) => [pullRequest, reviewThreads] as const,
+          threadRead(pullRequest.reviewThreadCount).pipe(
+            Effect.map((reviewThreads) => [pullRequest, reviewThreads] as const),
           ),
         ),
         Effect.mapError(fail("getChangeRequestActivity")),

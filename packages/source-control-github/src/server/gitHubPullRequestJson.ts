@@ -1434,7 +1434,7 @@ type ReviewThreadsPullRequest = NonNullable<
 >;
 
 /** A page of threads and the people commenting on them, whichever query carried it. */
-function toReviewThreadEntries(threads: ReviewThreadPage, viewer: string | null) {
+function toReviewThreadEntries(threads: ReviewThreadPage | undefined, viewer: string | null) {
   const threadNodes = nodesOf(threads);
   const entries = threadNodes.flatMap((thread): ReadonlyArray<GitHubReviewThreadEntry> => {
     const path = thread.path || null;
@@ -1462,7 +1462,7 @@ function toReviewThreadEntries(threads: ReviewThreadPage, viewer: string | null)
   });
   return {
     entries,
-    nextCursor: nextCursorOf(threads.pageInfo),
+    nextCursor: nextCursorOf(threads?.pageInfo),
     authors: threadNodes.flatMap((thread) =>
       nodesOf(thread.comments).map((comment) => comment.author),
     ),
