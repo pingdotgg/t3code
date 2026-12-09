@@ -269,6 +269,27 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
           (yield* Path.Path).join(jsxCwd, "public", "brand", "a&amp-b.svg"),
         );
 
+        // A regex holding `/*` must not hide the live declarations from the comment scan.
+        const commentedCwd = yield* makeTempDir;
+        yield* writeTextFile(
+          commentedCwd,
+          "app/root.tsx",
+          `const special = /[/*]/;
+if (import.meta.env.DEV) /[/*]/.test("x");
+// { rel: "icon", href: "/old.svg" },
+export const links = () => [
+  { rel: "icon", href: "/current.svg" /* primary */ },
+  { rel: "icon", href: "/secondary.svg" },
+];
+export const Head = () => <head>{/* <link rel="icon" href="/old.svg" /> */}</head>;`,
+        );
+        yield* writeTextFile(commentedCwd, "public/old.svg", "<svg>old</svg>");
+        yield* writeTextFile(commentedCwd, "public/current.svg", "<svg>current</svg>");
+        yield* writeTextFile(commentedCwd, "public/secondary.svg", "<svg>secondary</svg>");
+        expect(yield* resolver.resolvePath(commentedCwd)).toBe(
+          (yield* Path.Path).join(commentedCwd, "public", "current.svg"),
+        );
+
         const malformedCwd = yield* makeTempDir;
         yield* writeTextFile(malformedCwd, "index.html", '<link rel="icon" href="/100%.svg">');
         yield* writeTextFile(malformedCwd, "public/100%.svg", "<svg>100</svg>");
