@@ -86,9 +86,9 @@ internal fun livePcmResponses(
   responses: () -> Flow<SpeechRecognizerResponse>
 ): Flow<SpeechRecognizerResponse> = flow {
   try {
-    // Twice VOICE_RECORDING_LIMIT_SECONDS: a full recording still finishes on an engine running
-    // at half real time, which transcribes its backlog after the microphone stops.
-    withTimeout(600_000) {
+    // Twice VOICE_RECORDING_LIMIT_SECONDS plus 30 s of slack: a full recording still finishes on an
+    // engine running at half real time, which transcribes its backlog after the microphone stops.
+    withTimeout(630_000) {
       responses().collect { emit(it) }
       requireCompleteAudio(capture.inputExhausted) {
         "Speech recognition ended before receiving the complete recording."
