@@ -657,9 +657,9 @@ private constructor(
         offset = marker.range.last + 1
         markers.add(TableMarker(markerColumn, column, marker.groups[3]?.value))
       }
-      val body = line.substring(offset).trim()
+      val body = line.substring(offset)
       val task = if (markers.lastOrNull()?.number == null && markers.isNotEmpty()) TASK_RE.matchEntire(body) else null
-      return TableHeader(task?.groupValues?.get(2) ?: body, markers, task?.groupValues?.get(1)?.equals("x", true), if (task != null) offset + 1 else null)
+      return TableHeader(task?.groupValues?.get(2) ?: body.trim(), markers, task?.groupValues?.get(1)?.equals("x", true), if (task != null) offset + 1 else null)
     }
 
     private fun startsTable(lines: List<String>, index: Int, minIndent: Int = 0): Boolean {
@@ -1306,7 +1306,7 @@ private constructor(
             !UL_RE.matches(lines[i]) && !OL_RE.matches(lines[i]) && !startsBlock(lines[i].trim()) &&
             (!tableInList || indentation(lines[i]) >= tableContent)) {
             rows.add(
-              splitTableRow(lines[i].trim()).map { cell ->
+              splitTableRow(lines[i].trim()).take(columns.size).map { cell ->
                 val text = SpannableStringBuilder()
                 appendInline(text, cell, context, false)
                 SpannedString(text)

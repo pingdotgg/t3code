@@ -387,7 +387,7 @@ export type MarkdownPart =
     };
 
 const BLOCK_PREFIX = /^(?: {4,}|\t|[ \t]{0,3}(?:>|[-*+] |\d+[.)] |#{1,6}(?: |$)|\|))/;
-const HTML_ATTR = /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
+const HTML_ATTR = /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/y;
 
 function normalizeRefLabel(label: string): string {
   return label
@@ -405,9 +405,17 @@ function decodeHtmlAttr(value: string): string {
 function parseHtmlImgTag(tag: string): MarkdownImage | null {
   let src: string | null = null;
   let alt = "";
-  HTML_ATTR.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = HTML_ATTR.exec(tag)) !== null) {
+  let cursor = 4;
+  while (cursor < tag.length) {
+    while (cursor < tag.length && /\s/.test(tag[cursor]!)) cursor += 1;
+    if (cursor >= tag.length || tag[cursor] === ">") break;
+    HTML_ATTR.lastIndex = cursor;
+    const match = HTML_ATTR.exec(tag);
+    if (!match) {
+      while (cursor < tag.length && !/[\s>]/.test(tag[cursor]!)) cursor += 1;
+      continue;
+    }
+    cursor = HTML_ATTR.lastIndex;
     const name = match[1]!.toLowerCase();
     const raw = match[2] ?? match[3] ?? match[4] ?? "";
     if (name === "src") src = decodeHtmlAttr(raw).trim();
@@ -926,7 +934,7 @@ function rewriteImageUrls(
           ) {
             const label = (fileLabel ?? (parsed.image.alt || "▶"))
               .replace(/\r\n|[\r\n]/g, " ")
-              .replace(/[\\[\]|]/g, "\\$&");
+              .replace(/[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/g, "\\$&");
             out += line.slice(cursor, parsed.start);
             if (inLinkLabel(lineStart + parsed.start)) out += label;
             else {
@@ -977,7 +985,10 @@ function rewriteImageUrls(
               out += parsed.angled ? replacement : `<${replacement}>`;
               cursor = parsed.destEnd;
             } else {
-              const escapedAlt = parsed.image.alt.replace(/[\\[\]|]/g, "\\$&");
+              const escapedAlt = parsed.image.alt.replace(
+                /[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/g,
+                "\\$&",
+              );
               out += line.slice(cursor, parsed.start);
               out += `![${escapedAlt}](<${replacement}>)`;
               cursor = parsed.end;
@@ -1004,7 +1015,7 @@ function rewriteImageUrls(
             onRewrittenImage?.(parsed.url, decodeMarkdownDestination(replacement), replacement);
           const escapedAlt = (fileLabel ?? parsed.alt)
             .replace(/\r\n|[\r\n]/g, " ")
-            .replace(/[\\[\]|]/g, "\\$&");
+            .replace(/[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/g, "\\$&");
           out += line.slice(cursor, pos);
           const marker =
             normalizeForNative &&

@@ -262,6 +262,14 @@ final class T3NativeImageViewer: NSObject {
     return response.mimeType
   }
 
+  nonisolated private static func containsSVG(_ file: URL) -> Bool {
+    guard let handle = try? FileHandle(forReadingFrom: file) else { return false }
+    defer { try? handle.close() }
+    guard let prefix = try? handle.read(upToCount: 256),
+      let text = String(data: prefix, encoding: .utf8) else { return false }
+    return text.contains("<svg")
+  }
+
   /// Copies the original into its own directory, named for sharing and with the extension its bytes call for.
   nonisolated private static func prepareFile(url: URL, title: String) async throws -> URL {
     try Task.checkCancellation()
@@ -278,7 +286,7 @@ final class T3NativeImageViewer: NSObject {
         CGImageSourceGetCount(image) > 0, let imageType = CGImageSourceGetType(image),
         let detectedType = UTType(imageType as String) {
         type = detectedType
-      } else if originalExtension.lowercased() == "svg" || mimeType == "image/svg+xml" {
+      } else if originalExtension.lowercased() == "svg" || mimeType == "image/svg+xml" || containsSVG(download) {
         // ImageIO cannot read SVG, and served images such as QR codes often have no extension.
         type = .svg
       }

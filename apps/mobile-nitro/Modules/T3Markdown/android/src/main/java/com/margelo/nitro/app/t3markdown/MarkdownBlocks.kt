@@ -711,17 +711,20 @@ private class TableGridView(context: Context) : View(context) {
   private fun targetAt(x: Float, y: Float): CellTarget? {
     val shown = grid ?: return null
     val half = shown.border / 2f
+    if (x < half || y < half || x >= shown.width - half || y >= shown.height - half) return null
+    val gridX = x - half
+    val gridY = y - half
     var top = 0
     for (row in shown.rowHeights.indices) {
       val bottom = top + shown.rowHeights[row]
-      if (y < bottom) {
+      if (gridY < bottom) {
         var left = 0
         for (column in shown.columnWidths.indices) {
           val right = left + shown.columnWidths[column]
-          if (x < right) {
+          if (gridX < right) {
             val cell = shown.cells[row][column] ?: return null
-            val cellX = (x - left - half - shown.padH).toInt()
-            val cellY = (y - top - half - shown.padV).toInt()
+            val cellX = (gridX - left - shown.padH).toInt()
+            val cellY = (gridY - top - shown.padV).toInt()
             return imageAt(cell, cellX, cellY)?.let { CellTarget(it, true) }
               ?: linkAt(cell, cellX, cellY)?.let { CellTarget(it, false) }
           }

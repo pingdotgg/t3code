@@ -1072,7 +1072,7 @@ export function markdownCodeRanges(markdown: string): ReadonlyArray<readonly [nu
   };
   if (codeSource !== source) {
     const visitOriginal = (node: MarkdownNode) => {
-      if (node.type === "html") visit(node);
+      if (node.type === "html" || node.type === "definition") visit(node);
       else if (node.type === "code" && node.position) {
         const offset = node.position.start.offset!;
         let lineStart = offset;

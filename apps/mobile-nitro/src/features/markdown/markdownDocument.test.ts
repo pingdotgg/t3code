@@ -28,7 +28,9 @@ describe("markdownParts", () => {
       expect(nativeMarkdownDocument("![Report](./report.pdf)").text).toBe(
         "[Report](<t3-file:0:0>)",
       );
-      expect(nativeMarkdownDocument("![](./report.pdf)").text).toBe("[report.pdf](<t3-file:0:0>)");
+      expect(nativeMarkdownDocument("![](./report.pdf)").text).toBe(
+        "[report\\.pdf](<t3-file:0:0>)",
+      );
       expect(nativeMarkdownDocument("![Plot](./plot.png)").text).toContain("![Plot]");
     }
     {
