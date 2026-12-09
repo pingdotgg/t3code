@@ -266,6 +266,12 @@ export function useRemoteConnections() {
       text: m(msg("Remove")),
       style: "destructive",
       onPress: () => {
+        // A T3 Connect route saved while the alert was open makes this a local removal no longer.
+        const current = appAtomRegistry
+          .get(environmentCatalog.catalogValueAtom)
+          .entries.get(environmentId);
+        if (current !== undefined && hasCloudPublicConfig() && hasConnectOwnedRoute(current))
+          return;
         void controller.removeEnvironment(environmentId);
       },
     } as const;

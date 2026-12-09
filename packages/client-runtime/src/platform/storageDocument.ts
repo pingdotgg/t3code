@@ -165,30 +165,30 @@ export function registerConnectionInCatalog(
   }
 }
 
-/** Records the removal, so T3 Connect discovery does not add the environment back. */
+/** Records the removal, so T3 Connect discovery does not add the environment back, unless `detach`. */
 export function removeConnectionFromCatalog(
   document: ConnectionCatalogDocument,
   environmentId: EnvironmentId,
-  options?: { readonly preservePin?: boolean; readonly recordRemoval?: boolean },
+  options?: { readonly preservePin?: boolean; readonly detach?: boolean },
 ): ConnectionCatalogDocument {
   const next = setRoutesInCatalog(document, environmentId, []);
   const removed = (next.removedEnvironmentIds ?? []).filter((id) => id !== environmentId);
+  const detach = options?.detach === true;
   return {
     ...next,
-    removedEnvironmentIds: options?.recordRemoval === false ? removed : [...removed, environmentId],
+    removedEnvironmentIds: detach ? removed : [...removed, environmentId],
     remoteDpopTokens: removeCatalogValue(
       next.remoteDpopTokens,
       (value) => value.environmentId,
       environmentId,
     ),
-    disabledEnvironmentIds: removeCatalogValue(
-      next.disabledEnvironmentIds,
-      (value) => value,
-      environmentId,
-    ),
-    pinnedEnvironmentIds: options?.preservePin
-      ? next.pinnedEnvironmentIds
-      : removeCatalogValue(next.pinnedEnvironmentIds, (value) => value, environmentId),
+    disabledEnvironmentIds: detach
+      ? next.disabledEnvironmentIds
+      : removeCatalogValue(next.disabledEnvironmentIds, (value) => value, environmentId),
+    pinnedEnvironmentIds:
+      options?.preservePin || detach
+        ? next.pinnedEnvironmentIds
+        : removeCatalogValue(next.pinnedEnvironmentIds, (value) => value, environmentId),
     ...(next.githubRoutingPermissions === undefined
       ? {}
       : {

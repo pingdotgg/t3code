@@ -601,9 +601,9 @@ export function hasConnectOwnedRoute(entry: ConnectionCatalogEntry): boolean {
 
 /**
  * What Remove does for a saved environment. `account` removes it from the T3 Connect account that
- * lists it; routes that do not belong to T3 Connect stay. `local` forgets it on this device.
- * `unknown` means it has a T3 Connect route and no trusted listing to decide with, so Remove waits
- * for one: a local removal would delete its data and keep the account from adding it back.
+ * lists it; routes that do not belong to T3 Connect stay. `local` forgets one with no T3 Connect
+ * route. `unknown` covers any other with a T3 Connect route, including one a listing dropped whose
+ * detach has not run: a local removal would delete its data and keep the account from adding it.
  */
 export function connectRemoval(
   entry: ConnectionCatalogEntry,
@@ -611,7 +611,7 @@ export function connectRemoval(
 ): "local" | "account" | "unknown" {
   const trusted = discovery.listed && !discovery.offline && Option.isNone(discovery.error);
   if (trusted && discovery.environments.has(entry.target.environmentId)) return "account";
-  return trusted || !hasConnectOwnedRoute(entry) ? "local" : "unknown";
+  return hasConnectOwnedRoute(entry) ? "unknown" : "local";
 }
 
 export function sshTargetKey(target: DesktopSshEnvironmentTarget): string {

@@ -187,11 +187,12 @@ describe("connectRemoval", () => {
       listing({ listed: true, failed: true }),
       "unknown",
     ],
+    // Its detach has not run yet.
     [
       "a Connect machine the account no longer lists",
       entry(RELAY),
       listing({ listed: true }, []),
-      "local",
+      "unknown",
     ],
   ] as const)("%s", (_name, saved, discovery, expected) => {
     expect(connectRemoval(saved, discovery)).toBe(expected);

@@ -258,8 +258,13 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
     remove: (environmentId, removeOptions) =>
       Effect.gen(function* () {
         yield* options?.beforeRegistrationRemove?.(environmentId) ?? Effect.void;
-        if (removeOptions?.recordRemoval !== false) {
+        if (!removeOptions?.detach) {
           yield* Ref.update(storedRemoved, (current) => new Set(current).add(environmentId));
+          yield* Ref.update(storedDisabled, (current) => {
+            const next = new Set(current);
+            next.delete(environmentId);
+            return next;
+          });
         }
         const removed = (yield* Ref.get(storedTargets)).filter(
           (target) => target.environmentId === environmentId,
@@ -286,7 +291,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
           next.delete(environmentId);
           return next;
         });
-        if (!removeOptions?.preservePin) {
+        if (!removeOptions?.preservePin && !removeOptions?.detach) {
           yield* Ref.update(storedPinned, (current) => {
             const next = new Set(current);
             next.delete(environmentId);
@@ -904,6 +909,8 @@ describe("EnvironmentRegistry", () => {
         const twin = (id: string) =>
           new RelayConnectionTarget({ environmentId: EnvironmentId.make(id), label: "Twin" });
         const [keptTwin, droppedTwin] = [twin("twin-kept"), twin("twin-dropped")];
+        const slowSave = EnvironmentId.make("slow-save");
+        const saveReleased = yield* Deferred.make<void>();
         const harness = yield* makeHarness(
           [connectOnly, BEARER_TARGET, withDirect, keptTwin, droppedTwin],
           [BEARER_PROFILE],
@@ -911,6 +918,10 @@ describe("EnvironmentRegistry", () => {
           {
             initialDisabled: [BEARER_TARGET.environmentId],
             initialPinned: [BEARER_TARGET.environmentId],
+            beforeRegistrationRegister: (registration) =>
+              registration.target.environmentId === slowSave
+                ? Deferred.await(saveReleased)
+                : Effect.void,
           },
         );
         yield* Effect.gen(function* () {
@@ -1027,6 +1038,24 @@ describe("EnvironmentRegistry", () => {
           yield* registry.register(new RelayConnectionRegistration({ target: droppedTwin }));
           yield* registry.setEnabled(BEARER_TARGET.environmentId, false);
           yield* registry.setPinned(BEARER_TARGET.environmentId, true);
+          yield* registry.setEnabled(connectOnly.environmentId, false);
+          yield* registry.setPinned(connectOnly.environmentId, true);
+
+          // A listing queued behind a slow save cannot drop a route the newer listing has.
+          const allSaved = [...everySaved];
+          yield* startListing;
+          yield* listed([...allSaved, slowSave]);
+          yield* startListing;
+          yield* listed([keptTwin.environmentId]);
+          yield* startListing;
+          yield* listed(allSaved);
+          yield* Deferred.succeed(saveReleased, undefined);
+          yield* listAndMark(allSaved);
+          expect(yield* routes(BEARER_TARGET.environmentId)).toEqual([
+            "BearerConnectionTarget",
+            "RelayConnectionTarget",
+          ]);
+          expect(yield* routes(connectOnly.environmentId)).toEqual(["RelayConnectionTarget"]);
           yield* Ref.set(harness.cacheClears, []);
           yield* Ref.set(harness.ownedDataClears, []);
 
@@ -1044,6 +1073,10 @@ describe("EnvironmentRegistry", () => {
           expect(yield* Ref.get(harness.storedRemoved)).toEqual(new Set());
           yield* listAndMark([connectOnly.environmentId]);
           expect(yield* routes(connectOnly.environmentId)).toEqual(["RelayConnectionTarget"]);
+          // It comes back switched off and pinned, as it was.
+          expect(
+            (yield* SubscriptionRef.get(registry.entries)).get(connectOnly.environmentId),
+          ).toMatchObject({ enabled: false, pinned: true });
         }).pipe(Effect.provide(harness.layer), Effect.scoped);
       }),
   );

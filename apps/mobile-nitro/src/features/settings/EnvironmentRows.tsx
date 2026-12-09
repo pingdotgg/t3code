@@ -108,6 +108,14 @@ export function setEnvironmentPinned(environmentId: EnvironmentId, pinned: boole
  * environment. Removing it from T3 Connect resolves `false`: this device drops its T3 Connect
  * route once the refreshed listing no longer has it.
  */
+// A T3 Connect route saved while the alert was open makes this a local removal no longer.
+async function removeLocally(environmentId: EnvironmentId): Promise<boolean> {
+  const current = appAtomRegistry.get(environmentPresentations.presentationAtom(environmentId));
+  if (current === null || hasConnectOwnedRoute(current.entry)) return false;
+  const result = await runAtomCommand(appAtomRegistry, environmentCatalog.remove, environmentId);
+  return result._tag === "Success";
+}
+
 export async function removeEnvironment(environmentId: EnvironmentId): Promise<boolean> {
   const presentation = appAtomRegistry.get(
     environmentPresentations.presentationAtom(environmentId),
@@ -151,14 +159,7 @@ export async function removeEnvironment(environmentId: EnvironmentId): Promise<b
         { title: mNow(msg`Remove from ${{ connect: "T3 Connect" }}`), style: "destructive" },
       ],
     );
-    if (withLocal && choice === 1) {
-      const result = await runAtomCommand(
-        appAtomRegistry,
-        environmentCatalog.remove,
-        environmentId,
-      );
-      return result._tag === "Success";
-    }
+    if (withLocal && choice === 1) return removeLocally(environmentId);
     if (choice !== (withLocal ? 2 : 1)) return false;
     const result = await runAtomCommand(appAtomRegistry, deregisterRelayEnvironment, {
       accountId,
@@ -198,9 +199,7 @@ export async function removeEnvironment(environmentId: EnvironmentId): Promise<b
     ),
     [cancel, { title: mNow(msg("Remove")), style: "destructive" }],
   );
-  if (choice !== 1) return false;
-  const result = await runAtomCommand(appAtomRegistry, environmentCatalog.remove, environmentId);
-  return result._tag === "Success";
+  return choice === 1 && (await removeLocally(environmentId));
 }
 
 /** apps/mobile's ConnectionDiagnosisDetails: the hops, what to try, the facts and copy. */

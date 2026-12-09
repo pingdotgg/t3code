@@ -77,6 +77,9 @@ export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscovere
   },
 );
 
+const isTrustedListing = (state: RelayEnvironmentDiscovery.RelayEnvironmentDiscoveryState) =>
+  state.listed && !state.offline && Option.isNone(state.error);
+
 /**
  * Saves every compatible environment the T3 Connect account lists, so a signed-in client
  * connects to all of them, and drops the T3 Connect routes of saved environments it no longer
@@ -113,15 +116,18 @@ export const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscovered
         Effect.fnUntraced(function* ({ current, generation }) {
           if (!current.listed || generation === undefined) return;
           const saved = yield* SubscriptionRef.get(registry.entries);
+          // A buffered listing may be older than what is saved, so the latest one must agree. A
+          // listing kept while offline or after a failed refresh may be out of date.
+          const latest = yield* SubscriptionRef.get(discovery.state);
           const unlisted = [...saved.values()]
             .filter(
-              (entry) =>
-                !current.environments.has(entry.target.environmentId) &&
-                hasConnectOwnedRoute(entry),
+              ({ target }) =>
+                !current.environments.has(target.environmentId) &&
+                !latest.environments.has(target.environmentId),
             )
+            .filter(hasConnectOwnedRoute)
             .map((entry) => entry.target.environmentId);
-          // A listing kept while offline or after a failed refresh may be out of date.
-          if (unlisted.length > 0 && !current.offline && Option.isNone(current.error)) {
+          if (unlisted.length > 0 && [current, latest].every(isTrustedListing)) {
             yield* registry.detachRelayEnvironments(unlisted, { adopt: generation });
           }
           for (const { environment, availability, status } of current.environments.values()) {

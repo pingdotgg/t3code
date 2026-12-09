@@ -61,7 +61,7 @@ function T3ConnectEnvironmentRow(props: {
   readonly confirmationOpen: boolean;
   readonly mutationPending: boolean;
   readonly onConfirmationChange: (open: boolean) => void;
-  readonly onDeregister: (environment: RelayClientEnvironmentRecord) => void;
+  readonly onDeregister: () => void;
 }) {
   const { environment } = props;
   const gt = useGT();
@@ -122,7 +122,7 @@ function T3ConnectEnvironmentRow(props: {
                   size="sm"
                   variant="destructive"
                   disabled={props.mutationPending}
-                  onClick={() => props.onDeregister(environment)}
+                  onClick={props.onDeregister}
                 >
                   {props.mutationPending ? gt`Deregistering…` : gt`Deregister`}
                 </Button>
@@ -195,18 +195,25 @@ export function T3ConnectUserProfilePage() {
   });
   const [deregisteringEnvironmentId, setDeregisteringEnvironmentId] =
     useState<EnvironmentId | null>(null);
-  const [confirmingEnvironmentId, setConfirmingEnvironmentId] = useState<EnvironmentId | null>(
-    null,
-  );
+  // Captured when the confirmation opens, so a refresh cannot retarget it at a newer link.
+  const [confirming, setConfirming] = useState<{
+    readonly accountId: string;
+    readonly environment: RelayClientEnvironmentRecord;
+  } | null>(null);
   const mutationPendingRef = useRef(false);
   const [removedEnvironments, setRemovedEnvironments] = useState<{
     readonly accountId: string | null;
     readonly linkedAtById: ReadonlyMap<EnvironmentId, string>;
   }>({ accountId: null, linkedAtById: new Map() });
 
-  const handleDeregister = async (environment: RelayClientEnvironmentRecord) => {
-    const accountId = environmentsState.accountId;
-    if (!accountId || mutationPendingRef.current) return;
+  const handleDeregister = async ({
+    accountId,
+    environment,
+  }: {
+    readonly accountId: string;
+    readonly environment: RelayClientEnvironmentRecord;
+  }) => {
+    if (mutationPendingRef.current) return;
 
     mutationPendingRef.current = true;
     setDeregisteringEnvironmentId(environment.environmentId);
@@ -217,7 +224,7 @@ export function T3ConnectUserProfilePage() {
     });
     mutationPendingRef.current = false;
     setDeregisteringEnvironmentId(null);
-    setConfirmingEnvironmentId(null);
+    setConfirming(null);
 
     if (result._tag === "Success" && !result.value) {
       environmentsState.refresh();
@@ -327,12 +334,17 @@ export function T3ConnectUserProfilePage() {
               <T3ConnectEnvironmentRow
                 key={environment.environmentId}
                 environment={environment}
-                confirmationOpen={confirmingEnvironmentId === environment.environmentId}
-                mutationPending={deregisteringEnvironmentId !== null}
-                onConfirmationChange={(open) =>
-                  setConfirmingEnvironmentId(open ? environment.environmentId : null)
+                confirmationOpen={
+                  confirming?.environment.environmentId === environment.environmentId
                 }
-                onDeregister={(selected) => void handleDeregister(selected)}
+                mutationPending={deregisteringEnvironmentId !== null}
+                onConfirmationChange={(open) => {
+                  const accountId = environmentsState.accountId;
+                  setConfirming(open && accountId ? { accountId, environment } : null);
+                }}
+                onDeregister={() => {
+                  if (confirming) void handleDeregister(confirming);
+                }}
               />
             ))}
           </ul>

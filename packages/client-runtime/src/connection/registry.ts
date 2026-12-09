@@ -653,7 +653,14 @@ export const make = Effect.gen(function* () {
           }
         }
         const pinned = (yield* Ref.get(pinnedEnvironmentIds)).has(environmentId);
-        let entry: ConnectionCatalogEntry = pinned ? { ...registered, pinned: true } : registered;
+        // A detached environment kept its on/off choice for when it is saved again.
+        const disabled =
+          previous === undefined && (yield* storage.listDisabled).includes(environmentId);
+        let entry: ConnectionCatalogEntry = {
+          ...registered,
+          ...(pinned ? { pinned: true } : {}),
+          ...(disabled ? { enabled: false } : {}),
+        };
         if (previous !== undefined) {
           const routes = existing.filter(
             (existing) =>
@@ -947,7 +954,7 @@ export const make = Effect.gen(function* () {
     }
   }, reconcileLock.withPermits(1));
 
-  /** Callers hold its lease lock. `detach` keeps local data and writes no removal record. */
+  /** Callers hold its lease lock. `detach` keeps local data, the pin and the on/off choice. */
   const removeLocked = Effect.fn("EnvironmentRegistry.removeLocked")(function* (
     environmentId: EnvironmentId,
     options?: { readonly detach?: boolean },
@@ -961,14 +968,14 @@ export const make = Effect.gen(function* () {
 
     const detach = options?.detach === true;
     yield* pullRequestRoutingPermissions.forget(environmentId);
-    yield* registrations.remove(environmentId, detach ? { recordRemoval: false } : undefined);
+    yield* registrations.remove(environmentId, detach ? { detach } : undefined);
     yield* Ref.update(persistedEnvironmentIds, (current) => {
       const next = new Set(current);
       next.delete(environmentId);
       return next;
     });
     yield* Ref.update(pinnedEnvironmentIds, (current) => {
-      if (!current.has(environmentId)) return current;
+      if (detach || !current.has(environmentId)) return current;
       const next = new Set(current);
       next.delete(environmentId);
       return next;
