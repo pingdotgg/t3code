@@ -82,6 +82,19 @@ it("keeps the search query and results after opening a result", async () => {
     .element(page.getByRole("menuitem", { name: "search-", exact: true }))
     .toHaveLength(1);
   await page.getByRole("menuitem", { name: "search-", exact: true }).click();
+
+  // A long saved query must stay inside the sidebar instead of spanning the window.
+  const longQuery = "long query ".repeat(40).trim();
+  await userEvent.fill(search, longQuery);
+  await userEvent.keyboard("{Escape}");
+  await recent.click();
+  await expect.element(page.getByRole("menuitem", { name: longQuery })).toBeVisible();
+  const rowRight = recent.element().parentElement!.getBoundingClientRect().right;
+  expect(page.getByRole("menu").element().getBoundingClientRect().right).toBeLessThanOrEqual(
+    rowRight,
+  );
+  await userEvent.keyboard("{Escape}");
+
   await recent.click();
   await page.getByRole("menuitem", { name: "Clear search history" }).click();
   await expect.element(search).toHaveValue("");
