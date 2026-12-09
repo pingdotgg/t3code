@@ -35,6 +35,7 @@ import {
   PROJECT_ID,
   answerRpc,
   dispatchedCommands,
+  emitThreadEvent,
   fakeDriver,
   installFakeEnvironment,
   rejectPendingCommand,
