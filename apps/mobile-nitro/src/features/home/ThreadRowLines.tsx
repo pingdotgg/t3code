@@ -109,6 +109,7 @@ export interface ThreadRowPrDisplay {
   readonly icon: string;
   readonly label: string;
   readonly color: string;
+  readonly issue?: { readonly icon: string; readonly color: string };
   readonly onPress?: () => void;
 }
 
@@ -133,6 +134,7 @@ export interface ThreadRowItemContent {
   readonly branch: string | null;
   readonly isWorktree?: boolean;
   readonly issues: ReadonlyArray<{ readonly displayKey: string }> | undefined;
+  readonly issueMark?: { readonly icon: string; readonly color: string } | undefined;
   /** Makes the linked issue badge a button; the settings preview leaves it inert. */
   readonly issueAction?: (() => void) | undefined;
   readonly pr: ThreadRowPrDisplay | null;
@@ -300,7 +302,12 @@ export function renderThreadRowToken(
       const pr = content.pr;
       const badge = (
         <View layout={INLINE_ROW_LAYOUT}>
-          <Icon name={pr.icon} size={12} color={pr.color} opacity={opacity} />
+          {pr.issue ? (
+            <Icon name={pr.issue.icon} size={12} color={pr.issue.color} opacity={opacity} />
+          ) : null}
+          {pr.icon === "" ? null : (
+            <Icon name={pr.icon} size={12} color={pr.color} opacity={opacity} />
+          )}
           <Text fontSize={13} lineHeight={METADATA_LINE_HEIGHT} color={pr.color} style={dimStyle}>
             {pr.label}
           </Text>
@@ -314,11 +321,16 @@ export function renderThreadRowToken(
       if (!issues || !first) return null;
       const badge = (
         <View layout={INLINE_ROW_LAYOUT}>
-          <Icon name="git.issue" size={12} color={tertiary} opacity={opacity} />
+          <Icon
+            name={content.issueMark?.icon ?? "git.issue"}
+            size={12}
+            color={content.issueMark?.color ?? tertiary}
+            opacity={opacity}
+          />
           <Text
             fontSize={13}
             lineHeight={METADATA_LINE_HEIGHT}
-            color={tertiary}
+            color={content.issueMark?.color ?? tertiary}
             numberOfLines={1}
             iosRenderer="core-text"
             style={dimStyle}

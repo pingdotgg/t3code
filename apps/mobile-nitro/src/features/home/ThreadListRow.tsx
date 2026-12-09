@@ -45,7 +45,11 @@ import {
   MOBILE_DEFAULT_STORED_LAYOUT,
   type SidebarRowLayout,
 } from "@t3tools/client-runtime/thread-row-layout";
-import { type EnvironmentId, type EnvironmentMachineKind } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type EnvironmentMachineKind,
+  type IssueState,
+} from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { findSearchTokenRanges, splitSearchText } from "@t3tools/shared/paletteSearch";
 import { msg, type Msg } from "gt-i18n";
@@ -81,12 +85,15 @@ import {
   useThreadHostPressureNote,
 } from "../thread/ThreadHostPressureIcon.tsx";
 import * as Actions from "./threadListActions.ts";
-import { threadPrBadge } from "./threadPrBadge.ts";
+import { issueStatus } from "../issues/issuePresentation.ts";
+import { toneColor } from "../pull-requests/pullRequestPresentation.ts";
+import { threadIssueBadgeIcon, threadPrBadge, useThreadIssueBadgeState } from "./threadPrBadge.ts";
 import { rememberActiveThreadSearch } from "./threadSearchHistory.ts";
 import {
   renderThreadRowToken,
   ThreadRowLines,
   type ThreadRowItemContent,
+  type ThreadRowPrDisplay,
   TITLE_TEXT_LAYOUT,
 } from "./ThreadRowLines.tsx";
 
@@ -654,6 +661,8 @@ interface ThreadCardLive {
   readonly hostPressure: ThreadHostPressureNote | null;
   readonly onOpenPullRequest: (pr: ThreadPrBadge) => void;
   readonly onOpenIssues: (() => void) | undefined;
+  readonly onOpenLinkedItems: (() => void) | undefined;
+  readonly issueState: IssueState | null;
   readonly onAcknowledgeWoke: () => void;
 }
 
@@ -700,6 +709,7 @@ function slimIssuesContent(
   thread: EnvironmentThreadShell,
   issueAction: (() => void) | undefined,
   tone: ThreadRowTone,
+  issueMark: ThreadRowItemContent["issueMark"],
 ): ThreadRowItemContent {
   return {
     tone,
@@ -709,6 +719,7 @@ function slimIssuesContent(
     branch: null,
     issues: thread.issues,
     issueAction,
+    issueMark,
     pr: null,
     environmentLabel: null,
     environmentMachine: undefined,
@@ -739,6 +750,50 @@ function threadCardError(
     : null;
 }
 
+function issueMark(thread: EnvironmentThreadShell, state: IssueState | null, theme: Theme) {
+  const first = thread.issues?.[0];
+  return first === undefined
+    ? undefined
+    : {
+        icon: threadIssueBadgeIcon(first, state),
+        color: state === null ? theme.tertiary : toneColor(theme, issueStatus(state).tone),
+      };
+}
+
+function linkedBadge(
+  props: ThreadCardProps,
+  theme: Theme,
+  options: { combine: boolean; issueOnly: boolean },
+): ThreadRowPrDisplay | null {
+  const { thread, live } = props;
+  const pr = threadPrBadge(thread);
+  const issue = issueMark(thread, live?.issueState ?? null, theme);
+  const first = thread.issues?.[0];
+  const count = thread.issues?.length ?? 0;
+  if (pr === null) {
+    if (!options.issueOnly || first === undefined || issue === undefined) return null;
+    return {
+      ...issue,
+      label: count === 1 ? first.displayKey.replace(/^#/, "") : `+${count}`,
+      ...(live?.onOpenIssues ? { onPress: live.onOpenIssues } : {}),
+    };
+  }
+  return {
+    icon: pr.icon,
+    color: prColor(theme, pr),
+    ...(options.combine && issue !== undefined
+      ? {
+          issue,
+          label: `+${pr.count + count}`,
+          ...(live?.onOpenLinkedItems ? { onPress: live.onOpenLinkedItems } : {}),
+        }
+      : {
+          label: pr.label,
+          ...(live ? { onPress: () => live.onOpenPullRequest(pr) } : {}),
+        }),
+  };
+}
+
 /**
  * The card in a customized layout, as apps/mobile's ThreadRowLines draws every card. The Thread
  * rows preview draws its samples with it. A function, not a component: a row stays one fiber and
@@ -747,8 +802,12 @@ function threadCardError(
 export function threadCardLines(props: ThreadCardProps, theme: Theme, m: MessageResolver) {
   const { thread, context, live } = props;
   const card = threadCardStatus(thread, props.wokeAt, context.selected, context.syncing);
-  const pr = threadPrBadge(thread);
   const outline = props.outline;
+  const layout = outline?.differences.layout ?? context.rowLayout;
+  const combine = !layout.hidden.some(
+    (token) => token.id === "issues" || token.id === "pullRequest",
+  );
+  const pr = linkedBadge(props, theme, { combine, issueOnly: false });
   const provider = threadCardProvider(thread, context);
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
   const fadeStyle = card.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
@@ -760,7 +819,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
     (card.showsWoke ? theme.warningForeground : (card.entry?.color(theme) ?? tone.time));
   return (
     <ThreadRowLines
-      layout={outline?.differences.layout ?? context.rowLayout}
+      layout={layout}
       content={{
         tone,
         environmentId: thread.environmentId,
@@ -780,17 +839,10 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         projectIconFallbacks: context.projectIconFallbacks,
         branch: thread.branch,
         isWorktree: Boolean(thread.worktreePath?.trim()),
-        issues: thread.issues,
+        issues: pr?.issue ? undefined : thread.issues,
+        issueMark: issueMark(thread, live?.issueState ?? null, theme),
         issueAction: live?.onOpenIssues,
-        pr:
-          pr === null
-            ? null
-            : {
-                icon: pr.icon,
-                label: pr.label,
-                color: prColor(theme, pr),
-                ...(live ? { onPress: () => live.onOpenPullRequest(pr) } : {}),
-              },
+        pr,
         environmentLabel: context.environmentLabel,
         environmentMachine: context.machine,
         agents:
@@ -950,7 +1002,7 @@ function defaultThreadCard(
 ) {
   const { thread, context, live } = props;
   const card = threadCardStatus(thread, props.wokeAt, context.selected, context.syncing);
-  const pr = threadPrBadge(thread);
+  const pr = linkedBadge(props, theme, { combine: true, issueOnly: true });
   const provider = threadCardProvider(thread, context);
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
   const fadeStyle = card.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
@@ -1062,23 +1114,20 @@ function defaultThreadCard(
           <View layout={FLEX_ONE_LAYOUT} />
         )}
         <Pressable
-          isUserInteractionEnabled={pr !== null}
-          onPress={() => {
-            if (pr !== null) live.onOpenPullRequest(pr);
-          }}
+          isUserInteractionEnabled={pr?.onPress !== undefined}
+          onPress={() => pr?.onPress?.()}
           layout={pr === null ? COLLAPSED_LAYOUT : PR_PRESSABLE_LAYOUT}
         >
+          {pr?.issue ? (
+            <Icon name={pr.issue.icon} size={12} color={pr.issue.color} opacity={fadeOpacity} />
+          ) : null}
           <Icon
             name={pr === null ? "" : pr.icon}
             size={pr === null ? 0 : 12}
-            color={pr === null ? theme.muted : prColor(theme, pr)}
+            color={pr?.color ?? theme.muted}
             opacity={fadeOpacity}
           />
-          <Text
-            fontSize={13}
-            color={pr === null ? theme.muted : prColor(theme, pr)}
-            style={fadeStyle}
-          >
+          <Text fontSize={13} color={pr?.color ?? theme.muted} style={fadeStyle}>
             {pr === null ? "" : pr.label}
           </Text>
         </Pressable>
@@ -1401,12 +1450,18 @@ function ThreadListRowView(props: ThreadRowData) {
     setTimeout(release, 1000);
   };
   const firstIssue = thread.issues?.[0];
-  // One linked issue opens it; several open the thread, which lists them.
+  // A single issue opens directly; several open the linked-items sheet.
+  const issueState = useThreadIssueBadgeState(thread.environmentId, thread.issues);
+  const openLinkedItems = () =>
+    navigation.push("ThreadPullRequests", {
+      environmentId: thread.environmentId,
+      threadId: thread.id,
+    });
   const openIssues =
     firstIssue === undefined
       ? undefined
       : () => {
-          if (thread.issues?.length !== 1) return openThread();
+          if (thread.issues?.length !== 1) return openLinkedItems();
           navigation.push("Issue", {
             environmentId: thread.environmentId,
             projectId: firstIssue.projectId,
@@ -1438,6 +1493,8 @@ function ThreadListRowView(props: ThreadRowData) {
       }
     },
     onOpenIssues: selectionMode ? undefined : openIssues,
+    onOpenLinkedItems: selectionMode ? undefined : openLinkedItems,
+    issueState,
     onAcknowledgeWoke: () => {
       if (!selectionMode) Actions.acknowledgeWoke(thread, item.item.wokeAt ?? "");
     },
@@ -1567,7 +1624,12 @@ function ThreadListRowView(props: ThreadRowData) {
         {showsSlimIssues
           ? renderThreadRowToken(
               SLIM_ISSUES_TOKEN,
-              slimIssuesContent(thread, openIssues, tone),
+              slimIssuesContent(
+                thread,
+                selectionMode ? undefined : openIssues,
+                tone,
+                issueMark(thread, issueState, theme),
+              ),
               theme,
               false,
             )

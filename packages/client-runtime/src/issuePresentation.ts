@@ -1,4 +1,4 @@
-import type { IssueDetail, IssueEvent } from "@t3tools/contracts";
+import type { IssueDetail, IssueEvent, IssueState } from "@t3tools/contracts";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -73,4 +73,18 @@ export function issueWriteAccess(detail: IssueDetail, canWrite: boolean, resolve
       ? detail.states.filter((state) => state.name !== detail.state.name)
       : [],
   };
+}
+
+/** Open issues take priority, then closed without completion, then completed. */
+export function linkedIssueBadgeState(
+  states: ReadonlyArray<IssueState | undefined>,
+): IssueState | null {
+  const open = states.find((state) => state?.category === "open");
+  if (open !== undefined) return open;
+  if (states.includes(undefined)) return null;
+  return (
+    states.find((state) => state?.closeReason && state.closeReason !== "completed") ??
+    states[0] ??
+    null
+  );
 }

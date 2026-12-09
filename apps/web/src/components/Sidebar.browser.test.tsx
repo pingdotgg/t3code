@@ -107,6 +107,39 @@ function project(id: string): Project {
   };
 }
 
+function linkedItems(
+  projectId: ProjectId,
+): Pick<EnvironmentThreadShell, "issues" | "pullRequests"> {
+  return {
+    pullRequests: [
+      {
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 4242,
+        url: "https://github.com/pingdotgg/t3code/pull/4242",
+        source: "manual",
+        linkedAt: "2026-01-01T00:00:00.000Z",
+        snapshot: null,
+        stack: null,
+      },
+    ],
+    issues: [
+      {
+        tracker: IssueTrackerKind.make("linear"),
+        host: "linear.app",
+        scope: "example",
+        key: "ABCDE-1234",
+        projectId,
+        url: "https://linear.app/example/issue/ABCDE-1234",
+        source: "manual",
+        linkedAt: "2026-01-01T00:00:00.000Z",
+        displayKey: "ABCDE-1234",
+        title: "Login redirect loops",
+      },
+    ],
+  };
+}
+
 describe("sidebar header new thread", () => {
   it.each([
     { mode: "normal", count: 2, shift: false, picker: true },
@@ -559,6 +592,57 @@ function overflowingParts(card: HTMLElement) {
 }
 
 describe("sidebar thread card layout", () => {
+  it.each(["folder", "slim"] as const)(
+    "%s rows keep the linked-issue shortcut",
+    async (variant) => {
+      await using _viewport = await useDesktopViewport();
+      using stack = new DisposableStack();
+      const previousSettings = getClientSettings();
+      stack.defer(() => __setClientSettingsForTests(previousSettings));
+      __setClientSettingsForTests({
+        ...DEFAULT_CLIENT_SETTINGS,
+        boringSidebarEnabled: variant === "folder",
+        boringSidebarMultilineRows: false,
+      });
+      const activeProject = project("linked-items");
+      const thread = makeThreadFixture({
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+        id: ThreadId.make("compact-linked-items"),
+        title: "Thread with an issue and a pull request",
+        ...linkedItems(activeProject.id),
+        ...(variant === "slim" && {
+          settledOverride: "settled",
+          settledAt: "2026-01-01T00:00:00.000Z",
+        }),
+      });
+      vi.mocked(useProjects).mockReturnValue([activeProject]);
+      vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
+      vi.mocked(useServerConfigs).mockReturnValue(
+        new Map([
+          [
+            activeProject.environmentId,
+            { environment: { capabilities: {} } } as EnvironmentServerConfig,
+          ],
+        ]),
+      );
+      vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+      await using screen = await render(
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>,
+      );
+      const group = screen.container.querySelector<HTMLElement>(
+        variant === "folder"
+          ? '[data-sidebar-row^="folder:"]'
+          : '[data-sidebar-row="shelf:settled"]',
+      )!;
+      if (group.getAttribute("aria-expanded") === "false") await act(() => group.click());
+      const row = screen.getByTestId(`sidebar-row-${variant}`);
+      await expect.element(row.getByRole("button", { name: /^Issue ABCDE-1234:/ })).toBeVisible();
+    },
+  );
+
   const states = ["plain", "long", "linked", "working", "pinned"] as const;
   const RUNNING_TERMINALS = ["term-1"];
   // Heights per thread state, in the order above, including the li's py-0.5.
@@ -826,34 +910,7 @@ describe("sidebar thread card layout", () => {
             updatedAt: "2026-01-01T00:00:00.000Z",
           },
         }),
-        ...(state === "linked" && {
-          pullRequests: [
-            {
-              host: "github.com",
-              repository: "pingdotgg/t3code",
-              number: 4242,
-              url: "https://github.com/pingdotgg/t3code/pull/4242",
-              source: "manual" as const,
-              linkedAt: "2026-01-01T00:00:00.000Z",
-              snapshot: null,
-              stack: null,
-            },
-          ],
-          issues: [
-            {
-              tracker: IssueTrackerKind.make("linear"),
-              host: "linear.app",
-              scope: "example",
-              key: "ABCDE-1234",
-              projectId: shortProject.id,
-              url: "https://linear.app/example/issue/ABCDE-1234",
-              source: "manual" as const,
-              linkedAt: "2026-01-01T00:00:00.000Z",
-              displayKey: "ABCDE-1234",
-              title: "Login redirect loops",
-            },
-          ],
-        }),
+        ...(state === "linked" && linkedItems(shortProject.id)),
       });
     vi.mocked(useThreadRunningTerminalIds).mockImplementation(({ threadId }) =>
       threadId === ThreadId.make("thread-linked") ? RUNNING_TERMINALS : [],
@@ -894,8 +951,16 @@ describe("sidebar thread card layout", () => {
     for (const state of states) {
       await expect.element(screen.getByText(thread(state).title).first()).toBeVisible();
     }
-    if (!("hidden" in layout && layout.hidden.includes("pullRequest"))) {
-      await expect.element(screen.getByRole("link", { name: /PR #4242/ })).toBeInTheDocument();
+    const resolved = resolveSidebarRowLayout(layout);
+    const hides = (id: "pullRequest" | "issues") =>
+      resolved.hidden.some((token) => token.id === id);
+    if (!hides("pullRequest")) {
+      if (hides("issues")) {
+        await expect.element(screen.getByRole("link", { name: /PR #4242/ })).toBeInTheDocument();
+      } else {
+        const badge = screen.getByRole("button", { name: /Issue ABCDE-1234: .*PR #4242/ });
+        await expect.element(badge).toHaveTextContent("+2");
+      }
     }
     for (const [index, state] of states.entries()) {
       const item = screen.container.querySelector<HTMLElement>(
@@ -960,7 +1025,6 @@ describe("sidebar thread card layout", () => {
         );
       }
       // The environment shows wherever the layout places it, as on main, even with one machine.
-      const resolved = resolveSidebarRowLayout(layout);
       const placesEnvironment = (["top", "middle", "bottom"] as const).some((line) =>
         resolved[line].some((token) => token.id === "environment"),
       );
