@@ -33,13 +33,13 @@ struct ProofKey {
         header = try encoder.encode(fields).base64URL
     }
 
-    static func load() throws -> Self {
+    static func load(read: (String) throws -> Data?, write: (Data?, String) throws -> Void) throws -> Self {
         let name = "device-proof-key"
-        if let data = try Keychain.read(name) {
+        if let data = try read(name) {
             return try ProofKey(P256.Signing.PrivateKey(rawRepresentation: data))
         }
         let key = P256.Signing.PrivateKey()
-        try Keychain.write(key.rawRepresentation, for: name)
+        try write(key.rawRepresentation, name)
         return try ProofKey(key)
     }
 

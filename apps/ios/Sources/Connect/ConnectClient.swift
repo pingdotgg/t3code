@@ -124,7 +124,7 @@ final class ConnectClient {
     func connect(environmentID: String) async throws -> SavedEnvironment {
         if !hasSession { try await clerk.refreshClient() }
         guard let current = session else { throw ConnectError.signedOut }
-        try await auth.requireAccount(current.account)
+        let connection = try await auth.beginConnect(environmentID, account: current.account)
         return try await approvals.connect(environmentID: environmentID, session: current.id) {
             try await relay.grant(environmentID: environmentID, token: token(for: current), thumbprint: auth.thumbprint()) {
                 [auth] url, accessToken in
@@ -134,9 +134,8 @@ final class ConnectClient {
             guard session == current else { throw ConnectError.signedOut }
             let saved = try await auth.connect(
                 baseURL: grant.endpoint.httpBaseUrl,
-                environmentID: environmentID,
                 credential: grant.credential,
-                account: current.account
+                for: connection
             )
             guard session == current else { throw ConnectError.signedOut }
             return saved

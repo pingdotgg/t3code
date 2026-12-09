@@ -15,7 +15,7 @@ struct SavedEnvironment: Codable, Hashable, Identifiable, Sendable {
 }
 
 enum EnvironmentAuthError: LocalizedError, Equatable {
-    case invalidLink, missingCode, differentEnvironment, incompatibleServer, keychain
+    case invalidLink, missingCode, differentEnvironment, differentAddress, incompatibleServer, keychain
     case approvalPending, unauthorized, notPaired, invalidResponse, http(Int)
 
     var errorDescription: String? {
@@ -23,6 +23,7 @@ enum EnvironmentAuthError: LocalizedError, Equatable {
         case .invalidLink: String(localized: "Enter a T3 Code pairing link or server address.")
         case .missingCode: String(localized: "Enter the pairing code from T3 Code.")
         case .differentEnvironment: String(localized: "The server at this address is a different environment.")
+        case .differentAddress: String(localized: "This machine is already saved. In Settings, hold its name and choose Add route.")
         case .incompatibleServer: String(localized: "The server and this app use different versions of the T3 Code protocol.")
         case .keychain: String(localized: "Could not access the device Keychain. Unlock your device and try again.")
         case .approvalPending: String(localized: "Approve this device in Sharing & access on the host.")
@@ -64,13 +65,14 @@ actor EnvironmentAuth {
         var refreshAt: Date { expires.addingTimeInterval(-60) }
     }
 
-    private let http: URLSession = {
+    private static let defaultHTTP: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
         config.httpCookieStorage = nil
         config.timeoutIntervalForRequest = 30
         return URLSession(configuration: config, delegate: RejectRedirects(), delegateQueue: nil)
     }()
+    private let http: URLSession
     private let storageKey: String
     private let read: @Sendable (String) throws -> Data?
     private let write: @Sendable (Data?, String) throws -> Void
@@ -81,12 +83,16 @@ actor EnvironmentAuth {
     private var verified: [URL: String] = [:]
     private var cloudGeneration = 0
     private var removingCloud = false
+    private var removing = Set<String>()
+    private var routeVersions: [String: Int] = [:]
 
     init(storageKey: String = "environment-sessions",
+         http: URLSession = EnvironmentAuth.defaultHTTP,
          read: @escaping @Sendable (String) throws -> Data? = { try Keychain.read($0) },
          write: @escaping @Sendable (Data?, String) throws -> Void = { try Keychain.write($0, for: $1) },
          discard: @escaping @Sendable (String) async throws -> Void = { try await discardLocalData($0) }) {
         self.storageKey = storageKey
+        self.http = http
         self.read = read
         self.write = write
         self.discard = discard
@@ -109,7 +115,7 @@ actor EnvironmentAuth {
 
     private func key() throws -> ProofKey {
         if let deviceKey { return deviceKey }
-        let key = try ProofKey.load()
+        let key = try ProofKey.load(read: read, write: write)
         deviceKey = key
         return key
     }
@@ -139,20 +145,62 @@ actor EnvironmentAuth {
     }
 
     private func session(_ id: String) throws -> Session {
-        guard let entry = try sessions().first(where: { $0.environment.id == id }) else {
+        guard !removing.contains(id), let entry = try sessions().first(where: { $0.environment.id == id }) else {
             throw EnvironmentAuthError.notPaired
         }
         return entry
     }
 
     func saved() async throws -> [SavedEnvironment] {
+        try await savedConnections().selected
+    }
+
+    func savedConnections() async throws -> (selected: [SavedEnvironment], hasCloudRoutes: Bool) {
         if needsCloudRemoval && !removingCloud { try? await removeCloud { _ in } }
-        // The most recently paired route wins. A direct pairing survives Connect sign-out.
+        return try (selectedRoutes(), hasCloudRoutes())
+    }
+
+    // Each machine has one active route, including after Connect sign-out.
+    private func selectedRoutes() throws -> [SavedEnvironment] {
         var seen = Set<String>()
         return try sessions().map(\.environment).filter { seen.insert($0.id).inserted }
     }
 
+    func routes(for id: String) throws -> [SavedEnvironment] {
+        guard !removing.contains(id) else { throw EnvironmentAuthError.notPaired }
+        return try sessions().compactMap { $0.environment.id == id ? $0.environment : nil }
+    }
+
+    private func hasCloudRoutes() throws -> Bool {
+        try sessions().contains { $0.environment.isCloud }
+    }
+
+    func selectRoute(_ route: SavedEnvironment) throws {
+        guard try session(route.id).environment != route else { return }
+        var entries = try sessions()
+        guard let index = entries.firstIndex(where: { $0.environment == route }) else {
+            throw EnvironmentAuthError.notPaired
+        }
+        let selected = entries.remove(at: index)
+        try save([selected] + entries)
+        // The address may have changed hands since this route was last used.
+        verified[route.baseURL] = nil
+        routeVersions[route.id, default: 0] += 1
+        renewals.removeValue(forKey: route.id)?.cancel()
+    }
+
+    func removeInactiveRoute(_ route: SavedEnvironment) throws {
+        guard try session(route.id).environment != route else { throw EnvironmentAuthError.notPaired }
+        try save(sessions().filter { $0.environment != route })
+        routeVersions[route.id, default: 0] += 1
+    }
+
     func remove(_ id: String) async throws {
+        guard removing.insert(id).inserted else { throw CancellationError() }
+        defer {
+            removing.remove(id)
+            routeVersions[id, default: 0] += 1
+        }
         renewals.removeValue(forKey: id)?.cancel()
         try await discard(id)
         try save(sessions().filter { $0.environment.id != id })
@@ -172,7 +220,7 @@ actor EnvironmentAuth {
         guard pendingSignOut != session.id else { throw ConnectError.signedOut }
         let previous = try read("connect-account")
         if previous == session.account { return nil }
-        if try sessions().contains(where: { $0.environment.isCloud }) {
+        if try hasCloudRoutes() {
             return AccountSwitch(session: session, previous: previous, generation: cloudGeneration)
         }
         cloudGeneration += 1
@@ -223,7 +271,7 @@ actor EnvironmentAuth {
         pendingCloudRemoval = pendingCloudRemoval ?? []
         if let signingOut { pendingSignOut = signingOut }
         let direct: [SavedEnvironment]
-        do { direct = try sessions().map(\.environment) }
+        do { direct = try selectedRoutes() }
         catch {
             await detach([])
             throw error
@@ -254,48 +302,88 @@ actor EnvironmentAuth {
         try await purge
     }
 
-    func pair(_ link: String) async throws -> SavedEnvironment {
+    func pair(_ link: String, addingRouteTo machine: SavedEnvironment? = nil) async throws -> SavedEnvironment {
         let target = try PairingLink(link)
-        return try await pair(baseURL: target.baseURL, credential: target.credential)
+        return try await pair(baseURL: target.baseURL, credential: target.credential, addingRouteTo: machine)
     }
 
-    func pair(baseURL: URL, credential: String) async throws -> SavedEnvironment {
-        try await redeem(baseURL: PairingLink.origin(baseURL), credential: credential, cloud: nil)
+    func pair(baseURL: URL, credential: String, addingRouteTo machine: SavedEnvironment? = nil) async throws -> SavedEnvironment {
+        try await redeem(baseURL: PairingLink.origin(baseURL), credential: credential, cloud: nil, addingRouteTo: machine)
     }
 
-    func connect(baseURL: URL, environmentID: String, credential: String, account: Data) async throws -> SavedEnvironment {
+    struct CloudConnection: Sendable {
+        fileprivate let id: String
+        fileprivate let account: Data
+        fileprivate let generation: Int
+        fileprivate let version: Int
+    }
+
+    // Start before the relay request. An old grant must not undo Remove or a newer pairing.
+    func beginConnect(_ id: String, account: Data) throws -> CloudConnection {
+        try requireAccount(account)
+        guard !removing.contains(id) else { throw CancellationError() }
+        return CloudConnection(id: id, account: account, generation: cloudGeneration, version: routeVersions[id, default: 0])
+    }
+
+    func connect(baseURL: URL, credential: String, for cloud: CloudConnection) async throws -> SavedEnvironment {
         let origin = try PairingLink.origin(baseURL)
         guard origin.scheme == "https" else { throw EnvironmentAuthError.invalidLink }
-        return try await redeem(baseURL: origin, credential: credential, cloud: (environmentID, account))
+        return try await redeem(baseURL: origin, credential: credential, cloud: cloud)
     }
 
-    private func redeem(baseURL: URL, credential: String, cloud: (id: String, account: Data)?) async throws -> SavedEnvironment {
-        if let cloud { try requireAccount(cloud.account) }
-        let generation = cloudGeneration
+    private func redeem(baseURL: URL, credential: String, cloud: CloudConnection?,
+                        addingRouteTo machine: SavedEnvironment? = nil) async throws -> SavedEnvironment {
+        let versions = routeVersions
+        if let cloud {
+            try requireAccount(cloud.account)
+            guard cloud.generation == cloudGeneration, cloud.version == versions[cloud.id, default: 0] else {
+                throw CancellationError()
+            }
+        }
         let code = credential.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !code.isEmpty else { throw EnvironmentAuthError.missingCode }
-        let descriptor = try await descriptor(at: baseURL, expectedID: cloud?.id)
-        guard cloud == nil || generation == cloudGeneration else { throw CancellationError() }
+        let descriptor = try await descriptor(at: baseURL, expectedID: cloud?.id ?? machine?.id)
+        let id = descriptor.environmentId
         // Finish a failed local cleanup before spending a one-use grant for the same host.
         if let pending = pendingCloudRemoval {
             guard cloud == nil else { throw CancellationError() }
             if pending.contains(descriptor.environmentId) { try await removeCloud { _ in } }
         }
+        // Only Settings can target a saved machine. A link cannot authorize its own new address.
+        // Recheck after the exchange in case the user removed or switched the route.
+        func checkedSessions() throws -> [Session] {
+            try Task.checkCancellation()
+            guard !removing.contains(id), versions[id] == routeVersions[id] else { throw CancellationError() }
+            let entries = try sessions()
+            if let cloud {
+                guard cloud.generation == cloudGeneration else { throw CancellationError() }
+            } else if let machine {
+                guard try session(id).environment == machine else { throw EnvironmentAuthError.notPaired }
+            } else {
+                let known = entries.filter { $0.environment.id == id }
+                guard known.isEmpty || known.contains(where: { !$0.environment.isCloud && $0.environment.baseURL == baseURL }) else {
+                    throw EnvironmentAuthError.differentAddress
+                }
+            }
+            return entries
+        }
+        _ = try checkedSessions()
         let entry = try await exchange(
-            baseURL: baseURL, id: descriptor.environmentId, name: descriptor.label,
+            baseURL: baseURL, id: id, name: descriptor.label,
             isCloud: cloud != nil, credential: code, renewing: false
         )
-        try Task.checkCancellation()
-        guard cloud == nil || generation == cloudGeneration else { throw CancellationError() }
-        if !entry.environment.isCloud { renewals.removeValue(forKey: entry.environment.id)?.cancel() }
-        var entries = try sessions()
+        var entries = try checkedSessions()
         if let pending = pendingCloudRemoval, entry.environment.isCloud || pending.contains(entry.environment.id) {
             throw CancellationError()
         }
+        // Connect can move its tunnel. Each direct address owns a separate credential.
         entries.removeAll {
-            $0.environment.id == entry.environment.id && $0.environment.isCloud == entry.environment.isCloud
+            $0.environment.id == id && $0.environment.isCloud == entry.environment.isCloud &&
+                (entry.environment.isCloud || $0.environment.baseURL == baseURL)
         }
         try save([entry] + entries)
+        routeVersions[id, default: 0] += 1
+        if !entry.environment.isCloud { renewals.removeValue(forKey: id)?.cancel() }
         return entry.environment
     }
 
@@ -396,8 +484,8 @@ actor EnvironmentAuth {
         )
         try Task.checkCancellation()
         let current = try session(env.id)
-        guard current.token == previous.token else { return current }
-        try save(sessions().map { $0.token == previous.token ? updated : $0 })
+        guard current.environment == env, current.token == previous.token else { return current }
+        try save(sessions().map { $0.environment == env ? updated : $0 })
         return updated
     }
 

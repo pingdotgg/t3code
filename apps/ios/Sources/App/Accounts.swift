@@ -18,6 +18,7 @@ final class AccountsViewController: UITableViewController {
     let onRemoved: () -> Void
     let onChangedAccount: () -> Void
     private(set) var saved: [SavedEnvironment] = []
+    private var hasCloudRoutes = false
     private var hasShares = false
     private enum Section { case environments, add, preferences, server }
     private var sections: [Section] {
@@ -67,7 +68,7 @@ final class AccountsViewController: UITableViewController {
     }
 
     func reloadSaved() async throws {
-        saved = try await EnvironmentAuth.shared.saved()
+        (saved, hasCloudRoutes) = try await EnvironmentAuth.shared.savedConnections()
         refreshConnections()
     }
 
@@ -110,6 +111,7 @@ final class AccountsViewController: UITableViewController {
     }
 
     func didSave(_ environment: SavedEnvironment) {
+        if environment.isCloud { hasCloudRoutes = true }
         saved.removeAll { $0.id == environment.id }
         saved.insert(environment, at: 0)
         onSaved?(environment)
@@ -117,6 +119,7 @@ final class AccountsViewController: UITableViewController {
     }
 
     func didResetCloud(_ direct: [SavedEnvironment]) {
+        hasCloudRoutes = false
         saved = direct
         onCloudReset?(direct)
         refreshConnections()
@@ -177,7 +180,7 @@ final class AccountsViewController: UITableViewController {
             if env.id == workspace?.environment.id { cell.accessibilityTraits.insert(.selected) }
         case .add:
             if path.row == 0 {
-                content.text = saved.contains(where: \.isCloud) ? String(localized: "Manage T3 Connect") : String(localized: "Sign in with T3 Connect")
+                content.text = hasCloudRoutes ? String(localized: "Manage T3 Connect") : String(localized: "Sign in with T3 Connect")
                 content.image = UIImage(systemName: "cloud")
                 content.textProperties.font = .preferredFont(forTextStyle: .headline)
             } else {
@@ -253,6 +256,37 @@ final class AccountsViewController: UITableViewController {
         navigationController?.pushViewController(next, animated: true)
     }
 
+    fileprivate func addRoute(to machine: SavedEnvironment) {
+        let page = PairViewController(addingRouteTo: machine) { [self] route in
+            routeSelected(route)
+        }
+        navigationController?.pushViewController(page, animated: true)
+    }
+
+    fileprivate func routeSelected(_ route: SavedEnvironment) {
+        didSave(route)
+        if !Task.isCancelled { navigationController?.popToViewController(self, animated: true) }
+    }
+
+    private func showRoutes(_ machine: SavedEnvironment) {
+        performAction { [self] in
+            let routes = try await EnvironmentAuth.shared.routes(for: machine.id)
+            guard navigationController?.topViewController === self, !routes.isEmpty else { return }
+            navigationController?.pushViewController(RoutesViewController(accounts: self, routes: routes), animated: true)
+        }
+    }
+
+    override func tableView(_ tableView: UITableView, leadingSwipeActionsConfigurationForRowAt path: IndexPath) -> UISwipeActionsConfiguration? {
+        guard sections[path.section] == .environments else { return nil }
+        let env = saved[path.row]
+        let routes = UIContextualAction(style: .normal, title: String(localized: "Routes")) { [weak self] _, _, done in
+            done(false)
+            self?.showRoutes(env)
+        }
+        routes.backgroundColor = .systemBlue
+        return UISwipeActionsConfiguration(actions: [routes])
+    }
+
     override func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt path: IndexPath) -> UISwipeActionsConfiguration? {
         guard sections[path.section] == .environments else { return nil }
         let env = saved[path.row]
@@ -268,8 +302,12 @@ final class AccountsViewController: UITableViewController {
         guard sections[path.section] == .environments else { return nil }
         let env = saved[path.row]
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
-            UIMenu(children: [UIAction(title: String(localized: "Remove"), image: UIImage(systemName: "trash"),
-                                       attributes: .destructive) { _ in self?.confirmRemoval(env) }])
+            UIMenu(children: [
+                UIAction(title: String(localized: "Routes"), image: UIImage(systemName: "network")) { _ in self?.showRoutes(env) },
+                UIAction(title: String(localized: "Add route"), image: UIImage(systemName: "plus")) { _ in self?.addRoute(to: env) },
+                UIAction(title: String(localized: "Remove"), image: UIImage(systemName: "trash"),
+                         attributes: .destructive) { _ in self?.confirmRemoval(env) }
+            ])
         }
     }
 
@@ -288,6 +326,69 @@ final class AccountsViewController: UITableViewController {
     }
 }
 
+private final class RoutesViewController: SettingsList {
+    private let accounts: AccountsViewController
+    private var routes: [SavedEnvironment]
+
+    init(accounts: AccountsViewController, routes: [SavedEnvironment]) {
+        self.accounts = accounts
+        self.routes = routes
+        super.init(style: .insetGrouped)
+        render()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func render() {
+        guard let selected = routes.first else { return }
+        title = accounts.machineName(selected)
+        var rows = [Row(selected.settingsRoute, detail: selected.settingsOrigin)]
+        rows += routes.dropFirst().map { route in
+            Row(route.settingsRoute, detail: route.settingsOrigin) { [weak self] in
+                guard let self else { return }
+                performAction {
+                    try await EnvironmentAuth.shared.selectRoute(route)
+                    self.accounts.routeSelected(route)
+                }
+            }
+        }
+        rows.append(Row(String(localized: "Add route"), symbol: "plus", accessory: .disclosure) { [weak self] in
+            self?.accounts.addRoute(to: selected)
+        })
+        sections = [Section(String(localized: "Routes"), rows)]
+    }
+
+    override func tableView(_ tableView: UITableView, cellForRowAt path: IndexPath) -> UITableViewCell {
+        let cell = super.tableView(tableView, cellForRowAt: path)
+        if path.row == 0 {
+            cell.accessoryType = .checkmark
+            cell.accessibilityTraits.insert(.selected)
+        }
+        return cell
+    }
+
+    override func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt path: IndexPath) -> UISwipeActionsConfiguration? {
+        guard path.row > 0, path.row < routes.count else { return nil }
+        let route = routes[path.row]
+        let remove = UIContextualAction(style: .destructive, title: String(localized: "Remove")) { [weak self] _, _, done in
+            done(false)
+            guard let self else { return }
+            let alert = UIAlertController(title: String(localized: "Remove \(route.settingsRoute)?"),
+                                          message: route.settingsOrigin, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+            alert.addAction(UIAlertAction(title: String(localized: "Remove"), style: .destructive) { [weak self] _ in
+                self?.performAction {
+                    try await EnvironmentAuth.shared.removeInactiveRoute(route)
+                    self?.routes.removeAll { $0 == route }
+                    self?.render()
+                }
+            })
+            present(alert, animated: true)
+        }
+        return UISwipeActionsConfiguration(actions: [remove])
+    }
+}
+
 @MainActor
 func machineSwitch(name: String, enabled: Bool, change: @escaping (Bool) -> Void) -> UISwitch {
     let toggle = UISwitch()
@@ -301,6 +402,7 @@ func machineSwitch(name: String, enabled: Bool, change: @escaping (Bool) -> Void
 
 final class PairViewController: UIViewController, UITextFieldDelegate {
     private let onConnected: (SavedEnvironment) -> Void
+    private let machine: SavedEnvironment?
     private let link = UITextField()
     private let code = UITextField()
     private let destination = UILabel()
@@ -308,7 +410,8 @@ final class PairViewController: UIViewController, UITextFieldDelegate {
     private var pairing: Task<Void, Never>?
     var incomingLink: String?
 
-    init(onConnected: @escaping (SavedEnvironment) -> Void) {
+    init(addingRouteTo machine: SavedEnvironment? = nil, onConnected: @escaping (SavedEnvironment) -> Void) {
+        self.machine = machine
         self.onConnected = onConnected
         super.init(nibName: nil, bundle: nil)
     }
@@ -317,7 +420,8 @@ final class PairViewController: UIViewController, UITextFieldDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = String(localized: "Pair environment")
+        title = machine == nil ? String(localized: "Pair environment") : String(localized: "Add route")
+        if let machine { navigationItem.prompt = machine.name + " · " + machine.address }
         view.backgroundColor = .black
         link.placeholder = String(localized: "Pairing link or server URL")
         link.text = incomingLink
@@ -411,12 +515,13 @@ final class PairViewController: UIViewController, UITextFieldDelegate {
             do {
                 let environment: SavedEnvironment
                 if hasLink {
-                    environment = try await EnvironmentAuth.shared.pair(value)
+                    environment = try await EnvironmentAuth.shared.pair(value, addingRouteTo: machine)
                 } else {
                     let url = try PairingLink.address(value)
-                    environment = try await EnvironmentAuth.shared.pair(baseURL: url, credential: credential)
+                    environment = try await EnvironmentAuth.shared.pair(baseURL: url, credential: credential, addingRouteTo: machine)
                 }
-                try Task.checkCancellation()
+                // A committed route must also replace the running session if this page just closed.
+                if machine == nil { try Task.checkCancellation() }
                 onConnected(environment)
             } catch { reportFailure(error) }
         }

@@ -18,9 +18,79 @@ final class AuthTests: XCTestCase {
     }
 
     private func session(_ id: String, cloud: Bool) -> EnvironmentAuth.Session {
-        let host = SavedEnvironment(id: id, name: id, baseURL: URL(string: "https://example.invalid")!,
+        let host = SavedEnvironment(id: id, name: id, baseURL: URL(string: "https://\(id).invalid/")!,
                                     isCloud: cloud, permissions: [])
         return .init(environment: host, token: "fixture", expires: .distantFuture)
+    }
+
+    func testNewAddressCannotReplaceASavedMachineAndALateGrantCannotRestoreIt() async throws {
+        let store = Store()
+        defer { store.clear() }
+        let machine = session("studio", cloud: false)
+        let account = Data("owner".utf8)
+        store.write(try JSONEncoder().encode([machine]), store.key)
+        store.write(account, "connect-account")
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ClaimedMachine.self]
+        let auth = EnvironmentAuth(storageKey: store.key, http: URLSession(configuration: config),
+                                   read: store.read, write: store.write, discard: { _ in })
+        let other = try PairingLink.address("https://other.invalid")
+        do {
+            _ = try await auth.pair("https://other.invalid/pair?routeFor=studio#token=one-use-code")
+            XCTFail("The descriptor must not replace the saved address")
+        } catch EnvironmentAuthError.differentAddress {}
+        let saved = try await auth.saved()
+        XCTAssertEqual(saved, [machine.environment])
+
+        let connecting = try await auth.beginConnect("studio", account: account)
+        try await auth.remove("studio")
+        do {
+            _ = try await auth.connect(baseURL: other, credential: "late-grant", for: connecting)
+            XCTFail("An outstanding grant must not restore a removed machine")
+        } catch is CancellationError {}
+        let remaining = try await auth.saved()
+        XCTAssertTrue(remaining.isEmpty)
+    }
+
+    @MainActor
+    func testAddingARouteChecksTheMachineAndKeepsCredentialsWithTheirAddresses() async throws {
+        let store = Store()
+        defer { store.clear() }
+        let owner = ConnectSession(id: "session", account: Data("owner".utf8))
+        let direct = session("studio", cloud: false)
+        let cloud = session("studio", cloud: true)
+        let laptop = session("laptop", cloud: false)
+        store.write(try JSONEncoder().encode([cloud, direct, laptop]), store.key)
+        store.write(owner.account, "connect-account")
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ClaimedMachine.self]
+        let auth = EnvironmentAuth(storageKey: store.key, http: URLSession(configuration: config),
+                                   read: store.read, write: store.write, discard: { _ in XCTFail("Discarded drafts") })
+        do {
+            _ = try await auth.pair("https://other.invalid/pair#token=wrong", addingRouteTo: laptop.environment)
+            XCTFail("A route for a different machine must fail before spending the code")
+        } catch EnvironmentAuthError.differentEnvironment {}
+        let connecting = try await auth.beginConnect("studio", account: owner.account)
+        let lan = try await auth.pair("http://lan.invalid/pair#token=code", addingRouteTo: cloud.environment)
+        let added = try await auth.routes(for: "studio")
+        XCTAssertEqual(added, [lan, cloud.environment, direct.environment])
+        do {
+            _ = try await auth.connect(baseURL: cloud.environment.baseURL, credential: "late-grant", for: connecting)
+            XCTFail("A pending Connect grant must not take over the selected route")
+        } catch is CancellationError {}
+        let local = try await auth.request(for: "studio", path: "/test")
+        XCTAssertEqual(local.url?.absoluteString, "http://lan.invalid/test")
+        XCTAssertEqual(local.value(forHTTPHeaderField: "Authorization"), "DPoP paired")
+        try await auth.selectRoute(direct.environment)
+        let original = try await auth.request(for: "studio", path: "/test")
+        XCTAssertEqual(original.url?.absoluteString, "https://studio.invalid/test")
+        XCTAssertEqual(original.value(forHTTPHeaderField: "Authorization"), "DPoP fixture")
+        try await auth.signOut(owner) { XCTAssertEqual($0, [direct.environment, laptop.environment]) }
+        let remaining = try await auth.routes(for: "studio")
+        XCTAssertEqual(remaining, [direct.environment, lan])
+        try await auth.removeInactiveRoute(lan)
+        let routes = try await auth.routes(for: "studio")
+        XCTAssertEqual(routes, [direct.environment])
     }
 
     @MainActor
@@ -185,5 +255,29 @@ final class AuthTests: XCTestCase {
         var base64 = segment.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
         while !base64.count.isMultiple(of: 4) { base64.append("=") }
         return try XCTUnwrap(Data(base64Encoded: base64))
+    }
+}
+
+private final class ClaimedMachine: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        guard let url = request.url else { return }
+        let response: String
+        if url.path == "/.well-known/t3/environment", request.httpMethod == "GET" {
+            response = #"{"environmentId":"studio","label":"Mac","orchestrationProtocolVersion":2}"#
+        } else if url.host == "lan.invalid", url.path == "/oauth/token", request.httpMethod == "POST" {
+            response = #"{"access_token":"paired","token_type":"DPoP","expires_in":3600,"scope":"orchestration:read"}"#
+        } else {
+            XCTFail("The other server must not receive the pairing code")
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+                            cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(response.utf8))
+        client?.urlProtocolDidFinishLoading(self)
     }
 }
