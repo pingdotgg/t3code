@@ -193,6 +193,9 @@ it("turns a picked skill into the command Copilot runs, and nothing else", () =>
       ...copilotSkillCommandNames([
         { name: "grilling", kind: "skill" },
         { name: "review", kind: "builtin" },
+        { name: "Review", kind: "skill" },
+        { name: "exit", kind: "builtin", aliases: ["quit"] },
+        { name: "quit", kind: "skill" },
         { name: "legacy" },
       ]),
     ],

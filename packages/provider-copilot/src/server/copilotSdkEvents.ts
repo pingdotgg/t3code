@@ -716,11 +716,29 @@ export function copilotSlashCommand(prompt: string) {
   return match === null ? undefined : { name: match[1]!, input: match[2] };
 }
 
-/** The names a session runs as skills. A built-in command wins a shared name, so it is not here. */
+/**
+ * The names a session runs as skills. Copilot matches a command by name or alias in any case, so
+ * a skill that shares one with another command would run that command and is left out.
+ */
 export const copilotSkillCommandNames = (
-  commands: ReadonlyArray<{ readonly name: string; readonly kind?: string }>,
-): ReadonlySet<string> =>
-  new Set(commands.filter((command) => command.kind === "skill").map((command) => command.name));
+  commands: ReadonlyArray<{
+    readonly name: string;
+    readonly kind?: string;
+    readonly aliases?: ReadonlyArray<string>;
+  }>,
+): ReadonlySet<string> => {
+  const taken = new Set(
+    commands
+      .filter((command) => command.kind !== "skill")
+      .flatMap((command) => [command.name, ...(command.aliases ?? [])])
+      .map((name) => name.toLowerCase()),
+  );
+  return new Set(
+    commands
+      .filter((command) => command.kind === "skill" && !taken.has(command.name.toLowerCase()))
+      .map((command) => command.name),
+  );
+};
 
 /** The composer writes a picked skill as `$name`; Copilot runs one as `/name`. */
 export function copilotSkillCommandText(text: string, isSkill: (name: string) => boolean) {
