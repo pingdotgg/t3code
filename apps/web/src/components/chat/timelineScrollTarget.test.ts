@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { createUpwardScrollDetector, isTimelineScrollTarget } from "./timelineScrollTarget";
 
 class ScrollElement extends EventTarget {
+  readonly nodeType = 1;
   scrollTop = 0;
   scrollHeight = 100;
   clientHeight = 100;
@@ -46,6 +47,7 @@ function setup() {
 
 beforeEach(() => {
   vi.stubGlobal("Element", ScrollElement);
+  vi.stubGlobal("Node", { ELEMENT_NODE: 1 });
   vi.stubGlobal("getComputedStyle", (element: ScrollElement) => element);
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -70,7 +72,10 @@ describe("timeline scroll targets", () => {
   it.each([
     { scrollTop: 0, deltaY: -30 },
     { scrollTop: 200, deltaY: 30 },
-  ])("allows chaining only past the matching edge: %j", ({ scrollTop, deltaY }) => {
+    // Markup parsed in a thread pop-out, such as a highlighted code block, is made by that window.
+    { scrollTop: 0, deltaY: -30, otherWindow: true },
+  ])("allows chaining only past the matching edge: %j", ({ scrollTop, deltaY, otherWindow }) => {
+    if (otherWindow) vi.stubGlobal("Element", class extends EventTarget {});
     const { timeline, group, content } = setup();
     group.scrollTop = scrollTop;
     expect(targetsTimeline(content, timeline, deltaY)).toBe(true);
