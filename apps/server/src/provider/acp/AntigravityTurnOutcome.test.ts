@@ -93,6 +93,25 @@ const STATUS_QUOTA_ERROR = Buffer.concat([
     "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4m42s.",
   ),
 ]);
+// Antigravity 1.5 frames the status line as protobuf field 2; its length byte and the
+// following field tags can be printable ASCII.
+const framedStatusError = (status: string, trailer: Uint8Array) => {
+  const text = Buffer.from(status);
+  return Buffer.concat([Buffer.from([0x12, text.length]), text, trailer]);
+};
+// 66 bytes: the length byte is 0x42 ("B"), and field 5's tag 0x28 ("(") follows.
+const FRAMED_INVALID_ARGUMENT_ERROR = framedStatusError(
+  "INVALID_ARGUMENT (code 400): Request contains an invalid argument.",
+  Buffer.from([0x28, 0x01]),
+);
+// Field 6 (tag 0x32 "2") carries the request id after the message.
+const FRAMED_UNAVAILABLE_ERROR = framedStatusError(
+  "UNAVAILABLE (code 503): The service is currently unavailable. Please try again later.",
+  Buffer.concat([
+    Buffer.from([0x32, 0x28]),
+    Buffer.from("00000000-0000-4000-8000-000000000000-125"),
+  ]),
+);
 // Antigravity 1.5 can attach the quota details only as the HTTP JSON body, pretty-printed or compact.
 const jsonQuotaError = (metadata: Record<string, string>, compact = false) => {
   const response = {
@@ -410,6 +429,31 @@ describe("watchAntigravityPromptOutcome", () => {
         );
       }
       assert.isUndefined(yield* turn([[PLANNER_RESPONSE, verificationError(VERIFICATION_URL)]]));
+      // Protobuf framing around the status line stays out of the code and message.
+      assert.deepEqual(
+        yield* turn([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, FRAMED_INVALID_ARGUMENT_ERROR],
+        ]),
+        reusable({
+          class: "provider_error",
+          message: "Request contains an invalid argument.",
+          code: "INVALID_ARGUMENT",
+          retryable: false,
+        }),
+      );
+      assert.deepEqual(
+        yield* turn([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, FRAMED_UNAVAILABLE_ERROR],
+        ]),
+        reusable({
+          class: "provider_error",
+          message: "The service is currently unavailable. Please try again later.",
+          code: "UNAVAILABLE",
+          retryable: true,
+        }),
+      );
       // A saved thinking block without a valid signature fails every later prompt.
       for (const error of [MISSING_SIGNATURE_ERROR, INVALID_SIGNATURE_ERROR]) {
         const outcome = yield* turn([
