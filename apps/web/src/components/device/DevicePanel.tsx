@@ -130,7 +130,10 @@ export function DevicePanel(props: {
     if (!device) return;
     const settleOperation = startOperation(device);
     // The new session's snapshot arrives before `open` resolves; the picker reveals it below.
-    const untrack = trackUserDeviceOpen(environmentId, threadId, device);
+    const untrack = trackUserDeviceOpen(environmentId, threadId, {
+      hostId: device.hostId,
+      deviceId: device.id,
+    });
     const result = await open({
       environmentId,
       input: {
