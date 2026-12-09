@@ -2747,10 +2747,13 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
     // A client that takes digests and deltas, against a catalog of over 200 KB.
     const heavy: ServerProvider = {
       ...provider,
-      slashCommands: Array.from({ length: 250 }, (_, index) => ({
-        name: `command-${index}`,
-        description: "d".repeat(400),
-      })),
+      slashCommands: [
+        ...Array.from({ length: 250 }, (_, index) => ({
+          name: `command-${index}`,
+          description: "d".repeat(400),
+        })),
+        { name: "compact", description: "Compact the conversation" },
+      ],
       skills: Array.from({ length: 200 }, (_, index) => ({
         name: `skill-${index}`,
         description: "d".repeat(500),
@@ -2778,7 +2781,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
     assert.isString(digest);
     assert.deepEqual(
       [light.config.providers[0]?.slashCommands, light.config.providers[0]?.skills],
-      [[], []],
+      [[{ name: "compact" }], []],
     );
     // Budget for the first config a phone decodes: the catalog stays out of it.
     assert.isBelow(JSON.stringify(light.config.providers).length, 1024);

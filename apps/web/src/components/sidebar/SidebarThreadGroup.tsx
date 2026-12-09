@@ -27,8 +27,9 @@ import {
   ChevronDownIcon,
   CircleCheckIcon,
   EllipsisIcon,
-  ListTreeIcon,
   PencilIcon,
+  PinIcon,
+  PinOffIcon,
   SquarePenIcon,
   Undo2Icon,
   UngroupIcon,
@@ -191,6 +192,9 @@ export function SidebarThreadGroup(props: {
   outline: Outline;
   canEdit: boolean;
   canSettle: boolean;
+  canPin: boolean;
+  /** Pins the threads under the heading, or in Pinned unpins every pinned thread of the group. */
+  onPin: (outlineId: string) => void;
   /** Dragging the heading moves the group. */
   draggable: boolean;
   /** The drag left the list, so the heading stays in place. */
@@ -210,10 +214,20 @@ export function SidebarThreadGroup(props: {
   const { group, active, collapsed, members, id, section } = props.outline;
   const settled = section === "settled";
   const snoozed = section === "snoozed";
+  // Pinning promotes snoozed and settled threads, so those sections do not offer it.
+  const pinnable = !settled && !snoozed;
   const m = useMessages();
   const [presets, setPresets] = useState<readonly SnoozePreset[]>([]);
   const [destinations, setDestinations] = useState<readonly ThreadGroupDestination[]>([]);
   const { environmentId } = members[0]!;
+  const [menuOpen, setMenuOpen] = useState(false);
+  // Right click opens the menu at the pointer; the ⋯ button opens it under the button.
+  const [menuPoint, setMenuPoint] = useState<{ x: number; y: number } | null>(null);
+  const prepareMenu = () => {
+    setDestinations(props.newThreadDestinations());
+    if (!snoozed)
+      setPresets(resolveSnoozePresets(new Date(), props.timestampFormat, environmentId, m));
+  };
   const sharedWake = props.outline.sharedWakeAt
     ? snoozeWakeLabel(props.outline.sharedWakeAt, { now: props.snoozeNow }, m)
     : null;
@@ -253,6 +267,18 @@ export function SidebarThreadGroup(props: {
         visibility: !dragging && transform?.scaleY === 0 ? "hidden" : undefined,
       }}
       {...listeners}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        const bounds = event.currentTarget.getBoundingClientRect();
+        // The keyboard menu key reports no pointer position.
+        setMenuPoint(
+          event.clientX === 0 && event.clientY === 0
+            ? { x: bounds.left, y: bounds.bottom }
+            : { x: event.clientX, y: event.clientY },
+        );
+        prepareMenu();
+        setMenuOpen(true);
+      }}
     >
       <button
         type="button"
@@ -264,13 +290,14 @@ export function SidebarThreadGroup(props: {
         onClick={props.onToggle}
         className={cn(
           "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-1.5 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          active ? "text-thread-group" : "text-sidebar-foreground",
+          active
+            ? "text-sidebar-foreground"
+            : "text-sidebar-foreground/75 hover:text-sidebar-foreground",
         )}
       >
         <ChevronDownIcon
           className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")}
         />
-        <ListTreeIcon className="size-4 shrink-0" />
         <span className="min-w-0 flex-1 truncate">{group.name}</span>
         {dot ? (
           <span
@@ -298,11 +325,13 @@ export function SidebarThreadGroup(props: {
         </span>
       </button>
       <Menu
+        open={menuOpen}
         onOpenChange={(open) => {
-          if (!open) return;
-          setDestinations(props.newThreadDestinations());
-          if (!snoozed)
-            setPresets(resolveSnoozePresets(new Date(), props.timestampFormat, environmentId, m));
+          if (open) {
+            setMenuPoint(null);
+            prepareMenu();
+          }
+          setMenuOpen(open);
         }}
       >
         <MenuTrigger
@@ -317,7 +346,18 @@ export function SidebarThreadGroup(props: {
         >
           <EllipsisIcon />
         </MenuTrigger>
-        <MenuPopup align="end">
+        <MenuPopup
+          align={menuPoint ? "start" : "end"}
+          {...(menuPoint
+            ? {
+                sideOffset: 0,
+                anchor: {
+                  getBoundingClientRect: () =>
+                    DOMRect.fromRect({ x: menuPoint.x, y: menuPoint.y, width: 0, height: 0 }),
+                },
+              }
+            : {})}
+        >
           {destinations.length > 1 ? (
             <MenuSub>
               <MenuSubTrigger>
@@ -349,6 +389,12 @@ export function SidebarThreadGroup(props: {
             </MenuItem>
           )}
           <MenuSeparator />
+          {pinnable ? (
+            <MenuItem disabled={!props.canPin} onClick={() => props.onPin(id)}>
+              {section === "pinned" ? <PinOffIcon /> : <PinIcon />}
+              {section === "pinned" ? <T>Unpin group</T> : <T>Pin group</T>}
+            </MenuItem>
+          ) : null}
           <MenuItem disabled={!props.canSettle} onClick={props.onSettle}>
             {settled ? <Undo2Icon /> : <CircleCheckIcon />}
             {settled ? <T>Reopen group</T> : <T>Settle group</T>}
