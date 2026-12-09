@@ -842,6 +842,31 @@ describe("ChatMarkdown copy", () => {
     },
   );
 
+  it("preserves read-only task markers when copying part of a numbered checklist", async () => {
+    setup();
+    await using screen = await renderText(
+      "1. [ ] Install\n2. [x] Configure\n3. [ ] Test\n4. [x] Deploy",
+      { readOnlyTaskList: true },
+    );
+    const items = screen.container.querySelectorAll("li");
+    const start = items[1]!.lastChild!;
+    const end = items[3]!.lastChild!;
+    const range = document.createRange();
+    range.setStart(start, start.textContent!.indexOf("Configure"));
+    range.setEnd(end, 0);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+
+    const payload = chatMarkdownClipboardPayload(selection);
+    expect(payload?.text).toBe("2. [x] Configure\n3. [ ] Test");
+    expect(
+      serializeRenderedMarkdownFragment(
+        new DOMParser().parseFromString(payload!.html, "text/html").body,
+      ),
+    ).toBe("2. Configure\n3. Test");
+  });
+
   it.each([
     {
       label: "the full table",
