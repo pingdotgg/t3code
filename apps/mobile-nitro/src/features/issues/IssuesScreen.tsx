@@ -7,6 +7,9 @@ import {
   holdIssuePages,
   issueFilterScopes,
   issueOrder,
+  issueProjectChoiceKey,
+  issueProjectChoices,
+  type IssueProjectFilter,
 } from "@t3tools/client-runtime/issue-list";
 import type { MergedIssueList } from "@t3tools/client-runtime/state/issues";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
@@ -19,7 +22,16 @@ import type {
   IssueListState,
 } from "@t3tools/contracts";
 import { msg, type Msg } from "gt-i18n";
-import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { createListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
@@ -54,7 +66,7 @@ import { SavedViewsChip } from "../forge/SavedViews.tsx";
 import { toneColor } from "../pull-requests/pullRequestPresentation.ts";
 import { issueListFiltersAtom } from "./issueListFilters.ts";
 import { issueStatus } from "./issuePresentation.ts";
-import { issueViewMatches } from "./issueSavedViews.ts";
+import { issueViewMatches, type IssueSavedViewScope } from "./issueSavedViews.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 type Rows = {
@@ -178,13 +190,22 @@ function issueListModel(input: {
   readonly list: MergedIssueList;
   readonly environments: ReadonlyArray<ForgeEnvironment>;
   readonly projects: Parameters<typeof groupIssues>[2];
+  readonly project: IssueProjectFilter | null;
   readonly query: string;
   readonly sort: IssueListSort;
   readonly resolve: MessageResolver;
 }) {
-  const { held, list, environments, query, sort, resolve: m } = input;
+  const { held, list, environments, project, query, sort, resolve: m } = input;
   const capable = environments.filter((environment) => environment.issues);
   const reachable = capable.filter((environment) => environment.connected);
+  const scopedCapable =
+    project === null
+      ? capable
+      : capable.filter((environment) => environment.environmentId === project.environmentId);
+  const scopedReachable =
+    project === null
+      ? reachable
+      : reachable.filter((environment) => environment.environmentId === project.environmentId);
   const moreFailure = [...held.values()].find((page) => page.moreFailure)?.moreFailure ?? null;
   const groups = groupIssues(held, query, input.projects, sort);
   const entries = groups.flatMap((group) => group.rows).sort(issueOrder(sort));
@@ -206,29 +227,41 @@ function issueListModel(input: {
         title: m(msg("Couldn't load issues")),
         detail: list.error,
       }
-    : reachable.length > 0
+    : scopedReachable.length > 0
       ? {
           icon: "git.issue",
           title: query ? m(msg("No results")) : m(msg("No matching issues")),
           detail: m(msg("Issues from your environments' projects appear here.")),
         }
-      : capable.length > 0
+      : scopedCapable.length > 0
         ? {
             icon: "wifi.slash",
             title: m(msg("Environment offline")),
             detail: m(msg("Reconnect to load issues.")),
           }
-        : environments.length > 0
+        : project !== null && reachable.length > 0
           ? {
               icon: "git.issue",
-              title: m(msg("Issues unavailable")),
-              detail: m(msg("Update the environment's T3 Code server to browse issues.")),
+              title: query ? m(msg("No results")) : m(msg("No matching issues")),
+              detail: m(msg("Issues from your environments' projects appear here.")),
             }
-          : {
-              icon: "git.issue",
-              title: m(msg("Connect an environment")),
-              detail: m(msg("Add an environment in Settings to browse its issues.")),
-            };
+          : capable.length > 0
+            ? {
+                icon: "wifi.slash",
+                title: m(msg("Environment offline")),
+                detail: m(msg("Reconnect to load issues.")),
+              }
+            : environments.length > 0
+              ? {
+                  icon: "git.issue",
+                  title: m(msg("Issues unavailable")),
+                  detail: m(msg("Update the environment's T3 Code server to browse issues.")),
+                }
+              : {
+                  icon: "git.issue",
+                  title: m(msg("Connect an environment")),
+                  detail: m(msg("Add an environment in Settings to browse its issues.")),
+                };
   return {
     entries,
     notices,
@@ -257,6 +290,7 @@ export function IssuesScreen() {
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const [state, setState] = useState<IssueListState>("open");
   const [involvement, setInvolvement] = useState<IssueInvolvement>("all");
+  const [project, setProject] = useState<IssueProjectFilter | null>(null);
   const [sort, setSort] = useState<IssueListSort>("updated");
   const [query, setQuery] = useState("");
   const [pulled, setPulled] = useState(false);
@@ -267,6 +301,7 @@ export function IssuesScreen() {
     state,
     involvement,
     limit: 50,
+    ...(project === null ? {} : { projectId: project.projectId }),
     ...(query ? { query } : {}),
     ...(labels.length > 0 ? { labels } : {}),
     ...(assignee === null ? {} : { assignee: assignee.login }),
@@ -274,7 +309,11 @@ export function IssuesScreen() {
   };
   const capable = environments.filter((environment) => environment.issues);
   const targets = capable
-    .filter((environment) => environment.connected)
+    .filter(
+      (environment) =>
+        environment.connected &&
+        (project === null || environment.environmentId === project.environmentId),
+    )
     .map((environment) => ({ environmentId: environment.environmentId, input }));
   const list = useAtomValue(mergedIssueLists.atom(targets));
   // The pull-to-refresh spinner follows the reads it started.
@@ -289,7 +328,18 @@ export function IssuesScreen() {
     setPages(new Map());
   }
   const [loadingMore, setLoadingMore] = useState(false);
-  const held = useMemo(() => holdIssuePages(list.answers, pages), [list.answers, pages]);
+  const listKey = JSON.stringify(targets);
+  const activeListKey = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    activeListKey.current = listKey;
+    return () => {
+      activeListKey.current = null;
+    };
+  }, [listKey]);
+  const held = useMemo(
+    () => holdIssuePages(list.answers, pages, listKey),
+    [list.answers, pages, listKey],
+  );
   const continuable = [...held].filter(([, page]) => Object.keys(page.nextCursors).length > 0);
 
   const loadMore = (retry: boolean) => {
@@ -297,6 +347,7 @@ export function IssuesScreen() {
     // A failed page waits for Try again rather than re-firing on every Load more.
     if (!retry && [...held.values()].some((page) => page.moreFailure)) return;
     setLoadingMore(true);
+    const requestListKey = listKey;
     void Promise.all(
       continuable.map(async ([environmentId, page]) => {
         const result = await runAtomCommand(
@@ -318,17 +369,54 @@ export function IssuesScreen() {
       }),
     ).then((loaded) => {
       setLoadingMore(false);
+      if (activeListKey.current !== requestListKey) return;
       setPages(new Map([...held, ...loaded]));
     });
   };
 
+  const scopedProjects = useMemo(
+    () =>
+      project === null
+        ? projects
+        : projects.filter(
+            (candidate) =>
+              candidate.environmentId === project.environmentId &&
+              candidate.id === project.projectId,
+          ),
+    [project, projects],
+  );
   const model = useMemo(
-    () => issueListModel({ held, list, environments, projects, query, sort, resolve: m }),
-    [environments, held, list, m, projects, query, sort],
+    () =>
+      issueListModel({
+        held,
+        list,
+        environments,
+        projects: scopedProjects,
+        project,
+        query,
+        sort,
+        resolve: m,
+      }),
+    [environments, held, list, m, project, query, scopedProjects, sort],
   );
 
   const resetPages = () => setPages(new Map());
-  const filterScopes = issueFilterScopes(held, projects);
+  const filterScopes = issueFilterScopes(held, scopedProjects);
+  const projectChoices = issueProjectChoices(projects, {
+    environmentLabels: new Map(
+      environments.map((environment) => [environment.environmentId, environment.label]),
+    ),
+    servesIssues: (id) =>
+      environments.find((environment) => environment.environmentId === id)?.issues === true,
+    selected: project,
+  });
+  const selectedProject =
+    project === null
+      ? undefined
+      : projectChoices.find(
+          (candidate) =>
+            candidate.environmentId === project.environmentId && candidate.id === project.projectId,
+        );
   const states = resolveOptions(STATES, m);
   const involvements = resolveOptions(INVOLVEMENT, m);
   const sorts = resolveOptions(SORTS, m);
@@ -350,6 +438,28 @@ export function IssuesScreen() {
       resetPages();
     },
   );
+  const projectGroup = filterGroup(
+    m(msg({ context: "filter menu" })`Project`),
+    [
+      { value: "", label: m(msg("All projects")) },
+      ...projectChoices.map((candidate) => ({
+        value: issueProjectChoiceKey(candidate.environmentId, candidate.id),
+        label: candidate.title,
+      })),
+    ],
+    project === null ? "" : issueProjectChoiceKey(project.environmentId, project.projectId),
+    (value) => {
+      if (value === "") {
+        setProject(null);
+      } else {
+        const chosen = projectChoices.find(
+          (candidate) => issueProjectChoiceKey(candidate.environmentId, candidate.id) === value,
+        );
+        setProject(chosen ? { environmentId: chosen.environmentId, projectId: chosen.id } : null);
+      }
+      resetPages();
+    },
+  );
   const sortGroup = filterGroup(
     m(msg({ context: "noun, sort order menu" })`Sort`),
     sorts,
@@ -359,17 +469,31 @@ export function IssuesScreen() {
       resetPages();
     },
   );
-  // apps/mobile's issue filter row: saved views, state, involvement, labels, assignee, sort.
+  // apps/mobile's issue filter row: saved views, state, involvement, project, labels, assignee, sort.
   const filtersNode = (
     <ChipRow>
-      <SavedViewsChip
+      <SavedViewsChip<IssueSavedViewScope>
         list="issue"
         matches={issueViewMatches}
-        scope={{ query, state, involvement, sort, labels, assignee }}
+        scope={{
+          query,
+          state,
+          involvement,
+          sort,
+          labels,
+          assignee,
+          projectId: project?.projectId,
+          projectEnvironmentId: project?.environmentId,
+        }}
         suggestedName={involvement === "assigned" ? m(msg("Issues Assigned to Me")) : ""}
         onApply={(view) => {
           setState(view.state);
           setInvolvement(view.involvement);
+          setProject(
+            view.projectId !== undefined && view.projectEnvironmentId !== undefined
+              ? { environmentId: view.projectEnvironmentId, projectId: view.projectId }
+              : null,
+          );
           setSort(view.sort);
           setFilters({ labels: view.labels, assignee: view.assignee });
           // The native search field keeps its text; the list follows the view's query.
@@ -390,6 +514,13 @@ export function IssuesScreen() {
         accessibilityTitle={m(msg("Filter by involvement"))}
         items={involvementGroup.items}
         onSelect={involvementGroup.select}
+      />
+      <FilterMenuChip
+        label={selectedProject?.title ?? m(msg({ context: "filter menu" })`Project`)}
+        active={project !== null}
+        accessibilityTitle={m(msg("Filter by project"))}
+        items={projectGroup.items}
+        onSelect={projectGroup.select}
       />
       <ButtonChip
         chip={{
