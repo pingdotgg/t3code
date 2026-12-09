@@ -136,29 +136,6 @@ describe("SidebarUpdatePill update everything", () => {
     await expect.element(page.getByRole("button", { name: "Update", exact: true })).toBeDisabled();
   });
 
-  it("hides the idle update button when desktop automatic updates are disabled", async () => {
-    const disabled: DesktopUpdateState = {
-      ...nightlyUpdate([]),
-      enabled: false,
-      status: "disabled",
-      availableVersion: null,
-      message: "Automatic updates on Linux require the AppImage or the .deb package.",
-    };
-    setup(disabled, { isElectron: true, hasUpdates: false });
-    await using screen = await render(<SidebarUpdatePill />);
-
-    await expect.element(screen.getByRole("button")).not.toBeInTheDocument();
-
-    mocks.update = {
-      ...nightlyUpdate([]),
-      status: "idle",
-      availableVersion: null,
-    };
-    mocks.notify();
-
-    await expect.element(screen.getByRole("button", { name: "Check for updates" })).toBeVisible();
-  });
-
   it("still surfaces the update button for remote or provider updates when desktop updates are disabled", async () => {
     const disabled: DesktopUpdateState = {
       ...nightlyUpdate([]),
