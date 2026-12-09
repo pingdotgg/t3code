@@ -22,7 +22,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
-import { MemorySections } from "./ContextAgentMemorySettings";
+import { ConversationImportSection, MemorySections } from "./ContextAgentMemorySettings";
 import { modelChoiceKey, modelChoiceLabel, modelSourceName } from "./contextAgentModelChoices";
 import {
   type Controls,
@@ -204,7 +204,12 @@ export function ContextAgentGoalsPage() {
 export function ContextAgentMemoryPage() {
   return (
     <AppSettingsPage>
-      {({ settings, controls }) => <MemorySections settings={settings} controls={controls} />}
+      {({ target, settings, controls }) => (
+        <>
+          <MemorySections settings={settings} controls={controls} />
+          <ConversationImportSection environmentId={target.environmentId} />
+        </>
+      )}
     </AppSettingsPage>
   );
 }

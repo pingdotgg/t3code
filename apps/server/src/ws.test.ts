@@ -145,6 +145,7 @@ import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ContextAgentAccounts from "./contextAgent/ContextAgentAccounts.ts";
 import * as ContextAgentAppSettings from "./contextAgent/ContextAgentAppSettings.ts";
+import * as ContextAgentConversationImport from "./contextAgent/ContextAgentConversationImport.ts";
 import * as ContextAgentBoard from "./contextAgent/ContextAgentBoard.ts";
 import * as ContextAgentGoalWatch from "./contextAgent/ContextAgentGoalWatch.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
@@ -1622,6 +1623,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator)({}),
   Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({}),
   Layer.mock(AcpRegistrySessions.AcpRegistrySessions)({}),
+  Layer.mock(ContextAgentConversationImport.ContextAgentConversationImport)({}),
   Layer.mock(AgentSessionImporter.AgentSessionImporter)({}),
   Layer.mock(AgentSessionScanner.AgentSessionScanner)({}),
   Layer.mock(AnalyticsService.AnalyticsService)({}),

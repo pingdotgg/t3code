@@ -13,7 +13,9 @@ import type {
   ContextAgentRecallProject,
   ContextAgentUnplacedReason,
   ContextAgentWebGpuFailure,
+  EnvironmentId,
 } from "@t3tools/contracts";
+import { Link } from "@tanstack/react-router";
 import { part, plural, T, useGT } from "gt-react";
 import { useState } from "react";
 
@@ -65,6 +67,33 @@ export function MemorySections(props: {
       </SettingsSection>
       <ImportsSection imports={settings.imports} controls={controls} />
     </>
+  );
+}
+
+/**
+ * The app's conversations come into T3 through the project import, like other agents' threads, so
+ * this opens that step of the welcome page.
+ */
+export function ConversationImportSection(props: { readonly environmentId: EnvironmentId }) {
+  const gt = useGT();
+  return (
+    <SettingsSection
+      title={gt({ context: "the context-agent app's conversations" })`Conversations`}
+    >
+      <SettingsRow
+        title={gt`Import the app's conversations as threads`}
+        description={gt`Each open conversation of the app becomes a thread in its project and carries on the same conversation, with its memory and Goal. A conversation a thread already holds is not imported again, and the ones the app imported from Claude Code or Codex come in from their own transcripts.`}
+        control={
+          <Button
+            size="sm"
+            variant="outline"
+            render={<Link to="/welcome" hash={`projects:${props.environmentId}`} />}
+          >
+            <T context="verb, opens a page">Open</T>
+          </Button>
+        }
+      />
+    </SettingsSection>
   );
 }
 
@@ -195,7 +224,8 @@ function ProjectsFoundByOthersRow(props: {
   );
 }
 
-const runnerText = (embedding: ContextAgentEmbeddingSettings, gt: Translate) => {
+/** Where the embedding model runs now, in words; the welcome page says it too. */
+export const runnerText = (embedding: ContextAgentEmbeddingSettings, gt: Translate) => {
   const { runner } = embedding;
   if (runner._tag === "Other") return null;
   if (runner.device === null)

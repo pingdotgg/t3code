@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import {
-  type AgentSessionSource,
+  type AgentSessionTranscriptSource,
   type ServerSettingsError,
   EventId,
   ProjectId,
@@ -64,7 +64,7 @@ const persistence = Layer.mergeAll(
 function candidate(
   modelSelection: typeof CODEX_MODEL_SELECTION,
   providerSessionId: string,
-  provider: AgentSessionSource = "codex",
+  provider: AgentSessionTranscriptSource = "codex",
 ) {
   const providerInstanceId = modelSelection.instanceId;
   return {

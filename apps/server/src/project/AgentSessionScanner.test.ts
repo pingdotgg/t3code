@@ -29,6 +29,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
+import * as ContextAgentConversations from "../contextAgent/ContextAgentConversations.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
@@ -65,7 +66,16 @@ interface ScannerTestInput {
     readonly sources: ReadonlyArray<AgentSessionImportSource>;
   };
   readonly processRunner?: Layer.Layer<ProcessRunner.ProcessRunner>;
+  /** What the context-agent apps list; none unless a test gives some. */
+  readonly contextAgentConversations?: ReadonlyArray<ContextAgentConversations.ContextAgentInstanceConversation>;
 }
+
+const layerContextAgentConversations = (
+  conversations: ScannerTestInput["contextAgentConversations"],
+) =>
+  Layer.succeed(ContextAgentConversations.ContextAgentConversations, {
+    list: Effect.succeed(conversations ?? []),
+  });
 
 const layerRuntimeRepository = (imported: ScannerTestInput["importedTranscripts"]) =>
   Layer.mock(ProviderSessionRuntime.ProviderSessionRuntimeRepository)({
@@ -129,6 +139,7 @@ const layerScannerTest = (input: ScannerTestInput) =>
         ),
         layerProjectStore(input.importedWorkspaceRoots ?? []),
         layerRuntimeRepository(input.importedTranscripts),
+        layerContextAgentConversations(input.contextAgentConversations),
       ),
     ),
   );
@@ -137,6 +148,12 @@ const runScan = (input: ScannerTestInput) =>
   Effect.gen(function* () {
     const scanner = yield* AgentSessionScanner.AgentSessionScanner;
     return yield* scanner.scan;
+  }).pipe(Effect.provide(layerScannerTest(input)));
+
+const runContextAgentThreads = (input: ScannerTestInput & { readonly workspaceRoot: string }) =>
+  Effect.gen(function* () {
+    const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+    return yield* scanner.contextAgentThreads(input.workspaceRoot);
   }).pipe(Effect.provide(layerScannerTest(input)));
 
 const runRecentThreadOutcomes = (input: ScannerTestInput & { readonly workspaceRoot: string }) =>
@@ -408,6 +425,62 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             alreadyImported: true,
             git: null,
           },
+        ]);
+      }),
+    );
+
+    it.effect("counts the context-agent app's conversations toward the folder each runs in", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+        const workspace = yield* makeTempDir("t3code-workspace-");
+        yield* writeTranscript({
+          filePath: path.join(claudeHomePath, "projects", "-slug", "a.jsonl"),
+          contents: claudeSessionLine(workspace),
+          mtimeMs: Date.parse("2026-01-01T00:00:00.000Z"),
+        });
+        const conversation = (sessionId: string, folder: string, createdAt: string) => ({
+          instanceId: ProviderInstanceId.make("contextAgent"),
+          conversation: {
+            sessionId,
+            title: `Conversation ${sessionId}`,
+            folder,
+            worktree: null,
+            createdAt,
+            runtimeMode: "auto" as const,
+          },
+        });
+        const input = {
+          claudeHomePath,
+          codexHomePath,
+          contextAgentConversations: [
+            conversation("a", workspace, "2026-02-01T00:00:00.000Z"),
+            conversation("b", workspace, "2026-01-15T00:00:00.000Z"),
+            // A folder that is gone is no project, so its conversation is neither counted nor imported.
+            conversation("c", path.join(workspace, "gone"), "2026-03-01T00:00:00.000Z"),
+          ],
+        };
+
+        const result = yield* runScan(input);
+        expect(result.candidates).toEqual([
+          {
+            path: workspace,
+            title: path.basename(workspace),
+            sources: ["claudeAgent", "contextAgent"],
+            threadCount: 3,
+            lastActiveAt: "2026-02-01T00:00:00.000Z",
+            alreadyImported: false,
+            git: null,
+          },
+        ]);
+
+        const threads = yield* runContextAgentThreads({ ...input, workspaceRoot: workspace });
+        expect(
+          threads.map((thread) => [thread.conversation.sessionId, thread.worktree] as const),
+        ).toEqual([
+          ["a", null],
+          ["b", null],
         ]);
       }),
     );

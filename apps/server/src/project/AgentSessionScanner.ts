@@ -14,6 +14,7 @@ import {
   type AgentSessionProjectCandidate,
   type AgentSessionProjectGit,
   type AgentSessionScanResult,
+  type AgentSessionTranscriptSource,
   type ProviderInstanceConfig,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -36,6 +37,7 @@ import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { repositoryPathFromRemoteUrl } from "@t3tools/source-control-core/server/SourceControlProvider";
 
 import * as ServerConfig from "../config.ts";
+import * as ContextAgentConversations from "../contextAgent/ContextAgentConversations.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
@@ -243,6 +245,13 @@ export type AgentSessionRecentThread =
   | { readonly _tag: "Duplicate"; readonly source: AgentSessionImportSource }
   | { readonly _tag: "Skipped" };
 
+/** A context-agent conversation that runs in a project's folder or in one of its worktrees. */
+export interface AgentSessionContextAgentThread
+  extends ContextAgentConversations.ContextAgentInstanceConversation {
+  /** The project's linked worktree it runs in, or null when it runs in the project's folder. */
+  readonly worktree: { readonly path: string; readonly branch: string | null } | null;
+}
+
 export class AgentSessionScanner extends Context.Service<
   AgentSessionScanner,
   {
@@ -251,10 +260,18 @@ export class AgentSessionScanner extends Context.Service<
       workspaceRoot: string,
       completedSources?: ReadonlyArray<AgentSessionImportSource>,
     ) => Stream.Stream<AgentSessionRecentThread, AgentSessionScanError>;
+    /**
+     * The context-agent app's conversations that run in `workspaceRoot` or one of its linked
+     * worktrees, read from the app now. Unlike transcripts, they are not limited to recent ones:
+     * the app's open conversations are already the ones its user kept.
+     */
+    readonly contextAgentThreads: (
+      workspaceRoot: string,
+    ) => Effect.Effect<ReadonlyArray<AgentSessionContextAgentThread>>;
   }
 >()("ca-desktop/project/AgentSessionScanner") {}
 
-type AgentSessionSource = AgentSessionProjectCandidate["sources"][number];
+type AgentSessionSource = AgentSessionTranscriptSource;
 
 interface RawCandidate {
   readonly cwd: string;
@@ -984,6 +1001,40 @@ function sameTranscriptIdentity(left: TranscriptIdentity, right: TranscriptIdent
   );
 }
 
+/**
+ * The context-agent app's conversations as scan candidates: one per folder they run in, counting
+ * them. The app lists when a conversation started, not when it was last used.
+ */
+function contextAgentCandidates(
+  conversations: ReadonlyArray<ContextAgentConversations.ContextAgentInstanceConversation>,
+) {
+  const byFolder = new Map<
+    string,
+    { cwd: string; source: "contextAgent"; threadCount: number; lastActiveAtMs: number | null }
+  >();
+  for (const { conversation } of conversations) {
+    const startedAtMs = Option.getOrNull(
+      Option.map(DateTime.make(conversation.createdAt), DateTime.toEpochMillis),
+    );
+    const existing = byFolder.get(conversation.folder);
+    if (existing === undefined) {
+      byFolder.set(conversation.folder, {
+        cwd: conversation.folder,
+        source: "contextAgent",
+        threadCount: 1,
+        lastActiveAtMs: startedAtMs,
+      });
+      continue;
+    }
+    existing.threadCount += 1;
+    existing.lastActiveAtMs =
+      existing.lastActiveAtMs === null || startedAtMs === null
+        ? (existing.lastActiveAtMs ?? startedAtMs)
+        : Math.max(existing.lastActiveAtMs, startedAtMs);
+  }
+  return [...byFolder.values()];
+}
+
 /** @public */
 export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -995,6 +1046,7 @@ export const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const projectStore = yield* ProjectStore.ProjectStoreV2;
   const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
+  const contextAgentConversations = yield* ContextAgentConversations.ContextAgentConversations;
   const configuredT3Dirs = {
     baseDir: path.resolve(serverConfig.baseDir),
     worktreesDir: path.resolve(serverConfig.worktreesDir),
@@ -2104,13 +2156,23 @@ export const make = Effect.gen(function* () {
 
   const scan: AgentSessionScanner["Service"]["scan"] = Effect.gen(function* () {
     cachedCandidates = yield* collectCandidates();
-    const { candidates: raw, truncated } = cachedCandidates;
+    const { candidates: transcriptCandidates, truncated } = cachedCandidates;
+    // The app's conversations count toward the project of the folder each runs in, like transcripts.
+    const raw: ReadonlyArray<{
+      readonly cwd: string;
+      readonly source: AgentSessionProjectCandidate["sources"][number];
+      readonly threadCount: number;
+      readonly lastActiveAtMs: number | null;
+    }> = [
+      ...transcriptCandidates,
+      ...contextAgentCandidates(yield* contextAgentConversations.list),
+    ];
 
     const merged = new Map<
       string,
       {
         path: string;
-        sources: Array<AgentSessionSource>;
+        sources: Array<AgentSessionProjectCandidate["sources"][number]>;
         threadCount: number;
         lastActiveAtMs: number | null;
         git: AgentSessionProjectGit | null;
@@ -2533,7 +2595,32 @@ export const make = Effect.gen(function* () {
     completedSources = [],
   ) => Stream.unwrap(prepareRecentThreads(workspaceRoot, completedSources));
 
-  return AgentSessionScanner.of({ scan, recentThreads });
+  const contextAgentThreads = Effect.fn("AgentSessionScanner.contextAgentThreads")(function* (
+    workspaceRoot: string,
+  ) {
+    const root = path.resolve(expandHomePath(workspaceRoot, homeDir));
+    const rootIdentity = yield* directoryIdentity(root);
+    const conversations = (yield* contextAgentConversations.list).flatMap((entry) => {
+      const expanded = expandHomePath(entry.conversation.folder.trim(), homeDir);
+      return path.isAbsolute(expanded) ? [{ entry, folder: path.resolve(expanded) }] : [];
+    });
+    // A gone or T3-owned folder resolves to no project, so its conversations stay out.
+    const directoryProjects = yield* resolveDirectoryProjects(
+      conversations.map(({ folder }) => folder),
+    );
+    const threads: Array<AgentSessionContextAgentThread> = [];
+    for (const { entry, folder } of conversations) {
+      if (directoryProjects.get(folder)?.key !== rootIdentity) continue;
+      const inRoot = (yield* directoryIdentity(folder)) === rootIdentity;
+      threads.push({
+        ...entry,
+        worktree: inRoot ? null : (entry.conversation.worktree ?? { path: folder, branch: null }),
+      });
+    }
+    return threads;
+  });
+
+  return AgentSessionScanner.of({ scan, recentThreads, contextAgentThreads });
 });
 
 export const layer = Layer.effect(AgentSessionScanner, make).pipe(

@@ -72,6 +72,7 @@ import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as ContextAgentAccounts from "../contextAgent/ContextAgentAccounts.ts";
 import * as ContextAgentAppSettings from "../contextAgent/ContextAgentAppSettings.ts";
+import * as ContextAgentConversations from "../contextAgent/ContextAgentConversations.ts";
 import * as ContextAgentBoard from "../contextAgent/ContextAgentBoard.ts";
 import * as ContextAgentGoalWatch from "../contextAgent/ContextAgentGoalWatch.ts";
 import * as GoalStopStore from "../contextAgent/GoalStopStore.ts";
@@ -278,7 +279,7 @@ const layerOrchestratorProvided = Orchestrator.layer.pipe(
 
 // One scanner serves the wizard's scan and imports, so imports can reuse its candidates.
 const layerAgentSessionScannerProvided = AgentSessionScanner.layer.pipe(
-  Layer.provide(ProviderSessionRuntime.layer),
+  Layer.provide(Layer.merge(ProviderSessionRuntime.layer, ContextAgentConversations.layer)),
 );
 const layerAgentSessionImporterProvided = AgentSessionImporter.layer.pipe(
   Layer.provide(

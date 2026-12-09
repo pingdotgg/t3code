@@ -2,6 +2,7 @@ import { useAuth } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
 import type {
   AgentSessionProjectCandidate,
+  ContextAgentEmbeddingMode,
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
@@ -32,6 +33,7 @@ import {
 import { Link, useBlocker } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import {
+  BrainIcon,
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
@@ -100,7 +102,12 @@ import {
 import { terminalEnvironment } from "../../state/terminal";
 import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { contextAgentSettingsEnvironment } from "../../state/contextAgentSettings";
+import { useEnvironmentQuery } from "../../state/query";
+import { runnerText } from "../settings/ContextAgentMemorySettings";
+import { toastCommandFailure } from "../settings/contextAgentSettingsControls";
 import { getProviderSummary } from "../settings/providerStatus";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog";
 import { useDesktopCliCommand } from "../settings/CliCommandSettingsRow";
 import { TerminalViewport } from "../ThreadTerminalDrawer";
@@ -312,6 +319,7 @@ export function WelcomePage({
               setupInstanceId={setupInstanceId}
               onImportSourceEnabled={() => scans[0]?.refresh()}
             />
+            <MemorySection environmentId={environmentId} />
             {projectsOpen ? (
               <div id={`projects:${environmentId}`}>
                 {scanRequested ? (
@@ -890,7 +898,13 @@ function FindProjectsSection({
     if (!includeUsage || !serverConfig) return;
     const results = await Promise.all(
       (providers ?? []).flatMap((provider) => {
-        if (!provider.enabled || !isImportSource(provider.driver)) return [];
+        // The context-agent app's conversations are read from the app, with no sign-in to check.
+        if (
+          !provider.enabled ||
+          !isImportSource(provider.driver) ||
+          provider.driver === "contextAgent"
+        )
+          return [];
         const instance = serverConfig.settings.providerInstances[provider.instanceId];
         if (instance?.usageAccess !== undefined) return [];
         return [
@@ -1138,6 +1152,109 @@ function ProjectsSection({
       {visibleImportError ? (
         <p className="pt-1 pl-8 text-sm text-destructive">{m(visibleImportError)}</p>
       ) : null}
+    </WelcomeSection>
+  );
+}
+
+/**
+ * Where the context-agent app makes the vectors its memory search uses. Shown once the app
+ * answers: memory works on the CPU too, so this points out the faster choice and lets it be made
+ * here, where it is seen, rather than only in Settings.
+ */
+function MemorySection({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
+  const instance = providers?.find(
+    (provider) => provider.enabled && provider.driver === "contextAgent",
+  );
+  return instance === undefined ? null : (
+    <MemoryEmbeddingSection environmentId={environmentId} instanceId={instance.instanceId} />
+  );
+}
+
+function MemoryEmbeddingSection({
+  environmentId,
+  instanceId,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly instanceId: ProviderInstanceId;
+}) {
+  const gt = useGT();
+  const target = { environmentId, input: { instanceId } };
+  const query = useEnvironmentQuery(contextAgentSettingsEnvironment.appSettings(target));
+  const send = useAtomCommand(contextAgentSettingsEnvironment.appSettingsCommand, {
+    reportFailure: false,
+  });
+  const [pending, setPending] = useState(false);
+  const update = query.data;
+  if (update === null || update._tag !== "Available") return null;
+  const { embedding, modelDownloads } = update.settings;
+  const download = modelDownloads.find((candidate) => candidate.purpose === "embedding");
+  const modes: { readonly [Mode in ContextAgentEmbeddingMode]: string } = {
+    auto: gt({ context: "where embedding runs" })`Automatic`,
+    cpu: "CPU",
+    gpu: gt`GPU (faster)`,
+  };
+  const status = [
+    runnerText(embedding, gt),
+    embedding.runner._tag === "Local" && embedding.runner.mode !== embedding.nextMode
+      ? gt`It runs in ${{ mode: embedding.nextMode.toUpperCase() }} mode once the app restarts.`
+      : null,
+    download === undefined
+      ? null
+      : download._tag === "Failed"
+        ? gt`The model did not download. Try again in Settings, Context Agent, Memory.`
+        : download.totalBytes === 0
+          ? gt`Downloading the model…`
+          : gt`Downloading the model (${{ percent: Math.round((download.loadedBytes / download.totalBytes) * 100) }}%).`,
+  ].filter((line) => line !== null);
+  const choose = async (mode: ContextAgentEmbeddingMode) => {
+    setPending(true);
+    const result = await send({
+      ...target,
+      input: { instanceId, command: { _tag: "SetEmbeddingMode", mode } },
+    });
+    setPending(false);
+    toastCommandFailure(result, gt`Could not change where embedding runs`);
+  };
+  return (
+    <WelcomeSection title={gt`Memory`}>
+      <div className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-2 py-1">
+        <RowIcon>
+          <BrainIcon className="size-4" />
+        </RowIcon>
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-medium text-foreground">
+            <T>Search memory by meaning</T>
+          </span>
+          <span className="block text-xs text-muted-foreground">
+            <T>
+              context-agent makes vectors of what you and the model say, so it finds earlier
+              conversations by meaning. The GPU is about five times faster than the CPU and leaves
+              it free; Automatic uses the GPU when WebGPU works.
+            </T>
+          </span>
+          {status.length > 0 ? (
+            <span className="block text-xs text-muted-foreground">{status.join(" ")}</span>
+          ) : null}
+        </span>
+        <Select
+          value={embedding.mode}
+          disabled={pending}
+          onValueChange={(mode) => {
+            if (mode === null || mode === embedding.mode) return;
+            void choose(mode);
+          }}
+        >
+          <SelectTrigger aria-label={gt`Where embedding runs`} size="sm" className="w-36">
+            <SelectValue>{modes[embedding.mode]}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup>
+            <SelectItem value="auto">{modes.auto}</SelectItem>
+            <SelectItem value="cpu">{modes.cpu}</SelectItem>
+            <SelectItem value="gpu">{modes.gpu}</SelectItem>
+          </SelectPopup>
+        </Select>
+      </div>
     </WelcomeSection>
   );
 }
@@ -2039,6 +2156,7 @@ const IMPORT_SOURCE_NAMES: Record<AgentSessionSource, string> = {
   claudeAgent: "Claude Code",
   codex: "Codex",
   pi: "Pi",
+  contextAgent: "context-agent",
 };
 // The scan reads only agents that are turned on, so name only those.
 function useImportSourcesLabel(environmentId: EnvironmentId) {
@@ -2074,7 +2192,7 @@ function ImportRowMeta({
         ? gt({ context: "relative time" })`now`
         : relative.value;
   return (
-    <span className="ml-auto grid shrink-0 grid-cols-[1rem_1rem_1rem_2.5rem_2.25rem] items-center gap-x-1 text-xs text-muted-foreground tabular-nums">
+    <span className="ml-auto grid shrink-0 grid-cols-[1rem_1rem_1rem_1rem_2.5rem_2.25rem] items-center gap-x-1 text-xs text-muted-foreground tabular-nums">
       {AgentSessionSource.literals.map((source) => (
         <span key={source} className="flex size-4 items-center justify-center">
           {sources?.includes(source) ? (

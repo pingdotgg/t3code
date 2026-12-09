@@ -26,16 +26,29 @@ Codex on another device shows a code instead: copy it, then enter it on the page
 
 Projects and the phone open once one agent is ready. Click **Start** then, or **Start without an agent** to enter the app immediately.
 
+## Memory
+
+With a context-agent provider turned on and its app running, **Memory** shows where the app makes the vectors its memory search uses, and lets you pick **Automatic**, **CPU** or **GPU (faster)**. The GPU is about five times faster and leaves the CPU free; Automatic uses the GPU when WebGPU works and the same model on the CPU otherwise. A change applies when the app next starts. The same choice, the model download and the WebGPU check are in **Settings → Context Agent → Memory**.
+
 ## Phone
 
 Select **Set up** to scan the QR code for iOS or Android, then sign in to T3 Connect on both devices. If T3 Connect is unavailable or disabled by policy, pair with a code from **Settings → Sharing & access**.
 
 ## Projects and conversation import
 
-Context Agent scans directories used by Claude Code, Codex, and Pi (turn on Pi under **Add more agents** to include Pi sessions).
+Context Agent scans directories used by Claude Code, Codex, and Pi (turn on Pi under **Add more agents** to include Pi sessions), and the projects of the context-agent app when a context-agent provider is turned on.
 
 - Git repositories active in the last 30 days with at least three conversations are pre-selected (excluding already-added projects, Codex scratch directories, and `Downloads`). Use **Review all** to customize the selection.
 - Conversations active in the last 30 days are imported so you can continue them in Context Agent.
+
+### Context-agent conversations
+
+The context-agent app's open conversations are imported too, whatever their age. **Settings → Context Agent → Memory → Import the app's conversations as threads** opens this list again.
+
+- Each one becomes a thread bound to the same conversation, so it carries on with that conversation's memory, Goal and permission mode. Nothing is copied into the app and no new vectors are made.
+- A conversation that a thread already holds, in any project, is not imported again. Threads you started in Context Agent count.
+- Left out: conversations the app imported from Claude Code or Codex (their own transcripts are imported instead), conversations nothing was said in yet, and conversations whose folder is gone. Context Agent does not change or archive them in the app.
+- A thread's messages fill in shortly after the import, read whole from the app. A thread whose messages did not arrive gets them when you import the project again.
 
 ### Import limits
 

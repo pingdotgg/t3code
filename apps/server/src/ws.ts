@@ -160,6 +160,7 @@ import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ContextAgentAccounts from "./contextAgent/ContextAgentAccounts.ts";
 import * as ContextAgentAppSettings from "./contextAgent/ContextAgentAppSettings.ts";
+import * as ContextAgentConversationImport from "./contextAgent/ContextAgentConversationImport.ts";
 import * as ContextAgentBoard from "./contextAgent/ContextAgentBoard.ts";
 import * as ContextAgentGoalWatch from "./contextAgent/ContextAgentGoalWatch.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
@@ -2143,6 +2144,8 @@ export const layerWsRpc = (
       const acpRegistryRuntimeCoordinator =
         yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
       const acpRegistrySessions = yield* AcpRegistrySessions.AcpRegistrySessions;
+      const contextAgentConversationImport =
+        yield* ContextAgentConversationImport.ContextAgentConversationImport;
       const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
       const providerAuth = yield* ProviderAuthService.ProviderAuthService;
       const providerInstallation = yield* ProviderInstallation.ProviderInstallation;
@@ -4094,8 +4097,18 @@ export const layerWsRpc = (
         [WS_METHODS.attachmentsCreateUploadUrl]: (input) => issueAttachmentUploadUrl(input),
         [WS_METHODS.attachmentsDelete]: (input) => deletePendingAttachment(input.attachmentId),
         [WS_METHODS.agentSessionsScan]: () => agentSessionScanner.scan,
+        // Transcripts first: that import checks the project is still the one the client picked.
         [WS_METHODS.agentSessionsImport]: (input) =>
-          agentSessionImporter.importRecentAgentThreads(input),
+          agentSessionImporter.importRecentAgentThreads(input).pipe(
+            Effect.flatMap((transcripts) =>
+              contextAgentConversationImport.importInto(input).pipe(
+                Effect.map((conversations) => ({
+                  importedCount: transcripts.importedCount + conversations.importedCount,
+                  skippedCount: transcripts.skippedCount + conversations.skippedCount,
+                })),
+              ),
+            ),
+          ),
         [WS_METHODS.assetsCreateUrl]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (input) {
@@ -4847,7 +4860,11 @@ export const layer = Layer.unwrap(
               Layer.provideMerge(RpcSerialization.layerJson),
               // Handler-context reporters see only request defects, not server-wide defects.
               Layer.provide(DefectReporter.layer),
-              Layer.provide(AcpRegistrySessions.layer),
+              Layer.provide(
+                ContextAgentConversationImport.layer.pipe(
+                  Layer.provideMerge(AcpRegistrySessions.layer),
+                ),
+              ),
               Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
               // Installs outlive the connection that started them and lock across clients.
               Layer.provide(
