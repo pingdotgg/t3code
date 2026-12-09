@@ -10923,6 +10923,15 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         yield* harness.awaitTerminal(1);
 
         assert.isTrue(childMessage(harness.events, childThreadId, "CODEX_AFTER_RESTART"));
+        // The existing child thread keeps its stored title.
+        assert.isTrue(
+          harness.events.some(
+            (event) =>
+              event.type === "app_thread.created" &&
+              event.appThread.id === childThreadId &&
+              event.createOnly === true,
+          ),
+        );
         assert.isTrue(
           harness
             .subagentUpdates()
