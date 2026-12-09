@@ -2,6 +2,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   AntigravitySettings,
+  defaultInstanceIdForDriver,
   ProviderDriverKind,
   type ProviderInstallState,
   ProviderSetupError,
@@ -1088,6 +1089,11 @@ export const AntigravityDriver: ProviderDriver<
       profileDirectory,
       authMethod: auth.authMethod,
       environment: processEnvironment,
+      // The system keyring is shared, so extra accounts must use their own profile token.
+      keyringHome:
+        instanceId === defaultInstanceIdForDriver(DRIVER) && auth.authMethod === "oauth-personal"
+          ? userHome
+          : undefined,
       executable: installation.acquire(settings.binaryPath, processEnvironment),
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),

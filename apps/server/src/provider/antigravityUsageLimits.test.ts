@@ -58,11 +58,13 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly script: string;
   readonly version?: string | null;
   readonly signedIn?: boolean;
+  readonly useSystemKeyring?: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-usage-" });
   const profileDirectory = path.join(root, "profile");
+  const keyringHome = path.join(root, "keyring-home");
   if (input.signedIn !== false) {
     yield* fs.makeDirectory(path.join(profileDirectory, "antigravity-acp"), { recursive: true });
     yield* fs.writeFileString(
@@ -77,6 +79,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
     profileDirectory,
     authMethod: "oauth-personal",
     environment: { PATH: "/usr/bin:/bin" },
+    keyringHome: input.useSystemKeyring ? keyringHome : undefined,
     executable: Effect.succeed({
       executablePath,
       version: input.version === undefined ? "1.5.22" : input.version,
@@ -92,6 +95,7 @@ describe("Antigravity usage limits", () => {
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
         const limits = yield* probeWith({
+          useSystemKeyring: true,
           script: [
             `[ "$1 $2" = "usage --json" ] || exit 9`,
             `[ "$(cat "$HOME/.gemini/antigravity-cli/antigravity-oauth-token")" = instance-token ] || exit 8`,
@@ -124,6 +128,26 @@ describe("Antigravity usage limits", () => {
             windowDurationMins: 300,
           },
         ]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("uses the default instance's keyring when the profile has no token", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const script = [
+          `[ "$(basename "$HOME")" = keyring-home ] || exit 9`,
+          `[ -z "$AGY_ACP_FORCE_FILE_STORAGE" ] || exit 8`,
+          `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+        ].join("\n");
+        const keyring = yield* probeWith({ script, signedIn: false, useSystemKeyring: true });
+        const isolated = yield* probeWith({ script, signedIn: false });
+
+        expect(keyring.unavailable).toBeUndefined();
+        expect(keyring.windows).toHaveLength(3);
+        expect(isolated.unavailable).toMatchObject({
+          reason: "unsupported",
+          message: expect.stringContaining("Sign in"),
+        });
       }).pipe(Effect.scoped),
     );
 

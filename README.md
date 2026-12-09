@@ -32,10 +32,10 @@ It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, M
 On an Apple Silicon Mac, run this from the repository root after installing dependencies:
 
 ```sh
-vp run dist:desktop:artifact --platform mac --target dir --arch arm64
+vp run dist:desktop:artifact --platform mac --target dir --arch arm64 --output-dir release/k3-builds.noindex
 ```
 
-Copy the resulting K3 Code app to Applications. It uses `~/.k3` for local data. The desktop command is `k3`.
+Copy the K3 Code app from `release/k3-builds.noindex/mac-arm64` to Applications. Spotlight skips the build directory. The app uses `~/.k3` for local data, and the desktop command is `k3`.
 
 ## Official T3 Code downloads
 
