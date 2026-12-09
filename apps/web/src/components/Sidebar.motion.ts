@@ -15,7 +15,7 @@ function progress(animation: Animation) {
  * Visits each row in display order. A project folder wraps its header and threads in one
  * sortable group, so its rows are measured against the folder's own offset.
  */
-function forEachSidebarListRow(
+export function forEachSidebarListRow(
   list: HTMLElement,
   visit: (row: HTMLElement, folder?: HTMLElement) => void,
 ) {
