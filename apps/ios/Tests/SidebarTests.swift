@@ -257,6 +257,17 @@ final class SidebarTests: XCTestCase {
         XCTAssertEqual(exact.rows, [.thread("a")])
     }
 
+    func testQueuedSnoozeCannotHideNewWorkOnReconnect() throws {
+        var thread = ThreadSummary(id: "t", projectId: "p", title: "Review")
+        let wake = now.addingTimeInterval(3600)
+        let item = try XCTUnwrap(QueuedTriage(.snooze(wake), thread: thread, now: now))
+        let restored = try PropertyListDecoder().decode(QueuedTriage.self, from: PropertyListEncoder().encode(item))
+        XCTAssertEqual(restored.command(for: thread, now: now)?["commandId"].string, item.commandID)
+        XCTAssertNil(restored.command(for: thread, now: wake))
+        thread.raw["latestUserMessageAt"] = .string(now.ISO8601Format())
+        XCTAssertNil(restored.command(for: thread, now: now))
+    }
+
     func testBulkUndoSkipsUnchangedRowsAndRestoresPinBeforeSnooze() {
         let wake = now.addingTimeInterval(120)
         var thread = ThreadSummary(id: "a", projectId: "p", title: "Thread", snoozedUntil: wake, isPinned: true)

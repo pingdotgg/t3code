@@ -73,6 +73,7 @@ struct ShellSnapshot: Equatable, Sendable {
     var hasOlderSettled = false
     var isCached = false
     var cachedThreadIDs = Set<String>()
+    var queuedTriage: [String: String] = [:]
 }
 
 struct ThreadDetail: Equatable, Sendable {

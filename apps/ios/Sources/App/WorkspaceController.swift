@@ -856,6 +856,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
                         deliverOfflineReplies()
                         sidebar.scratchWorkspaceRoot = value.scratchWorkspaceRoot
                         sidebar.hiddenTags = value.hiddenThreadTags
+                        sidebar.deliverTriage()
                         sidebar.tagSettingsUnavailable = false
                         sessions?.changed(self)
                         restoreIfNeeded()
@@ -934,8 +935,10 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         sessions?.changed(self, status: true)
         chat?.setConnectionMessage(connectionMessage)
         if !wasWritable && canOperate { chat?.markVisited() }
-        if canOperate { deliverOfflineReplies() }
-        else { stopOfflineReplies() }
+        if canOperate {
+            sidebar.deliverTriage()
+            deliverOfflineReplies()
+        } else { stopOfflineReplies() }
         if pendingCompose { follow(.compose) }
     }
 

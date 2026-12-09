@@ -43,7 +43,7 @@ enum SidebarTriage: Equatable, Sendable {
 @MainActor
 extension SidebarTriage {
     static func menu(_ threads: [ThreadSummary], catalog: ProviderCatalog?, from presenter: UIViewController,
-                     perform: @escaping (Self) -> Void) -> [UIMenuElement] {
+                     offline: Bool = false, perform: @escaping (Self) -> Void) -> [UIMenuElement] {
         guard !threads.isEmpty else { return [] }
         func action(_ title: String, _ symbol: String, _ operation: SidebarTriage) -> UIAction {
             UIAction(title: title, image: UIImage(systemName: symbol)) { _ in perform(operation) }
@@ -52,20 +52,22 @@ extension SidebarTriage {
             return [action(String(localized: "Unarchive"), "tray.and.arrow.up", .archive(false))]
         }
         var items: [UIMenuElement] = []
-        if threads.contains(where: { !$0.isPinned }) {
-            items.append(action(String(localized: "Pin"), "pin", .pin(true)))
+        if !offline {
+            if threads.contains(where: { !$0.isPinned }) {
+                items.append(action(String(localized: "Pin"), "pin", .pin(true)))
+            }
+            if threads.contains(where: \.isPinned) {
+                items.append(action(String(localized: "Unpin"), "pin.slash", .pin(false)))
+            }
+            if threads.contains(where: \.canMarkUnread) {
+                items.append(action(String(localized: "Mark unread"), "envelope.badge", .markUnread))
+            }
+            if threads.contains(where: \.isUnread) {
+                items.append(action(String(localized: "Mark read"), "envelope.open", .markRead))
+            }
         }
-        if threads.contains(where: \.isPinned) {
-            items.append(action(String(localized: "Unpin"), "pin.slash", .pin(false)))
-        }
-        if threads.contains(where: \.canMarkUnread) {
-            items.append(action(String(localized: "Mark unread"), "envelope.badge", .markUnread))
-        }
-        if threads.contains(where: \.isUnread) {
-            items.append(action(String(localized: "Mark read"), "envelope.open", .markRead))
-        }
-        if let catalog, threads.allSatisfy(\.canSnooze) {
-            let choices = SidebarSnooze.choices(catalog.snoozePresets, from: presenter, perform: perform).map { choice in
+        if (catalog != nil || offline), threads.allSatisfy(\.canSnooze) {
+            let choices = SidebarSnooze.choices(catalog?.snoozePresets, from: presenter, perform: perform).map { choice in
                 UIAction(title: choice.title, image: UIImage(systemName: "clock")) { _ in choice.select() }
             }
             items.append(UIMenu(title: String(localized: "Snooze"), image: UIImage(systemName: "moon.zzz"), children: choices))
@@ -79,7 +81,7 @@ extension SidebarTriage {
         if threads.contains(where: \.isSettled) {
             items.append(action(String(localized: "Unsettle"), "arrow.uturn.backward", .settle(false)))
         }
-        items.append(action(String(localized: "Archive"), "archivebox", .archive(true)))
+        if !offline { items.append(action(String(localized: "Archive"), "archivebox", .archive(true))) }
         return items
     }
 
@@ -94,7 +96,7 @@ extension SidebarTriage {
     }
 
     static func trailing(_ thread: ThreadSummary, catalog: ProviderCatalog?, from presenter: UITableViewController,
-                         perform: @escaping (Self) -> Void) -> UISwipeActionsConfiguration {
+                         offline: Bool = false, perform: @escaping (Self) -> Void) -> UISwipeActionsConfiguration {
         if thread.archivedAt != nil {
             return .init(actions: [swipe(String(localized: "Unarchive"), "tray.and.arrow.up", .systemIndigo, .archive(false), perform: perform)])
         }
@@ -104,9 +106,9 @@ extension SidebarTriage {
         let settle = thread.isSettled
             ? swipe(String(localized: "Unsettle"), "arrow.uturn.backward", .systemGreen, .settle(false), perform: perform)
             : swipe(String(localized: "Settle"), "checkmark", .systemGreen, .settle(true), perform: perform)
-        guard thread.canSnooze, let catalog else { return .init(actions: [settle]) }
+        guard thread.canSnooze, catalog != nil || offline else { return .init(actions: [settle]) }
         let title = String(localized: "Snooze")
-        let snooze = UIContextualAction(style: .normal, title: title) { [weak presenter, presets = catalog.snoozePresets] _, view, done in
+        let snooze = UIContextualAction(style: .normal, title: title) { [weak presenter, presets = catalog?.snoozePresets] _, view, done in
             guard let presenter else { done(false); return }
             let sheet = UIAlertController(title: title, message: nil, preferredStyle: .actionSheet)
             for choice in SidebarSnooze.choices(presets, from: presenter, perform: perform) {
@@ -191,6 +193,12 @@ extension SidebarTriage {
         guard let step = steps.popLast() else { return nil }
         update()
         return step.run()
+    }
+
+    func remove(_ request: Request) {
+        guard let index = steps.firstIndex(where: { $0.request.id == request.id }) else { return }
+        steps.remove(at: index)
+        update()
     }
 
     func clear() {

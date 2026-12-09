@@ -178,7 +178,10 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
         tableView.keyboardDismissMode = .interactive
         tableView.register(SidebarCell.self, forCellReuseIdentifier: "thread")
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "machine")
-        source.canEdit = { [weak self] in self?.canEdit($0) == true }
+        source.canEdit = { [weak self] id in
+            guard let self else { return false }
+            return canEdit(id) || feeds[id.machine]?.workspace?.sidebar.canDraft == true
+        }
         tableView.dataSource = source
         let header = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 60))
         search.translatesAutoresizingMaskIntoConstraints = false
@@ -705,8 +708,10 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
             guard let self, let feed, feeds[id.machine] === feed else { return nil }
             return feed.thread(id.thread)
         }
-        if canEdit(id) {
-            let actions = SidebarTriage.menu([thread], catalog: feed.workspace?.catalog, from: self, perform: triage(id, feed: feed))
+        if let cancel = workspace.sidebar.queuedAction(for: id.thread) { items.append(cancel) }
+        else if canEdit(id) || workspace.sidebar.canTriageOffline(thread) {
+            let actions = SidebarTriage.menu([thread], catalog: workspace.catalog, from: self,
+                                            offline: !canEdit(id), perform: triage(id, feed: feed))
             items.append(UIMenu(options: .displayInline, children: actions))
         }
         return UIMenu(children: items)
@@ -720,7 +725,7 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
     private func triage(_ id: MachineInbox.ID, feed: MachineFeed) -> (SidebarTriage) -> Void {
         { [weak self, weak feed] action in
             guard let self, let feed, feeds[id.machine] === feed, let workspace = feed.workspace,
-                  canEdit(id), let thread = feed.thread(id.thread) else { return }
+                  let thread = feed.thread(id.thread), canEdit(id) || workspace.sidebar.canTriageOffline(thread) else { return }
             workspace.sidebar.triage([thread], action, undo: undo, machine: feed.name) { [weak workspace] in
                 guard let workspace else { return false }
                 return MachineFeed.canEdit(workspace)
@@ -729,10 +734,14 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
     }
 
     private func swipes(at path: IndexPath, leading: Bool) -> UISwipeActionsConfiguration? {
-        guard case .thread(let id) = source.itemIdentifier(for: path), canEdit(id),
-              let feed = feeds[id.machine], let thread = feed.thread(id.thread) else { return nil }
+        guard case .thread(let id) = source.itemIdentifier(for: path), let feed = feeds[id.machine],
+              let workspace = feed.workspace, let thread = feed.thread(id.thread),
+              !workspace.sidebar.hasQueuedTriage(thread.id) else { return nil }
+        let live = canEdit(id)
+        guard live || (!leading && workspace.sidebar.canTriageOffline(thread)) else { return nil }
         let perform = triage(id, feed: feed)
-        return leading ? SidebarTriage.leading(thread, perform: perform) : SidebarTriage.trailing(thread, catalog: feed.workspace?.catalog, from: self, perform: perform)
+        return leading ? SidebarTriage.leading(thread, perform: perform) :
+            SidebarTriage.trailing(thread, catalog: workspace.catalog, from: self, offline: !live, perform: perform)
     }
 
     override func tableView(_ tableView: UITableView, leadingSwipeActionsConfigurationForRowAt path: IndexPath) -> UISwipeActionsConfiguration? {

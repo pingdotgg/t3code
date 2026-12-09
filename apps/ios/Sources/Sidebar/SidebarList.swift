@@ -335,6 +335,9 @@ struct SidebarList: Sendable {
             if let reply {
                 detail = [reply.queued ? String(localized: "Queued") : String(localized: "Draft"), reply.title, detail].filter { !$0.isEmpty }.joined(separator: " · ")
             }
+            if let action = shell.queuedTriage[thread.id] {
+                detail = [String(localized: "Queued"), action, detail].filter { !$0.isEmpty }.joined(separator: " · ")
+            }
             list.labels[thread.id] = Label(
                 title: thread.title.isEmpty ? String(localized: "Untitled thread") : thread.title,
                 detail: detail,

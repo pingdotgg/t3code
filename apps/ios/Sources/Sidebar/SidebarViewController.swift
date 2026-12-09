@@ -38,7 +38,7 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
     private(set) var canWrite = true {
         didSet {
             guard oldValue != canWrite, isViewLoaded else { return }
-            source.canWrite = canWrite
+            source.canWrite = canWrite || canDraft
             if !canWrite {
                 endSelection()
                 undo.clear()
@@ -121,6 +121,10 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
     private var searchOnAppear = false
     private var selecting = false
     private var triageTask: Task<Void, Never>?
+    private var queued: [QueuedTriage] = []
+    private var dismissUndo: [String: () -> Void] = [:]
+    private var delivery: Task<Void, Never>?
+    private var sendingTriage: String?
     private lazy var undo = SidebarUndo(presenter: self) { [weak self] in self?.updateToolbar() }
     private lazy var selectionButton = UIBarButtonItem(menu: UIMenu(children: [
         UIDeferredMenuElement.uncached { [weak self] complete in
@@ -185,7 +189,7 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
         tableView.keyboardDismissMode = .interactive
         tableView.register(SidebarCell.self, forCellReuseIdentifier: "row")
         tableView.dataSource = source
-        source.canWrite = canWrite
+        source.canWrite = canWrite || canDraft
         search.delegate = self
         search.searchBarStyle = .minimal
         search.placeholder = String(localized: "Search threads")
@@ -240,6 +244,7 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
         owner = workspace
         canWrite = false
         guard canDraft else { return }
+        queued = QueuedTriage.load(environmentID)
         for id in ComposerDrafts.keys(startingWith: environmentID + "/") {
             savedDrafts[id] = SavedDraft.read(id, environmentID: environmentID)?.preview
         }
@@ -248,6 +253,7 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
 
     func stop() {
         NotificationCenter.default.removeObserver(self, name: ComposerDrafts.didPersist, object: nil)
+        delivery?.cancel()
         owner = nil
         online = false
         canWrite = false
@@ -301,8 +307,12 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
 
     var displayedShell: ShellSnapshot {
         guard let shell else { return ShellSnapshot() }
-        if online || shell.isCached { return shell }
-        return preview ?? ShellSnapshot(projects: shell.projects, threads: shell.threads, isCached: true)
+        var visible = shell
+        if !online && !shell.isCached {
+            visible = preview ?? ShellSnapshot(projects: shell.projects, threads: shell.threads, isCached: true)
+        }
+        for item in queued { visible.queuedTriage[item.threadID] = item.intent.title }
+        return visible
     }
 
     func setOnline(_ connected: Bool) {
@@ -887,19 +897,21 @@ extension SidebarViewController {
                     ?? matches.first(where: { $0.id == thread.id }) else { return nil }
             return visibleThreads([row]).first
         }
-        if canWrite { items += triageMenu([thread]) }
+        if let cancel = queuedAction(for: thread.id) { items.append(cancel) }
+        else if canWrite || canTriageOffline(thread) { items += triageMenu([thread]) }
         return UIMenu(children: items)
     }
 
     private func triageMenu(_ threads: [ThreadSummary]) -> [UIMenuElement] {
-        SidebarTriage.menu(threads, catalog: owner?.catalog, from: self) { [weak self] in
+        SidebarTriage.menu(threads, catalog: owner?.catalog, from: self, offline: !canWrite) { [weak self] in
             self?.triage(threads, $0)
         }
     }
 
     override func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
-        guard canWrite, !selecting, let thread = thread(at: indexPath) else { return nil }
-        return SidebarTriage.trailing(thread, catalog: owner?.catalog, from: self) { [weak self] in self?.triage([thread], $0) }
+        guard !selecting, let thread = thread(at: indexPath), canWrite || canTriageOffline(thread),
+              !hasQueuedTriage(thread.id) else { return nil }
+        return SidebarTriage.trailing(thread, catalog: owner?.catalog, from: self, offline: !canWrite) { [weak self] in self?.triage([thread], $0) }
     }
 
     override func tableView(_ tableView: UITableView, leadingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
@@ -995,8 +1007,86 @@ extension SidebarViewController {
     @discardableResult
     func triage(_ threads: [ThreadSummary], _ action: SidebarTriage, undo: SidebarUndo, machine: String? = nil,
                 allowed: @escaping () -> Bool = { true }) -> Task<Void, Never>? {
+        if !canWrite, threads.count == 1, let thread = threads.first {
+            queue(action, for: thread, undo: undo, machine: machine)
+            return nil
+        }
         let changes = threads.map { SidebarUndo.Change(thread: $0, actions: [action]) }
         return applyChanges(changes, undoable: undo.begin(action, machine: machine), undo: undo, allowed: allowed)
+    }
+
+    func hasQueuedTriage(_ id: String) -> Bool { queued.contains { $0.threadID == id } }
+
+    func queuedAction(for threadID: String) -> UIAction? {
+        guard let item = queued.first(where: { $0.threadID == threadID }) else { return nil }
+        return UIAction(title: String(localized: "Cancel") + " · " + item.intent.title,
+                        image: UIImage(systemName: "xmark.circle"),
+                        attributes: sendingTriage == item.commandID ? .disabled : []) { [weak self] _ in
+            self?.removeQueued(item)
+        }
+    }
+
+    func canTriageOffline(_ thread: ThreadSummary) -> Bool {
+        !canWrite && canDraft && thread.archivedAt == nil && !online
+    }
+
+    private func queue(_ action: SidebarTriage, for thread: ThreadSummary, undo: SidebarUndo, machine: String?) {
+        guard canTriageOffline(thread), let item = QueuedTriage(action, thread: thread),
+              !hasQueuedTriage(thread.id) else { return }
+        queued.append(item)
+        let request = undo.begin(action, machine: machine)
+        undo.append(request) { [weak self] in
+            self?.removeQueued(item)
+            return nil
+        }
+        dismissUndo[item.commandID] = { [weak undo] in undo?.remove(request) }
+        queueChanged()
+    }
+
+    private func removeQueued(_ item: QueuedTriage) {
+        guard item.commandID != sendingTriage, let i = queued.firstIndex(of: item) else { return }
+        queued.remove(at: i)
+        dismissUndo.removeValue(forKey: item.commandID)?()
+        queueChanged()
+    }
+
+    private func queueChanged() {
+        QueuedTriage.save(queued, for: environmentID)
+        refresh()
+        if let owner { owner.sessions?.changed(owner) }
+    }
+
+    func deliverTriage() {
+        guard !queued.isEmpty, delivery == nil, canWrite, let owner, owner.canOperate, owner.catalogReady, hasTagSettings,
+              let socket = owner.socketID else { return }
+        delivery = Task { [weak self, weak owner] in
+            guard let self, let owner else { return }
+            defer {
+                sendingTriage = nil
+                delivery = nil
+                if owner.socketID != socket { deliverTriage() }
+            }
+            while !Task.isCancelled, let item = queued.first, owner.canOperate, owner.socketID == socket {
+                do {
+                    let latest = try await owner.data.lookupThread(item.threadID)
+                    guard !Task.isCancelled, owner.canOperate, owner.socketID == socket else { return }
+                    guard queued.first == item else { continue }
+                    guard let command = item.command(for: latest), !visibleThreads([latest]).isEmpty else {
+                        removeQueued(item)
+                        continue
+                    }
+                    dismissUndo.removeValue(forKey: item.commandID)?()
+                    sendingTriage = item.commandID
+                    try await owner.rpc.dispatchTriage(command, on: socket)
+                } catch {
+                    guard await owner.rpc.connectedSocketID == socket, !Task.isCancelled else { return }
+                    undo.report([error.localizedDescription])
+                }
+                guard !Task.isCancelled, self.owner === owner else { return }
+                sendingTriage = nil
+                removeQueued(item)
+            }
+        }
     }
 
     func removeSearchResults(_ ids: Set<String>) {

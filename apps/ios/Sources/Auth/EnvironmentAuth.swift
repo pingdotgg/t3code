@@ -246,6 +246,7 @@ actor EnvironmentAuth {
         ReviewDrafts.remove(environmentID: id)
         ReviewSavedViews.remove(environmentID: id)
         SidebarTags.remove(for: id)
+        QueuedTriage.save([], for: id)
         ReadingPositions.remove(environmentID: id)
         await HomeShortcuts.update(removing: id)
         UserDefaults.standard.removeObject(forKey: "openThread/" + id)
