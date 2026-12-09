@@ -6439,6 +6439,30 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("still names the branch after 101 earlier runs left the same name behind", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        // A recurring scheduled task generates the same name on every run; each run's worktree is
+        // removed but its renamed branch, with no worktree and no commits of its own, stays behind.
+        yield* git(cwd, ["branch", "t3/run-nightly-sync"]);
+        for (let suffix = 1; suffix <= 100; suffix += 1) {
+          yield* git(cwd, ["branch", `t3/run-nightly-sync-${suffix}`]);
+        }
+        yield* git(cwd, ["checkout", "-b", "t3/5d81e54a"]);
+
+        const renamed = yield* driver.renameBranch({
+          cwd,
+          oldBranch: "t3/5d81e54a",
+          newBranch: "t3/run-nightly-sync",
+        });
+
+        assert.match(renamed.branch, /^t3\/run-nightly-sync/);
+        assert.equal(yield* git(cwd, ["branch", "--show-current"]), renamed.branch);
+      }),
+    );
+
     it.effect.each(["t3"])("flattens a generated name when parent %s blocks it", (parent) =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
