@@ -16,6 +16,7 @@ import { HttpClient } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { vi } from "vite-plus/test";
 
+import { writeForkSource } from "../fork/ForkRuntime.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { serviceLauncherLockPath } from "../serviceLauncher.ts";
 import * as BootService from "./bootService.ts";
@@ -784,6 +785,28 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       commands.length = 0;
       expect(yield* other.withStopped(Effect.sync(() => control.active))).toBe(true);
       expect(commands).toEqual([]);
+    }),
+  );
+
+  it.effect("installs a build only on a home that follows the same source", () =>
+    Effect.gen(function* () {
+      const { baseDir, commands, makeService } = yield* makeHarness();
+      const release = yield* makeService();
+      const fork = yield* makeService(undefined, `1.2.3-fork.1700000000+${"a".repeat(40)}`);
+
+      // Nothing but `t3 fork` moves a home between releases and a fork.
+      expect((yield* fork.install().pipe(Effect.flip))._tag).toBe("BootServiceSourceMismatchError");
+      yield* writeForkSource(baseDir, {
+        repository: "https://example.test/t3code",
+        branch: "main",
+      });
+      expect((yield* release.install().pipe(Effect.flip))._tag).toBe(
+        "BootServiceSourceMismatchError",
+      );
+      expect(commands.filter((command) => command.includes("t3code.service"))).toEqual([]);
+
+      yield* fork.install();
+      expect(commands).toContain("systemctl --user restart t3code.service");
     }),
   );
 

@@ -591,6 +591,7 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   readonly outputDir: string;
   readonly resourceMonitorDir: Option.Option<string>;
   readonly notarySubmissionFile: Option.Option<string>;
+  readonly hostLibraries: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -645,7 +646,7 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   });
 
   const executablePath = path.join(contentDir, executableName);
-  if (input.platform === "linux") {
+  if (input.platform === "linux" && !input.hostLibraries) {
     yield* bundleLinuxLibatomic({ repoRoot, contentDir, executablePath });
   }
   if (input.platform === "linux" && input.arch === "arm64") {
@@ -729,6 +730,12 @@ const command = Command.make(
         "macOS: submit for notarization without waiting and write the submission id here. Publish only after await-notarization succeeds.",
       ),
       Flag.optional,
+    ),
+    hostLibraries: Flag.Boolean("host-libraries").pipe(
+      Flag.withDescription(
+        "Linux: leave libatomic to the host. For an archive that only runs on the machine that built it.",
+      ),
+      Flag.withDefault(false),
     ),
   },
   (input) => buildCliArchive(input).pipe(Effect.scoped),

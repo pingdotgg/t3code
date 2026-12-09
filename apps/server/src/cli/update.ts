@@ -1,5 +1,11 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
+  displayVersion,
+  forkBuildCommitOf,
+  isForkBuildVersion,
+  shortForkCommit,
+} from "@t3tools/shared/forkBuild";
+import {
   CLI_RELEASE_BASE_URL_ENV,
   CLI_RELEASE_CHANNELS,
   cliReleaseIndexPageUrl,
@@ -36,6 +42,7 @@ import {
   isUnpublishedRelease,
   pinnedRuntimePaths,
   PinnedRuntimeInstallError,
+  type PinnedRuntimePaths,
   PinnedRuntimePreflightBlockedError,
   pinnedRuntimeVersionsDir,
   prunePinnedRuntimes,
@@ -51,10 +58,12 @@ import {
   SERVICE_LAUNCHER_PROTOCOL,
 } from "../cloud/serviceProtocol.ts";
 import { runStagedServicePreflight } from "../cloud/servicePreflight.ts";
+import * as ForkRuntime from "../fork/ForkRuntime.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { managedUpdateMirror, managedUpdateRefusal } from "../policy/managedUpdates.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
+import type * as ServerConfig from "../config.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import { hostShellWord } from "./invocation.ts";
 import { createUpdateProgress } from "./updateProgress.ts";
@@ -371,6 +380,26 @@ export const updateCommand = Command.make("update", {
     Effect.gen(function* () {
       const logLevel = yield* GlobalFlag.LogLevel;
       const config = yield* resolveCliAuthConfig(flags, logLevel);
+      const fork = yield* ForkRuntime.readForkSource(config.baseDir).pipe(
+        Effect.mapError((error) => new CliUpdateError({ reason: error.reason, cause: error })),
+      );
+      if (Option.isSome(fork)) {
+        if (Option.isSome(flags.version) || Option.isSome(flags.channel)) {
+          return yield* new CliUpdateError({
+            reason: `This T3 home follows the fork ${ForkRuntime.forkSourceLabel(fork.value)}, so \`t3 update\` takes no version or channel: it moves to the fork's newest commit. To follow T3 Code releases again, run \`t3 fork --reset\`.`,
+          });
+        }
+        return yield* runForkUpdate({
+          baseDir: config.baseDir,
+          logsDir: config.logsDir,
+          databasePath: config.dbPath,
+          serverRuntimeStatePath: config.serverRuntimeStatePath,
+          source: fork.value,
+          saveSource: false,
+          allowDowngrade: flags.allowDowngrade,
+          assumeYes: flags.yes,
+        }).pipe(Effect.provide(forkUpdateLayer(config)));
+      }
       return yield* runUpdate({
         baseDir: config.baseDir,
         logsDir: config.logsDir,
@@ -394,6 +423,159 @@ export const updateCommand = Command.make("update", {
     }),
   ),
 );
+
+/** What {@link runForkUpdate} needs beyond the command's own services. */
+export const forkUpdateLayer = (config: ServerConfig.ServerConfig["Service"]) =>
+  Layer.mergeAll(
+    CliService.layer(config),
+    ManagedPolicy.layer,
+    ForkRuntime.layer({ baseDir: config.baseDir, logsDir: config.logsDir }),
+  ).pipe(Layer.provideMerge(Layer.mergeAll(ProcessRunner.layer, FetchHttpClient.layer)));
+
+const FORK_BUILD_STAGE_LABELS: Record<ForkRuntime.ForkBuildStage, string> = {
+  fetch: "Fetching the fork...",
+  install: "Installing the fork's dependencies...",
+  build: "Building T3 Code. This takes a few minutes...",
+  validate: "Checking the new executable...",
+  cached: "Using the build already on this machine...",
+};
+
+/** The newest commit of a fork, as `t3 update` and `t3 fork` report checking for it. */
+export const resolveForkHead = Effect.fn("cli.update.resolve_fork_head")(function* (
+  source: ForkRuntime.ForkSource,
+) {
+  const forkRuntime = yield* ForkRuntime.ForkRuntime;
+  const progress = createUpdateProgress();
+  progress.status(`Checking ${ForkRuntime.forkSourceLabel(source)}...`);
+  return yield* forkRuntime.resolveHead(source).pipe(
+    Effect.ensuring(Effect.sync(progress.finish)),
+    Effect.mapError((error) => new CliUpdateError({ reason: error.reason, cause: error })),
+  );
+});
+
+/**
+ * Moves this machine to `commit` of `source` (its newest commit by default): builds it here, then
+ * switches as a release update does.
+ */
+export const runForkUpdate = Effect.fn("cli.update.run_fork")(function* (input: {
+  readonly baseDir: string;
+  readonly logsDir: string;
+  readonly databasePath: string;
+  readonly serverRuntimeStatePath: string;
+  readonly source: ForkRuntime.ForkSource;
+  /** `t3 fork <repository>` saves the source once a build of it is ready, right before the switch. */
+  readonly saveSource: boolean;
+  readonly allowDowngrade: boolean;
+  readonly assumeYes: boolean;
+  readonly commit?: string;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
+  const runner = yield* ProcessRunner.ProcessRunner;
+  const policy = yield* ManagedPolicy.ManagedPolicy;
+  const service = yield* BootService.BootService;
+  const forkRuntime = yield* ForkRuntime.ForkRuntime;
+  const failed = (error: { readonly reason: string }) =>
+    new CliUpdateError({ reason: error.reason, cause: error });
+  if (policy.document?.limits?.updates !== undefined) {
+    return yield* new CliUpdateError({
+      reason: `${policy.document.organization} manages updates on this machine, so it cannot follow a fork.`,
+    });
+  }
+
+  const label = ForkRuntime.forkSourceLabel(input.source);
+  const commit = input.commit ?? (yield* resolveForkHead(input.source));
+  const progress = createUpdateProgress();
+
+  const currentVersion = packageJson.version;
+  const currentCommit = forkBuildCommitOf(currentVersion);
+  const validate = (candidate: ForkRuntime.ForkBuild) =>
+    runStagedServicePreflight({
+      runner,
+      runtime: candidate.paths,
+      targetVersion: candidate.version,
+      databasePath: input.databasePath,
+      // The build then runs under its own launcher.
+      launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
+    });
+  const current = {
+    version: currentVersion,
+    paths: pinnedRuntimePaths(path, input.baseDir, currentVersion, platform),
+  };
+  // This t3 can come from another T3 home, whose runtime store this home does not share.
+  const currentIsHere =
+    currentCommit === commit &&
+    (yield* fs.exists(current.paths.entryPath).pipe(Effect.orElseSucceed(() => false)));
+  // What a build must be newer than: the newest fork build this home already runs.
+  const status = yield* service.status.pipe(Effect.option);
+  const serviceVersion = Option.flatMapNullishOr(status, (value) =>
+    value.installed && value.otherBaseDir === undefined ? value.installedVersion : undefined,
+  );
+  const installedFork = [currentVersion, ...Option.toArray(serviceVersion)]
+    .filter(isForkBuildVersion)
+    .toSorted(compareExactServiceVersions)
+    .at(-1);
+  // Leaving releases for a fork is a change of source, not of version order.
+  const allowDowngrade = input.allowDowngrade || installedFork === undefined;
+  const build = yield* (
+    currentIsHere
+      ? // A service on a later commit may have migrated the database past this build.
+        validate(current).pipe(
+          Effect.as(current),
+          Effect.mapError((error) =>
+            failed({
+              reason:
+                error._tag === "PinnedRuntimePreflightBlockedError"
+                  ? error.reason
+                  : `This build of ${label} could not confirm it supports this database, so t3 did not switch to it.`,
+            }),
+          ),
+        )
+      : forkRuntime
+          .prepare({
+            source: input.source,
+            commit,
+            newerThan: allowDowngrade ? undefined : installedFork,
+            onStage: (stage) => progress.status(FORK_BUILD_STAGE_LABELS[stage]),
+            validate,
+          })
+          .pipe(
+            Effect.mapError((error) =>
+              failed(error._tag === "ForkError" ? error : { reason: error.reason }),
+            ),
+          )
+  ).pipe(Effect.ensuring(Effect.sync(progress.finish)));
+
+  yield* switchRuntime({
+    baseDir: input.baseDir,
+    logsDir: input.logsDir,
+    serverRuntimeStatePath: input.serverRuntimeStatePath,
+    allowDowngrade,
+    assumeYes: input.assumeYes,
+    progress,
+    targetVersion: build.version,
+    targetLabel: `${label} ${shortForkCommit(commit)}`,
+    install: Effect.succeed(build.paths),
+    beforeSwitch: input.saveSource
+      ? ForkRuntime.writeForkSource(input.baseDir, input.source).pipe(Effect.mapError(failed))
+      : // Another `t3 fork` may have changed the source while this build ran.
+        ForkRuntime.readForkSource(input.baseDir).pipe(
+          Effect.mapError(failed),
+          Effect.filterOrFail(
+            (saved) =>
+              Option.isSome(saved) &&
+              saved.value.repository === input.source.repository &&
+              saved.value.branch === input.source.branch,
+            () =>
+              new CliUpdateError({
+                reason: `This T3 home stopped following ${label} while its build ran, so t3 did not switch to it.`,
+              }),
+          ),
+          Effect.asVoid,
+        ),
+  });
+});
 
 const findForegroundServer = Effect.fn("cli.update.find_foreground_server")(function* (input: {
   readonly serverRuntimeStatePath: string;
@@ -448,6 +630,10 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   readonly allowDowngrade: boolean;
   readonly assumeYes: boolean;
   readonly githubToken?: string | undefined;
+  /** See {@link switchRuntime}. `t3 fork --reset` stops following the fork here. */
+  readonly beforeSwitch?:
+    | Effect.Effect<void, CliUpdateError, FileSystem.FileSystem | Path.Path>
+    | undefined;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -456,7 +642,6 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   const arch = yield* HostProcess.Architecture;
   const environment = yield* HostProcess.Environment;
   const httpClient = yield* HttpClient.HttpClient;
-  const service = yield* BootService.BootService;
   const policy = yield* ManagedPolicy.ManagedPolicy;
   const mirror = managedUpdateMirror(policy.document);
   const githubToken = resolveGithubToken(input.githubToken, environment);
@@ -470,7 +655,11 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   if (refusal !== undefined) {
     return yield* new CliUpdateError({ reason: refusal });
   }
-  if (input.requestedVersion !== undefined && !isExactServiceVersion(input.requestedVersion)) {
+  if (
+    input.requestedVersion !== undefined &&
+    // A fork's build is no release, even while one is still in the runtime store.
+    (!isExactServiceVersion(input.requestedVersion) || isForkBuildVersion(input.requestedVersion))
+  ) {
     return yield* new CliUpdateError({
       reason: `'${input.requestedVersion}' is not an exact t3 version.`,
     });
@@ -517,83 +706,9 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     }
   }
 
-  const status = yield* service.status;
-  // Service names are per user, so another home's unit belongs to a different install.
-  const servesThisHome = status.installedBaseDir !== undefined && status.otherBaseDir === undefined;
-  const serviceInstalled = status.supported && status.installed && servesThisHome;
-  const foreground = yield* findForegroundServer({
-    serverRuntimeStatePath: input.serverRuntimeStatePath,
-    serviceInstalled,
-  });
-  const serviceVersion = serviceInstalled ? status.installedVersion : undefined;
-  const executableCurrent = targetVersion === currentVersion;
-  const restartPending = status.problems?.includes("restart-pending") === true;
-  const serviceCurrent =
-    !serviceInstalled ||
-    (serviceVersion === targetVersion &&
-      (executableCurrent ? status.current : (status.problems ?? []).length === 0));
-  const newestInstalled =
-    serviceVersion !== undefined && compareExactServiceVersions(serviceVersion, currentVersion) > 0
-      ? serviceVersion
-      : currentVersion;
-
-  if (executableCurrent && serviceCurrent) {
-    yield* Console.log(
-      serviceVersion !== undefined
-        ? `t3 and its background service are already on ${targetVersion} (${targetChannel}).`
-        : `t3 is already on ${targetVersion} (${targetChannel}).`,
-    );
-    return;
-  }
-  if (!input.allowDowngrade && compareExactServiceVersions(targetVersion, newestInstalled) < 0) {
-    return yield* new CliUpdateError({
-      reason: `t3@${targetVersion} is older than the installed ${newestInstalled}. Pass --allow-downgrade to install it anyway.`,
-    });
-  }
-
-  const alreadyOnDisk = yield* fs
-    .readFileString(pinnedRuntimePaths(path, input.baseDir, targetVersion, platform).sentinelPath)
-    .pipe(
-      Effect.map((sentinel) => sentinel.trim() === targetVersion),
-      Effect.orElseSucceed(() => false),
-    );
-
-  progress.heading(
-    executableCurrent && restartPending
-      ? `The background service is still running the version before ${targetVersion} (${targetChannel}).`
-      : executableCurrent
-        ? `Updating the background service ${serviceVersion ?? "(unknown version)"} -> ${targetVersion} (${targetChannel}).`
-        : alreadyOnDisk
-          ? "Switching T3 Code"
-          : "Updating T3 Code",
-    executableCurrent
-      ? ""
-      : `${currentVersion} → ${targetVersion}${targetChannel === "stable" ? "" : ` (${targetChannel})`}`,
-  );
-  let restartService = false;
-  if (serviceInstalled && !serviceCurrent) {
-    yield* Console.log(
-      "  A background service is installed for this T3 home. Restarting it interrupts anything running in it: agent turns, terminals, remote clients.",
-    );
-    if (input.assumeYes) {
-      restartService = true;
-    } else if (process.stdin.isTTY && process.stdout.isTTY) {
-      restartService = yield* Prompt.run(
-        Prompt.Confirm({
-          message: "Restart the background service once the download is verified?",
-          initial: true,
-        }),
-      ).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(false) }));
-    } else {
-      yield* Console.log(
-        "  Not a terminal, so the service keeps running its current version. Rerun with --yes to restart it now, or run `t3 service restart` later.",
-      );
-    }
-  }
-
   const releaseBaseUrl =
     mirror?.feedUrl ?? (environment[CLI_RELEASE_BASE_URL_ENV]?.trim() || undefined);
-  const runtime = yield* ensurePinnedRuntimeInstalled({
+  const install = ensurePinnedRuntimeInstalled({
     onProgress: progress.report,
     baseDir: input.baseDir,
     version: targetVersion,
@@ -676,6 +791,144 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     }),
   );
 
+  return yield* switchRuntime({
+    baseDir: input.baseDir,
+    logsDir: input.logsDir,
+    serverRuntimeStatePath: input.serverRuntimeStatePath,
+    allowDowngrade: input.allowDowngrade,
+    assumeYes: input.assumeYes,
+    progress,
+    targetVersion,
+    targetLabel: `${targetVersion} (${targetChannel})`,
+    install,
+    beforeSwitch: input.beforeSwitch,
+  });
+});
+
+/**
+ * Points this machine's `t3` and its background service at `targetVersion`. `install` puts that
+ * runtime in this home's store and checks it; releases download it, a fork has built it.
+ */
+const switchRuntime = Effect.fn("cli.update.switch_runtime")(function* (input: {
+  readonly baseDir: string;
+  readonly logsDir: string;
+  readonly serverRuntimeStatePath: string;
+  readonly allowDowngrade: boolean;
+  readonly assumeYes: boolean;
+  readonly progress: ReturnType<typeof createUpdateProgress>;
+  readonly targetVersion: string;
+  /** How messages name the target, such as `1.2.3 (nightly)`. */
+  readonly targetLabel: string;
+  readonly install: Effect.Effect<PinnedRuntimePaths, CliUpdateError>;
+  /**
+   * Runs once the target is ready and checked, right before the first change to this machine.
+   * A change of source records itself here: every failure before leaves the old source, and
+   * every failure after leaves the new one, which running the command again completes.
+   */
+  readonly beforeSwitch?:
+    | Effect.Effect<void, CliUpdateError, FileSystem.FileSystem | Path.Path>
+    | undefined;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
+  const service = yield* BootService.BootService;
+  const { progress, targetVersion, targetLabel } = input;
+  const currentVersion = packageJson.version;
+  const target = displayVersion(targetVersion);
+  const targetChannel = cliReleaseChannelOf(targetVersion);
+
+  const status = yield* service.status;
+  // Service names are per user, so another home's unit belongs to a different install.
+  const servesThisHome = status.installedBaseDir !== undefined && status.otherBaseDir === undefined;
+  const serviceInstalled = status.supported && status.installed && servesThisHome;
+  const foreground = yield* findForegroundServer({
+    serverRuntimeStatePath: input.serverRuntimeStatePath,
+    serviceInstalled,
+  });
+  const serviceVersion = serviceInstalled ? status.installedVersion : undefined;
+  const executableCurrent = targetVersion === currentVersion;
+  const restartPending = status.problems?.includes("restart-pending") === true;
+  const serviceCurrent =
+    !serviceInstalled ||
+    (serviceVersion === targetVersion &&
+      (executableCurrent ? status.current : (status.problems ?? []).length === 0));
+  // A release and a fork build have no order between them: moving from one to the other is a
+  // change of source, so only what is installed of the target's kind can make it a downgrade.
+  const newestInstalled = [
+    currentVersion,
+    ...(serviceVersion === undefined ? [] : [serviceVersion]),
+  ]
+    .filter((version) => isForkBuildVersion(version) === isForkBuildVersion(targetVersion))
+    .toSorted(compareExactServiceVersions)
+    .at(-1);
+
+  if (executableCurrent && serviceCurrent) {
+    // Nothing to switch, but a change of source still needs the target checked first.
+    if (input.beforeSwitch !== undefined) {
+      yield* input.install;
+      yield* input.beforeSwitch;
+    }
+    yield* Console.log(
+      serviceVersion !== undefined
+        ? `t3 and its background service are already on ${targetLabel}.`
+        : `t3 is already on ${targetLabel}.`,
+    );
+    return;
+  }
+  if (
+    !input.allowDowngrade &&
+    newestInstalled !== undefined &&
+    compareExactServiceVersions(targetVersion, newestInstalled) < 0
+  ) {
+    return yield* new CliUpdateError({
+      reason: `t3@${target} is older than the installed ${displayVersion(newestInstalled)}. Pass --allow-downgrade to install it anyway.`,
+    });
+  }
+
+  const alreadyOnDisk = yield* fs
+    .readFileString(pinnedRuntimePaths(path, input.baseDir, targetVersion, platform).sentinelPath)
+    .pipe(
+      Effect.map((sentinel) => sentinel.trim() === targetVersion),
+      Effect.orElseSucceed(() => false),
+    );
+
+  progress.heading(
+    executableCurrent && restartPending
+      ? `The background service is still running the version before ${targetLabel}.`
+      : executableCurrent
+        ? `Updating the background service ${serviceVersion === undefined ? "(unknown version)" : displayVersion(serviceVersion)} -> ${targetLabel}.`
+        : alreadyOnDisk
+          ? "Switching T3 Code"
+          : "Updating T3 Code",
+    executableCurrent
+      ? ""
+      : `${displayVersion(currentVersion)} → ${target}${targetChannel === "stable" ? "" : ` (${targetChannel})`}`,
+  );
+  let restartService = false;
+  if (serviceInstalled && !serviceCurrent) {
+    yield* Console.log(
+      "  A background service is installed for this T3 home. Restarting it interrupts anything running in it: agent turns, terminals, remote clients.",
+    );
+    if (input.assumeYes) {
+      restartService = true;
+    } else if (process.stdin.isTTY && process.stdout.isTTY) {
+      restartService = yield* Prompt.run(
+        Prompt.Confirm({
+          message: "Restart the background service once the download is verified?",
+          initial: true,
+        }),
+      ).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(false) }));
+    } else {
+      yield* Console.log(
+        "  Not a terminal, so the service keeps running its current version. Rerun with --yes to restart it now, or run `t3 service restart` later.",
+      );
+    }
+  }
+
+  const runtime = yield* input.install;
+  if (input.beforeSwitch !== undefined) yield* input.beforeSwitch;
+
   const launchedAs = (yield* HostProcess.IsExecutable) ? yield* resolveLauncherPath : undefined;
   const repointed = yield* repointLauncher({
     launchedAs,
@@ -706,7 +959,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       Effect.mapError(
         (error) =>
           new CliUpdateError({
-            reason: `t3@${targetVersion} is installed but the background service could not be ${restartService ? "updated" : "pointed at it"}: ${error.message}`,
+            reason: `t3@${target} is installed but the background service could not be ${restartService ? "updated" : "pointed at it"}: ${error.message}`,
           }),
       ),
     );
@@ -725,7 +978,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     });
   }
 
-  progress.success(`Installed T3 Code ${targetVersion}`);
+  progress.success(`Installed T3 Code ${target}`);
   if (Option.isSome(repointed)) {
     yield* Console.log("  Run t3 to get started.\n");
   } else {
@@ -736,12 +989,12 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   }
   if (servicePlan?.handedOff === true) {
     yield* Console.log(
-      `  Background service switching to ${targetVersion} outside this session, since this session runs inside it and disconnects when it restarts. Result: ${servicePlan.logPath}`,
+      `  Background service switching to ${target} outside this session, since this session runs inside it and disconnects when it restarts. Result: ${servicePlan.logPath}`,
     );
   } else if (servicePlan !== undefined && restartService) {
-    yield* Console.log(`  Background service restarted on ${targetVersion}`);
+    yield* Console.log(`  Background service restarted on ${target}`);
   } else if (serviceInstalled && serviceCurrent) {
-    yield* Console.log(`  Background service already on ${targetVersion}`);
+    yield* Console.log(`  Background service already on ${target}`);
   } else if (serviceInstalled) {
     // A pending restart means the service already points at serviceVersion but runs an older one.
     const running =
@@ -751,7 +1004,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
           ? `the version before ${serviceVersion}`
           : serviceVersion;
     yield* Console.log(
-      `  Background service still running ${running}. Run \`t3 service restart\` when you are ready to switch it to ${targetVersion}.`,
+      `  Background service still running ${running}. Run \`t3 service restart\` when you are ready to switch it to ${target}.`,
     );
   } else if (status.installed && status.installedBaseDir === undefined) {
     yield* Console.log(
@@ -764,7 +1017,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   }
   if (foreground !== undefined) {
     yield* Console.log(
-      `  A server started by hand is still running at ${foreground.origin} (pid ${foreground.pid}). Stop it and start it again to pick up ${targetVersion}.`,
+      `  A server started by hand is still running at ${foreground.origin} (pid ${foreground.pid}). Stop it and start it again to pick up ${target}.`,
     );
   }
 });

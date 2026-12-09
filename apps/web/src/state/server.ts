@@ -17,6 +17,7 @@ import {
 import { createServerEnvironmentAtoms } from "@t3tools/client-runtime/state/server";
 import { createOutdatedServerUpdateCommand } from "@t3tools/client-runtime/state/outdatedServerUpdate";
 import { createEnvironmentServerConfigsAtom } from "@t3tools/client-runtime/state/shell";
+import { isForkBuildVersion } from "@t3tools/shared/forkBuild";
 import { mergeWithDefaultKeybindings } from "@t3tools/shared/keybindings";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -40,6 +41,19 @@ export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRunt
 export const environmentUpdateStatesAtom = environmentAtomList(
   "web-environment-update-states",
   serverEnvironment.updateStateAtom,
+);
+/** What each fork host follows and its newest commit; null for release hosts and until one answers. */
+export const environmentForkStatusesAtom = environmentAtomList(
+  "web-environment-fork-statuses",
+  Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const version = get(serverEnvironment.configValueAtom(environmentId))?.environment
+        .serverVersion;
+      if (!isForkBuildVersion(version)) return null;
+      const status = get(serverEnvironment.forkStatus({ environmentId, input: {} }));
+      return AsyncResult.isSuccess(status) ? status.value : null;
+    }),
+  ),
 );
 export const updateOutdatedServer = createOutdatedServerUpdateCommand(connectionAtomRuntime);
 export const environmentServerConfigsAtom = createEnvironmentServerConfigsAtom({

@@ -12,7 +12,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import {
   describeUpdateCapsule,
   formatUpdateElapsed,
-  RUN_STATUS_LABELS,
+  runStatusLabel,
   resolveRestoredRetry,
   resolveUpdateRunMachineStatus,
   type UpdateEverythingMachine,
@@ -213,7 +213,7 @@ export function SidebarUpdateCapsule({
                     status === "failed" ? "text-destructive" : "text-muted-foreground",
                   )}
                 >
-                  {m(RUN_STATUS_LABELS[status])}
+                  {m(runStatusLabel(status, machine))}
                   {status !== "done" && status !== "failed" && status !== "waiting"
                     ? ` ${formatUpdateElapsed(now - machine.startedAt, m)}`
                     : ""}
