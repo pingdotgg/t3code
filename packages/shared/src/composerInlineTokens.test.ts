@@ -96,6 +96,124 @@ describe("collectComposerInlineTokens", () => {
     },
   );
 
+  it("drops trailing sentence punctuation from unquoted file mentions", () => {
+    expect(collectComposerInlineTokens("Read @AGENTS.md. Thanks")).toEqual([
+      {
+        type: "mention",
+        value: "AGENTS.md",
+        source: "@AGENTS.md",
+        start: 5,
+        end: 15,
+      },
+    ]);
+    expect(collectComposerInlineTokens("see @AGENTS.md, please")).toEqual([
+      {
+        type: "mention",
+        value: "AGENTS.md",
+        source: "@AGENTS.md",
+        start: 4,
+        end: 14,
+      },
+    ]);
+    expect(collectComposerInlineTokens("(see @AGENTS.md). Next")).toEqual([
+      {
+        type: "mention",
+        value: "AGENTS.md",
+        source: "@AGENTS.md",
+        start: 5,
+        end: 15,
+      },
+    ]);
+    expect(collectComposerInlineTokens("Check @dir/file(1). Next")).toEqual([
+      {
+        type: "mention",
+        value: "dir/file(1)",
+        source: "@dir/file(1)",
+        start: 6,
+        end: 18,
+      },
+    ]);
+    expect(collectComposerInlineTokens('Read @"AGENTS.md." Thanks')).toEqual([
+      {
+        type: "mention",
+        value: "AGENTS.md.",
+        source: '@"AGENTS.md."',
+        start: 5,
+        end: 18,
+      },
+    ]);
+    expect(collectComposerInlineTokens("Ignore @... and @expo/ui, next")).toEqual([]);
+  });
+
+  it("keeps a file link chip when sentence punctuation follows it", () => {
+    expect(collectComposerInlineTokens("Check [a.md](a.md). Thanks")).toEqual([
+      { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 6, end: 18 },
+    ]);
+    expect(collectComposerInlineTokens("(see [a.md](a.md)), next")).toEqual([
+      { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 5, end: 17 },
+    ]);
+    expect(collectComposerInlineTokens("Check [a.md](a.md).x next")).toEqual([]);
+    expect(collectComposerInlineTokens("看 [a.md](a.md)。谢谢")).toEqual([
+      { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 2, end: 14 },
+    ]);
+    expect(collectComposerInlineTokens("看（[a.md](a.md)）谢谢")).toEqual([
+      { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 2, end: 14 },
+    ]);
+  });
+
+  it("keeps raw full-width punctuation in file link paths", () => {
+    expect(collectComposerInlineTokens("[a.md](資料（[旧]/a.md) ")).toEqual([
+      {
+        type: "mention",
+        value: "資料（[旧]/a.md",
+        source: "[a.md](資料（[旧]/a.md)",
+        start: 0,
+        end: 19,
+      },
+    ]);
+    expect(collectComposerInlineTokens("[報告（~旧）.md](報告（~旧）.md) ")).toEqual([
+      {
+        type: "mention",
+        value: "報告（~旧）.md",
+        source: "[報告（~旧）.md](報告（~旧）.md)",
+        start: 0,
+        end: 22,
+      },
+    ]);
+  });
+
+  it("finds a file link after unclosed ones in full-width text", () => {
+    const unclosed = "（[a.md](aaaaaaaa".repeat(30_000);
+    expect(collectComposerInlineTokens(`${unclosed} （[b.md](b.md)）`)).toEqual([
+      {
+        type: "mention",
+        value: "b.md",
+        source: "[b.md](b.md)",
+        start: unclosed.length + 2,
+        end: unclosed.length + 14,
+      },
+    ]);
+  });
+
+  it("keeps a file link chip inside bold, italic or strikethrough markers", () => {
+    expect(collectComposerInlineTokens("Look **at [a.md](a.md)** now")).toEqual([
+      { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 10, end: 22 },
+    ]);
+    expect(collectComposerInlineTokens("*[a.md](a.md) is new* now")).toEqual([
+      { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 1, end: 13 },
+    ]);
+    expect(collectComposerInlineTokens("~~[a.md](a.md)~~ now")).toEqual([
+      { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 2, end: 14 },
+    ]);
+  });
+
+  it("keeps a file link chip wrapped in parentheses", () => {
+    expect(collectComposerInlineTokens("See ([a.md](a.md)) ")).toEqual([
+      { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 5, end: 17 },
+    ]);
+    expect(composerFileLinksToPlainText("See ([a.md](a.md))")).toBe("See (a.md)");
+  });
+
   it("leaves a context reference link alone", () => {
     expect(
       collectComposerInlineTokens("see [checkout.png](t3-context://v1/image/ctx_abc) ok"),
@@ -170,5 +288,17 @@ describe("restoreTrailingTokenSpace", () => {
       "use $ui-taste $ui-ux-pro-max ",
     );
     expect(restoreTrailingTokenSpace("look at @AGENTS.md", collect)).toBe("look at @AGENTS.md ");
+    expect(restoreTrailingTokenSpace("Review [package.json](package.json).", collect)).toBe(
+      "Review [package.json](package.json). ",
+    );
+    expect(restoreTrailingTokenSpace("Check **[a.md](a.md)**", collect)).toBe(
+      "Check **[a.md](a.md)** ",
+    );
+    expect(restoreTrailingTokenSpace("Check *[a.md](a.md)*", collect)).toBe(
+      "Check *[a.md](a.md)* ",
+    );
+    expect(restoreTrailingTokenSpace("Check ~~[a.md](a.md)~~", collect)).toBe(
+      "Check ~~[a.md](a.md)~~ ",
+    );
   });
 });

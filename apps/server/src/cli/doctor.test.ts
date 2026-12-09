@@ -12,6 +12,7 @@ import * as Path from "effect/Path";
 import { Command } from "effect/cli";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
+import * as TestConsole from "effect/testing/TestConsole";
 
 import * as BootService from "../cloud/bootService.ts";
 import { doctorCommand, runDoctor } from "./doctor.ts";
@@ -74,6 +75,47 @@ it.effect("doctor --dry-run leaves the data directory and uploads alone", () =>
       "statev2.sqlite",
     ]);
   }).pipe(Effect.provide(Layer.mergeAll(layerHost, NetService.layer))),
+);
+
+it.effect("doctor names a settings file the server rejects, and why", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-doctor-settings-" });
+    const stateDir = path.join(baseDir, "userdata");
+    const settingsPath = path.join(stateDir, "settings.json");
+    yield* fs.makeDirectory(stateDir, { recursive: true });
+    yield* fs.writeFileString(settingsPath, `{ "backgroundActivityProfile": "custom" }`);
+    yield* SqlClient.SqlClient.pipe(
+      Effect.flatMap((sql) => sql`CREATE TABLE fixture (id INTEGER)`),
+      Effect.provide(NodeSqliteClient.layer({ filename: path.join(stateDir, "statev2.sqlite") })),
+    );
+
+    yield* Command.runWith(doctorCommand, { version: "0.0.0" })([
+      "--base-dir",
+      baseDir,
+      "--dry-run",
+    ]).pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({
+            env: {
+              T3CODE_PORT: "3773",
+              T3CODE_TRACE_FILE: path.join(baseDir, "trace", "trace.ndjson"),
+            },
+          }),
+        ),
+      ),
+    );
+
+    const output = (yield* TestConsole.logLines).join("\n");
+    assert.include(output, `Settings file rejected: ${settingsPath}`);
+    assert.include(output, "backgroundActivityProfile");
+    assert.equal(
+      yield* fs.readFileString(settingsPath),
+      `{ "backgroundActivityProfile": "custom" }`,
+    );
+  }).pipe(Effect.provide(Layer.mergeAll(layerHost, NetService.layer, TestConsole.layer))),
 );
 
 it.effect(
@@ -163,5 +205,61 @@ it.effect(
         `Stop T3 Code server process ${state.pid}, which the background service did not start, before repairing the database.`,
       );
       assert.deepEqual(calls, ["pause", "resume"]);
+    }).pipe(Effect.provide(layerHost)),
+);
+
+it.effect(
+  "--fix refuses to reclaim before pausing the service when free disk space is insufficient",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-doctor-space-" });
+      const calls: string[] = [];
+      const hugeLiveBytes = 1024 ** 5;
+      const refused = yield* runDoctor(
+        {
+          dbPath: path.join(stateDir, "statev2.sqlite"),
+          serverRuntimeStatePath: path.join(stateDir, "server-runtime.json"),
+        },
+        { fix: true, dryRun: false, interactive: false },
+      ).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.mock(BootService.BootService)({
+              withStopped: (operation) =>
+                Effect.sync(() => calls.push("pause")).pipe(
+                  Effect.andThen(operation),
+                  Effect.ensuring(Effect.sync(() => calls.push("resume"))),
+                ),
+            }),
+            Layer.succeed(DatabaseMaintenance, {
+              inspect: () =>
+                Effect.succeed({
+                  databaseBytes: hugeLiveBytes,
+                  reclaimableBytes: 0,
+                  incrementalVacuumEnabled: false,
+                  legacyDatabaseBytes: null,
+                  legacyOnlyRecords: null,
+                }),
+              compact: () =>
+                Effect.sync(() => {
+                  calls.push("compact");
+                  return {
+                    beforeBytes: hugeLiveBytes,
+                    afterBytes: hugeLiveBytes,
+                    deletedEventCount: 0,
+                    deletedReceiptCount: 0,
+                  };
+                }),
+              removeLegacyDatabase: () => Effect.void,
+            }),
+          ),
+        ),
+        Effect.flip,
+      );
+      assert.equal(refused._tag, "DatabaseInsufficientSpaceError");
+      assert.include(refused.message, "of free disk space in ");
+      assert.deepEqual(calls, []);
     }).pipe(Effect.provide(layerHost)),
 );
