@@ -117,6 +117,7 @@ const backgroundGitProcesses = Semaphore.makeUnsafe(2);
 const FETCH_REMOTE_TIMEOUT_MS = Duration.toMillis(Duration.minutes(5));
 const WORKTREE_INDEX_REFRESH_TIMEOUT_MS = Duration.toMillis(Duration.minutes(5));
 const DEFAULT_MAX_OUTPUT_BYTES = 1_000_000;
+const STALE_BRANCH_CONFIG_MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
 const REF_SNAPSHOT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const OUTPUT_TRUNCATED_MARKER = "\n\n[truncated]";
 const PREPARED_COMMIT_PATCH_MAX_OUTPUT_BYTES = 49_000;
@@ -182,7 +183,7 @@ const FETCHED_OBJECTS_REPACK_FAILURE_COOLDOWN = Duration.days(1);
 const FETCHED_OBJECTS_REPACK_TIMEOUT = Duration.minutes(5);
 // Git's defaults for `gc.autoPackLimit` and `gc.auto`.
 const FETCHED_OBJECTS_PACK_LIMIT = 50;
-const FETCHED_OBJECTS_LOOSE_LIMIT = 6_700;
+export const FETCHED_OBJECTS_LOOSE_LIMIT = 6_700;
 
 const STATUS_UPSTREAM_REFRESH_FAILURE_BASE_COOLDOWN = Duration.seconds(30);
 const STATUS_UPSTREAM_REFRESH_FAILURE_MAX_COOLDOWN = Duration.minutes(15);
@@ -9783,6 +9784,142 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
   });
 
+  const removeStaleBranchConfig: GitVcsDriver.GitVcsDriver["Service"]["removeStaleBranchConfig"] =
+    Effect.fn("GitVcsDriver.removeStaleBranchConfig")(function* (input) {
+      const run = (args: ReadonlyArray<string>) =>
+        executeGit("GitVcsDriver.removeStaleBranchConfig", input.cwd, args, {
+          allowNonZeroExit: true,
+          maxOutputBytes: STALE_BRANCH_CONFIG_MAX_OUTPUT_BYTES,
+        });
+      const configFailed = (cause: PlatformError.PlatformError) =>
+        new GitCommandError({
+          operation: "GitVcsDriver.removeStaleBranchConfig",
+          command: "edit config",
+          cwd: input.cwd,
+          detail: "Could not rewrite the repository's Git config.",
+          cause,
+        });
+      const branchInUse = Effect.gen(function* () {
+        if (yield* branchExists(input.cwd, input.branch)) return true;
+        // An orphan branch checked out in a worktree has no ref until its first commit.
+        const worktrees = yield* run(["worktree", "list", "--porcelain"]);
+        return (
+          worktrees.exitCode !== 0 ||
+          worktrees.stdoutTruncated ||
+          worktrees.stdout.split("\n").includes(`branch refs/heads/${input.branch}`)
+        );
+      });
+      const sectionPattern = `^branch\\.${input.branch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.[^.]+$`;
+      return yield* withSharedConfigLock(
+        input.cwd,
+        Effect.gen(function* () {
+          const config = yield* fileSystem
+            .realPath(path.join(yield* resolveGitCommonDir(input.cwd), "config"))
+            .pipe(Effect.mapError(configFailed));
+          const { mode } = yield* fileSystem.stat(config).pipe(Effect.mapError(configFailed));
+          // Git's own config lock, so an external `git config` cannot edit the section meanwhile.
+          const lock = `${config}.lock`;
+          const scratch = path.join(
+            path.dirname(config),
+            `t3-config-edit-${yield* random.uuidV4()}`,
+          );
+          const section = run(["config", "--file", config, "-z", "--get-regexp", sectionPattern]);
+          const rewrite = Effect.fnUntraced(function* (
+            retries: number,
+            edit: Effect.Effect<boolean, GitCommandError>,
+          ) {
+            let locked = false;
+            return yield* Effect.gen(function* () {
+              const staged = yield* Effect.scoped(
+                Effect.gen(function* () {
+                  const file = yield* fileSystem.open(lock, { flag: "wx" }).pipe(
+                    Effect.retry({
+                      while: (cause) => cause.reason._tag === "AlreadyExists",
+                      times: retries,
+                      schedule: Schedule.spaced("10 millis"),
+                    }),
+                    Effect.catchIf(
+                      (cause) => cause.reason._tag === "AlreadyExists",
+                      () => Effect.succeed(null),
+                    ),
+                    Effect.mapError(configFailed),
+                  );
+                  if (file === null) return false;
+                  locked = true;
+                  yield* fileSystem.copyFile(config, scratch).pipe(Effect.mapError(configFailed));
+                  if (!(yield* edit)) return false;
+                  yield* Effect.gen(function* () {
+                    yield* file.writeAll(yield* fileSystem.readFile(scratch));
+                    yield* file.sync;
+                  }).pipe(Effect.mapError(configFailed));
+                  return true;
+                }),
+              );
+              if (!staged) return false;
+              yield* fileSystem.chmod(lock, mode & 0o7777).pipe(Effect.mapError(configFailed));
+              yield* fileSystem.rename(lock, config).pipe(Effect.mapError(configFailed));
+              locked = false;
+              return true;
+            }).pipe(
+              Effect.ensuring(
+                Effect.suspend(() =>
+                  Effect.all([
+                    fileSystem.remove(scratch, { force: true }),
+                    locked ? fileSystem.remove(lock, { force: true }) : Effect.void,
+                  ]).pipe(Effect.ignore),
+                ),
+              ),
+            );
+          });
+          const removed = yield* rewrite(
+            0,
+            Effect.gen(function* () {
+              if (yield* branchInUse) return false;
+              if ((yield* section).stdout !== input.entries.map((entry) => `${entry}\0`).join(""))
+                return false;
+              const result = yield* run([
+                "config",
+                "--file",
+                scratch,
+                "--remove-section",
+                `branch.${input.branch}`,
+              ]);
+              return result.exitCode === 0;
+            }),
+          );
+          if (!removed) return false;
+          // `git branch` and `git switch --orphan` never take the config lock, so either may have
+          // recreated the branch until the rename landed. Its section then goes back.
+          if (!(yield* branchInUse)) return true;
+          yield* rewrite(
+            24,
+            Effect.gen(function* () {
+              // A key written since the removal is the new branch's own and stays as it is.
+              const present = new Set(
+                (yield* section).stdout.split("\0").map((entry) => entry.split("\n", 1)[0]),
+              );
+              for (const entry of input.entries) {
+                const newline = entry.indexOf("\n");
+                const key = newline === -1 ? entry : entry.slice(0, newline);
+                if (present.has(key)) continue;
+                const added = yield* run([
+                  "config",
+                  "--file",
+                  scratch,
+                  "--add",
+                  key,
+                  newline === -1 ? "true" : entry.slice(newline + 1),
+                ]);
+                if (added.exitCode !== 0) return false;
+              }
+              return true;
+            }),
+          );
+          return false;
+        }),
+      );
+    });
+
   const renameBranch: GitVcsDriver.GitVcsDriver["Service"]["renameBranch"] = Effect.fn(
     "renameBranch",
   )(function* (input) {
@@ -10320,6 +10457,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     deleteLocalBranch: Effect.fnUntraced(function* (input) {
       return yield* withListRefsInvalidation(input.cwd, deleteLocalBranch(input));
     }),
+    removeStaleBranchConfig,
     renameBranch: Effect.fnUntraced(function* (input) {
       return yield* withListRefsInvalidation(input.cwd, renameBranch(input));
     }),

@@ -118,6 +118,7 @@ function setup() {
       cloudMachinesAfterDays: null,
       subagentChatsAfterDays: null,
       worktreeSubagentSettledAfterHours: null,
+      checkpointRefsSettledAfterDays: null,
     },
     projectSettingsOverrides: {},
   };
@@ -251,11 +252,14 @@ it("treats the unused worktree rule as a cleanup rule", async () => {
   expect(button).not.toBeNull();
 });
 
-it("enables Delete now when only settled subagent worktree cleanup is configured", async () => {
+it.each([
+  ["settled subagent worktree", { worktreeSubagentSettledAfterHours: 2 }],
+  ["settled checkpoint", { checkpointRefsSettledAfterDays: 30 }],
+] as const)("enables Delete now when only %s cleanup is configured", async (_, rule) => {
   setup();
   state.settings = {
     ...state.settings,
-    storageCleanup: { ...state.settings.storageCleanup, worktreeSubagentSettledAfterHours: 2 },
+    storageCleanup: { ...state.settings.storageCleanup, ...rule },
   };
   state.targets = state.targets.map((entry) => ({ ...entry, settings: state.settings }));
   await using screen = await render(panel());

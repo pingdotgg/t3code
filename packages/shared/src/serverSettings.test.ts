@@ -142,6 +142,7 @@ describe("serverSettings helpers", () => {
       cloudMachinesAfterDays: 1,
       subagentChatsAfterDays: null,
       worktreeSubagentSettledAfterHours: null,
+      checkpointRefsSettledAfterDays: null,
     });
   });
 

@@ -476,6 +476,7 @@ function CleanupSection() {
       settings.storageCleanup.browserArtifactsAfterDays !== null ||
       settings.storageCleanup.logsAfterDays !== null ||
       settings.storageCleanup.subagentChatsAfterDays !== null ||
+      settings.storageCleanup.checkpointRefsSettledAfterDays !== null ||
       enabled(resolveWorktreeCleanup(settings, null)) ||
       Object.values(settings.projectSettingsOverrides).some(
         (override) =>

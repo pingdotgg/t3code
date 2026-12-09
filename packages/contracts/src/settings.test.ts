@@ -53,6 +53,7 @@ describe("storage cleanup settings", () => {
       cloudMachinesAfterDays: 1,
       subagentChatsAfterDays: null,
       worktreeSubagentSettledAfterHours: null,
+      checkpointRefsSettledAfterDays: null,
     });
   });
 

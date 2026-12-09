@@ -1463,6 +1463,13 @@ export const StorageCleanupSettings = Schema.Struct({
   worktreeSubagentSettledAfterHours: SubagentSettledWorktreeRetentionHours.pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  /**
+   * Days an archived or settled thread may sit untouched before its checkpoints are deleted,
+   * which ends its diffs and reverts. Null keeps them while the thread exists. Machine-wide.
+   */
+  checkpointRefsSettledAfterDays: StorageRetentionDays.pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
 });
 export type StorageCleanupSettings = typeof StorageCleanupSettings.Type;
 
@@ -2289,6 +2296,7 @@ export const ServerSettingsPatch = Schema.Struct({
       cloudMachinesAfterDays: Schema.optionalKey(StorageRetentionDays),
       subagentChatsAfterDays: Schema.optionalKey(StorageRetentionDays),
       worktreeSubagentSettledAfterHours: Schema.optionalKey(SubagentSettledWorktreeRetentionHours),
+      checkpointRefsSettledAfterDays: Schema.optionalKey(StorageRetentionDays),
     }),
   ),
   worktreesDirectory: Schema.optionalKey(TrimmedString),

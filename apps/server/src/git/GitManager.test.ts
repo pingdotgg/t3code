@@ -4710,6 +4710,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           VcsDriverRegistry.layer.pipe(
             Layer.provide(VcsProjectConfig.layer),
             Layer.provide(VcsProcess.layer),
+            Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-git-registry-" })),
           ),
         );
         const handle = yield* Context.get(registry, VcsDriverRegistry.VcsDriverRegistry).resolve({

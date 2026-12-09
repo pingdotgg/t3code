@@ -6,9 +6,11 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { CheckpointRef, ThreadId, type VcsError } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Scope from "effect/Scope";
 import { describe, expect } from "vite-plus/test";
@@ -17,6 +19,7 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import { parseTurnDiffFilesFromNumstat } from "./Diffs.ts";
 import * as CheckpointStore from "./CheckpointStore.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as CheckpointShadowRepo from "../vcs/checkpointShadowRepo.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as ServerConfig from "../config.ts";
 
@@ -82,6 +85,24 @@ function git(
         : { allowNonZeroExit: options.allowNonZeroExit }),
     });
     return result.stdout.trim();
+  });
+}
+
+function checkpointGit(cwd: string, args: ReadonlyArray<string>) {
+  return Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const { checkpointReposDir } = yield* ServerConfig.ServerConfig;
+    const commonDir = yield* git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    const shadow = yield* CheckpointShadowRepo.shadowRepoFor(
+      yield* Digest.Digest,
+      yield* Path.Path,
+      checkpointReposDir,
+      yield* fileSystem.realPath(commonDir),
+    );
+    return yield* git(shadow.repoDir, [
+      ...CheckpointShadowRepo.gitDirArgs(shadow.repoDir),
+      ...args,
+    ]);
   });
 }
 
@@ -570,9 +591,9 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
           excludePaths,
         });
 
-        expect(yield* git(tmp, ["ls-tree", "-r", "--name-only", refs.toCheckpointRef])).toBe(
-          ".gitignore\nREADME.md",
-        );
+        expect(
+          yield* checkpointGit(tmp, ["ls-tree", "-r", "--name-only", refs.toCheckpointRef]),
+        ).toBe(".gitignore\nREADME.md");
         const diff = { cwd: tmp, ...refs, ignoreWhitespace: false, format: "numstat" as const };
         expect(
           parseTurnDiffFilesFromNumstat(
@@ -600,11 +621,13 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
         expect(yield* checkpointStore.resolveCleanHead(tmp)).toBe(head);
         const checkpointRef = CheckpointRef.make("refs/t3/test/clean/head");
         yield* checkpointStore.captureHeadCheckpoint({ cwd: tmp, checkpointRef, head, seenAt: 1 });
-        expect(yield* git(tmp, ["ls-tree", "-r", checkpointRef])).toBe(
+        expect(yield* checkpointGit(tmp, ["ls-tree", "-r", checkpointRef])).toBe(
           yield* git(tmp, ["ls-tree", "-r", "HEAD"]),
         );
         // HEAD is the parent and the date is when the folder was seen, as authored paths expect.
-        expect(yield* git(tmp, ["log", "-1", "--format=%P %ct", checkpointRef])).toBe(`${head} 1`);
+        expect(yield* checkpointGit(tmp, ["log", "-1", "--format=%P %ct", checkpointRef])).toBe(
+          `${head} 1`,
+        );
 
         yield* writeTextFile(NodePath.join(tmp, "untracked.txt"), "new\n");
         expect(yield* checkpointStore.resolveCleanHead(tmp)).toBeNull();

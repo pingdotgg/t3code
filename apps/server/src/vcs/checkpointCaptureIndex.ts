@@ -12,7 +12,7 @@ import * as VcsProcess from "./VcsProcess.ts";
 /**
  * Each checkpoint scope keeps the scratch index of its last capture, so the next capture's
  * `git add` trusts the stat data of files it already hashed instead of rehashing every untracked
- * or modified file. The index lives in the common Git directory, never in the worktree.
+ * or modified file.
  */
 const DIRECTORY = "t3-checkpoint-indexes";
 // Archived threads stop capturing; their indexes age out instead of waiting for a delete.
@@ -47,18 +47,17 @@ const hex = (value: string) => (Hash.string(value) >>> 0).toString(16).padStart(
 /** Names every capture index of a scope, whatever folder it captured. */
 export const scopeDirectoryPrefix = (scopeRefPrefix: string) => `${hex(scopeRefPrefix)}-`;
 
-export const storeRoot = (path: Path.Path, gitCommonDir: string) =>
-  path.join(gitCommonDir, DIRECTORY);
+export const storeRoot = (path: Path.Path, gitDir: string) => path.join(gitDir, DIRECTORY);
 
 /** Removes the capture indexes of scopes whose refs were deleted. */
 export const removeForScopes = Effect.fn("GitVcsDriver.checkpoints.removeCaptureIndexes")(
   function* (
     fileSystem: FileSystem.FileSystem,
     path: Path.Path,
-    gitCommonDir: string,
+    gitDir: string,
     scopeRefPrefixes: Iterable<string>,
   ) {
-    const root = storeRoot(path, gitCommonDir);
+    const root = storeRoot(path, gitDir);
     const prefixes = [...scopeRefPrefixes].map(scopeDirectoryPrefix);
     const entries = yield* fileSystem.readDirectory(root);
     yield* Effect.forEach(
@@ -110,13 +109,13 @@ export const make = (
   path: Path.Path,
 ) => {
   const locate = (input: {
-    readonly gitCommonDir: string;
+    readonly gitDir: string;
     readonly checkpointRef: string;
     readonly cwd: string;
   }) => {
     const scope = scopeOf(input.checkpointRef);
     const directory = path.join(
-      storeRoot(path, input.gitCommonDir),
+      storeRoot(path, input.gitDir),
       `${scopeDirectoryPrefix(scope)}${hex(input.cwd)}`,
     );
     return { scope, cwd: input.cwd, directory };
@@ -301,6 +300,7 @@ export const make = (
           meta.tree,
           input.head,
         ],
+        env: input.env,
         maxOutputBytes: LIST_MAX_OUTPUT_BYTES,
         outputMode: "error",
       });
@@ -356,6 +356,7 @@ export const make = (
           cwd: input.topLevel,
           args: ["cat-file", "--batch-check=%(objectname) %(objecttype)"],
           stdin: `${[...kept].join("\n")}\n`,
+          env: input.env,
           maxOutputBytes: kept.size * 128,
           outputMode: "error",
         });
@@ -399,6 +400,7 @@ export const make = (
       readonly head: string;
       readonly tree: string;
       readonly indexConfig: ReadonlyArray<string>;
+      readonly env: NodeJS.ProcessEnv;
     }) {
       const { directory } = input.location;
       const meta = yield* decodeMeta(
@@ -433,6 +435,7 @@ export const make = (
         ],
         // A status that refreshes the index would rewrite the timestamp its racy check reads.
         env: {
+          ...input.env,
           GIT_INDEX_FILE: path.join(directory, `index.${meta.tree}`),
           GIT_OPTIONAL_LOCKS: "0",
         },

@@ -43,9 +43,10 @@ import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 
 // `git -C <cwd> -c <config> log ...` reads as `log`.
 const gitSubcommand = (args: ReadonlyArray<string>) => {
+  const withoutGitDir = args.filter((arg) => !arg.startsWith("--git-dir="));
   let index = 0;
-  while (args[index] === "-C" || args[index] === "-c") index += 2;
-  return args[index] ?? "";
+  while (withoutGitDir[index] === "-C" || withoutGitDir[index] === "-c") index += 2;
+  return withoutGitDir[index] ?? "";
 };
 
 const layerProjectionStoreTest = Layer.mergeAll(
@@ -1700,9 +1701,8 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
               commands: (yield* thread.takeGitCommands).map(gitSubcommand),
             };
           });
-        // Turn 1 kept the scope's index, so no read-tree or ls-files rebuilds it. diff-tree
-        // lists where it differs from HEAD, cat-file checks its blobs survived gc, and the
-        // second diff-tree checks no .gitattributes changed under it.
+        // Turn 1 kept the scope's index and already copied HEAD into the shadow, so nothing
+        // rebuilds the index and nothing is packed until a commit moves HEAD.
         const snapshot = [
           "rev-parse",
           "log",
@@ -1712,14 +1712,19 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           "add",
           "write-tree",
           "diff-tree",
+          "rev-parse",
           "log",
           "commit-tree",
+          "rev-list",
+          "for-each-ref",
+          "rev-list",
+          "cat-file",
           "update-ref",
         ];
 
         assert.deepEqual(yield* capture(2, thread.write(`${root}/README.md`, "# two\n")), {
           files: ["README.md"],
-          commands: [...snapshot, "diff"],
+          commands: [...snapshot, "rev-parse", "diff", "rev-parse"],
         });
         // Nothing changed, so there is nothing to diff.
         assert.deepEqual(yield* capture(3, Effect.void), { files: [], commands: snapshot });
@@ -1736,7 +1741,10 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           committed.commands.toSorted(),
           [
             ...snapshot,
+            "pack-objects",
+            "rev-parse",
             "diff",
+            "rev-parse",
             "version",
             "rev-list",
             "diff",
