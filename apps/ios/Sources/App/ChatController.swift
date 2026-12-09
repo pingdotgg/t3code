@@ -118,7 +118,8 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
     private var bottomClearance: NSLayoutConstraint!
     private var finding = false
     private var warning: HostPressure.Kind?
-    private lazy var controls = UIStackView(arrangedSubviews: [banner, stopNotice, guest, agents, queue, goal, start, missingProject, fileRecovery, composer.view])
+    private lazy var controls = ComposerStack(rows: [banner, stopNotice, guest, agents, queue, goal, start, missingProject],
+                                              content: [fileRecovery, composer.view])
     private var controlsCenter: NSLayoutConstraint!
     private var controlsWidth: NSLayoutConstraint!
     private var preferredWidth: NSLayoutConstraint!
@@ -233,7 +234,7 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
         }, for: .touchUpInside)
         missingProject.isHidden = true
         guest.addAction(UIAction { [weak self] _ in self?.shareThread() }, for: .touchUpInside)
-        controls.axis = .vertical
+        start.isHidden = true
         controls.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(controls)
         prompts.host = self
@@ -779,6 +780,7 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
         settings?.update(next.thread, sequence: next.sequence)
         guest.display(next.thread)
         goal.update()
+        controls.includeVisibleRows()
         prompts.display(next)
         if old?.items.isEmpty != next.items.isEmpty { updateEmptyState() }
         displayTimeline()
@@ -956,6 +958,7 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
         }
         guard (banner.isHidden ? nil : banner.configuration?.title) != message else { return }
         banner.isHidden = message == nil
+        controls.includeVisibleRows()
         updateHeading()
         guard let message else { return }
         let syncing = syncingThread
@@ -992,6 +995,7 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
         stopNotice.isUserInteractionEnabled = allowed
         stopNotice.accessibilityTraits = allowed ? .button : .staticText
         stopNotice.isHidden = false
+        controls.includeVisibleRows()
     }
 
     func refreshComposer() {
@@ -1035,6 +1039,7 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
             missingProject.accessibilityValue = missingProject.configuration?.subtitle
         }
         start.isHidden = !newDraft || missing || project.isScratch(root: workspace?.catalog?.scratchWorkspaceRoot)
+        controls.includeVisibleRows()
         guard !start.isHidden else { return }
         start.isEnabled = canOperate && !composer.queuedForDelivery
         let useWorktree = workspace?.catalog?.prefersWorktree(for: project) == true

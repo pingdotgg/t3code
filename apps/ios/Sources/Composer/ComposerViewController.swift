@@ -1,5 +1,32 @@
 import UIKit
 
+// Attaching every hidden notice and attachment strip makes UIKit lay them all
+// out during each push. Insert a row on first use and let the stack hide it later.
+final class ComposerStack: UIStackView {
+    private let rows: [UIView]
+
+    init(rows: [UIView], content: [UIView]) {
+        self.rows = rows
+        super.init(frame: .zero)
+        axis = .vertical
+        content.forEach(addArrangedSubview)
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError() }
+
+    func includeVisibleRows() {
+        var index = 0
+        for row in rows {
+            if row.superview == nil {
+                guard !row.isHidden else { continue }
+                insertArrangedSubview(row, at: index)
+            }
+            index += 1
+        }
+    }
+}
+
 final class ComposerViewController: UIViewController, UITextViewDelegate {
     var onSubmit: ((DraftSubmission) async throws -> Void)?
     var onSideChat: ((ComposerSubmission) async throws -> Void)?
@@ -102,6 +129,9 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
     private let models = UIButton(type: .system)
     private let stop = UIButton(type: .system)
     private let send = UIButton(type: .system)
+    private lazy var surface = ComposerStack(rows: [existingFiles, files], content: [input])
+    private lazy var column = ComposerStack(rows: [notice, rewindNotice, freshNotice, editNotice, offlineButton],
+                                            content: [suggestions, surface])
 
     static func removeDrafts(environmentID: String) {
         for composer in live.allObjects where composer.target?.id.hasPrefix(environmentID + "/") == true {
@@ -733,8 +763,6 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         send.addAction(UIAction { [weak self] _ in self?.submit() }, for: .touchUpInside)
 
         configureInput()
-        let surface = UIStackView(arrangedSubviews: [existingFiles, files, input])
-        surface.axis = .vertical
         surface.backgroundColor = UIColor(white: 0.10, alpha: 1)
         surface.layer.borderColor = UIColor(white: 1, alpha: 0.15).cgColor
         surface.layer.borderWidth = 1
@@ -763,8 +791,6 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         let offlineHeight = offlineButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
         offlineHeight.priority = .defaultHigh
         offlineHeight.isActive = true
-        let column = UIStackView(arrangedSubviews: [notice, rewindNotice, freshNotice, editNotice, offlineButton, suggestions, surface])
-        column.axis = .vertical
         column.spacing = 4
         column.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(column)
@@ -923,7 +949,10 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
     private func error(_ message: String?) {
         notice.text = message
         notice.isHidden = message == nil
-        if let message { UIAccessibility.post(notification: .announcement, argument: message) }
+        if let message {
+            column.includeVisibleRows()
+            UIAccessibility.post(notification: .announcement, argument: message)
+        }
     }
 
     func textViewDidChange(_ textView: UITextView) {
@@ -973,6 +1002,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
             renderFiles()
             updateSend()
         }
+        surface.includeVisibleRows()
     }
 
     private func preview(_ file: ComposerAttachment) {
@@ -1249,6 +1279,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         let offline = self.offline
         let problem = offline && hasContent && !busy ? offlineProblem : nil
         updateOfflineButton(problem: problem)
+        column.includeVisibleRows()
         let canQueue = offline && draft.pendingSend == nil && draft.queue.first?.paused != true &&
             (parent as? ChatController)?.thread?.archivedAt == nil && problem == nil
         let online = enabled && draft.queue.isEmpty && (editing || (threadID == nil ? canLaunch : selection != nil))
