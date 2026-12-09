@@ -151,16 +151,15 @@ const sameIdentifier = (left: string, right: string) =>
   left.replace(/\/$/, "") === right.replace(/\/$/, "");
 
 /**
- * Whether resource metadata describes the server at `serverUrl` (RFC 9728 §3.3). Besides an exact
- * match, a resource with no query covers the server's own query options (e.g. `/mcp?read-only=true`
- * names `/mcp`), compared as raw text so no path normalization widens it. Resources carry no
- * fragment (RFC 8707 §2) and must be somewhere a token may go.
+ * Whether resource metadata describes the server at `serverUrl` (RFC 9728 §3.3): the same
+ * identifier, or the server's URL without its query options (`/mcp?read-only=true` names `/mcp`).
+ * Compared as raw text so no path normalization widens it; resources carry no fragment (RFC 8707).
  */
 const matchesProtectedResource = (named: string, serverUrl: string) => {
-  if (named.includes("#") || parseCredentialDestination(named) === undefined) return false;
+  if (named.includes("#")) return false;
   if (sameIdentifier(named, serverUrl)) return true;
   const query = serverUrl.indexOf("?");
-  return query !== -1 && !named.includes("?") && named === serverUrl.slice(0, query);
+  return query !== -1 && named === serverUrl.slice(0, query);
 };
 
 const configuredOAuth = (server: ResolvedMcpServer) =>

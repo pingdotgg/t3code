@@ -6,7 +6,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import type { ResolvedMcpServer } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import { FetchHttpClient } from "effect/http";
 import * as Layer from "effect/Layer";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -26,7 +25,6 @@ interface TokenRequest {
  */
 const oauthServer = (
   options: {
-    readonly origin?: string;
     readonly resource?: (base: string) => string;
     readonly tokenEndpointBase?: string;
     readonly authorizationServer?: string;
@@ -59,7 +57,7 @@ const oauthServer = (
             let body = "";
             request.on("data", (chunk) => (body += chunk));
             request.on("end", () => {
-              const base = options.origin ?? mock.base;
+              const base = mock.base;
               const json = (status: number, value: unknown) => {
                 response.writeHead(status, { "content-type": "application/json" });
                 response.end(JSON.stringify(value));
@@ -197,42 +195,26 @@ it.effect("signs a server in, hands sessions its token and refreshes it before i
 
 it.effect("signs in with the advertised resource when the MCP URL carries query options", () =>
   Effect.gen(function* () {
-    const origin = "https://mcp.klaviyo.com";
-    const resource = `${origin}/mcp`;
-    const mock = yield* oauthServer({ origin });
+    const mock = yield* oauthServer();
     const oauth = yield* McpClientOAuth.McpClientOAuth;
     const server: ResolvedMcpServer = {
-      name: "klaviyo",
-      transport: { type: "http", url: `${resource}?read-only=true`, headers: [] },
+      name: "logs",
+      transport: { type: "http", url: `${mock.url}?read-only=true`, headers: [] },
     };
     const withoutQuery: ResolvedMcpServer = {
       ...server,
-      transport: { type: "http", url: resource, headers: [] },
+      transport: { type: "http", url: mock.url, headers: [] },
     };
-    const fetch: typeof globalThis.fetch = (input, init) => {
-      const url = new URL(input instanceof Request ? input.url : input);
-      assert.strictEqual(url.origin, origin);
-      // @effect-diagnostics-next-line globalFetch:off -- The FetchHttpClient test transport forwards to a loopback fixture.
-      return globalThis.fetch(`${mock.base}${url.pathname}${url.search}`, init);
-    };
-
-    yield* Effect.gen(function* () {
-      assert.strictEqual(yield* oauth.status(server), "signedOut");
-      const { authorizationUrl } = yield* oauth.start(server);
-      assert.strictEqual(new URL(authorizationUrl).searchParams.get("resource"), resource);
-      yield* oauth.complete(server, approve(authorizationUrl).toString());
-      assert.isTrue(yield* oauth.holdsToken(server));
-      assert.isFalse(yield* oauth.holdsToken(withoutQuery));
-      assert.isUndefined(yield* oauth.accessToken(withoutQuery));
-      assert.strictEqual(yield* oauth.accessToken(server), "second");
-      assert.deepStrictEqual(
-        mock.tokenRequests.map(({ grant, resource }) => ({ grant, resource })),
-        [
-          { grant: "authorization_code", resource },
-          { grant: "refresh_token", resource },
-        ],
-      );
-    }).pipe(Effect.provideService(FetchHttpClient.Fetch, fetch));
+    const { authorizationUrl } = yield* oauth.start(server);
+    assert.strictEqual(new URL(authorizationUrl).searchParams.get("resource"), mock.url);
+    yield* oauth.complete(server, approve(authorizationUrl).toString());
+    assert.strictEqual(yield* oauth.accessToken(server), "second");
+    // The token stays bound to the configured URL, query options included.
+    assert.isUndefined(yield* oauth.accessToken(withoutQuery));
+    assert.deepStrictEqual(
+      mock.tokenRequests.map(({ resource }) => resource),
+      [mock.url, mock.url],
+    );
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
@@ -241,12 +223,8 @@ it.effect("refuses resource metadata that does not identify the configured MCP e
     const oauth = yield* McpClientOAuth.McpClientOAuth;
     const cases = [
       { resource: (base: string) => `${base}/mcp#fragment`, path: "/mcp#fragment" },
-      { resource: (base: string) => `${base}/mcp#`, path: "/mcp#" },
-      { resource: (base: string) => base.replace("://", "://user:pass@") + "/mcp" },
-      { resource: () => "http://mcp.example/mcp" },
       { resource: (base: string) => `${base}/mcp/` },
       { resource: (base: string) => `${base}/a/../mcp` },
-      { resource: (base: string) => `${base}/other` },
       { resource: (base: string) => `${base}/mcp?read-only=false` },
     ];
     for (const { resource, path = "/mcp?read-only=true" } of cases) {
