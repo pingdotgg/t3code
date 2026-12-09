@@ -6,7 +6,11 @@ import * as NodePath from "node:path";
 import { ThreadId } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -242,6 +246,73 @@ it.layer(NodeServices.layer)("EventNdjsonLogger", (it) => {
             .split("\n")
             .map((line) => parseLogLine(line).payload),
           ['{"id":"finished-again"}'],
+        );
+      } finally {
+        NodeFS.rmSync(tempDir, { recursive: true, force: true });
+      }
+    }),
+  );
+
+  it.effect("a Codex protocol write does not wait for another thread's log flush", () =>
+    Effect.gen(function* () {
+      const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-provider-log-"));
+      const basePath = NodePath.join(tempDir, "events.log");
+      const slowPath = ownedLogPath(basePath, "busy-claude-thread");
+      const fs = yield* FileSystem.FileSystem;
+      const slowWriteStarted = yield* Deferred.make<void>();
+      const releaseSlowWrite = yield* Deferred.make<void>();
+      // Stands in for a host whose disk is busy while one thread's file is appended.
+      const slowFs: FileSystem.FileSystem = {
+        ...fs,
+        writeFile: (path, data, options) =>
+          path === slowPath
+            ? Deferred.succeed(slowWriteStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseSlowWrite)),
+                Effect.andThen(fs.writeFile(path, data, options)),
+              )
+            : fs.writeFile(path, data, options),
+      };
+
+      try {
+        const store = yield* makeEventNdjsonLogStore(basePath, { batchWindowMs: 60_000 }).pipe(
+          Effect.provideService(FileSystem.FileSystem, slowFs),
+        );
+        const native = store.logger("native");
+        const busyThread = ThreadId.make("busy-claude-thread");
+        for (let index = 0; index < 511; index += 1) {
+          yield* native.write({ type: "assistant", index }, busyThread);
+        }
+        // The 512th buffered record flushes in the writer's fiber.
+        const flushing = yield* native
+          .write({ type: "assistant", index: 511 }, busyThread)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(slowWriteStarted);
+
+        const codexWrite = yield* native
+          .write(
+            {
+              provider: "codex",
+              protocol: "codex.app-server",
+              event: { direction: "incoming", stage: "decoded", payload: { id: 422, result: {} } },
+            },
+            ThreadId.make("codex-thread"),
+          )
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        const waited = yield* Fiber.await(codexWrite).pipe(
+          Effect.timeoutOption("1 second"),
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* TestClock.adjust("1 second");
+        const codexResult = yield* Fiber.join(waited);
+
+        yield* Deferred.succeed(releaseSlowWrite, undefined);
+        yield* Fiber.join(flushing);
+        yield* Fiber.join(codexWrite);
+        yield* store.close();
+
+        assert.isTrue(
+          Option.isSome(codexResult),
+          "the Codex stdout reader stayed blocked behind another thread's log file write",
         );
       } finally {
         NodeFS.rmSync(tempDir, { recursive: true, force: true });
