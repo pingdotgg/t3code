@@ -8,7 +8,7 @@ import { AtomRegistry } from "effect/reactivity";
 import { useEffect } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 
 type Result =
   | { _tag: "Success"; value: DeviceDetail }
@@ -91,8 +91,24 @@ function deferred() {
 }
 let controls: DeviceControls;
 const environmentId = EnvironmentId.make("environment");
-function Probe({ visible, access = null }: { visible: boolean; access?: DeviceHubAccess | null }) {
-  const next = useDeviceControls({ environmentId, device, access, visible });
+function Probe({
+  visible,
+  access = null,
+  target = device,
+  followForeground = false,
+}: {
+  visible: boolean;
+  access?: DeviceHubAccess | null;
+  target?: DeviceSummary;
+  followForeground?: boolean;
+}) {
+  const next = useDeviceControls({
+    environmentId,
+    device: target,
+    access,
+    visible,
+    followForeground,
+  });
   useEffect(() => {
     controls = next;
   }, [next]);
@@ -145,4 +161,33 @@ it("serializes rapid actions and retains confirmed settings while pending or aft
   expect(controls.detail?.settings.appearance).toBe("dark");
   expect(controls.error).toBe("Device offline");
   expect(controls.disabled).toBe(false);
+});
+
+it("rereads an Android device while following its foreground app, keeping settings on failure", async () => {
+  setup();
+  const android: DeviceSummary = { ...device, platform: "android" };
+  const withApp = (id: string): Result => {
+    const result = snapshot("light");
+    return result._tag === "Success"
+      ? { ...result, value: { ...result.value, foregroundApp: { id } } }
+      : result;
+  };
+  read.mockResolvedValueOnce(withApp("com.first"));
+  const registry = AtomRegistry.make();
+  // Installed before mounting so the poll schedules on the fake clock.
+  using _timers = fakeTimers();
+  await using _screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <Probe visible target={android} followForeground />
+    </RegistryContext.Provider>,
+  );
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(controls.foregroundApp?.id).toBe("com.first");
+  read.mockResolvedValueOnce(withApp("com.second"));
+  await act(() => vi.advanceTimersByTimeAsync(3_000));
+  expect(controls.foregroundApp?.id).toBe("com.second");
+  read.mockResolvedValueOnce({ _tag: "Failure", cause: offline });
+  await act(() => vi.advanceTimersByTimeAsync(3_000));
+  expect(controls.error).toBe("Device offline");
+  expect(controls.foregroundApp?.id).toBe("com.second");
 });
