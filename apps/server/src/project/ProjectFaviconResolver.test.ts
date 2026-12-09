@@ -275,6 +275,7 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
           commentedCwd,
           "app/root.tsx",
           `const special = /[/*]/;
+if (import.meta.env.DEV) /[/*]/.test("x");
 // { rel: "icon", href: "/old.svg" },
 export const links = () => [
   { rel: "icon", href: "/current.svg" /* primary */ },

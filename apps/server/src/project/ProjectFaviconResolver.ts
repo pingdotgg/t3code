@@ -115,6 +115,7 @@ const JS_EXPRESSION_KEYWORDS = new Set([
   "void",
   "yield",
 ]);
+const JS_STATEMENT_HEAD_KEYWORDS = new Set(["for", "if", "while", "with"]);
 // A fragment or element name; `<T,>`, `<T = X>` and `<T extends X>` open a generic arrow instead.
 const JSX_OPEN_RE = /<(?:>|[A-Za-z_$][\w$.:-]*(?![\w$.:-])(?!\s*(?:[,=]|extends\s)))/y;
 // https://html.spec.whatwg.org/multipage/parsing.html#numeric-character-reference-end-state
@@ -245,6 +246,12 @@ function maskJsComments(source: string): string {
   let keptUntil = 0;
   let index = 0;
   let expressionNext = true;
+  let lastWord: string | undefined;
+  // One entry per open `(`: whether it is a statement head such as `if (...)`, after which a
+  // statement, and so a regex, can start.
+  const statementHeads: Array<boolean> = [];
+  // A `/` that opened no regex on its line stops later ones there from rescanning the line.
+  let noRegexBefore = 0;
   const stack: Array<JsLexFrame> = [{ kind: "code", closesOnBrace: false, depth: 0 }];
   const openExpression = () => {
     stack.push({ kind: "code", closesOnBrace: true, depth: 0 });
@@ -310,17 +317,20 @@ function maskJsComments(source: string): string {
       JS_WORD_RE.lastIndex = index;
       const word = JS_WORD_RE.exec(source)?.[0];
       if (word !== undefined) {
-        expressionNext = source[index - 1] !== "." && JS_EXPRESSION_KEYWORDS.has(word);
+        lastWord = source[index - 1] === "." ? undefined : word;
+        expressionNext = lastWord !== undefined && JS_EXPRESSION_KEYWORDS.has(lastWord);
         index += word.length;
         continue;
       }
-      if (char === "/" && expressionNext) {
+      if (char === "/" && expressionNext && index >= noRegexBefore) {
         const end = regexLiteralEnd(source, index);
         if (end !== -1) {
           index = end;
           expressionNext = false;
           continue;
         }
+        const lineEnd = source.indexOf("\n", index);
+        noRegexBefore = lineEnd === -1 ? source.length : lineEnd;
       }
       JSX_OPEN_RE.lastIndex = index;
       if (char === "`") {
@@ -333,7 +343,11 @@ function maskJsComments(source: string): string {
       } else if (!/\s/.test(char)) {
         if (char === "{") frame.depth++;
         else if (char === "}" && frame.depth > 0) frame.depth--;
-        expressionNext = char !== ")" && char !== "]";
+        else if (char === "(") {
+          statementHeads.push(lastWord !== undefined && JS_STATEMENT_HEAD_KEYWORDS.has(lastWord));
+        }
+        expressionNext = char === ")" ? (statementHeads.pop() ?? false) : char !== "]";
+        lastWord = undefined;
       }
       index++;
     }
