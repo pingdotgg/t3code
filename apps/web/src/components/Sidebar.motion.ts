@@ -41,6 +41,30 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
     scrollTop = nextTop;
   };
   scroller?.addEventListener("scroll", trackScroll, { passive: true });
+  const measure = () =>
+    new Map(
+      Array.from(parent.children)
+        .filter((node): node is HTMLElement => node instanceof HTMLElement && !exiting.has(node))
+        .map((node) => [
+          node,
+          {
+            top: node.offsetTop,
+            left: node.offsetLeft,
+            width: node.offsetWidth,
+            height: node.offsetHeight,
+          },
+        ]),
+    );
+  // A resize or a row changing height moves rows without an update; animating from the offsets
+  // recorded before it would fling those rows by the whole shift.
+  const observed = new Set<HTMLElement>();
+  const ResizeObserverClass = parent.ownerDocument.defaultView?.ResizeObserver;
+  const resizeObserver = ResizeObserverClass
+    ? new ResizeObserverClass(() => {
+        if (positions !== null && !disposed) positions = measure();
+      })
+    : null;
+  resizeObserver?.observe(parent);
 
   const remainingOffset = (node: HTMLElement) => {
     const current = running.get(node);
@@ -152,19 +176,17 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
         if (missing > 0) setReleasePadding(releasePadding + missing);
         scroller.scrollTop = released.scrollTop;
       } else trimReleasePadding();
-      const next = new Map(
-        Array.from(parent.children)
-          .filter((node): node is HTMLElement => node instanceof HTMLElement && !exiting.has(node))
-          .map((node) => [
-            node,
-            {
-              top: node.offsetTop,
-              left: node.offsetLeft,
-              width: node.offsetWidth,
-              height: node.offsetHeight,
-            },
-          ]),
-      );
+      const next = measure();
+      for (const node of observed) {
+        if (next.has(node)) continue;
+        resizeObserver?.unobserve(node);
+        observed.delete(node);
+      }
+      for (const node of next.keys()) {
+        if (observed.has(node)) continue;
+        resizeObserver?.observe(node);
+        observed.add(node);
+      }
       let fadeCount = 0;
       if (positions !== null) {
         for (const [node, position] of positions) {
@@ -288,6 +310,8 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
     dispose() {
       suspend();
       scroller?.removeEventListener("scroll", trackScroll);
+      resizeObserver?.disconnect();
+      observed.clear();
       parent.style.paddingBottom = originalPaddingBottom;
       disposed = true;
     },
