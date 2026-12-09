@@ -838,6 +838,8 @@ describe("ClaudeAdapterV2 PreToolUse delete guard", () => {
       cwd: "/workspace/repo",
       workspace: { folders: [], extraRoots: ["/workspace/extra"] },
       attachmentsDir: "/workspace/attachments",
+      mcpServers: { "t3-code": { type: "http" as const, url: "http://127.0.0.1/mcp" } },
+      filesTrashAvailable: true,
       platform: "linux",
       environment: {},
     });
@@ -889,6 +891,48 @@ describe("ClaudeAdapterV2 PreToolUse delete guard", () => {
 
     // Non-delete command -> {}.
     assert.deepEqual(await invoke("Bash", "ls -la"), {});
+  });
+
+  it("omits files_trash from deny reason and asks user when filesTrashAvailable is false", async () => {
+    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "claude-opus-5-5",
+      },
+      nativeThreadId: "native-thread-delete-guard-no-trash",
+      resume: false,
+      cwd: "/workspace/repo",
+      filesTrashAvailable: false,
+      platform: "linux",
+      environment: {},
+    });
+
+    const hook = options.hooks?.PreToolUse?.[0]?.hooks[0];
+    assert.isDefined(hook);
+
+    const denied = await hook!(
+      {
+        hook_event_name: "PreToolUse",
+        tool_name: "Bash",
+        tool_input: { command: "rm -rf /tmp/x" },
+        tool_use_id: "tool-2",
+        session_id: "native-thread-delete-guard-no-trash",
+        transcript_path: "/transcript.jsonl",
+        cwd: "/workspace/repo",
+      },
+      "tool-2",
+      { signal: new AbortController().signal },
+    );
+
+    const deniedOut = "hookSpecificOutput" in denied ? denied.hookSpecificOutput : undefined;
+    assert.equal(deniedOut?.hookEventName, "PreToolUse");
+    if (deniedOut?.hookEventName === "PreToolUse") {
+      assert.equal(deniedOut.permissionDecision, "deny");
+      const reason = deniedOut.permissionDecisionReason ?? "";
+      assert.notInclude(reason, "files_trash");
+      assert.include(reason.toLowerCase(), "outside the workspace are blocked");
+      assert.include(reason.toLowerCase(), "ask the user");
+    }
   });
 });
 
