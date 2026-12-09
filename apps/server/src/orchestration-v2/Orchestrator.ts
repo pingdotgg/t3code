@@ -17278,11 +17278,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const parentRun = projection.runs.find((run) => run.id === ownership.parentRunId);
         const cohort = parentRun?.delegatedCompletion;
         // An unaccepted wake is still the cohort's delivery and is offered again as it is.
+        // Once a later wake than the one its acceptance reserved exists, this one was replaced.
+        const replacementGeneration = ownership.generation + 1;
         if (
           parentRun === undefined ||
           cohort === undefined ||
           cohort.disposition !== "open" ||
-          cohort.delivery?.messageId === message.id
+          cohort.delivery?.messageId === message.id ||
+          (cohort.nextGeneration !== replacementGeneration &&
+            cohort.delivery?.generation !== replacementGeneration)
         ) {
           continue;
         }

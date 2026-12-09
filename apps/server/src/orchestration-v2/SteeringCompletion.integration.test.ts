@@ -22,6 +22,7 @@ import {
   type ModelSelection,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
 } from "@t3tools/contracts";
 import {
   expandAssistantCitationsForProvider,
@@ -2052,6 +2053,117 @@ it.effect(
           "delivered",
           "a steer the provider never started is recorded as delivered",
         );
+        // The replacement wake runs and completes; the dropped wake must not be replaced again.
+        const replacement = after.runs.find((run) => run.id === first.runId)?.delegatedCompletion
+          ?.delivery;
+        assert.equal(replacement?.generation, 2);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("replacement-wake"),
+          threadId,
+          messageId: replacement!.messageId,
+          text: "Delegated task completed",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          delegatedCompletion: {
+            parentRunId: first.runId,
+            generation: replacement!.generation,
+            taskIds: replacement!.taskIds,
+          },
+          createdBy: "agent",
+          creationSource: "server",
+        });
+        yield* worker.drain();
+        yield* orchestrator.resumeQueuedRuns;
+        yield* worker.drain();
+        const second = started[1]!;
+        assert.equal(second.message.messageId, replacement!.messageId);
+        const completeTurn = (turn: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+          Effect.gen(function* () {
+            const providerTurnId = ProviderTurnId.make(`provider-turn:${turn.attemptId}`);
+            const now = yield* DateTime.now;
+            yield* Queue.offer(events, {
+              type: "provider_turn.updated",
+              driver,
+              providerTurn: {
+                id: providerTurnId,
+                providerThreadId: turn.providerThread.id,
+                nodeId: turn.rootNodeId,
+                runAttemptId: turn.attemptId,
+                nativeTurnRef: { driver, nativeId: `native:${turn.attemptId}`, strength: "strong" },
+                ordinal: turn.providerTurnOrdinal,
+                status: "completed",
+                startedAt: now,
+                completedAt: now,
+              },
+            });
+            yield* Queue.offer(events, {
+              type: "turn.terminal",
+              driver,
+              providerThreadId: turn.providerThread.id,
+              providerTurnId,
+              runOrdinal: turn.runOrdinal,
+              status: "completed",
+              failure: null,
+              threadDisposition: "reusable",
+            });
+          });
+        const queueMessage = (id: string) =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(id),
+            threadId,
+            messageId: MessageId.make(id),
+            text: id,
+            attachments: [],
+            modelSelection: runSelection,
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+        const runSettled = (match: (run: OrchestrationV2Run) => boolean) =>
+          orchestrator.streamDomainEvents.pipe(
+            Stream.filter((event) => event.type === "run.updated" && match(event.payload)),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped,
+          );
+        yield* queueMessage("message:after-replacement");
+        yield* queueMessage("message:sentinel");
+        const replacementDone = yield* runSettled(
+          (run) => run.id === second.runId && run.status === "completed",
+        );
+        yield* completeTurn(second);
+        yield* Fiber.join(replacementDone);
+        yield* worker.drain();
+        yield* orchestrator.resumeQueuedRuns;
+        yield* worker.drain();
+        const next = started[2]!;
+        assert.equal(next.message.messageId, MessageId.make("message:after-replacement"));
+        // Reactions run in event order, so the sentinel leaves the queue only after the reaction
+        // to the replacement settling the parent run has finished.
+        const sentinelDequeued = yield* runSettled(
+          (run) =>
+            run.userMessageId === MessageId.make("message:sentinel") && run.status !== "queued",
+        );
+        const nextDone = yield* runSettled(
+          (run) => run.id === next.runId && run.status === "completed",
+        );
+        yield* completeTurn(next);
+        yield* Fiber.join(nextDone);
+        // The worker runs the ended turn's effects before its reaction moves the queue.
+        yield* worker.drain();
+        yield* Fiber.join(sentinelDequeued);
+        const final = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(
+          final.subagents.find((task) => task.id === taskId)?.completionDelivery?.state,
+          "delivered",
+        );
+        assert.deepEqual(final.runs.find((run) => run.id === first.runId)?.delegatedCompletion, {
+          disposition: "open",
+          nextGeneration: 3,
+          delivery: null,
+        });
       }).pipe(Effect.provide(layer));
     }),
 );
