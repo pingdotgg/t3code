@@ -8,10 +8,11 @@ import {
   type SubagentShellTimingSource,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import { resolveActiveThreadRun } from "@t3tools/client-runtime/state/thread-workflows";
+import { latestUnheldRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   isOrchestrationV2WorkActive,
+  orchestrationV2RunWorkStartedAt,
   type NodeId,
-  type OrchestrationV2Run,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItemStatus,
@@ -38,19 +39,17 @@ export function projectionToTimingSource(
 ): SubagentShellTimingSource | null {
   if (projection == null) return null;
   const liveRun = resolveActiveThreadRun(projection);
-  const latestRun = projection.runs.reduce<OrchestrationV2Run | null>(
-    (best, run) => (best === null || run.ordinal >= best.ordinal ? run : best),
-    null,
-  );
+  const liveRunStartedAt = liveRun === null ? null : orchestrationV2RunWorkStartedAt(liveRun);
+  const latestRun = latestUnheldRun(projection.runs);
   return {
     status: liveRun?.status ?? latestRun?.status ?? "idle",
     activityRunStatus: liveRun?.status ?? null,
-    activityRunStartedAt: liveRun?.startedAt ?? null,
+    activityRunStartedAt: liveRunStartedAt,
     latestRunRequestedAt: latestRun?.requestedAt ?? null,
     latestRunStartedAt: latestRun?.startedAt ?? null,
     latestRunCompletedAt: latestRun?.completedAt ?? null,
     updatedAt:
-      liveRun?.startedAt ??
+      liveRunStartedAt ??
       latestRun?.completedAt ??
       latestRun?.startedAt ??
       latestRun?.requestedAt ??

@@ -18,6 +18,7 @@ import {
 } from "./ChatView.logic";
 import {
   deriveProactiveSubagentsKey,
+  projectionToTimingSource,
   reconcileProjectedSubagent,
 } from "./chat/threadSubagentsPanel.logic";
 import { NodeId } from "@t3tools/contracts";
@@ -1113,5 +1114,54 @@ describe("reconcileProjectedSubagent", () => {
     expect(reconciled?.startedAt).toBe("2026-03-29T00:00:12.000Z");
     expect(reconciled?.completedAt).toBe("2026-03-29T00:00:20.000Z");
     expect(reconciled?.result).toBeNull();
+  });
+});
+
+describe("projectionToTimingSource", () => {
+  const at = (seconds: number) =>
+    DateTime.makeUnsafe(`2026-03-29T00:00:${String(seconds).padStart(2, "0")}.000Z`);
+  const run = (
+    ordinal: number,
+    status: string,
+    times: { requested: number; started?: number; completed?: number },
+    extra: Record<string, unknown> = {},
+  ) => ({
+    id: RunId.make(`run-${ordinal}`),
+    ordinal,
+    status,
+    requestedAt: at(times.requested),
+    startedAt: times.started === undefined ? null : at(times.started),
+    completedAt: times.completed === undefined ? null : at(times.completed),
+    ...extra,
+  });
+
+  it("presents the run the thread shell would, not a held or steered-away one", () => {
+    const held = projectionToTimingSource({
+      runs: [
+        run(1, "completed", { requested: 0, started: 1, completed: 10 }),
+        run(2, "queued", { requested: 5 }, { queueHeld: true }),
+      ],
+    } as never);
+    expect(held?.status).toBe("completed");
+    expect(held?.latestRunCompletedAt).toEqual(at(10));
+
+    const steeredAway = projectionToTimingSource({
+      runs: [
+        run(1, "completed", { requested: 0, started: 1, completed: 10 }),
+        run(2, "cancelled", { requested: 5, completed: 6 }),
+      ],
+    } as never);
+    expect(steeredAway?.status).toBe("completed");
+    expect(steeredAway?.latestRunCompletedAt).toEqual(at(10));
+  });
+
+  it("times a steering restart from when its work started", () => {
+    const source = projectionToTimingSource({
+      runs: [
+        run(1, "cancelled", { requested: 0, started: 1, completed: 20 }),
+        run(2, "running", { requested: 19, started: 20 }, { workStartedAt: at(1) }),
+      ],
+    } as never);
+    expect(source?.activityRunStartedAt).toEqual(at(1));
   });
 });
