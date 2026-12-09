@@ -60,10 +60,18 @@ export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscovere
             }
           }
           const registered = yield* SubscriptionRef.get(registry.entries);
+          const listing = Option.getOrUndefined(current.membership)?.listing;
           for (const entry of current.environments.values()) {
             const status = Option.getOrNull(entry.status);
             const descriptor = status?.descriptor;
-            if (status === null || descriptor === undefined) continue;
+            // Only the relay's answer in the current listing counts, not one kept on show.
+            if (
+              status === null ||
+              descriptor === undefined ||
+              listing === undefined ||
+              entry.answeredListing !== listing
+            )
+              continue;
             const environmentId = entry.environment.environmentId;
             // A route learned through T3 Connect is another address for the relay host.
             // An independently saved route can reach a different server with the same
@@ -80,9 +88,14 @@ export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscovere
               (previous.descriptor?.orchestrationProtocolVersion ?? 1) !==
                 (descriptor.orchestrationProtocolVersion ?? 1) ||
               previous.descriptor?.serverVersion !== descriptor.serverVersion;
-            const error = orchestrationProtocolCompatibilityError(descriptor);
-            // A replayed health result must not clear a newer socket rejection.
-            if (error !== null || fresh) yield* registry.setCompatibility(environmentId, error);
+            // Each answer applies once: replayed, it must neither clear a newer socket rejection nor
+            // undo a later clear, such as a host update.
+            if (fresh) {
+              yield* registry.setCompatibility(
+                environmentId,
+                orchestrationProtocolCompatibilityError(descriptor),
+              );
+            }
             seenChecks.set(environmentId, status);
           }
         }).pipe(
@@ -131,16 +144,22 @@ export const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscovered
           if (!membership?.fresh || membership.listing !== listing || generation === undefined)
             return;
           const saved = yield* SubscriptionRef.get(registry.entries);
-          for (const { environment, answeredListing, status } of current.environments.values()) {
+          for (const {
+            environment,
+            answeredListing,
+            error,
+            status,
+          } of current.environments.values()) {
             const environmentId = environment.environmentId;
-            // A machine saved over another route gets no T3 Connect route. A host waits for a
-            // health check of this listing, and an incompatible one is saved when a later check
-            // accepts it.
+            // A machine saved over another route gets no T3 Connect route. A host waits for this
+            // listing's check: the relay's answer, or a failed check (an error row never outlives
+            // its listing), which saves it unless a kept answer says it is incompatible. An
+            // incompatible host is saved when a later check accepts it.
             const descriptor = Option.getOrUndefined(status)?.descriptor;
             if (
               saved.has(environmentId) ||
               !RelayEnvironmentDiscovery.isRelayConnectable(environment) ||
-              answeredListing !== listing ||
+              (answeredListing !== listing && Option.isNone(error)) ||
               (descriptor !== undefined &&
                 orchestrationProtocolCompatibilityError(descriptor) !== null)
             ) {

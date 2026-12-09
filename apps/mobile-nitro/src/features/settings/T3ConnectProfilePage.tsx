@@ -16,7 +16,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import type { RelayClientEnvironmentRecord, RelayHostRequest } from "@t3tools/contracts/relay";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
@@ -67,6 +67,9 @@ function useManagedRelayEnvironments() {
   const result = useAtomValue(
     accountId === null ? EMPTY_ENVIRONMENTS_ATOM : managedRelayQueries.environmentsAtom(accountId),
   );
+  useEffect(() => {
+    if (accountId !== null) managedRelayQueries.revalidateEnvironments(appAtomRegistry);
+  }, [accountId]);
   return {
     ...readManagedRelaySnapshotState(result),
     accountId,

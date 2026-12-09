@@ -36,8 +36,8 @@ const CLERK_TOKEN_EXPIRY_SKEW_MS = 5_000;
 const CLERK_TOKEN_READ_TIMEOUT_MS = 4_000;
 const CLERK_TOKEN_READ_ATTEMPTS = 3;
 const isManagedRelayRequestFailedError = Schema.is(ManagedRelay.ManagedRelayRequestFailedError);
-// Offline before any listing: the account list settles on this instead of loading forever.
-const OFFLINE_BEFORE_LISTING = new ConnectionTransientError({
+// What the account list reports while this device is offline.
+const OFFLINE = new ConnectionTransientError({
   reason: "network",
   ...translatableDetail(msg("This device is offline")),
 });
@@ -392,13 +392,6 @@ export function createManagedRelayQueryManager(
     ReadonlyArray<RelayClientEnvironmentRecord>,
     ConnectionAttemptError
   >;
-  // Built again on each mount, and read by nothing that changes, so a listing it causes does
-  // not ask again. A list younger than `staleTime` is reused, like the other relay queries.
-  const revalidateOnMountAtom = Atom.make((get) => {
-    void runAtomCommand(get.registry, options.membership.revalidate, staleTime);
-    return null;
-  }).pipe(Atom.withLabel("managed-relay:environments:revalidate"));
-
   // Discovery's membership, so the account is listed once for discovery and for this page.
   const environmentsAtom = Atom.family((accountId: string) => {
     // Health checks change discovery often; the page re-renders only when its answer changes.
@@ -411,17 +404,20 @@ export function createManagedRelayQueryManager(
         }
       | undefined;
     return Atom.make((get): EnvironmentsResult => {
-      get(revalidateOnMountAtom);
       const state = get(options.membership.stateValueAtom);
       const membership = Option.getOrUndefined(state.membership);
       const records = membership?.accountId === accountId ? membership.records : undefined;
       // Pending covers the list request, not the health checks after it.
       const waiting = state.refreshing && membership?.listing !== state.listing;
-      const error =
-        (membership === undefined || records !== undefined
+      const listError =
+        membership === undefined || records !== undefined
           ? Option.getOrUndefined(state.error)
-          : undefined) ??
-        (records === undefined && state.offline && !waiting ? OFFLINE_BEFORE_LISTING : undefined);
+          : undefined;
+      // Being offline now outranks an older failure, and settles a list that never loaded.
+      const error =
+        state.offline && !waiting && (records === undefined || listError !== undefined)
+          ? OFFLINE
+          : listError;
       const previous = last;
       if (
         previous !== undefined &&
@@ -586,6 +582,13 @@ export function createManagedRelayQueryManager(
     },
     refreshEnvironments(registry: AtomRegistry.AtomRegistry, _accountId: string): void {
       refreshMembership(registry);
+    },
+    /**
+     * Call when a screen showing the account's environments opens. Lists again only when the list
+     * is missing or older than `staleTimeMs`, sharing any list request already out.
+     */
+    revalidateEnvironments(registry: AtomRegistry.AtomRegistry): void {
+      void runAtomCommand(registry, options.membership.revalidate, staleTime);
     },
     refreshDevices(registry: AtomRegistry.AtomRegistry, accountId: string): void {
       registry.refresh(devicesAtom(accountId));

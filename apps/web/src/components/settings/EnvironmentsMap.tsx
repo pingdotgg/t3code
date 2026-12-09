@@ -259,7 +259,8 @@ function useConnectMachines() {
   // A failed listing is not an account with no machines: say so, with a way to ask again.
   const message = discovery.refreshing
     ? null
-    : discovery.offline && Option.isNone(discovery.membership)
+    : // Being offline now outranks an older failure.
+      discovery.offline && (Option.isNone(discovery.membership) || Option.isSome(discovery.error))
       ? gt`You appear to be offline.`
       : thrownErrorMessage(Option.getOrNull(discovery.error), m);
   return {

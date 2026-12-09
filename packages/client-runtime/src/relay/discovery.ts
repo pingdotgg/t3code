@@ -40,8 +40,9 @@ export interface RelayDiscoveredEnvironment {
   readonly status: Option.Option<RelayEnvironmentStatusResponse>;
   readonly error: Option.Option<ConnectionAttemptError>;
   /**
-   * The `RelayAccountMembership.listing` whose health check gave this answer. Unset for an answer
-   * kept from an earlier listing, which shows until the new check lands but decides nothing.
+   * The `RelayAccountMembership.listing` whose health check the relay answered. Unset for an
+   * answer kept from an earlier listing, or kept after a check that failed: it shows, but
+   * decides nothing.
    */
   readonly answeredListing?: number;
 }
@@ -284,9 +285,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       const environments = new Map(current.environments);
       environments.set(
         environmentId,
-        off.has(environmentId)
-          ? listedRow(environment, undefined, false)
-          : { ...answer(existing), answeredListing: listing },
+        off.has(environmentId) ? listedRow(environment, undefined, false) : answer(existing),
       );
       return { ...current, environments };
     });
@@ -298,6 +297,10 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
     clerkToken: string,
     environment: RelayClientEnvironmentRecord,
   ) {
+    // Switched off after its listing started: no request goes out.
+    if ((yield* Ref.get(switchedOff)).has(environment.environmentId)) {
+      return;
+    }
     const result = yield* relay
       .getEnvironmentStatus({
         clerkToken,
@@ -331,12 +334,16 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
         yield* clearOfflineReport(environment.environmentId);
       }
       const status = result.success;
-      yield* applyCheck(generation, listing, environment, () => checkedRow(environment, status));
+      yield* applyCheck(generation, listing, environment, () => ({
+        ...checkedRow(environment, status),
+        answeredListing: listing,
+      }));
       return;
     }
 
     yield* clearOfflineReport(environment.environmentId);
-    // A failed check keeps the last answer for this endpoint, such as an incompatible host.
+    // A failed check is no answer. It keeps the last answer for this endpoint on show, such as
+    // an incompatible host, without making it current.
     yield* applyCheck(generation, listing, environment, (existing) => ({
       environment,
       availability: "error",
@@ -373,23 +380,12 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
           : Option.some({ ...current, refreshing: shown, offline: false }),
       );
 
-      // Sign-out triggers credentials-changed refreshes and must settle to an empty list.
-      // Only session-level missing credentials are benign; relay-side auth failures must surface.
+      // Sign-out triggers credentials-changed refreshes and must settle to an empty list, and a
+      // token read while the account changed may belong to either account.
       const identity = yield* session.identity;
       const tokenResult = yield* Effect.result(session.clerkToken);
-      if (
-        tokenResult._tag === "Failure" &&
-        !(
-          tokenResult.failure._tag === "ConnectionBlockedError" &&
-          tokenResult.failure.reason === "authentication"
-        )
-      ) {
-        return yield* tokenResult.failure;
-      }
-      // A token read while the account changed may belong to either account.
       const accountId = Option.getOrUndefined(identity)?.accountId;
       if (
-        tokenResult._tag === "Failure" ||
         accountId === undefined ||
         Option.getOrUndefined(yield* session.identity)?.accountId !== accountId
       ) {
@@ -397,6 +393,10 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
           yield* SubscriptionRef.set(state, EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE);
         }
         return;
+      }
+      // The same account failing to get a token is a failed refresh: its last rows stay.
+      if (tokenResult._tag === "Failure") {
+        return yield* tokenResult.failure;
       }
       const clerkToken = tokenResult.success;
       if ((yield* Ref.get(accountGeneration)) !== generation) {
@@ -653,8 +653,15 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
             refreshing: false,
             offline: true,
           }))
-        : Ref.get(hasRefreshed).pipe(
-            Effect.flatMap((shouldRefresh) => (shouldRefresh ? refresh : Effect.void)),
+        : // The refresh runs on its own, so an offline notice during it is applied at once and a
+          // list answer that lands after it stays stale.
+          SubscriptionRef.updateSome(state, (current) =>
+            current.offline ? Option.some({ ...current, offline: false }) : Option.none(),
+          ).pipe(
+            Effect.andThen(Ref.get(hasRefreshed)),
+            Effect.flatMap((shouldRefresh) =>
+              shouldRefresh ? refresh.pipe(Effect.forkIn(scope), Effect.asVoid) : Effect.void,
+            ),
           ),
     ),
     Effect.forkScoped,

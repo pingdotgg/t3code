@@ -118,6 +118,27 @@ const BEARER_CREDENTIAL = new BearerConnectionCredential({
   token: "bearer-token",
 });
 
+/** Discovery after a listing; rows answer it unless they say which listing they answer. */
+const answeredState = (
+  rows: ReadonlyArray<
+    readonly [EnvironmentId, RelayEnvironmentDiscovery.RelayDiscoveredEnvironment]
+  >,
+  listing = 1,
+): RelayEnvironmentDiscovery.RelayEnvironmentDiscoveryState => ({
+  ...RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
+  listing,
+  membership: Option.some({
+    accountId: "account-1",
+    records: rows.map(([, row]) => row.environment),
+    listing,
+    fresh: true,
+    listedAt: 0,
+  }),
+  environments: new Map(
+    rows.map(([id, row]) => [id, { ...row, answeredListing: row.answeredListing ?? listing }]),
+  ),
+});
+
 /** A discovery row; `protocolVersion` adds a health answer with a host descriptor. */
 const discoveredRow = (
   environmentId: EnvironmentId,
@@ -796,20 +817,17 @@ describe("EnvironmentRegistry", () => {
             RelayEnvironmentDiscovery.RelayEnvironmentDiscovery.of({
               state:
                 yield* SubscriptionRef.make<RelayEnvironmentDiscovery.RelayEnvironmentDiscoveryState>(
-                  {
-                    ...RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
-                    environments: new Map([
-                      [
-                        environmentId,
-                        {
-                          environment: { environmentId, label, endpoint, linkedAt: checkedAt },
-                          availability: "online",
-                          status: Option.some(status),
-                          error: Option.none(),
-                        },
-                      ],
-                    ]),
-                  },
+                  answeredState([
+                    [
+                      environmentId,
+                      {
+                        environment: { environmentId, label, endpoint, linkedAt: checkedAt },
+                        availability: "online",
+                        status: Option.some(status),
+                        error: Option.none(),
+                      },
+                    ],
+                  ]),
                 ),
               refresh: Effect.void,
               setSwitchedOff: () => Effect.void,
@@ -826,6 +844,151 @@ describe("EnvironmentRegistry", () => {
         expect(
           (yield* SubscriptionRef.get(registry.entries)).get(environmentId)?.unsupportedReason,
         ).toBeUndefined();
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
+
+  it.effect("only this listing's answers reach a relay-only host, once each", () =>
+    Effect.gen(function* () {
+      // Which saved routes, besides the relay route, reach the check.
+      const bearerRoute = (environmentId: EnvironmentId, learned: boolean) => {
+        const host = learned ? `${environmentId}.ts.example.test` : `${environmentId}.example.test`;
+        const connectionId = `${learned ? "learned" : "bearer"}:${environmentId}`;
+        return {
+          targets: [
+            new BearerConnectionTarget({ environmentId, label: environmentId, connectionId }),
+          ],
+          profiles: [
+            new BearerConnectionProfile({
+              environmentId,
+              label: environmentId,
+              connectionId,
+              httpBaseUrl: `https://${host}/`,
+              wsBaseUrl: `wss://${host}/`,
+              ...(learned ? { learned: true, authorization: "t3-connect" as const } : {}),
+            }),
+          ],
+        };
+      };
+      const shapes: Record<
+        string,
+        (environmentId: EnvironmentId) => {
+          readonly targets: ReadonlyArray<ConnectionTarget>;
+          readonly profiles: ReadonlyArray<ConnectionProfile>;
+        }
+      > = {
+        "relay-only": () => ({ targets: [], profiles: [] }),
+        "relay-learned": (environmentId) => bearerRoute(environmentId, true),
+        "relay-bearer": (environmentId) => bearerRoute(environmentId, false),
+        "relay-bearer-ssh": (environmentId) => {
+          const bearer = bearerRoute(environmentId, false);
+          const connectionId = `ssh:${environmentId}`;
+          return {
+            targets: [
+              ...bearer.targets,
+              new SshConnectionTarget({ environmentId, label: environmentId, connectionId }),
+            ],
+            profiles: [
+              ...bearer.profiles,
+              new SshConnectionProfile({
+                environmentId,
+                label: environmentId,
+                connectionId,
+                target: SSH_TARGET,
+              }),
+            ],
+          };
+        },
+      };
+      const ids = Object.keys(shapes).flatMap((shape) =>
+        ["current", "kept"].map((answer) => EnvironmentId.make(`${shape}-${answer}`)),
+      );
+      // Rows applied last in a pass, so seeing one blocked shows the pass finished.
+      const firstLast = EnvironmentId.make("relay-only-late1");
+      const replayLast = EnvironmentId.make("relay-only-late2");
+      const routes = [...ids, firstLast, replayLast].map((environmentId) => {
+        const shape = shapes[environmentId.replace(/-(current|kept|late\d)$/, "")]!(environmentId);
+        return {
+          targets: [
+            new RelayConnectionTarget({ environmentId, label: environmentId }),
+            ...shape.targets,
+          ],
+          profiles: shape.profiles,
+        };
+      });
+      const harness = yield* makeHarness(
+        routes.flatMap((route) => route.targets),
+        routes.flatMap((route) => route.profiles),
+      );
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        const outdated = { protocolVersion: ORCHESTRATION_PROTOCOL_VERSION - 1 };
+        // Listing 2: `current` rows answered in it, `kept` rows show an answer from listing 1.
+        const rows = ids.map((environmentId) => {
+          const [, row] = discoveredRow(environmentId, outdated);
+          return [
+            environmentId,
+            { ...row, answeredListing: environmentId.endsWith("-kept") ? 1 : 2 },
+          ] as const;
+        });
+        const state = yield* SubscriptionRef.make(answeredState([], 2));
+        const publish = (
+          entries: ReadonlyArray<
+            readonly [EnvironmentId, RelayEnvironmentDiscovery.RelayDiscoveredEnvironment]
+          >,
+        ) => SubscriptionRef.set(state, answeredState(entries, 2));
+        yield* watchDiscoveredCompatibility().pipe(
+          Effect.provideService(
+            RelayEnvironmentDiscovery.RelayEnvironmentDiscovery,
+            RelayEnvironmentDiscovery.RelayEnvironmentDiscovery.of({
+              state,
+              refresh: Effect.void,
+              setSwitchedOff: () => Effect.void,
+              revalidate: () => Effect.void,
+            }),
+          ),
+          Effect.forkScoped,
+        );
+        const blockedOnce = (environmentId: EnvironmentId) =>
+          SubscriptionRef.changes(registry.entries).pipe(
+            Stream.filter((entries) => entries.get(environmentId)?.unsupportedReason !== undefined),
+            Stream.runHead,
+            Effect.map(Option.getOrThrow),
+          );
+        const blockedIds = (entries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>) =>
+          ids.filter(
+            (environmentId) => entries.get(environmentId)?.unsupportedReason !== undefined,
+          );
+
+        const lastRow = (environmentId: EnvironmentId) =>
+          [
+            environmentId,
+            { ...discoveredRow(environmentId, outdated)[1], answeredListing: 2 },
+          ] as const;
+        yield* publish([...rows, lastRow(firstLast)]);
+        const afterPass = yield* blockedOnce(firstLast);
+        expect(blockedIds(afterPass)).toEqual(["relay-only-current", "relay-learned-current"]);
+
+        // A host update clears the block; the same answer, seen again, does not block it again.
+        const updated = EnvironmentId.make("relay-only-current");
+        yield* registry.setCompatibility(updated, null);
+        yield* publish([...rows, lastRow(firstLast), lastRow(replayLast)]);
+        const afterReplay = yield* blockedOnce(replayLast);
+        expect(afterReplay.get(updated)?.unsupportedReason).toBeUndefined();
+
+        // A new answer that still rejects the host blocks it again.
+        const [, updatedRow] = discoveredRow(updated, outdated);
+        const newer = Option.map(updatedRow.status, (status) => ({
+          ...status,
+          checkedAt: "2026-09-16T00:00:00Z",
+        }));
+        yield* publish([
+          ...rows.filter(([environmentId]) => environmentId !== updated),
+          [updated, { ...updatedRow, status: newer, answeredListing: 2 }],
+          lastRow(firstLast),
+          lastRow(replayLast),
+        ]);
+        yield* blockedOnce(updated);
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
     }),
   );
@@ -852,19 +1015,16 @@ describe("EnvironmentRegistry", () => {
               RelayEnvironmentDiscovery.RelayEnvironmentDiscovery.of({
                 state:
                   yield* SubscriptionRef.make<RelayEnvironmentDiscovery.RelayEnvironmentDiscoveryState>(
-                    {
-                      ...RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
-                      environments: new Map([
-                        ...[off, on].map((environmentId) =>
-                          discoveredRow(environmentId, {
-                            protocolVersion: ORCHESTRATION_PROTOCOL_VERSION - 1,
-                          }),
-                        ),
-                        discoveredRow(accepted.environmentId, {
-                          protocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+                    answeredState([
+                      ...[off, on].map((environmentId) =>
+                        discoveredRow(environmentId, {
+                          protocolVersion: ORCHESTRATION_PROTOCOL_VERSION - 1,
                         }),
-                      ]),
-                    },
+                      ),
+                      discoveredRow(accepted.environmentId, {
+                        protocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+                      }),
+                    ]),
                   ),
                 refresh: Effect.void,
                 setSwitchedOff: () => Effect.void,
@@ -1036,6 +1196,33 @@ describe("EnvironmentRegistry", () => {
             listed([discoveredRow(kept), discoveredRow(checkedNow)]),
           );
           yield* saved(kept);
+
+          // A failed check saves the host as before, unless the answer it kept says incompatible.
+          const failed = (environmentId: EnvironmentId, protocolVersion?: number) => {
+            const [, row] = discoveredRow(
+              environmentId,
+              protocolVersion === undefined ? {} : { protocolVersion },
+            );
+            return [
+              environmentId,
+              {
+                ...row,
+                availability: "error",
+                error: Option.some(
+                  new ConnectionBlockedError({ reason: "configuration", detail: "Relay failed." }),
+                ),
+                answeredListing: listing - 1,
+              },
+            ] as const;
+          };
+          const failedIncompatible = EnvironmentId.make("environment-relay-7");
+          const failedUnknown = EnvironmentId.make("environment-relay-8");
+          yield* list(
+            failed(failedIncompatible, ORCHESTRATION_PROTOCOL_VERSION - 1),
+            failed(failedUnknown),
+          );
+          yield* saved(failedUnknown);
+          expect(yield* entry(failedIncompatible)).toBeUndefined();
 
           yield* registry.remove(first);
           yield* list(discoveredRow(first), discoveredRow(second));

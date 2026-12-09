@@ -13,6 +13,7 @@ import { Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, vi } from "vite-plus/test";
 
 import * as ManagedRelay from "./managedRelay.ts";
+import { ConnectionBlockedError } from "../connection/model.ts";
 import * as RelayEnvironmentDiscovery from "./discovery.ts";
 import {
   createManagedRelayQueryManager,
@@ -245,5 +246,19 @@ describe("environmentsAtom", () => {
       }),
     });
     expect(snapshot()).toMatchObject({ data: [environment], error: null, isPending: false });
+
+    // Offline after a failed refresh reports offline, not the older failure, and keeps the rows.
+    const loaded = registry.get(discoveryState);
+    const olderFailure = Option.some(
+      new ConnectionBlockedError({ reason: "configuration", detail: "Relay request failed." }),
+    );
+    registry.set(discoveryState, { ...loaded, error: olderFailure, offline: true });
+    expect(snapshot()).toMatchObject({
+      data: [environment],
+      error: "This device is offline",
+      isPending: false,
+    });
+    registry.set(discoveryState, { ...empty, error: olderFailure, offline: true });
+    expect(snapshot()).toMatchObject({ data: null, error: "This device is offline" });
   });
 });

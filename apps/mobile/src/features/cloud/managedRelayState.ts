@@ -12,6 +12,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { RelayClientEnvironmentRecord, RelayHostRequest } from "@t3tools/contracts/relay";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { useEffect } from "react";
 
 import * as Runtime from "../../lib/runtime";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -51,6 +52,10 @@ export function useManagedRelayEnvironments() {
     : EMPTY_ENVIRONMENTS_ATOM;
   const result = useAtomValue(atom);
   const snapshot = readManagedRelaySnapshotState(result);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- each screen showing the account list asks discovery to relist an old or missing one when it opens
+  useEffect(() => {
+    if (accountId) managedRelayQueryManager.revalidateEnvironments(appAtomRegistry);
+  }, [accountId]);
   const refresh = () => {
     if (accountId) {
       managedRelayQueryManager.refreshEnvironments(appAtomRegistry, accountId);

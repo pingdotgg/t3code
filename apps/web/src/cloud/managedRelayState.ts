@@ -25,6 +25,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { useEffect } from "react";
 
 import { runtime } from "../lib/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -144,6 +145,10 @@ export function useManagedRelayEnvironments() {
     : EMPTY_ENVIRONMENTS_ATOM;
   const result = useAtomValue(atom);
   const snapshot = readManagedRelaySnapshotState(result);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- each screen showing the account list asks discovery to relist an old or missing one when it opens
+  useEffect(() => {
+    if (accountId) managedRelayQueryManager.revalidateEnvironments(appAtomRegistry);
+  }, [accountId]);
   const refresh = () => {
     if (accountId) {
       managedRelayQueryManager.refreshEnvironments(appAtomRegistry, accountId);

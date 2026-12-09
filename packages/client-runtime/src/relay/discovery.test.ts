@@ -92,6 +92,8 @@ const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* () {
   const tokenGate = yield* Ref.make<Gate | null>(null);
   const clerkToken = yield* Ref.make<string | null>("clerk-token");
   const accountId = yield* Ref.make("account-1");
+  // The signed-in account's token reader answers null, as during a Clerk session refresh.
+  const tokenBlocked = yield* Ref.make(false);
   const wakeups = yield* SubscriptionRef.make<{
     readonly sequence: number;
     readonly reason: ConnectionWakeups.ConnectionWakeup;
@@ -172,7 +174,8 @@ const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* () {
               ),
             ),
             clerkToken: passGate(tokenGate).pipe(
-              Effect.andThen(Ref.get(clerkToken)),
+              Effect.andThen(Effect.all([Ref.get(clerkToken), Ref.get(tokenBlocked)])),
+              Effect.map(([token, blocked]) => (blocked ? null : token)),
               Effect.filterOrFail(
                 (token) => token !== null,
                 () =>
@@ -202,6 +205,7 @@ const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* () {
     layer,
     client,
     accountId,
+    tokenBlocked,
     listGate,
     tokenGate,
     listCalls,
@@ -969,115 +973,89 @@ describe("RelayEnvironmentDiscovery", () => {
         }).pipe(Effect.provide(harness.layer), Effect.scoped);
       }),
   );
-  it.effect("opening the account list lists again only when its listing is missing or old", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const staleTimeMs = 15_000;
-      yield* Effect.gen(function* () {
-        const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
-        const atoms = createRelayEnvironmentDiscoveryAtoms(
-          Atom.runtime(
-            Layer.succeed(RelayEnvironmentDiscovery.RelayEnvironmentDiscovery, discovery),
-          ),
-        );
-        // Counts the checks the list asks for, which should be one per mount.
-        let mountChecks = 0;
-        const queries = createManagedRelayQueryManager(
-          Atom.runtime(Layer.succeed(ManagedRelay.ManagedRelayClient, harness.client)),
-          {
-            membership: {
-              ...atoms,
-              revalidate: {
-                ...atoms.revalidate,
-                run: (registry, maxAgeMs) => {
-                  mountChecks += 1;
-                  return atoms.revalidate.run(registry, maxAgeMs);
+  it.effect(
+    "opening a screen with the account list lists again only when it is missing or old",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        const staleTimeMs = 15_000;
+        yield* Effect.gen(function* () {
+          const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+          const atoms = createRelayEnvironmentDiscoveryAtoms(
+            Atom.runtime(
+              Layer.succeed(RelayEnvironmentDiscovery.RelayEnvironmentDiscovery, discovery),
+            ),
+          );
+          // Counts the checks asked for, which should be one per screen opened.
+          let checks = 0;
+          const queries = createManagedRelayQueryManager(
+            Atom.runtime(Layer.succeed(ManagedRelay.ManagedRelayClient, harness.client)),
+            {
+              membership: {
+                ...atoms,
+                revalidate: {
+                  ...atoms.revalidate,
+                  run: (registry, maxAgeMs) => {
+                    checks += 1;
+                    return atoms.revalidate.run(registry, maxAgeMs);
+                  },
                 },
               },
+              staleTimeMs,
             },
-            staleTimeMs,
-          },
-        );
-        const requests = yield* Ref.get(harness.statusRequests);
-        for (const environment of environments) {
-          yield* Deferred.succeed(
-            requests.get(environment.environmentId)!,
-            status(environment, "online"),
           );
-        }
-        const environmentsAtom = queries.environmentsAtom("account-1");
-        expect(mountChecks).toBe(0);
-        // Each opening is a fresh mount; the returned effect waits for (or joins) its own check.
-        const open = Effect.acquireRelease(
-          Effect.sync(() => {
-            const registry = AtomRegistry.make();
-            registry.mount(environmentsAtom);
-            return registry;
-          }),
-          (registry) => Effect.sync(() => registry.dispose()),
-        ).pipe(
-          Effect.tap((registry) => atoms.revalidate.run(registry, staleTimeMs)),
-          Effect.scoped,
-        );
-        const listed = (listing: number) =>
-          SubscriptionRef.changes(discovery.state).pipe(
-            Stream.filter(
-              (state) =>
-                Option.getOrUndefined(state.membership)?.listing === listing && !state.refreshing,
-            ),
-            Stream.runHead,
+          const requests = yield* Ref.get(harness.statusRequests);
+          for (const environment of environments) {
+            yield* Deferred.succeed(
+              requests.get(environment.environmentId)!,
+              status(environment, "online"),
+            );
+          }
+          // Another screen, such as the tunnel meter, keeps the list shown throughout.
+          const registry = AtomRegistry.make();
+          yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+          registry.mount(queries.environmentsAtom("account-1"));
+          // Opening a screen asks for a check; waiting joins it while it still runs.
+          const open = Effect.sync(() => queries.revalidateEnvironments(registry)).pipe(
+            Effect.andThen(atoms.revalidate.run(registry, staleTimeMs)),
           );
-        yield* Effect.yieldNow;
+          const listed = (listing: number) =>
+            SubscriptionRef.changes(discovery.state).pipe(
+              Stream.filter(
+                (state) =>
+                  Option.getOrUndefined(state.membership)?.listing === listing && !state.refreshing,
+              ),
+              Stream.runHead,
+            );
+          yield* Effect.yieldNow;
+          expect(checks).toBe(0);
 
-        yield* open;
-        yield* listed(1);
-        yield* open;
-        expect(yield* Ref.get(harness.listCalls)).toBe(1);
-        expect(mountChecks).toBe(2);
+          yield* open;
+          yield* listed(1);
+          yield* open;
+          expect(yield* Ref.get(harness.listCalls)).toBe(1);
 
-        // While mounted, a list change re-renders the page without asking again.
-        yield* Effect.acquireRelease(
-          Effect.sync(() => {
-            const registry = AtomRegistry.make();
-            registry.mount(environmentsAtom);
-            return registry;
-          }),
-          (registry) => Effect.sync(() => registry.dispose()),
-        ).pipe(
-          Effect.tap((registry) =>
-            Effect.gen(function* () {
-              expect(mountChecks).toBe(3);
-              yield* Ref.set(harness.listedEnvironments, [environments[0]!]);
-              yield* discovery.refresh;
-              yield* AtomRegistry.toStream(registry, environmentsAtom).pipe(
-                Stream.filter((result) => AsyncResult.getOrElse(result, () => []).length === 1),
-                Stream.runHead,
-              );
-              expect(mountChecks).toBe(3);
-            }),
-          ),
-          Effect.scoped,
-        );
-        expect(yield* Ref.get(harness.listCalls)).toBe(2);
+          const gate = yield* makeGate;
+          yield* Ref.set(harness.listGate, gate);
+          const refreshing = yield* Effect.forkChild(discovery.refresh, {
+            startImmediately: true,
+          });
+          yield* Deferred.await(gate.entered);
+          yield* TestClock.adjust(staleTimeMs);
+          yield* open;
+          yield* Deferred.succeed(gate.release, undefined);
+          yield* Fiber.join(refreshing);
+          expect(yield* Ref.get(harness.listCalls)).toBe(2);
 
-        const gate = yield* makeGate;
-        yield* Ref.set(harness.listGate, gate);
-        const refreshing = yield* Effect.forkChild(discovery.refresh, { startImmediately: true });
-        yield* Deferred.await(gate.entered);
-        yield* TestClock.adjust(staleTimeMs);
-        yield* open;
-        yield* Deferred.succeed(gate.release, undefined);
-        yield* Fiber.join(refreshing);
-        expect(yield* Ref.get(harness.listCalls)).toBe(3);
-
-        yield* TestClock.adjust(staleTimeMs);
-        yield* open;
-        yield* listed(4);
-        expect(yield* Ref.get(harness.listCalls)).toBe(4);
-        expect(mountChecks).toBe(5);
-      }).pipe(Effect.provide(harness.layer), Effect.scoped);
-    }),
+          yield* TestClock.adjust(staleTimeMs);
+          yield* open;
+          yield* listed(3);
+          expect(yield* Ref.get(harness.listCalls)).toBe(3);
+          expect(checks).toBe(4);
+        }).pipe(Effect.provide(harness.layer), Effect.scoped);
+      }),
   );
+
   it.effect("a row switched off again while its token is read gets no check", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
@@ -1264,6 +1242,149 @@ describe("RelayEnvironmentDiscovery", () => {
           Effect.map(Option.getOrThrow),
         );
         expect(Option.getOrThrow(back.membership).listing).toBe(3);
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
+  it.effect("a token the signed-in account cannot get keeps its rows, as a failed refresh", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      yield* Effect.gen(function* () {
+        const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+        const requests = yield* Ref.get(harness.statusRequests);
+        for (const environment of environments) {
+          yield* Deferred.succeed(
+            requests.get(environment.environmentId)!,
+            status(environment, "online"),
+          );
+        }
+        yield* Effect.yieldNow;
+        yield* discovery.refresh;
+        const listed = yield* SubscriptionRef.get(discovery.state);
+
+        yield* Ref.set(harness.tokenBlocked, true);
+        // A background check stays quiet; an explicit refresh shows the failure.
+        yield* harness.wake("application-active");
+        const quiet = yield* SubscriptionRef.changes(discovery.state).pipe(
+          Stream.filter((state) => Option.getOrUndefined(state.membership)?.fresh === false),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+        );
+        expect(quiet.environments).toEqual(listed.environments);
+        expect(Option.isNone(quiet.error)).toBe(true);
+        yield* discovery.refresh;
+        const failed = yield* SubscriptionRef.get(discovery.state);
+        expect(failed.environments).toEqual(listed.environments);
+        expect(Option.isSome(failed.error)).toBe(true);
+        expect(
+          RelayEnvironmentDiscovery.relayEnvironmentRegistration(failed, "environment-missing"),
+        ).toBe("unknown");
+
+        // Signing out still settles to an empty list.
+        yield* Ref.set(harness.clerkToken, null);
+        yield* discovery.refresh;
+        const signedOut = yield* SubscriptionRef.get(discovery.state);
+        expect(signedOut.environments.size).toBe(0);
+        expect(Option.isNone(signedOut.membership)).toBe(true);
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
+
+  it.effect("connectivity is applied while a refresh runs", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      yield* Effect.gen(function* () {
+        const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+        const requests = yield* Ref.get(harness.statusRequests);
+        for (const environment of environments) {
+          yield* Deferred.succeed(
+            requests.get(environment.environmentId)!,
+            status(environment, "online"),
+          );
+        }
+        yield* Effect.yieldNow;
+        yield* discovery.refresh;
+        const settled = (
+          check: (state: RelayEnvironmentDiscovery.RelayEnvironmentDiscoveryState) => boolean,
+        ) =>
+          SubscriptionRef.changes(discovery.state).pipe(
+            Stream.filter(check),
+            Stream.runHead,
+            Effect.map(Option.getOrThrow),
+          );
+
+        // Offline, then online again while a listing reads its token: back online clears
+        // `offline` at once, and that listing is fresh.
+        const tokenGate = yield* makeGate;
+        yield* Ref.set(harness.tokenGate, tokenGate);
+        const listing = yield* Effect.forkChild(discovery.refresh, { startImmediately: true });
+        yield* Deferred.await(tokenGate.entered);
+        yield* SubscriptionRef.set(harness.networkStatus, "offline");
+        yield* settled((state) => state.offline);
+        yield* SubscriptionRef.set(harness.networkStatus, "online");
+        yield* settled((state) => !state.offline);
+        yield* Deferred.succeed(tokenGate.release, undefined);
+        yield* Fiber.join(listing);
+        const online = yield* settled(
+          (state) => !state.refreshing && Option.getOrUndefined(state.membership)?.fresh === true,
+        );
+        expect(online.offline).toBe(false);
+
+        // Offline while the reconnect refresh's list request is out: applied at once, so the
+        // answer that lands next stays stale.
+        yield* SubscriptionRef.set(harness.networkStatus, "offline");
+        yield* settled((state) => state.offline);
+        const listGate = yield* makeGate;
+        yield* Ref.set(harness.listGate, listGate);
+        yield* SubscriptionRef.set(harness.networkStatus, "online");
+        yield* Deferred.await(listGate.entered);
+        yield* SubscriptionRef.set(harness.networkStatus, "offline");
+        yield* settled((state) => state.offline);
+        const listedBefore = yield* Ref.get(harness.listCalls);
+        yield* Deferred.succeed(listGate.release, undefined);
+        const answered = yield* settled(
+          (state) =>
+            Option.getOrUndefined(state.membership)?.listing === listedBefore && !state.refreshing,
+        );
+        expect(answered.offline).toBe(true);
+        expect(Option.getOrThrow(answered.membership).fresh).toBe(false);
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
+
+  it.effect("a failed check is no answer, though the row keeps its last one on show", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const host = environments[0]!;
+      yield* Ref.set(harness.listedEnvironments, [host]);
+      yield* Effect.gen(function* () {
+        const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+        const requests = yield* Ref.get(harness.statusRequests);
+        yield* Deferred.succeed(requests.get(host.environmentId)!, status(host, "online"));
+        yield* Effect.yieldNow;
+        yield* discovery.refresh;
+        const answered = (yield* SubscriptionRef.get(discovery.state)).environments.get(
+          host.environmentId,
+        )!;
+        expect(answered.answeredListing).toBe(1);
+
+        const failing = yield* Deferred.make<
+          RelayEnvironmentStatusResponse,
+          ManagedRelay.ManagedRelayClientError
+        >();
+        yield* Deferred.fail(
+          failing,
+          new ManagedRelay.ManagedRelayRequestFailedError({
+            action: "get relay environment status",
+            cause: new Error("Relay request failed."),
+          }),
+        );
+        yield* Ref.set(harness.statusRequests, new Map([[host.environmentId, failing]]));
+        yield* discovery.refresh;
+        const row = (yield* SubscriptionRef.get(discovery.state)).environments.get(
+          host.environmentId,
+        )!;
+        expect(row).toMatchObject({ availability: "error", status: answered.status });
+        expect(row.answeredListing).toBeUndefined();
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
     }),
   );
