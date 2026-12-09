@@ -27,11 +27,8 @@ import {
 } from "../ui/sidebar";
 import { beginLayoutContentDrag } from "../../layout/layoutDrag";
 import { useOpenLayoutPage } from "../../layout/pageNavigation";
-import {
-  WORKSPACE_PAGE_REGISTRY,
-  WORKSPACE_TAB_PAGE_KINDS,
-  type WorkspaceTabPageKind,
-} from "../../layout/pageRegistry";
+import { WORKSPACE_PAGE_REGISTRY } from "../../layout/pageRegistry";
+import { WORKSPACE_TAB_PAGE_KINDS, type WorkspaceTabPageKind } from "../../layout/pageRoutes";
 import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarHeaderIconButton } from "./SidebarThreadHeader";

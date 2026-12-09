@@ -48,7 +48,7 @@ import {
   isLayoutTabSelected,
   readSelectedLayoutTabIds,
 } from "./paneTabSelection";
-import type { WorkspaceTabPageKind } from "./pageRegistry";
+import type { WorkspaceTabPageKind } from "./pageRoutes";
 import { keepLayoutPreviewFileTab, requestLayoutSurfacePlacement } from "./surfaceSync";
 
 export type LayoutDragSurface =

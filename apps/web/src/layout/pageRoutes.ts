@@ -8,16 +8,16 @@ import { ISSUES_PANEL_REF, PULL_REQUESTS_PANEL_REF } from "../rightPanelStore";
 import type { LayoutPageKind } from "./layoutModel";
 
 interface WorkspacePageRouteCommon {
-  path: string;
   defaultHref: () => string;
 }
 
-interface WorkspaceModalPageRoute extends WorkspacePageRouteCommon {
+export interface WorkspaceModalPageRoute extends WorkspacePageRouteCommon {
   opensAs: "modal";
 }
 
-interface WorkspaceTabPageRoute extends WorkspacePageRouteCommon {
+export interface WorkspaceTabPageRoute extends WorkspacePageRouteCommon {
   opensAs: "tab";
+  path: string;
   closedViewRef: ScopedThreadRef;
   keepsPaneParam: boolean;
 }
@@ -27,12 +27,10 @@ type WorkspacePageRouteDescriptor = WorkspaceModalPageRoute | WorkspaceTabPageRo
 export const WORKSPACE_PAGE_ROUTES = {
   settings: {
     opensAs: "modal",
-    path: "/settings",
     defaultHref: () => "/settings/general",
   },
   usage: {
     opensAs: "modal",
-    path: "/usage",
     defaultHref: () => "/usage",
   },
   "pull-requests": {

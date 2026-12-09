@@ -61,11 +61,8 @@ import { useLayoutPane } from "./layoutPaneContext";
 import { handlePaneTabClick, useIsLayoutTabSelected } from "./paneTabSelection";
 import { canCloseLayoutTab, selectLayoutWayBack } from "./layoutModel";
 import { useOpenLayoutPage } from "./pageNavigation";
-import {
-  WORKSPACE_PAGE_REGISTRY,
-  WORKSPACE_TAB_PAGE_KINDS,
-  type WorkspaceTabPageKind,
-} from "./pageRegistry";
+import { WORKSPACE_PAGE_REGISTRY } from "./pageRegistry";
+import { WORKSPACE_TAB_PAGE_KINDS, type WorkspaceTabPageKind } from "./pageRoutes";
 import { runInNewLayoutTab, useLayoutStore } from "./layoutStore";
 import {
   LAYOUT_TAB_ICON_CLASS,

@@ -1,4 +1,3 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
 import { msg, type Msg } from "gt-react";
 import { ChartNoAxesColumnIcon, SettingsIcon, WorkflowIcon } from "lucide-react";
 import { lazy, type ComponentType, type LazyExoticComponent } from "react";
@@ -8,31 +7,24 @@ import { PullRequestGlyph } from "../components/pullRequest/pullRequestIcons";
 import type { LayoutPageKind } from "./layoutModel";
 import {
   WORKSPACE_PAGE_ROUTES,
-  WORKSPACE_TAB_PAGE_KINDS,
-  type WorkspaceTabPageKind,
+  type WorkspaceModalPageRoute,
+  type WorkspaceTabPageRoute,
 } from "./pageRoutes";
 
 type WorkspacePageIcon = ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
 
 interface WorkspacePageCommon {
-  path: string;
-  defaultHref: () => string;
   label: string | Msg;
   openLabel: string | Msg;
   Icon: WorkspacePageIcon;
   searchTerms: readonly string[];
 }
 
-interface WorkspaceModalPage extends WorkspacePageCommon {
-  opensAs: "modal";
-}
+interface WorkspaceModalPage extends WorkspacePageCommon, WorkspaceModalPageRoute {}
 
-interface WorkspaceTabPage extends WorkspacePageCommon {
-  opensAs: "tab";
+interface WorkspaceTabPage extends WorkspacePageCommon, WorkspaceTabPageRoute {
   Page: LazyExoticComponent<ComponentType>;
   launcherLabel: string | Msg;
-  closedViewRef: ScopedThreadRef;
-  keepsPaneParam: boolean;
 }
 
 export type WorkspacePageDescriptor = WorkspaceModalPage | WorkspaceTabPage;
@@ -92,8 +84,6 @@ export const WORKSPACE_PAGE_REGISTRY = {
     ),
   },
 } as const satisfies Record<LayoutPageKind, WorkspacePageDescriptor>;
-
-export { WORKSPACE_TAB_PAGE_KINDS, type WorkspaceTabPageKind };
 
 export function workspacePage(kind: LayoutPageKind): WorkspacePageDescriptor {
   return WORKSPACE_PAGE_REGISTRY[kind];
