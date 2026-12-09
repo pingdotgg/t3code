@@ -16,6 +16,20 @@ describe("getThreadErrorBannerMessage", () => {
 
     expect(getThreadErrorBannerMessage(error)).toBe(message);
   });
+
+  it("extracts a clean headline from wrapped gateway API errors and embedded JSON errors", () => {
+    const gatewayError =
+      'API Error: 503 auth_unavailable: no auth available (providers=claude, model=claude-fable-5-2; last upstream error: token: [REDACTED] "error_description": "Refresh token: [REDACTED]; check Claude auth/key session and cooldown state via /v0/management/auth-files. This is a server-side issue, usually temporary — try again in a moment. If it persists, check your inference gateway (100.126.231.125:8317).';
+    expect(getThreadErrorBannerMessage(gatewayError)).toBe(
+      "API Error: 503 auth_unavailable: no auth available",
+    );
+
+    const embeddedJson =
+      'API Error: 503 [claude/claude-opus-5-5] [429]: {"type":"error","error":{"type":"rate_limit_error","message":"Please try again later."}} (reset after 10m).';
+    expect(getThreadErrorBannerMessage(embeddedJson)).toBe(
+      "API Error 503: Please try again later. (reset after 10m).",
+    );
+  });
 });
 
 describe("ThreadErrorBanner", () => {

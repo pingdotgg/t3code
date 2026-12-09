@@ -16,6 +16,7 @@ import { useTheme } from "./theme.ts";
 interface NativeProps extends SharedViewProps {
   statusTitle?: string;
   statusProgress?: boolean;
+  statusSymbol?: string;
   statusColor?: string;
   statusIconColor?: string;
   searchPlaceholder?: string;
@@ -82,6 +83,9 @@ const NativeNavigationBar = registerView("NavigationBarItems", () => new Navigat
   statusProgress: (view, value) => {
     view.statusProgress = value ?? false;
   },
+  statusSymbol: (view, value) => {
+    view.statusSymbol = value ?? "";
+  },
   statusColor: (view, value) => {
     view.statusColor = value ?? "";
   },
@@ -141,11 +145,13 @@ export function NavigationBar(props: {
     };
     /**
      * apps/mobile's workspace connection status, shown in the title's place (fading in when it
-     * appears); `progress` shows a spinner instead of the offline symbol.
+     * appears); `progress` shows a spinner instead of the offline symbol, and `syncing` shows
+     * the label in the accent color with a sync symbol.
      */
     readonly status?: {
       readonly label: string;
       readonly progress: boolean;
+      readonly syncing: boolean;
       readonly onPress: () => void;
     };
   };
@@ -281,8 +287,9 @@ export function NavigationBar(props: {
         title?.status === undefined || title.status.label === "" ? undefined : title.status.label
       }
       statusProgress={title?.status?.progress ?? false}
-      statusColor={theme.muted}
-      statusIconColor={theme.iconMuted}
+      statusSymbol={title?.status?.syncing ? "arrow.triangle.2.circlepath" : ""}
+      statusColor={title?.status?.syncing ? theme.primaryText : theme.muted}
+      statusIconColor={title?.status?.syncing ? theme.primaryText : theme.iconMuted}
       ref={(view) => {
         if (view === null) return;
         view.setOnSearchTextChanged(onSearch);

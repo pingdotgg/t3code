@@ -18,6 +18,7 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { alertReadAloudError } from "./ReadAloudButton";
@@ -89,7 +90,8 @@ function ReadAloudBarControls(props: {
     void savePreferences({ readAloud: { ...settings, speed } });
     void readAloudController.setSpeed(speed)?.then(reportError);
   };
-  const speedLabel = gt`${{ speed: settings.speed }}×`;
+  const speedFormat = new Intl.NumberFormat(useFormattingLocale());
+  const speedLabel = gt`${{ speed: speedFormat.format(settings.speed) }}×`;
 
   return (
     <ComposerSurface animateLayout={false} style={BAR_SHAPE}>
@@ -156,11 +158,11 @@ function ReadAloudBarControls(props: {
         <Menu
           accessible
           accessibilityRole="button"
-          accessibilityLabel={gt`Playback speed: ${{ speed: settings.speed }}×`}
+          accessibilityLabel={gt`Playback speed: ${{ speed: speedFormat.format(settings.speed) }}×`}
           title={gt`Playback speed`}
           actions={READ_ALOUD_SPEEDS.map((speed) => ({
             id: String(speed),
-            title: gt`${{ speed }}×`,
+            title: gt`${{ speed: speedFormat.format(speed) }}×`,
             state: speed === settings.speed ? ("on" as const) : ("off" as const),
           }))}
           onPressAction={({ nativeEvent }) => changeSpeed(Number(nativeEvent.event))}

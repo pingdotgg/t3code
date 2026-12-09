@@ -31,6 +31,7 @@ import {
 } from "./MarkdownFileLink.logic";
 import { reportMarkdownActionFailure } from "./markdownActionFailure";
 import { WorkspaceEntryTooltip } from "./WorkspaceEntryIcon";
+import { focusedClipboard } from "../../threadPopoutStore";
 
 interface MarkdownFileLinkProps {
   environmentId: EnvironmentId | null;
@@ -42,6 +43,8 @@ interface MarkdownFileLinkProps {
   panelPath: string | null;
   line?: number | undefined;
   label: string;
+  /** Whether read aloud says this chip's file, rather than passing over it. */
+  spoken: boolean;
   copyMarkdown: string;
   theme: "light" | "dark";
   threadRef?: ScopedThreadRef | undefined;
@@ -70,6 +73,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   panelPath,
   line,
   label,
+  spoken,
   copyMarkdown,
   theme,
   threadRef,
@@ -217,7 +221,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   const handleCopy = (resolveValue: () => Promise<string>, title: string) => {
     const failureTitle =
       title === "Relative path" ? gt`Failed to copy relative path` : gt`Failed to copy full path`;
-    if (typeof window === "undefined" || !navigator.clipboard?.writeText) {
+    if (typeof window === "undefined" || !focusedClipboard()?.writeText) {
       toastManager.add(
         stackedThreadToast({
           type: "error",
@@ -231,13 +235,13 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
     const value = resolveValue().then((text) => formatFilePathForClipboard(text, targetPath));
     // Start the write before workspace lookup finishes so Safari retains the user gesture.
     const write =
-      typeof navigator.clipboard.write === "function" && typeof ClipboardItem !== "undefined"
-        ? navigator.clipboard.write([
+      typeof focusedClipboard().write === "function" && typeof ClipboardItem !== "undefined"
+        ? focusedClipboard().write([
             new ClipboardItem({
               "text/plain": value.then((text) => new Blob([text], { type: "text/plain" })),
             }),
           ])
-        : value.then((text) => navigator.clipboard.writeText(text));
+        : value.then((text) => focusedClipboard().writeText(text));
     void Promise.all([write, value]).catch((error) => {
       reportMarkdownActionFailure(
         { operation: "copy-file-path", target: targetPath, copyTarget: title },
@@ -381,6 +385,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       render={<a href={href} {...(layoutDragThreadRef ? { draggable: false } : {})} />}
       className={MARKDOWN_FILE_LINK_CLASS_NAME}
       data-markdown-copy={copyMarkdown}
+      data-spoken-file={spoken ? "" : undefined}
       onClick={(event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -430,6 +435,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       aria-haspopup="menu"
       className={cn(MARKDOWN_FILE_LINK_CLASS_NAME, "select-text")}
       data-markdown-copy={copyMarkdown}
+      data-spoken-file={spoken ? "" : undefined}
       onClick={handleContextMenu}
       onContextMenu={handleContextMenu}
       onKeyDown={openContextMenuFromKeyboard}
@@ -469,6 +475,7 @@ function areMarkdownFileLinkPropsEqual(
     previous.panelPath === next.panelPath &&
     previous.line === next.line &&
     previous.label === next.label &&
+    previous.spoken === next.spoken &&
     previous.copyMarkdown === next.copyMarkdown &&
     previous.theme === next.theme &&
     previous.threadRef === next.threadRef &&

@@ -74,6 +74,11 @@ function CommitFileRows({
               type="button"
               className="flex min-w-0 flex-1 text-left enabled:cursor-pointer"
               aria-label={gt`Open ${{ path: file.path }}`}
+              aria-description={
+                isExcluded
+                  ? undefined
+                  : gt`${{ additions: file.insertions }} additions, ${{ deletions: file.deletions }} deletions`
+              }
               disabled={!canOpenFiles}
               onClick={() => onOpenFile(file.path)}
             >
@@ -90,16 +95,22 @@ function CommitFileRows({
                 )}
               </span>
             </button>
-            <span
-              className={cn(
-                "shrink-0 font-mono text-meta tabular-nums",
-                isExcluded ? "text-dim-foreground" : "text-muted-foreground",
-              )}
-            >
-              {file.insertions > 0 ? `+${formatDiffCount(file.insertions)}` : ""}
-              {file.insertions > 0 && file.deletions > 0 ? " " : ""}
-              {file.deletions > 0 ? `−${formatDiffCount(file.deletions)}` : ""}
-            </span>
+            {file.insertions > 0 || file.deletions > 0 ? (
+              <span
+                role="group"
+                aria-label={gt`${{ additions: file.insertions }} additions, ${{ deletions: file.deletions }} deletions`}
+                className={cn(
+                  "shrink-0 font-mono text-meta tabular-nums",
+                  isExcluded ? "text-dim-foreground" : "text-muted-foreground",
+                )}
+              >
+                <span aria-hidden="true">
+                  {file.insertions > 0 ? `+${formatDiffCount(file.insertions)}` : ""}
+                  {file.insertions > 0 && file.deletions > 0 ? " " : ""}
+                  {file.deletions > 0 ? `−${formatDiffCount(file.deletions)}` : ""}
+                </span>
+              </span>
+            ) : null}
           </div>
         );
       })}

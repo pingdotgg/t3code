@@ -13,9 +13,23 @@ export interface WorkflowsSearch extends WorkflowPaneState {
   readonly detail?: "run";
 }
 
+const PARAM_MAX = 200;
+const paramGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 const sliceParam = (value: unknown) => {
   if (typeof value !== "string") return undefined;
-  const sliced = value.slice(0, splitsSurrogatePair(value, 200) ? 199 : 200);
+  let sliced = value;
+  if (value.length > PARAM_MAX) {
+    let end = 0;
+    for (const { index, segment } of paramGraphemes.segment(value)) {
+      if (index + segment.length > PARAM_MAX) break;
+      end = index + segment.length;
+    }
+    if (end === 0) {
+      end = splitsSurrogatePair(value, PARAM_MAX) ? PARAM_MAX - 1 : PARAM_MAX;
+    }
+    sliced = value.slice(0, end);
+  }
   return sliced.trim() ? sliced : undefined;
 };
 
