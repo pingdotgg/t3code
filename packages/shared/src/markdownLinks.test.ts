@@ -37,7 +37,7 @@ describe("inlineCodeFilePathCandidate", () => {
     // regression: #37740 absolute paths with spaces are files, commands are not
     ["/Users/me/Path Test/notes with spaces.md", "/Users/me/Path Test/notes with spaces.md"],
     ["cd /tmp && ls", null],
-    ["~\\.agents\\AGENTS.md", "~/.agents/AGENTS.md"],
+    ["~\\@work\\notes.md", "~/@work/notes.md"],
     ["~\\$235/mo", null],
     ["\\$0.50", null],
   ])("distinguishes file paths from code and hostnames in %s", (source, candidate) => {
@@ -51,6 +51,7 @@ describe("parseMarkdownFileLink", () => {
     ["app/routes/posts.$postId.tsx", "app/routes/posts.$postId.tsx"],
     ["app/(marketing)/page.tsx:12", "app/(marketing)/page.tsx"],
     ["pages/posts/%5Bid%5D.tsx", "pages/posts/[id].tsx"],
+    ["~\\@work\\notes.md", "~/@work/notes.md"],
   ])("recognizes %s as a file", (href, path) => {
     expect(parseMarkdownFileLink(href)?.path).toBe(path);
   });
@@ -244,6 +245,6 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
 
   it("ignores escaped currency after ~\\ while keeping Windows home paths", () => {
     expect(INLINE_CODE_FILE_LINK_REGEX.test("~\\$235/mo")).toBe(false);
-    expect(INLINE_CODE_FILE_LINK_REGEX.test("~\\.agents\\AGENTS.md")).toBe(true);
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("~\\@work\\notes.md")).toBe(true);
   });
 });
