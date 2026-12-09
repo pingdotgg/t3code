@@ -56,10 +56,10 @@ export function IssueCommentComposer(props: {
   return (
     <CommentComposerSurface
       input={input}
-      placeholder={m(msg`Leave a comment`)}
+      placeholder={props.blocked ?? m(msg`Leave a comment`)}
       draft={body}
       sending={posting}
-      error={props.blocked ?? error}
+      error={error}
       bottomInset={props.bottomInset}
       canSend={canSend}
       onSend={() => void send()}
