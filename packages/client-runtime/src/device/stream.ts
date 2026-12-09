@@ -761,6 +761,11 @@ export function createDeviceStreamClient(
           return;
         }
       }
+      // Simlock routes this path for as long as the lease lives, so a 404 means it ended.
+      if (serveSimOnly && response.status === 404) {
+        await response.body?.cancel();
+        return fail(resolve(msg("This device is no longer available. Open it again to continue.")));
+      }
       if (target.panelId && [400, 404, 405, 410].includes(response.status)) {
         await response.body?.cancel();
         setStatus(
