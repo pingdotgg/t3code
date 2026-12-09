@@ -139,6 +139,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       args,
       allowNonZeroExit: true,
       timeoutMs: null,
+      maxOutputBytes: MAX_LIST_BYTES,
       ...(env ? { env } : {}),
     }).pipe(
       Effect.map((result) => (result.exitCode === 0 ? result.stdout : null)),

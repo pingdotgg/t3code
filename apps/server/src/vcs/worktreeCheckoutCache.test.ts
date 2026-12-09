@@ -561,6 +561,30 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect("moves a cached checkout to a commit whose list of changes passes 1 MB", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup();
+      yield* fixture.build(yield* fixture.create("base", "main", false));
+      const folder = `${"x".repeat(200)}/${"y".repeat(200)}`;
+      const files = Array.from(
+        { length: 1800 },
+        (_, index) => `${folder}/${index}-${"z".repeat(200)}`,
+      );
+      assert.isAbove(
+        files.reduce((bytes, file) => bytes + Buffer.byteLength(`A\0${file}\0`), 0),
+        1024 * 1024,
+      );
+      NodeFS.mkdirSync(NodePath.join(fixture.repo, folder), { recursive: true });
+      for (const file of files) NodeFS.writeFileSync(NodePath.join(fixture.repo, file), "");
+      sh(fixture.repo, ["add", "-A"]);
+      sh(fixture.repo, ["commit", "-qm", "long paths"]);
+
+      const fast = yield* fixture.create("fast");
+      assert.isFalse(fixture.checkedOutWithGit("fast"));
+      assert.equal(sh(fast, ["status", "--porcelain"]), "");
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("runs the post-checkout hook as git worktree add would", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();

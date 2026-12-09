@@ -47,6 +47,7 @@ import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import {
   makeGitVcsDriverCore,
   PATCH_RENDER_PREFIX_ARGS,
+  readGitIndexIdentity,
   splitNullSeparatedGitStdoutPaths,
 } from "./GitVcsDriverCore.ts";
 import * as CheckoutCloner from "./CheckoutCloner.ts";
@@ -1278,22 +1279,17 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     GIT_COMMITTER_EMAIL: "t3code@users.noreply.github.com",
   };
 
-  // Index files known to hold no assume-unchanged or skip-worktree entry, by their stat. Setting
-  // either flag rewrites the index, so a matching stat spares the scan that looks for them.
-  const unflaggedIndexes = new Map<string, string>();
+  const unflaggedIndexIdentityByCwd = new Map<string, string>();
+  const indexIdentityOf = (cwd: string) => readGitIndexIdentity(cwd, path);
 
   // Status hides edits to assume-unchanged and skip-worktree entries; a capture reads them.
   const hasFlaggedIndexEntries = Effect.fn("GitVcsDriver.hasFlaggedIndexEntries")(function* (
     cwd: string,
   ) {
-    // A linked worktree keeps its index elsewhere; it is scanned every time.
-    const indexStat = yield* fileSystem.stat(path.join(cwd, ".git", "index")).pipe(
-      Effect.map((info) =>
-        Option.isSome(info.mtime) ? `${info.mtime.value.getTime()}:${info.size}` : null,
-      ),
-      Effect.orElseSucceed(() => null),
-    );
-    if (indexStat !== null && unflaggedIndexes.get(cwd) === indexStat) return false;
+    const indexIdentity = yield* indexIdentityOf(cwd);
+    if (indexIdentity !== null && unflaggedIndexIdentityByCwd.get(cwd) === indexIdentity) {
+      return false;
+    }
     let flagged = false;
     let recordStart = true;
     yield* vcsProcess.run({
@@ -1318,8 +1314,13 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         }
       },
     });
-    if (flagged) unflaggedIndexes.delete(cwd);
-    else if (indexStat !== null) unflaggedIndexes.set(cwd, indexStat);
+    if (flagged) {
+      unflaggedIndexIdentityByCwd.delete(cwd);
+    } else if (indexIdentity !== null && (yield* indexIdentityOf(cwd)) === indexIdentity) {
+      unflaggedIndexIdentityByCwd.set(cwd, indexIdentity);
+    } else {
+      unflaggedIndexIdentityByCwd.delete(cwd);
+    }
     return flagged;
   });
   const captureIndexes = CheckpointCaptureIndex.make(execute, fileSystem, path);

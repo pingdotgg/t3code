@@ -65,6 +65,7 @@ import {
 } from "./VcsProcess.ts";
 import { makeWorktreeCheckoutCache } from "./worktreeCheckoutCache.ts";
 import { removeLinkedWorktree, WORKTREE_REMOVE_TIMEOUT_MS } from "./worktreeRemoval.ts";
+import { parseGitfileTarget } from "../project/worktreeContainer.ts";
 import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
 import {
   parseRemoteNames,
@@ -10340,3 +10341,120 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     listWorktreePaths,
   });
 });
+
+const OPEN_READ_NONBLOCK = NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NONBLOCK ?? 0);
+const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+const decodeGitMetadataUtf8 = (bytes: Uint8Array): string | null => {
+  if (bytes.includes(0)) return null;
+  try {
+    return STRICT_UTF8.decode(bytes);
+  } catch {
+    return null;
+  }
+};
+
+const joinRawPath = (base: string, tail: string, sep: string) =>
+  base.endsWith(sep) || base.endsWith("/") ? `${base}${tail}` : `${base}${sep}${tail}`;
+
+const readExact = async (
+  handle: NodeFS.promises.FileHandle,
+  length: number,
+  position: number,
+): Promise<Buffer | null> => {
+  const buf = Buffer.allocUnsafe(length);
+  let offset = 0;
+  while (offset < length) {
+    const { bytesRead } = await handle.read(buf, offset, length - offset, position + offset);
+    if (bytesRead === 0) return null;
+    offset += bytesRead;
+  }
+  return buf;
+};
+
+const readSmallRegularFile = async (filePath: string, maxBytes: number): Promise<Buffer | null> => {
+  const handle = await NodeFS.promises.open(filePath, OPEN_READ_NONBLOCK);
+  try {
+    const st = await handle.stat({ bigint: true });
+    if (!st.isFile() || st.size > BigInt(maxBytes)) return null;
+    const len = Number(st.size);
+    if (len === 0) return Buffer.alloc(0);
+    return await readExact(handle, len, 0);
+  } finally {
+    await handle.close();
+  }
+};
+
+const isDirectoryPath = async (dirPath: string): Promise<boolean> => {
+  try {
+    return (await NodeFS.promises.stat(dirPath)).isDirectory();
+  } catch {
+    return false;
+  }
+};
+
+const pathExists = async (targetPath: string): Promise<boolean> => {
+  try {
+    await NodeFS.promises.lstat(targetPath);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const isRealGitDir = async (dir: string, sep: string): Promise<boolean> => {
+  if (await pathExists(joinRawPath(dir, "commondir", sep))) return false;
+  const headBytes = await readSmallRegularFile(joinRawPath(dir, "HEAD", sep), 4096);
+  if (headBytes === null) return false;
+  const headText = decodeGitMetadataUtf8(headBytes);
+  if (headText === null) return false;
+  const head = headText.replace(/[\r\n]+$/u, "");
+  if (head.includes("\n") || head.includes("\r")) return false;
+  const validHead =
+    /^ref:[ \t]*refs\//u.test(head) || /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/iu.test(head);
+  if (!validHead) return false;
+  if (!(await isDirectoryPath(joinRawPath(dir, "objects", sep)))) return false;
+  return await isDirectoryPath(joinRawPath(dir, "refs", sep));
+};
+
+export const readGitIndexIdentity = (cwd: string, path: Path.Path): Effect.Effect<string | null> =>
+  Effect.promise(async () => {
+    try {
+      const sep = path.sep;
+      const dotGit = joinRawPath(cwd, ".git", sep);
+      const dotGitStat = await NodeFS.promises.stat(dotGit);
+      let gitDir: string | undefined;
+      if (dotGitStat.isDirectory()) {
+        if (!(await isRealGitDir(dotGit, sep))) return null;
+        gitDir = dotGit;
+      } else if (dotGitStat.isFile()) {
+        const bytes = await readSmallRegularFile(dotGit, 65_536);
+        if (bytes === null) return null;
+        const text = decodeGitMetadataUtf8(bytes);
+        if (text === null) return null;
+        gitDir = parseGitfileTarget(text);
+      }
+      if (gitDir === undefined) return null;
+      const rawGitDir = path.isAbsolute(gitDir) ? gitDir : joinRawPath(cwd, gitDir, sep);
+      const indexPath = joinRawPath(rawGitDir, "index", sep);
+      const handle = await NodeFS.promises.open(indexPath, OPEN_READ_NONBLOCK);
+      try {
+        const st = await handle.stat({ bigint: true });
+        if (
+          !st.isFile() ||
+          st.ino === 0n ||
+          st.size < 32n ||
+          st.size > BigInt(Number.MAX_SAFE_INTEGER)
+        ) {
+          return null;
+        }
+        const tail = await readExact(handle, 32, Number(st.size - 32n));
+        if (tail === null || tail.subarray(-20).every((byte) => byte === 0)) return null;
+        return `${st.dev}:${st.ino}:${st.mtimeNs}:${st.ctimeNs}:${st.size}:${tail.toString("hex")}`;
+      } finally {
+        await handle.close();
+      }
+    } catch {
+      return null;
+    }
+  });
