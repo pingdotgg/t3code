@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, IssueTrackerKind, ProjectId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  IssueTrackerKind,
+  ProjectId,
+  type IssueListProjectError,
+} from "@t3tools/contracts";
 
-import { issueListTargets, issuesSearchFromUrl } from "./issuesSearch.logic";
+import { filterIssuePage, issueListTargets, issuesSearchFromUrl } from "./issuesSearch.logic";
 import { issueListPreferences } from "./issueListPreferences";
-import { issueSourcePresence } from "./IssueSourceToggle";
+import { issueSourcePresence, issueSourcesSettled } from "./IssueSourceToggle";
+import type { HeldIssuePage } from "@t3tools/client-runtime/issue-list";
 
 describe("issueListTargets", () => {
   it("leaves hidden projects out and skips an environment with every project hidden", () => {
@@ -55,22 +61,19 @@ describe("issueListPreferences source validation", () => {
     expect(issueListPreferences({ who: "all", status: "open", source: "github" }).source).toBe(
       "github",
     );
+    expect(issueListPreferences({ who: "all", status: "open", source: "linear" }).source).toBe(
+      "linear",
+    );
     expect(issueListPreferences({ who: "all", status: "open", source: "all" }).source).toBe(
       undefined,
     );
     expect(issueListPreferences({ who: "all", status: "open", source: "gitlab" }).source).toBe(
       undefined,
     );
-    expect(issueListPreferences({ who: "all", status: "open" }).source).toBe(undefined);
-  });
-
-  it("reads stored preferences and drops a source the schema rejects", () => {
-    expect(issueListPreferences({ who: "all", status: "open", source: "linear" }).source).toBe(
-      "linear",
-    );
     expect(
       issueListPreferences({ who: "all", status: "open", source: "unsupported-kind" }).source,
     ).toBe(undefined);
+    expect(issueListPreferences({ who: "all", status: "open" }).source).toBe(undefined);
   });
 });
 
@@ -133,5 +136,99 @@ describe("issueSourcePresence", () => {
     const presence = issueSourcePresence([], new Map([connection("jira", false, false)]));
     expect(presence.connected.has("jira")).toBe(false);
     expect(presence.unbound.has("jira")).toBe(false);
+  });
+
+  it("marks every kind unknown when a connections read failed", () => {
+    const presence = issueSourcePresence(
+      [],
+      new Map<EnvironmentId, false>([[environmentId, false]]),
+    );
+    expect([...presence.unread].sort()).toEqual(["github", "jira", "linear"]);
+    expect(presence.connected.size).toBe(0);
+  });
+
+  it("settles a failed connections read but not a pending one", () => {
+    const env = EnvironmentId.make("env-2");
+    const failed = new Map<EnvironmentId, false>([[env, false]]);
+    const pending = new Map<EnvironmentId, null>([[env, null]]);
+    expect(issueSourcesSettled(false, failed)).toBe(true);
+    expect(issueSourcesSettled(true, failed)).toBe(false);
+    expect(issueSourcesSettled(false, pending)).toBe(false);
+    expect(issueSourcesSettled(false, new Map())).toBe(true);
+  });
+});
+
+describe("filterIssuePage error filtering", () => {
+  const environmentId = EnvironmentId.make("env-1");
+  const githubError: IssueListProjectError = {
+    projectId: ProjectId.make("project-1"),
+    projectTitle: "repo",
+    message: "GitHub says no",
+    tracker: IssueTrackerKind.make("github"),
+    host: "github.com",
+  };
+  const page = (
+    errors: ReadonlyArray<IssueListProjectError>,
+    scopesKnown: boolean,
+  ): HeldIssuePage => ({
+    list: "",
+    answer: {
+      viewers: {},
+      trackers: [],
+      entries: [],
+      errors,
+      nextCursors: {},
+      ...(scopesKnown
+        ? {
+            scopes: [
+              {
+                projectId: ProjectId.make("project-1"),
+                tracker: IssueTrackerKind.make("github"),
+                host: "github.com",
+                scope: "owner/repo",
+              },
+              {
+                projectId: ProjectId.make("project-1"),
+                tracker: IssueTrackerKind.make("linear"),
+                host: "linear.app",
+                scope: "ENG",
+              },
+            ],
+          }
+        : {}),
+    },
+    entries: [],
+    errors,
+    moreErrors: [],
+    nextCursors: {},
+    moreFailure: null,
+    moreFailures: {},
+    moreFailed: false,
+    depth: {},
+    rereading: null,
+  });
+  const hidden = new Set<string>();
+  const filter = (
+    page: HeldIssuePage,
+    source: "github" | "linear" | undefined,
+  ): ReadonlyArray<IssueListProjectError> =>
+    filterIssuePage(page, { environmentId, source, hiddenProjects: hidden }).errors;
+
+  it("hides a GitHub error when Linear is the chosen source", () => {
+    expect(filter(page([githubError], true), "linear")).toEqual([]);
+  });
+
+  it("shows the error's own tracker under the chosen source", () => {
+    expect(filter(page([githubError], true), "github")).toEqual([githubError]);
+  });
+
+  it("keeps a Linear error from a server that predates tracker identities", () => {
+    const unidentified = {
+      projectId: ProjectId.make("project-1"),
+      projectTitle: "repo",
+      message: "old",
+    };
+    const held = page([unidentified], false);
+    expect(filter(held, "linear")).toEqual([unidentified]);
   });
 });

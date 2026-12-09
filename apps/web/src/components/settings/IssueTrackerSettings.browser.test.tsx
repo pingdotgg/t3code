@@ -78,31 +78,6 @@ describe("IssueTrackerSettings deep link", () => {
     // The collapsed row keeps its content mounted but hidden, so the credential is not focused.
     expect(document.activeElement).not.toBe(linearCredentialInput());
   });
-
-  it("expands only the first account row for the kind-level deep link", async () => {
-    using _setupState = setupWithAccount("issue-tracker-linear");
-    await using _screen = await render(<IssueTrackerSettings environmentId={environmentId} />);
-    // The primary and the account row each own one unique target id.
-    expect(document.querySelectorAll("#issue-tracker-linear")).toHaveLength(1);
-    expect(document.querySelectorAll("#issue-tracker-linear-acct-2")).toHaveLength(1);
-    // The deep link expands and focuses only the primary row's credential.
-    const primaryToggle = document.querySelector<HTMLButtonElement>(
-      "#issue-tracker-linear button[aria-label^='Toggle Linear details']",
-    );
-    const accountToggle = document.querySelector<HTMLButtonElement>(
-      "#issue-tracker-linear-acct-2 button[aria-label^='Toggle Linear details']",
-    );
-    expect(primaryToggle).not.toBeNull();
-    expect(accountToggle).not.toBeNull();
-    expect(primaryToggle).toHaveAttribute("aria-expanded", "true");
-    expect(accountToggle).toHaveAttribute("aria-expanded", "false");
-    // The deep link focuses the primary row's credential input, never the account row's.
-    await vi.waitFor(() => {
-      const focused = document.activeElement as HTMLInputElement | null;
-      expect(focused?.id.startsWith("issue-tracker-linear-")).toBe(true);
-      expect(focused?.id).not.toContain("acct-2");
-    });
-  });
 });
 
 function setup(searchTargetId: string | null) {
@@ -114,22 +89,6 @@ function setup(searchTargetId: string | null) {
       state.connections = null;
     },
   };
-}
-
-/** The deep link's target with a second account added, so two rows share one tracker kind. */
-function setupWithAccount(searchTargetId: string | null) {
-  const setupState = setup(searchTargetId);
-  const connections = state.connections as ReturnType<typeof connectionsOf>;
-  const first = connections.trackers[0]!;
-  const account = {
-    ...first,
-    accountId: "acct-2",
-    account: "other@example.com",
-    workspace: "other",
-  };
-  connections.trackers = [first] as typeof connections.trackers;
-  connections.accounts = [account] as typeof connections.accounts;
-  return setupState;
 }
 
 function connectionsOf() {

@@ -24,17 +24,25 @@ export interface IssueSourcePresence {
   readonly connected: ReadonlySet<string>;
   /** A connected standalone tracker no project is bound to, so its option points at the binding. */
   readonly unbound: ReadonlySet<string>;
+  /** Kinds whose connections read failed: present or not is unknown, so no hint or redirect. */
+  readonly unread: ReadonlySet<string>;
 }
 
 /** One presence read from the listing's trackers and each environment's tracker connections. */
 export function issueSourcePresence(
   trackers: ReadonlyArray<IssueTrackerSummary>,
-  connections: ReadonlyMap<EnvironmentId, IssueTrackerConnectionList | null>,
+  connections: ReadonlyMap<EnvironmentId, IssueTrackerConnectionList | null | false>,
 ): IssueSourcePresence {
   const kinds = new Set<string>(trackers.map((tracker) => tracker.tracker));
   const connected = new Set<string>();
   const unbound = new Set<string>();
+  const unread = new Set<string>();
   for (const list of connections.values()) {
+    // A failed connections read settles nothing: the kind may be connected anywhere.
+    if (list === false) {
+      for (const kind of SOURCE_KINDS) unread.add(kind);
+      continue;
+    }
     if (list === null) continue;
     const bindings = { ...list.bindings, ...list.accountBindings };
     for (const tracker of [...list.trackers, ...(list.accounts ?? [])]) {
@@ -44,7 +52,15 @@ export function issueSourcePresence(
       if (!bound) unbound.add(tracker.tracker);
     }
   }
-  return { kinds, connected, unbound };
+  return { kinds, connected, unbound, unread };
+}
+
+/** Ready to read absence only once every listing and connections read settled; a failed read settles. */
+export function issueSourcesSettled(
+  listPending: boolean,
+  connections: ReadonlyMap<EnvironmentId, IssueTrackerConnectionList | null | false>,
+): boolean {
+  return !listPending && [...connections.values()].every((list) => list !== null);
 }
 
 /**
@@ -89,8 +105,13 @@ export function IssueSourceToggle(props: {
       return;
     }
     // A kind the workspace has nothing of goes to its settings row instead of an empty list, when
-    // it has one; a git host without a settings panel stays an inert hint.
-    if (props.ready !== false && !props.presence.kinds.has(kind)) {
+    // it has one; a git host without a settings panel stays an inert hint. A kind whose presence
+    // is unknown (its connections read failed) filters instead.
+    if (
+      props.ready !== false &&
+      !props.presence.kinds.has(kind) &&
+      !props.presence.unread.has(kind)
+    ) {
       const target = issueSourceSettingsSearchId(kind);
       if (target !== null) {
         void navigate({ to: "/settings/source-control", hash: target });
@@ -113,7 +134,11 @@ export function IssueSourceToggle(props: {
       {options.map(({ kind, label }) => {
         const presentation = kind === undefined ? null : issueTrackerPresentation(kind);
         const gitHost = kind !== undefined && sourceControlClients.find(kind) !== undefined;
-        const absent = settled && kind !== undefined && !props.presence.kinds.has(kind);
+        const absent =
+          settled &&
+          kind !== undefined &&
+          !props.presence.kinds.has(kind) &&
+          !props.presence.unread.has(kind);
         const hint =
           kind === undefined || presentation === null
             ? null

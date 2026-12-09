@@ -15,7 +15,7 @@ import type {
   ThreadIssueLink,
 } from "@t3tools/contracts";
 import * as Equal from "effect/Equal";
-import { Atom } from "effect/reactivity";
+import { Atom, AsyncResult } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -127,25 +127,25 @@ export function useIssueFilterCandidates(targets: ReadonlyArray<IssueCandidatesT
 }
 
 // One atom per environment set, so the source toggle reads every environment's standalone
-// tracker connections with a stable hook count.
+// tracker connections with a stable hook count. A failed read is `false` (settled but unknown),
+// so it is never mistaken for a pending one.
 const issueTrackerConnections = Atom.family((environmentIds: string) =>
-  Atom.make((get): ReadonlyMap<EnvironmentId, IssueTrackerConnectionList | null> => {
-    const connections = new Map<EnvironmentId, IssueTrackerConnectionList | null>();
+  Atom.make((get): ReadonlyMap<EnvironmentId, IssueTrackerConnectionList | null | false> => {
+    const connections = new Map<EnvironmentId, IssueTrackerConnectionList | null | false>();
     for (const environmentId of JSON.parse(environmentIds) as ReadonlyArray<EnvironmentId>) {
+      const result = get(issueTrackerEnvironment.connections({ environmentId, input: {} }));
       connections.set(
         environmentId,
-        selectEnvironmentQueryData(
-          get(issueTrackerEnvironment.connections({ environmentId, input: {} })),
-        ),
+        AsyncResult.isFailure(result) ? false : selectEnvironmentQueryData(result),
       );
     }
     return connections;
   }).pipe(Atom.withEquality(Equal.equals)),
 );
 
-/** Each environment's standalone tracker connections, or null while an environment answers. */
+/** Each environment's standalone tracker connections; `null` while an environment answers, `false` when its read failed. */
 export function useIssueTrackerConnections(
   environmentIds: ReadonlyArray<EnvironmentId>,
-): ReadonlyMap<EnvironmentId, IssueTrackerConnectionList | null> {
+): ReadonlyMap<EnvironmentId, IssueTrackerConnectionList | null | false> {
   return useAtomValue(issueTrackerConnections(JSON.stringify(environmentIds)));
 }

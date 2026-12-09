@@ -61,7 +61,11 @@ import {
   type IssueListPreferences,
 } from "~/components/issue/issueListPreferences";
 import { IssueGlyph, issueTrackerPresentation } from "~/components/issue/issuePresentation";
-import { IssueSourceToggle, issueSourcePresence } from "~/components/issue/IssueSourceToggle";
+import {
+  IssueSourceToggle,
+  issueSourcePresence,
+  issueSourcesSettled,
+} from "~/components/issue/IssueSourceToggle";
 import { PullRequestDetailPanel } from "~/components/pullRequest/PullRequestDetailPanel";
 import { PullRequestMarkdownPanelContext } from "~/components/pullRequest/PullRequestMarkdown";
 import { PullRequestListGhost } from "~/components/pullRequest/PullRequestGhosts";
@@ -74,7 +78,12 @@ import {
 import { m, type MessageResolver, type Unresolved } from "~/i18n/messages";
 import { resolveFilterOptions } from "../pullRequest/pullRequestListOptions";
 import { IssueFiltersMenu } from "./IssueListFilterPickers";
-import { issueFilterProjects, issueListTargets, issueProjectKeys } from "./issuesSearch.logic";
+import {
+  filterIssuePage,
+  issueFilterProjects,
+  issueListTargets,
+  issueProjectKeys,
+} from "./issuesSearch.logic";
 import { ISSUE_SAVED_VIEWS } from "./issueSavedViews";
 import { SavedViewsMenu } from "~/components/SavedViewsMenu";
 import { PullRequestCompactFilterMenu } from "../pullRequest/PullRequestCompactFilterMenu";
@@ -325,50 +334,12 @@ export function IssuesPage() {
       ? new Map(
           [...held].map(([environmentId, page]) => [
             environmentId,
-            {
-              ...page,
-              entries: page.entries.filter(
-                (entry) =>
-                  (chosenSource === undefined || entry.tracker === chosenSource) &&
-                  !hiddenProjects.has(
-                    pullRequestProjectKey({ environmentId, id: entry.projectId }),
-                  ),
-              ),
-              errors: page.errors.filter(
-                (error) =>
-                  // An error names the tracker that failed; an older server omits it, and a missing
-                  // `scopes` says nothing either, so both keep the error rather than hide a failure.
-                  (chosenSource === undefined ||
-                    error.tracker === chosenSource ||
-                    (error.tracker === undefined &&
-                      (page.answer.scopes === undefined ||
-                        page.answer.scopes.some(
-                          (scope) =>
-                            scope.projectId === error.projectId && scope.tracker === chosenSource,
-                        )))) &&
-                  !hiddenProjects.has(
-                    pullRequestProjectKey({ environmentId, id: error.projectId }),
-                  ),
-              ),
-              answer: {
-                ...page.answer,
-                scopes: page.answer.scopes?.filter(
-                  (scope) =>
-                    (chosenSource === undefined || scope.tracker === chosenSource) &&
-                    !hiddenProjects.has(
-                      pullRequestProjectKey({ environmentId, id: scope.projectId }),
-                    ),
-                ),
-                trackers:
-                  chosenSource === undefined && chosenHost === undefined
-                    ? page.answer.trackers
-                    : page.answer.trackers.filter(
-                        (tracker) =>
-                          (chosenSource === undefined || tracker.tracker === chosenSource) &&
-                          (chosenHost === undefined || tracker.host.toLowerCase() === chosenHost),
-                      ),
-              },
-            },
+            filterIssuePage(page, {
+              environmentId,
+              source: chosenSource,
+              host: chosenHost,
+              hiddenProjects,
+            }),
           ]),
         )
       : held;
@@ -389,10 +360,9 @@ export function IssuesPage() {
   const issueTrackerConnections = useIssueTrackerConnections(
     capableEnvironments.map((e) => e.environmentId),
   );
-  // Until the listing and the tracker connections answer, an absent kind is only not-read-yet.
-  const sourcesReady =
-    !list.isPending &&
-    [...issueTrackerConnections.values()].every((connections) => connections !== null);
+  // Until the listing and the tracker connections answer, an absent kind is only not-read-yet;
+  // a failed connections read settles with its kinds unknown, so the toggle still filters.
+  const sourcesReady = issueSourcesSettled(list.isPending, issueTrackerConnections);
   const sourcePresence = issueSourcePresence(
     [...held.values()].flatMap((page) => page.answer.trackers),
     issueTrackerConnections,

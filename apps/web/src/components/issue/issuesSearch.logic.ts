@@ -1,4 +1,5 @@
 import { pullRequestFilterProjects } from "@t3tools/client-runtime/pull-request-project-filter";
+import type { HeldIssuePage } from "@t3tools/client-runtime/issue-list";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import {
   ISSUE_LIST_MAX_EXCLUDED_PROJECTS,
@@ -82,6 +83,59 @@ const projectKey = (project: { readonly id: ProjectId; readonly environmentId: E
 
 export const issueProjectKeys = (pairs: IssuesSearch["hideProjects"]): ReadonlySet<string> =>
   new Set((pairs ?? []).map((pair) => JSON.stringify(pair)));
+
+/**
+ * One held page narrowed to the chosen source, host, and visible projects. An error names the
+ * tracker that failed; an older server omits it, and a missing `scopes` says nothing either, so
+ * both keep the error rather than hide a failure.
+ */
+export function filterIssuePage(
+  page: HeldIssuePage,
+  chosen: {
+    readonly environmentId: EnvironmentId;
+    readonly source?: IssueSource | undefined;
+    readonly host?: string | undefined;
+    readonly hiddenProjects: ReadonlySet<string>;
+  },
+): HeldIssuePage {
+  const source = chosen.source;
+  const host = chosen.host?.toLowerCase();
+  const hidden = chosen.hiddenProjects;
+  const key = (projectId: ProjectId) =>
+    projectKey({ environmentId: chosen.environmentId, id: projectId });
+  const errorShown = (error: HeldIssuePage["errors"][number]) =>
+    (source === undefined ||
+      error.tracker === source ||
+      (error.tracker === undefined &&
+        (page.answer.scopes === undefined ||
+          page.answer.scopes.some(
+            (scope) => scope.projectId === error.projectId && scope.tracker === source,
+          )))) &&
+    !hidden.has(key(error.projectId));
+  return {
+    ...page,
+    entries: page.entries.filter(
+      (entry) =>
+        (source === undefined || entry.tracker === source) && !hidden.has(key(entry.projectId)),
+    ),
+    errors: page.errors.filter(errorShown),
+    answer: {
+      ...page.answer,
+      scopes: page.answer.scopes?.filter(
+        (scope) =>
+          (source === undefined || scope.tracker === source) && !hidden.has(key(scope.projectId)),
+      ),
+      trackers:
+        source === undefined && host === undefined
+          ? page.answer.trackers
+          : page.answer.trackers.filter(
+              (tracker) =>
+                (source === undefined || tracker.tracker === source) &&
+                (host === undefined || tracker.host.toLowerCase() === host),
+            ),
+    },
+  };
+}
 
 /**
  * Each environment leaves out its hidden projects, named from the saved pairs so a listing sent

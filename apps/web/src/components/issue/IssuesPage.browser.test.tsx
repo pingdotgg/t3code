@@ -31,7 +31,6 @@ const state = vi.hoisted(() => ({
   detailReads: [] as Array<string>,
   search: null as Record<string, string> | null,
   trackerConnections: null as unknown,
-  listingPending: false,
 }));
 const environmentId = EnvironmentId.make("env-1");
 const answers = Atom.make<ReadonlyArray<readonly [EnvironmentId, IssueListResult]>>([]);
@@ -79,7 +78,7 @@ vi.mock(import("~/state/issues"), async (original) => {
     useIssueList: () => ({
       answers: useAtomValue(answers),
       readAnswers: () => state.registry.get(answers),
-      isPending: state.listingPending,
+      isPending: false,
       error: null,
       refresh: () => {},
       reload: () => {},
@@ -130,7 +129,6 @@ function setup() {
   state.trackerConnections = new Map<string, never[]>([
     ["env-1", { trackers: [], accounts: [], bindings: {}, accountBindings: {} } as never],
   ]);
-  state.listingPending = false;
   const registry = AtomRegistry.make();
   state.registry = registry;
   useRightPanelStore.setState({ byThreadKey: {}, userActionRevisionByThreadKey: {} });
@@ -204,57 +202,6 @@ function mergedPage(...pages: IssueListResult[]): IssueListResult {
     entries: pages.flatMap((page) => page.entries),
     errors: [],
     nextCursors,
-  };
-}
-
-/** One project with both a GitHub and a Linear scope, so an error's tracker can be told apart. */
-function dualScopePage(
-  githubError: { tracker: "github" | "linear"; host: string } | undefined,
-  scopesKnown: boolean,
-): IssueListResult {
-  const tracker = (kind: "github" | "linear") => ({
-    tracker: IssueTrackerKind.make(kind),
-    host: kind === "github" ? "github.com" : "linear.app",
-    projectCount: 1,
-    configured: true,
-    capabilities: null,
-    detail: null,
-  });
-  return {
-    viewers: {},
-    trackers: [tracker("github"), tracker("linear")],
-    entries: [],
-    errors:
-      githubError === undefined
-        ? []
-        : [
-            {
-              projectId: ProjectId.make("project-1"),
-              projectTitle: "repo",
-              message: "GitHub says no",
-              tracker: IssueTrackerKind.make(githubError.tracker),
-              host: githubError.host,
-            },
-          ],
-    ...(scopesKnown
-      ? {
-          scopes: [
-            {
-              projectId: ProjectId.make("project-1"),
-              tracker: IssueTrackerKind.make("github"),
-              host: "github.com",
-              scope: "owner/repo",
-            },
-            {
-              projectId: ProjectId.make("project-1"),
-              tracker: IssueTrackerKind.make("linear"),
-              host: "linear.app",
-              scope: "ENG",
-            },
-          ],
-        }
-      : {}),
-    nextCursors: {},
   };
 }
 
@@ -393,78 +340,6 @@ describe("IssuesPage source and assignee filters", () => {
         to: "/settings/source-control",
         hash: "source-control-host-github",
       }),
-    );
-  });
-
-  it("hides a GitHub error when Linear is the chosen source", async () => {
-    using setupState = setup();
-    state.search = { who: "all", status: "open", source: "linear" };
-    setupState.registry.set(answers, [
-      [environmentId, dualScopePage({ tracker: "github", host: "github.com" }, true)],
-    ]);
-    const ui = () => (
-      <RegistryContext value={setupState.registry}>
-        <IssuesPage />
-      </RegistryContext>
-    );
-    await using screen = await render(ui());
-    await expect.element(screen.getByText(/GitHub says no/)).not.toBeInTheDocument();
-  });
-
-  it("shows the error's own tracker under the chosen source", async () => {
-    using setupState = setup();
-    state.search = { who: "all", status: "open", source: "github" };
-    setupState.registry.set(answers, [
-      [environmentId, dualScopePage({ tracker: "github", host: "github.com" }, true)],
-    ]);
-    const ui = () => (
-      <RegistryContext value={setupState.registry}>
-        <IssuesPage />
-      </RegistryContext>
-    );
-    await using screen = await render(ui());
-    await expect.element(screen.getByText(/GitHub says no/)).toBeVisible();
-  });
-
-  it("keeps an error from a server that predates tracker identities on errors", async () => {
-    using setupState = setup();
-    state.search = { who: "all", status: "open", source: "linear" };
-    setupState.registry.set(answers, [
-      [
-        environmentId,
-        {
-          ...dualScopePage(undefined, false),
-          errors: [
-            { projectId: ProjectId.make("project-1"), projectTitle: "repo", message: "old" },
-          ],
-        },
-      ],
-    ]);
-    const ui = () => (
-      <RegistryContext value={setupState.registry}>
-        <IssuesPage />
-      </RegistryContext>
-    );
-    await using screen = await render(ui());
-    await expect.element(screen.getByText(/old/)).toBeVisible();
-  });
-
-  it("applies a source filter that has not answered yet instead of opening Settings", async () => {
-    using setupState = setup();
-    state.search = { who: "all", status: "open" };
-    // The listing has not answered, so Jira's absence is only not-read-yet.
-    state.listingPending = true;
-    setupState.registry.set(answers, []);
-    const ui = () => (
-      <RegistryContext value={setupState.registry}>
-        <IssuesPage />
-      </RegistryContext>
-    );
-    await using screen = await render(ui());
-    const jiraToggle = screen.getByRole("button", { name: "Filter issues by Jira" });
-    await act(() => (jiraToggle.element() as HTMLButtonElement).click());
-    expect(state.navigate).toHaveBeenCalledWith(
-      expect.objectContaining({ search: expect.objectContaining({ source: "jira" }) }),
     );
   });
 });
