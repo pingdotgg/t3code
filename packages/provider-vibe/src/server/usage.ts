@@ -34,13 +34,15 @@ export const readVibeUsage = Effect.fn("VibeUsage.read")(function* (
   let partial = false;
   // A session without a model pin runs Vibe's default model.
   const defaultModel = yield* Effect.cached(
-    client.configRead().pipe(
-      Effect.map((config) => {
-        const alias = config.defaultModelAlias?.trim();
-        return config.models?.find((entry) => entry.alias === alias)?.name.trim() || alias;
-      }),
-      Effect.timeout("2 seconds"),
-      Effect.orElseSucceed(() => undefined),
+    Effect.flatMap(Clock.currentTimeMillis, (now) =>
+      client.configRead().pipe(
+        Effect.map((config) => {
+          const alias = config.defaultModelAlias?.trim();
+          return config.models?.find((entry) => entry.alias === alias)?.name.trim() || alias;
+        }),
+        Effect.timeout(Math.max(0, Math.min(2_000, deadline - now))),
+        Effect.orElseSucceed(() => undefined),
+      ),
     ),
   );
   do {

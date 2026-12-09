@@ -696,8 +696,8 @@ export interface ProviderSettingsFormAnnotation {
 
   readonly options?: ReadonlyArray<ProviderSettingsFormOption> | undefined;
   /**
-   * Shows the field only while the named select or switch field holds one of these values.
-   * A switch reads as "true" or "false".
+   * Shows the field only while the named select or switch field holds one of these values,
+   * or while the field itself has a value, so it can be cleared. A switch reads as "true" or "false".
    */
   readonly visibleWhen?:
     | { readonly field: string; readonly values: ReadonlyArray<string> }
