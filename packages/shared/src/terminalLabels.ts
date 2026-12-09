@@ -13,7 +13,7 @@ export function getTerminalLabel(terminalId: string): string {
   return terminalId;
 }
 
-/** Append a UUID when metadata is unavailable to avoid reusing unseen host sessions. */
+/** A UUID suffix keeps clients that cannot see each other's new sessions from picking the same id. */
 export function nextTerminalId(
   existingTerminalIds: ReadonlyArray<string>,
   uniqueSuffix?: string,
