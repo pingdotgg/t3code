@@ -229,23 +229,29 @@ export const make = Effect.gen(function* () {
       Effect.flatMap((uuid) => {
         const tempPath = `${secretPath}.${uuid}.tmp`;
         return Effect.gen(function* () {
-          yield* fileSystem.writeFile(tempPath, value);
+          // Same crash-safe sequence as `createAt`: the temp file is created exclusively with
+          // owner-only permissions and synced before `rename` swaps it in. `rename` is the last
+          // fallible step, so a failure never reports an error for a secret that already replaced
+          // the previous one, and a crash cannot leave an unsynced (possibly empty) secret file.
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const file = yield* fileSystem.open(tempPath, { flag: "wx", mode: 0o600 });
+              yield* file.writeAll(value);
+              yield* file.sync;
+            }),
+          );
           yield* fileSystem.chmod(tempPath, 0o600);
           yield* fileSystem.rename(tempPath, secretPath);
-          yield* fileSystem.chmod(secretPath, 0o600);
         }).pipe(
-          Effect.catch((cause) =>
-            fileSystem.remove(tempPath).pipe(
-              Effect.ignore,
-              Effect.flatMap(() =>
-                Effect.fail(
-                  new SecretStorePersistError({
-                    resource: `secret ${name}`,
-                    cause,
-                  }),
-                ),
-              ),
-            ),
+          // Runs uninterruptibly on typed failures, defects and fiber interruption, and runs
+          // nothing after a successful `rename`, so the temp file never outlives a failed `set`.
+          Effect.onError(() => fileSystem.remove(tempPath).pipe(Effect.ignore)),
+          Effect.mapError(
+            (cause) =>
+              new SecretStorePersistError({
+                resource: `secret ${name}`,
+                cause,
+              }),
           ),
         );
       }),
