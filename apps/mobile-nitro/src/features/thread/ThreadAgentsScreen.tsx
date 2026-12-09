@@ -4,7 +4,7 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   formatSubagentDisplayTitle,
-  subagentDetailPreview,
+  subagentCardPreview,
   summarizeSubagentStatuses,
 } from "@t3tools/client-runtime/state/subagent-display";
 import {
@@ -286,7 +286,7 @@ function AgentRow(props: {
   const { row, target } = props;
   const title = rowTitle(row, m);
   const color = toneColor(theme, row.status);
-  const detail = row.subagent === null ? null : subagentDetailPreview(row.subagent);
+  const detail = row.subagent === null ? null : subagentCardPreview(row.subagent);
   const elapsed = elapsedLabel(row, props.nowMs, m);
   const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
   const driver =
