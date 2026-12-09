@@ -87,6 +87,7 @@ const reachabilityLayer = (
           inspectConnector: Effect.succeed(options.connector ?? connected),
           readinessChanged: Stream.never,
           restartConnector,
+          tunnelStartup: { preference: "auto", environmentOverride: null },
         }),
         Layer.mock(ServerSecretStore.ServerSecretStore)({
           get: () => Effect.succeedSome(new Uint8Array()),

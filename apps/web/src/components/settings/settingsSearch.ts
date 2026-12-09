@@ -1545,6 +1545,15 @@ const SETTINGS_SEARCH_ITEMS = [
     managedTunnelOnly: true,
   },
   {
+    id: "connect-tunnel-protocol",
+    title: msg("Tunnel transport"),
+    to: "/settings/access",
+    targetId: "connections-environment",
+    searchTerms: [msg("t3 connect quic http2 udp tcp protocol drops disconnects cloudflared")],
+    cloudOnly: true,
+    managedTunnelOnly: true,
+  },
+  {
     id: "hold-webhooks-while-offline",
     localEnvironmentOnly: true,
     title: msg("Hold webhooks while offline"),

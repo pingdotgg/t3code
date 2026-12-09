@@ -1201,6 +1201,10 @@ export type BackgroundActivitySettings = typeof BackgroundActivitySettings.Type;
 export const ResponseStreamingMode = Schema.Literals(["turn", "paragraph"]);
 export type ResponseStreamingMode = typeof ResponseStreamingMode.Type;
 
+/** `http2` makes the managed T3 Connect tunnel skip QUIC; `auto` tries QUIC and falls back by itself. */
+export const ConnectTunnelProtocolPreference = Schema.Literals(["auto", "http2"]);
+export type ConnectTunnelProtocolPreference = typeof ConnectTunnelProtocolPreference.Type;
+
 /** `on-request`: agents report only when the user asks. `auto`: they also report on their own. */
 export const AgentFeedbackMode = Schema.Literals(["off", "on-request", "auto"]);
 export type AgentFeedbackMode = typeof AgentFeedbackMode.Type;
@@ -1479,6 +1483,10 @@ export const ServerSettings = Schema.Struct({
   /** New T3 Connect device keys wait for approval from someone already trusted here. */
   requireConnectDeviceApproval: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
+  /** How the managed T3 Connect tunnel reaches Cloudflare; read when the connector starts. */
+  connectTunnelProtocol: ConnectTunnelProtocolPreference.pipe(
+    Schema.withDecodingDefault(Effect.succeed("auto" as const)),
   ),
 
   enableAgentBrowserAccess: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
@@ -2212,6 +2220,7 @@ export const ServerSettingsPatch = Schema.Struct({
   continueThreadsAfterServerUpdate: Schema.optionalKey(Schema.Boolean),
   keepAwakeWhileAgentsWork: Schema.optionalKey(Schema.Boolean),
   requireConnectDeviceApproval: Schema.optionalKey(Schema.Boolean),
+  connectTunnelProtocol: Schema.optionalKey(ConnectTunnelProtocolPreference),
   enableAgentBrowserAccess: Schema.optionalKey(Schema.Boolean),
   enablePreviewTunnel: Schema.optionalKey(Schema.Boolean),
   cloudSpeechCredentials: Schema.optionalKey(
@@ -2386,7 +2395,11 @@ export function requiredScopesForServerSettingsPatch(
   let changesAccess = false;
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
-    if (key === "requireConnectDeviceApproval" || key === "enablePreviewTunnel") {
+    if (
+      key === "requireConnectDeviceApproval" ||
+      key === "enablePreviewTunnel" ||
+      key === "connectTunnelProtocol"
+    ) {
       changesAccess = true;
     } else if (
       key === "providers" ||

@@ -24,6 +24,19 @@ T3 Connect could not reach the host's tunnel (host is asleep/offline, T3 Code is
 - **Tailscale exit node**: Run `tailscale set --exit-node=` on the host or allow outbound 7844 on the exit node.
 - **Work VPN / firewall**: Allow outbound TCP/UDP 7844, or bypass T3 Connect by adding a direct Tailscale route ([Reach one machine several ways](./remote-access.md#reach-one-machine-several-ways)).
 
+## The tunnel drops on some networks
+
+The host's tunnel can use QUIC (UDP) or HTTP/2 (TCP). Some networks carry TCP better than UDP. On these networks, QUIC can drop from time to time.
+
+**Settings → Sharing & access → Tunnel transport** sets this for the host:
+
+- **Automatic** (default): The tunnel tries QUIC first. When QUIC does not connect, it changes to HTTP/2 by itself and tries QUIC again later.
+- **HTTP/2**: The tunnel always uses HTTP/2. Pick this when the tunnel keeps dropping.
+
+The setting applies when T3 Code starts on the host. After you change it, restart T3 Code on the host (`t3 service restart` for a background service). `t3 connect status` shows the setting and the protocol in use.
+
+The host environment variable `TUNNEL_TRANSPORT_PROTOCOL` (for example `TUNNEL_TRANSPORT_PROTOCOL=http2`) overrides the setting. To use the setting again, remove the variable from the service environment or your shell profile, then restart T3 Code.
+
 ## The tunnel works, but T3 Code does not answer
 
 The tunnel is up, but T3 Code didn't respond on `127.0.0.1` (crashed, starting up, port changed, or `T3CODE_HOST` bound only a non-loopback IP).

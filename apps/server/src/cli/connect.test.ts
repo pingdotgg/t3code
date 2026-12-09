@@ -180,11 +180,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       }),
     );
 
-    it.effect("status asks a running server to check reachability", () =>
+    it.effect("status asks a running server for reachability and tunnel transport", () =>
       Effect.gen(function* () {
         const { requests } = yield* runConnect(process.pid, { command: "status" });
 
-        assert.deepEqual(requests, ["POST /api/connect/reachability"]);
+        assert.sameMembers(requests, [
+          "POST /api/connect/reachability",
+          "GET /api/connect/link-state",
+        ]);
       }),
     );
 

@@ -23100,5 +23100,11 @@
   "fdce7a834dd0dc4e": "Abrir em janela separada",
   "3c308ae0ad70a2b1": "Clique com o botão direito em uma thread para abri-la em sua própria janela.",
   "d5955ff43dc976f4": "Janelas destacadas de thread",
-  "0419a86dcbff1088": "beta popout destacar flutuante independente thread janela"
+  "0419a86dcbff1088": "beta popout destacar flutuante independente thread janela",
+  "a7a6eb5def39b794": "Definido por TUNNEL_TRANSPORT_PROTOCOL no host.",
+  "ba5cbee69de0e5fe": "Reinicie o T3 Code no host para aplicar.",
+  "4dad4bc77cc78b47": "O modo automático está usando HTTP/2 porque o QUIC não conectou.",
+  "416f61a0e7565ab8": "Escolha HTTP/2 se o T3 Connect cair com frequência.",
+  "57f393e8b6e64e05": "Transporte do túnel",
+  "8f7eee27af35a53d": "t3 connect quic http2 udp tcp protocolo quedas desconexões cloudflared"
 }

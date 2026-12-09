@@ -30,6 +30,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as RelayClientLedger from "./RelayClientLedger.ts";
 
 const layerRelayClientAvailable = Layer.succeed(
@@ -71,6 +72,7 @@ const runtimeDependencies = (
 ) =>
   Layer.mergeAll(
     ManagedPolicy.layerTest(),
+    ServerSettings.layerTest(),
     Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
     Layer.succeed(HttpClient.HttpClient, httpClient),
     relayClientLayer,
@@ -378,6 +380,73 @@ describe("CloudManagedEndpointRuntime", () => {
       options.transport === undefined ? {} : { TUNNEL_TRANSPORT_PROTOCOL: options.transport };
     return { spawner, env, spawned, killed, exits, started, emit, observe };
   });
+
+  it.effect("picks the host override, then the HTTP/2 setting, then a saved fallback hint", () =>
+    Effect.gen(function* () {
+      const context = yield* Layer.build(
+        ServerSecretStore.layer.pipe(
+          Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-transport-test-" })),
+          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      );
+      const secrets = context.pipe(Context.get(ServerSecretStore.ServerSecretStore));
+      const hintName = "cloud-endpoint-http2-fallback";
+      yield* secrets.set(hintName, new TextEncoder().encode('{"fellBackAt":0}'));
+      const readHint = secrets.get(hintName).pipe(Effect.map(Option.map((bytes) => [...bytes])));
+      const savedHint = yield* readHint;
+      const start = (preference: "auto" | "http2", env: Record<string, string> = {}) =>
+        Effect.gen(function* () {
+          const fixture = yield* makeTransportSpawner();
+          const runtime = yield* Layer.build(
+            ManagedEndpointRuntime.layer.pipe(
+              Layer.provide(ServerSettings.layerTest({ connectTunnelProtocol: preference })),
+              Layer.provide(
+                runtimeDependencies(
+                  fixture.spawner,
+                  layerRelayClientAvailable,
+                  unusedHttpClient,
+                  Layer.succeed(ServerSecretStore.ServerSecretStore, secrets),
+                ),
+              ),
+            ),
+          ).pipe(
+            Effect.map(Context.get(ManagedEndpointRuntime.CloudManagedEndpointRuntime)),
+            Effect.provideService(HostProcess.Environment, env),
+            Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+          );
+          yield* runtime.applyConfig(tunnelConfig);
+          return { args: fixture.spawned[0]!.args, fixture, runtime };
+        });
+      // A forced HTTP/2 start registers and stalls without touching the automatic hint.
+      const startForcedHttp2 = Effect.gen(function* () {
+        const { args, fixture, runtime } = yield* start("http2");
+        expect(args.slice(-3)).toEqual(["--protocol", "http2", "run"]);
+        expect(runtime.tunnelStartup).toEqual({ preference: "http2", environmentOverride: null });
+        yield* fixture.emit(
+          0,
+          quicDialWarning.repeat(30) +
+            "2026-10-16T20:30:00Z INF Registered tunnel connection connIndex=0 protocol=http2\n",
+        );
+        yield* Stream.runHead(runtime.tunnelConnected);
+        expect(fixture.spawned).toHaveLength(1);
+      }).pipe(Effect.scoped);
+
+      yield* TestClock.adjust(Duration.hours(1));
+      expect((yield* start("auto").pipe(Effect.scoped)).args).toContain("--protocol");
+      yield* startForcedHttp2;
+      const overridden = yield* start("http2", { TUNNEL_TRANSPORT_PROTOCOL: "tcp?x" }).pipe(
+        Effect.scoped,
+      );
+      expect(overridden.args).not.toContain("--protocol");
+      expect(overridden.runtime.tunnelStartup.environmentOverride).toBe("other");
+
+      // Once the hint expires, a forced start must not renew it for Automatic.
+      yield* TestClock.adjust(Duration.hours(23));
+      yield* startForcedHttp2;
+      expect(yield* readHint).toEqual(savedHint);
+      expect((yield* start("auto").pipe(Effect.scoped)).args).not.toContain("--protocol");
+    }),
+  );
 
   it.effect("restarts only the inspected connector and supervises its replacement", () =>
     Effect.gen(function* () {

@@ -65,6 +65,10 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   external teardown, and release/reclamation lock on the claimed generation so delayed cleanup never
   deletes a tunnel reused by a concurrent restart or relink
   ([`ManagedEndpointProvider.ts`](../../infra/relay/src/environments/ManagedEndpointProvider.ts)).
+- The connector reads `TUNNEL_TRANSPORT_PROTOCOL` and the `connectTunnelProtocol` setting once,
+  when the server starts, and the variable wins. A setting change never restarts a running
+  connector, because a remote user changing it would cut their own route. Either explicit choice
+  keeps the automatic HTTP/2 fallback hint out of play.
 - Idle tunnel reclamation deletes only tunnels whose host has registered recovery (and never
   unallocated orphans) so hosts that cannot self-heal are left alone.
 

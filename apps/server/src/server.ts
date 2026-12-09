@@ -628,6 +628,7 @@ const layerCloudManagedEndpointRuntime = Layer.mergeAll(
   layerRelayClient,
   CloudManagedEndpointRuntime.layer.pipe(
     Layer.provide(ServerSecretStore.layer),
+    Layer.provide(layerServerSettings),
     Layer.provide(layerRelayClient),
     Layer.provide(
       Layer.unwrap(

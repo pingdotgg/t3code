@@ -202,6 +202,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
         Effect.provideService(
           ManagedEndpointRuntime.CloudManagedEndpointRuntime,
           ManagedEndpointRuntime.CloudManagedEndpointRuntime.of({
+            tunnelStartup: { preference: "auto", environmentOverride: null },
             applyConfig: (config) =>
               Effect.sync(() => {
                 harness.applyConfigCalls.push(config);

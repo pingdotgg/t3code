@@ -21526,5 +21526,11 @@
   "fdce7a834dd0dc4e": "弹出到独立窗口",
   "3c308ae0ad70a2b1": "右键点击会话即可在独立窗口中打开。",
   "d5955ff43dc976f4": "独立会话窗口",
-  "0419a86dcbff1088": "beta 弹出 独立 浮动 窗口 会话"
+  "0419a86dcbff1088": "beta 弹出 独立 浮动 窗口 会话",
+  "a7a6eb5def39b794": "由主机上的 TUNNEL_TRANSPORT_PROTOCOL 设置。",
+  "ba5cbee69de0e5fe": "在主机上重启 T3 Code 以生效。",
+  "4dad4bc77cc78b47": "由于 QUIC 未能连接，自动模式正在使用 HTTP/2。",
+  "416f61a0e7565ab8": "如果 T3 Connect 经常断开，请选择 HTTP/2。",
+  "57f393e8b6e64e05": "隧道传输方式",
+  "8f7eee27af35a53d": "t3 connect quic http2 udp tcp 协议 断开 掉线 cloudflared"
 }

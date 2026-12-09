@@ -137,6 +137,7 @@ const withService = <A, E>(
       Layer.mock(AgentAwarenessRelay.AgentAwarenessRelay)({ requestCatchUp: () => Effect.void }),
       Layer.mock(ManagedEndpointRuntime.CloudManagedEndpointRuntime)({
         withLinkStateLock: (effect) => effect,
+        tunnelStartup: { preference: "auto", environmentOverride: null },
         applyConfig: () => Effect.succeed({ state: "idle" } as never),
       }),
       ManagedPolicy.layerTest(),
@@ -277,6 +278,7 @@ it.effect("unlinks on startup and refuses to link when the policy turns Connect 
       Layer.mock(AgentAwarenessRelay.AgentAwarenessRelay)({}),
       Layer.mock(ManagedEndpointRuntime.CloudManagedEndpointRuntime)({
         withLinkStateLock: (effect) => effect,
+        tunnelStartup: { preference: "auto", environmentOverride: null },
         applyConfig: (config) =>
           Effect.sync(() => {
             appliedConfigs.push(config);

@@ -13,6 +13,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useEffectEvent, useState } from "react";
 import {
   AuthRelayWriteScope,
+  type ConnectTunnelProtocolPreference,
   type EnvironmentId,
   connectReachabilityHelpUrl,
   formatConnectReachable,
@@ -46,6 +47,7 @@ import {
 import { usePreparedConnection } from "~/state/session";
 import { EnvironmentRow, environmentTransportLabel } from "./EnvironmentRow";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -673,10 +675,12 @@ function ConfiguredCloudLinkRow({
   environmentId,
   canManageRelay,
   connectDeviceApproval,
+  connectTunnelProtocol,
 }: {
   readonly environmentId: EnvironmentId;
   readonly canManageRelay: boolean;
   readonly connectDeviceApproval: ConnectDeviceApprovalControl | null;
+  readonly connectTunnelProtocol: ConnectTunnelProtocolControl | null;
 }) {
   const setting = useSearchableSetting();
   const gt = useGT();
@@ -769,6 +773,22 @@ function ConfiguredCloudLinkRow({
         </a>
       </span>
     ) : null;
+
+  // Older hosts omit the transport state, so the row stays hidden there.
+  const tunnelProtocol = managedTunnelActive ? cloudLinkState.data?.tunnelProtocol : undefined;
+  // Only facts the reachability line lacks. Until the refresh after a save lands, the last
+  // state describes the old setting. The last registered protocol outlives an outage.
+  const tunnelProtocolStatus = !tunnelProtocol
+    ? null
+    : tunnelProtocol.environmentOverride !== null
+      ? gt`Set by TUNNEL_TRANSPORT_PROTOCOL on the host.`
+      : tunnelProtocol.preference !== connectTunnelProtocol?.preference
+        ? null
+        : tunnelProtocol.restartRequired
+          ? gt`Restart T3 Code on the host to apply.`
+          : tunnelProtocol.source === "fallback" && reachability?.status === "reachable"
+            ? gt`Automatic is using HTTP/2 because QUIC did not connect.`
+            : null;
 
   const updateManagedTunnel = async (enabled: boolean) => {
     if (!readEnvironmentScope(environmentId, AuthRelayWriteScope)) return;
@@ -941,6 +961,52 @@ function ConfiguredCloudLinkRow({
           }
         />
       ) : null}
+      {tunnelProtocol && connectTunnelProtocol ? (
+        <SettingsRow
+          title={setting("connect-tunnel-protocol").title}
+          description={tunnelProtocolStatus ?? gt`Pick HTTP/2 if T3 Connect keeps dropping.`}
+          managed={connectDenial}
+          control={
+            <Select
+              value={connectTunnelProtocol.preference}
+              disabled={
+                !connectTunnelProtocol.canManage || tunnelProtocol.environmentOverride !== null
+              }
+              onValueChange={(value) => {
+                if (value === "auto" || value === "http2") {
+                  updateEnvironmentSettings(
+                    { connectTunnelProtocol: value },
+                    { onSaved: () => cloudLinkState.refresh() },
+                  );
+                }
+              }}
+            >
+              <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt`Tunnel transport`}>
+                <SelectValue>
+                  {(value: ConnectTunnelProtocolPreference) => {
+                    // A known host override is what runs, so the disabled trigger shows it.
+                    const shown =
+                      tunnelProtocol.environmentOverride === null ||
+                      tunnelProtocol.environmentOverride === "other"
+                        ? value
+                        : tunnelProtocol.environmentOverride;
+                    return shown === "http2" ? "HTTP/2" : shown === "quic" ? "QUIC" : gt`Automatic`;
+                  }}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem hideIndicator value="auto">
+                  <T>Automatic</T>
+                </SelectItem>
+                <SelectItem hideIndicator value="http2">
+                  {/* oxlint-disable-next-line t3code/no-untranslated-copy -- protocol name */}
+                  HTTP/2
+                </SelectItem>
+              </SelectPopup>
+            </Select>
+          }
+        />
+      ) : null}
     </>
   );
 }
@@ -951,16 +1017,24 @@ export interface ConnectDeviceApprovalControl {
   readonly canManage: boolean;
 }
 
+/** The host's saved tunnel transport setting, which applies when T3 Code next starts there. */
+export interface ConnectTunnelProtocolControl {
+  readonly preference: ConnectTunnelProtocolPreference;
+  readonly canManage: boolean;
+}
+
 export function CloudLinkRow({
   environmentId,
   canReadRelay,
   canManageRelay,
   connectDeviceApproval,
+  connectTunnelProtocol,
 }: {
   readonly environmentId: EnvironmentId;
   readonly canReadRelay: boolean;
   readonly canManageRelay: boolean;
   readonly connectDeviceApproval: ConnectDeviceApprovalControl | null;
+  readonly connectTunnelProtocol: ConnectTunnelProtocolControl | null;
 }) {
   const gt = useGT();
   if (!hasCloudPublicConfig()) return null;
@@ -977,6 +1051,7 @@ export function CloudLinkRow({
       environmentId={environmentId}
       canManageRelay={canManageRelay}
       connectDeviceApproval={connectDeviceApproval}
+      connectTunnelProtocol={connectTunnelProtocol}
     />
   );
 }

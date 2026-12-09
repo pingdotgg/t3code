@@ -3,6 +3,7 @@ import {
   AuthRelayReadScope,
   AuthRelayWriteScope,
   type EnvironmentConnectReachability,
+  type EnvironmentTunnelProtocolState,
   formatConnectReachable,
   type RelayClientInstallProgressEvent,
   type RelayClientInstallProgressStage,
@@ -50,6 +51,7 @@ import { relayUrlConfig } from "../cloud/publicConfig.ts";
 import * as RelayTracing from "../cloud/relayTracing.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { readServerSettingsFromDisk } from "../serverSettings.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
 import {
   isProcessAlive,
@@ -157,6 +159,31 @@ interface CloudCliStatus {
   readonly linkMode: CliState.CliDesiredLinkMode;
   /** `null` when no server answered the live check, or none ran because no tunnel is wanted. */
   readonly reachability: EnvironmentConnectReachability | null;
+  /** The running server's report, or only the saved setting when no server answered. */
+  readonly tunnelProtocol:
+    | EnvironmentTunnelProtocolState
+    | Pick<EnvironmentTunnelProtocolState, "preference">;
+}
+
+function formatTunnelProtocol(
+  tunnel: CloudCliStatus["tunnelProtocol"],
+  reachability: CloudCliStatus["reachability"],
+): ReadonlyArray<string> {
+  const lines = [`  Tunnel transport: ${tunnel.preference === "http2" ? "HTTP/2" : "Automatic"}`];
+  if (!("source" in tunnel)) return lines;
+  if (tunnel.environmentOverride !== null) {
+    const value = tunnel.environmentOverride === "other" ? "" : `=${tunnel.environmentOverride}`;
+    lines.push(
+      `    Set by TUNNEL_TRANSPORT_PROTOCOL${value} on the host, which wins over this setting`,
+    );
+  }
+  // The reachability line already names the protocol. The last registered protocol
+  // outlives an outage, so only a reachable tunnel reports the fallback.
+  if (tunnel.source === "fallback" && reachability?.status === "reachable") {
+    lines.push("    Automatic is using HTTP/2 because QUIC did not connect.");
+  }
+  if (tunnel.restartRequired) lines.push("    Restart T3 Code on the host to apply this setting.");
+  return lines;
 }
 
 function formatRelayClientStatus(executable: RelayClient.RelayClientStatus): ReadonlyArray<string> {
@@ -223,6 +250,9 @@ function formatCloudStatus(
     `  Relay: ${status.relayUrl ?? "not provisioned"}`,
     `  Publish agent activity: ${status.publishAgentActivity ? "enabled" : "disabled"}`,
     ...formatRelayClientStatus(status.relayClient),
+    ...(status.desired && !publishOnly
+      ? formatTunnelProtocol(status.tunnelProtocol, status.reachability)
+      : []),
     ...(!status.desired
       ? []
       : publishOnly
@@ -341,6 +371,20 @@ const checkLiveReachability = Effect.fn("cloud.cli.check_live_reachability")(fun
   return yield* RunningServer.serverClient(runtimeState.value.origin, [AuthRelayReadScope]).pipe(
     Effect.flatMap((client) => client.connect.checkReachability({ headers: {} })),
     Effect.timeout(CLOUD_CLI_REACHABILITY_TIMEOUT),
+    Effect.scoped,
+    Effect.orElseSucceed(() => null),
+  );
+});
+
+/** Asks the running server for its tunnel transport state. `null` when none answers. */
+const readLiveTunnelProtocol = Effect.fn("cloud.cli.read_live_tunnel_protocol")(function* () {
+  const config = yield* ServerConfig.ServerConfig;
+  const runtimeState = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
+  if (Option.isNone(runtimeState)) return null;
+  return yield* RunningServer.serverClient(runtimeState.value.origin, [AuthRelayReadScope]).pipe(
+    Effect.flatMap((client) => client.connect.linkState({ headers: {} })),
+    Effect.map((state) => state.tunnelProtocol ?? null),
+    Effect.timeout(CLOUD_CLI_LIVE_SERVER_TIMEOUT),
     Effect.scoped,
     Effect.orElseSucceed(() => null),
   );
@@ -723,8 +767,16 @@ const connectStatusCommand = Command.make("status", {
         // Such a link authorizes the environment with its relay credential, not a CLI sign-in.
         const authenticated = cliAuthenticated || Option.isSome(relayCredential);
         // A publish-only link has no tunnel for other devices to reach.
-        const reachability =
-          desired && linkMode === "managed" ? yield* checkLiveReachability() : null;
+        const managed = desired && linkMode === "managed";
+        // The host environment that matters is the server's, so only the server reports it.
+        const [reachability, liveTunnelProtocol, savedSettings] = yield* Effect.all(
+          [
+            managed ? checkLiveReachability() : Effect.succeed(null),
+            managed ? readLiveTunnelProtocol() : Effect.succeed(null),
+            readServerSettingsFromDisk.pipe(Effect.option),
+          ],
+          { concurrency: "unbounded" },
+        );
         const status: CloudCliStatus = {
           desired,
           authenticated,
@@ -738,6 +790,12 @@ const connectStatusCommand = Command.make("status", {
           relayClient: executable,
           linkMode,
           reachability,
+          tunnelProtocol: liveTunnelProtocol ?? {
+            preference: Option.match(savedSettings, {
+              onNone: () => "auto" as const,
+              onSome: (settings) => settings.connectTunnelProtocol,
+            }),
+          },
         };
         const commands = {
           link: yield* resolveHostCliHint("connect link", flags.baseDir),

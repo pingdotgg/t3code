@@ -1,3 +1,4 @@
+import type { EnvironmentTunnelProtocolState } from "@t3tools/contracts";
 import type { RelayManagedEndpointRuntimeConfig } from "@t3tools/contracts/relay";
 import { RotatingFileSink, RotatingFileSinkError } from "@t3tools/shared/logging";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -28,7 +29,9 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as RelayClientLedger from "./RelayClientLedger.ts";
+import { transportOverrideName } from "./tunnelProtocol.ts";
 
 export type CloudManagedEndpointRuntimeStatus =
   | {
@@ -86,6 +89,11 @@ export class CloudManagedEndpointRuntime extends Context.Service<
       stillDead: Effect.Effect<boolean>,
     ) => Effect.Effect<boolean>;
     readonly tunnelConnected: Stream.Stream<void>;
+    /** The transport choice this process started with. A setting change applies on restart. */
+    readonly tunnelStartup: Pick<
+      EnvironmentTunnelProtocolState,
+      "preference" | "environmentOverride"
+    >;
     readonly withLinkStateLock: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   }
 >()("t3/cloud/ManagedEndpointRuntime/CloudManagedEndpointRuntime") {}
@@ -274,11 +282,20 @@ export const make = Effect.gen(function* () {
         process.off("SIGTERM", onShutdownSignal);
       }),
   );
-  // An explicit cloudflared transport in the environment is the user's choice.
+  // An explicit cloudflared transport in the environment, or the setting, is the user's choice.
+  // Both are read once: changing the setting must not cut the route a remote user is on.
   const env = yield* HostProcess.Environment;
-  const transportChosenByUser = Option.isSome(
-    yield* Config.String("TUNNEL_TRANSPORT_PROTOCOL").pipe(Config.option),
+  const transportFromEnvironment = yield* Config.String("TUNNEL_TRANSPORT_PROTOCOL").pipe(
+    Config.option,
   );
+  const startupTunnelPreference =
+    yield* (yield* ServerSettings.ServerSettingsService).getSettings.pipe(
+      Effect.map((settings) => settings.connectTunnelProtocol),
+      Effect.orElseSucceed(() => "auto" as const),
+    );
+  const preferHttp2 =
+    Option.isNone(transportFromEnvironment) && startupTunnelPreference === "http2";
+  const transportChosenByUser = Option.isSome(transportFromEnvironment) || preferHttp2;
   const previousFallback = transportChosenByUser
     ? Option.none()
     : yield* secrets.get(HTTP2_FALLBACK_STATE).pipe(
@@ -814,6 +831,7 @@ export const make = Effect.gen(function* () {
     }
 
     const http2 = yield* Ref.get(http2Ref);
+    const forceHttp2 = http2 || preferHttp2;
     const connectorScope = yield* Scope.make("sequential");
     // Added before the spawn so it runs after the spawner's finalizer has stopped the client.
     let forgetRelayClient: Effect.Effect<void> = Effect.void;
@@ -834,7 +852,7 @@ export const make = Effect.gen(function* () {
             "default",
             "--metrics",
             "127.0.0.1:0",
-            ...(http2 ? ["--protocol", "http2"] : []),
+            ...(forceHttp2 ? ["--protocol", "http2"] : []),
             "run",
           ],
           {
@@ -861,7 +879,7 @@ export const make = Effect.gen(function* () {
             pid: Number(child.pid),
             source: executable.source,
             version: executable.version,
-            protocol: http2 ? "http2" : "auto",
+            protocol: forceHttp2 ? "http2" : "auto",
             tunnelId: config.tunnelId,
             tunnelName: config.tunnelName,
           }),
@@ -1023,6 +1041,12 @@ export const make = Effect.gen(function* () {
     }),
     restartConnector,
     tunnelConnected: Stream.fromQueue(tunnelConnections),
+    tunnelStartup: {
+      preference: startupTunnelPreference,
+      environmentOverride: Option.getOrNull(
+        Option.map(transportFromEnvironment, transportOverrideName),
+      ),
+    },
     withLinkStateLock: linkStateSemaphore.withPermits(1),
   });
 

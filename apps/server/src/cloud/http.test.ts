@@ -102,6 +102,7 @@ const layerLinkProofRoutes = HttpApiBuilder.layer(LinkProofTestApi).pipe(
     }),
     Layer.mock(ManagedEndpointRuntime.CloudManagedEndpointRuntime)({
       withLinkStateLock: (effect) => effect,
+      tunnelStartup: { preference: "auto", environmentOverride: null },
     }),
     Layer.mock(CliTokenManager.CloudCliTokenManager)({}),
     Layer.mock(AgentAwarenessRelay.AgentAwarenessRelay)({}),

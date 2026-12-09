@@ -23159,5 +23159,11 @@
   "fdce7a834dd0dc4e": "In eigenem Fenster öffnen",
   "3c308ae0ad70a2b1": "Klicke mit der rechten Maustaste auf einen Thread, um ihn in einem eigenen Fenster zu öffnen.",
   "d5955ff43dc976f4": "Thread-Pop-out-Fenster",
-  "0419a86dcbff1088": "beta popout ablösen schwebend eigenständig thread fenster"
+  "0419a86dcbff1088": "beta popout ablösen schwebend eigenständig thread fenster",
+  "a7a6eb5def39b794": "Durch TUNNEL_TRANSPORT_PROTOCOL auf dem Host festgelegt.",
+  "ba5cbee69de0e5fe": "Starte T3 Code auf dem Host neu, um die Änderung zu übernehmen.",
+  "4dad4bc77cc78b47": "Automatisch verwendet HTTP/2, weil QUIC keine Verbindung hergestellt hat.",
+  "416f61a0e7565ab8": "Wähle HTTP/2, wenn T3 Connect immer wieder abbricht.",
+  "57f393e8b6e64e05": "Tunnel-Transport",
+  "8f7eee27af35a53d": "t3 connect quic http2 udp tcp protokoll abbrüche verbindungsabbruch cloudflared"
 }

@@ -1446,6 +1446,14 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                         canManage: canWriteAccess,
                       }
                 }
+                connectTunnelProtocol={
+                  accessServerConfig?.settings.connectTunnelProtocol === undefined
+                    ? null
+                    : {
+                        preference: accessServerConfig.settings.connectTunnelProtocol,
+                        canManage: canWriteAccess,
+                      }
+                }
               />
             ) : null}
             {isPrimaryAccess && accessEnvironment ? (

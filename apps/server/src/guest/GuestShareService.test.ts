@@ -87,6 +87,7 @@ const layerConnect = Layer.mock(CloudManagedEndpointRuntime)({
     origin: null,
     protocol: "http2",
   })),
+  tunnelStartup: { preference: "auto", environmentOverride: null },
 });
 const layerProviders = Layer.mock(ProviderRegistry.ProviderRegistry)({
   getProviders: Effect.succeed([]),

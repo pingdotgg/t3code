@@ -1404,6 +1404,11 @@ const make = Effect.gen(function* () {
       configured: Option.isSome(endpointRuntimeConfig),
       connectorPid: connector?.pid ?? null,
     });
+    const { tunnelStartup } = endpointRuntime;
+    const tunnelPreference = yield* serverSettings.getSettings.pipe(
+      Effect.map((settings) => settings.connectTunnelProtocol),
+      Effect.option,
+    );
     return {
       linked: Option.isSome(cloudUserId),
       linkRevoked: Option.isSome(cloudUserId) && Option.isSome(revoked),
@@ -1418,6 +1423,27 @@ const make = Effect.gen(function* () {
         Option.isSome(holdWebhooks) && bytesToString(holdWebhooks.value) === "true",
       ...(Option.isSome(latestReachability) ? { reachability: latestReachability.value } : {}),
       ...(connector?.hostname ? { tunnelHostname: connector.hostname } : {}),
+      ...(Option.isSome(tunnelPreference)
+        ? {
+            tunnelProtocol: {
+              preference: tunnelPreference.value,
+              active: connector?.protocol ?? null,
+              source:
+                tunnelStartup.environmentOverride !== null
+                  ? "environment"
+                  : tunnelStartup.preference === "http2"
+                    ? "preference"
+                    : connector?.protocol === "http2"
+                      ? "fallback"
+                      : "automatic",
+              environmentOverride: tunnelStartup.environmentOverride,
+              // The connector reads both only when T3 Code starts.
+              restartRequired:
+                tunnelStartup.environmentOverride === null &&
+                tunnelPreference.value !== tunnelStartup.preference,
+            },
+          }
+        : {}),
     } satisfies EnvironmentCloudLinkStateResult;
   });
 

@@ -101,6 +101,7 @@ import {
   OrchestrationV2ThreadTranscript,
 } from "./orchestrationV2.ts";
 import { Project, ProjectMutation, ProjectSnapshot } from "./project.ts";
+import { ConnectTunnelProtocolPreference } from "./settings.ts";
 import {
   PullRequestDiffInput,
   PullRequestDiffResult,
@@ -564,6 +565,28 @@ export function connectReachabilityHelpUrl(cause: EnvironmentConnectReachability
   return t3ConnectTroubleshootingUrl(REACHABILITY_SECTION[cause]);
 }
 
+/** Why the managed tunnel connector uses its transport. */
+export const EnvironmentTunnelProtocolSource = Schema.Literals([
+  "environment",
+  "preference",
+  "fallback",
+  "automatic",
+]);
+export type EnvironmentTunnelProtocolSource = typeof EnvironmentTunnelProtocolSource.Type;
+
+export const EnvironmentTunnelProtocolState = Schema.Struct({
+  preference: ConnectTunnelProtocolPreference,
+  /** What the running cloudflared registered with, such as "quic" or "http2". */
+  active: Schema.NullOr(Schema.String),
+  /** "fallback" is automatic mode running on HTTP/2. */
+  source: EnvironmentTunnelProtocolSource,
+  /** The host's `TUNNEL_TRANSPORT_PROTOCOL`, which wins over the setting. "other" hides unknown values. */
+  environmentOverride: Schema.NullOr(Schema.Literals(["auto", "quic", "http2", "other"])),
+  /** The setting changed since T3 Code started on the host; it applies after a restart. */
+  restartRequired: Schema.Boolean,
+});
+export type EnvironmentTunnelProtocolState = typeof EnvironmentTunnelProtocolState.Type;
+
 export const EnvironmentCloudLinkStateResult = Schema.Struct({
   linked: Schema.Boolean,
   cloudUserId: Schema.NullOr(Schema.String),
@@ -579,6 +602,8 @@ export const EnvironmentCloudLinkStateResult = Schema.Struct({
   tunnelHostname: Schema.optional(Schema.String),
   /** Whether this is the desktop app's own session, which may link from where it is. */
   linkableHere: Schema.optional(Schema.Boolean),
+  /** The managed tunnel's transport setting and state. Older servers omit it. */
+  tunnelProtocol: Schema.optional(EnvironmentTunnelProtocolState),
 });
 export type EnvironmentCloudLinkStateResult = typeof EnvironmentCloudLinkStateResult.Type;
 
