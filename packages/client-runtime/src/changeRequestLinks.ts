@@ -1,8 +1,10 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import type { IssueRef } from "@t3tools/contracts/issue";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { canonicalRepositoryPath } from "@t3tools/shared/git";
+import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import type { ChangeRequestLink } from "@t3tools/source-control-core/shared/definition";
 
 import { sourceControlClients } from "./sourceControlClients.ts";
@@ -229,4 +231,26 @@ export function projectCommitUrl(
       ...(identity.webUrl !== undefined ? { webUrl: identity.webUrl } : {}),
     }) ?? null
   );
+}
+
+/**
+ * The pull request an issue link may name instead, on a host that numbers both in one sequence
+ * and writes every `#12` through its issue route. Null elsewhere. Only a candidate to read.
+ */
+export function pullRequestCandidateForIssueLink(
+  url: string,
+  ref: Pick<IssueRef, "projectId" | "host" | "scope" | "key">,
+) {
+  const candidateUrl = sourceControlClients.changeRequestUrlFromReferenceAutolink(url);
+  const number = Number(ref.key);
+  if (candidateUrl === null || !Number.isInteger(number) || number <= 0) return null;
+  return {
+    target: {
+      projectId: ref.projectId,
+      ...(ref.host === undefined ? {} : { host: ref.host }),
+      repository: ref.scope,
+      number,
+    },
+    navigationUrl: parsePullRequestAnchor(candidateUrl) ? candidateUrl : undefined,
+  };
 }
