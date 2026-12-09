@@ -458,6 +458,103 @@ describe("sidebar thread click", () => {
   });
 });
 
+describe("sidebar thread groups", () => {
+  it.each([false, true])(
+    "lists active and settled group members with Boring sidebar=%s",
+    async (boringSidebarEnabled) => {
+      using stack = new DisposableStack();
+      const previousSettings = getClientSettings();
+      stack.defer(() => __setClientSettingsForTests(previousSettings));
+      __setClientSettingsForTests({
+        ...DEFAULT_CLIENT_SETTINGS,
+        boringSidebarEnabled,
+        sidebarWorkingShelfEnabled: false,
+      });
+      const workspace = project("inbox");
+      const group = { id: "release-checks", name: "Release checks" };
+      const fixture = { environmentId: workspace.environmentId, projectId: workspace.id };
+      const first = makeThreadFixture({
+        ...fixture,
+        id: ThreadId.make("first"),
+        title: "First check",
+        group,
+      });
+      const second = makeThreadFixture({
+        ...fixture,
+        id: ThreadId.make("second"),
+        title: "Second check",
+        group,
+      });
+      const settled = makeThreadFixture({
+        ...fixture,
+        id: ThreadId.make("settled"),
+        title: "Finished check",
+        group,
+        settledOverride: "settled",
+        settledAt: "2026-01-01T00:00:00.000Z",
+      });
+      const ungrouped = makeThreadFixture({
+        ...fixture,
+        id: ThreadId.make("ungrouped"),
+        title: "Separate task",
+      });
+      vi.mocked(useProjects).mockReturnValue([workspace]);
+      vi.mocked(useQuietThreadShells).mockReturnValue([first, second, settled, ungrouped]);
+      vi.mocked(useServerConfigs).mockReturnValue(
+        new Map([
+          [
+            workspace.environmentId,
+            {
+              scratchWorkspaceRoot: null,
+              shellThreadFamilies: false,
+            } as unknown as EnvironmentServerConfig,
+          ],
+        ]),
+      );
+      await using screen = await render(
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>,
+      );
+      const settledShelf = screen.container.querySelector<HTMLElement>(
+        '[data-sidebar-row="shelf:settled"]',
+      )!;
+      if (settledShelf.getAttribute("aria-expanded") === "false") {
+        const key = "t3code:sidebar:settled-expanded";
+        const previous = localStorage.getItem(key);
+        stack.defer(() => {
+          if (previous === null) localStorage.removeItem(key);
+          else localStorage.setItem(key, previous);
+        });
+        await act(() => settledShelf.click());
+      }
+
+      const activeGroup = `group:active:${group.id}`;
+      const settledGroup = `group:settled:${group.id}`;
+      const heading = (key: string) =>
+        screen.container.querySelector(`[data-sidebar-row="${key}"]`);
+      expect(heading(settledGroup)?.textContent).toBe(`${group.name}1`);
+      const row = (thread: EnvironmentThreadShell) => {
+        const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+        return screen.container.querySelectorAll(`[data-sidebar-row="${key}"]`);
+      };
+      expect(row(settled)).toHaveLength(1);
+      expect(row(settled)[0]?.getAttribute("data-sidebar-parent")).toBe(settledGroup);
+      await expect.element(screen.getByText("Separate task", { exact: true })).toBeVisible();
+      expect(row(ungrouped)[0]?.getAttribute("data-sidebar-parent")).toBe(
+        boringSidebarEnabled ? `folder:local:/projects/${workspace.id}` : null,
+      );
+
+      expect(heading(activeGroup)?.textContent).toBe(`${group.name}2`);
+      for (const thread of [first, second]) {
+        const rows = row(thread);
+        expect(rows).toHaveLength(1);
+        expect(rows[0]?.getAttribute("data-sidebar-parent")).toBe(activeGroup);
+      }
+    },
+  );
+});
+
 describe("sidebar settled pagination", () => {
   it("retries a failed page without revealing another one", async () => {
     // Threads below `loaded` are listed; a page past them fails while `failing` is set.
