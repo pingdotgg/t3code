@@ -341,8 +341,9 @@ function wordAtPoint(id: string, event: MouseEvent) {
     target.closest(UNSPOKEN_SELECTOR)
   )
     return null;
-  const caret = caretAt(event.clientX, event.clientY);
   const root = roots.get(id);
+  // A popped-out thread renders in another window's document, which owns its own coordinates.
+  const caret = root && caretAt(root.ownerDocument, event.clientX, event.clientY);
   if (!caret || !(caret.node instanceof Text) || !root?.contains(caret.node)) return null;
   const { start, end } = spokenWordAt(caret.node.data, caret.offset);
   if (start === end) return null;
@@ -359,7 +360,7 @@ function wordAtPoint(id: string, event: MouseEvent) {
     : null;
 }
 
-function caretAt(x: number, y: number) {
+function caretAt(document: Document, x: number, y: number) {
   if ("caretPositionFromPoint" in document) {
     const position = document.caretPositionFromPoint(x, y);
     return position && { node: position.offsetNode, offset: position.offset };
