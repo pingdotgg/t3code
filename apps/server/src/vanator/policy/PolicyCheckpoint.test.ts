@@ -744,6 +744,60 @@ describe("PolicyCheckpoint", () => {
       }),
   );
 
+  it.effect("forceAsk names unclassified tools' cards but never hides a stronger floor rule", () =>
+    Effect.gen(function* () {
+      const cases = [
+        {
+          tool: "preview_act",
+          args: { site: "mail.google.com", action: "click" },
+          target: { processName: "mail.google.com" },
+          floorRule: "sensitive_origin",
+          summary: "mail.google.com is a sensitive site",
+        },
+        {
+          tool: "Type",
+          args: { text: "hunter2" },
+          target: { processName: "notepad.exe", isPassword: true },
+          floorRule: "password_field",
+          summary: "password field",
+        },
+      ] as const;
+      for (const testCase of cases) {
+        const harness = yield* makeHarness;
+        yield* Effect.gen(function* () {
+          const checkpoint = yield* PolicyCheckpoint.PolicyCheckpoint;
+          const askFiber = yield* checkpoint
+            .authorize({
+              threadId: THREAD_ID,
+              runId: RUN_ID,
+              nodeId: NODE_ID,
+              tool: testCase.tool,
+              args: testCase.args,
+              target: testCase.target,
+              forceAsk: {
+                floorRule: testCase.tool === "Type" ? "repeated_failure" : "sensitive_origin",
+                reason:
+                  testCase.tool === "Type"
+                    ? "Two desktop actions in a row failed; confirm before continuing."
+                    : "mail.google.com is a sensitive site, so agent actions there need approval.",
+              },
+            })
+            .pipe(Effect.forkChild);
+          const pendingCard = yield* Deferred.await(harness.pendingSignal);
+          expect(pendingCard.floorRule).toBe(testCase.floorRule);
+          expect(pendingCard.summary).toContain(testCase.summary);
+          yield* checkpoint.answer({
+            threadId: THREAD_ID,
+            turnItemId: pendingCard.turnItemId,
+            answer: "decline",
+          });
+          yield* TestClock.adjust(Duration.millis(250));
+          expect((yield* Fiber.join(askFiber)).allowed).toBe(false);
+        }).pipe(Effect.provide(harness.fullLayer));
+      }
+    }),
+  );
+
   it.effect(
     "files_trash asks even at full level and names the target paths in the card summary",
     () =>
