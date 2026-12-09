@@ -2421,6 +2421,8 @@
   "ba5546045af86fc2": "Schriftgröße",
   "65ff4c2423e824b4": "Wortumbruch",
   "47918b4364fd4f57": "Terminal",
+  "c3a48b9bbe9004ae": "Verbrauchte Nutzung anzeigen",
+  "9fb5b0ab2b41bf4d": "Nutzungsbalken von 0 % bis 100 % Verbrauch füllen, statt die verbleibende Menge zu leeren.",
   "7ce1b1a6af4ca98c": "Der Thread konnte nicht aus dem Archiv wiederhergestellt werden.",
   "042e6c3043feea7e": "Thread konnte nicht wiederhergestellt werden",
   "10cef7320fb0d0e9": "Wiederherstellen",
@@ -3062,6 +3064,14 @@
   "fd51645cde0e6cce": "bereich in arbeit",
   "92d59673ade785d3": "use last project",
   "f5de81fe9637381f": "neue threads",
+  "1eeeba74738311e6": "verbrauchte nutzung anzeigen",
+  "c574c9ec59fa6145": "nutzungslimits",
+  "772245fdd12318ab": "nutzungsbalken",
+  "71c594e13438765f": "balkenrichtung",
+  "24c14f913d529100": "verbraucht",
+  "5850f79d2878dffd": "übrig",
+  "60c30249e2f08911": "kontingent",
+  "d3763974939986f2": "prozent",
   "188778c40233720d": "design",
   "43d902dbe42420e5": "dunkler modus",
   "5f26aef235acd5f7": "heller modus",
@@ -3713,6 +3723,7 @@
   "6cd96f5df77bdddd": "unter dem Tempo",
   "0d005f86cce397b6": "Dieser Anbieter meldet derzeit keine Limits.",
   "809a44f7d19a7a67": "Nutzung verwalten",
+  "0f31682a17c49180": [["used"], " % verbraucht"],
   "6742616f8bdf1698": ["Fork von ", ["title"]],
   "df92dd799e6892c1": "Fork konnte nicht bestätigt werden",
   "56ecc44609d48e5f": "Verbinde dich erneut und prüfe die Thread-Liste, bevor du es noch einmal versuchst.",
@@ -4227,6 +4238,7 @@
   "b7a969be583e9bde": "Diese Verbindung kann keine Anbieterkonten verwalten.",
   "f4371ee0a9c00c07": "Dieses Konto meldet in den ausgewählten Umgebungen keine Limits mehr.",
   "48ccf4190b671dc7": ["Zurücksetzung ", ["time"]],
+  "c7f781342da64658": ["Gleichmäßiges Tempo: jetzt ", ["elapsed"], " % verbraucht"],
   "5b31351313f09d8a": ["Gleichmäßiges Tempo: jetzt ", ["evenPace"], " % übrig"],
   "2de85d59e0eebe92": ["Stellt ", ["percent"], " % des Pools wieder her"],
   "fb2fe827fc0ce688": "Angemeldet",
@@ -4236,6 +4248,7 @@
   "552e139c0166cffe": "Im Tempo",
   "e9a32d3bc6c4b17d": "Unter dem Tempo",
   "b6ce3d3b43671157": "Konto",
+  "7a394a97cf7b831e": "verbraucht",
   "748868c96e771b99": "Wähle eine Umgebung, um Limits zu sehen.",
   "51aa0219340d940c": "Kein Anbieter in den ausgewählten Umgebungen meldet Abo-Limits.",
   "0feee62454e0bc13": [
@@ -7637,6 +7650,7 @@
   "52b4d993806cfd39": ["Dieser Browser kann ", ["codec"], " nicht decodieren."],
   "76db937530aeb1a3": ["Videodecoder: ", ["message"]],
   "9689a1f05388dacc": "Dieser Browser kann den WebRTC-Stream dieses Geräts nicht abspielen.",
+  "fb333d76045b519b": "Dieses Gerät ist nicht mehr verfügbar. Öffne es erneut, um fortzufahren.",
   "a39d28427152ff07": "Dieser Device Hub stellt keine festen Duo-Display-Feeds bereit.",
   "f87190afbed03e8a": "Der Gerätestream empfängt kein Video mehr. Verbinde neu…",
   "734a300760368b8c": [
@@ -12706,7 +12720,6 @@
   "42fe2a15ae1a545c": "vorschau-browser",
   "04999b7c7a17727c": "erledigen",
   "fdd539ba2fe4dd04": "zurückstellen",
-  "c574c9ec59fa6145": "nutzungslimits",
   "0fd8b9a4441ca901": "automatisch fortsetzen",
   "4fa5f8de74277060": "thread-verhalten",
   "71f9ecae9e2b676f": "co-autoren",
@@ -13614,6 +13627,18 @@
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Erlauben",
   "25c7d7571a5d3ccf": "Nicht erlauben",
+  "38d68ba0b865e92e": ["Segment ", ["index"], ", ", ["account"], ", ", ["used"], " % verbraucht"],
+  "97ae0f5d60afd341": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % verbraucht, ",
+    ["timeLeft"],
+    " % des Zeitfensters übrig"
+  ],
   "ab1e5c251a7e98be": ["Segment ", ["index"], ", ", ["account"], ", ", ["remaining"], " % übrig"],
   "10dd7f02db88e9bd": [
     "Segment ",
@@ -13627,6 +13652,52 @@
     " % des Zeitfensters übrig"
   ],
   "94cdb67e3a37baf6": "Kontodetails anzeigen",
+  "9bf9b364249a5911": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % verbraucht, ",
+    ["resetsIn"],
+    ", ",
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " Reset-Guthaben angespart"],
+        "other": [["credits"], " Reset-Guthaben angespart"]
+      }
+    ]
+  ],
+  "de9f2cc636afcbcc": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % verbraucht, ",
+    ["resetsIn"]
+  ],
+  "e5335fa1b7001d1d": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % verbraucht, ",
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " Reset-Guthaben angespart"],
+        "other": [["credits"], " Reset-Guthaben angespart"]
+      }
+    ]
+  ],
   "4dc2eff55b627972": [
     "Segment ",
     ["index"],
@@ -13675,6 +13746,21 @@
   ],
   "d0fa717d49d42313": "Konto-E-Mail ausblenden",
   "9028c87074e02483": "Konto-E-Mail anzeigen",
+  "5b846858b8f65524": [
+    {
+      "t": "Text",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "verbraucht"
+  ],
   "15e5138588b1ae1d": [
     "noch",
     " ",
@@ -13698,6 +13784,13 @@
     " konnte die Limits nicht aktualisieren. Die zuletzt bekannten Werte werden angezeigt."
   ],
   "726ece0c7139ce8a": "Dieses Konto meldet in den ausgewählten Umgebungen keine Limits mehr.",
+  "e888395725d21116": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "% verbraucht"
+  ],
   "3ef5c308620f2dd2": [
     {
       "i": 1,
@@ -13712,6 +13805,14 @@
       "i": 1,
       "v": "v"
     }
+  ],
+  "e38451cf750023a4": [
+    "Gleichmäßiges Tempo: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " % sollten jetzt verbraucht sein"
   ],
   "d0c561575b60fb4c": [
     "Gleichmäßiges Tempo: ",

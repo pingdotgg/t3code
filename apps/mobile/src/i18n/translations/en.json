@@ -2435,6 +2435,8 @@
   "ba5546045af86fc2": "Font size",
   "65ff4c2423e824b4": "Word break",
   "47918b4364fd4f57": "Terminal",
+  "c3a48b9bbe9004ae": "Show usage consumed",
+  "9fb5b0ab2b41bf4d": "Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance.",
   "7ce1b1a6af4ca98c": "The thread could not be unarchived.",
   "042e6c3043feea7e": "Could not unarchive thread",
   "10cef7320fb0d0e9": "Unarchive",
@@ -3046,6 +3048,14 @@
   "fd51645cde0e6cce": "working section",
   "92d59673ade785d3": "use last project",
   "f5de81fe9637381f": "new threads",
+  "1eeeba74738311e6": "show usage consumed",
+  "c574c9ec59fa6145": "usage limits",
+  "772245fdd12318ab": "usage bars",
+  "71c594e13438765f": "bar direction",
+  "24c14f913d529100": "used",
+  "5850f79d2878dffd": "remaining",
+  "60c30249e2f08911": "quota",
+  "d3763974939986f2": "percent",
   "188778c40233720d": "theme",
   "43d902dbe42420e5": "dark mode",
   "5f26aef235acd5f7": "light mode",
@@ -3683,6 +3693,7 @@
   "6cd96f5df77bdddd": "under pace",
   "0d005f86cce397b6": "This provider does not currently report limits.",
   "809a44f7d19a7a67": "Manage usage",
+  "0f31682a17c49180": [["used"], "% used"],
   "6742616f8bdf1698": [["title"], " fork"],
   "df92dd799e6892c1": "Could not confirm fork",
   "56ecc44609d48e5f": "Reconnect and check the thread list before trying again.",
@@ -4192,6 +4203,7 @@
   "b7a969be583e9bde": "This connection cannot manage provider accounts.",
   "f4371ee0a9c00c07": "This account is no longer reporting limits on the selected environments.",
   "48ccf4190b671dc7": ["Resets ", ["time"]],
+  "c7f781342da64658": ["Even pace: ", ["elapsed"], "% used by now"],
   "5b31351313f09d8a": ["Even pace: ", ["evenPace"], "% left by now"],
   "2de85d59e0eebe92": ["Restores ", ["percent"], "% of the pool"],
   "fb2fe827fc0ce688": "Signed in",
@@ -4201,6 +4213,7 @@
   "552e139c0166cffe": "On pace",
   "e9a32d3bc6c4b17d": "Under pace",
   "b6ce3d3b43671157": "Account",
+  "7a394a97cf7b831e": "used",
   "748868c96e771b99": "Select an environment to see limits.",
   "51aa0219340d940c": "No provider on the selected environments reports subscription limits.",
   "0feee62454e0bc13": [["labels"], " could not refresh limits. Showing the last known values."],
@@ -7527,6 +7540,7 @@
   "52b4d993806cfd39": ["This browser cannot decode ", ["codec"], "."],
   "76db937530aeb1a3": ["Video decoder: ", ["message"]],
   "9689a1f05388dacc": "This browser cannot play this device's WebRTC stream.",
+  "fb333d76045b519b": "This device is no longer available. Open it again to continue.",
   "a39d28427152ff07": "This Device Hub does not provide fixed Duo display feeds.",
   "f87190afbed03e8a": "Device stream stopped receiving video. Reconnecting…",
   "734a300760368b8c": ["This browser cannot decode this device's ", ["codec"], " stream."],
@@ -12482,7 +12496,6 @@
   "42fe2a15ae1a545c": "preview browser",
   "04999b7c7a17727c": "settle",
   "fdd539ba2fe4dd04": "snooze",
-  "c574c9ec59fa6145": "usage limits",
   "0fd8b9a4441ca901": "auto-resume",
   "4fa5f8de74277060": "thread behavior",
   "71f9ecae9e2b676f": "co-authors",
@@ -13360,6 +13373,18 @@
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Allow",
   "25c7d7571a5d3ccf": "Don't allow",
+  "38d68ba0b865e92e": ["Segment ", ["index"], ", ", ["account"], ", ", ["used"], "% used"],
+  "97ae0f5d60afd341": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    "% used, ",
+    ["timeLeft"],
+    "% of the window left"
+  ],
   "ab1e5c251a7e98be": ["Segment ", ["index"], ", ", ["account"], ", ", ["remaining"], "% left"],
   "10dd7f02db88e9bd": [
     "Segment ",
@@ -13373,6 +13398,52 @@
     "% of the window left"
   ],
   "94cdb67e3a37baf6": "Show account details",
+  "9bf9b364249a5911": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    "% used, ",
+    ["resetsIn"],
+    ", ",
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " reset credit banked"],
+        "other": [["credits"], " reset credits banked"]
+      }
+    ]
+  ],
+  "de9f2cc636afcbcc": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    "% used, ",
+    ["resetsIn"]
+  ],
+  "e5335fa1b7001d1d": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    "% used, ",
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " reset credit banked"],
+        "other": [["credits"], " reset credits banked"]
+      }
+    ]
+  ],
   "4dc2eff55b627972": [
     "Segment ",
     ["index"],
@@ -13421,6 +13492,21 @@
   ],
   "d0fa717d49d42313": "Hide account email",
   "9028c87074e02483": "Reveal account email",
+  "5b846858b8f65524": [
+    {
+      "t": "Text",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "used"
+  ],
   "15e5138588b1ae1d": [
     {
       "t": "Text",
@@ -13444,6 +13530,13 @@
     " could not refresh limits. Showing the last known values."
   ],
   "726ece0c7139ce8a": "This account is no longer reporting limits on the selected environments.",
+  "e888395725d21116": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "% used"
+  ],
   "3ef5c308620f2dd2": [
     {
       "i": 1,
@@ -13458,6 +13551,14 @@
       "i": 1,
       "v": "v"
     }
+  ],
+  "e38451cf750023a4": [
+    "Even pace: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "% used by now"
   ],
   "d0c561575b60fb4c": [
     "Even pace: ",

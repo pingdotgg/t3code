@@ -533,7 +533,8 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
     return {
       key,
       label:
-        input.groupScratchProjects && representative.isScratch
+        representative.isScratch &&
+        (input.groupScratchProjects || representative.hasCustomTitle !== true)
           ? resolve(msg("No project"))
           : members.length > 1
             ? deriveProjectGroupLabel({
