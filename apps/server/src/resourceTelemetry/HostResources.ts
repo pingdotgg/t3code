@@ -169,14 +169,14 @@ function diskBusyBetween(before: DiskReading | null, after: DiskReading | null):
   if (before === null || after === null) return null;
   const elapsed = after.at - before.at;
   if (elapsed <= 0 || elapsed > CPU_SAMPLE_MAX_AGE_MS) return null;
-  let busiest = 0;
+  let busiest: number | null = null;
   for (const [device, ticks] of after.busyMs) {
     const earlier = before.busyMs.get(device);
     if (earlier !== undefined && ticks >= earlier) {
-      busiest = Math.max(busiest, (ticks - earlier) / elapsed);
+      busiest = Math.max(busiest ?? 0, (ticks - earlier) / elapsed);
     }
   }
-  return Math.min(1, busiest);
+  return busiest === null ? null : Math.min(1, busiest);
 }
 
 export interface PressureSample {
