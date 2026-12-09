@@ -448,9 +448,10 @@ export function acpPerTurnPromptUsage(
 interface AcpPromptOutcomeFailure {
   readonly failure: OrchestrationV2ProviderFailure;
   readonly threadDisposition: "reusable" | "broken";
-  /** The native session can carry on: the turn resends this prompt once before failing. */
   readonly resumeWith?: string;
 }
+
+const MAX_OUTCOME_RESUMES = 3;
 
 type AcpPromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
@@ -2141,8 +2142,8 @@ interface ActiveAcpTurn {
   foregroundIdle: Deferred.Deferred<void>;
   /** Counts the turn's prompts; only the latest one settles the turn. */
   promptSequence: number;
-  /** The turn already resent a prompt after a resumable outcome failure. */
-  outcomeResumed: boolean;
+  outcomeResumes: number;
+  promptProgressed: boolean;
   /** Clock millis just before `session/prompt` was handed to the runtime. */
   promptSentAt: number | null;
   /** Completed when an update after dispatch matches `cancelAfterPromptStarts.isStart`. */
@@ -7975,6 +7976,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           ) {
             yield* emitProviderRetry(context, "completed");
           }
+          // agy sends the upstream error as assistant text, so text alone isn't progress.
+          if (
+            (update.sessionUpdate === "tool_call"
+              ? !context.tools.has(update.toolCallId)
+              : update.sessionUpdate === "agent_thought" ||
+                update.sessionUpdate === "agent_thought_chunk" ||
+                update.sessionUpdate === "plan" ||
+                update.sessionUpdate === "plan_update" ||
+                update.sessionUpdate === "plan_removed") &&
+            acpRootSessionUpdateIngestsOutput(notification)
+          ) {
+            context.promptProgressed = true;
+          }
           yield* applySteerBoundaryUpdate(context, notification);
           if (
             context.outgoingPrompt !== undefined &&
@@ -11286,6 +11300,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           },
         ): Effect.Effect<void> => {
           const sequence = ++context.promptSequence;
+          context.promptProgressed = false;
           const superseded = () => context.promptSequence !== sequence;
           const rollbackOfferedAppContext = () => {
             if (
@@ -11382,13 +11397,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     hiddenFailure !== undefined &&
                     resumeWith !== undefined &&
                     steersWithPrompt &&
-                    !context.outcomeResumed
+                    (context.outcomeResumes === 0 ||
+                      (context.promptProgressed && context.outcomeResumes < MAX_OUTCOME_RESUMES))
                   ) {
-                    context.outcomeResumed = true;
-                    yield* reportProviderRetry({
-                      sessionId: context.nativeThreadId,
-                      failure: hiddenFailure.failure,
-                    });
                     yield* steerWithPrompt(
                       {
                         threadId: context.input.threadId,
@@ -11398,12 +11409,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         message: { ...context.input.message, text: resumeWith, attachments: [] },
                       },
                       false,
+                      {
+                        sequence,
+                        admitted: Effect.suspend(() => {
+                          context.outcomeResumes += 1;
+                          return reportProviderRetry({
+                            sessionId: context.nativeThreadId,
+                            failure: hiddenFailure.failure,
+                          });
+                        }),
+                      },
                     ).pipe(
                       Effect.catchCause(() =>
                         runRuntimeCallbackAtGeneration(
                           settle.generation,
                           Effect.gen(function* () {
-                            if (context.finalized || context.interrupted) return;
+                            if (context.finalized || context.interrupted || superseded()) return;
                             yield* requireRuntimeRestart;
                             yield* terminalizeOpenForegroundTools(context, "failed");
                             yield* finalizeTurn(context, "failed", hiddenFailure.failure, {
@@ -11536,7 +11557,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   // A resumed prompt stands in for an outcome failure, which always restarts.
                   if (
                     !interrupted &&
-                    (context.outcomeResumed ||
+                    (context.outcomeResumes > 0 ||
                       flavor.restartRuntimeAfterPromptError?.(failure) === true)
                   ) {
                     yield* requireRuntimeRestart;
@@ -11784,7 +11805,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               promptDispatched,
               foregroundIdle: yield* Deferred.make<void>(),
               promptSequence: 0,
-              outcomeResumed: false,
+              outcomeResumes: 0,
+              promptProgressed: false,
               promptSentAt: null,
               promptStarted,
               promptUsage: undefined,
@@ -12048,6 +12070,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const steerWithPrompt = Effect.fn("AcpAdapterV2.steerWithPrompt")(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2SteerInput,
           trackSteer = true,
+          resume?: { readonly sequence: number; readonly admitted: Effect.Effect<void> },
         ) {
           const isNativeSlashCommand = turnInput.message.text.trimStart().startsWith("/");
           const text = yield* providerMessageTextWithAttachmentPaths({
@@ -12087,7 +12110,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               const steered = yield* runRuntimeCallbackAtGeneration(
                 generation,
                 Effect.gen(function* () {
-                  if (context.finalized || context.interrupted) return false;
+                  if (
+                    context.finalized ||
+                    context.interrupted ||
+                    (resume !== undefined && context.promptSequence !== resume.sequence)
+                  )
+                    return false;
+                  if (resume !== undefined) yield* resume.admitted;
                   const compactionMarker = (yield* Ref.get(compactionMarkers)).get(
                     context.nativeThreadId,
                   );

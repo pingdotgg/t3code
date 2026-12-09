@@ -1334,7 +1334,7 @@ describe("AcpAdapterV2", () => {
       );
     }).pipe(Effect.provide(layerTest)),
   );
-  it.live("resends a resumable outcome failure's prompt once before failing the turn", () =>
+  it.live("resends a resumable outcome failure's prompt after progress, up to a cap", () =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("acp-test-prompt-resume");
       const threadId = ThreadId.make("thread-acp-prompt-resume");
@@ -1345,7 +1345,9 @@ describe("AcpAdapterV2", () => {
         retryable: true,
       } as const;
       const promptTexts: Array<string> = [];
-      // Checks 1, 3 and 4 fail: turn 1 resumes and completes, turn 2 fails after one resume.
+      let handler: Parameters<
+        AcpSessionRuntime.AcpSessionRuntime["Service"]["handleSessionUpdate"]
+      >[0];
       let checks = 0;
       const watchedChecks: Array<unknown> = [];
       const turnStarts: Array<unknown> = [];
@@ -1360,7 +1362,7 @@ describe("AcpAdapterV2", () => {
             Effect.sync(() => {
               checks += 1;
               const outcome =
-                checks === 2
+                checks === 2 || checks === 9
                   ? undefined
                   : {
                       failure: notFound,
@@ -1377,13 +1379,35 @@ describe("AcpAdapterV2", () => {
             mockAgentPath: yield* bundledMockAgentPath,
             wrapRuntime: (runtime) => ({
               ...runtime,
+              handleSessionUpdate: (next) => {
+                handler = next;
+                return runtime.handleSessionUpdate(next);
+              },
               prompt: (payload) =>
-                Effect.sync(() => {
+                Effect.gen(function* () {
                   promptTexts.push(
                     payload.prompt
                       .flatMap((block) => (block.type === "text" ? [block.text] : []))
                       .join("\n"),
                   );
+                  const update: EffectAcpSchema.SessionUpdate | undefined =
+                    checks === 4
+                      ? {
+                          sessionUpdate: "agent_message_chunk",
+                          content: {
+                            type: "text",
+                            text: `NOT_FOUND (code 404): ${notFound.message}`,
+                          },
+                        }
+                      : checks === 3 || (checks >= 6 && checks <= 8)
+                        ? {
+                            sessionUpdate: "plan",
+                            entries: [
+                              { content: "Fix it", priority: "medium", status: "in_progress" },
+                            ],
+                          }
+                        : undefined;
+                  if (update) yield* handler({ sessionId: "mock-session-1", update });
                   return { stopReason: "end_turn" as const };
                 }),
             }),
@@ -1447,9 +1471,137 @@ describe("AcpAdapterV2", () => {
         return assert.fail("expected a failed terminal");
       }
       assert.deepEqual(failed.failure, notFound);
-      assert.deepEqual(promptTexts.slice(3), ["continue"], "a turn resumes only once");
+      assert.deepEqual(promptTexts.slice(3), ["continue"], "assistant text is not progress");
       // The resume reads evidence from its whole turn, and a new turn starts over.
       assert.deepEqual(turnStarts, [undefined, watchedChecks[0], undefined, watchedChecks[2]]);
+
+      const capped = (yield* runTurn(3)).at(-1);
+      assert.deepEqual(promptTexts.slice(5), ["continue", "continue", "continue"]);
+      assert.deepEqual(
+        capped?.type === "turn.terminal" && capped.status === "failed" ? capped.failure : null,
+        notFound,
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  // regression: #47016 a resume that made progress must not use up the turn's only resume
+  it.live("resumes a later outcome failure after the resumed prompt made progress", () =>
+    Effect.gen(function* () {
+      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      let handler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+      const instanceId = ProviderInstanceId.make("acp-test-prompt-resume-progress");
+      const threadId = ThreadId.make("thread-acp-prompt-resume-progress");
+      const notFound = {
+        class: "provider_error",
+        message: "Requested entity was not found.",
+        code: "NOT_FOUND",
+        retryable: true,
+      } as const;
+      const promptTexts: Array<string> = [];
+      // The first prompt and the first resume both end on a transient 404; the second resume succeeds.
+      let checks = 0;
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          steersWithPrompt: () => true,
+          watchPromptOutcome: () =>
+            Effect.sync(() => {
+              checks += 1;
+              const outcome =
+                checks <= 2
+                  ? {
+                      failure: notFound,
+                      threadDisposition: "reusable" as const,
+                      resumeWith: "continue",
+                    }
+                  : undefined;
+              return () => Effect.succeed(outcome);
+            }),
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+            mockAgentPath: yield* bundledMockAgentPath,
+            wrapRuntime: (runtime) => ({
+              ...runtime,
+              handleSessionUpdate: (next) =>
+                Effect.sync(() => {
+                  handler = next;
+                }).pipe(Effect.andThen(runtime.handleSessionUpdate(next))),
+              prompt: (payload) =>
+                Effect.gen(function* () {
+                  const index = promptTexts.length;
+                  promptTexts.push(
+                    payload.prompt
+                      .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                      .join("\n"),
+                  );
+                  assert.isDefined(handler);
+                  // Every prompt does real work before the backend fails it.
+                  const updates = [
+                    {
+                      sessionUpdate: "agent_message_chunk",
+                      messageId: `reply-${index}`,
+                      content: { type: "text", text: `Step ${index} done.` },
+                    },
+                    {
+                      sessionUpdate: "tool_call",
+                      toolCallId: `command-${index}`,
+                      kind: "execute",
+                      title: "Run command",
+                      status: "in_progress",
+                      rawInput: { command: "pwd" },
+                    },
+                    {
+                      sessionUpdate: "tool_call_update",
+                      toolCallId: `command-${index}`,
+                      status: "completed",
+                    },
+                  ] satisfies Array<EffectAcpSchema.SessionUpdate>;
+                  for (const update of updates)
+                    yield* handler!({ sessionId: "mock-session-1", update });
+                  return { stopReason: "end_turn" as const };
+                }),
+            }),
+          }),
+        },
+      });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-prompt-resume-progress"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      yield* runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          now: yield* DateTime.now,
+        }),
+      );
+      const events = Array.from(
+        yield* runtime.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runCollect,
+        ),
+      );
+      const terminal = events.at(-1);
+      assert.deepEqual(promptTexts.slice(1), ["continue", "continue"]);
+      assert.equal(terminal?.type === "turn.terminal" ? terminal.status : null, "completed");
     }).pipe(Effect.provide(layerTest)),
   );
 
