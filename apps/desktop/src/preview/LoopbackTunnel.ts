@@ -1,7 +1,7 @@
-// Renders another environment's localhost pages in a local webview: the partition's loopback
-// traffic goes to a SOCKS5 listener here, and each connection rides one WebSocket to the
-// environment's /api/preview/tunnel. The page keeps its localhost origin. Forwarded ports take
-// the same route from a plain listener, for any client on this machine.
+// Renders another environment's localhost pages in a local webview: the partition's traffic goes
+// to a SOCKS5 listener here, and each loopback connection rides one WebSocket to the
+// environment's /api/preview/tunnel, keeping its localhost origin. Other hosts leave by the
+// system's proxies. Forwarded ports take the tunnel from a plain listener, for any local client.
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
 import * as NodeWS from "@effect/platform-node/NodeWS";
@@ -29,6 +29,7 @@ import * as Semaphore from "effect/Semaphore";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Socket from "effect/socket/Socket";
 
+import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { PREVIEW_TUNNEL_ACCESS_REQUEST_CHANNEL } from "../ipc/channels.ts";
 
@@ -38,10 +39,10 @@ const MAX_FORWARD_CONNECTIONS = 64;
 const CONNECT_TIMEOUT = "10 seconds";
 const OWNER_LOOKUP_TIMEOUT = "5 seconds";
 const EPHEMERAL_BIND_ATTEMPTS = 8;
+const MAX_PROXY_REPLY_BYTES = 16 * 1024;
 
 const REPLY_SUCCEEDED = 0;
 const REPLY_FAILURE = 1;
-const REPLY_NOT_ALLOWED = 2;
 const REPLY_COMMAND_NOT_SUPPORTED = 7;
 const REPLY_ADDRESS_NOT_SUPPORTED = 8;
 
@@ -78,7 +79,16 @@ const sendUnspecifiedToLocalhost = (
   callback({ redirectURL: url.toString() });
 };
 
-type SocksRequest = { readonly port: number } | { readonly refusal: number };
+interface Destination {
+  readonly host: string;
+  readonly port: number;
+}
+
+type SocksRequest = (Destination & { readonly loopback: boolean }) | { readonly refusal: number };
+
+// The name goes into a proxy's CONNECT line and a URL, so it may not carry anything else.
+const isHostName = (name: string) =>
+  /^[a-z0-9._-]+$/.test(name) || Result.isSuccess(NetAddress.ipFromString(name));
 
 /** Undefined until the whole request has arrived. */
 const parseConnect = (data: Buffer): SocksRequest | undefined => {
@@ -89,14 +99,16 @@ const parseConnect = (data: Buffer): SocksRequest | undefined => {
   if (hostLength < 0) return { refusal: REPLY_ADDRESS_NOT_SUPPORTED };
   if (data.length < 4 + hostLength + 2) return undefined;
   if (data[0] !== 5 || data[1] !== 1) return { refusal: REPLY_COMMAND_NOT_SUPPORTED };
-  const host = data.subarray(4, 4 + hostLength);
-  const loopback =
+  const bytes = data.subarray(4, 4 + hostLength);
+  const host =
     addressType === 1
-      ? NetAddress.isLoopback(NetAddress.ipv4FromBytesUnsafe(host))
+      ? NetAddress.formatIp(NetAddress.ipv4FromBytesUnsafe(bytes))
       : addressType === 4
-        ? NetAddress.isLoopback(NetAddress.ipv6FromBytesUnsafe(host))
-        : isLoopbackName(host.subarray(1).toString("latin1").toLowerCase());
-  return loopback ? { port: data.readUInt16BE(4 + hostLength) } : { refusal: REPLY_NOT_ALLOWED };
+        ? NetAddress.formatIp(NetAddress.ipv6FromBytesUnsafe(bytes))
+        : bytes.subarray(1).toString("latin1").toLowerCase();
+  const loopback = isLoopbackName(host);
+  if (!loopback && !isHostName(host)) return { refusal: REPLY_ADDRESS_NOT_SUPPORTED };
+  return { host, port: data.readUInt16BE(4 + hostLength), loopback };
 };
 
 /** Answers the greeting and reads the CONNECT; undefined when the client offers no usable auth. */
@@ -187,6 +199,132 @@ const dialDestination = Effect.fn("LoopbackTunnel.dialDestination")(function* (
     pull: yield* Socket.readerBytes(socket),
     writer: { write: (chunk: Uint8Array) => sendAll([chunk]), writeAll: sendAll },
   };
+});
+
+type ProxyHop = Destination & { readonly via: "http" | "socks5" };
+
+const DEFAULT_PROXY_PORT = { http: 80, socks5: 1080 };
+
+const authority = ({ host, port }: Destination) =>
+  `${host.includes(":") ? `[${host}]` : host}:${port}`;
+
+// SOCKS carries no scheme for a PAC script to read, so the port stands in for it.
+const proxyLookupUrl = (destination: Destination) =>
+  `${destination.port === 80 ? "http" : "https"}://${authority(destination)}/`;
+
+/**
+ * The proxies of a `resolveProxy` answer such as `PROXY a:8080; SOCKS5 b:1080; DIRECT`, up to its
+ * first DIRECT. Kinds this client does not speak (HTTPS, QUIC, SOCKS4) are left out.
+ */
+const proxyHops = (list: string) => {
+  const hops: Array<ProxyHop> = [];
+  for (const entry of list.split(";")) {
+    const [kind, address] = entry.trim().split(/\s+/);
+    if (kind === "DIRECT") break;
+    const via = kind === "PROXY" ? "http" : kind === "SOCKS5" ? "socks5" : undefined;
+    if (via === undefined || address === undefined || !URL.canParse(`http://${address}`)) continue;
+    const url = new URL(`http://${address}`);
+    hops.push({
+      via,
+      host: url.hostname.replace(/^\[|\]$/g, ""),
+      port: Number(url.port || DEFAULT_PROXY_PORT[via]),
+    });
+  }
+  return hops;
+};
+
+class ProxyRefusedError extends Schema.TaggedError<ProxyRefusedError>()("ProxyRefusedError", {
+  via: Schema.String,
+}) {
+  override get message(): string {
+    return `The ${this.via} proxy did not open the connection.`;
+  }
+}
+
+/** Reads a proxy's replies off `pull`, keeping what arrives after one for the next read. */
+const replyReader = (
+  pull: Effect.Effect<NonEmptyReadonlyArray<Uint8Array>, Socket.SocketError>,
+  via: ProxyHop["via"],
+) => {
+  let received = Buffer.alloc(0);
+  return {
+    /** `end` gives the reply's length once enough has arrived to know it. */
+    read: Effect.fnUntraced(function* (end: (received: Buffer) => number | undefined) {
+      while (true) {
+        const length = end(received);
+        if (length !== undefined && received.length >= length) {
+          const reply = received.subarray(0, length);
+          received = received.subarray(length);
+          return reply;
+        }
+        if (received.length > MAX_PROXY_REPLY_BYTES) return yield* new ProxyRefusedError({ via });
+        received = Buffer.concat([received, ...(yield* pull)]);
+      }
+    }),
+    /** The connection from here on, starting with any bytes that followed the last reply. */
+    rest: Effect.suspend(() => {
+      if (received.length === 0) return pull;
+      const first: NonEmptyReadonlyArray<Uint8Array> = [received];
+      received = Buffer.alloc(0);
+      return Effect.succeed(first);
+    }),
+  };
+};
+
+/**
+ * Opens a connection to the destination through one proxy, and returns only once the proxy has
+ * agreed to carry it. Proxy authentication is not spoken: a 407 is a refusal like any other.
+ */
+const dialThroughProxy = Effect.fn("LoopbackTunnel.dialThroughProxy")(function* (
+  hop: ProxyHop,
+  destination: Destination,
+) {
+  const socket = yield* NodeSocket.makeNet({
+    host: hop.host,
+    port: hop.port,
+    openTimeout: CONNECT_TIMEOUT,
+  });
+  const writer = yield* socket.writer;
+  const reader = replyReader(yield* Socket.readerBytes(socket), hop.via);
+  const refused = new ProxyRefusedError({ via: hop.via });
+  if (hop.via === "http") {
+    const name = authority(destination);
+    yield* writer.write(Buffer.from(`CONNECT ${name} HTTP/1.1\r\nHost: ${name}\r\n\r\n`));
+    const head = yield* reader.read((received) => {
+      const end = received.indexOf("\r\n\r\n");
+      return end === -1 ? undefined : end + 4;
+    });
+    if (!/^HTTP\/1\.[01] 2\d\d/.test(head.toString("latin1"))) return yield* refused;
+  } else {
+    yield* writer.write(Uint8Array.of(5, 1, 0));
+    const method = yield* reader.read(() => 2);
+    if (method[0] !== 5 || method[1] !== 0) return yield* refused;
+    // The name is sent as typed, IP literals included, the way Chromium sends it here.
+    const host = Buffer.from(destination.host, "latin1");
+    const port = Buffer.alloc(2);
+    port.writeUInt16BE(destination.port);
+    yield* writer.write(Buffer.concat([Uint8Array.of(5, 1, 0, 3, host.length), host, port]));
+    const reply = yield* reader.read((received) =>
+      received.length < 5
+        ? undefined
+        : received[3] === 1
+          ? 10
+          : received[3] === 4
+            ? 22
+            : 7 + received[4]!,
+    );
+    if (reply[1] !== REPLY_SUCCEEDED) return yield* refused;
+  }
+  return { pull: reader.rest, writer };
+});
+
+const dialDirect = Effect.fn("LoopbackTunnel.dialDirect")(function* (destination: Destination) {
+  const socket = yield* NodeSocket.makeNet({
+    host: destination.host,
+    port: destination.port,
+    openTimeout: CONNECT_TIMEOUT,
+  });
+  return { pull: yield* Socket.readerBytes(socket), writer: yield* socket.writer };
 });
 
 const TCP_TABLES = ["/proc/net/tcp", "/proc/net/tcp6"];
@@ -334,6 +472,7 @@ export class LoopbackTunnel extends Context.Service<
 >()("@t3tools/desktop/preview/LoopbackTunnel") {}
 
 const make = Effect.gen(function* () {
+  const electronApp = yield* ElectronApp.ElectronApp;
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const fileSystem = yield* FileSystem.FileSystem;
   const platform = yield* HostProcess.Platform;
@@ -428,7 +567,47 @@ const make = Effect.gen(function* () {
       : yield* isOwnMacConnection(client, listener);
   });
 
-  /** Serves one SOCKS connection; never falls back to a direct local connection. */
+  const dialLoopback = Effect.fn("LoopbackTunnel.dialLoopback")(function* (
+    environmentId: string,
+    port: number,
+  ) {
+    const tunnelUrl = yield* requestAccess(environmentId);
+    if (tunnelUrl === null) return Option.none();
+    return yield* dialDestination(tunnelUrl, port).pipe(Effect.option);
+  });
+
+  /**
+   * Dials a destination outside the environment the way the system's settings say: each proxy
+   * in turn, then directly. The direct attempt is made even when the settings name only
+   * proxies, so a proxy this client cannot use (one that asks for authentication, or refuses
+   * CONNECT to the port) costs nothing where the network also allows direct connections.
+   */
+  const dialExternal = Effect.fn("LoopbackTunnel.dialExternal")(function* (
+    destination: Destination,
+  ) {
+    const scope = yield* Effect.scope;
+    const proxies = yield* electronApp.resolveSystemProxy(proxyLookupUrl(destination));
+    // A hop that fails gives its socket back before the next one is tried.
+    const attempt = Effect.fnUntraced(function* <A, E>(dial: Effect.Effect<A, E, Scope.Scope>) {
+      const own = yield* Scope.fork(scope);
+      return yield* dial.pipe(
+        Scope.provide(own),
+        Effect.timeout(CONNECT_TIMEOUT),
+        Effect.onError(() => Scope.close(own, Exit.void)),
+        Effect.option,
+      );
+    });
+    for (const hop of proxyHops(proxies)) {
+      const proxied = yield* attempt(dialThroughProxy(hop, destination));
+      if (Option.isSome(proxied)) return proxied;
+    }
+    return yield* attempt(dialDirect(destination));
+  });
+
+  /**
+   * Serves one SOCKS connection. A loopback destination goes through the tunnel and never falls
+   * back to a direct local connection.
+   */
   const serve = (environmentId: string) =>
     Effect.fn("LoopbackTunnel.serve")(
       function* (socket: Socket.Socket) {
@@ -439,9 +618,9 @@ const make = Effect.gen(function* () {
         const request = yield* readSocksRequest(pull, writer);
         if (request === undefined) return;
         if ("refusal" in request) return yield* writer.write(socksReply(request.refusal));
-        const tunnelUrl = yield* requestAccess(environmentId);
-        if (tunnelUrl === null) return yield* writer.write(socksReply(REPLY_FAILURE));
-        const destination = yield* dialDestination(tunnelUrl, request.port).pipe(Effect.option);
+        const destination = request.loopback
+          ? yield* dialLoopback(environmentId, request.port)
+          : yield* dialExternal(request);
         if (Option.isNone(destination)) return yield* writer.write(socksReply(REPLY_FAILURE));
         yield* writer.write(socksReply(REPLY_SUCCEEDED));
         return yield* Effect.raceFirst(
@@ -667,14 +846,14 @@ const make = Effect.gen(function* () {
             : {
                 mode: "fixed_servers",
                 proxyRules: `socks5://127.0.0.1:${port}`,
-                // Chromium never asks a PAC script about loopback hosts, so the split is done
-                // here: `*` sends everything direct, and the later `<-loopback>` takes loopback
-                // back out of that bypass, along with link-local, which the CIDRs return. The
-                // last matching rule wins. A fixed proxy has no direct retry.
-                proxyBypassRules: "*,<-loopback>,169.254.0.0/16,fe80::/10",
+                // Chromium never asks a PAC script about loopback hosts, and a bypass rule
+                // skips the system's proxy too, so the listener does the split. `<-loopback>`
+                // takes loopback out of the built-in bypass, along with link-local, which the
+                // CIDRs return. A fixed proxy has no direct retry.
+                proxyBypassRules: "<-loopback>,169.254.0.0/16,fe80::/10",
               },
         );
-        // The bypass rules don't cover the unspecified address, so it would reach this machine.
+        // The unspecified address is not loopback to the listener, which would dial it here.
         if (port === null) session.webRequest.onBeforeRequest(null);
         else {
           session.webRequest.onBeforeRequest(
