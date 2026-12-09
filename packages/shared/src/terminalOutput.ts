@@ -1330,6 +1330,7 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
         else if (command === "u" && savedCol !== undefined) moveTo(savedCol);
         else if (command === "E" || command === "F") moveTo(0);
         else if ("CDGHf".includes(command!)) {
+          if ("CDG".includes(command!)) plainParts = undefined;
           const next =
             command === "C"
               ? col + distance
@@ -1381,7 +1382,10 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
       base = undefined;
       wrotePrefix = false;
       if (point === 0x0d) col = 0;
-      else if (point === 0x08) col = Math.max(0, col - 1);
+      else if (point === 0x08) {
+        plainParts = undefined;
+        col = Math.max(0, col - 1);
+      }
       continue;
     }
     if (point === 0x7f) continue;
@@ -1421,7 +1425,7 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
     length = Math.max(length, end);
   }
 
-  // An apparent erase inside a control string does not activate horizontal replay.
+  // An apparent edit inside a control string does not activate horizontal replay.
   if (plainParts) {
     plainParts.push(line.slice(plainStart));
     return plainParts.join("");
