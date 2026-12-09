@@ -42,6 +42,7 @@ import {
   isAndroidDiscoveryUncertain,
 } from "./DeviceSetup";
 import { DeviceWorkspace } from "./DeviceWorkspace";
+import { trackUserDeviceOpen } from "../preview/agentOpenedPreviews";
 import { PreviewPanelShell, type PreviewPanelMode } from "../preview/PreviewPanelShell";
 
 const deviceKey = (device: Pick<DeviceSummary, "hostId" | "id">) =>
@@ -128,6 +129,8 @@ export function DevicePanel(props: {
     const device = state.devices.find((candidate) => deviceKey(candidate) === value);
     if (!device) return;
     const settleOperation = startOperation(device);
+    // The new session's snapshot arrives before `open` resolves; the picker reveals it below.
+    const untrack = trackUserDeviceOpen(environmentId, threadId, device);
     const result = await open({
       environmentId,
       input: {
@@ -136,7 +139,7 @@ export function DevicePanel(props: {
         deviceId: device.id,
         platform: device.platform,
       },
-    });
+    }).finally(untrack);
     if (result._tag === "Failure") settleOperation(formatEnvironmentQueryError(result.cause));
     else {
       // The server opened the device for the starting thread, so its tab opens there,
@@ -145,7 +148,7 @@ export function DevicePanel(props: {
       const pickerOpen = selectThreadRightPanelState(
         store.byThreadKey,
         rightPanelHostRef(props.threadRef),
-      ).surfaces.some((surface) => surface.id === props.surface.id);
+      ).surfaces.includes(props.surface);
       if (pickerOpen) {
         store.openDevice(props.threadRef, {
           hostId: result.value.hostId,

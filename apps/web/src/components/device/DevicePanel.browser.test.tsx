@@ -101,8 +101,11 @@ vi.mock("~/rightPanelStore", () => ({
   selectThreadRightPanelState: () => ({
     isOpen: true,
     activeSurfaceId: "device",
-    surfaces: [{ id: "device", kind: "device" }],
+    surfaces: [picker],
   }),
+}));
+vi.mock("~/components/preview/agentOpenedPreviews", () => ({
+  trackUserDeviceOpen: () => () => undefined,
 }));
 vi.mock("~/components/device/DeviceHostUpdates", () => ({ DeviceHostUpdates: () => null }));
 vi.mock("~/components/device/DeviceWorkspace", () => ({
