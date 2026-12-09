@@ -221,5 +221,7 @@ export function findForMessageMatch(
   // A whole word first, as search ranked it: "Café", not "Cafe" in "Cafeteria" or "decafe".
   const shown = ranges.find((range) => isMessageWordAt(snippet, range)) ?? ranges[0];
   if (shown) return at(shown);
-  return messageId ? { query: word, start: { entryId: messageId, occurrence: 0 } } : { query: word };
+  return messageId
+    ? { query: word, start: { entryId: messageId, occurrence: 0 } }
+    : { query: word };
 }
