@@ -28,7 +28,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { type NewChatDraft, newChatDraftAtom, updateNewChat } from "../../state/newChat.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
-import { projectEnvironment } from "../../state/projects.ts";
+import { offlineEnvironmentIdsAtom, projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
@@ -181,6 +181,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
                 fold(project.workspaceRoot).includes(needle),
             ),
         );
+  const offlineEnvironmentIds = useAtomValue(offlineEnvironmentIdsAtom);
   const connected = new Set(
     targets.flatMap((target) => (target.connected ? [target.environmentId] : [])),
   );
@@ -311,7 +312,12 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
                     />
                   }
                   title={scope.title}
-                  subtitle={
+                  subtitle={[
+                    ...(scope.projects.every((member) =>
+                      offlineEnvironmentIds.has(member.environmentId),
+                    )
+                      ? [m(msg("Offline"))]
+                      : []),
                     scope.projects.length > 1
                       ? m(
                           msg`${plural(
@@ -319,8 +325,8 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
                             { other: part`${{ count: scope.projects.length }} workspaces` },
                           )}`,
                         )
-                      : project.workspaceRoot
-                  }
+                      : project.workspaceRoot,
+                  ].join(" · ")}
                   onPress={() => choose(project)}
                 />
               );

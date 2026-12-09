@@ -1,6 +1,7 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { useAtomValue } from "@effect/atom-react";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -20,7 +21,8 @@ import {
   useProjects,
   useVisibleThreadShells,
 } from "../state/entities";
-import { useEnvironments } from "../state/environments";
+import { useConnectedEnvironmentIds, useEnvironments } from "../state/environments";
+import { offlineEnvironmentIdsAtom } from "../state/projects";
 
 function ChatIndexRouteView() {
   const { authGateState } = Route.useRouteContext();
@@ -38,6 +40,8 @@ function IndexDraftLanding() {
   const projects = useProjects();
   const threads = useVisibleThreadShells();
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
+  const offlineEnvironmentIds = useAtomValue(offlineEnvironmentIdsAtom);
+  const connectedEnvironmentIds = useConnectedEnvironmentIds();
   const handleNewThread = useNewThreadHandler();
   const router = useRouter();
   // Read at effect time; this page can stay mounted while the router is already navigating away.
@@ -47,16 +51,28 @@ function IndexDraftLanding() {
 
   const mostRecentProject =
     sortScopedProjectsForSidebar(
-      projects.filter((project) => project.archivedAt == null),
+      projects.filter(
+        (project) =>
+          project.archivedAt == null && !offlineEnvironmentIds.has(project.environmentId),
+      ),
       threads,
       "updated_at",
     )[0] ?? null;
   const attempt = startState.retryRequest;
+  // A cached project may sit on a machine that never answers again: start only once it answers,
+  // and a machine that settles offline drops out of the candidates above.
+  const mostRecentProjectConnected =
+    mostRecentProject !== null && connectedEnvironmentIds.includes(mostRecentProject.environmentId);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a draft thread in the most recent project and navigates to it while still on the index
   useEffect(() => {
     // Starting a draft after the user has left would replace the page they picked.
-    if (mostRecentProject === null || startedAttemptRef.current === attempt || !isStillOnIndex()) {
+    if (
+      mostRecentProject === null ||
+      !mostRecentProjectConnected ||
+      startedAttemptRef.current === attempt ||
+      !isStillOnIndex()
+    ) {
       return;
     }
     const projectRef = scopeProjectRef(mostRecentProject.environmentId, mostRecentProject.id);
@@ -73,7 +89,7 @@ function IndexDraftLanding() {
       .catch(() => {
         setStartState((state) => ({ ...state, failed: true }));
       });
-  }, [attempt, handleNewThread, mostRecentProject]);
+  }, [attempt, handleNewThread, mostRecentProject, mostRecentProjectConnected]);
 
   if (mostRecentProject !== null) {
     return startState.failed ? (

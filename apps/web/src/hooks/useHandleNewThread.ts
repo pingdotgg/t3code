@@ -457,6 +457,7 @@ export function resolveDefaultProjectRef(
   const lastUsed = projects.find(
     (project) =>
       project.archivedAt == null &&
+      !offlineEnvironmentIds.has(project.environmentId) &&
       scopedProjectKey(scopeProjectRef(project.environmentId, project.id)) === lastUsedProjectKey,
   );
   if (lastUsed) return scopeProjectRef(lastUsed.environmentId, lastUsed.id);

@@ -2,11 +2,12 @@ import type { EnvironmentId as EnvironmentIdType } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
-import { AVAILABLE_CONNECTION_STATE } from "../connection/model.ts";
+import { AVAILABLE_CONNECTION_STATE, type SupervisorConnectionState } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import {
   PullRequestRoutingPermissions,
@@ -33,6 +34,47 @@ export function* enabledEnvironmentIds(
       yield environmentId;
     }
   }
+}
+
+/** Whether an environment has stopped answering, rather than still connecting or retrying. */
+export function isSettledOffline(
+  connection: Pick<SupervisorConnectionState, "phase" | "attempt">,
+): boolean {
+  return (
+    connection.phase === "offline" ||
+    connection.phase === "blocked" ||
+    (connection.phase === "backoff" && connection.attempt > 2)
+  );
+}
+
+/**
+ * Enabled environments that stopped answering. Their projects come only from the cached shell,
+ * so pickers mark them instead of offering them as live.
+ */
+export function createOfflineEnvironmentIdsAtom<E>(input: {
+  readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
+  readonly connectionStateAtom: (
+    environmentId: EnvironmentIdType,
+  ) => Atom.Atom<AsyncResult.AsyncResult<SupervisorConnectionState, E>>;
+  readonly shellStatusAtom: (environmentId: EnvironmentIdType) => Atom.Atom<string>;
+}) {
+  return Atom.make((get): ReadonlySet<EnvironmentIdType> => {
+    const next = new Set<EnvironmentIdType>();
+    for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
+      if (get(input.shellStatusAtom(environmentId)) === "live") continue;
+      const connection = AsyncResult.getOrElse(
+        get(input.connectionStateAtom(environmentId)),
+        () => AVAILABLE_CONNECTION_STATE,
+      );
+      if (isSettledOffline(connection)) next.add(environmentId);
+    }
+    const previous = Option.getOrNull(get.self<ReadonlySet<EnvironmentIdType>>());
+    return previous !== null &&
+      previous.size === next.size &&
+      [...next].every((id) => previous.has(id))
+      ? previous
+      : next;
+  }).pipe(Atom.withLabel("offline-environment-ids"));
 }
 
 const EMPTY_ENVIRONMENT_CATALOG_STATE: EnvironmentCatalogState = Object.freeze({

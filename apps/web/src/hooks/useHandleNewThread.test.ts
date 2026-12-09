@@ -418,5 +418,15 @@ describe("default project selection", () => {
     expect(
       resolveDefaultProjectRef(projects.slice(0, 1), [], null, true, undefined, offline),
     ).toBeNull();
+    expect(
+      resolveDefaultProjectRef(
+        projects,
+        [],
+        "last-used:project",
+        true,
+        undefined,
+        new Set(["last-used" as EnvironmentId]),
+      ),
+    ).toEqual({ environmentId: "first", projectId: "project" });
   });
 });

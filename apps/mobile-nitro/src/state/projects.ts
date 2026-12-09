@@ -1,3 +1,4 @@
+import { createOfflineEnvironmentIdsAtom } from "@t3tools/client-runtime/state/connections";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import { createProjectEnvironmentAtoms } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -5,6 +6,8 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
+import { environmentCatalog } from "./environmentCatalog.ts";
+import { environmentShell } from "./environments.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { preferencesAtom } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -12,6 +15,12 @@ import { environmentProjects } from "./threads.ts";
 
 export const projectEnvironment = createProjectEnvironmentAtoms(connectionAtomRuntime, {
   projectAtom: environmentProjects.projectAtom,
+});
+
+export const offlineEnvironmentIdsAtom = createOfflineEnvironmentIdsAtom({
+  catalogValueAtom: environmentCatalog.catalogValueAtom,
+  connectionStateAtom: environmentCatalog.stateAtom,
+  shellStatusAtom: environmentShell.statusAtom,
 });
 
 /** Projects across environments, grouped the way Settings → General says. */

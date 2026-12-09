@@ -53,3 +53,16 @@ export function ProjectEnvironmentBadge(props: {
     </SharedTooltipTrigger>
   );
 }
+
+/** A visible mark for a project whose every copy is on a machine that stopped answering. */
+export function ProjectOfflineLabel(props: {
+  readonly group: Pick<SidebarProjectSnapshot, "memberProjects">;
+}) {
+  const gt = useGT();
+  const offlineEnvironmentIds = useAtomValue(offlineEnvironmentIdsAtom);
+  const offline =
+    props.group.memberProjects.length > 0 &&
+    props.group.memberProjects.every((member) => offlineEnvironmentIds.has(member.environmentId));
+  if (!offline) return null;
+  return <span className="shrink-0 text-muted-foreground text-xs">{gt`Offline`}</span>;
+}
