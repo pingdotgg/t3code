@@ -129,6 +129,8 @@ interface KanbanStoreState {
   addCard: (input: KanbanCardContent, column?: KanbanColumnId) => string;
   updateCard: (id: string, input: KanbanCardContent) => void;
   linkThread: (id: string, threadKey: string) => void;
+  /** Gives a thread's own card editable content: a manual card that follows the thread. */
+  adoptThreadCard: (threadKey: string, content: KanbanCardContent) => void;
   deleteCard: (id: string) => void;
   moveCard: (key: KanbanCardKey, column: KanbanColumnId) => void;
   resetColumn: (key: KanbanCardKey) => void;
@@ -380,6 +382,22 @@ export const useKanbanStore = create<KanbanStoreState>()(
         }));
         return id;
       },
+      adoptThreadCard: (threadKey, content) =>
+        set((state) => {
+          const id = randomUUID();
+          const threadCard = `thread:${threadKey}` as const;
+          const { [threadCard]: placement, ...overrides } = state.overrides;
+          return {
+            cards: [
+              ...state.cards,
+              { id, kind: null, ...content, createdAt: new Date().toISOString(), threadKey },
+            ],
+            overrides:
+              placement === undefined
+                ? overrides
+                : { ...overrides, [manualCardKey(id)]: placement },
+          };
+        }),
       updateCard: (id, content) =>
         set((state) => ({
           cards: state.cards.map((card) => (card.id === id ? { ...card, ...content } : card)),

@@ -365,6 +365,8 @@ function useCardKindStart(): Record<KanbanCardKind, { title: string; notes: stri
 
 function CardEditor(props: {
   readonly card?: KanbanManualCard;
+  /** A thread's own card, edited for the first time: its content becomes a card of its own. */
+  readonly thread?: { readonly key: string; readonly title: string };
   readonly column?: KanbanColumnId;
   readonly kind?: KanbanCardKind | null;
   readonly onDone: () => void;
@@ -374,7 +376,10 @@ function CardEditor(props: {
   const start = props.kind ? kindStart[props.kind] : null;
   const addCard = useKanbanStore((state) => state.addCard);
   const updateCard = useKanbanStore((state) => state.updateCard);
-  const [title, setTitle] = useState(props.card?.title ?? start?.title ?? "");
+  const adoptThreadCard = useKanbanStore((state) => state.adoptThreadCard);
+  const [title, setTitle] = useState(
+    props.card?.title ?? props.thread?.title ?? start?.title ?? "",
+  );
   const [notes, setNotes] = useState(props.card?.notes ?? start?.notes ?? "");
   const [images, setImages] = useState<ReadonlyArray<KanbanCardImage>>(props.card?.images ?? []);
   const [pendingImages, setPendingImages] = useState(0);
@@ -397,6 +402,7 @@ function CardEditor(props: {
       mergeRequestUrl: parsedMergeRequestUrl,
     };
     if (props.card) updateCard(props.card.id, content);
+    else if (props.thread) adoptThreadCard(props.thread.key, content);
     else addCard({ ...content, kind: props.kind ?? null }, props.column);
     props.onDone();
   };
@@ -439,7 +445,7 @@ function CardEditor(props: {
         >
           <DialogHeader>
             <DialogTitle>
-              {props.card
+              {props.card || props.thread
                 ? gt`Edit card`
                 : props.kind
                   ? gt`New card: ${{ kind: kindLabels[props.kind] }}`
@@ -572,7 +578,7 @@ function KanbanCard(props: { readonly card: BoardCard }) {
             to: "/$environmentId/$threadId",
             params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
           });
-  const edit = manual === null ? null : () => setEditing(true);
+  const edit = manual === null && thread === null ? null : () => setEditing(true);
 
   // The thread goes with its card, as the sidebar's Archive does.
   const archive = () => {
@@ -649,7 +655,7 @@ function KanbanCard(props: { readonly card: BoardCard }) {
           ) : null}
           <span className="min-w-0">{task.text}</span>
         </span>
-        {manual && manual.notes.trim().length > 0 && thread === null ? (
+        {manual && manual.notes.trim().length > 0 ? (
           <p className="line-clamp-3 text-xs whitespace-pre-wrap text-muted-foreground">
             {manual.notes}
           </p>
@@ -696,6 +702,15 @@ function KanbanCard(props: { readonly card: BoardCard }) {
         ) : null}
       </article>
       {editing && manual ? <CardEditor card={manual} onDone={() => setEditing(false)} /> : null}
+      {editing && manual === null && thread !== null ? (
+        <CardEditor
+          thread={{
+            key: scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+            title: thread.title,
+          }}
+          onDone={() => setEditing(false)}
+        />
+      ) : null}
       {detailsOpen ? (
         <CardDetailsDialog
           manual={manual}
