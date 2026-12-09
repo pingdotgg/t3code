@@ -3546,6 +3546,7 @@
   "46537f0d9f731ba8": "Could not open the sign-in page.",
   "26b95e1b582381ed": "Approve access in your browser. It then opens a page that may not load: copy that page's address and paste it here.",
   "08ace06c89b1257e": "Finish sign-in",
+  "702686f194689cec": "Don't ask again",
   "9fe86c1eda93d28b": ["Image unavailable. ", ["detail"]],
   "b0869ddd3f0cf8c2": "This connection cannot read host files. Pair again with a new link to view it.",
   "bd07c6957afd1119": "Could not load subagent work.",
