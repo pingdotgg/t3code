@@ -13781,5 +13781,10 @@
   "5a6ecd53c23f1ef1": [["address"], " · paired directly"],
   "d26940b4c84bc412": "Could not pair directly",
   "cf60d69dc03bf548": "This route changed or was removed while pairing.",
-  "20102b1884591f73": "No agents yet"
+  "20102b1884591f73": "No agents yet",
+  "2d650bc66d6bd19d": "Voice transcription does not support this language.",
+  "3f7ea66514384614": "Dictation language",
+  "a104573531035ff1": "Device language",
+  "d2289acf43e749e1": "Voice input transcribes on this device. The first use of a language downloads it.",
+  "23c17a1cc75ca487": "dictation language"
 }

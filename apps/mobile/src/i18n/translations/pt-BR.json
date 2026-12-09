@@ -13984,5 +13984,10 @@
   "5a6ecd53c23f1ef1": [["address"], " · pareado diretamente"],
   "d26940b4c84bc412": "Não foi possível parear diretamente",
   "cf60d69dc03bf548": "Esta rota foi alterada ou removida durante o pareamento.",
-  "20102b1884591f73": "Nenhum agente ainda"
+  "20102b1884591f73": "Nenhum agente ainda",
+  "2d650bc66d6bd19d": "A transcrição de voz não oferece suporte a este idioma.",
+  "3f7ea66514384614": "Idioma do ditado",
+  "a104573531035ff1": "Idioma do dispositivo",
+  "d2289acf43e749e1": "A entrada de voz transcreve neste dispositivo. O primeiro uso de um idioma faz o download dele.",
+  "23c17a1cc75ca487": "idioma do ditado"
 }

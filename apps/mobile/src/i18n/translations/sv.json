@@ -13846,5 +13846,10 @@
   "5a6ecd53c23f1ef1": [["address"], " · parkopplad direkt"],
   "d26940b4c84bc412": "Det gick inte att parkoppla direkt",
   "cf60d69dc03bf548": "Den här rutten ändrades eller togs bort under parkopplingen.",
-  "20102b1884591f73": "Inga agenter än"
+  "20102b1884591f73": "Inga agenter än",
+  "2d650bc66d6bd19d": "Rösttranskribering stöder inte det här språket.",
+  "3f7ea66514384614": "Dikteringsspråk",
+  "a104573531035ff1": "Enhetens språk",
+  "d2289acf43e749e1": "Röstinmatning transkriberas på den här enheten. Första gången du använder ett språk laddas det ned.",
+  "23c17a1cc75ca487": "dikteringsspråk"
 }

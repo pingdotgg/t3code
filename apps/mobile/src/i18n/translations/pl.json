@@ -15083,5 +15083,10 @@
   "5a6ecd53c23f1ef1": [["address"], " · sparowano bezpośrednio"],
   "d26940b4c84bc412": "Nie udało się sparować bezpośrednio",
   "cf60d69dc03bf548": "Podczas parowania ta trasa została zmieniona lub usunięta.",
-  "20102b1884591f73": "Brak agentów"
+  "20102b1884591f73": "Brak agentów",
+  "2d650bc66d6bd19d": "Transkrypcja głosowa nie obsługuje tego języka.",
+  "3f7ea66514384614": "Język dyktowania",
+  "a104573531035ff1": "Język urządzenia",
+  "d2289acf43e749e1": "Wprowadzanie głosowe transkrybuje na tym urządzeniu. Przy pierwszym użyciu język zostanie pobrany.",
+  "23c17a1cc75ca487": "język dyktowania"
 }
