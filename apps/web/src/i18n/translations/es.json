@@ -2718,6 +2718,19 @@
   "bc1e9f13486ec3a5": [["host"], " está esperando a que alguien apruebe este dispositivo"],
   "48914c27b7c236c1": [["host"], " ejecuta una versión antigua de T3 Code"],
   "1264a8595d7f54c0": "El reloj de este dispositivo no está en hora",
+  "4b3c32488aeb6888": ["La sesión de este dispositivo en ", ["host"], " caducó"],
+  "4f999b756625e3c9": ["El acceso de este dispositivo a ", ["host"], " fue revocado"],
+  "2c0262f6931c8c4d": [
+    "T3 Code en ",
+    ["host"],
+    " no recibió el inicio de sesión de este dispositivo"
+  ],
+  "96b19540d3b0d48b": "T3 Connect rechazó la prueba de inicio de sesión de este dispositivo",
+  "133b5b6c6db541b9": [
+    "T3 Code en ",
+    ["host"],
+    " rechazó la prueba de inicio de sesión de este dispositivo"
+  ],
   "7f1fbbeca06af652": [["host"], " no está vinculado a tu cuenta de T3 Connect"],
   "a74cb03733de05dd": "T3 Connect devolvió un error",
   "9cb566bb725d2984": ["El túnel de ", ["host"], " aún se está configurando"],
@@ -2734,6 +2747,7 @@
   "c987a6d0235cc6c4": "Este dispositivo no puede acceder a T3 Connect",
   "8f820ec6dbabefd2": ["Este dispositivo no puede acceder al túnel de ", ["host"]],
   "5ec39810fe974f5c": ["T3 Connect no pudo acceder al túnel de ", ["host"]],
+  "99764ff16fb386f2": ["Este dispositivo no tiene permiso para acceder a ", ["host"]],
   "51ae508ed80acee6": ["T3 Code en ", ["host"], " no aceptó este dispositivo"],
   "0bdc021cb93821d7": ["T3 Code en ", ["host"], " no respondió"],
   "bb54c41bcdcd711b": [
@@ -2769,6 +2783,45 @@
     ["host"],
     ", y vuelve a intentarlo."
   ],
+  "f121312ffb55e385": [
+    "La sesión de este dispositivo en ",
+    ["host"],
+    " caducó. Reintenta o cierra sesión en T3 Connect y vuelve a iniciar sesión."
+  ],
+  "296de0abdaad2844": [
+    "La sesión de este dispositivo en ",
+    ["host"],
+    " caducó. Emparéjalo de nuevo con un enlace de emparejamiento nuevo de ",
+    ["host"],
+    "."
+  ],
+  "055014fc8f5555d6": [
+    "El acceso de este dispositivo a ",
+    ["host"],
+    " fue revocado. Reintenta o aprueba este dispositivo de nuevo en ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "El acceso de este dispositivo a ",
+    ["host"],
+    " fue revocado. Emparéjalo de nuevo con un enlace de emparejamiento nuevo de ",
+    ["host"],
+    "."
+  ],
+  "2e7dc4607c528a79": "Reintenta. Si sigue fallando, cierra sesión en T3 Connect y vuelve a iniciar sesión.",
+  "16c7db717f07a9cc": [
+    "Comprueba si un proxy inverso delante de ",
+    ["host"],
+    " está eliminando la cabecera Authorization, o empareja este dispositivo de nuevo con un enlace de emparejamiento nuevo de ",
+    ["host"],
+    "."
+  ],
+  "f6b8265f592c9ff9": [
+    "Reintenta. Si sigue fallando, revisa cualquier proxy entre este dispositivo y ",
+    ["host"],
+    ", o empareja este dispositivo de nuevo."
+  ],
   "959db46811a67482": "Comprueba que este dispositivo ha iniciado sesión en la misma cuenta de T3 Connect que el host.",
   "08623649139481e8": ["En ", ["host"], ", abre Ajustes > Compartir y acceso y activa T3 Connect."],
   "5aa542d96a0586e4": "Espera un minuto. T3 Code lo reintenta solo.",
@@ -2797,6 +2850,23 @@
   "886730f4461ac81a": "Una VPN, un firewall o un bloqueador de anuncios en este dispositivo puede bloquear T3 Connect.",
   "78e71c35396e1200": "Una VPN, un firewall o un filtro DNS en este dispositivo puede bloquear el túnel.",
   "1a91e028fcc66d25": "Prueba otra red o añade una ruta directa, como una dirección de Tailscale.",
+  "cfce15ec99663778": [
+    "El inicio de sesión de este dispositivo en ",
+    ["host"],
+    " no concede el acceso necesario. Reintenta o cierra sesión en T3 Connect y vuelve a iniciar sesión."
+  ],
+  "be9c037310085460": [
+    "El inicio de sesión de este dispositivo en ",
+    ["host"],
+    " no concede el acceso necesario. Emparéjalo de nuevo con un enlace de emparejamiento de ",
+    ["host"],
+    " que incluya los permisos necesarios."
+  ],
+  "a424fe10a4cfed9d": [
+    "T3 Code en ",
+    ["host"],
+    " no aceptó el inicio de sesión de este dispositivo. Reintenta o cierra sesión en T3 Connect y vuelve a iniciar sesión."
+  ],
   "a13e24621d73dee1": [
     "El inicio de sesión de este dispositivo en ",
     ["host"],
@@ -2829,6 +2899,9 @@
     ["expected"],
     "). Elimina esta conexión y vuelve a añadirla."
   ],
+  "57b997ea239b01eb": "El entorno no recibió credenciales para esta solicitud.",
+  "4e35f20768655e8d": "La sesión del entorno ha caducado.",
+  "3db2fe8775c0c11c": "La sesión del entorno fue revocada.",
   "6a7eefcdebd51956": "La credencial del entorno no es válida.",
   "0a923bdf389555ac": "La credencial del entorno no concede el acceso necesario.",
   "b554ce38015db36b": "El entorno rechazó la solicitud de autenticación.",
@@ -3428,6 +3501,8 @@
   "bebcd316dae945d9": "Esto solo quita las entradas del proyecto, no los archivos del disco.",
   "35dbd4fa0d95b57e": "Las demás entradas de este proyecto agrupado no se ven afectadas.",
   "0e54bead1984a4c7": "Esta acción no se puede deshacer.",
+  "dfed99393c514126": "Esta sesión del entorno ha caducado. Actualiza la página o empareja este dispositivo de nuevo.",
+  "e86e515f1ecc08b7": "Esta sesión del entorno fue revocada. Empareja este dispositivo de nuevo para restaurar el acceso.",
   "fc2ffe5f298d89fa": "Esta sesión del entorno ya no es válida (invalid_credential). Actualiza la página o cierra y vuelve a abrir T3 Code.",
   "f35ed412353e4761": "El entorno no respondió a la solicitud de la PR.",
   "fbd8f6c6e68baa18": "Se eliminó el entorno.",
@@ -9411,6 +9486,9 @@
     },
     " caracteres."
   ],
+  "3c8a9de1773bb67a": "¿Descartar tu comentario?",
+  "97585565390197f6": "Descartar",
+  "abac141768d80661": "Seguir editando",
   "4ba4497d44b69930": "No se pudo abrir la respuesta citada",
   "9589508432b3f913": "Haz clic en la cita para volver a intentarlo.",
   "6d81f52fa8882a54": "El texto citado ha cambiado",
@@ -20923,7 +21001,6 @@
       }
     }
   ],
-  "97585565390197f6": "Descartar",
   "9d751177d2dfe094": "Conectar",
   "1be0173cb31a7f78": "Usarlo",
   "55691ca2a2110600": "Títulos de hilos y otros textos generados",

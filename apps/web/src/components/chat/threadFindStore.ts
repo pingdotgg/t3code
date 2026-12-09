@@ -7,6 +7,7 @@ import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/e
 import {
   findMessagePhrase,
   findSearchTokenRanges,
+  isMessageWordAt,
   messageSearchTokens,
 } from "@t3tools/shared/paletteSearch";
 import { create } from "zustand";
@@ -207,8 +208,7 @@ export function findForMessageMatch(
       "",
     ) || query;
   const ranges = findSearchTokenRanges(match.snippet, word);
-  // A whole word first, as search ranked it: "Café", not "Cafe" in "Cafeteria".
-  const shown =
-    ranges.find((range) => !/[\p{L}\p{N}]/u.test(match.snippet[range.end] ?? "")) ?? ranges[0];
+  // A whole word first, as search ranked it: "Café", not "Cafe" in "Cafeteria" or "decafe".
+  const shown = ranges.find((range) => isMessageWordAt(match.snippet, range)) ?? ranges[0];
   return { query: shown ? match.snippet.slice(shown.start, shown.end) : word, ...start };
 }
