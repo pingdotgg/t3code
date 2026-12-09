@@ -57,6 +57,6 @@ Add a separate Antigravity instance in **Settings → Providers** for each Googl
 
 ## Usage and troubleshooting
 
-- With a Google sign-in, Antigravity 1.5.22+, and [usage access](./usage.md) allowed, **Usage → Limits** reports your Gemini and Claude/GPT allowances through `agy usage` from the instance's sign-in. On web and desktop, non-Gemini limits start hidden when Gemini limits are present; see [Subscription limits](./usage.md#subscription-limits) to show them. **Usage** shows tokens and cost from Antigravity's local history.
+- With a Google sign-in, Antigravity 1.5.22+, and [usage access](./usage.md) allowed, **Usage → Limits** reports your Gemini and Claude/GPT allowances through `agy usage` from the instance's sign-in. On web and desktop, Claude and GPT limits start hidden when Gemini limits are present; see [Subscription limits](./usage.md#subscription-limits) to show them. **Usage** shows tokens and cost from Antigravity's local history.
 - Use **Refresh provider status** (web/desktop) or **Refresh models** (mobile) to reload models and access.
 - For `SUBSCRIPTION_REQUIRED` or account restriction errors, see [Google's account plans](https://antigravity.google/docs/plans).

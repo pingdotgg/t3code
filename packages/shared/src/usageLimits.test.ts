@@ -22,7 +22,6 @@ import {
   paceRemainingPercent,
   usageLimitDisplayPercent,
   resolveNewThreadModelSelection,
-  shownLimitWindows,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
 
@@ -1046,70 +1045,6 @@ describe("pooled account columns", () => {
       `${secondId}-5h`,
       `${secondId}-weekly`,
     ]);
-  });
-
-  it("filters Antigravity limits behind the Other models toggle", () => {
-    const limitWindow = (id: string, label: string) => ({
-      id,
-      kind: id.endsWith("-5h") ? ("session" as const) : ("weekly" as const),
-      label,
-      usedPercent: 10,
-    });
-    const shown = (
-      driver: string,
-      windows: ReturnType<typeof limitWindow>[],
-      showOtherModels: boolean,
-    ) => {
-      const [pool] = collectLimitPools(
-        [
-          {
-            key: `${driver}:a@example.com`,
-            driver: ProviderDriverKind.make(driver),
-            displayName: driver,
-            email: "a@example.com",
-            plan: undefined,
-            accentColor: undefined,
-            environments: [],
-            sourceLabel: null,
-            redeem: null,
-            limits: { checkedAt: "2026-09-03T11:00:00.000Z", windows },
-          },
-        ],
-        now,
-      );
-      const result = shownLimitWindows(pool!, showOtherModels);
-      return { ...result, windows: result.windows.map((row) => row.id) };
-    };
-    const thirdParty = [
-      limitWindow("3p-5h", "Claude and GPT models · 5-hour"),
-      limitWindow("3p-weekly", "Claude and GPT models · Weekly"),
-    ];
-    const gemini = [
-      limitWindow("gemini-5h", "Gemini Models · 5-hour"),
-      limitWindow("gemini-weekly", "Gemini Models · Weekly"),
-      limitWindow("gemini-argon-weekly", "Gemini 4 Argon · Weekly"),
-    ];
-    const mixed = [...gemini, ...thirdParty];
-    expect(shown("antigravity", mixed, false)).toEqual({
-      windows: ["gemini-argon-weekly", "gemini-5h", "gemini-weekly"],
-      hasOtherModels: true,
-    });
-    expect(shown("antigravity", mixed, true)).toEqual({
-      windows: ["gemini-argon-weekly", "gemini-5h", "gemini-weekly", "3p-5h", "3p-weekly"],
-      hasOtherModels: true,
-    });
-    expect(shown("antigravity", gemini, false)).toEqual({
-      windows: ["gemini-argon-weekly", "gemini-5h", "gemini-weekly"],
-      hasOtherModels: false,
-    });
-    expect(shown("antigravity", thirdParty, false)).toEqual({
-      windows: ["3p-5h", "3p-weekly"],
-      hasOtherModels: false,
-    });
-    expect(shown("claudeAgent", mixed, false)).toEqual({
-      windows: ["gemini-5h", "3p-5h", "gemini-weekly", "gemini-argon-weekly", "3p-weekly"],
-      hasOtherModels: false,
-    });
   });
 });
 

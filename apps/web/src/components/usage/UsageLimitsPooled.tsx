@@ -52,6 +52,7 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
 import {
   collectExternalUsageLinks,
@@ -782,6 +783,7 @@ function PoolSection({
   const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
   const m = useMessages();
   const gt = useGT();
+  const menuLabel = gt`${{ provider: label }} limit options`;
   return (
     <section className="flex flex-col gap-3">
       <div className="flex items-center gap-1">
@@ -801,17 +803,16 @@ function PoolSection({
         {hasOtherModels ? (
           <div className="-my-1 ms-auto flex sm:-my-0.5">
             <Menu>
-              <MenuTrigger
+              <SharedTooltipTrigger
                 render={
-                  <Button
-                    variant="ghost-muted"
-                    size="icon-xs"
-                    aria-label={gt`More ${{ provider: label }} limits`}
+                  <MenuTrigger
+                    render={<Button variant="ghost-muted" size="icon-xs" aria-label={menuLabel} />}
                   />
                 }
+                label={menuLabel}
               >
                 <EllipsisIcon aria-hidden />
-              </MenuTrigger>
+              </SharedTooltipTrigger>
               <MenuPopup align="end">
                 <MenuGroup>
                   <MenuGroupLabel>
