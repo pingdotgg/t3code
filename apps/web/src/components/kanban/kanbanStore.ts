@@ -1,3 +1,4 @@
+import type { AuthoredMergeRequestSnapshot } from "./mergeRequestFeedback.logic";
 import { ModelSelection } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -131,6 +132,13 @@ interface KanbanStoreState {
   /** Plain summaries of merge requests, by URL, kept while the request is unchanged. */
   readonly mergeRequestSummaries: Readonly<Record<string, KanbanMergeRequestSummary>>;
   saveMergeRequestSummary: (url: string, summary: KanbanMergeRequestSummary) => void;
+  /** What the user last saw of each of their own open requests, by URL. */
+  readonly authoredSnapshots: Readonly<Record<string, AuthoredMergeRequestSnapshot>>;
+  setAuthoredSnapshots: (snapshots: Readonly<Record<string, AuthoredMergeRequestSnapshot>>) => void;
+  /** Feedback on the user's requests they have not looked at yet, by URL. */
+  readonly mergeRequestFeedback: Readonly<Record<string, KanbanMergeRequestFeedback>>;
+  addMergeRequestFeedback: (url: string, feedback: KanbanMergeRequestFeedback) => void;
+  clearMergeRequestFeedback: (urls: ReadonlyArray<string>) => void;
   /** Adds a card to Backlog, or to `column` as if it were dragged there. */
   addCard: (input: KanbanCardContent, column?: KanbanColumnId) => string;
   updateCard: (id: string, input: KanbanCardContent) => void;
@@ -219,6 +227,42 @@ function decodeCoordinator(value: unknown): KanbanCoordinatorRef | null {
   const { environmentId, threadId, draftId } = value as Record<string, unknown>;
   if (typeof environmentId !== "string" || typeof threadId !== "string") return null;
   return { environmentId, threadId, draftId: typeof draftId === "string" ? draftId : null };
+}
+
+export interface KanbanMergeRequestFeedback {
+  readonly at: string;
+  readonly text: string;
+}
+
+function decodeFeedback(value: unknown): Record<string, KanbanMergeRequestFeedback> {
+  if (typeof value !== "object" || value === null) return {};
+  const result: Record<string, KanbanMergeRequestFeedback> = {};
+  for (const [url, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const { at, text } = raw as Record<string, unknown>;
+    if (typeof at === "string" && typeof text === "string") result[url] = { at, text };
+  }
+  return result;
+}
+
+function decodeAuthoredSnapshots(value: unknown): Record<string, AuthoredMergeRequestSnapshot> {
+  if (typeof value !== "object" || value === null) return {};
+  const result: Record<string, AuthoredMergeRequestSnapshot> = {};
+  const text = (raw: unknown) => (typeof raw === "string" ? raw : null);
+  for (const [url, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const record = raw as Record<string, unknown>;
+    const updatedAt = text(record.updatedAt);
+    const commentsSeenAt = text(record.commentsSeenAt);
+    if (updatedAt === null || commentsSeenAt === null) continue;
+    result[url] = {
+      updatedAt,
+      commentsSeenAt,
+      reviewDecision: text(record.reviewDecision),
+      checksState: text(record.checksState),
+    };
+  }
+  return result;
 }
 
 export interface KanbanMergeRequestSummary {
@@ -364,6 +408,8 @@ export const useKanbanStore = create<KanbanStoreState>()(
       reviewLabels: [],
       reviewPromptTemplate: null,
       mergeRequestSummaries: {},
+      authoredSnapshots: {},
+      mergeRequestFeedback: {},
       assistantModel: null,
       assistantThreads: {},
       setCoordinator: (coordinator) => set({ coordinator }),
@@ -371,6 +417,28 @@ export const useKanbanStore = create<KanbanStoreState>()(
       setReviewLabels: (reviewLabels) => set({ reviewLabels }),
       setReviewPromptTemplate: (template) =>
         set({ reviewPromptTemplate: decodeTemplate(template) }),
+      setAuthoredSnapshots: (authoredSnapshots) => set({ authoredSnapshots }),
+      addMergeRequestFeedback: (url, feedback) =>
+        set((state) => {
+          const previous = state.mergeRequestFeedback[url];
+          const text =
+            previous === undefined ? feedback.text : `${previous.text} · ${feedback.text}`;
+          return {
+            mergeRequestFeedback: {
+              ...state.mergeRequestFeedback,
+              [url]: { at: feedback.at, text },
+            },
+          };
+        }),
+      clearMergeRequestFeedback: (urls) =>
+        set((state) => {
+          if (!urls.some((url) => state.mergeRequestFeedback[url] !== undefined)) return state;
+          return {
+            mergeRequestFeedback: Object.fromEntries(
+              Object.entries(state.mergeRequestFeedback).filter(([url]) => !urls.includes(url)),
+            ),
+          };
+        }),
       saveMergeRequestSummary: (url, summary) =>
         set((state) => {
           const { [url]: _previous, ...rest } = state.mergeRequestSummaries;
@@ -512,6 +580,8 @@ export const useKanbanStore = create<KanbanStoreState>()(
           reviewLabels: decodeReviewLabels(value.reviewLabels),
           reviewPromptTemplate: decodeTemplate(value.reviewPromptTemplate),
           mergeRequestSummaries: decodeMergeRequestSummaries(value.mergeRequestSummaries),
+          authoredSnapshots: decodeAuthoredSnapshots(value.authoredSnapshots),
+          mergeRequestFeedback: decodeFeedback(value.mergeRequestFeedback),
           assistantModel: decodeAssistantModel(value.assistantModel),
           assistantThreads: decodeAssistantThreads(value.assistantThreads),
         };
@@ -528,6 +598,8 @@ export const useKanbanStore = create<KanbanStoreState>()(
           reviewLabels: decodeReviewLabels(value.reviewLabels),
           reviewPromptTemplate: decodeTemplate(value.reviewPromptTemplate),
           mergeRequestSummaries: decodeMergeRequestSummaries(value.mergeRequestSummaries),
+          authoredSnapshots: decodeAuthoredSnapshots(value.authoredSnapshots),
+          mergeRequestFeedback: decodeFeedback(value.mergeRequestFeedback),
           assistantModel: decodeAssistantModel(value.assistantModel),
           assistantThreads: decodeAssistantThreads(value.assistantThreads),
         };
@@ -541,6 +613,8 @@ export const useKanbanStore = create<KanbanStoreState>()(
         reviewLabels,
         reviewPromptTemplate,
         mergeRequestSummaries,
+        authoredSnapshots,
+        mergeRequestFeedback,
         assistantModel,
         assistantThreads,
       }) => ({
@@ -552,6 +626,8 @@ export const useKanbanStore = create<KanbanStoreState>()(
         reviewLabels,
         reviewPromptTemplate,
         mergeRequestSummaries,
+        authoredSnapshots,
+        mergeRequestFeedback,
         assistantModel,
         assistantThreads,
       }),

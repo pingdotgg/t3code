@@ -606,6 +606,14 @@ function KanbanCard(props: { readonly card: BoardCard }) {
 
   const thread = card.thread;
   const manual = card.manual;
+  const requestUrls = [
+    ...(thread?.pullRequests.map((link) => link.url) ?? []),
+    ...(manual?.mergeRequestUrl ? [manual.mergeRequestUrl] : []),
+  ];
+  const feedback = useKanbanStore((state) =>
+    requestUrls.map((url) => state.mergeRequestFeedback[url]).find((entry) => entry !== undefined),
+  );
+  const clearFeedback = useKanbanStore((state) => state.clearMergeRequestFeedback);
   const title = manual?.title ?? thread?.title ?? "";
   const task = splitKanbanTaskTitle(title);
   const projectTitle = projectTitleOf(projects, thread);
@@ -676,11 +684,15 @@ function KanbanCard(props: { readonly card: BoardCard }) {
           event.dataTransfer.setData(DRAG_MIME, card.key);
           event.dataTransfer.effectAllowed = "move";
         }}
-        onClick={() => setDetailsOpen(true)}
+        onClick={() => {
+          clearFeedback(requestUrls);
+          setDetailsOpen(true);
+        }}
         onKeyDown={(event) => {
           if (event.target !== event.currentTarget) return;
           if (event.key !== "Enter" && event.key !== " ") return;
           event.preventDefault();
+          clearFeedback(requestUrls);
           setDetailsOpen(true);
         }}
         onContextMenu={showMenu}
@@ -716,6 +728,16 @@ function KanbanCard(props: { readonly card: BoardCard }) {
               </span>
             ) : null}
           </div>
+        ) : null}
+        {feedback !== undefined ? (
+          <p className="flex items-start gap-1.5 text-xs text-foreground">
+            <span aria-hidden className="mt-1 size-1.5 shrink-0 rounded-full bg-primary" />
+            <span className="min-w-0">
+              <T>
+                New feedback: <Var>{feedback.text}</Var>
+              </T>
+            </span>
+          </p>
         ) : null}
         {thread !== null ? <ThreadFacts thread={thread} projectTitle={projectTitle} /> : null}
         {manual ? <CardLinks card={manual} thread={thread} /> : null}
