@@ -139,6 +139,7 @@ import {
 } from "./workspace/workspace-tabs-state";
 import { workspaceRoutesOf } from "./workspace-overlay-routes";
 import { SettingsWorkspaceLayout } from "../settings/SettingsWorkspaceLayout";
+import { WorkspaceSettingsSidebar } from "../settings/WorkspaceSettingsSidebar";
 import { WorkspaceThreadSidebar } from "./workspace/WorkspaceThreadSidebar";
 
 export { useAdaptiveWorkspaceLayout, useWorkspacePaneState };
@@ -1070,8 +1071,13 @@ function AdaptiveWorkspaceLayoutContent(
                   />
                 )}
               >
-                {/* Without a sidebar route (iPadOS before 26) the columns draw the thread list. */}
-                {sidebar ?? <WorkspaceThreadSidebar />}
+                {/* Without a sidebar route (iPadOS before 26) the columns draw the active tab's list. */}
+                {sidebar ??
+                  (Platform.OS === "ios" && workspace?.settingsOpen ? (
+                    <WorkspaceSettingsSidebar width={layout.listPaneWidth} />
+                  ) : (
+                    <WorkspaceThreadSidebar />
+                  ))}
               </RenderErrorBoundary>
             </PaneContext>
             {/* Keep the pill under the content throughout the sidebar's clipping animation. */}

@@ -3,9 +3,11 @@ import { useRef } from "react";
 import type { SearchBarCommands } from "react-native-screens";
 
 import { NativeStackScreenOptions } from "../../../native/StackHeader";
+import { useDeviceType } from "../../../native/native-layout-metrics";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
 import { getConnectionAwareBrandHeaderOptions } from "./brand-header-options";
 import { createWorkspaceListHeaderItems } from "./workspace-list-header-items";
+import { useWorkspaceTabControls } from "./WorkspaceTabsContext";
 import { useThreadSearchHistory } from "../../home/useThreadSearchHistory";
 import {
   workspaceListFilterIcon,
@@ -23,6 +25,8 @@ function SidebarColumnHeader(
 ) {
   const gt = useGT();
   const m = useMessages();
+  const deviceType = useDeviceType();
+  const workspace = useWorkspaceTabControls();
   const { search, sidebar } = props;
   const searchBarRef = useRef<SearchBarCommands>(null);
   const searchHistory = useThreadSearchHistory(
@@ -65,7 +69,8 @@ function SidebarColumnHeader(
           : []),
       ],
     },
-    onOpenSettings: props.onOpenSettings,
+    // On iPad the sidebar hosts WorkspaceTabDock, which already has the Settings tab.
+    onOpenSettings: deviceType === "pad" && workspace !== null ? undefined : props.onOpenSettings,
     resolve: m,
   });
 
