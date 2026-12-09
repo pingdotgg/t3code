@@ -18,6 +18,7 @@ import {
   ProviderDriverKind,
   type RunId,
   type ThreadId,
+  type TurnTokenUsage,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -564,6 +565,7 @@ const make = Effect.gen(function* () {
     stoppedThere: "ran-out" | "stopped" | undefined,
     stopCount?: number,
     executedModel?: string,
+    turnTokenUsage?: TurnTokenUsage,
   ) {
     const attempt = yield* random.uuidV4();
     yield* threads
@@ -577,6 +579,7 @@ const make = Effect.gen(function* () {
         ...(stoppedThere === undefined ? {} : { stoppedThere }),
         ...(stopCount === undefined ? {} : { stopCount }),
         ...(executedModel === undefined ? {} : { executedModel }),
+        ...(turnTokenUsage === undefined ? {} : { turnTokenUsage }),
       })
       .pipe(
         Effect.catch((error) =>
@@ -736,7 +739,8 @@ const make = Effect.gen(function* () {
     }
     reply = error ?? reply;
     const executedModel = run?.executedModel ?? undefined;
-    if (reply === undefined) return { text: undefined, executedModel };
+    const turnTokenUsage = run?.turnTokenUsage ?? undefined;
+    if (reply === undefined) return { text: undefined, executedModel, turnTokenUsage };
     let text = reply.text ?? "";
     let textOffset = reply.textTruncated ? (reply.nextTextOffset ?? null) : null;
     while (textOffset !== null) {
@@ -755,6 +759,7 @@ const make = Effect.gen(function* () {
     return {
       text: run === undefined ? text : withExecutedModelNote(text, run.model, run.executedModel),
       executedModel,
+      turnTokenUsage,
     };
   });
 
@@ -995,6 +1000,7 @@ const make = Effect.gen(function* () {
       "ran-out",
       undefined,
       result.executedModel,
+      result.turnTokenUsage,
     );
     return yield* settled(parentThreadId, taskId);
   });
