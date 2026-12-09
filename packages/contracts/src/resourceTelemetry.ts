@@ -602,8 +602,16 @@ export const DesktopTelemetryQuietRestartDetachResult = Schema.Struct({
 export type DesktopTelemetryQuietRestartDetachResult =
   typeof DesktopTelemetryQuietRestartDetachResult.Type;
 
+/** Selects the file in the running Explorer; `explorer.exe /select` leaves a process behind per reveal. */
+export const DesktopTelemetryRevealItemInFolder = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("revealItemInFolder"),
+  path: Schema.NonEmptyString,
+});
+
 export const DesktopTelemetryControlMessage = Schema.Union([
   DesktopTelemetryServerReady,
+  DesktopTelemetryRevealItemInFolder,
   DesktopTelemetrySetDiagnosticsDemand,
   DesktopTelemetrySetHostPowerIntervals,
   DesktopTelemetryRequestDesktopUpdate,
