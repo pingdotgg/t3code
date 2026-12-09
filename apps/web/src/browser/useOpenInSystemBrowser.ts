@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { AuthTerminalOperateScope, type EnvironmentId } from "@t3tools/contracts";
 import { isLoopbackHost } from "@t3tools/shared/preview";
 import * as Option from "effect/Option";
@@ -6,6 +7,7 @@ import { msg } from "gt-react";
 import { isElectron } from "~/env";
 import { m } from "~/i18n/messages";
 import { readLocalApi } from "~/localApi";
+import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
 import { useEnvironment } from "~/state/environments";
 import {
   canForwardPorts,
@@ -48,6 +50,7 @@ export function useOpenInSystemBrowser(
     canForwardPorts(environment);
   const locality = useForwardLocality(forwardable ? environmentId : null);
   const connection = usePreparedConnection(environmentId);
+  const isClientHost = useAtomValue(clientHostEnvironmentAtom(environmentId));
   return async (url) => {
     const api = readLocalApi();
     if (!api) throw new Error(m(msg("Link opening is unavailable.")));
@@ -75,6 +78,7 @@ export function useOpenInSystemBrowser(
     }
     if (
       locality === "local" ||
+      isClientHost ||
       connectsOverLoopback(Option.getOrNull(connection)) ||
       !tunnelsEnvironmentLoopback(environment?.entry.target)
     ) {
