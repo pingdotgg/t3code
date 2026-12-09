@@ -176,7 +176,11 @@ private const val HEADER_ICON_SCALE = 1.08f
 private const val COPIED_MS = 1200L
 
 /** `missingImages`: drawn with a placeholder for an image that was not loaded yet. */
-internal class RenderedDocument(val segments: List<MarkdownSegment>, val missingImages: Boolean)
+internal class RenderedDocument(
+  val segments: List<MarkdownSegment>,
+  val missingImages: Boolean,
+  val taskSourceLines: List<Int> = emptyList(),
+)
 
 /** What a document's views tell the hybrid view; one instance per document view. */
 internal class MarkdownCallbacks {

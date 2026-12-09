@@ -77,6 +77,7 @@ private constructor(
 ) : HybridT3MarkdownViewSpec(), NativeView, ViewOperations by nativeState {
   private var dirty = false
   private var showsPlaceholder = false
+  private var taskSourceLines: List<Int> = emptyList()
   private var onLinkPressListener: Callback<(url: String) -> Unit>? = null
   private var onLinkMenuActionListener: Callback<(url: String, id: String) -> Unit>? = null
   private var onImagePressListener: Callback<(url: String) -> Unit>? = null
@@ -239,6 +240,7 @@ private constructor(
     }
     val built = if (timed) System.nanoTime() else 0L
     showsPlaceholder = rendered.missingImages
+    taskSourceLines = rendered.taskSourceLines
     container.setDocument(rendered, style, keepUnchanged)
     nativeState.layoutNode.markDirty()
     if (timed) {
@@ -259,8 +261,9 @@ private constructor(
 
   /** Flips a task item here, as iOS does, and tells the listener; the next `markdown` prop replaces it. */
   private fun toggleTask(index: Int, checked: Boolean, text: String) {
-    if (streaming) return
-    val toggled = toggleTaskItem(markdown, index, checked, text) ?: return
+    if (streaming || dirty) return
+    val sourceLine = taskSourceLines.getOrNull(index) ?: return
+    val toggled = toggleTaskItem(markdown, sourceLine, checked, text) ?: return
     markdown = toggled.markdown
     dirty = false
     applyRenderedMarkdown(false)
@@ -595,7 +598,7 @@ private constructor(
             val path = Uri.parse(url).path
             if (path != null) File(path).takeIf { it.isFile }?.readBytes() else null
           }
-          url.startsWith("http://") || url.startsWith("https://") -> {
+          url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true) -> {
             val req = Request.Builder().url(url).get().build()
             imageHttpClient.newCall(req).execute().use { resp ->
               responseIsSvg = resp.body?.contentType()?.let {
@@ -614,7 +617,7 @@ private constructor(
             url.contains(".svg", ignoreCase = true) ||
             String(bytes, 0, minOf(bytes.size, 256), Charsets.UTF_8).contains("<svg")
           if (!isSvg) return null
-          val png = SvgRasterizer.rasterizeToPng(String(bytes, Charsets.UTF_8), 1024)
+          val png = SvgRasterizer.rasterizeToPng(bytes, 1024)
           return BitmapFactory.decodeByteArray(png, 0, png.size)
         }
         var sample = 1
@@ -639,9 +642,15 @@ private constructor(
       return if (unordered != null) TASK_RE.matchEntire(body)?.groupValues?.get(2) ?: body else body
     }
 
-    private fun startsTable(lines: List<String>, index: Int): Boolean {
+    private fun startsTable(lines: List<String>, index: Int, minIndent: Int = 0): Boolean {
       val line = lines[index]
-      val delimiter = lines.getOrNull(index + 1)?.trim() ?: return false
+      val next = lines.getOrNull(index + 1) ?: return false
+      val unordered = UL_RE.matchEntire(line)
+      val ordered = if (unordered == null) OL_RE.matchEntire(line) else null
+      val body = unordered?.groupValues?.get(2) ?: ordered?.groupValues?.get(3)
+      val contentIndent = if (body != null) columns(line, line.length - body.length) else minIndent
+      if (indentation(next) < maxOf(minIndent, contentIndent)) return false
+      val delimiter = next.trim()
       return line.contains("|") && TABLE_SEP_RE.matches(delimiter) &&
         splitTableRow(tableHeader(line)).size == splitTableRow(delimiter).size
     }
@@ -747,7 +756,12 @@ private constructor(
       val references: Map<String, String>,
     ) {
       val lineHeightPx = ceil(style.bodyLineHeight * density).toInt()
-      var taskCount = 0
+      val taskSourceLines = ArrayList<Int>()
+
+      fun taskIndex(sourceLine: Int): Int {
+        taskSourceLines.add(sourceLine)
+        return taskSourceLines.lastIndex
+      }
       var missingImages = false
 
       /** Changes when the same text would link elsewhere: other reference definitions, other variants. */
@@ -917,7 +931,7 @@ private constructor(
       val out = DocumentBuilder(RenderContext(style, links, density, softBreaks, onImageLoaded, references))
       renderBlocks(out, lines, 0)
       out.flushText()
-      return RenderedDocument(out.segments, out.context.missingImages)
+      return RenderedDocument(out.segments, out.context.missingImages, out.context.taskSourceLines)
     }
 
     /**
@@ -1028,7 +1042,7 @@ private constructor(
     }
 
     /** `quoteDepth` is how many blockquotes hold these lines: what they draw is inset past the bars. */
-    private fun renderBlocks(out: DocumentBuilder, lines: List<String>, quoteDepth: Int) {
+    private fun renderBlocks(out: DocumentBuilder, lines: List<String>, quoteDepth: Int, sourceLineBase: Int = 0) {
       val context = out.context
       val sb = out.sb
       val style = context.style
@@ -1147,6 +1161,7 @@ private constructor(
         // Blockquote: its lines without their markers are blocks of their own, a nested quote among them.
         if (trimmed.startsWith(">")) {
           val quoted = ArrayList<String>()
+          val quotedSourceStart = sourceLineBase + i
           while (i < lines.size) {
             val candidate = lines[i].trimStart()
             if (!candidate.startsWith(">")) break
@@ -1157,7 +1172,7 @@ private constructor(
           }
           beginText()
           out.quoteStarts.add(sb.length)
-          renderBlocks(out, quoted, quoteDepth + 1)
+          renderBlocks(out, quoted, quoteDepth + 1, quotedSourceStart)
           out.closeQuote()
           afterList = false
           continue
@@ -1181,7 +1196,7 @@ private constructor(
         val continuationIndent = indentation(line)
         val continuationOwner = if (afterList) listIndents.lastOrNull { continuationIndent >= it.content } else null
         // Markdown table
-        if (startsTable(lines, i) && (UL_RE.matches(line) || OL_RE.matches(line) ||
+        if (startsTable(lines, i, continuationOwner?.content ?: 0) && (UL_RE.matches(line) || OL_RE.matches(line) ||
           continuationIndent < (continuationOwner?.content ?: 0) + 4)) {
           val tableUnordered = UL_RE.matchEntire(line)
           val tableOrdered = if (tableUnordered == null) OL_RE.matchEntire(line) else null
@@ -1207,7 +1222,7 @@ private constructor(
             })
             sb.setSpan(
               if (tableTask != null) TaskCheckboxSpan(
-                context.taskCount++, tableHeader.trim(), tableChecked, style.taskCheckedColor,
+                context.taskIndex(sourceLineBase + i), tableHeader.trim(), tableChecked, style.taskCheckedColor,
                 style.taskBorderColor, style.taskCheckmarkColor, density,
               ) else ForegroundColorSpan(style.bulletColor),
               markerStart, sb.length, EXCLUSIVE,
@@ -1291,7 +1306,7 @@ private constructor(
             val continuation = if (u == null && o == null) {
               listIndents.lastOrNull { sourceIndent >= it.content }
             } else null
-            if (startsTable(lines, i) &&
+            if (startsTable(lines, i, continuation?.content ?: 0) &&
               (continuation == null || sourceIndent < continuation.content + 4)) break
             if (u == null && o == null) {
               if (itemStart < 0 || !continuesItem(i)) break
@@ -1335,7 +1350,7 @@ private constructor(
             sb.setSpan(
               if (task != null) {
                 TaskCheckboxSpan(
-                  context.taskCount++,
+                  context.taskIndex(sourceLineBase + i),
                   body.trim(),
                   checked,
                   style.taskCheckedColor,
@@ -1504,54 +1519,21 @@ private constructor(
 
     private class ToggledTask(val markdown: String, val checked: Boolean, val text: String)
 
-    /** `markdown` with its `index`-th task item flipped, counted as the renderer counts them. */
-    /**
-     * `markdown` with the tapped task item flipped. Its `index` counts as the renderer counts. This
-     * scan skips fenced code and HTML blocks as the renderer does but not indented code, so the item
-     * is the line with the tapped item's text and state that is nearest to that index.
-     */
-    private fun toggleTaskItem(markdown: String, index: Int, checked: Boolean, text: String): ToggledTask? {
+    /** The rendered task's original line distinguishes duplicate labels from code samples. */
+    private fun toggleTaskItem(markdown: String, sourceLine: Int, checked: Boolean, text: String): ToggledTask? {
       val source = markdown.split("\r\n", "\r", "\n")
-      val lines = withoutQuoteMarkers(source)
-      var seen = 0
-      var fence: String? = null
+      val line = source.getOrNull(sourceLine) ?: return null
+      val match = TASK_LINE_RE.find(line) ?: return null
+      val box = match.groups[2]!!
+      if ((box.value != " ") != checked || match.groupValues[3].trim() != text) return null
       var offset = 0
-      var best = -1
-      var bestDistance = Int.MAX_VALUE
-      var skipUntil = 0
-      var fenceQuoted = false
-      for (at in source.indices) {
-        val line = source[at]
-        val body = lines[at].trim()
-        val open = fence
-        if (at < skipUntil) {
-          // Inside an HTML block, which draws no task.
-        } else if (open != null) {
-          val inFence = if (fenceQuoted) body else line.trim()
-          if (inFence.length >= open.length && inFence.all { it == open[0] }) fence = null
-        } else if (fenceOpening(body)) {
-          fence = body.takeWhile { it == body[0] }
-          fenceQuoted = lines[at] !== line
-        } else if (body.startsWith("<") && (at == 0 || lines[at - 1].isBlank()) && htmlBlockEnd(lines, at) > at) {
-          skipUntil = htmlBlockEnd(lines, at)
-        } else {
-          val match = TASK_LINE_RE.find(line)
-          if (match != null) {
-            val box = match.groups[2]!!
-            val distance = abs(seen - index)
-            if ((box.value != " ") == checked && match.groupValues[3].trim() == text && distance < bestDistance) {
-              best = offset + box.range.first
-              bestDistance = distance
-            }
-            seen++
-          }
-        }
-        offset += line.length
+      for (at in 0 until sourceLine) {
+        offset += source[at].length
         offset += if (markdown.getOrNull(offset) == '\r' && markdown.getOrNull(offset + 1) == '\n') 2 else 1
       }
-      if (best < 0) return null
+      val start = offset + box.range.first
       return ToggledTask(
-        markdown.substring(0, best) + (if (checked) " " else "x") + markdown.substring(best + 1),
+        markdown.substring(0, start) + (if (checked) " " else "x") + markdown.substring(start + 1),
         !checked,
         text,
       )

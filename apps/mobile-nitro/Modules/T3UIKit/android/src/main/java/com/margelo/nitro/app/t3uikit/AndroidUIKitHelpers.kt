@@ -391,9 +391,14 @@ internal object AttachmentImporter {
 }
 
 internal object SvgRasterizer {
-  fun rasterizeToPng(svgSource: String, pixelSize: Int): ByteArray {
+  fun rasterizeToPng(svgSource: String, pixelSize: Int): ByteArray =
+    rasterize(SVG.getFromString(svgSource), pixelSize)
+
+  fun rasterizeToPng(svgSource: ByteArray, pixelSize: Int): ByteArray =
+    svgSource.inputStream().use { rasterize(SVG.getFromInputStream(it), pixelSize) }
+
+  private fun rasterize(svg: SVG, pixelSize: Int): ByteArray {
     val target = pixelSize.coerceIn(16, 2048)
-    val svg = SVG.getFromString(svgSource)
     val docW = svg.documentWidth.takeIf { it > 0f }
       ?: svg.documentViewBox?.width()?.takeIf { it > 0f }
       ?: target.toFloat()

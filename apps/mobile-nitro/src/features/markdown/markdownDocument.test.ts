@@ -875,9 +875,8 @@ describe("markdownLinksJson", () => {
 
 describe("native table preparation", () => {
   it("keeps tables inside bullet and ordered list items with or without a blank line", () => {
-    expect(
-      nativeMarkdownDocument("1. Name | Value\n   --- | ---\n   Alice | 1").text,
-    ).not.toContain("| 1. Name");
+    const sameLine = "1. Name | Value\n   --- | ---\n   Alice | 1";
+    expect(nativeMarkdownDocument(sameLine).text).toBe(sameLine);
     for (const marker of ["-", "3."]) {
       const indent = " ".repeat(marker.length + 1);
       const header = `${indent}| Name | Value |`;

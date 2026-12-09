@@ -244,7 +244,7 @@ private class ZoomableImageView(context: Context) : ImageView(context) {
         urlString.contains(".svg", ignoreCase = true) ||
         String(bytes, 0, min(bytes.size, 256), Charsets.UTF_8).contains("<svg")
     if (isSvg) {
-      val png = runCatching { SvgRasterizer.rasterizeToPng(String(bytes, Charsets.UTF_8), 1600) }.getOrNull()
+      val png = runCatching { SvgRasterizer.rasterizeToPng(bytes, 1600) }.getOrNull()
       if (png != null) return BitmapFactory.decodeByteArray(png, 0, png.size)
     }
     return null

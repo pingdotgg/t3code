@@ -284,38 +284,73 @@ function expandTabs(text: string): string {
 }
 
 function quoteLayout(prefix: string) {
-  let content = expandTabs(prefix);
+  const content = expandTabs(prefix);
   const indents: number[] = [];
-  let marker = content.indexOf(">");
-  while (marker >= 0) {
-    const indent = fenceContainerWidth(content.slice(0, marker));
-    if (indent < 0) return null;
-    indents.push(indent);
-    const end = marker + (content[marker + 1] === " " ? 2 : 1);
-    content = content.slice(0, indent) + content.slice(end);
-    marker = content.indexOf(">");
+  let offset = 0;
+  let column = 0;
+  let width = 0;
+  let markerEnd = 0;
+  let padding = 0;
+  let paddingOpen = false;
+  let valid = true;
+  const appendGap = (gap: string) => {
+    column += gap.length;
+    if (!paddingOpen) return;
+    let spaces = 0;
+    while (gap[spaces] === " ") spaces += 1;
+    padding += spaces;
+    width = markerEnd + (padding > 4 ? 1 : padding);
+    if (spaces < gap.length) paddingOpen = false;
+  };
+  for (const marker of content.matchAll(/>|[-+*]|\d{1,9}[.)]/g)) {
+    appendGap(content.slice(offset, marker.index));
+    if (marker[0] === ">") {
+      if (!valid) return null;
+      indents.push(width);
+      column = width;
+      // Removing a quote joins the retained list padding to the next prefix's spaces.
+      padding = width - markerEnd;
+      paddingOpen = markerEnd > 0;
+      offset = marker.index + (content[marker.index + 1] === " " ? 2 : 1);
+    } else {
+      if (column - width > 3) valid = false;
+      column += marker[0].length;
+      markerEnd = column;
+      padding = 0;
+      paddingOpen = true;
+      width = column;
+      offset = marker.index + marker[0].length;
+    }
   }
-  return { content, indents };
+  appendGap(content.slice(offset));
+  return { indents, width: valid ? width : -1 };
 }
 
 function quoteContent(text: string, indents: readonly number[]): string | null {
   if (indents.length === 0) return text;
   text = expandTabs(text);
+  let offset = 0;
+  let column = 0;
   for (const indent of indents) {
-    const marker = text.indexOf(">");
-    if (marker < indent || marker > indent + 3 || !/^ *$/.test(text.slice(0, marker))) return null;
-    const end = marker + (text[marker + 1] === " " ? 2 : 1);
-    text = text.slice(0, indent) + text.slice(end);
+    const marker = text.indexOf(">", offset);
+    if (marker < 0) return null;
+    const gap = text.slice(offset, marker);
+    const position = column + gap.length;
+    if (position < indent || position > indent + 3 || /[^ ]/.test(gap)) return null;
+    offset = marker + (text[marker + 1] === " " ? 2 : 1);
+    column = indent;
   }
-  return text;
+  return " ".repeat(column) + text.slice(offset);
 }
 
-function isClosingFencePrefix(prefix: string | null, openingPrefix: string): boolean {
-  if (prefix === null || !/^[ \t>]*$/.test(prefix)) return false;
-  const opening = quoteLayout(openingPrefix);
-  if (opening === null || prefix.split(">").length - 1 !== opening.indents.length) return false;
+function isClosingFencePrefix(
+  prefix: string | null,
+  opening: ReturnType<typeof quoteLayout>,
+): boolean {
+  if (prefix === null || opening === null || !/^[ \t>]*$/.test(prefix)) return false;
+  if (prefix.split(">").length - 1 !== opening.indents.length) return false;
   const closing = quoteContent(prefix, opening.indents);
-  return closing !== null && indentWidth(closing) <= fenceContainerWidth(opening.content) + 3;
+  return closing !== null && indentWidth(closing) <= opening.width + 3;
 }
 
 function isEscaped(content: string, index: number): boolean {
@@ -338,10 +373,13 @@ function isFenceOpening(content: string, opening: RegExpExecArray, prefix: strin
   return BACKTICK_FENCE_INFO.test(content);
 }
 
-function containerFenceEnd(content: string, opening: RegExpExecArray, prefix: string): number {
-  const openingLayout = quoteLayout(prefix);
+function containerFenceEnd(
+  content: string,
+  opening: RegExpExecArray,
+  openingLayout: ReturnType<typeof quoteLayout>,
+): number {
   if (openingLayout === null) return content.length;
-  const indent = fenceContainerWidth(openingLayout.content);
+  const indent = openingLayout.width;
   if (indent === 0 && openingLayout.indents.length === 0) return content.length;
   const lines = /(?:\r\n|[\r\n])([^\r\n]*)/g;
   lines.lastIndex = opening.index + opening[0].length;
@@ -356,7 +394,7 @@ function containerFenceEnd(content: string, opening: RegExpExecArray, prefix: st
     const close = /^([ \t>]*)(`{3,}|~{3,})[ \t]*$/.exec(line);
     if (
       close &&
-      isClosingFencePrefix(close[1]!, prefix) &&
+      isClosingFencePrefix(close[1]!, openingLayout) &&
       close[2]![0] === opening[0][0] &&
       close[2]!.length >= opening[0].length
     )
@@ -420,7 +458,8 @@ function htmlCodeRanges(content: string, tags: RegExpExecArray[]) {
     const opener = escaped ? opening[0].slice(1) : opening[0];
     if (!opener) continue;
     const openerStart = opening.index + (escaped ? 1 : 0);
-    const fenceEnd = fenced ? containerFenceEnd(content, opening, openingPrefix!) : content.length;
+    const openingLayout = fenced ? quoteLayout(openingPrefix!) : null;
+    const fenceEnd = fenced ? containerFenceEnd(content, opening, openingLayout) : content.length;
     let closingIndex = -1;
     if (!fenced) {
       const matches = backticksByLength.get(opener.length);
@@ -443,7 +482,7 @@ function htmlCodeRanges(content: string, tags: RegExpExecArray[]) {
         if (closing[0][0] !== opener[0] || closing[0].length < opener.length) continue;
         REST_OF_LINE_BLANK.lastIndex = closing.index + closing[0].length;
         if (
-          isClosingFencePrefix(prefixes.get(closing.index) ?? null, openingPrefix!) &&
+          isClosingFencePrefix(prefixes.get(closing.index) ?? null, openingLayout) &&
           REST_OF_LINE_BLANK.test(content)
         ) {
           closingIndex = candidate;
