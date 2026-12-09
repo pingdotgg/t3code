@@ -1,6 +1,11 @@
 import { HOSTED_APP_CHANNEL } from "~/branding";
 import { isElectron } from "~/env";
-import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
+import {
+  isLinuxPlatform,
+  isMacPlatform,
+  isWindowsPlatform,
+  normalizeSearchText,
+} from "~/lib/utils";
 import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
@@ -61,6 +66,7 @@ export interface SettingsSearchItem {
   readonly desktopOnly?: boolean;
   readonly macOnly?: boolean;
   readonly windowsOnly?: boolean;
+  readonly linuxOnly?: boolean;
   readonly releaseChannelOnly?: boolean;
   readonly secretProvidersOnly?: boolean;
   /** Shown only where the Labs MCP gateway is on. */
@@ -397,6 +403,14 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Glass opacity"),
     to: "/settings/appearance",
     searchTerms: [msg("transparent transparency solid menus dialogs composer")],
+  },
+  {
+    id: "system-title-bar",
+    title: msg("Use system title bar"),
+    to: "/settings/appearance",
+    searchTerms: [msg("window frame decorations native titlebar buttons kde kwin gnome linux")],
+    desktopOnly: true,
+    linuxOnly: true,
   },
   {
     id: "diff-color-scheme",
@@ -1870,7 +1884,8 @@ export function settingsForThisPlatform(
       (isElectron || item.desktopOnly !== true) &&
       (!item.releaseChannelOnly || isElectron || HOSTED_APP_CHANNEL !== null) &&
       (!item.macOnly || isMacPlatform(platform)) &&
-      (!item.windowsOnly || isWindowsPlatform(platform)),
+      (!item.windowsOnly || isWindowsPlatform(platform)) &&
+      (!item.linuxOnly || isLinuxPlatform(platform)),
   );
 }
 

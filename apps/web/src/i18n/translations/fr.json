@@ -23517,5 +23517,12 @@
       }
     ],
     ")"
-  ]
+  ],
+  "7e575efdbedef7d7": "Utiliser la barre de titre du système",
+  "7c6aadb714440c1f": "Utilisez le cadre de fenêtre et les boutons de votre bureau au lieu de ceux de T3 Code. Activez cette option si votre gestionnaire de fenêtres ajoute sa propre barre de titre.",
+  "1d6958d44256a220": "Désactiver la barre de titre du système ?",
+  "841b98648941d776": "Activer la barre de titre du système ?",
+  "7eee6fe31c92483b": "T3 Code va redémarrer pour appliquer cette modification. Les agents et terminaux en cours d'exécution sur cet ordinateur seront arrêtés.",
+  "4c0fe26a3113568e": "Redémarrer maintenant",
+  "68731b52a6f89257": "cadre fenêtre décorations native barre de titre boutons kde kwin gnome linux"
 }

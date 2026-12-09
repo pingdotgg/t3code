@@ -23110,5 +23110,12 @@
       }
     ],
     ")"
-  ]
+  ],
+  "7e575efdbedef7d7": "Use system title bar",
+  "7c6aadb714440c1f": "Use your desktop's window frame and buttons instead of T3 Code's. Turn on if your window manager adds its own title bar.",
+  "1d6958d44256a220": "Turn off system title bar?",
+  "841b98648941d776": "Turn on system title bar?",
+  "7eee6fe31c92483b": "T3 Code will restart to apply this change. Any agents and terminals running on this computer will stop.",
+  "4c0fe26a3113568e": "Restart now",
+  "68731b52a6f89257": "window frame decorations native titlebar buttons kde kwin gnome linux"
 }
