@@ -1,10 +1,10 @@
 name: Release slop3 (fast)
 
 # The whole S3 Code release (server darwin-arm64 + linux-arm64, desktop, iOS to TestFlight)
-# on the team's self-hosted Mac, with warm caches and no EAS: scripts/release-local/release.sh.
-# Unlike release-slop3.yml it does not build linux-x64.
+# on one of the team's self-hosted Macs, with warm caches and no EAS:
+# scripts/release-local/release.sh. Unlike release-slop3.yml it does not build linux-x64.
 # Only people with write access can start it. Nothing else may use the `slop3-release` label:
-# the runner holds the signing keys.
+# the runners receive the signing keys. Runner setup: docs/operations/s3-fast-release.md.
 on:
   workflow_dispatch:
     inputs:
@@ -17,8 +17,9 @@ on:
         type: boolean
         default: false
 
+# contents: write lets the job's token push the s3-v* tag.
 permissions:
-  contents: read
+  contents: write
 
 # Shared with release-slop3.yml, so two releases never take the same -s3.N version.
 concurrency:
@@ -28,17 +29,63 @@ concurrency:
 jobs:
   release:
     name: Release
-    # The runner is registered with only this label (no default `self-hosted`).
+    # The runners are registered with only this label (no default `self-hosted`).
     runs-on: slop3-release
     timeout-minutes: 60
+    env:
+      SLOP3_RELEASE_SECRETS: ${{ runner.temp }}/slop3-release-secrets
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           sparse-checkout: scripts/release-local
+          persist-credentials: false
 
-      # The runner's own .env (next to run.sh) sets SLOP3_RELEASE_WORKTREE, a warm worktree
-      # reused across releases, and the secrets stay in ~/.config/slop3-release on that Mac.
+      # The folder release.sh reads, rebuilt from the repo's Actions secrets on every run and
+      # deleted afterwards, so no runner keeps keys between releases.
+      - name: Write signing and upload secrets
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          MACOS_PROVISIONING_PROFILE: ${{ secrets.MACOS_PROVISIONING_PROFILE }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          SLOP3_IOS_DIST_KEY: ${{ secrets.SLOP3_IOS_DIST_KEY }}
+          SLOP3_IOS_DIST_CERT: ${{ secrets.SLOP3_IOS_DIST_CERT }}
+          SLOP3_IOS_PROFILES: ${{ secrets.SLOP3_IOS_PROFILES }}
+          S3_DOWNLOADS_ACCESS_KEY_ID: ${{ secrets.S3_DOWNLOADS_ACCESS_KEY_ID }}
+          S3_DOWNLOADS_SECRET_ACCESS_KEY: ${{ secrets.S3_DOWNLOADS_SECRET_ACCESS_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          d="$SLOP3_RELEASE_SECRETS"
+          rm -rf "$d" && mkdir -p "$d"
+          printf '%s' "$CSC_LINK" | base64 -D > "$d/devid.p12"
+          # OpenSSL 3+ needs -legacy to read the .p12; macOS's LibreSSL rejects the flag.
+          p12() { openssl pkcs12 -legacy -in "$d/devid.p12" -passin env:CSC_KEY_PASSWORD "$@" 2>/dev/null \
+            || openssl pkcs12 -in "$d/devid.p12" -passin env:CSC_KEY_PASSWORD "$@"; }
+          p12 -nocerts -nodes -out "$d/devid.key"
+          p12 -clcerts -nokeys -out "$d/devid.pem"
+          rm "$d/devid.p12"
+          printf '%s' "$MACOS_PROVISIONING_PROFILE" | base64 -D > "$d/slop3-desktop.provisionprofile"
+          printf '%s\n' "$APPLE_API_KEY" > "$d/AuthKey_${APPLE_API_KEY_ID}.p8"
+          printf '%s\n' "$APPLE_API_ISSUER" > "$d/asc-issuer-id"
+          printf '%s\n' "$SLOP3_IOS_DIST_KEY" > "$d/ios-dist.key"
+          printf '%s\n' "$SLOP3_IOS_DIST_CERT" > "$d/ios-dist.pem"
+          printf '%s' "$SLOP3_IOS_PROFILES" | base64 -D | tar -xz -C "$d"
+          {
+            echo "export AWS_ACCESS_KEY_ID='$S3_DOWNLOADS_ACCESS_KEY_ID'"
+            echo "export AWS_SECRET_ACCESS_KEY='$S3_DOWNLOADS_SECRET_ACCESS_KEY'"
+            echo "export AWS_DEFAULT_REGION=auto AWS_EC2_METADATA_DISABLED=true"
+            echo "export R2_ENDPOINT=https://b5aee1c353221df69792dd8e28af2b1e.r2.cloudflarestorage.com"
+            echo "unset AWS_PROFILE AWS_SESSION_TOKEN"
+          } > "$d/r2env.sh"
+          printf '%s' "$GITHUB_TOKEN" > "$d/github-token"
+          echo "ASC_KEY_ID=$APPLE_API_KEY_ID" >> "$GITHUB_ENV"
+
       - name: Release
         shell: bash
         env:
@@ -50,3 +97,8 @@ jobs:
           if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
           scripts/release-local/release.sh "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/release.log"
           grep -E '^\S*\[[0-9:]+\]|Desktop:|iOS:' "$RUNNER_TEMP/release.log" | sed 's/\x1b\[[0-9;]*m//g; s/^/    /' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove secrets
+        if: always()
+        shell: bash
+        run: rm -rf "$SLOP3_RELEASE_SECRETS"

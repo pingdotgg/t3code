@@ -9,9 +9,11 @@
 # Usage: scripts/release-local/release.sh [--dry-run] [--no-ios] [--ref <git ref>]
 #   --dry-run  build and sign everything, but publish, upload and tag nothing.
 #
-# Builds origin/main (or --ref) in a dedicated worktree next to this checkout, so your own
-# checkout is never touched and caches stay warm between releases.
-# Secrets live in $SLOP3_RELEASE_SECRETS (default ~/.config/slop3-release): see secrets.md there.
+# Builds origin/main (or --ref) in its own clone under ~/Library/Caches/slop3-release (or
+# $SLOP3_RELEASE_WORKTREE), so no checkout of yours is touched and caches stay warm.
+# Secrets are read from $SLOP3_RELEASE_SECRETS (default ~/.config/slop3-release). The
+# "Release slop3 (fast)" workflow writes that folder from the repo's Actions secrets on each run;
+# docs/operations/s3-fast-release.md lists the files.
 # linux-x64 is not built: servers on x64 Linux keep their last version until a CI release.
 set -euo pipefail
 
@@ -29,13 +31,13 @@ done
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(git -C "$HERE" rev-parse --show-toplevel)"
 SECRETS="${SLOP3_RELEASE_SECRETS:-$HOME/.config/slop3-release}"
-WORKTREE="${SLOP3_RELEASE_WORKTREE:-$(dirname "$REPO")/slop3-release-local}"
 CACHE="$HOME/Library/Caches/slop3-release"
+WORKTREE="${SLOP3_RELEASE_WORKTREE:-$CACHE/src}"
 FEED_URL=https://downloads.bpafreereceipts.com/desktop
 R2_BUCKET_PREFIX=s3://slop3-downloads/desktop
 TEAM_ID=9F8XR7QHYM
 ASC_APP_ID=6843806365
-ASC_KEY_ID=KRNGV62AA5
+ASC_KEY_ID="${ASC_KEY_ID:-KRNGV62AA5}"
 export SLOP3_RELEASE_SECRETS="$SECRETS" ASC_KEY_ID
 
 log() { printf '\033[1m[%s] %s\033[0m\n' "$(date +%H:%M:%S)" "$*"; }
@@ -53,11 +55,10 @@ fi
 
 # --- Source -------------------------------------------------------------------------------
 if [ ! -e "$WORKTREE/.git" ]; then
-  git -C "$REPO" fetch -q origin
-  git -C "$REPO" worktree add -q --detach "$WORKTREE" origin/main
+  mkdir -p "$(dirname "$WORKTREE")"
+  git clone -q "$(git -C "$REPO" remote get-url origin)" "$WORKTREE"
 fi
 cd "$WORKTREE"
-# The worktree may belong to another clone than this script's (the CI runner's checkout).
 git fetch -q origin
 git checkout -q -f --detach "$REF"
 # Keep dependency and build caches; everything else starts clean.
@@ -102,11 +103,14 @@ cleanup() {
 }
 trap cleanup EXIT
 
-openssl pkcs12 -export -legacy -inkey "$SECRETS/devid.key" -in "$SECRETS/devid.pem" \
+# macOS imports only legacy-encrypted .p12 files. OpenSSL 3+ needs -legacy for that; the
+# LibreSSL in /usr/bin rejects the flag and always writes them that way.
+p12_export() { openssl pkcs12 -export -legacy "$@" 2>/dev/null || openssl pkcs12 -export "$@"; }
+p12_export -inkey "$SECRETS/devid.key" -in "$SECRETS/devid.pem" \
   -out "$OUT/devid.p12" -passout "pass:$P12_PASS" -name "slop3 Developer ID"
 
 if [ $IOS = 1 ]; then
-  openssl pkcs12 -export -legacy -inkey "$SECRETS/ios-dist.key" -in "$SECRETS/ios-dist.pem" \
+  p12_export -inkey "$SECRETS/ios-dist.key" -in "$SECRETS/ios-dist.pem" \
     -out "$OUT/ios-dist.p12" -passout "pass:$P12_PASS" -name "slop3 Apple Distribution"
   # A throwaway keychain so codesign never prompts and the login keychain stays untouched.
   # It joins the search list before the parallel jobs start: electron-builder edits that list too.
