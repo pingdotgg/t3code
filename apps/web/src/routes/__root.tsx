@@ -21,6 +21,7 @@ import { CustomSnoozeDialogHost, UseInAnotherAppDialogHost } from "../components
 import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
 import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
 import { ThreadGroupDialogHost } from "../components/ThreadGroupDialog";
+import { ThreadPopoutHost } from "../components/ThreadPopoutHost";
 import { GuestShareDialogHost } from "../components/chat/GuestShareControls";
 import { ThreadWorkspaceDialogHost } from "../components/chat/ThreadWorkspaceDialog";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
@@ -194,11 +195,9 @@ function RootRouteBranch() {
   // first-run gate and the event router, whose first navigation would leave the page.
   const appHosts = (
     <>
+      {/* Pairing links confirm through ConfirmDialogHost, so this mounts alongside it. */}
       {primaryEnvironmentAuthenticated || localEnvironmentDisabled ? (
-        <>
-          <DesktopAppActivationCoordinator />
-          <DesktopWebLinkCoordinator />
-        </>
+        <DesktopWebLinkCoordinator />
       ) : null}
       {isElectron ? <RunningThreadKeepAlive /> : null}
       <RelayClientInstallDialog />
@@ -225,6 +224,7 @@ function RootRouteBranch() {
       {/* Setup starts with an empty workspace, so the Welcome page has no thread list. */}
       <AppSidebarLayout showSidebar={!isWelcome}>
         <Outlet />
+        <ThreadPopoutHost />
       </AppSidebarLayout>
     </CommandPalette>
   );
@@ -232,6 +232,11 @@ function RootRouteBranch() {
   return (
     <>
       <ChatGptWelcomeCoordinator />
+      {/* Outside the Welcome/app branch: leaving Welcome remounts that subtree, which would drop
+          an activation in flight, such as the one that opens a project from Welcome. */}
+      {primaryEnvironmentAuthenticated || localEnvironmentDisabled ? (
+        <DesktopAppActivationCoordinator />
+      ) : null}
       {isWelcome ? (
         <>
           {appHosts}
