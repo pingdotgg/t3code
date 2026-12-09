@@ -48,7 +48,7 @@ import { useLayoutKeyboardCommands } from "./layoutCommands";
 import { clearPaneTabSelection, hasPaneTabSelection } from "./paneTabSelection";
 import { readLocalApi } from "../localApi";
 import { LayoutSurfaceHost, selectSurfaceMounts } from "./SurfaceHost";
-import { requestLayoutSurfacePlacement, useLayoutSurfaceSync } from "./surfaceSync";
+import { openLayoutSurfaceAt, useLayoutSurfaceSync } from "./surfaceSync";
 import { browserMiniPlayerSource, usePreviewMiniPlayerStore } from "../previewMiniPlayerStore";
 import { reconcilePreviewServerSessions, resetPreviewStateForTests } from "../previewStateStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -884,12 +884,11 @@ it.each([
       if (opened === "an already open") {
         useRightPanelStore.getState().openFile(pullRequestThreadRef, "src/app.ts", 12);
       }
-      requestLayoutSurfacePlacement(pullRequestThreadRef, {
-        kind: "split",
-        paneId: chatPaneId,
-        side: "right",
-      });
-      useRightPanelStore.getState().open(pullRequestThreadRef, "files");
+      openLayoutSurfaceAt(
+        pullRequestThreadRef,
+        { kind: "split", paneId: chatPaneId, side: "right" },
+        () => useRightPanelStore.getState().open(pullRequestThreadRef, "files"),
+      );
     });
     const files = tabFor("files")!;
     expect(files.pane.id).not.toBe(chatPaneId);
@@ -1236,12 +1235,11 @@ it("keeps a Files split pane intact when opening the first file from it", async 
     );
   await using _screen = await render(<SurfaceSync />);
   await act(() => {
-    requestLayoutSurfacePlacement(pullRequestThreadRef, {
-      kind: "split",
-      paneId: chatPaneId,
-      side: "right",
-    });
-    useRightPanelStore.getState().open(pullRequestThreadRef, "files");
+    openLayoutSurfaceAt(
+      pullRequestThreadRef,
+      { kind: "split", paneId: chatPaneId, side: "right" },
+      () => useRightPanelStore.getState().open(pullRequestThreadRef, "files"),
+    );
   });
   const files = tabFor("files")!;
   expect(files.pane.id).not.toBe(chatPaneId);
@@ -1264,11 +1262,9 @@ it("opening a second file in a reused surface pane does not loop through rightPa
     );
   await using screen = await renderHost();
   await act(() => {
-    requestLayoutSurfacePlacement(pullRequestThreadRef, {
-      kind: "pane",
-      paneId: chatPaneId,
-    });
-    useRightPanelStore.getState().openFile(pullRequestThreadRef, "src/first.ts");
+    openLayoutSurfaceAt(pullRequestThreadRef, { kind: "pane", paneId: chatPaneId }, () =>
+      useRightPanelStore.getState().openFile(pullRequestThreadRef, "src/first.ts"),
+    );
   });
   const firstTab = tabFor("file:src/first.ts")!;
   const host = screen.container.querySelector<HTMLElement>(
@@ -1330,10 +1326,12 @@ it("hides a thread's companion splits when switching tabs in the same pane and r
   await using _screen = await render(<SurfaceSync />);
 
   await act(() => {
-    requestLayoutSurfacePlacement(threadRef, { kind: "split", paneId: chatPaneId, side: "right" });
-    useRightPanelStore.getState().open(threadRef, "diff");
-    requestLayoutSurfacePlacement(threadRef, { kind: "split", paneId: chatPaneId, side: "down" });
-    useTerminalUiStateStore.getState().setTerminalOpen(threadRef, true);
+    openLayoutSurfaceAt(threadRef, { kind: "split", paneId: chatPaneId, side: "right" }, () =>
+      useRightPanelStore.getState().open(threadRef, "diff"),
+    );
+    openLayoutSurfaceAt(threadRef, { kind: "split", paneId: chatPaneId, side: "down" }, () =>
+      useTerminalUiStateStore.getState().setTerminalOpen(threadRef, true),
+    );
     useLayoutStore.getState().focusTab(threadATab.tab.id);
   });
   expect(findLayoutSurfaceTabs(useLayoutStore.getState().layout, threadRef)).toHaveLength(2);
@@ -1385,8 +1383,9 @@ it("lands a thread switch's panes where they rest, while a person's own close st
       return [Math.round(left), Math.round(width)];
     });
   await act(() => {
-    requestLayoutSurfacePlacement(threadRef, { kind: "split", paneId: chatPaneId, side: "right" });
-    useRightPanelStore.getState().open(threadRef, "diff");
+    openLayoutSurfaceAt(threadRef, { kind: "split", paneId: chatPaneId, side: "right" }, () =>
+      useRightPanelStore.getState().open(threadRef, "diff"),
+    );
     useLayoutStore.getState().focusTab(chatTab(threadRef));
   });
   await vi.waitFor(() => expect(paneMotion()).toEqual([]));
@@ -1597,11 +1596,9 @@ it("skips hidden and aria-hidden inputs when moving keyboard focus into a surfac
     );
   await using screen = await renderHost();
   await act(() => {
-    requestLayoutSurfacePlacement(pullRequestThreadRef, {
-      kind: "pane",
-      paneId: chatPaneId,
-    });
-    useRightPanelStore.getState().openFile(pullRequestThreadRef, "src/first.ts");
+    openLayoutSurfaceAt(pullRequestThreadRef, { kind: "pane", paneId: chatPaneId }, () =>
+      useRightPanelStore.getState().openFile(pullRequestThreadRef, "src/first.ts"),
+    );
   });
   const firstTab = tabFor("file:src/first.ts")!;
   const host = screen.container.querySelector<HTMLElement>(
@@ -1687,8 +1684,9 @@ it.each([
   await using _screen = await render(<SurfaceSync />);
 
   await act(() => {
-    requestLayoutSurfacePlacement(threadRef, { kind: "split", paneId: chatPaneId, side: "right" });
-    useRightPanelStore.getState().openBrowser(threadRef, "tab_panel");
+    openLayoutSurfaceAt(threadRef, { kind: "split", paneId: chatPaneId, side: "right" }, () =>
+      useRightPanelStore.getState().openBrowser(threadRef, "tab_panel"),
+    );
   });
   expect(findLayoutSurfaceTabs(useLayoutStore.getState().layout, threadRef)).toHaveLength(1);
 
@@ -1734,8 +1732,9 @@ it.each([
     name: "Pixel 8",
   };
   await act(() => {
-    requestLayoutSurfacePlacement(threadRef, { kind: "split", paneId: chatPaneId, side: "right" });
-    useRightPanelStore.getState().openDevice(threadRef, target);
+    openLayoutSurfaceAt(threadRef, { kind: "split", paneId: chatPaneId, side: "right" }, () =>
+      useRightPanelStore.getState().openDevice(threadRef, target),
+    );
   });
   expect(findLayoutSurfaceTabs(useLayoutStore.getState().layout, threadRef)).toHaveLength(1);
 
@@ -2228,10 +2227,11 @@ it("reuses preview file tabs in place, styles them italic, and promotes via Keep
   // Open first preview file in the chat pane, then replace it with a second preview file:
   // the exact same layout tab slot and id must be reused in place.
   await act(() => {
-    requestLayoutSurfacePlacement(pullRequestThreadRef, { kind: "pane", paneId: chatPaneId });
-    useRightPanelStore
-      .getState()
-      .openFile(pullRequestThreadRef, "src/first.ts", undefined, "preview");
+    openLayoutSurfaceAt(pullRequestThreadRef, { kind: "pane", paneId: chatPaneId }, () =>
+      useRightPanelStore
+        .getState()
+        .openFile(pullRequestThreadRef, "src/first.ts", undefined, "preview"),
+    );
   });
   const firstTab = tabFor("file:src/first.ts")!;
   expect(isPreviewFileSurface(surfaceFor("file:src/first.ts")!)).toBe(true);
