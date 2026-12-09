@@ -36,6 +36,16 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
     const spare = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
     if (spare > 0) setReleasePadding(Math.max(0, releasePadding - spare));
   };
+  // Padding nothing scrolls past (a short list, where it only lifts the bottom-anchored shelves)
+  // would never trim, so each later update keeps only what the scroll position needs.
+  const fitReleasePadding = () => {
+    if (!scroller || releasePadding === 0) return;
+    const top = scroller.scrollTop;
+    setReleasePadding(0);
+    const missing = top - (scroller.scrollHeight - scroller.clientHeight);
+    if (missing > 0) setReleasePadding(missing);
+    scroller.scrollTop = top;
+  };
   const viewTop = (node: HTMLElement) => parent.getBoundingClientRect().top + node.offsetTop;
   // Scrolls, or pads the bottom where the list cannot scroll far enough (a clamped viewport, the
   // bottom-anchored shelves), so the row stays where it was on screen.
@@ -195,7 +205,7 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
         if (missing > 0) setReleasePadding(releasePadding + missing);
         scroller.scrollTop = released.scrollTop;
       } else {
-        trimReleasePadding();
+        fitReleasePadding();
         if (anchored !== null) hold(anchored.node, anchored.top);
       }
       anchored = null;
