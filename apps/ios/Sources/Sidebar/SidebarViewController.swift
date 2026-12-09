@@ -124,7 +124,13 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
     private var queued: [QueuedTriage] = []
     private var dismissUndo: [String: () -> Void] = [:]
     private var delivery: Task<Void, Never>?
-    private(set) var deliveryNotice: String?
+    private var missedActions: [(threadID: String, reason: String)] = []
+    var deliveryNotice: String? {
+        guard let missed = missedActions.first else { return nil }
+        guard let thread = displayedShell.threads.first(where: { $0.id == missed.threadID }),
+              !visibleThreads([thread]).isEmpty, !thread.title.isEmpty else { return missed.reason }
+        return missed.reason + "\n" + thread.title
+    }
     private var sendingTriage: String?
     private lazy var undo = SidebarUndo(presenter: self) { [weak self] in self?.updateToolbar() }
     private lazy var pressure = HostPressureNotice(presenter: self, machines: { [weak self] in
@@ -1082,7 +1088,8 @@ extension SidebarViewController {
     }
 
     func dismissDeliveryNotice() {
-        deliveryNotice = nil
+        guard !missedActions.isEmpty else { return }
+        missedActions.removeFirst()
         refresh()
         if let owner { owner.sessions?.changed(owner) }
     }
@@ -1100,7 +1107,7 @@ extension SidebarViewController {
             while !Task.isCancelled, let item = queued.first, owner.canOperate, owner.socketID == socket {
                 do {
                     guard owner.catalog?.supportsGuardedTriage == true else {
-                        deliveryNotice = String(localized: "Skipped \(item.intent.title). Update the host to use offline actions.")
+                        missedActions.append((item.threadID, String(localized: "Skipped \(item.intent.title). Update the host to use offline actions.")))
                         removeQueued(item)
                         continue
                     }
@@ -1109,7 +1116,7 @@ extension SidebarViewController {
                     guard queued.first == item else { continue }
                     guard let command = item.command(for: latest.thread, sequence: latest.sequence),
                           !visibleThreads([latest.thread]).isEmpty else {
-                        deliveryNotice = item.skippedNotice
+                        missedActions.append((item.threadID, item.skippedNotice))
                         removeQueued(item)
                         continue
                     }
@@ -1119,9 +1126,10 @@ extension SidebarViewController {
                 } catch {
                     guard await owner.rpc.connectedSocketID == socket, !Task.isCancelled else { return }
                     guard queued.first == item else { continue }
-                    deliveryNotice = (error as? RPCError)?.detail["_tag"] == "OrchestratorCommandPreviouslyRejectedError"
+                    let reason = (error as? RPCError)?.detail["_tag"] == "OrchestratorCommandPreviouslyRejectedError"
                         ? item.skippedNotice
                         : String(localized: "Could not apply \(item.intent.title). Check the thread.")
+                    missedActions.append((item.threadID, reason))
                 }
                 guard !Task.isCancelled, self.owner === owner else { return }
                 sendingTriage = nil

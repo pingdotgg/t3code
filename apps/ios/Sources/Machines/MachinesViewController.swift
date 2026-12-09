@@ -112,15 +112,15 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
             return cell
         case .notice(let id):
             let cell = table.dequeueReusableCell(withIdentifier: "machine", for: path)
+            let dismiss = feeds[id]?.canDismissNotice == true
             var content = UIListContentConfiguration.subtitleCell()
             content.text = feeds[id]?.name
             content.secondaryText = notices[id]
-            content.secondaryTextProperties.numberOfLines = 2
-            content.secondaryTextProperties.color = .secondaryLabel
+            content.secondaryTextProperties.numberOfLines = dismiss ? 3 : 2
+            content.secondaryTextProperties.color = dismiss ? .systemOrange : .secondaryLabel
             content.image = UIImage(named: "t3-monitor")
             content.imageProperties.tintColor = .secondaryLabel
             cell.contentConfiguration = content
-            let dismiss = feeds[id]?.canDismissNotice == true
             let actionable = dismiss || feeds[id]?.canRetry == true
             let symbol = dismiss ? "xmark.circle" : "arrow.clockwise"
             cell.accessoryView = actionable ? UIImageView(image: UIImage(systemName: symbol)) : nil
@@ -604,7 +604,11 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
             }
         }
         if !status.isEmpty {
-            next.appendSections([.machines])
+            if let first = next.sectionIdentifiers.first, status.keys.contains(where: { feeds[$0]?.canDismissNotice == true }) {
+                next.insertSections([.machines], beforeSection: first)
+            } else {
+                next.appendSections([.machines])
+            }
             for id in machines where status[id] != nil {
                 next.appendItems([.notice(id)], toSection: .machines)
                 if notices[id] != nil, notices[id] != status[id] { updates.append(.notice(id)) }
