@@ -4,11 +4,41 @@ import type { Page as StagehandPage, SnapshotResult } from "@browserbasehq/stage
 import type { CDPSession, Frame, Page } from "playwright-core";
 import type { RefAction } from "stagehand-middleware";
 
-export interface ActionSnapshot {
+interface ActionSnapshot {
   readonly url: string;
   readonly xpathMap: SnapshotResult["xpathMap"];
   readonly hasOriginalDocument: (frame: Frame) => boolean;
 }
+
+interface ActionSnapshots {
+  current: ActionSnapshot | undefined;
+  readonly documents: WeakMap<Frame, symbol>;
+}
+
+const pageActions = new WeakMap<Page, ActionSnapshots>();
+
+export function actionSnapshotsFor(page: Page) {
+  const existing = pageActions.get(page);
+  if (existing) return existing;
+  const state: ActionSnapshots = { current: undefined, documents: new WeakMap() };
+  pageActions.set(page, state);
+  page.on("framenavigated", (frame) => {
+    state.documents.set(frame, Symbol());
+  });
+  return state;
+}
+
+export function clearActionSnapshot(page: Page) {
+  const state = pageActions.get(page);
+  if (state) state.current = undefined;
+}
+
+const focusElement = `function() {
+  const element = this.nodeType === Node.TEXT_NODE ? this.parentElement : this;
+  if (!element?.isConnected || element.ownerDocument !== document || typeof element.focus !== "function") return false;
+  element.focus();
+  return element.getRootNode().activeElement === element;
+}`;
 
 const installMarker = `function(attribute) {
   const element = this.nodeType === Node.TEXT_NODE ? this.parentElement : this;
@@ -35,7 +65,7 @@ function chromeFrameId(frame: Frame): string {
 async function performAction(
   page: StagehandPage,
   selector: string,
-  action: RefAction,
+  action: Exclude<RefAction, { op: "press" }>,
   checkCurrent: () => void,
 ) {
   const target = page.locator(selector);
@@ -53,10 +83,6 @@ async function performAction(
         action.text,
         action.delay === undefined ? undefined : { delay: action.delay },
       );
-    case "press":
-      await target.click();
-      checkCurrent();
-      return page.keyPress(action.key);
     case "select":
       return target.selectOption(action.values);
   }
@@ -103,6 +129,7 @@ async function runSnapshotAction(
       returnByValue: true,
     });
     if (result.result.value !== true) throw new Error("The snapshot target is gone.");
+    return objectId;
   };
 
   try {
@@ -129,8 +156,19 @@ async function runSnapshotAction(
       }
     }
 
-    await mark(nodeId);
+    const objectId = await mark(nodeId);
     checkCurrent();
+    if (action.op === "press") {
+      const focused = await session.send("Runtime.callFunctionOn", {
+        objectId,
+        functionDeclaration: focusElement,
+        returnByValue: true,
+      });
+      checkCurrent();
+      if (focused.result.value !== true)
+        throw new Error("The snapshot target could not be focused.");
+      return await page.keyPress(action.key);
+    }
     const selector = Array.from({ length: frameOwners.length + 1 }, () => `[${marker}]`).join(
       " >> ",
     );

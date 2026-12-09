@@ -46,17 +46,27 @@ export async function leaseStagehandTab(
     sdkExtension,
     chromeExtension,
     observing = false,
+    signal,
   }: {
     sdkExtension: string;
     chromeExtension: string;
     observing?: boolean;
+    signal: AbortSignal;
   },
 ) {
+  signal.throwIfAborted();
   const { targetInfo } = await pageSession.send("Target.getTargetInfo");
+  signal.throwIfAborted();
   const pipe = browserPipe(context);
   const { sessionId: browserSessionId } = (await pipe.send("Target.attachToBrowserTarget")) as {
     sessionId: string;
   };
+  if (signal.aborted) {
+    void pipe
+      .send("Target.detachFromTarget", { sessionId: browserSessionId })
+      .catch(() => undefined);
+    signal.throwIfAborted();
+  }
   const root = pipe.createChildSession(browserSessionId, () => {});
   const targetId = targetInfo.targetId;
   let extensionId: string | undefined;

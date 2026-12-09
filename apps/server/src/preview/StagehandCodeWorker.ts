@@ -74,10 +74,23 @@ export const browserOperations = {
 };
 const guest = String.raw`
 let currentUrl = __initialUrl;
-const serializable = (value) => JSON.stringify(value, (_, item) =>
-  item === undefined ? { "$t3BrowserUndefined": true }
-    : item instanceof RegExp ? { "$t3BrowserPattern": [item.source, item.flags] } : item
-);
+function serializable(value) {
+  const wrappers = new WeakSet();
+  return JSON.stringify(value, function(_, item) {
+    if (wrappers.has(this)) return item;
+    if (item === undefined) return { "$t3BrowserUndefined": true };
+    if (item instanceof RegExp) return { "$t3BrowserPattern": [item.source, item.flags] };
+    if (item && typeof item === "object" && !Array.isArray(item)) {
+      const keys = Object.keys(item);
+      if (keys.length === 1 && ["$t3BrowserUndefined", "$t3BrowserPattern", "$t3BrowserObject"].includes(keys[0])) {
+        const wrapper = { "$t3BrowserObject": item };
+        wrappers.add(wrapper);
+        return wrapper;
+      }
+    }
+    return item;
+  });
+}
 async function invoke(scope, name, args, steps = []) {
   try {
     const answer = JSON.parse(await __invoke(serializable({ scope, name, args, steps })));
@@ -101,8 +114,11 @@ function locator(steps) {
       return invoke("locator", name, [Function.prototype.toString.call(callback), argument, options], steps);
     };
   }
-  target.all = async () => Array.from({ length: Math.min(256, await target.count()) },
-    (_, index) => target.nth(index));
+  target.all = async () => {
+    const count = await target.count();
+    if (count > 256) throw new Error("locator.all() matched more than 256 elements. Use count() and nth() in windows.");
+    return Array.from({ length: count }, (_, index) => target.nth(index));
+  };
   return Object.freeze(target);
 }
 

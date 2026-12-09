@@ -10,12 +10,14 @@ import {
 } from "./ServerBrowserPage.ts";
 import { runStagehandCode } from "./StagehandCode.ts";
 import { connectStagehandMcp } from "./StagehandMcp.ts";
+import { clearActionSnapshot } from "./StagehandSnapshotActions.ts";
 
 const quoted = JSON.stringify;
 type Connection = Awaited<ReturnType<typeof connectStagehandMcp>>;
 interface Lease {
   readonly page: Page;
   readonly connection: Promise<Connection>;
+  ready?: Connection;
   readonly lifetime: AbortController;
   readonly observing: boolean;
 }
@@ -31,19 +33,21 @@ export class StagehandBrowserPage {
     this.artifactRoot = artifactRoot;
   }
 
+  private closeLease(lease: Lease, abort: boolean) {
+    // A still-pending Chrome command must not hold the queue. Acquisition disposes late results.
+    if (abort || !lease.ready) lease.lifetime.abort();
+    return lease.ready?.close().catch(() => undefined);
+  }
+
   revoke(page: Page) {
     this.generations.set(page, (this.generations.get(page) ?? 0) + 1);
+    invalidateRefs(page);
+    clearActionSnapshot(page);
     const context = page.context();
     const lease = this.leases.get(context);
     if (lease?.page !== page) return;
     this.leases.delete(context);
-    invalidateRefs(page);
-    lease.lifetime.abort();
-    const closing = lease.connection
-      .then(async (connection) => {
-        await connection.close().catch(() => undefined);
-      })
-      .catch(() => undefined);
+    const closing = this.closeLease(lease, true);
     this.queue.set(context, Promise.allSettled([this.queue.get(context), closing]));
     return closing;
   }
@@ -72,8 +76,7 @@ export class StagehandBrowserPage {
         let lease = this.leases.get(context);
         if (lease && (lease.page !== page || lease.observing !== observing)) {
           this.leases.delete(context);
-          invalidateRefs(lease.page);
-          await lease.connection.then((connection) => connection.close()).catch(() => undefined);
+          await this.closeLease(lease, false);
           lease = undefined;
         }
         assertCurrent();
@@ -92,6 +95,14 @@ export class StagehandBrowserPage {
             ),
           };
           this.leases.set(context, lease);
+          const pending = lease;
+          void pending.connection.then(
+            (connection) => {
+              if (lifetime.signal.aborted) return connection.close().catch(() => undefined);
+              pending.ready = connection;
+            },
+            () => undefined,
+          );
         }
         const started = lease;
         const budget = AbortSignal.timeout(Math.max(1, Math.floor(deadline - performance.now())));
@@ -111,9 +122,9 @@ export class StagehandBrowserPage {
           if (this.leases.get(context) === started) this.leases.delete(context);
           if (invalidate) {
             invalidateRefs(page);
-            started.lifetime.abort();
+            clearActionSnapshot(page);
           }
-          await started.connection.then((connection) => connection.close()).catch(() => undefined);
+          await this.closeLease(started, invalidate);
         };
         try {
           return await Promise.race([
