@@ -23283,9 +23283,9 @@
   "1108860eb12b1a2c": "Ouvrir proactivement les panneaux des sous-agents, des pull requests et des modifications",
   "5343a6d5a58c9fee": "Ouvre d’abord les sous-agents actifs et les pull requests associées. Sinon, ouvre Modifications pour des changements touchant au moins 3 fichiers ou 50 lignes.",
   "03f05e395eb0ecad": "proactif ouvrir automatiquement sous-agents agents diff pull request pr panneau de droite agent fin",
-  "28a509bce2c89d11": "Affiche la carte des détails du fil dans les nouveaux fils. Le bouton d’en-tête permet toujours de l’afficher ou de la masquer dans n’importe quel fil.",
   "dab9aea4c2b8b0af": "Réinitialiser l’affichage des détails du fil à la valeur par défaut",
-  "87049a246bdcea3c": "Afficher les détails du fil dans les nouveaux fils",
   "9b6cf113432ce154": "Afficher les détails du fil",
-  "3235c53959bacf7d": "fil détails carte panneau masquer masqué défaut nouveaux fils espace"
+  "3235c53959bacf7d": "fil détails carte panneau masquer masqué défaut nouveaux fils espace",
+  "58b7b16215c6e911": "Affiche la carte des détails du fil dans les fils où vous ne l’avez pas basculée. Le bouton d’en-tête permet toujours de la basculer dans n’importe quel fil.",
+  "6599b1e09cad2bc5": "Afficher les détails du fil par défaut"
 }

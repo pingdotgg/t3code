@@ -23247,9 +23247,9 @@
   "1108860eb12b1a2c": "Subagenten-, Pull-Request- und Änderungs-Panels proaktiv öffnen",
   "5343a6d5a58c9fee": "Aktive Subagenten und verknüpfte Pull Requests zuerst öffnen. Andernfalls „Änderungen“ bei Bearbeitungen an mindestens 3 Dateien oder 50 Zeilen öffnen.",
   "03f05e395eb0ecad": "proaktiv automatisch öffnen subagenten agenten diff pull request pr rechter bereich agent abschluss",
-  "28a509bce2c89d11": "Zeige die Thread-Details-Karte in neuen Threads. Die Schaltfläche in der Kopfzeile zeigt oder verbirgt sie weiterhin in jedem Thread.",
   "dab9aea4c2b8b0af": "„Thread-Details anzeigen“ auf Standard zurücksetzen",
-  "87049a246bdcea3c": "Thread-Details in neuen Threads anzeigen",
   "9b6cf113432ce154": "Thread-Details anzeigen",
-  "3235c53959bacf7d": "thread details karte panel ausblenden verborgen standard neue threads platz"
+  "3235c53959bacf7d": "thread details karte panel ausblenden verborgen standard neue threads platz",
+  "58b7b16215c6e911": "Zeige die Thread-Details-Karte in Threads, in denen du sie nicht umgeschaltet hast. Die Schaltfläche in der Kopfzeile schaltet sie weiterhin in jedem Thread um.",
+  "6599b1e09cad2bc5": "Thread-Details standardmäßig anzeigen"
 }

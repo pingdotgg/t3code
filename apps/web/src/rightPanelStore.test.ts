@@ -63,6 +63,7 @@ describe("rightPanelStore", () => {
     useRightPanelStore.getState().toggleThreadPanel(refA, "inline");
     useRightPanelStore.getState().openFile(refA, "src/app.ts");
     useRightPanelStore.getState().openFile(refB, "src/app.ts");
+    useRightPanelStore.getState().setThreadPanelOpen(refC, "popover", true);
     expect(inlineOpen(refA)).toBe(true);
 
     await reloadRightPanelStore();

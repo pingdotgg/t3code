@@ -24809,9 +24809,9 @@
   "1108860eb12b1a2c": "Proaktywnie otwieraj panele subagentów, pull requestów i zmian",
   "5343a6d5a58c9fee": "Najpierw otwieraj aktywnych subagentów i powiązane pull requesty. Poza tym otwieraj Zmiany dla edycji w co najmniej 3 plikach lub 50 wierszach.",
   "03f05e395eb0ecad": "proaktywnie automatycznie otwórz subagenci agenci diff pull request pr prawy panel agent zakończenie",
-  "28a509bce2c89d11": "Pokazuje kartę szczegółów wątku w nowych wątkach. Przycisk w nagłówku nadal pozwala ją pokazać lub ukryć w dowolnym wątku.",
   "dab9aea4c2b8b0af": "Zresetuj pokazywanie szczegółów wątku do domyślnego",
-  "87049a246bdcea3c": "Pokazuj szczegóły wątku w nowych wątkach",
   "9b6cf113432ce154": "Pokazuj szczegóły wątku",
-  "3235c53959bacf7d": "wątek szczegóły karta panel ukryj ukryte domyślne nowe wątki miejsce"
+  "3235c53959bacf7d": "wątek szczegóły karta panel ukryj ukryte domyślne nowe wątki miejsce",
+  "58b7b16215c6e911": "Pokazuje kartę szczegółów wątku w wątkach, w których jej nie przełączono. Przycisk w nagłówku nadal pozwala ją przełączyć w dowolnym wątku.",
+  "6599b1e09cad2bc5": "Domyślnie pokazuj szczegóły wątku"
 }

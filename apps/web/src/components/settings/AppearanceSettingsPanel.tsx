@@ -345,7 +345,7 @@ export function AppearanceSettingsPanel() {
         <ThreadDetailsItemsRow />
         <SettingsRow
           {...searchableSetting("thread-details-open-by-default")}
-          description={gt`Show the thread details card in new threads. The header button still shows or hides it in any thread.`}
+          description={gt`Show the thread details card in threads where you haven't toggled it. The header button still toggles it in any thread.`}
           resetAction={
             settings.threadDetailsOpenByDefault !==
             DEFAULT_UNIFIED_SETTINGS.threadDetailsOpenByDefault ? (
@@ -365,7 +365,7 @@ export function AppearanceSettingsPanel() {
               onCheckedChange={(checked) =>
                 updateSettings({ threadDetailsOpenByDefault: Boolean(checked) })
               }
-              aria-label={gt`Show thread details in new threads`}
+              aria-label={gt`Show thread details by default`}
             />
           }
         />
