@@ -732,6 +732,8 @@ export function buildThreadListV2Items(input: {
   readonly workingShelfEnabled?: boolean;
   readonly workingShelfExpanded?: boolean;
   readonly projectFolders?: ThreadListV2ProjectFolders | null;
+  /** Folder rows show the thread card's line items under the title, as web's two-line folder rows do. */
+  readonly folderRowsMultiline?: boolean;
   readonly isWorking?: (thread: EnvironmentThreadShell) => boolean;
   readonly inboxReturnAt?: (thread: EnvironmentThreadShell) => number | undefined;
   readonly snoozedShelfExpanded?: boolean;
@@ -869,7 +871,7 @@ export function buildThreadListV2Items(input: {
   ) => {
     // A closed shelf keeps only the open thread. Its group cannot expand until the shelf opens.
     const grouped =
-      loaded === null || shape.variant === "folder"
+      loaded === null || shape.variant === "folder" || shape.variant === "folder-multiline"
         ? { threads: listed, outlines: null, headings: [], ends: null, activeIds: null }
         : layoutThreadGroupSection({
             threads: listed,
@@ -906,7 +908,7 @@ export function buildThreadListV2Items(input: {
         });
   if (builtFolders) {
     push("active", builtFolders.visibleThreads, {
-      variant: "folder",
+      variant: input.folderRowsMultiline === true ? "folder-multiline" : "folder",
       snoozed: false,
       pinned: false,
     });
