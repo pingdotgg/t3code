@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useAuth } from "@clerk/react";
 import { findErrorTraceId, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { AuthRelayReadScope, AuthRelayWriteScope, type EnvironmentId } from "@t3tools/contracts";
+import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
 import {
   deregisterCleanupOwed,
   deregisterResultText,
@@ -47,6 +48,20 @@ export interface CloudLinkDesiredState {
   readonly managedTunnel: boolean;
   readonly publish: boolean;
   readonly holdWebhooksWhileOffline?: boolean;
+}
+
+/** The account and registration a host Off would also remove, bound once when asked. */
+export interface CloudAccountRemoval {
+  readonly accountId: string;
+  readonly environment: RelayClientEnvironmentRecord;
+}
+
+export interface CloudLinkReconcileOptions {
+  /**
+   * Asked before the last option goes off when that would also remove this host from the
+   * signed-in account. Without it, Off only disconnects the host.
+   */
+  readonly confirmAccountRemoval?: (removal: CloudAccountRemoval) => Promise<boolean>;
 }
 
 const isManagedRelayRequestFailedError = Schema.is(ManagedRelay.ManagedRelayRequestFailedError);
@@ -111,7 +126,9 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
   };
 
   /** The signed-in account and the registration it lists for this host, or null if unknown. */
-  const bindAccountRemoval = (target: { readonly environmentId: EnvironmentId }) => {
+  const bindAccountRemoval = (target: {
+    readonly environmentId: EnvironmentId;
+  }): CloudAccountRemoval | null => {
     const accountId = appAtomRegistry.get(managedRelaySessionAtom)?.accountId;
     const environment = relayEnvironments.get(target.environmentId)?.environment;
     const hostAccountId = readCachedCloudLinkState(target)?.cloudUserId;
@@ -131,7 +148,7 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
   };
 
   // Shares the account page's conditional removal, so it never removes a newer registration.
-  const removeFromAccount = async (bound: ReturnType<typeof bindAccountRemoval>) => {
+  const removeFromAccount = async (bound: CloudAccountRemoval | null) => {
     if (bound === null) {
       reportLocalOnly();
       return;
@@ -205,7 +222,12 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
     linkData !== null &&
     cloudChangeReplacesLink(linkData, relayProviderKind, desired);
 
-  const reconcileCloudState = async (desired: CloudLinkDesiredState): Promise<boolean> => {
+  // True only when the caller should show its own success. A cancelled confirmation, an error,
+  // and a last-option Off (which reports its own result here) return false.
+  const reconcileCloudState = async (
+    desired: CloudLinkDesiredState,
+    options?: CloudLinkReconcileOptions,
+  ): Promise<boolean> => {
     setOperationError(null);
     setTunnelLimit(null);
     const target = cloudLinkState.target;
@@ -243,8 +265,42 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
 
     // A failed mutation may have partially applied, so refresh server state on every exit.
     if (!wantsLink) {
-      // Bound before the local unlink, so a later list refresh cannot change what is removed.
-      const accountTarget = bindAccountRemoval(target);
+      // Bound once, before asking, so a list refresh while the dialog is open cannot change it.
+      const confirmAccountRemoval = options?.confirmAccountRemoval;
+      const bound = confirmAccountRemoval ? bindAccountRemoval(target) : null;
+      if (confirmAccountRemoval && bound !== null) {
+        if (!(await confirmAccountRemoval(bound))) return false;
+        // The local unlink is not conditional, so an old confirmation must not disconnect a
+        // replacement. Read the current state, not this render's.
+        const accountNow = appAtomRegistry.get(managedRelaySessionAtom)?.accountId;
+        const hostAccountNow = readCachedCloudLinkState(target)?.cloudUserId;
+        if (
+          accountNow !== bound.accountId ||
+          (hostAccountNow !== undefined && hostAccountNow !== bound.accountId)
+        ) {
+          toastManager.add({
+            type: "info",
+            title: m(msg("The T3 Connect account changed before the server was deregistered.")),
+          });
+          return false;
+        }
+        const listedNow = appAtomRegistry
+          .get(relayEnvironmentDiscovery.stateValueAtom)
+          .environments.get(environmentId)?.environment;
+        if (
+          listedNow !== undefined &&
+          listedNow.registrationId !== bound.environment.registrationId
+        ) {
+          const text = deregisterResultText({ outcome: "stale" }, listedNow);
+          toastManager.add({
+            type: "info",
+            title: m(text.title),
+            description: m(text.description),
+          });
+          return false;
+        }
+        if (!canManageLink()) return false;
+      }
       // The local disconnect needs no account, token or relay, and always runs first.
       const unlinkResult = await unlinkEnvironment({ target });
       if (unlinkResult._tag === "Failure") {
@@ -256,8 +312,11 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
         await refreshRelayEnvironments();
         return false;
       }
-      await removeFromAccount(accountTarget);
+      await removeFromAccount(bound);
       refreshManagedTunnelUsage();
+      cloudLinkState.refresh();
+      await refreshRelayEnvironments();
+      return false;
     } else {
       const tokenResult = await settlePromise(() => getToken(resolveRelayClerkTokenOptions()));
       if (!canManageLink()) return false;

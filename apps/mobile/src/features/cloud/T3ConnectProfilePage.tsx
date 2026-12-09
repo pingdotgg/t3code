@@ -95,6 +95,7 @@ export function T3ConnectProfilePage() {
 
   const showDeregisterResult = (
     target: RelayClientEnvironmentRecord,
+    accountId: string,
     result: ManagedRelayDeregisterResult,
   ) => {
     if (result.outcome === "removed") return;
@@ -118,7 +119,7 @@ export function T3ConnectProfilePage() {
 Trace ID: ${{ traceId }}`
         : message,
       deregisterCleanupOwed(result)
-        ? [{ text: gt`Retry cleanup`, onPress: () => void handleDeregister(target) }, ok]
+        ? [{ text: gt`Retry cleanup`, onPress: () => void handleDeregister(target, accountId) }, ok]
         : traceId
           ? [
               {
@@ -131,9 +132,10 @@ Trace ID: ${{ traceId }}`
     );
   };
 
-  const handleDeregister = async (target: RelayClientEnvironmentRecord) => {
-    const accountId = environmentsState.accountId;
-    if (!accountId || mutationPendingRef.current) return;
+  // `accountId` is the account the confirmation opened under; a switch since then drops it.
+  const handleDeregister = async (target: RelayClientEnvironmentRecord, accountId: string) => {
+    if (mutationPendingRef.current) return;
+    if (appAtomRegistry.get(managedRelaySessionAtom)?.accountId !== accountId) return;
 
     mutationPendingRef.current = true;
     setDeregisteringEnvironmentId(target.environmentId);
@@ -153,7 +155,7 @@ Trace ID: ${{ traceId }}`
       }
       environmentsState.refresh();
       void refreshRelayEnvironments();
-      showDeregisterResult(target, result.value);
+      showDeregisterResult(target, accountId, result.value);
       return;
     }
     if (isAtomCommandInterrupted(result)) return;
@@ -267,9 +269,14 @@ Trace ID: ${{ traceId }}`
                   <Menu
                     actions={environmentMenuActions}
                     isAnchoredToRight
-                    onPressAction={() =>
-                      confirmDeregister(environment, () => void handleDeregister(environment))
-                    }
+                    onPressAction={() => {
+                      const accountId = environmentsState.accountId;
+                      if (accountId === null) return;
+                      confirmDeregister(
+                        environment,
+                        () => void handleDeregister(environment, accountId),
+                      );
+                    }}
                   >
                     <Pressable
                       accessibilityLabel={gt`Actions for ${{ environment: environment.label }}`}

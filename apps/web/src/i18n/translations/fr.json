@@ -18642,10 +18642,8 @@
   "fc5549cab6822df0": "Votre session n’est pas autorisée à gérer l’accès T3 Connect.",
   "9b086ada248a0cfa": "T3 Connect associé",
   "74d6d38817869b6c": "Tunnel T3 Connect désactivé",
-  "7ef07a30b9120e57": "T3 Connect dissocié",
   "9ce3c5d5f38998ec": "Cet environnement est disponible via T3 Connect.",
   "5fe066e3511629ad": "Le tunnel géré a été supprimé. La publication de l’activité des agents reste activée.",
-  "6268eb400821094a": "Cet environnement n’est plus disponible via T3 Connect.",
   "5039c51daa949346": "Activité des agents activée",
   "bb7518996f4e5b4a": "Activité des agents désactivée",
   "1dd3bbf9648270cd": "Cet environnement va cesser de publier l’activité des agents.",
@@ -23212,5 +23210,15 @@
   "824223e109a28c69": "Déconnecté ici uniquement",
   "a558953bf8708eea": "L’entrée de votre compte T3 Connect n’a pas été modifiée. Pour la retirer, utilisez Compte.",
   "149f6aa7a5b99e1e": "L’accès via T3 Connect sera révoqué pour ce compte. Son tunnel géré sera supprimé. Les connexions locales sur vos appareils ne sont pas modifiées.",
-  "a487cdd0e992a1a6": "L’accès via T3 Connect sera révoqué pour ce compte. Les connexions locales sur vos appareils ne sont pas modifiées."
+  "a487cdd0e992a1a6": "L’accès via T3 Connect sera révoqué pour ce compte. Les connexions locales sur vos appareils ne sont pas modifiées.",
+  "6ed61c59d7976f99": [
+    "Retirer ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " de votre compte T3 Connect ?"
+  ],
+  "518b43c5db93334c": "Cela désactive T3 Connect ici et retire le serveur de votre compte sur tous vos appareils.",
+  "fa25ed40781b8e34": "Désactiver et retirer"
 }

@@ -18572,10 +18572,8 @@
   "fc5549cab6822df0": "Sua sessão não tem permissão para gerenciar o acesso ao T3 Connect.",
   "9b086ada248a0cfa": "T3 Connect vinculado",
   "74d6d38817869b6c": "Túnel do T3 Connect desativado",
-  "7ef07a30b9120e57": "T3 Connect desvinculado",
   "9ce3c5d5f38998ec": "Este ambiente está disponível pelo T3 Connect.",
   "5fe066e3511629ad": "O túnel gerenciado foi removido. A publicação da atividade dos agentes continua ativada.",
-  "6268eb400821094a": "Este ambiente não está mais disponível pelo T3 Connect.",
   "5039c51daa949346": "Atividade dos agentes ativada",
   "bb7518996f4e5b4a": "Atividade dos agentes desativada",
   "1dd3bbf9648270cd": "Este ambiente vai parar de publicar a atividade dos agentes.",
@@ -23117,5 +23115,15 @@
   "824223e109a28c69": "Desconectado só aqui",
   "a558953bf8708eea": "A entrada da sua conta do T3 Connect não foi alterada. Para removê-la, use Conta.",
   "149f6aa7a5b99e1e": "O acesso pelo T3 Connect será revogado para esta conta. O túnel gerenciado dele será removido. As conexões locais nos seus dispositivos não são alteradas.",
-  "a487cdd0e992a1a6": "O acesso pelo T3 Connect será revogado para esta conta. As conexões locais nos seus dispositivos não são alteradas."
+  "a487cdd0e992a1a6": "O acesso pelo T3 Connect será revogado para esta conta. As conexões locais nos seus dispositivos não são alteradas.",
+  "6ed61c59d7976f99": [
+    "Remover ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " da sua conta do T3 Connect?"
+  ],
+  "518b43c5db93334c": "Isso desliga o T3 Connect aqui e remove o servidor da sua conta em todos os seus dispositivos.",
+  "fa25ed40781b8e34": "Desligar e remover"
 }

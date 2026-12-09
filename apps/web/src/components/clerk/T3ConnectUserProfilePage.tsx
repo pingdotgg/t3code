@@ -229,7 +229,11 @@ export function T3ConnectUserProfilePage() {
   });
   const [deregisteringEnvironmentId, setDeregisteringEnvironmentId] =
     useState<EnvironmentId | null>(null);
-  const [confirming, setConfirming] = useState<RelayClientEnvironmentRecord | null>(null);
+  // Bound to the account it opened under, so it never carries over to another account's row.
+  const [confirming, setConfirming] = useState<{
+    readonly accountId: string;
+    readonly environment: RelayClientEnvironmentRecord;
+  } | null>(null);
   const mutationPendingRef = useRef(false);
   // Hides a removed registration until the list refresh lands. A re-add has a new id and shows.
   const [hiddenRegistrations, setHiddenRegistrations] = useState<{
@@ -239,6 +243,7 @@ export function T3ConnectUserProfilePage() {
 
   const showDeregisterResult = (
     target: RelayClientEnvironmentRecord,
+    accountId: string,
     result: ManagedRelayDeregisterResult,
   ) => {
     const text = deregisterResultText(result, target);
@@ -265,7 +270,7 @@ export function T3ConnectUserProfilePage() {
                 onClick: () => {
                   if (mutationPendingRef.current) return;
                   toastManager.close(toastId);
-                  void handleDeregister(target);
+                  void handleDeregister(target, accountId);
                 },
               },
             }
@@ -283,9 +288,12 @@ export function T3ConnectUserProfilePage() {
     );
   };
 
-  const handleDeregister = async (target: RelayClientEnvironmentRecord) => {
-    const accountId = environmentsState.accountId;
-    if (!accountId || mutationPendingRef.current) return;
+  const handleDeregister = async (target: RelayClientEnvironmentRecord, accountId: string) => {
+    if (mutationPendingRef.current) return;
+    if (appAtomRegistry.get(managedRelaySessionAtom)?.accountId !== accountId) {
+      setConfirming(null);
+      return;
+    }
 
     mutationPendingRef.current = true;
     setDeregisteringEnvironmentId(target.environmentId);
@@ -306,7 +314,7 @@ export function T3ConnectUserProfilePage() {
       }
       environmentsState.refresh();
       void refreshRelayEnvironments();
-      showDeregisterResult(target, result.value);
+      showDeregisterResult(target, accountId, result.value);
       return;
     }
     if (isAtomCommandInterrupted(result)) return;
@@ -392,11 +400,22 @@ export function T3ConnectUserProfilePage() {
                 key={environment.environmentId}
                 environment={environment}
                 confirming={
-                  confirming?.environmentId === environment.environmentId ? confirming : null
+                  confirming?.accountId === environmentsState.accountId &&
+                  confirming.environment.environmentId === environment.environmentId
+                    ? confirming.environment
+                    : null
                 }
                 mutationPending={deregisteringEnvironmentId !== null}
-                onConfirmationChange={(open) => setConfirming(open ? environment : null)}
-                onDeregister={(selected) => void handleDeregister(selected)}
+                onConfirmationChange={(open) =>
+                  setConfirming(
+                    open && environmentsState.accountId
+                      ? { accountId: environmentsState.accountId, environment }
+                      : null,
+                  )
+                }
+                onDeregister={(selected) => {
+                  if (confirming) void handleDeregister(selected, confirming.accountId);
+                }}
               />
             ))}
           </ul>

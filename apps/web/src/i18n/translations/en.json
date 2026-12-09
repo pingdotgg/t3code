@@ -18322,10 +18322,8 @@
   "fc5549cab6822df0": "Your session does not have permission to manage T3 Connect access.",
   "9b086ada248a0cfa": "T3 Connect linked",
   "74d6d38817869b6c": "T3 Connect tunnel disabled",
-  "7ef07a30b9120e57": "T3 Connect unlinked",
   "9ce3c5d5f38998ec": "This environment is available through T3 Connect.",
   "5fe066e3511629ad": "The managed tunnel was removed. Agent activity publishing stays on.",
-  "6268eb400821094a": "This environment is no longer available through T3 Connect.",
   "5039c51daa949346": "Agent activity enabled",
   "bb7518996f4e5b4a": "Agent activity disabled",
   "1dd3bbf9648270cd": "This environment will stop publishing agent activity.",
@@ -22815,5 +22813,15 @@
   "824223e109a28c69": "Disconnected here only",
   "a558953bf8708eea": "Your T3 Connect account entry was not changed. To remove it, use Account.",
   "149f6aa7a5b99e1e": "Access through T3 Connect will be revoked for this account. Its managed tunnel will be removed. Local connections on your devices are not changed.",
-  "a487cdd0e992a1a6": "Access through T3 Connect will be revoked for this account. Local connections on your devices are not changed."
+  "a487cdd0e992a1a6": "Access through T3 Connect will be revoked for this account. Local connections on your devices are not changed.",
+  "6ed61c59d7976f99": [
+    "Remove ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " from your T3 Connect account?"
+  ],
+  "518b43c5db93334c": "This turns off T3 Connect here and removes the server from your account on all your devices.",
+  "fa25ed40781b8e34": "Turn off and remove"
 }

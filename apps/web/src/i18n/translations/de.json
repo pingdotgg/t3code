@@ -18608,10 +18608,8 @@
   "fc5549cab6822df0": "Deine Sitzung hat keine Berechtigung, den T3-Connect-Zugriff zu verwalten.",
   "9b086ada248a0cfa": "T3 Connect verknüpft",
   "74d6d38817869b6c": "T3-Connect-Tunnel deaktiviert",
-  "7ef07a30b9120e57": "T3 Connect getrennt",
   "9ce3c5d5f38998ec": "Diese Umgebung ist über T3 Connect verfügbar.",
   "5fe066e3511629ad": "Der verwaltete Tunnel wurde entfernt. Die Veröffentlichung der Agentenaktivität bleibt aktiv.",
-  "6268eb400821094a": "Diese Umgebung ist nicht mehr über T3 Connect verfügbar.",
   "5039c51daa949346": "Agentenaktivität aktiviert",
   "bb7518996f4e5b4a": "Agentenaktivität deaktiviert",
   "1dd3bbf9648270cd": "Diese Umgebung veröffentlicht keine Agentenaktivität mehr.",
@@ -23176,5 +23174,14 @@
   "824223e109a28c69": "Nur hier getrennt",
   "a558953bf8708eea": "Der Eintrag in deinem T3-Connect-Konto wurde nicht geändert. Entferne ihn unter Konto.",
   "149f6aa7a5b99e1e": "Der Zugriff über T3 Connect wird für dieses Konto widerrufen. Sein verwalteter Tunnel wird entfernt. Lokale Verbindungen auf deinen Geräten bleiben unverändert.",
-  "a487cdd0e992a1a6": "Der Zugriff über T3 Connect wird für dieses Konto widerrufen. Lokale Verbindungen auf deinen Geräten bleiben unverändert."
+  "a487cdd0e992a1a6": "Der Zugriff über T3 Connect wird für dieses Konto widerrufen. Lokale Verbindungen auf deinen Geräten bleiben unverändert.",
+  "6ed61c59d7976f99": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " aus deinem T3-Connect-Konto entfernen?"
+  ],
+  "518b43c5db93334c": "Dadurch wird T3 Connect hier ausgeschaltet und der Server auf allen deinen Geräten aus deinem Konto entfernt.",
+  "fa25ed40781b8e34": "Ausschalten und entfernen"
 }

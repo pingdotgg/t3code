@@ -13,7 +13,7 @@ import {
 } from "@t3tools/contracts/relay";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, type Atom } from "effect/reactivity";
 import { useLayoutEffect } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -33,6 +33,9 @@ const testState = vi.hoisted(() => ({
   refreshDiscovery: vi.fn(),
   refreshLink: vi.fn(),
   toast: vi.fn(),
+  discoveryAtom: null as unknown as Atom.Writable<{
+    readonly environments: ReadonlyMap<string, { readonly environment: object }>;
+  }>,
 }));
 
 vi.mock(import("@effect/atom-react"), async (original) => ({
@@ -68,11 +71,17 @@ vi.mock(import("../components/ui/toast"), async (original) => {
 });
 vi.mock(import("../state/relay"), async (original) => {
   const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  testState.discoveryAtom = Atom.make<{
+    readonly environments: ReadonlyMap<string, { readonly environment: object }>;
+  }>({ environments: new Map() }).pipe(Atom.keepAlive);
   return {
     ...actual,
     relayEnvironmentDiscovery: {
       ...actual.relayEnvironmentDiscovery,
       refresh: testState.refreshDiscovery,
+      // Read only through the registry, never by the render-time hook mock above.
+      stateValueAtom: testState.discoveryAtom,
     } as never,
   };
 });
@@ -115,7 +124,11 @@ vi.mock(import("./publicConfig"), async (original) => ({
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { CloudEnvironmentLinkError } from "./linkEnvironment";
-import { useCloudLinkController, type CloudLinkDesiredState } from "./useCloudLinkController";
+import {
+  useCloudLinkController,
+  type CloudLinkDesiredState,
+  type CloudLinkReconcileOptions,
+} from "./useCloudLinkController";
 
 const target = { environmentId: EnvironmentId.make("service") };
 const linkedState: EnvironmentCloudLinkStateResult = {
@@ -139,23 +152,25 @@ function ControllerProbe({ onRender }: { onRender: (controller: Controller) => v
 
 async function mountController() {
   let controller: Controller | null = null;
-  const screen = await render(
+  const probe = () => (
     <ControllerProbe
       onRender={(value) => {
         controller = value;
       }}
-    />,
+    />
   );
+  const screen = await render(probe());
   return Object.assign(screen, {
     // Object.assign would copy a getter's value once, so read the latest render through a function.
     controller: () => controller,
-    async reconcile(desired: CloudLinkDesiredState) {
-      let succeeded = false;
+    rerenderProbe: () => screen.rerender(probe()),
+    async reconcile(desired: CloudLinkDesiredState, options?: CloudLinkReconcileOptions) {
+      let result: boolean | null = null;
       await act(async () => {
         if (controller === null) throw new Error("Controller is not mounted.");
-        succeeded = await controller.reconcileCloudState(desired);
+        result = await controller.reconcileCloudState(desired, options);
       });
-      return succeeded;
+      return result;
     },
   });
 }
@@ -182,6 +197,7 @@ function setup() {
   testState.relayProviderKind = null;
   testState.registrationId = null;
   appAtomRegistry.set(managedRelaySessionAtom, null);
+  appAtomRegistry.set(testState.discoveryAtom, { environments: new Map() });
   testState.getToken.mockReset().mockResolvedValue("clerk-token");
   for (const command of [
     testState.link,
@@ -226,7 +242,7 @@ describe("useCloudLinkController", () => {
     await using screen = await mountController();
     testState.getToken.mockRejectedValueOnce(new Error("Cloud sign-in unavailable"));
 
-    expect(await screen.reconcile({ managedTunnel: false, publish: false })).toBe(true);
+    expect(await screen.reconcile({ managedTunnel: false, publish: false })).toBe(false);
     expect(testState.unlink).toHaveBeenCalledExactlyOnceWith({ target });
     expect(testState.deregister).not.toHaveBeenCalled();
     expect(toastTitles()).toEqual(["Disconnected here only"]);
@@ -234,15 +250,30 @@ describe("useCloudLinkController", () => {
     expect(testState.preferences).not.toHaveBeenCalled();
   });
 
-  it("removes the account entry by the listed registration after the local unlink", async () => {
+  it("asks before the last option goes off and changes nothing until confirmed", async () => {
     using _setup = setup();
     signIn();
     testState.relayProviderKind = "cloudflare_tunnel";
     testState.registrationId = "registration-1";
     testState.deregister.mockResolvedValueOnce(AsyncResult.success({ outcome: "removed" }));
+    const answer = Promise.withResolvers<boolean>();
+    const confirmAccountRemoval = vi.fn(() => answer.promise);
     await using screen = await mountController();
 
-    expect(await screen.reconcile({ managedTunnel: false, publish: false })).toBe(true);
+    const pending = screen.reconcile(
+      { managedTunnel: false, publish: false },
+      { confirmAccountRemoval },
+    );
+    await vi.waitFor(() => expect(confirmAccountRemoval).toHaveBeenCalledOnce());
+    expect(confirmAccountRemoval).toHaveBeenCalledWith({
+      accountId: "account-1",
+      environment: expect.objectContaining({ registrationId: "registration-1" }),
+    });
+    expect(testState.unlink).not.toHaveBeenCalled();
+    expect(testState.deregister).not.toHaveBeenCalled();
+
+    answer.resolve(true);
+    expect(await pending).toBe(false);
     expect(testState.unlink).toHaveBeenCalledExactlyOnceWith({ target });
     expect(testState.deregister).toHaveBeenCalledExactlyOnceWith({
       accountId: "account-1",
@@ -251,17 +282,114 @@ describe("useCloudLinkController", () => {
     expect(toastTitles()).toEqual(["Server deregistered"]);
   });
 
+  it("makes no calls when the confirmation is cancelled", async () => {
+    using _setup = setup();
+    signIn();
+    testState.registrationId = "registration-1";
+    testState.relayProviderKind = "cloudflare_tunnel";
+    await using screen = await mountController();
+
+    expect(
+      await screen.reconcile(
+        { managedTunnel: false, publish: false },
+        { confirmAccountRemoval: () => Promise.resolve(false) },
+      ),
+    ).toBe(false);
+    expectNoMutations();
+    expect(testState.deregister).not.toHaveBeenCalled();
+    expect(testState.toast).not.toHaveBeenCalled();
+  });
+
+  it("changes nothing when the listed registration is replaced before confirmation", async () => {
+    using _setup = setup();
+    signIn();
+    testState.relayProviderKind = "cloudflare_tunnel";
+    testState.registrationId = "registration-1";
+    await using screen = await mountController();
+
+    const result = await screen.reconcile(
+      { managedTunnel: false, publish: false },
+      {
+        confirmAccountRemoval: () => {
+          // Another device re-adds the server while the dialog is open. Only the registry sees
+          // it; the hook's render-time list still says registration-1.
+          appAtomRegistry.set(testState.discoveryAtom, {
+            environments: new Map([
+              [
+                "service",
+                {
+                  environment: {
+                    environmentId: "service",
+                    endpoint: { providerKind: "cloudflare_tunnel" },
+                    registrationId: "registration-2",
+                  },
+                },
+              ],
+            ]),
+          });
+          return Promise.resolve(true);
+        },
+      },
+    );
+    expect(result).toBe(false);
+    expectNoMutations();
+    expect(testState.deregister).not.toHaveBeenCalled();
+    expect(toastTitles()).toEqual(["Server was added again"]);
+  });
+
+  it("changes nothing when the account switches before confirmation", async () => {
+    using _setup = setup();
+    signIn();
+    testState.relayProviderKind = "cloudflare_tunnel";
+    testState.registrationId = "registration-1";
+    await using screen = await mountController();
+
+    const result = await screen.reconcile(
+      { managedTunnel: false, publish: false },
+      {
+        confirmAccountRemoval: () => {
+          signIn("account-2");
+          return Promise.resolve(true);
+        },
+      },
+    );
+    expect(result).toBe(false);
+    expectNoMutations();
+    expect(testState.deregister).not.toHaveBeenCalled();
+    expect(toastTitles()).toEqual([
+      "The T3 Connect account changed before the server was deregistered.",
+    ]);
+  });
+
+  it("does not ask when only one of two options goes off", async () => {
+    using _setup = setup();
+    signIn();
+    testState.registrationId = "registration-1";
+    testState.snapshot = { ...linkedState, publishAgentActivity: true };
+    const confirmAccountRemoval = vi.fn(() => Promise.resolve(true));
+    await using screen = await mountController();
+
+    await screen.reconcile({ managedTunnel: false, publish: true }, { confirmAccountRemoval });
+    expect(confirmAccountRemoval).not.toHaveBeenCalled();
+    expect(testState.unlink).not.toHaveBeenCalled();
+    expect(testState.deregister).not.toHaveBeenCalled();
+  });
+
   it.each([
     { name: "no registration id", registrationId: null, accountId: "account-1" },
     { name: "a different account", registrationId: "registration-1", accountId: "account-2" },
-  ])("only disconnects locally with $name", async ({ registrationId, accountId }) => {
+  ])("disconnects locally without asking with $name", async ({ registrationId, accountId }) => {
     using _setup = setup();
     signIn(accountId);
     testState.relayProviderKind = "cloudflare_tunnel";
     testState.registrationId = registrationId;
+    const confirmAccountRemoval = vi.fn(() => Promise.resolve(true));
     await using screen = await mountController();
 
-    expect(await screen.reconcile({ managedTunnel: false, publish: false })).toBe(true);
+    expect(
+      await screen.reconcile({ managedTunnel: false, publish: false }, { confirmAccountRemoval }),
+    ).toBe(false);
+    expect(confirmAccountRemoval).not.toHaveBeenCalled();
     expect(testState.unlink).toHaveBeenCalledOnce();
     expect(testState.deregister).not.toHaveBeenCalled();
     expect(toastTitles()).toEqual(["Disconnected here only"]);
@@ -294,7 +422,12 @@ describe("useCloudLinkController", () => {
     testState.deregister.mockResolvedValueOnce(result);
     await using screen = await mountController();
 
-    expect(await screen.reconcile({ managedTunnel: false, publish: false })).toBe(true);
+    expect(
+      await screen.reconcile(
+        { managedTunnel: false, publish: false },
+        { confirmAccountRemoval: () => Promise.resolve(true) },
+      ),
+    ).toBe(false);
     expect(testState.unlink).toHaveBeenCalledOnce();
     expect(testState.deregister).toHaveBeenCalledOnce();
     expect(toastTitles()).toEqual([title]);

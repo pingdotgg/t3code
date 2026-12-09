@@ -59,7 +59,8 @@ import {
 } from "~/versionSkew";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useT3ConnectTurnOn } from "~/cloud/useT3ConnectTurnOn";
-import { useCloudLinkController } from "~/cloud/useCloudLinkController";
+import { type CloudAccountRemoval, useCloudLinkController } from "~/cloud/useCloudLinkController";
+import { TurnOffT3ConnectDialog } from "./TurnOffT3ConnectDialog";
 import { usePrimaryCloudLinkState } from "~/cloud/cloudLinkState";
 import { t3ConnectMcpUrl } from "~/cloud/t3ConnectState";
 import { useManagedTunnelUsage } from "~/cloud/managedRelayState";
@@ -707,6 +708,17 @@ function ConfiguredCloudLinkRow({
   const showSwitch = turnOn.kind !== "on-host" || managedTunnelActive;
   const [isUpdating, setIsUpdating] = useState(false);
   const [isUpdatingPreference, setIsUpdatingPreference] = useState(false);
+  const [accountRemoval, setAccountRemoval] = useState<{
+    readonly removal: CloudAccountRemoval;
+    readonly answer: (confirmed: boolean) => void;
+  } | null>(null);
+  // The controller asks only when the last option going off would also remove the account entry.
+  const confirmAccountRemoval = (removal: CloudAccountRemoval) =>
+    new Promise<boolean>((answer) => setAccountRemoval({ removal, answer }));
+  const answerAccountRemoval = (confirmed: boolean) => {
+    accountRemoval?.answer(confirmed);
+    setAccountRemoval(null);
+  };
 
   const disabledReason = canManageRelay
     ? null
@@ -773,20 +785,17 @@ function ConfiguredCloudLinkRow({
   const updateManagedTunnel = async (enabled: boolean) => {
     if (!readEnvironmentScope(environmentId, AuthRelayWriteScope)) return;
     setIsUpdating(true);
-    const ok = await reconcileCloudState({ managedTunnel: enabled, publish: publishAgentActivity });
+    const ok = await reconcileCloudState(
+      { managedTunnel: enabled, publish: publishAgentActivity },
+      { confirmAccountRemoval },
+    );
     if (ok) {
       toastManager.add({
         type: "success",
-        title: enabled
-          ? gt`T3 Connect linked`
-          : publishAgentActivity
-            ? gt`T3 Connect tunnel disabled`
-            : gt`T3 Connect unlinked`,
+        title: enabled ? gt`T3 Connect linked` : gt`T3 Connect tunnel disabled`,
         description: enabled
           ? gt`This environment is available through T3 Connect.`
-          : publishAgentActivity
-            ? gt`The managed tunnel was removed. Agent activity publishing stays on.`
-            : gt`This environment is no longer available through T3 Connect.`,
+          : gt`The managed tunnel was removed. Agent activity publishing stays on.`,
       });
     }
     setIsUpdating(false);
@@ -795,7 +804,10 @@ function ConfiguredCloudLinkRow({
   const updatePublishAgentActivity = async (enabled: boolean) => {
     if (!readEnvironmentScope(environmentId, AuthRelayWriteScope)) return;
     setIsUpdatingPreference(true);
-    const ok = await reconcileCloudState({ managedTunnel: managedTunnelActive, publish: enabled });
+    const ok = await reconcileCloudState(
+      { managedTunnel: managedTunnelActive, publish: enabled },
+      { confirmAccountRemoval },
+    );
     if (ok) {
       toastManager.add({
         type: "success",
@@ -829,6 +841,10 @@ function ConfiguredCloudLinkRow({
 
   return (
     <>
+      <TurnOffT3ConnectDialog
+        removal={accountRemoval?.removal ?? null}
+        onAnswer={answerAccountRemoval}
+      />
       {showSwitch ? (
         <SettingsRow
           title={setting("t3-connect").title}

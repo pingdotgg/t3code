@@ -249,6 +249,7 @@ function T3ConnectProfilePage() {
 
   const showDeregisterResult = async (
     target: RelayClientEnvironmentRecord,
+    accountId: string,
     result: ManagedRelayDeregisterResult,
   ) => {
     if (result.outcome === "removed") return;
@@ -279,13 +280,14 @@ Trace ID: ${{ traceId }}`)
           : [ok],
     );
     if (choice !== 0) return;
-    if (cleanupOwed) void deregister(target);
+    if (cleanupOwed) void deregister(target, accountId);
     else if (traceId) copyText(traceId);
   };
 
-  const deregister = async (target: RelayClientEnvironmentRecord) => {
-    const accountId = environmentsState.accountId;
-    if (accountId === null || pending.current) return;
+  // `accountId` is the account the confirmation opened under; a switch since then drops it.
+  const deregister = async (target: RelayClientEnvironmentRecord, accountId: string) => {
+    if (pending.current) return;
+    if (appAtomRegistry.get(managedRelaySessionAtom)?.accountId !== accountId) return;
     pending.current = true;
     setDeregisteringId(target.environmentId);
     const result = await runAtomCommand(appAtomRegistry, deregisterRelayEnvironment, {
@@ -310,7 +312,7 @@ Trace ID: ${{ traceId }}`)
         relayEnvironmentDiscovery.refreshAfterMutation,
         undefined,
       );
-      void showDeregisterResult(target, result.value);
+      void showDeregisterResult(target, accountId, result.value);
       return;
     }
     if (isAtomCommandInterrupted(result)) return;
@@ -334,7 +336,8 @@ Trace ID: ${{ traceId }}`)
   };
 
   const openActions = async (environment: RelayClientEnvironmentRecord) => {
-    if (deregisteringId !== null) return;
+    const accountId = environmentsState.accountId;
+    if (deregisteringId !== null || accountId === null) return;
     const index = await chooseOption(environment.label, [
       { title: mNow(msg("Deregister")), selected: false },
     ]);
@@ -352,7 +355,7 @@ Trace ID: ${{ traceId }}`)
       confirmTitle: mNow(msg("Deregister")),
       destructive: true,
     });
-    if (confirmed) void deregister(environment);
+    if (confirmed) void deregister(environment, accountId);
   };
 
   const hiddenIds =

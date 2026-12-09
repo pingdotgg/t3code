@@ -19977,10 +19977,8 @@
   "fc5549cab6822df0": "Twoja sesja nie ma uprawnień do zarządzania dostępem T3 Connect.",
   "9b086ada248a0cfa": "T3 Connect powiązane",
   "74d6d38817869b6c": "Tunel T3 Connect wyłączony",
-  "7ef07a30b9120e57": "T3 Connect niepowiązane",
   "9ce3c5d5f38998ec": "To środowisko jest dostępne przez T3 Connect.",
   "5fe066e3511629ad": "Zarządzany tunel został usunięty. Publikowanie aktywności agenta pozostaje włączone.",
-  "6268eb400821094a": "To środowisko nie jest już dostępne przez T3 Connect.",
   "5039c51daa949346": "Aktywność agenta włączona",
   "bb7518996f4e5b4a": "Aktywność agenta wyłączona",
   "1dd3bbf9648270cd": "To środowisko przestanie publikować aktywność agenta.",
@@ -24742,5 +24740,15 @@
   "824223e109a28c69": "Rozłączono tylko tutaj",
   "a558953bf8708eea": "Wpis na Twoim koncie T3 Connect nie został zmieniony. Aby go usunąć, użyj sekcji Konto.",
   "149f6aa7a5b99e1e": "Dostęp przez T3 Connect zostanie cofnięty dla tego konta. Jego zarządzany tunel zostanie usunięty. Połączenia lokalne na Twoich urządzeniach nie są zmieniane.",
-  "a487cdd0e992a1a6": "Dostęp przez T3 Connect zostanie cofnięty dla tego konta. Połączenia lokalne na Twoich urządzeniach nie są zmieniane."
+  "a487cdd0e992a1a6": "Dostęp przez T3 Connect zostanie cofnięty dla tego konta. Połączenia lokalne na Twoich urządzeniach nie są zmieniane.",
+  "6ed61c59d7976f99": [
+    "Usunąć ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " z konta T3 Connect?"
+  ],
+  "518b43c5db93334c": "To wyłączy T3 Connect tutaj i usunie serwer z Twojego konta na wszystkich Twoich urządzeniach.",
+  "fa25ed40781b8e34": "Wyłącz i usuń"
 }

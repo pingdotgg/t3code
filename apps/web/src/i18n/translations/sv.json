@@ -18437,10 +18437,8 @@
   "fc5549cab6822df0": "Din session har inte behörighet att hantera åtkomst till T3 Connect.",
   "9b086ada248a0cfa": "T3 Connect länkat",
   "74d6d38817869b6c": "T3 Connect-tunneln inaktiverad",
-  "7ef07a30b9120e57": "T3 Connect avlänkat",
   "9ce3c5d5f38998ec": "Miljön är tillgänglig via T3 Connect.",
   "5fe066e3511629ad": "Den hanterade tunneln togs bort. Publicering av agentaktivitet är fortfarande på.",
-  "6268eb400821094a": "Miljön är inte längre tillgänglig via T3 Connect.",
   "5039c51daa949346": "Agentaktivitet aktiverad",
   "bb7518996f4e5b4a": "Agentaktivitet inaktiverad",
   "1dd3bbf9648270cd": "Miljön slutar publicera agentaktivitet.",
@@ -22950,5 +22948,15 @@
   "824223e109a28c69": "Frånkopplad endast här",
   "a558953bf8708eea": "Posten på ditt T3 Connect-konto ändrades inte. Ta bort den under Konto.",
   "149f6aa7a5b99e1e": "Åtkomsten via T3 Connect återkallas för det här kontot. Dess hanterade tunnel tas bort. Lokala anslutningar på dina enheter ändras inte.",
-  "a487cdd0e992a1a6": "Åtkomsten via T3 Connect återkallas för det här kontot. Lokala anslutningar på dina enheter ändras inte."
+  "a487cdd0e992a1a6": "Åtkomsten via T3 Connect återkallas för det här kontot. Lokala anslutningar på dina enheter ändras inte.",
+  "6ed61c59d7976f99": [
+    "Ta bort ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " från ditt T3 Connect-konto?"
+  ],
+  "518b43c5db93334c": "Det här stänger av T3 Connect här och tar bort servern från ditt konto på alla dina enheter.",
+  "fa25ed40781b8e34": "Stäng av och ta bort"
 }
