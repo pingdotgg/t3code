@@ -715,7 +715,8 @@ export function Composer(props: {
     idle: controls?.busy !== true && (controls?.queuedCount ?? 0) === 0,
   });
   const offeredSuggestion = composerOffersPromptSuggestion({
-    empty: draft === "" && empty,
+    // Until the saved drafts are read, an empty editor can still have a saved draft.
+    empty: draftsReady && draft === "" && empty,
     working:
       controls?.busy === true || showStop || showResume || resuming || uploading || savingEdit,
     requestOpen: props.run?.requestOpen === true,
@@ -725,9 +726,12 @@ export function Composer(props: {
   })
     ? promptSuggestion
     : null;
-  // Fills the draft for the user to edit or send; text typed since the offer wins.
+  // Fills the draft for the user to edit or send. Text typed since the offer wins, and so does a
+  // saved draft this editor has not taken yet.
   const acceptSuggestion = () => {
-    if (offeredSuggestion !== null && draftRef.current === "") replaceDraft(offeredSuggestion);
+    if (offeredSuggestion === null || draftRef.current !== "") return;
+    if (readComposerDraft(composerKey).text !== "") return;
+    replaceDraft(offeredSuggestion);
   };
   const failureText = (cause: Cause.Cause<unknown>) => Cause.pretty(cause).split("\n")[0] ?? null;
 
