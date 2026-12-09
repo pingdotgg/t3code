@@ -809,7 +809,7 @@ it.live("a thread outside git does not arrive without its files", () =>
           environmentId: box.environmentId,
           label: "Box",
           projectId: null,
-          reason: "This thread's folder is not a Git repository, so it cannot move.",
+          reason: "This thread's folder is not a Git repository with a commit, so it cannot move.",
         },
       ]);
       const started = yield* Effect.result(

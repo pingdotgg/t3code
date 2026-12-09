@@ -828,7 +828,8 @@ const make = Effect.gen(function* () {
               return {
                 ...destination,
                 projectId: null,
-                reason: "This thread's folder is not a Git repository, so it cannot move.",
+                reason:
+                  "This thread's folder is not a Git repository with a commit, so it cannot move.",
               };
             }
             return yield* inspectRemoteProject(
