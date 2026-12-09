@@ -18,7 +18,6 @@ import {
 } from "@t3tools/client-runtime/state/thread-order";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
-import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import { msg, part, plural } from "gt-i18n";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
@@ -43,7 +42,6 @@ import {
 } from "../../state/threadList.ts";
 import { pendingThreadOrderAtom, threadDropBusyAtom } from "../../state/threadOrder.ts";
 import {
-  delegatedUnderParentAtom,
   steadyNavigationThreadShellsAtom,
   steadyShellsHoldingEnvironmentIdsAtom,
   useLiveThreadRows,
@@ -205,7 +203,6 @@ export function ThreadArrangementSheet() {
   const navigation = useNavigation();
   const insets = useSafeArea("top", "bottom", "left", "right");
   const threads = useAtomValue(steadyNavigationThreadShellsAtom);
-  const delegatedUnderParent = useAtomValue(delegatedUnderParentAtom);
   // Moves plan from the server's rows, so the sheet lists them as they come.
   useLiveThreadRows();
   const holdingEnvironmentIds = useAtomValue(steadyShellsHoldingEnvironmentIdsAtom);
@@ -224,7 +221,6 @@ export function ThreadArrangementSheet() {
       threads,
       now,
       pendingOrder,
-      delegatedUnderParent,
       settlementEnvironmentIds: new Set(configs.keys()),
       snoozeEnvironmentIds: new Set(configs.keys()),
     };
@@ -232,14 +228,7 @@ export function ThreadArrangementSheet() {
     const active = getThreadListV2OrderedSection({ ...shared, section: "active" });
     const visible = new Set([...pinned, ...active].map(keyOf));
     const parked = threads.filter(
-      (thread) =>
-        thread.archivedAt === null &&
-        !isShownUnderParent(
-          { environmentId: thread.environmentId, threadId: thread.id },
-          thread.lineage,
-          delegatedUnderParent,
-        ) &&
-        !visible.has(keyOf(thread)),
+      (thread) => thread.archivedAt === null && !visible.has(keyOf(thread)),
     );
     return {
       pinned,
@@ -251,15 +240,7 @@ export function ThreadArrangementSheet() {
       snoozed: parked.filter((thread) => effectiveSnoozed(thread, { now })),
       settled: sortSettledThreads(parked.filter((thread) => !effectiveSnoozed(thread, { now }))),
     };
-  }, [
-    threads,
-    delegatedUnderParent,
-    configs,
-    now,
-    pendingOrder,
-    workingShelfEnabled,
-    boringSidebarEnabled,
-  ]);
+  }, [threads, configs, now, pendingOrder, workingShelfEnabled, boringSidebarEnabled]);
 
   const visibleSettled = sections.settled.slice(0, settledVisibleCount);
   const settledCount = sections.settled.length;

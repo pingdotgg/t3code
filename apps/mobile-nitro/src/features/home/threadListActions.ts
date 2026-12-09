@@ -32,7 +32,6 @@ import {
   threadDropBusyAtom,
 } from "../../state/threadOrder.ts";
 import {
-  delegatedUnderParentAtom,
   environmentThreadShells,
   showLatestThreadRows,
   steadyNavigationThreadShellsAtom,
@@ -810,7 +809,6 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
     threads: appAtomRegistry.get(steadyNavigationThreadShellsAtom),
     section,
     now: nowIso,
-    delegatedUnderParent: appAtomRegistry.get(delegatedUnderParentAtom),
     settlementEnvironmentIds: loaded,
     snoozeEnvironmentIds: loaded,
   });
