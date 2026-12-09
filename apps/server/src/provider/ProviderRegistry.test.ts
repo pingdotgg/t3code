@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import {
   EnvironmentId,
   ClaudeSettings,
@@ -3196,6 +3197,49 @@ it.layer(
   });
 
   describe("checkClaudeProviderStatus", () => {
+    it.effect("says how long `claude --version` had when it times out", () =>
+      Effect.gen(function* () {
+        const check = yield* checkClaudeProviderStatus(
+          defaultClaudeSettings,
+          claudeCapabilities(),
+        ).pipe(Effect.forkChild({ startImmediately: true }));
+        yield* TestClock.adjust("20 seconds");
+        const status = yield* Fiber.join(check);
+
+        assert.strictEqual(status.status, "error");
+        assert.strictEqual(status.installed, true);
+        assert.strictEqual(status.version, null);
+        assert.strictEqual(
+          status.message,
+          "`claude --version` did not finish within 20s. The CLI is installed, but this computer may be too busy to start it. Retry, or set T3CODE_CLAUDE_PROBE_TIMEOUT_MS to allow longer.",
+        );
+      }).pipe(
+        Effect.provide(
+          Layer.succeed(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make(() =>
+              Effect.succeed(
+                ChildProcessSpawner.makeHandle({
+                  pid: ChildProcessSpawner.ProcessId(1),
+                  exitCode: Effect.never,
+                  exitStatus: Effect.never,
+                  isRunning: Effect.succeed(true),
+                  kill: () => Effect.void,
+                  unref: Effect.succeed(Effect.void),
+                  stdin: Sink.drain,
+                  stdout: Stream.never,
+                  stderr: Stream.never,
+                  all: Stream.never,
+                  getInputFd: () => Sink.drain,
+                  getOutputFd: () => Stream.empty,
+                }),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
     it.effect("adds models Claude Code reports that the catalog does not know", () =>
       Effect.gen(function* () {
         const status = yield* checkClaudeProviderStatus(
