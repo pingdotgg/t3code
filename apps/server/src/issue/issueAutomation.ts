@@ -35,3 +35,6 @@ export function changedIssueStatuses(
 }
 
 export const automationFingerprint = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
+export const ISSUE_AUTOMATION_CANDIDATE_CONDITION = `deleted_at IS NULL AND archived_at IS NULL
+  AND CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$.issues[0]') END IS NOT NULL`;

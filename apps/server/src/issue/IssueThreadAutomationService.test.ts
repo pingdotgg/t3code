@@ -105,6 +105,7 @@ function setup(
 ) {
   const state = {
     revision: 1,
+    autoSettleRevision: 0,
     threads: [thread(links)],
     statuses: new Map<string, ReadonlyArray<{ key: string; stateId: string }>>([
       ["team-a", [{ key: "ENG-1", stateId: "open" }]],
@@ -184,7 +185,11 @@ function setup(
     Layer.mock(ProjectionStore.ProjectionStoreV2)({
       getIssueAutomationCandidates: () =>
         Effect.sync(() =>
-          state.threads.map((item) => ({ thread: item, revision: state.revision })),
+          state.threads.map((item) => ({
+            thread: item,
+            revision: state.revision,
+            autoSettleRevision: state.autoSettleRevision,
+          })),
         ),
     }),
     Layer.mock(Orchestrator.OrchestratorV2)({
@@ -406,6 +411,31 @@ describe("IssueThreadAutomationService", () => {
       state.threads = state.threads.map((item) => autoSettleOff(item, false));
       yield* automation.sweep;
       expect(state.attempts).toEqual([]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("re-baselines after auto-settle is turned off and back on between sweeps", () => {
+    const { state, layer } = setup();
+    return Effect.gen(function* () {
+      const automation = yield* Automation.IssueThreadAutomationService;
+      yield* automation.sweep;
+      state.busy = true;
+      state.statuses.set("team-a", [{ key: "ENG-1", stateId: "done" }]);
+      yield* automation.sweep;
+      expect(actions(state.attempts)).toEqual(["settle"]);
+
+      state.threads = state.threads.map((item) => autoSettleOff(item, true));
+      state.statuses.set("team-a", [{ key: "ENG-1", stateId: "waiting" }]);
+      state.threads = state.threads.map((item) => autoSettleOff(item, false));
+      state.revision += 2;
+      state.autoSettleRevision = state.revision;
+      state.busy = false;
+      yield* automation.sweep;
+      expect(state.commands).toEqual([]);
+
+      state.statuses.set("team-a", [{ key: "ENG-1", stateId: "open" }]);
+      yield* automation.sweep;
+      expect(actions(state.commands)).toEqual(["wake"]);
     }).pipe(Effect.provide(layer));
   });
 

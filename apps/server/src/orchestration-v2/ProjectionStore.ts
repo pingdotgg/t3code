@@ -121,7 +121,11 @@ import {
   JAVASCRIPT_TRIM_WHITESPACE,
 } from "./deferredCommandMessage.ts";
 import { readableSearchText } from "./messageSearchIndex.ts";
-import { THREAD_ORGANIZATION_EVENT_CONDITION } from "./threadOrganizationEvent.ts";
+import { ISSUE_AUTOMATION_CANDIDATE_CONDITION } from "../issue/issueAutomation.ts";
+import {
+  THREAD_AUTO_SETTLE_EVENT_CONDITION,
+  THREAD_ORGANIZATION_EVENT_CONDITION,
+} from "./threadOrganizationEvent.ts";
 import {
   isFoldableTurnItemCandidate,
   isFoldableWorkItem,
@@ -815,10 +819,14 @@ export interface ProjectionStoreV2Shape {
   ) => Effect.Effect<ReadonlyArray<ProjectionSettlementCandidate>, ProjectionStoreV2Error>;
   /** Active threads with a linked issue, each with its issue automation revision. */
   readonly getIssueAutomationCandidates: () => Effect.Effect<
-    ReadonlyArray<{ readonly thread: OrchestrationV2AppThread; readonly revision: number }>,
+    ReadonlyArray<{
+      readonly thread: OrchestrationV2AppThread;
+      readonly revision: number;
+      readonly autoSettleRevision: number;
+    }>,
     ProjectionStoreV2Error
   >;
-  /** The sequence of the thread's newest organizing event or user message, or 0. */
+  /** The sequence of the thread's newest organizing event, auto-settle change, or user message. */
   readonly getIssueAutomationRevision: (
     threadId: ThreadId,
   ) => Effect.Effect<number, ProjectionStoreV2Error>;
@@ -11155,26 +11163,40 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         INDEXED BY idx_orchestration_events_thread_organization
       WHERE stream_id = ${threadId} AND ${sql.literal(THREAD_ORGANIZATION_EVENT_CONDITION)}
     )`;
+    const autoSettleRevision = (threadId: Statement.Fragment) => sql`(
+      SELECT COALESCE(MAX(sequence), 0) FROM orchestration_events
+        INDEXED BY idx_orchestration_events_thread_auto_settle
+      WHERE stream_id = ${threadId} AND ${sql.literal(THREAD_AUTO_SETTLE_EVENT_CONDITION)}
+    )`;
     const getIssueAutomationRevision = Effect.fn("ProjectionStore.getIssueAutomationRevision")(
       function* (threadId: Parameters<ProjectionStoreV2Shape["getIssueAutomationRevision"]>[0]) {
         const rows = yield* sql<{ readonly revision: number }>`
-          SELECT ${issueAutomationRevision(sql`${threadId}`)} AS revision
+          SELECT MAX(${issueAutomationRevision(sql`${threadId}`)}, ${autoSettleRevision(sql`${threadId}`)}) AS revision
         `.pipe(Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })));
         return rows[0]?.revision ?? 0;
       },
     );
     const getIssueAutomationCandidates = Effect.fn("ProjectionStore.getIssueAutomationCandidates")(
       () =>
-        sql<{ readonly payload_json: string; readonly revision: number }>`
-          SELECT t.payload_json, ${issueAutomationRevision(sql.literal("t.thread_id"))} AS revision
+        sql<{
+          readonly payload_json: string;
+          readonly revision: number;
+          readonly auto_settle_revision: number;
+        }>`
+          SELECT t.payload_json,
+            ${issueAutomationRevision(sql.literal("t.thread_id"))} AS revision,
+            ${autoSettleRevision(sql.literal("t.thread_id"))} AS auto_settle_revision
           FROM orchestration_v2_projection_threads t
-          WHERE t.deleted_at IS NULL AND t.archived_at IS NULL
-            AND json_type(t.payload_json, '$.issues[0]') IS NOT NULL
+          WHERE ${sql.literal(ISSUE_AUTOMATION_CANDIDATE_CONDITION)}
         `.pipe(
           Effect.flatMap((rows) =>
             Effect.forEach(rows, (row) =>
               decodeThreadPayload(row.payload_json).pipe(
-                Effect.map((thread) => ({ thread, revision: row.revision })),
+                Effect.map((thread) => ({
+                  thread,
+                  revision: Math.max(row.revision, row.auto_settle_revision),
+                  autoSettleRevision: row.auto_settle_revision,
+                })),
               ),
             ),
           ),

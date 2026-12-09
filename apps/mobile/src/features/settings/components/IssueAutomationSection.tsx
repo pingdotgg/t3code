@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { availableIssueAutomationContainers } from "@t3tools/client-runtime/state/issue-trackers";
 import type {
   EnvironmentId,
   IssueAutomationAction,
@@ -49,9 +50,7 @@ export function IssueAutomationSection({
   );
   const [draft, setDraft] = useState<IssueAutomationRule | null>(null);
   const rules = (query.data?.rules ?? []).filter((rule) => rule.tracker === tracker);
-  const available = (catalog.data?.containers ?? []).filter(
-    (option) => !rules.some((rule) => rule.containerId === option.id),
-  );
+  const available = availableIssueAutomationContainers(catalog.data, rules);
   const team = container === "team";
   const addLabel = team ? gt`Add team` : gt`Add board`;
   return (

@@ -217,6 +217,7 @@ it.effect.each([
   "same-value manual wake",
   "user message",
   "switch to auto-settle Never",
+  "round trip through auto-settle Never",
   "changed rules",
 ] as const)("issue automation refuses a decision made before a %s", (change) =>
   Effect.gen(function* () {
@@ -234,13 +235,24 @@ it.effect.each([
       });
     } else if (change === "user message") {
       yield* queueUserMessage(threadId, `manual-work:${change}`);
-    } else if (change === "switch to auto-settle Never") {
+    } else if (
+      change === "switch to auto-settle Never" ||
+      change === "round trip through auto-settle Never"
+    ) {
       yield* orchestrator.dispatch({
         type: "thread.auto-settle.set",
         commandId: CommandId.make(`auto-settle-off:${change}`),
         threadId,
         enabled: false,
       });
+      if (change === "round trip through auto-settle Never") {
+        yield* orchestrator.dispatch({
+          type: "thread.auto-settle.set",
+          commandId: CommandId.make(`auto-settle-on:${change}`),
+          threadId,
+          enabled: true,
+        });
+      }
     }
     const error = yield* orchestrator
       .dispatch({

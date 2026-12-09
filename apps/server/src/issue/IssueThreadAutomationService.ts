@@ -284,7 +284,7 @@ const make = Effect.gen(function* () {
       ),
     );
     const candidates = (yield* projections.getIssueAutomationCandidates()).flatMap(
-      ({ thread, revision }) => {
+      ({ thread, revision, autoSettleRevision }) => {
         // Rules leave a thread with auto-settle off alone; pruning drops any action it waited on.
         if (thread.autoSettleDisabledAt != null) return [];
         const links = rules.flatMap((rule) =>
@@ -292,7 +292,7 @@ const make = Effect.gen(function* () {
             .filter((link) => matches(trackers.get(rule.tracker), rule, link))
             .map((link) => ({ rule, link, key: observationKey(rule, link) })),
         );
-        return links.length === 0 ? [] : [{ thread, revision, links }];
+        return links.length === 0 ? [] : [{ thread, revision, autoSettleRevision, links }];
       },
     );
     const previous = yield* observations.list;
@@ -316,7 +316,7 @@ const make = Effect.gen(function* () {
       );
     }
     const refreshed = new Set<string>();
-    for (const { thread, revision, links } of candidates) {
+    for (const { thread, revision, autoSettleRevision, links } of candidates) {
       const batchOf = (rule: IssueAutomationRule) => batches.get(rule.id) ?? null;
       const old = previous.get(thread.id);
       // A link the read left out is outside the rule's container, unless it was seen there before.
@@ -329,6 +329,7 @@ const make = Effect.gen(function* () {
       const fingerprint = automationFingerprint({
         rules: [...new Set(links.map(({ rule }) => rule))],
         links: links.map(({ key, link }) => [key, link.url, link.linkedAt]).sort(),
+        ...(autoSettleRevision === 0 ? {} : { autoSettleRevision }),
       });
       const baseline = old?.fingerprint === fingerprint ? old : undefined;
       const statuses = Object.fromEntries(

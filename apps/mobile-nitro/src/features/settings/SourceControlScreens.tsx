@@ -1,4 +1,4 @@
-import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import { isSourceControlProviderOffered } from "@t3tools/client-runtime/operations/projects";
 import {
   boundIssueTrackerScopes,
@@ -31,7 +31,7 @@ import {
   type SourceControlSignInPrompt,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { AsyncResult, type Atom } from "effect/reactivity";
+import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { type ReactNode, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
@@ -41,10 +41,14 @@ import { Image, Text, TextInput, View } from "nitro-ui-renderer";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
 import type { SettingsRoutes } from "../../routes.ts";
-import { commandError, formatQueryError } from "../../state/forge.ts";
+import { commandError } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
-import { issueTrackerEnvironment, sourceControlEnvironment } from "../../state/sourceControl.ts";
+import {
+  issueTrackerEnvironment,
+  sourceControlEnvironment,
+  useSourceControlQuery,
+} from "../../state/sourceControl.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -53,20 +57,10 @@ import { useTheme } from "../../ui/theme.ts";
 import { chooseOption, promptSecret, showAlert } from "../../ui/uikit.ts";
 import { Note, SettingsPage, Switch, TextBlock } from "./controls.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
+import { IssueAutomationSection } from "./IssueAutomationSection.tsx";
 import { sourceControlMarks } from "./sourceControlIcons/index.ts";
 
 type Navigation = StackNavigationProp<SettingsRoutes>;
-
-function useQuery<A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>) {
-  const result = useAtomValue(atom);
-  const refresh = useAtomRefresh(atom);
-  return {
-    data: AsyncResult.getOrElse(result, () => null),
-    error: result._tag === "Failure" ? formatQueryError(result.cause) : null,
-    isPending: result.waiting,
-    refresh,
-  };
-}
 
 const saveFailure = (result: Parameters<typeof squashAtomCommandFailure>[0]) => {
   const error = squashAtomCommandFailure(result);
@@ -289,7 +283,9 @@ function EnvironmentProviders(props: {
   const navigation = useNavigation<Navigation>();
   const m = useMessages();
   const { environmentId } = props.target;
-  const discovery = useQuery(sourceControlEnvironment.discovery({ environmentId, input: {} }));
+  const discovery = useSourceControlQuery(
+    sourceControlEnvironment.discovery({ environmentId, input: {} }),
+  );
   const canUpdate = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
   const [failure, setFailure] = useState<string | null>(null);
   const items = discovery.data?.sourceControlProviders ?? [];
@@ -357,7 +353,9 @@ function EnvironmentTrackers(props: { readonly target: SettingsTarget }) {
   const navigation = useNavigation<Navigation>();
   const m = useMessages();
   const { environmentId } = props.target;
-  const query = useQuery(issueTrackerEnvironment.connections({ environmentId, input: {} }));
+  const query = useSourceControlQuery(
+    issueTrackerEnvironment.connections({ environmentId, input: {} }),
+  );
   const trackers = (query.data?.trackers ?? []).flatMap((tracker) => [
     tracker,
     ...(query.data?.accounts ?? []).filter((account) => account.tracker === tracker.tracker),
@@ -417,7 +415,9 @@ export function SourceControlProviderScreen() {
   const m = useMessages();
   const { environment, canWrite } = useDetailEnvironment(environmentId);
   const definition = sourceControlClients.find(kind);
-  const discovery = useQuery(sourceControlEnvironment.discovery({ environmentId, input: {} }));
+  const discovery = useSourceControlQuery(
+    sourceControlEnvironment.discovery({ environmentId, input: {} }),
+  );
   const canUpdate = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
   const item = discovery.data?.sourceControlProviders.find((entry) => entry.kind === kind);
   const credentials = definition?.credentials;
@@ -829,7 +829,9 @@ export function IssueTrackerScreen() {
   const m = useMessages();
   const { environmentId } = params;
   const { environment, canWrite } = useDetailEnvironment(environmentId);
-  const query = useQuery(issueTrackerEnvironment.connections({ environmentId, input: {} }));
+  const query = useSourceControlQuery(
+    issueTrackerEnvironment.connections({ environmentId, input: {} }),
+  );
   const canEdit = useAtomValue(issueTrackerEnvironment.connect.permissionAtom(environmentId));
   const tracker = [...(query.data?.trackers ?? []), ...(query.data?.accounts ?? [])].find(
     (entry) => entry.tracker === params.tracker && entry.accountId === params.accountId,
@@ -866,6 +868,15 @@ export function IssueTrackerScreen() {
           refreshing={query.isPending}
           refreshFailed={query.error !== null}
           disabled={disabled}
+        />
+      ) : null}
+      {usable && tracker.automationContainer !== undefined && params.accountId === undefined ? (
+        <IssueAutomationSection
+          key={`${environmentId}:${tracker.tracker}`}
+          environmentId={environmentId}
+          tracker={tracker.tracker}
+          container={tracker.automationContainer}
+          canWrite={canWrite}
         />
       ) : null}
       {canAddAccount ? (

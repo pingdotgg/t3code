@@ -18,3 +18,7 @@ export const THREAD_ORGANIZATION_EVENT_CONDITION = `application_event_version = 
       AND json_extract(payload_json, '$.createdBy') = 'user'
     )
   )`;
+
+export const THREAD_AUTO_SETTLE_EVENT_CONDITION = `application_event_version = 2
+  AND aggregate_kind = 'thread'
+  AND event_type = 'thread.auto-settle-set'`;

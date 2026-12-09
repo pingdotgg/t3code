@@ -100,6 +100,21 @@ function threadOrganized(
   } satisfies OrchestrationV2DomainEvent;
 }
 
+function threadAutoSettleSet(
+  thread: OrchestrationV2AppThread,
+  now: DateTime.Utc,
+  disabled: boolean,
+) {
+  return {
+    id: EventId.make(`event:prune:thread.auto-settle-set:${disabled}`),
+    type: "thread.auto-settle-set",
+    threadId: thread.id,
+    providerInstanceId,
+    occurredAt: now,
+    payload: { ...thread, autoSettleDisabledAt: disabled ? now : null },
+  } satisfies OrchestrationV2DomainEvent;
+}
+
 const itemSpecs = [
   { key: "command", type: "command_execution", ordinal: 10 },
   { key: "reasoning", type: "reasoning", ordinal: 20 },
@@ -277,6 +292,8 @@ it.effect("prunes events the projections cover once the retained day has passed"
     yield* sink.write({ events: [threadCreated(thread, now)] });
     yield* sink.write({
       events: [
+        threadAutoSettleSet(thread, now, true),
+        threadAutoSettleSet(thread, now, false),
         threadOrganized(thread, now, "thread.pinned"),
         threadOrganized(thread, now, "thread.unpinned"),
       ],
@@ -302,11 +319,12 @@ it.effect("prunes events the projections cover once the retained day has passed"
     yield* TestClock.adjust("23 hours");
     assert.equal((yield* maintenance.pruneEventStore()).deletedEventCount, 0);
     yield* TestClock.adjust("1 hour");
-    assert.equal((yield* maintenance.pruneEventStore()).deletedEventCount, 5);
+    assert.equal((yield* maintenance.pruneEventStore()).deletedEventCount, 6);
 
-    // Only the newest organizing event stays, so issue automation's revision does not move.
+    // Issue automation uses the latest organizing event and the latest auto-settle setting.
     assert.deepEqual(yield* remainingEventIds(threadId), [
       "event:turn-item-compaction:thread",
+      "event:prune:thread.auto-settle-set:false",
       "event:prune:thread.unpinned",
       "event:turn-item-compaction:subagent:0",
       "event:turn-item-compaction:subagent-item:0",

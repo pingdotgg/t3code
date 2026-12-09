@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { availableIssueAutomationContainers } from "@t3tools/client-runtime/state/issue-trackers";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
@@ -50,9 +51,7 @@ export function IssueAutomationSettings({
       : null,
   );
   const rules = (query.data?.rules ?? []).filter((rule) => rule.tracker === tracker);
-  const available = (catalog.data?.containers ?? []).filter(
-    (option) => !rules.some((rule) => rule.containerId === option.id),
-  );
+  const available = availableIssueAutomationContainers(catalog.data, rules);
   const team = container === "team";
   return (
     <div className="space-y-3 pt-3">
