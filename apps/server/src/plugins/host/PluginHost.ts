@@ -31,7 +31,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../../config.ts";
-import type { PluginServerContext } from "../contracts.ts";
+import type { PluginRouteHandler, PluginServerContext } from "../contracts.ts";
 import { watchEnablementRequests } from "../enablement/commands.ts";
 import * as HostVersion from "../hostVersion.ts";
 import {
@@ -42,11 +42,15 @@ import {
   pluginsRootDir,
 } from "../paths.ts";
 import { watchPluginRegistry } from "../registry.ts";
+import { type CompiledRoute, compileRoute, matchRoute } from "../routes/routePattern.ts";
+import * as PluginTextGeneration from "../textGeneration/PluginTextGeneration.ts";
+import * as PluginThreads from "../threads/PluginThreads.ts";
+import * as PluginTools from "../tools/PluginTools.ts";
 import { isPackageRelativePath, isPluginId, validateManifest } from "./manifest.ts";
 import type { PluginStateBusyError } from "../stateLock.ts";
 import { readRegistry, updateRegistry } from "./registryFile.ts";
 
-type RouteHandler = Parameters<PluginServerContext["registerHttpRoute"]>[1];
+type RegisteredRoute = CompiledRoute & { readonly handler: PluginRouteHandler };
 type Dispose = Parameters<PluginServerContext["onDispose"]>[0];
 
 type ClientPackage = {
@@ -71,7 +75,7 @@ type ActivePlugin = {
   readonly activationId: string;
   readonly record: PluginInstallRecord;
   readonly manifest: RefreshPluginManifest;
-  readonly routes: ReadonlyMap<string, RouteHandler>;
+  readonly routes: ReadonlyArray<RegisteredRoute>;
   readonly client: ClientPackage | undefined;
   readonly scope: Scope.Closeable;
 };
@@ -173,7 +177,13 @@ export class PluginHost extends Context.Service<
     readonly findRoute: (
       pluginId: string,
       subPath: string,
-    ) => Effect.Effect<RouteHandler | undefined>;
+    ) => Effect.Effect<
+      | {
+          readonly handler: PluginRouteHandler;
+          readonly match: Parameters<PluginRouteHandler>[1];
+        }
+      | undefined
+    >;
     readonly resolveClientFile: (
       pluginId: string,
       assetPath: string,
@@ -197,8 +207,24 @@ const make = Effect.fn("PluginHost.make")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const scope = yield* Scope.Scope;
+  const threads = yield* PluginThreads.PluginThreads;
+  const textGeneration = yield* PluginTextGeneration.PluginTextGeneration;
+  const tools = yield* PluginTools.PluginTools;
+  const runtime = yield* Effect.context<never>();
+  const runPromise = Effect.runPromiseWith(runtime);
+  const runSync = Effect.runSyncWith(runtime);
   const snapshot = yield* Ref.make<PluginSnapshot>({ active: new Map(), records: [] });
   const changes = yield* Semaphore.make(1);
+
+  const releasePlugin = (pluginId: string) =>
+    Effect.all(
+      [
+        threads.releasePlugin(pluginId),
+        textGeneration.releasePlugin(pluginId),
+        tools.releasePlugin(pluginId),
+      ],
+      { discard: true },
+    );
 
   const isWithin = (root: string, file: string) => {
     const relative = path.relative(root, file);
@@ -247,28 +273,59 @@ const make = Effect.fn("PluginHost.make")(function* (
     const entry = manifest.client?.replace(/^\.\//, "");
     if (entry !== undefined) yield* resolvePackageFile(packageRoot, entry);
 
-    const dataDir = pluginDataDir(stateDir, record.id);
+    const pluginId = record.id;
+    const dataDir = pluginDataDir(stateDir, pluginId);
     yield* fs.makeDirectory(dataDir, { recursive: true, mode: 0o700 });
     let registering = true;
-    const routes = new Map<string, RouteHandler>();
+    const routes: RegisteredRoute[] = [];
     const callbacks: Dispose[] = [];
-    const ctx: PluginServerContext = Object.freeze({
-      pluginId: record.id,
+    yield* Scope.addFinalizer(
+      pluginScope,
+      Effect.suspend(() =>
+        releasePlugin(pluginId).pipe(Effect.andThen(disposeCallbacks(pluginId, callbacks))),
+      ),
+    );
+
+    const capabilities: Pick<
+      PluginServerContext,
+      "config" | "threads" | "textGeneration" | "tools"
+    > = {
+      config: Object.freeze({}),
+      threads: {
+        start: (input) => runPromise(threads.start(pluginId, input)),
+        send: (threadId, input) => runPromise(threads.send(pluginId, threadId, input)),
+        result: (turn, opts) => runPromise(threads.result(pluginId, turn, opts)),
+        interrupt: (turn) => runPromise(threads.interrupt(pluginId, turn)),
+      },
+      textGeneration: {
+        generate: (input) => runPromise(textGeneration.generate(pluginId, input)),
+      },
+      tools: {
+        register: (tool) => runSync(tools.register(pluginId, tool)),
+      },
+    };
+    const ctx: PluginServerContext = {
+      ...capabilities,
+      pluginId,
       dataDir,
-      sqlitePath: pluginSqlitePath(stateDir, record.id),
-      registerHttpRoute(subPath: string, handler: RouteHandler) {
+      sqlitePath: pluginSqlitePath(stateDir, pluginId),
+      registerHttpRoute(pattern, handler) {
         if (!registering) return;
-        const route = subPath.replace(/^\/+/, "").replace(/^\.\//, "");
-        if (route !== "" && !isPackageRelativePath(route)) {
-          throw new Error("Invalid plugin HTTP route path.");
+        const route = compileRoute(pattern);
+        if (routes.some(({ path }) => path === route.path)) {
+          throw new Error(`Duplicate plugin HTTP route: ${pattern}`);
         }
-        if (routes.has(route)) throw new Error(`Duplicate plugin HTTP route: ${subPath}`);
-        routes.set(route, handler);
+        routes.push({ ...route, handler });
       },
       onDispose(callback: Dispose) {
         if (registering) callbacks.push(callback);
       },
-    });
+    };
+    // Preserve the enumerable M1a context shape for plugins that inspect it.
+    for (const key of Object.keys(capabilities)) {
+      Object.defineProperty(ctx, key, { enumerable: false });
+    }
+    Object.freeze(ctx);
     if (serverPath !== undefined) {
       const entryRevision = NodeCrypto.createHash("sha256")
         .update(yield* fs.readFile(serverPath))
@@ -300,12 +357,11 @@ const make = Effect.fn("PluginHost.make")(function* (
             }),
           ),
         ).pipe(
-          Effect.onExit((exit) => {
-            registering = false;
-            // Failed activation never publishes its staged routes.
-            const cleanup = disposeCallbacks(record.id, callbacks);
-            return exit._tag === "Success" ? Scope.addFinalizer(pluginScope, cleanup) : cleanup;
-          }),
+          Effect.ensuring(
+            Effect.sync(() => {
+              registering = false;
+            }),
+          ),
         ),
       );
     }
@@ -527,7 +583,11 @@ const make = Effect.fn("PluginHost.make")(function* (
     pluginId: string,
     subPath: string,
   ) {
-    return (yield* Ref.get(snapshot)).active.get(pluginId)?.routes.get(subPath);
+    const plugin = (yield* Ref.get(snapshot)).active.get(pluginId);
+    const match = plugin === undefined ? undefined : matchRoute(plugin.routes, subPath);
+    if (match === undefined) return;
+    const { route, ...params } = match;
+    return { handler: route.handler, match: params };
   });
 
   const resolveClientFile = Effect.fn("PluginHost.resolveClientFile")(function* (
@@ -610,6 +670,12 @@ const make = Effect.fn("PluginHost.make")(function* (
   });
 });
 
+const layerCapabilities = Layer.mergeAll(
+  PluginThreads.layer,
+  PluginTextGeneration.layer,
+  PluginTools.layer,
+);
+
 export const layer = Layer.effect(
   PluginHost,
   Effect.gen(function* () {
@@ -617,7 +683,7 @@ export const layer = Layer.effect(
     const version = yield* HostVersion.RefreshHostVersion;
     return yield* make(config.stateDir, version.version, true);
   }),
-);
+).pipe(Layer.provide(layerCapabilities));
 
 export const setPluginEnabledOffline = Effect.fn("PluginHost.setEnabledOffline")(function* (
   stateDir: string,
@@ -627,4 +693,4 @@ export const setPluginEnabledOffline = Effect.fn("PluginHost.setEnabledOffline")
 ) {
   const host = yield* make(stateDir, hostVersion);
   return yield* host.setEnabled(pluginId, enabled);
-});
+}, Effect.provide(layerCapabilities));

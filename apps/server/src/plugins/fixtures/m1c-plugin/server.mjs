@@ -1,0 +1,73 @@
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+
+const defaultRoutes = {
+  "/read-config": "config",
+  "/start": "start",
+  "/generate": "generate",
+  "/register": "register",
+  "/activation": "activation",
+  "/match": "match",
+};
+
+async function capture(call) {
+  try {
+    return { result: await call() };
+  } catch (error) {
+    return { error: error.message };
+  }
+}
+
+export async function activate(ctx) {
+  const scenario = JSON.parse(
+    await NodeFSP.readFile(new URL("./scenario.json", import.meta.url), "utf8"),
+  );
+  const register = (definition) => {
+    const { exposedName } = ctx.tools.register({
+      ...definition,
+      handler: async (args, call) => ({ json: { args, call } }),
+    });
+    return { exposedName };
+  };
+
+  const activation = scenario.probeActivation
+    ? {
+        threads: await capture(() =>
+          ctx.threads.start({
+            projectId: "fixture-project",
+            title: "Fixture",
+            key: "k1",
+            prompt: "Hi",
+          }),
+        ),
+        textGeneration: await capture(() => ctx.textGeneration.generate({ prompt: "Hi" })),
+        tools: await capture(() =>
+          register({ name: "echo", description: "Echo input", inputSchema: { type: "object" } }),
+        ),
+      }
+    : {};
+
+  ctx.onDispose(() => NodeFSP.appendFile(NodePath.join(ctx.dataDir, "disposed"), "disposed\n"));
+  if (scenario.rejectLimit !== undefined && ctx.config.limit === scenario.rejectLimit) {
+    throw new Error("Fixture rejected the configured limit.");
+  }
+
+  const handlers = {
+    config: () => ctx.config,
+    start: async (request) => ctx.threads.start(await request.json()),
+    generate: async (request) => ctx.textGeneration.generate(await request.json()),
+    register: async (request) => register(await request.json()),
+    activation: () => activation,
+    match: (request, match) => ({
+      ...match,
+      authorization: request.headers.get("authorization"),
+      cookie: request.headers.get("cookie"),
+      dpop: request.headers.get("dpop"),
+    }),
+  };
+  for (const [pattern, action] of Object.entries(scenario.routes ?? defaultRoutes)) {
+    ctx.registerHttpRoute(pattern, async (request, match) =>
+      Response.json(await capture(() => handlers[action](request, match))),
+    );
+  }
+}

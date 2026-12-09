@@ -12,6 +12,7 @@ export const PLUGIN_FIXTURES = {
   unknownSlot: NodePath.join(FIXTURES_ROOT, "unknown-slot-plugin"),
   renderThrow: NodePath.join(FIXTURES_ROOT, "render-throw-plugin"),
   validV2: NodePath.join(FIXTURES_ROOT, "valid-plugin-v2"),
+  m1c: NodePath.join(FIXTURES_ROOT, "m1c-plugin"),
 } as const;
 
 export type PluginFixtureKey = keyof typeof PLUGIN_FIXTURES;

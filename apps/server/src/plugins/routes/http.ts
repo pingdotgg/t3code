@@ -45,8 +45,8 @@ const dispatchPlugin = Effect.gen(function* () {
   const { pluginId, "*": subPath = "" } = yield* HttpRouter.params;
   if (pluginId === undefined) return notFound;
   const host = yield* PluginHost.PluginHost;
-  const handler = yield* host.findRoute(pluginId, subPath);
-  if (handler === undefined) return notFound;
+  const matched = yield* host.findRoute(pluginId, subPath);
+  if (matched === undefined) return notFound;
   const request = yield* HttpServerRequest.HttpServerRequest;
   const webRequest = yield* HttpServerRequest.toWeb(request);
   return yield* Effect.tryPromise({
@@ -55,7 +55,7 @@ const dispatchPlugin = Effect.gen(function* () {
       headers.delete("authorization");
       headers.delete("cookie");
       headers.delete("dpop");
-      const response = await handler(new Request(webRequest, { headers }));
+      const response = await matched.handler(new Request(webRequest, { headers }), matched.match);
       return HttpServerResponse.setHeaders(HttpServerResponse.fromWeb(response), contentHeaders);
     },
     catch: (cause) => new PluginHandlerError({ cause }),

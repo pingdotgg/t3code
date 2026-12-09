@@ -2,22 +2,85 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   type HomeInitResult,
   type HomeResolution,
+  type ModelSelection,
+  type PluginConfigValues,
   type PluginInstallRecord,
   type PluginSource,
   type RefreshPluginManifest,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import type { JsonSchema } from "effect/JsonSchema";
 import * as RefreshHome from "../refreshHome/home.mjs";
 import { installPlugin, listInstalledPlugins } from "./installer/installer.ts";
 import { removeInstalledPlugin } from "./installer/remove.ts";
 export { validateManifest } from "./host/manifest.ts";
+export type { PluginLifecycle } from "@t3tools/contracts";
 
 export interface PluginServerContext {
   readonly pluginId: string;
   readonly dataDir: string;
   readonly sqlitePath: string;
-  registerHttpRoute(subPath: string, handler: (req: Request) => Promise<Response> | Response): void;
+  readonly config: Readonly<PluginConfigValues>;
+  registerHttpRoute(pattern: string, handler: PluginRouteHandler): void;
   onDispose(fn: () => Promise<void> | void): void;
+  readonly threads: PluginThreads;
+  readonly textGeneration: PluginTextGeneration;
+  readonly tools: PluginTools;
+}
+
+export type PluginRouteHandler = (
+  req: Request,
+  match: { params: Readonly<Record<string, string>>; rest?: string },
+) => Promise<Response> | Response;
+
+export type PluginWorkspace =
+  | { type: "root" }
+  | { type: "worktree"; baseRef: string; branch?: string; startFromOrigin?: boolean };
+
+export type PluginTurnRequest = {
+  key: string;
+  prompt: string;
+  model?: ModelSelection;
+  outputSchema?: JsonSchema;
+};
+
+export type PluginTurn = { threadId: string; turnId: string };
+
+export type PluginTurnResult = {
+  ending: "completed" | "failed" | "interrupted";
+  reply: string;
+  output?: unknown;
+  usage?: { inputTokens?: number; outputTokens?: number; usedTokens: number };
+  detail?: string;
+};
+
+export interface PluginThreads {
+  start(
+    input: PluginTurnRequest & { projectId: string; title: string; workspace?: PluginWorkspace },
+  ): Promise<PluginTurn>;
+  send(threadId: string, input: PluginTurnRequest): Promise<PluginTurn>;
+  result(turn: PluginTurn, opts?: { signal?: AbortSignal }): Promise<PluginTurnResult>;
+  interrupt(turn: PluginTurn): Promise<void>;
+}
+
+export interface PluginTextGeneration {
+  generate(input: {
+    prompt: string;
+    projectId?: string;
+    model?: ModelSelection;
+  }): Promise<{ text: string }>;
+}
+
+export type PluginToolDefinition = {
+  name: string;
+  description: string;
+  inputSchema: JsonSchema;
+  timeoutMs?: number;
+  handler: (args: unknown, call: { threadId?: string }) => Promise<string | { json: unknown }>;
+};
+
+export interface PluginTools {
+  register(tool: PluginToolDefinition): { exposedName: string; dispose(): void };
 }
 
 export type ValidateManifestResult =

@@ -7,6 +7,7 @@ import {
   type PluginHostAction,
   type PluginRenderFailure,
   type EnvironmentId,
+  pluginApiRoutePath,
   pluginConfigEndpointPath,
   pluginHostActionPath,
   PluginStatus,
@@ -21,6 +22,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { useAccessEnvironment } from "../components/settings/useAccessEnvironment";
 import { toastManager } from "../components/ui/toast";
 import { m } from "../i18n/messages";
+import { openPluginThread } from "./openThread";
 import { createPluginFetch, fetchPluginText, importPluginModule } from "./pluginHttp";
 
 import {
@@ -32,6 +34,7 @@ import {
   type PluginHostErrorRecord,
   type PluginHostSnapshot,
   type PluginSlotComponent,
+  type PluginSlotProps,
 } from "./types";
 
 interface RawPluginDescriptor {
@@ -194,13 +197,23 @@ function connectedPluginEnvironment() {
 
 const pluginFetches = new Map<string, PluginFetch>();
 
-export function pluginFetch(pluginId: string): PluginFetch {
+function pluginFetch(pluginId: string): PluginFetch {
   let fetch = pluginFetches.get(pluginId);
   if (fetch === undefined) {
     fetch = (path, init) => createPluginFetch(connectedPluginEnvironment(), pluginId)(path, init);
     pluginFetches.set(pluginId, fetch);
   }
   return fetch;
+}
+
+export function pluginSlotProps(plugin: LoadedPluginEntry): PluginSlotProps {
+  return {
+    pluginId: plugin.pluginId,
+    title: plugin.title,
+    apiBaseUrl: pluginApiRoutePath(plugin.pluginId),
+    fetch: pluginFetch(plugin.pluginId),
+    openThread: openPluginThread,
+  };
 }
 
 async function defaultFetchPlugins(): Promise<RawPluginsResponse> {

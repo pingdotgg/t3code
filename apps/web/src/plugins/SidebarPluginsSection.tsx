@@ -1,4 +1,3 @@
-import { pluginApiRoutePath } from "@t3tools/contracts";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { PuzzleIcon } from "lucide-react";
@@ -12,7 +11,7 @@ import {
 import { PluginErrorBoundary } from "./PluginErrorBoundary";
 import { PluginKeepAliveHost } from "./keepAlive";
 import {
-  pluginFetch,
+  pluginSlotProps,
   useLoadPluginHost,
   recordPluginRenderError,
   usePluginHostSnapshot,
@@ -50,7 +49,6 @@ export function SidebarPluginsSection() {
               const isActive =
                 pathname === targetPath || pathname === `/plugins/${plugin.pluginId}`;
               const SidebarSlot = plugin.module?.slots?.sidebar;
-              const apiBaseUrl = pluginApiRoutePath(plugin.pluginId);
               return (
                 <SidebarMenuItem key={plugin.pluginId}>
                   <SidebarMenuButton
@@ -75,12 +73,7 @@ export function SidebarPluginsSection() {
                         fallback={null}
                         onError={(error) => recordPluginRenderError(plugin, error)}
                       >
-                        <SidebarSlot
-                          pluginId={plugin.pluginId}
-                          title={plugin.title}
-                          apiBaseUrl={apiBaseUrl}
-                          fetch={pluginFetch(plugin.pluginId)}
-                        />
+                        <SidebarSlot {...pluginSlotProps(plugin)} />
                       </PluginErrorBoundary>
                     ) : null}
                   </SidebarMenuButton>

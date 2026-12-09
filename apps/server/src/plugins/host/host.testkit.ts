@@ -14,8 +14,10 @@ import {
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
   pluginHostActionPath,
   type ActivePluginsResponse,
+  type PluginConfigValues,
   type PluginInstallRecord,
   type PluginRegistryDocument,
+  type RefreshPluginManifest,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { chromium } from "playwright-core";
@@ -24,7 +26,12 @@ import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } fr
 import { expect } from "vite-plus/test";
 
 import { PLUGIN_FIXTURES } from "../fixtures/index.ts";
-import { pluginPackageDir, pluginRegistryPath, pluginsRootDir } from "../paths.ts";
+import {
+  pluginConfigPath,
+  pluginPackageDir,
+  pluginRegistryPath,
+  pluginsRootDir,
+} from "../paths.ts";
 
 const testToken = "refresh-plugin-host-test-session-token";
 const bin = NodeURL.fileURLToPath(new URL("../../bin.ts", import.meta.url));
@@ -37,6 +44,9 @@ type Fixture = {
   readonly inspectContext?: boolean;
   readonly status?: PluginInstallRecord["status"];
   readonly installWithRisk?: true;
+  readonly manifest?: Partial<RefreshPluginManifest>;
+  readonly config?: PluginConfigValues;
+  readonly scenario?: unknown;
 };
 
 const valid = { directory: PLUGIN_FIXTURES.valid, id: "fixture.valid" };
@@ -55,7 +65,7 @@ async function localPort() {
   return address.port;
 }
 
-async function withHost(
+export async function withHost(
   version: string,
   fixtures: ReadonlyArray<Fixture>,
   check: (host: {
@@ -82,11 +92,22 @@ async function withHost(
           const packageJson = JSON.parse(
             await NodeFSP.readFile(NodePath.join(directory, "package.json"), "utf8"),
           );
-          packageJson.refresh.id = fixture.id;
+          packageJson.refresh = { ...packageJson.refresh, ...fixture.manifest, id: fixture.id };
           await NodeFSP.writeFile(
             NodePath.join(directory, "package.json"),
             JSON.stringify(packageJson),
           );
+          if (fixture.config !== undefined) {
+            const configPath = pluginConfigPath(stateDir, fixture.id);
+            await NodeFSP.mkdir(NodePath.dirname(configPath), { recursive: true });
+            await NodeFSP.writeFile(configPath, JSON.stringify(fixture.config));
+          }
+          if (fixture.scenario !== undefined) {
+            await NodeFSP.writeFile(
+              NodePath.join(directory, "scenario.json"),
+              JSON.stringify(fixture.scenario),
+            );
+          }
           if (fixture.activateSource !== undefined) {
             await NodeFSP.writeFile(NodePath.join(directory, "server.mjs"), fixture.activateSource);
           } else if (fixture.inspectContext) {
