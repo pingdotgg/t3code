@@ -279,7 +279,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     }
 
     private func updateJump() {
-        let hidden = followsEnd || bottom - list.contentOffset.y < 64
+        let hidden = followsEnd || bottom - list.contentOffset.y < max(96, viewport.height / 4)
         if let jumpButton {
             if jumpButton.isHidden != hidden { jumpButton.isHidden = hidden }
             return
@@ -307,7 +307,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         NSLayoutConstraint.activate([
             button.widthAnchor.constraint(equalToConstant: 44),
             button.heightAnchor.constraint(equalToConstant: 44),
-            button.trailingAnchor.constraint(equalTo: list.trailingAnchor, constant: -12),
+            button.centerXAnchor.constraint(equalTo: list.centerXAnchor),
             button.bottomAnchor.constraint(equalTo: list.bottomAnchor, constant: -8)
         ])
         jumpButton = button
