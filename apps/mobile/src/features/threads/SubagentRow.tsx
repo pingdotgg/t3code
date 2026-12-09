@@ -113,6 +113,18 @@ function SubagentMetadata(props: {
   readonly environmentId: EnvironmentId;
   readonly subagent: SubagentRowSubagent;
 }) {
+  return (
+    <View className="min-w-0 flex-row items-center gap-1.5">
+      <SubagentMetadataSegments {...props} />
+    </View>
+  );
+}
+
+/** Provider, model and workspace, as segments of a metadata line the caller lays out. */
+export function SubagentMetadataSegments(props: {
+  readonly environmentId: EnvironmentId;
+  readonly subagent: SubagentRowSubagent;
+}) {
   const { environmentId, subagent } = props;
   const messages = useMessages();
   // A task in a linked environment runs a provider instance of that environment.
@@ -162,26 +174,28 @@ function SubagentMetadata(props: {
   const branchLabel = messages(msg({ context: "field label" })`Branch`);
   const effort = formatSubagentEffort({ modelSlug, modelSelection: selection, provider });
   return (
-    <View className="min-w-0 flex-row items-center gap-1.5">
-      {showBadge ? (
-        <ProviderInstanceIcon
-          provider={provider.driver}
-          iconUrl={provider.iconUrl}
-          size={12}
-          displayName={resolveProviderInstanceDisplayName(provider)}
-          accentColor={provider.accentColor}
-          showBadge
-        />
-      ) : driver === undefined ? (
-        <SymbolView name="robot" size={11} tintColorClassName="accent-icon-muted" />
-      ) : (
-        <ProviderIcon provider={driver} iconUrl={provider?.iconUrl} size={12} />
-      )}
-      <Text className="min-w-0 shrink text-xs text-foreground-muted" numberOfLines={1}>
-        {provider ? `${resolveProviderInstanceDisplayName(provider)} · ` : ""}
-        {modelLabel}
-        {effort ? ` · ${effort}` : ""}
-      </Text>
+    <>
+      <View className="min-w-0 shrink flex-row items-center gap-1.5">
+        {showBadge ? (
+          <ProviderInstanceIcon
+            provider={provider.driver}
+            iconUrl={provider.iconUrl}
+            size={12}
+            displayName={resolveProviderInstanceDisplayName(provider)}
+            accentColor={provider.accentColor}
+            showBadge
+          />
+        ) : driver === undefined ? (
+          <SymbolView name="robot" size={11} tintColorClassName="accent-icon-muted" />
+        ) : (
+          <ProviderIcon provider={driver} iconUrl={provider?.iconUrl} size={12} />
+        )}
+        <Text className="min-w-0 shrink text-xs text-foreground-muted" numberOfLines={1}>
+          {provider ? `${resolveProviderInstanceDisplayName(provider)} · ` : ""}
+          {modelLabel}
+          {effort ? ` · ${effort}` : ""}
+        </Text>
+      </View>
       {workspace.map(({ label, value }) => (
         // Preserve the label against flattening without making it a separate accessibility stop.
         <View
@@ -201,6 +215,6 @@ function SubagentMetadata(props: {
           </Text>
         </View>
       ))}
-    </View>
+    </>
   );
 }
