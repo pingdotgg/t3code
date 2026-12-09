@@ -36,9 +36,9 @@ Models that support reasoning show a **Reasoning** level in the model picker. Se
 (or **Copilot Fusion**) exposes any routing tiers advertised by the Copilot CLI for your account.
 
 Models that Copilot offers with two context windows show a **Context** choice. **Long** accepts
-larger inputs and is billed at Copilot's long-context rate; when Copilot publishes a higher rate for
-Long, the choice shows it. That rate applies only to requests larger than the default window. The window and reasoning level a model starts with are
-marked **Default**.
+larger inputs. When Copilot charges more for it, the choice says so: "2x above 272K" means requests
+larger than 272K tokens cost twice the default rate. The window and reasoning level a model starts
+with are marked **Default**.
 
 ## MCP tools and the context window
 

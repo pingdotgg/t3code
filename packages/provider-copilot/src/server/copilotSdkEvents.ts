@@ -95,7 +95,7 @@ const formatTokens = (tokens: number) =>
 const priceRatio = (long: number | undefined, base: number | undefined) =>
   long === undefined || base === undefined || base <= 0
     ? undefined
-    : Number((long / base).toFixed(1));
+    : Number((long / base).toFixed(2));
 
 const longContextCost = (prices: ModelBillingTokenPrices | undefined): string | undefined => {
   const input = priceRatio(prices?.longContext?.inputPrice, prices?.inputPrice);

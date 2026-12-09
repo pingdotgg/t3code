@@ -79,9 +79,9 @@ it("says what the long context window costs only when it costs more than Default
     longOption({
       inputPrice: 2,
       outputPrice: 10,
-      longContext: { inputPrice: 4, outputPrice: 15 },
+      longContext: { inputPrice: 4, outputPrice: 12.5 },
     }),
-    "2x in, 1.5x out past Default",
+    "2x in, 1.25x out past Default",
   );
   assert.isUndefined(
     longOption({
