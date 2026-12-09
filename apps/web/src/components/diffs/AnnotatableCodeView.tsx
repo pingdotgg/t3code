@@ -182,7 +182,12 @@ export function AnnotatableCodeView({
       !isRefreshingDiff &&
       file !== undefined &&
       rendered !== undefined &&
-      (file.fileDiff === rendered || file.fileVersion === buildFileDiffContentVersion(rendered))
+      (file.fileDiff === rendered ||
+        file.fileVersion === buildFileDiffContentVersion(rendered) ||
+        (file.fileDiff.isPartial &&
+          !rendered.isPartial &&
+          file.fileDiff.cacheKey !== undefined &&
+          rendered.cacheKey === `${file.fileDiff.cacheKey}:hydrated`))
     );
   };
   if (draft !== null && !isDiffCommentAnchorCurrent(draft, filesByKey, pendingFiles)) {
@@ -282,39 +287,48 @@ export function AnnotatableCodeView({
   };
 
   const submitEntry = useStableCallback((entryId: string, text: string) => {
-    if (isRefreshingDiff || draft?.comment.id !== entryId || filesByKey.get(draft.fileKey)?.fileVersion !== draft.fileVersion) return;
+    if (
+      isRefreshingDiff ||
+      draft?.comment.id !== entryId ||
+      !isCurrentFileRendered(draft.fileKey) ||
+      filesByKey.get(draft.fileKey)?.fileVersion !== draft.fileVersion
+    )
+      return;
     addReviewComment(composerDraftTarget, { ...draft.comment, text: text.trim() });
     setSelectedLines(null);
     setDraft(null);
     setDraftText("");
   });
 
-  const beginComment = useStableCallback((range: SelectedLineRange | null, context: DiffSelectionContext) => {
-    if (!range) return;
-    const item = context.item;
-    const file = filesByKey.get(item.id);
-    if (item.type !== "diff" || !file || !isCurrentFileRendered(item.id)) return;
-    const id = nextFileCommentId();
-    const filePath = resolveFileDiffPath(item.fileDiff);
-    const comment = buildDiffReviewComment({
-      id,
-      sectionId,
-      sectionTitle,
-      filePath,
-      fileDiff: item.fileDiff,
-      range,
-      text: "",
-    });
-    if (!comment) return;
-    setDraftText("");
-    setDraft({
-      fileKey: item.id,
-      filePath,
-      previousFilePath: resolveFileDiffPreviousPath(item.fileDiff),
-      fileVersion: file.fileVersion,
-      comment,
-    });
-  });
+  const beginComment = useStableCallback(
+    (range: SelectedLineRange | null, context: DiffSelectionContext) => {
+      if (!range) return;
+      const item = context.item;
+      const file = filesByKey.get(item.id);
+      if (item.type !== "diff" || !file || !isCurrentFileRendered(item.id)) return;
+      const id = nextFileCommentId();
+      const filePath = file.filePath;
+      const displayedDiff = renderedFiles.current.get(item.id) ?? item.fileDiff;
+      const comment = buildDiffReviewComment({
+        id,
+        sectionId,
+        sectionTitle,
+        filePath,
+        fileDiff: displayedDiff,
+        range,
+        text: "",
+      });
+      if (!comment) return;
+      setDraftText("");
+      setDraft({
+        fileKey: item.id,
+        filePath,
+        previousFilePath: resolveFileDiffPreviousPath(item.fileDiff),
+        fileVersion: file.fileVersion,
+        comment,
+      });
+    },
+  );
 
   return (
     <StyledDiffCodeView<DiffCommentAnnotationGroup>

@@ -3,7 +3,9 @@ import { describe, expect, it } from "vite-plus/test";
 import { resolveDiffReviewPosition } from "../reviewCommentContext";
 import {
   buildFileDiffContentVersion,
+  buildFileDiffEntries,
   buildFileDiffIdentityKey,
+  buildFileDiffRenderKey,
   getDiffLineStat,
   getRenderablePatch,
   getRenderablePatchSections,

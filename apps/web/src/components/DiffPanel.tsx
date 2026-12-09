@@ -744,7 +744,7 @@ export default function DiffPanel({
       ? toolCallDiff(toolCallItem, activeCwd, messages)
       : null;
   const turnSections =
-    selectedTurn && checkpointDiffData
+    selectedTurn && checkpointDiffData && activeCheckpointDiff.error === null
       ? turnDiffSections(checkpointDiffData, threadFolderName)
       : NO_TURN_DIFF_SECTIONS;
   // Sections only matter when a repository changed; otherwise the turn has its one patch.
@@ -761,7 +761,9 @@ export default function DiffPanel({
     : selectedTurn
       ? shownSections.length > 0
         ? shownSections.map((section) => section.diff).join("\n")
-        : checkpointDiffData?.diff
+        : activeCheckpointDiff.error === null
+          ? checkpointDiffData?.diff
+          : undefined
       : gitDiff;
   const isSelectedPatchTruncated =
     toolCallPreview?.truncated === true ||

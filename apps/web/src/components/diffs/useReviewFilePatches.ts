@@ -94,17 +94,19 @@ export function useReviewFilePatches({
   if (requested.family !== family || requested.paths.length !== requestedPaths.size) {
     setRequested({ family, paths: [...requestedPaths] });
   }
-  const queries = enabled ? reviewFileQueries({
-    environmentId,
-    cwd,
-    source,
-    baseRef,
-    ignoreWhitespace,
-    previewInput,
-    scope,
-    files,
-    requestedPaths,
-  }) : [];
+  const queries = enabled
+    ? reviewFileQueries({
+        environmentId,
+        cwd,
+        source,
+        baseRef,
+        ignoreWhitespace,
+        previewInput,
+        scope,
+        files,
+        requestedPaths,
+      })
+    : [];
   const queriedPatchesAtom = reviewPatchesAtom(
     JSON.stringify([theme, queries.map(({ index, target }) => [index, target])]),
   );

@@ -1,3 +1,4 @@
+import type { CodeViewHandle } from "@pierre/diffs/react";
 import {
   EMPTY_PULL_REQUEST_DIFF_FOLDS,
   foldAllPullRequestDiffs,
@@ -224,8 +225,6 @@ const NO_SLICES: ReadonlyArray<DiffSlice> = [];
 // Query results outlive the panel's slices, so their parses survive closing and reopening
 // without retaining anything beyond the query cache's lifetime.
 const sliceParses = new WeakMap<PullRequestDiffResult, Map<string, RenderablePatch | null>>();
-// Cached parses keep a raw patch's reason untranslated; the view resolves it in the UI language.
-const keepMessage = ((message: string) => message) as MessageResolver;
 const fileContentVersions = new WeakMap<FileDiffMetadata, number>();
 
 function fileContentVersion(file: FileDiffMetadata) {
@@ -620,6 +619,7 @@ function PullRequestCodeTab({
   ) {
     setAppliedPage({ data, cursor, scopeKey });
     setSliceState((previous) => {
+      if (previous.key === scopeKey && previous.cursor !== cursor) return previous;
       const slices = previous.key === scopeKey ? previous.slices : NO_SLICES;
       const next = {
         source: data,
@@ -726,6 +726,10 @@ function PullRequestCodeTab({
     for (const path of withheldPaths) atomRegistry.refresh(withheldFileDiff(path));
   });
   const appliedRefresh = useRef({ refreshToken, backgroundRefreshToken });
+  const startingRefreshFrom = useRef<typeof sliceState | null>(null);
+  const markRefreshStarting = useEffectEvent(() => {
+    startingRefreshFrom.current = sliceState;
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes mounted review pages from the environment query cache
   useEffect(() => {
     const previous = appliedRefresh.current;
@@ -741,6 +745,7 @@ function PullRequestCodeTab({
         input: { ...reference, ...(commit === null ? {} : { commit }) },
       }),
     );
+    markRefreshStarting();
     setAppliedPage(null);
     // Stage a fresh walk while all displayed pages keep the reader's scroll geometry.
     setSliceState((current) => ({
@@ -2063,7 +2068,7 @@ function PullRequestCodeTab({
   const revealLink = useEffectEvent(() => {
     if (revealUrl === undefined) answeredLink.current = null;
     if (revealUrl === undefined || linkAnchor?.kind !== "diff") return;
-    if (sliceState.refreshing !== null) return;
+    if (startingRefreshFrom.current === sliceState || sliceState.refreshing !== null) return;
     // The panel selects the link's commit after this tab's effects run, so the files on screen
     // can still be another commit's.
     const linkCommit = pullRequestLinkCommit(revealUrl);

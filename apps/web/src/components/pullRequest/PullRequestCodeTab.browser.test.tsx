@@ -1,3 +1,5 @@
+import { sha256 } from "@noble/hashes/sha2";
+import { bytesToHex } from "@noble/hashes/utils";
 import { RegistryContext } from "@effect/atom-react";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import {
@@ -188,7 +190,7 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
     },
   };
 });
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import PullRequestCodeTab from "./PullRequestCodeTab";
 
 const detail: PullRequestDetailView = {
@@ -373,7 +375,6 @@ it("restarts a refresh without advancing the cursor of the replaced page walk", 
   await expect.element(screen.getByText("41 files", { exact: true })).toBeVisible();
 
   await act(() => registry.set(pageResults("first"), AsyncResult.initial()));
-  await screen.rerender(content(1));
   await screen.rerender(content(1, url));
   expect(settled).not.toHaveBeenCalled();
   await act(async () => {
@@ -386,6 +387,9 @@ it("restarts a refresh without advancing the cursor of the replaced page walk", 
   await vi.waitFor(() => expect(settled).toHaveBeenCalledWith(url));
   await screen.rerender(content(3));
   await expect.element(screen.getByText("41 files", { exact: true })).toBeVisible();
+  await screen.getByRole("button", { name: "Show file tree" }).click();
+  await expect.element(screen.getByText("early-0.ts", { exact: true }).first()).toBeVisible();
+  await screen.getByRole("button", { name: "Hide file tree" }).click();
 });
 
 // regression: #13279 a Viewed answer that lands after a link reveals a file must not fold it
