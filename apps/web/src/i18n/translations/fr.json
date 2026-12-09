@@ -23312,5 +23312,9 @@
   "ca834f7ebabb9f37": [["label"], " : ", ["used"], " % utilisé sur ", ["accounts"], " comptes"],
   "39b83a62239554fc": "Réinitialiser le sens des barres de limite d’utilisation à la valeur par défaut",
   "1d28859f957f9a4b": "Utilisé",
-  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"]
+  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"],
+  "4aac86fe315944c1": "Déplacement vers un worktree…",
+  "6bd4c46bc29e6252": "Déplacer vers un nouveau worktree",
+  "3db70727fe49e7da": "Déplacé vers un nouveau worktree",
+  "1233bc04fbbaaf15": "Échec du déplacement vers un nouveau worktree"
 }

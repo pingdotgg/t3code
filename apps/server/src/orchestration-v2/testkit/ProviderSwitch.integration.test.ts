@@ -29,6 +29,7 @@ import {
   ProviderDriverKind,
 } from "@t3tools/contracts";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -41,9 +42,11 @@ import * as Schema from "effect/Schema";
 
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import {
+  CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
   ClaudeAgentSdkQueryRunnerError,
   ClaudeAppendSystemPromptFileError,
   ClaudeBackgroundWorkBlocksQueryReplacementError,
+  ClaudeConversationNotFoundError,
   ClaudeProviderCapabilitiesV2,
 } from "../Adapters/ClaudeAdapterV2.ts";
 import {
@@ -2585,6 +2588,83 @@ describe("orchestration v2 provider switching", () => {
               const turns = yield* Ref.get(capturedTurns);
               assert.equal(turns.length, 2);
               assert.notEqual(turns[1]!.nativeThreadId, turns[0]!.nativeThreadId);
+              assert.isNotEmpty(replacementRecordsFor(projection, run2.id));
+            }),
+        );
+      }),
+  );
+
+  it.live.each([
+    {
+      name: "direct runner error",
+      cause: () =>
+        new ClaudeAgentSdkQueryRunnerError({
+          method: "fromAsyncIterable",
+          cause: new ClaudeConversationNotFoundError({
+            cause: new Error("Claude Code process exited with code 1"),
+          }),
+        }),
+    },
+    {
+      name: "query exit Cause wrapped in protocol error",
+      cause: () =>
+        new ProviderAdapter.ProviderAdapterProtocolError({
+          driver: CLAUDE_DRIVER,
+          detail: CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
+          cause: Cause.fail(
+            new ClaudeAgentSdkQueryRunnerError({
+              method: "fromAsyncIterable",
+              cause: new ClaudeConversationNotFoundError({
+                cause: new Error("Claude Code process exited with code 1"),
+              }),
+            }),
+          ),
+        }),
+    },
+  ])(
+    "recovers Claude in a fresh native session with portable handoff on ClaudeConversationNotFoundError ($name)",
+    ({ name, cause }) =>
+      Effect.gen(function* () {
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const loseNativeSessionOnce = yield* Ref.make(false);
+        yield* unverifiedReplacementHarness(
+          `claude-conversation-not-found-${name.replace(/\s+/g, "-")}`,
+          [
+            makeTestAdapter({
+              instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+              driver: CLAUDE_DRIVER,
+              capabilities: ClaudeProviderCapabilitiesV2,
+              modelSelection: CLAUDE_MODEL_SELECTION,
+              responseByRunOrdinal: {
+                1: "Planned work in project root.",
+                2: "Continued in worktree.",
+              },
+              capturedTurns,
+              loseNativeSessionOnce,
+              lostNativeSessionCause: cause(),
+              nativeThreadGeneration: yield* Ref.make(0),
+            }),
+          ],
+          ({ orchestrator, dispatchRequest, awaitSettled }) =>
+            Effect.gen(function* () {
+              yield* dispatchRequest(1, CLAUDE_MODEL_SELECTION);
+              yield* awaitSettled(1);
+              yield* Ref.set(loseNativeSessionOnce, true);
+              yield* dispatchRequest(2, CLAUDE_MODEL_SELECTION);
+              yield* awaitSettled(2);
+
+              const projection = yield* orchestrator.getThreadProjection(threadId);
+              const run2 = projection.runs.at(-1)!;
+              const failure = projection.turnItems.findLast((item) => item.type === "error");
+              assert.equal(
+                run2.status,
+                "completed",
+                `turn 2 failed: ${failure?.type === "error" ? failure.failure.message : "no error item"}`,
+              );
+              const turns = yield* Ref.get(capturedTurns);
+              assert.equal(turns.length, 2);
+              assert.notEqual(turns[1]!.nativeThreadId, turns[0]!.nativeThreadId);
+              assert.isFalse(turns[1]!.nativeThreadHasTurns);
               assert.isNotEmpty(replacementRecordsFor(projection, run2.id));
             }),
         );

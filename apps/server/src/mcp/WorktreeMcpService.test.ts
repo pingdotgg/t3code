@@ -30,6 +30,7 @@ import {
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
+import * as ThreadWorktreePromotionService from "../project/ThreadWorktreePromotionService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import type * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -76,9 +77,13 @@ const makeProjection = (overrides: ThreadFixture = {}): OrchestrationV2ThreadPro
       worktreePath: null,
       archivedAt: null,
       deletedAt: null,
+      lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
+      handoff: null,
       ...overrides,
     },
-  }) as OrchestrationV2ThreadProjection;
+    runs: [],
+    runtimeRequests: [],
+  }) as unknown as OrchestrationV2ThreadProjection;
 
 const project: Project = {
   id: projectId,
@@ -118,6 +123,8 @@ interface HarnessOptions {
   readonly deleteLocalBranchFails?: boolean;
   readonly createWorktreeGate?: Effect.Effect<void>;
   readonly existsFails?: boolean;
+  readonly localBranches?: ReadonlyArray<string>;
+  readonly workspaceMoveBlocker?: "unfinished-work" | "checkpoint-capture" | null;
 }
 
 const makeHarness = (options: HarnessOptions = {}) => {
@@ -138,11 +145,14 @@ const makeHarness = (options: HarnessOptions = {}) => {
   );
   const listLocalBranchNames = vi.fn((_: string) =>
     Effect.succeed(
-      options.existingBranchWorktreePath === undefined
-        ? ["dev"]
-        : ["dev", "feature/taken", "feature/taken-idle"],
+      options.localBranches !== undefined
+        ? [...options.localBranches]
+        : options.existingBranchWorktreePath === undefined
+          ? ["dev"]
+          : ["dev", "feature/taken", "feature/taken-idle"],
     ),
   );
+  const getWorkspaceMoveBlocker = vi.fn(() => Effect.succeed(options.workspaceMoveBlocker ?? null));
   const getThreadRecords = vi.fn((id: ThreadId) => {
     if (options.threadReadError === "dispatch") {
       return Effect.fail(
@@ -279,11 +289,13 @@ const makeHarness = (options: HarnessOptions = {}) => {
   });
 
   const layer = WorktreeMcpService.layer.pipe(
+    Layer.provideMerge(ThreadWorktreePromotionService.layer),
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           dispatch,
           getThreadRecords,
+          getWorkspaceMoveBlocker,
         } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
         Layer.mock(ProjectService.ProjectService)({
           getById,
@@ -532,6 +544,95 @@ describe("t3_worktree_handoff", () => {
       expect(result.worktreePath).toBe("/worktrees/project/feature/elsewhere");
     });
   });
+});
+
+describe("ThreadWorktreePromotionService (user caller)", () => {
+  const runUserPromote = (
+    harness: ReturnType<typeof makeHarness>,
+    input: Omit<
+      Parameters<
+        ThreadWorktreePromotionService.ThreadWorktreePromotionService["Service"]["promote"]
+      >[0],
+      "threadId" | "caller"
+    > = {},
+  ) =>
+    Effect.gen(function* () {
+      const service = yield* ThreadWorktreePromotionService.ThreadWorktreePromotionService;
+      return yield* service.promote({
+        threadId,
+        caller: { kind: "user" },
+        ...input,
+      });
+    }).pipe(Effect.provide(harness.layer));
+
+  it.effect(
+    "auto-generates a temporary branch, enforces expectedIdle, and runs setup scripts",
+    () => {
+      const harness = makeHarness({
+        thread: {
+          linkOrigin: {
+            sessionId: "mcp-session:linked",
+            label: "Linked laptop",
+            access: "auto-accept-edits",
+          },
+        },
+        localBranches: ["dev", "t3"],
+      });
+      return Effect.gen(function* () {
+        const result = yield* runUserPromote(harness);
+        expect(result.branch).toMatch(/^t3-[0-9a-f]{8}$/);
+        expect(result.setupScript).toEqual({
+          status: "started",
+          scriptName: "Setup",
+          terminalId: "setup-terminal",
+        });
+        expect(harness.dispatch).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: "thread.metadata.update",
+            branch: result.branch,
+            worktreePath: result.worktreePath,
+            expectedWorktreePath: null,
+            expectedIdle: true,
+          }),
+        );
+      });
+    },
+  );
+
+  it.effect("rejects running threads before creating a worktree", () => {
+    const harness = makeHarness({ workspaceMoveBlocker: "unfinished-work" });
+    return Effect.gen(function* () {
+      const exit = yield* Effect.exit(runUserPromote(harness));
+      expectTypedFailure(exit, {
+        _tag: "ThreadWorktreePromotionError",
+        code: "invalid_request",
+      });
+      expect(harness.createWorktree).not.toHaveBeenCalled();
+      expect(harness.dispatch).not.toHaveBeenCalled();
+    });
+  });
+
+  it.effect("rejects non-git workspaces and threads already in a worktree", () =>
+    Effect.gen(function* () {
+      const nonGit = makeHarness({ notARepo: true });
+      const nonGitExit = yield* Effect.exit(runUserPromote(nonGit));
+      expectTypedFailure(nonGitExit, {
+        _tag: "ThreadWorktreePromotionError",
+        code: "invalid_request",
+      });
+      expect(nonGit.createWorktree).not.toHaveBeenCalled();
+
+      const alreadyAttached = makeHarness({
+        thread: { worktreePath: "/worktrees/project/existing" },
+      });
+      const attachedExit = yield* Effect.exit(runUserPromote(alreadyAttached));
+      expectTypedFailure(attachedExit, {
+        _tag: "ThreadWorktreePromotionError",
+        code: "already_in_worktree",
+      });
+      expect(alreadyAttached.createWorktree).not.toHaveBeenCalled();
+    }),
+  );
 });
 
 describe("t3_worktree_status", () => {

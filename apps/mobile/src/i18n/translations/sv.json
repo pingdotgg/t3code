@@ -13946,5 +13946,11 @@
       "v": "v"
     },
     " % använt vid det här laget"
-  ]
+  ],
+  "6bd4c46bc29e6252": "Flytta till ny worktree",
+  "2c1641c58c272c52": "Valfritt (autogenereras)",
+  "856887db7d2d43c8": "Isolera tråden på en ny worktree-gren",
+  "52e6b006b1dede88": "Flyttar till worktree",
+  "3db70727fe49e7da": "Flyttad till ny worktree",
+  "1233bc04fbbaaf15": "Kunde inte flytta till ny worktree"
 }

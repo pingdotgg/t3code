@@ -24838,5 +24838,9 @@
   "ca834f7ebabb9f37": [["label"], ": wykorzystano ", ["used"], "% na ", ["accounts"], " kontach"],
   "39b83a62239554fc": "Zresetuj kierunek pasków limitów użycia do domyślnego",
   "1d28859f957f9a4b": "Wykorzystano",
-  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"]
+  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"],
+  "4aac86fe315944c1": "Przenoszenie do worktree…",
+  "6bd4c46bc29e6252": "Przenieś do nowego worktree",
+  "3db70727fe49e7da": "Przeniesiono do nowego worktree",
+  "1233bc04fbbaaf15": "Nie udało się przenieść do nowego worktree"
 }

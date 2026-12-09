@@ -23046,5 +23046,9 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % använt över ", ["accounts"], " konton"],
   "39b83a62239554fc": "Återställ riktning för användningsgränsstaplar till standard",
   "1d28859f957f9a4b": "Använt",
-  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"]
+  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"],
+  "4aac86fe315944c1": "Flyttar till worktree…",
+  "6bd4c46bc29e6252": "Flytta till ny worktree",
+  "3db70727fe49e7da": "Flyttad till ny worktree",
+  "1233bc04fbbaaf15": "Kunde inte flytta till ny worktree"
 }

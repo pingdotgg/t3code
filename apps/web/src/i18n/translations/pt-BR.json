@@ -23213,5 +23213,9 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% usado em ", ["accounts"], " contas"],
   "39b83a62239554fc": "Redefinir a direção das barras de limite de uso para o padrão",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"]
+  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"],
+  "4aac86fe315944c1": "Movendo para worktree…",
+  "6bd4c46bc29e6252": "Mover para novo worktree",
+  "3db70727fe49e7da": "Movido para novo worktree",
+  "1233bc04fbbaaf15": "Falha ao mover para novo worktree"
 }

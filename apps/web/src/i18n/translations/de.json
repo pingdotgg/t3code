@@ -23276,5 +23276,9 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % verbraucht über ", ["accounts"], " Konten"],
   "39b83a62239554fc": "Richtung der Nutzungslimit-Balken auf Standard zurücksetzen",
   "1d28859f957f9a4b": "Verbraucht",
-  "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"]
+  "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"],
+  "4aac86fe315944c1": "In Worktree wird verschoben…",
+  "6bd4c46bc29e6252": "In neuen Worktree verschieben",
+  "3db70727fe49e7da": "In neuen Worktree verschoben",
+  "1233bc04fbbaaf15": "Verschieben in neuen Worktree fehlgeschlagen"
 }

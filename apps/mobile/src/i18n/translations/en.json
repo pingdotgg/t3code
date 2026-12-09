@@ -13881,5 +13881,11 @@
       "v": "v"
     },
     "% used by now"
-  ]
+  ],
+  "6bd4c46bc29e6252": "Move to new worktree",
+  "2c1641c58c272c52": "Optional (auto-generated)",
+  "856887db7d2d43c8": "Isolate this thread on a new worktree branch",
+  "52e6b006b1dede88": "Moving to worktree",
+  "3db70727fe49e7da": "Moved to new worktree",
+  "1233bc04fbbaaf15": "Failed to move to new worktree"
 }

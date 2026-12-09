@@ -1,5 +1,7 @@
-import { useAtomMount } from "@effect/atom-react";
+import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { isThreadIdleForWorktreePromotion } from "@t3tools/client-runtime/state/models";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 
 import { EnvironmentProject, EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
@@ -22,7 +24,9 @@ import { msg } from "gt-react-native";
 import { m } from "../i18n/messages";
 import { AsyncResult } from "effect/reactivity";
 
+import { projectEnvironment } from "./projects";
 import { useBranches } from "./queries";
+import { serverEnvironment } from "./server";
 import { threadEnvironment } from "./threads";
 import { vcsActionManager, vcsEnvironment } from "./vcs";
 import { uuidv4 } from "../lib/uuid";
@@ -72,6 +76,9 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
   const switchRef = useAtomCommand(vcsEnvironment.switchRef, { reportFailure: false });
   const createRef = useAtomCommand(vcsEnvironment.createRef, { reportFailure: false });
   const createWorktree = useAtomCommand(vcsEnvironment.createWorktree, { reportFailure: false });
+  const promoteThreadToWorktree = useAtomCommand(projectEnvironment.promoteThreadToWorktree, {
+    reportFailure: false,
+  });
   const pull = useAtomCommand(vcsEnvironment.pull, { reportFailure: false });
   const { selectedThread, selectedThreadProject } = useThreadSelection();
   const threadRef = selectedThread
@@ -91,6 +98,24 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
   const canChangeThreadBranch = canWriteSourceControl && canOperateThread;
   // Only the thread's own folder has a branch the thread records, which takes operating the thread.
   const followsThreadBranch = repository === undefined;
+  const serverConfig = useAtomValue(
+    serverEnvironment.configValueAtom(selectedThread?.environmentId ?? null),
+  );
+  const serverSupportsWorktreePromotion =
+    serverConfig?.environment.capabilities.threadWorktreePromotion === true;
+  const supportsWorktreePromotion =
+    followsThreadBranch &&
+    selectedThread !== null &&
+    selectedThread.worktreePath === null &&
+    selectedThreadProject !== null &&
+    !isScratchProject(selectedThreadProject, serverConfig?.scratchWorkspaceRoot) &&
+    selectedThreadProject.archivedAt == null &&
+    serverSupportsWorktreePromotion;
+  const canPromoteToWorktree =
+    supportsWorktreePromotion &&
+    canOperateThread &&
+    selectedThread !== null &&
+    isThreadIdleForWorktreePromotion(selectedThread);
   const canCreateFeatureBranch = followsThreadBranch
     ? canChangeThreadBranch
     : canWriteSourceControl;
@@ -193,13 +218,18 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
       readonly project: EnvironmentProject;
       readonly cwd: string;
     }) => Promise<AtomCommandResult<T, E>>,
-    options?: { readonly managedExternally?: boolean; readonly changesThreadBranch?: boolean },
+    options?: {
+      readonly managedExternally?: boolean;
+      readonly changesThreadBranch?: boolean;
+      readonly requiresSourceControlWrite?: boolean;
+    },
   ): Promise<T | null> => {
     if (
       !selectedThread ||
       !selectedThreadProject ||
       !selectedThreadCwd ||
-      !readEnvironmentScope(selectedThread.environmentId, AuthSourceControlWriteScope) ||
+      (options?.requiresSourceControlWrite !== false &&
+        !readEnvironmentScope(selectedThread.environmentId, AuthSourceControlWriteScope)) ||
       (options?.changesThreadBranch === true &&
         followsThreadBranch &&
         !readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope))
@@ -343,12 +373,54 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
     );
   };
 
-  const onCreateSelectedThreadWorktree = async (nextWorktree: {
-    readonly baseBranch: string;
-    readonly newBranch: string;
+  const onCreateSelectedThreadWorktree = async (nextWorktree?: {
+    readonly baseBranch?: string;
+    readonly newBranch?: string;
   }) => {
     // A worktree moves the thread, which a repository beside it never does.
     if (!followsThreadBranch) return null;
+    const trimmedBase = nextWorktree?.baseBranch?.trim() ?? "";
+    const trimmedBranch = nextWorktree?.newBranch?.trim() ?? "";
+    const sanitizedBranch =
+      trimmedBranch.length > 0 ? sanitizeFeatureBranchName(trimmedBranch) : "";
+    if (trimmedBranch.length > 0 && sanitizedBranch.length === 0) return null;
+    if (supportsWorktreePromotion) {
+      if (selectedThread === null || !isThreadIdleForWorktreePromotion(selectedThread)) {
+        return null;
+      }
+      return runSelectedThreadGitMutation(
+        "create_worktree",
+        m(msg("Moving to worktree")),
+        async ({ thread }) => {
+          const result = await promoteThreadToWorktree({
+            environmentId: thread.environmentId,
+            input: {
+              threadId: thread.id,
+              ...(sanitizedBranch.length > 0 ? { branch: sanitizedBranch } : {}),
+              ...(trimmedBase.length > 0 ? { baseRef: trimmedBase } : {}),
+            },
+          });
+          if (AsyncResult.isFailure(result)) {
+            return AsyncResult.failure(result.cause);
+          }
+          branchState.refresh();
+          await refreshSelectedThreadGitStatus({ quiet: true, cwd: result.value.worktreePath });
+          reportGitActionResult({
+            type: "success",
+            title: m(msg("Moved to new worktree")),
+            description: result.value.branch,
+          });
+          return AsyncResult.success({
+            worktree: {
+              path: result.value.worktreePath,
+              refName: result.value.branch,
+            },
+          });
+        },
+        { changesThreadBranch: true, requiresSourceControlWrite: false },
+      );
+    }
+    if (trimmedBase.length === 0 || sanitizedBranch.length === 0) return null;
     return runSelectedThreadGitMutation(
       "create_worktree",
       m(msg("Creating worktree")),
@@ -357,8 +429,8 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
           environmentId: thread.environmentId,
           input: {
             cwd: project.workspaceRoot,
-            refName: nextWorktree.baseBranch,
-            newRefName: sanitizeFeatureBranchName(nextWorktree.newBranch),
+            refName: trimmedBase,
+            newRefName: sanitizedBranch,
             path: null,
           },
         });
@@ -457,6 +529,8 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
     canWriteSourceControl,
     canChangeThreadBranch,
     canCreateFeatureBranch,
+    supportsWorktreePromotion,
+    canPromoteToWorktree,
     refreshSelectedThreadGitStatus,
     refreshSelectedThreadBranches,
     onCheckoutSelectedThreadBranch,

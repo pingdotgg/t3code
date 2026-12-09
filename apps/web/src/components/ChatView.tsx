@@ -84,7 +84,13 @@ import { useUsageLimitsPanel } from "./chat/useUsageLimitsPanel";
 import { useWorktreeSetup } from "./chat/useWorktreeSetup";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
-import { canMoveThreadWorkspaceAtom } from "../state/threadWorkspace";
+import { isThreadIdleForWorktreePromotion } from "@t3tools/client-runtime/state/models";
+import {
+  canMoveThreadWorkspaceAtom,
+  canPromoteThreadToWorktreeAtom,
+  isPromotingThreadToWorktreeAtom,
+  promoteThreadToWorktree,
+} from "../state/threadWorkspace";
 import { MissingWorkspaceWarning } from "./chat/ThreadWorkspaceDialog";
 import { ChatBannerLane } from "./chat/ChatBannerLane";
 import * as Schema from "effect/Schema";
@@ -2662,6 +2668,25 @@ export default function ChatView(props: ChatViewProps) {
     isGitRepo,
     tracksGitRepositories: worktreeRepositoryChoices.tracksGitRepositories,
   });
+  const serverCanPromoteToWorktree =
+    useAtomValue(canPromoteThreadToWorktreeAtom(environmentId)) === true;
+  const isPromotingToWorktree =
+    useAtomValue(isPromotingThreadToWorktreeAtom(routeThreadKey)) === true;
+  const canPromoteActiveThreadToWorktree =
+    isServerThread &&
+    envLocked &&
+    activeProject?.archivedAt == null &&
+    serverCanPromoteToWorktree &&
+    workspaceModesOffered &&
+    !isSendBusy &&
+    !isPreparingWorktree &&
+    serverThread !== null &&
+    isThreadIdleForWorktreePromotion(serverThread);
+  const handlePromoteToWorktree = () => {
+    if (!canPromoteActiveThreadToWorktree || serverThread === null) return;
+    void promoteThreadToWorktree(scopeThreadRef(serverThread.environmentId, serverThread.id));
+  };
+  const handlePromoteToWorktreeStable = useStableCallback(handlePromoteToWorktree);
   const rememberedWorktreeRepositories = useRememberedWorktreeRepositories(activeProject ?? null);
   const sendEnvMode = resolveSendEnvMode({
     requestedEnvMode: envMode,
@@ -4458,6 +4483,10 @@ export default function ChatView(props: ChatViewProps) {
                                   showBranchControls={isGitRepo}
                                   {...(routeKind === "draft" && draftId ? { draftId } : {})}
                                   onEnvModeChange={onEnvModeChangeStable}
+                                  {...(canPromoteActiveThreadToWorktree
+                                    ? { onPromoteToWorktree: handlePromoteToWorktreeStable }
+                                    : {})}
+                                  isPromotingToWorktree={isPromotingToWorktree}
                                   startFromOrigin={startFromOrigin}
                                   onStartFromOriginChange={onStartFromOriginChange}
                                   envMode={envMode}
@@ -4595,6 +4624,10 @@ export default function ChatView(props: ChatViewProps) {
                     ? { onEnvironmentChange: onEnvironmentChangeStable }
                     : {})}
                   onEnvModeChange={onEnvModeChangeStable}
+                  {...(canPromoteActiveThreadToWorktree
+                    ? { onPromoteToWorktree: handlePromoteToWorktreeStable }
+                    : {})}
+                  isPromotingToWorktree={isPromotingToWorktree}
                   envMode={envMode}
                   {...(canOverrideServerThreadEnvMode
                     ? {

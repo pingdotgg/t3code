@@ -14145,5 +14145,11 @@
       "v": "v"
     },
     " % utilisé à ce stade"
-  ]
+  ],
+  "6bd4c46bc29e6252": "Déplacer vers un nouveau worktree",
+  "2c1641c58c272c52": "Facultatif (généré automatiquement)",
+  "856887db7d2d43c8": "Isoler ce fil sur une nouvelle branche de worktree",
+  "52e6b006b1dede88": "Déplacement vers un worktree",
+  "3db70727fe49e7da": "Déplacé vers un nouveau worktree",
+  "1233bc04fbbaaf15": "Échec du déplacement vers un nouveau worktree"
 }

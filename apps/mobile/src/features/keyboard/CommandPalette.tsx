@@ -21,7 +21,15 @@ import {
   threadRecentUse,
 } from "@t3tools/shared/paletteSearch";
 import { searchMatchHintLabel } from "@t3tools/shared/paletteSearchCopy";
-import { T, useGT, useMessages } from "gt-react-native";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  isThreadIdleForWorktreePromotion,
+  threadRuntimeCanArchive,
+} from "@t3tools/client-runtime/state/models";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
+import { msg, T, useGT, useMessages } from "gt-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
@@ -56,12 +64,18 @@ import { useThreadSearch } from "../../state/queries";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { useCanShareWithGuest } from "../threads/useCanShareWithGuest";
 import { useCanMoveThreads } from "../../state/threadHandoff";
-import { useCanMoveThreadWorkspace } from "../threads/useThreadWorkspace";
+import {
+  useCanMoveThreadWorkspace,
+  useCanPromoteThreadToWorktree,
+} from "../threads/useThreadWorkspace";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
-import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import { projectEnvironment } from "../../state/projects";
+import { useEnvironmentQuery } from "../../state/query";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { showGitActionResult } from "../../state/use-vcs-action-state";
 import { serverEnvironment } from "../../state/server";
+import { vcsEnvironment } from "../../state/vcs";
 import { useWorkspaceEnvironments } from "../../state/workspace";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -107,6 +121,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   terminal: "terminal",
   review: PullRequestGlyph.pullRequest,
   copyThreadReference: "link",
+  moveToNewWorktree: "square.split.2x1",
 };
 
 function itemIcon(item: CommandPaletteItem): AppSymbolName {
@@ -239,6 +254,7 @@ export function CommandPalette(props: {
 }) {
   const navigation = useNavigation();
   const gt = useGT();
+  const m = useMessages();
   const selectTab = useSelectWorkspaceTab();
   const { themeVariables } = useAppearancePreferences();
   const selectDetail = useSelectWorkspaceDetail();
@@ -309,6 +325,42 @@ export function CommandPalette(props: {
   const canShareWithGuest = useCanShareWithGuest(activeThreadRef?.environmentId ?? null);
   const canMoveThreads = useCanMoveThreads(activeThreadRef?.environmentId ?? null);
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
+  const canPromoteWorktreeInEnvironment = useCanPromoteThreadToWorktree(
+    activeThreadRef?.environmentId ?? null,
+  );
+  const promoteThreadToWorktree = useAtomCommand(projectEnvironment.promoteThreadToWorktree, {
+    reportFailure: false,
+  });
+  const activeThreadProject = activeThread
+    ? (projects.find(
+        (project) =>
+          project.environmentId === activeThread.environmentId &&
+          project.id === activeThread.projectId,
+      ) ?? null)
+    : null;
+  const activeThreadEligibleForWorktree =
+    canPromoteWorktreeInEnvironment &&
+    activeThread != null &&
+    activeThreadProject !== null &&
+    !isScratchProject(
+      activeThreadProject,
+      serverConfigs.get(activeThreadProject.environmentId)?.scratchWorkspaceRoot,
+    ) &&
+    activeThreadProject.archivedAt == null &&
+    isThreadIdleForWorktreePromotion(activeThread);
+  const activeThreadVcsStatus = useEnvironmentQuery(
+    activeThreadEligibleForWorktree && activeThread != null && activeThreadProject !== null
+      ? vcsEnvironment.status({
+          environmentId: activeThread.environmentId,
+          input: { cwd: activeThreadProject.workspaceRoot },
+        })
+      : null,
+  );
+  const canPromoteWorktree =
+    activeThreadEligibleForWorktree &&
+    activeThreadProject !== null &&
+    (activeThreadVcsStatus.data?.isRepo === true ||
+      (activeThreadProject.trackedFolders?.length ?? 0) > 0);
   const contentMatchByKey = useMemo(
     () =>
       new Map(
@@ -461,6 +513,48 @@ export function CommandPalette(props: {
           run: () => navigation.navigate("ThreadGuestShare", activeThreadRef),
         });
       }
+      if (canPromoteWorktree && activeThread != null) {
+        const targetThread = activeThread;
+        const targetThreadRef = activeThreadRef;
+        actions.push({
+          key: "moveToNewWorktree",
+          kind: "action",
+          title: gt`Move to new worktree`,
+          searchTerms: [
+            "move",
+            "worktree",
+            "branch",
+            "isolate",
+            "checkout",
+            "workspace",
+            "promote",
+          ],
+          run: () => {
+            void promoteThreadToWorktree({
+              environmentId: targetThread.environmentId,
+              input: { threadId: targetThread.id },
+            }).then((result) => {
+              if (AsyncResult.isSuccess(result)) {
+                showGitActionResult({
+                  threadRef: targetThreadRef,
+                  type: "success",
+                  title: m(msg("Moved to new worktree")),
+                  description: result.value.branch,
+                });
+                return;
+              }
+              showGitActionResult({
+                threadRef: targetThreadRef,
+                type: "error",
+                title: m(msg("Failed to move to new worktree")),
+                description:
+                  errorDisplayMessage(Cause.squash(result.cause), m) ??
+                  m(msg("An error occurred.")),
+              });
+            });
+          },
+        });
+      }
       if (
         canMoveWorkspace &&
         activeThread != null &&
@@ -559,7 +653,10 @@ export function CommandPalette(props: {
     canShareWithGuest,
     canMoveThreads,
     canMoveWorkspace,
+    canPromoteWorktree,
+    m,
     navigation,
+    promoteThreadToWorktree,
     projects,
     sidebarOrderedProjects,
     runCommand,

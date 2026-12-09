@@ -15187,5 +15187,11 @@
       "v": "v"
     },
     "% wykorzystano do tej pory"
-  ]
+  ],
+  "6bd4c46bc29e6252": "Przenieś do nowego worktree",
+  "2c1641c58c272c52": "Opcjonalnie (generowane automatycznie)",
+  "856887db7d2d43c8": "Odizoluj ten wątek na nowej gałęzi worktree",
+  "52e6b006b1dede88": "Przenoszenie do worktree",
+  "3db70727fe49e7da": "Przeniesiono do nowego worktree",
+  "1233bc04fbbaaf15": "Nie udało się przenieść do nowego worktree"
 }

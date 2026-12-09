@@ -103,6 +103,7 @@ import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ThreadWorkspaceService from "../project/ThreadWorkspaceService.ts";
+import * as ThreadWorktreePromotionService from "../project/ThreadWorktreePromotionService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -11391,6 +11392,7 @@ const layerScratchPromotionTest = ThreadWorkspaceService.layer.pipe(
       namedProjectsRoot: "/projects",
     }),
   ),
+  Layer.provide(Layer.mock(ThreadWorktreePromotionService.ThreadWorktreePromotionService)({})),
   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   Layer.provideMerge(layerProjectDeletionTest),
 );
@@ -11713,6 +11715,47 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       assert.equal((yield* root).workspaceRoot, replacement);
       assert.isUndefined(yield* session);
     }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "rejects promoteToWorktree for scratch threads and enforces expectedIdle atomically",
+    () =>
+      Effect.gen(function* () {
+        const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const { folder, createThread } = yield* setup("promote-worktree-guard");
+        const scratchThreadId = yield* createThread("scratch", `${folder}/scratch`);
+
+        const scratchError = yield* workspace
+          .promoteToWorktree({ threadId: scratchThreadId })
+          .pipe(Effect.flip);
+        assert.match(scratchError.message, /No project threads cannot be moved to a worktree/);
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("promote-worktree-guard-msg"),
+          threadId: scratchThreadId,
+          messageId: MessageId.make("promote-worktree-guard-msg-1"),
+          text: "Still working",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const busyError = yield* orchestrator
+          .dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("promote-worktree-guard-update"),
+            threadId: scratchThreadId,
+            branch: "t3/12345678",
+            worktreePath: "/tmp/other-worktree",
+            expectedWorktreePath: `${folder}/scratch`,
+            expectedIdle: true,
+          })
+          .pipe(Effect.flip);
+        assert.match(String(busyError.cause), /Finish or stop the thread's current work/);
+      }),
   );
 });
 
