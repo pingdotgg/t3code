@@ -1,4 +1,5 @@
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -20,6 +21,10 @@ const isCodexAppServerError = Schema.is(CodexError.CodexAppServerError);
 const MAX_BUFFERED_RAW_MESSAGES = 32;
 // Bound JSONL lines before joining and parsing; the LF delimiter is excluded.
 const MAX_INCOMING_MESSAGE_BYTES = 128 * 1024 * 1024;
+// A shared app-server serves many threads, so isolated non-protocol stdout lines are skipped.
+// Only a sustained run of them (nothing valid in between) means the stream is not JSONL.
+const MAX_CONSECUTIVE_MALFORMED_LINES = 16;
+const MALFORMED_LINE_WARNING_INTERVAL_MILLIS = 5_000;
 const EXIT_STATUS_GRACE = "250 millis";
 
 export interface CodexAppServerProtocolLogEvent {
@@ -46,6 +51,8 @@ export interface CodexAppServerPatchedProtocolOptions {
   readonly logOutgoing?: boolean;
   // Test override; production uses MAX_INCOMING_MESSAGE_BYTES.
   readonly maxIncomingMessageBytes?: number;
+  // Test override; production uses MAX_CONSECUTIVE_MALFORMED_LINES.
+  readonly maxConsecutiveMalformedLines?: number;
   readonly logger?: (event: CodexAppServerProtocolLogEvent) => Effect.Effect<void, never>;
   readonly onNotification?: (
     notification: CodexAppServerIncomingNotification,
@@ -172,8 +179,15 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
     const pending = yield* Ref.make(new Map<string, CodexAppServerPendingRequest>());
     const nextRequestId = yield* Ref.make(1);
     const maxIncomingMessageBytes = options.maxIncomingMessageBytes ?? MAX_INCOMING_MESSAGE_BYTES;
+    const maxConsecutiveMalformedLines =
+      options.maxConsecutiveMalformedLines ?? MAX_CONSECUTIVE_MALFORMED_LINES;
     const remainder: Array<string> = [];
     let remainderBytes = 0;
+    // Only the single stdout reader fiber touches this state.
+    let consecutiveMalformedLines = 0;
+    let totalMalformedLines = 0;
+    let lastMalformedWarningAt: number | undefined;
+    let suppressedMalformedWarnings = 0;
     const terminationHandled = yield* Ref.make(false);
     const terminationFailure = yield* Ref.make(Option.none<CodexError.CodexAppServerError>());
     const terminationSignal = yield* Deferred.make<void>();
@@ -414,40 +428,110 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
       return yield* CodexError.CodexAppServerProtocolParseError.fromUnroutableMessage(message);
     });
 
-    const handleLine = (line: string): Effect.Effect<void, CodexError.CodexAppServerError> => {
+    const isRoutableMessage = (message: unknown) =>
+      isIncomingRequest(message) || isIncomingNotification(message) || isIncomingResponse(message);
+
+    // Never log the line itself: stray stdout can carry tokens, paths or prompts.
+    const skipMalformedLine = Effect.fnUntraced(function* (
+      byteLength: number,
+      reason: "invalid-json" | "unroutable",
+      error: CodexError.CodexAppServerProtocolParseError,
+      mode: { readonly counted: boolean },
+    ) {
+      yield* logProtocol({
+        direction: "incoming",
+        stage: "decode_failed",
+        payload: {
+          operation: error.operation,
+          reason,
+          byteLength,
+          ...(error.method === undefined ? {} : { method: error.method }),
+          ...(error.requestId === undefined ? {} : { requestId: error.requestId }),
+          ...(error.issueCount === undefined ? {} : { issueCount: error.issueCount }),
+          ...(error.issueKinds === undefined ? {} : { issueKinds: error.issueKinds }),
+          ...(error.maximumPathDepth === undefined
+            ? {}
+            : { maximumPathDepth: error.maximumPathDepth }),
+        },
+      });
+      if (mode.counted) {
+        consecutiveMalformedLines += 1;
+        totalMalformedLines += 1;
+      }
+      const now = yield* Clock.currentTimeMillis;
+      if (
+        lastMalformedWarningAt === undefined ||
+        now - lastMalformedWarningAt >= MALFORMED_LINE_WARNING_INTERVAL_MILLIS
+      ) {
+        const suppressed = suppressedMalformedWarnings;
+        lastMalformedWarningAt = now;
+        suppressedMalformedWarnings = 0;
+        yield* Effect.logWarning("Skipping malformed Codex App Server stdout line").pipe(
+          Effect.annotateLogs({
+            reason,
+            byteLength,
+            consecutiveMalformedLines,
+            totalMalformedLines,
+            suppressedWarnings: suppressed,
+          }),
+        );
+      } else {
+        suppressedMalformedWarnings += 1;
+      }
+      if (mode.counted && consecutiveMalformedLines > maxConsecutiveMalformedLines) {
+        return yield* new CodexError.CodexAppServerTransportError({
+          operation: "read-input-stream",
+          cause: new Error(
+            `Codex App Server stdout produced more than ${maxConsecutiveMalformedLines} consecutive malformed lines (${totalMalformedLines} skipped in total).`,
+          ),
+        });
+      }
+    });
+
+    // A newline-terminated line that is not a JSON-RPC message is skipped; the process may
+    // have printed it outside the protocol. With `eof`, the line is a trailing fragment from
+    // a process that stopped mid-write, which must not mask the exit status.
+    const handleLine = (
+      line: string,
+      mode: { readonly eof: boolean } = { eof: false },
+    ): Effect.Effect<void, CodexError.CodexAppServerError> => {
       if (line.trim().length === 0) {
         return Effect.void;
       }
+      const skip = (
+        reason: "invalid-json" | "unroutable",
+        error: CodexError.CodexAppServerProtocolParseError,
+      ) =>
+        skipMalformedLine(Buffer.byteLength(line, "utf8"), reason, error, { counted: !mode.eof });
       return logProtocol({
         direction: "incoming",
         stage: "raw",
         payload: line,
       }).pipe(
-        Effect.flatMap(() => decodeWireMessage(line)),
-        Effect.tap((decoded) =>
-          logProtocol({
-            direction: "incoming",
-            stage: "decoded",
-            payload: decoded,
-          }),
+        Effect.flatMap(() =>
+          decodeWireMessage(line).pipe(
+            Effect.matchEffect({
+              onFailure: (error) => skip("invalid-json", error),
+              onSuccess: (decoded) =>
+                logProtocol({
+                  direction: "incoming",
+                  stage: "decoded",
+                  payload: decoded,
+                }).pipe(
+                  Effect.flatMap(() => {
+                    if (!isRoutableMessage(decoded)) {
+                      return skip(
+                        "unroutable",
+                        CodexError.CodexAppServerProtocolParseError.fromUnroutableMessage(decoded),
+                      );
+                    }
+                    consecutiveMalformedLines = 0;
+                    return routeMessage(decoded);
+                  }),
+                ),
+            }),
+          ),
         ),
-        Effect.tapErrorTag("CodexAppServerProtocolParseError", (error) =>
-          logProtocol({
-            direction: "incoming",
-            stage: "decode_failed",
-            payload: {
-              operation: error.operation,
-              ...(error.method === undefined ? {} : { method: error.method }),
-              ...(error.requestId === undefined ? {} : { requestId: error.requestId }),
-              ...(error.issueCount === undefined ? {} : { issueCount: error.issueCount }),
-              ...(error.issueKinds === undefined ? {} : { issueKinds: error.issueKinds }),
-              ...(error.maximumPathDepth === undefined
-                ? {}
-                : { maximumPathDepth: error.maximumPathDepth }),
-            },
-          }),
-        ),
-        Effect.flatMap(routeMessage),
       );
     };
 
@@ -490,7 +574,7 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
             remainder.length = 0;
             return line;
           }).pipe(
-            Effect.flatMap(handleLine),
+            Effect.flatMap((line) => handleLine(line, { eof: true })),
             Effect.matchEffect({
               onFailure: (error) => handleTermination(() => Effect.succeed(error)),
               onSuccess: () =>

@@ -1,3 +1,4 @@
+import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -619,6 +620,246 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
         }),
       );
       assert.strictEqual(failure, exitError);
+    }),
+  );
+
+  const secret = "stdout-secret-sentinel";
+
+  const captureWarnings = (warnings: Array<string>) =>
+    Logger.layer([
+      Logger.make(({ logLevel, message, fiber }) => {
+        if (logLevel === "Warn") {
+          warnings.push(
+            `${String([message].flat())} ${JSON.stringify(fiber.getRef(References.CurrentLogAnnotations))}`,
+          );
+        }
+      }),
+    ]);
+
+  const offerText = (input: Queue.Queue<Uint8Array, Cause.Done<void>>, text: string) =>
+    Queue.offer(input, encoder.encode(text));
+
+  const fail = (message: string) => () => assert.fail(message);
+
+  it.effect("skips isolated garbage lines and keeps serving every thread", () =>
+    Effect.gen(function* () {
+      const { stdio, input, output } = yield* makeInMemoryStdio();
+      const warnings: Array<string> = [];
+      const received = yield* Queue.unbounded<CodexProtocol.CodexAppServerIncomingNotification>();
+      const terminations: Array<CodexError.CodexAppServerError> = [];
+      const transport = yield* CodexProtocol.makeCodexAppServerPatchedProtocol({
+        stdio,
+        onNotification: (notification) => Queue.offer(received, notification),
+        onTermination: (error) => Effect.sync(() => void terminations.push(error)),
+      }).pipe(Effect.provide(captureWarnings(warnings)));
+
+      const first = yield* transport.request("thread/read", {}).pipe(Effect.forkScoped);
+      const second = yield* transport.request("thread/list", {}).pipe(Effect.forkScoped);
+      yield* Queue.take(output);
+      yield* Queue.take(output);
+
+      yield* offerText(
+        input,
+        [
+          `warning: ${secret} plugin loaded`,
+          "42",
+          "null",
+          `{"unrelated":"${secret}"}`,
+          `{"method":"x/truncated","params":{"token":"${secret}`,
+          '{"id":1,"result":{"thread":"a"}}',
+          '{"method":"x/progress","params":{"value":1}}',
+          `not json ${secret}`,
+          '{"id":2,"result":{"thread":"b"}}',
+          "",
+        ].join("\n"),
+      );
+
+      assert.deepEqual(yield* Fiber.join(first), { thread: "a" });
+      assert.deepEqual(yield* Fiber.join(second), { thread: "b" });
+      assert.deepEqual(yield* Queue.take(received), {
+        method: "x/progress",
+        params: { value: 1 },
+      });
+      assert.deepEqual(terminations, []);
+
+      // Warnings are rate limited and never carry the offending line.
+      assert.lengthOf(warnings, 1);
+      assert.include(warnings[0], "Skipping malformed Codex App Server stdout line");
+      assert.include(warnings[0], '"byteLength"');
+      assert.notInclude(warnings.join(), secret);
+
+      // The transport keeps working for new requests afterwards.
+      const third = yield* transport.request("thread/read", {}).pipe(Effect.forkScoped);
+      yield* Queue.take(output);
+      yield* offerText(input, '{"id":3,"result":"ok"}\n');
+      assert.equal(yield* Fiber.join(third), "ok");
+    }),
+  );
+
+  it.effect("logs each skipped line only once per rate-limit window", () =>
+    Effect.gen(function* () {
+      const { stdio, input } = yield* makeInMemoryStdio();
+      const warnings: Array<string> = [];
+      const received = yield* Queue.unbounded<CodexProtocol.CodexAppServerIncomingNotification>();
+      yield* CodexProtocol.makeCodexAppServerPatchedProtocol({
+        stdio,
+        onNotification: (notification) => Queue.offer(received, notification),
+      }).pipe(Effect.provide(captureWarnings(warnings)));
+
+      yield* offerText(input, 'junk\njunk\njunk\n{"method":"x/a"}\n');
+      yield* Queue.take(received);
+      assert.lengthOf(warnings, 1);
+
+      yield* TestClock.adjust("5 seconds");
+      yield* offerText(input, 'junk\n{"method":"x/b"}\n');
+      yield* Queue.take(received);
+      assert.lengthOf(warnings, 2);
+      assert.include(warnings[1], '"suppressedWarnings":2');
+      assert.include(warnings[1], '"totalMalformedLines":4');
+    }),
+  );
+
+  it.effect("terminates cleanly once consecutive malformed lines exceed the breaker", () =>
+    Effect.gen(function* () {
+      const { stdio, input, output } = yield* makeInMemoryStdio();
+      const termination = yield* Deferred.make<CodexError.CodexAppServerError>();
+      const transport = yield* CodexProtocol.makeCodexAppServerPatchedProtocol({
+        stdio,
+        maxConsecutiveMalformedLines: 3,
+        onTermination: (error) => Deferred.succeed(termination, error).pipe(Effect.asVoid),
+      });
+      const pending = yield* transport.request("thread/read", {}).pipe(Effect.forkScoped);
+      yield* Queue.take(output);
+
+      yield* offerText(input, `a ${secret}\nb\nc\n`);
+      yield* TestClock.adjust("1 millis");
+      assert.isFalse(yield* Deferred.isDone(termination));
+      assert.isUndefined(pending.pollUnsafe());
+
+      yield* offerText(input, "d\n");
+      const error = yield* Deferred.await(termination);
+      assert.instanceOf(error, CodexError.CodexAppServerTransportError);
+      assert.equal(error.operation, "read-input-stream");
+      assert.include(String(error.cause), "more than 3 consecutive malformed lines");
+      assert.notInclude(String(error.cause), secret);
+      const failure = yield* Fiber.join(pending).pipe(
+        Effect.match({ onFailure: (e) => e, onSuccess: fail("Expected the request to fail") }),
+      );
+      assert.strictEqual(failure, error);
+      const later = yield* transport
+        .request("thread/read", {})
+        .pipe(
+          Effect.match({ onFailure: (e) => e, onSuccess: fail("Expected the request to fail") }),
+        );
+      assert.strictEqual(later, error);
+    }),
+  );
+
+  it.effect("resets the breaker whenever a valid message arrives", () =>
+    Effect.gen(function* () {
+      const { stdio, input } = yield* makeInMemoryStdio();
+      const termination = yield* Deferred.make<CodexError.CodexAppServerError>();
+      const received = yield* Queue.unbounded<CodexProtocol.CodexAppServerIncomingNotification>();
+      yield* CodexProtocol.makeCodexAppServerPatchedProtocol({
+        stdio,
+        maxConsecutiveMalformedLines: 3,
+        onNotification: (notification) => Queue.offer(received, notification),
+        onTermination: (error) => Deferred.succeed(termination, error).pipe(Effect.asVoid),
+      });
+
+      // Blank lines neither count nor reset; valid messages reset.
+      for (const label of ["one", "two", "three"]) {
+        yield* offerText(input, `a\n\nb\n c \n{"method":"x/${label}"}\n`);
+        assert.deepEqual(yield* Queue.take(received), { method: `x/${label}` });
+      }
+      assert.isFalse(yield* Deferred.isDone(termination));
+
+      yield* offerText(input, "a\nb\nc\nd\n");
+      assert.instanceOf(
+        yield* Deferred.await(termination),
+        CodexError.CodexAppServerTransportError,
+      );
+    }),
+  );
+
+  it.effect("keeps an oversized line fatal even among skippable garbage", () =>
+    Effect.gen(function* () {
+      const { stdio, input, output } = yield* makeInMemoryStdio();
+      const termination = yield* Deferred.make<CodexError.CodexAppServerError>();
+      const transport = yield* CodexProtocol.makeCodexAppServerPatchedProtocol({
+        stdio,
+        maxIncomingMessageBytes: 32,
+        onTermination: (error) => Deferred.succeed(termination, error).pipe(Effect.asVoid),
+      });
+      const pending = yield* transport.request("thread/read", {}).pipe(Effect.forkScoped);
+      yield* Queue.take(output);
+
+      yield* offerText(input, `short garbage\n${"x".repeat(33)}\n`);
+      const error = yield* Deferred.await(termination);
+      assert.instanceOf(error, CodexError.CodexAppServerTransportError);
+      assert.equal(error.operation, "read-input-stream");
+      assert.include(String(error.cause), "exceeded 32 bytes");
+      const failure = yield* Fiber.join(pending).pipe(
+        Effect.match({ onFailure: (e) => e, onSuccess: fail("Expected the request to fail") }),
+      );
+      assert.strictEqual(failure, error);
+    }),
+  );
+
+  it.effect("reports the process exit when it dies mid-line", () =>
+    Effect.gen(function* () {
+      const { stdio, input, output } = yield* makeInMemoryStdio();
+      const exitError = new CodexError.CodexAppServerProcessExitedError({
+        code: 137,
+        pid: 321,
+        stderr: "killed",
+      });
+      const received = yield* Queue.unbounded<CodexProtocol.CodexAppServerIncomingNotification>();
+      const termination = yield* Deferred.make<CodexError.CodexAppServerError>();
+      const transport = yield* CodexProtocol.makeCodexAppServerPatchedProtocol({
+        stdio,
+        terminationError: Effect.succeed(exitError),
+        onNotification: (notification) => Queue.offer(received, notification),
+        onTermination: (error) => Deferred.succeed(termination, error).pipe(Effect.asVoid),
+      });
+      const pending = yield* transport.request("thread/read", {}).pipe(Effect.forkScoped);
+      yield* Queue.take(output);
+
+      yield* offerText(input, `{"method":"x/before"}\n{"method":"x/cut","params":{"te`);
+      yield* Queue.end(input);
+
+      assert.strictEqual(yield* Deferred.await(termination), exitError);
+      assert.deepEqual(yield* Queue.take(received), { method: "x/before" });
+      const failure = yield* Fiber.join(pending).pipe(
+        Effect.match({ onFailure: (e) => e, onSuccess: fail("Expected the request to fail") }),
+      );
+      assert.strictEqual(failure, exitError);
+    }),
+  );
+
+  it.effect("reports a clean input end, not a parse error, when stdout closes mid-line", () =>
+    Effect.gen(function* () {
+      const { stdio, input, output } = yield* makeInMemoryStdio();
+      const termination = yield* Deferred.make<CodexError.CodexAppServerError>();
+      const transport = yield* CodexProtocol.makeCodexAppServerPatchedProtocol({
+        stdio,
+        maxConsecutiveMalformedLines: 0,
+        onTermination: (error) => Deferred.succeed(termination, error).pipe(Effect.asVoid),
+      });
+      const pending = yield* transport.request("thread/read", {}).pipe(Effect.forkScoped);
+      yield* Queue.take(output);
+
+      yield* offerText(input, '{"id":1,"resu');
+      yield* Queue.end(input);
+
+      assert.instanceOf(
+        yield* Deferred.await(termination),
+        CodexError.CodexAppServerInputStreamEndedError,
+      );
+      const failure = yield* Fiber.join(pending).pipe(
+        Effect.match({ onFailure: (e) => e, onSuccess: fail("Expected the request to fail") }),
+      );
+      assert.instanceOf(failure, CodexError.CodexAppServerInputStreamEndedError);
     }),
   );
 });
