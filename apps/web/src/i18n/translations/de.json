@@ -24507,5 +24507,10 @@
   "fdce7a834dd0dc4e": "In eigenem Fenster öffnen",
   "3c308ae0ad70a2b1": "Klicke mit der rechten Maustaste auf einen Thread, um ihn in einem eigenen Fenster zu öffnen.",
   "d5955ff43dc976f4": "Thread-Pop-out-Fenster",
-  "0419a86dcbff1088": "beta popout ablösen schwebend eigenständig thread fenster"
+  "0419a86dcbff1088": "beta popout ablösen schwebend eigenständig thread fenster",
+  "e777e0b0e69bb860": "Die Zwischenablage-API ist beim Kopieren der Fehlerdetails nicht verfügbar.",
+  "1494573bb6221920": "Fehlerdetails konnten nicht in die Zwischenablage kopiert werden.",
+  "b98c20b1d8015a9d": "Details ausblenden",
+  "5faa5776ef150126": "Details anzeigen",
+  "fd29c2a4d0837103": "Fehler kopieren"
 }

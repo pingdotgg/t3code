@@ -24091,5 +24091,10 @@
   "fdce7a834dd0dc4e": "Pop out into window",
   "3c308ae0ad70a2b1": "Right-click a thread to open it in its own window.",
   "d5955ff43dc976f4": "Thread pop-out windows",
-  "0419a86dcbff1088": "beta popout pop out detach floating standalone thread window"
+  "0419a86dcbff1088": "beta popout pop out detach floating standalone thread window",
+  "e777e0b0e69bb860": "Clipboard API is unavailable while copying error details.",
+  "1494573bb6221920": "Failed to copy error details to the clipboard.",
+  "b98c20b1d8015a9d": "Hide details",
+  "5faa5776ef150126": "Show details",
+  "fd29c2a4d0837103": "Copy error"
 }

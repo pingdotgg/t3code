@@ -24434,5 +24434,10 @@
   "fdce7a834dd0dc4e": "Abrir en ventana independiente",
   "3c308ae0ad70a2b1": "Haz clic derecho en un hilo para abrirlo en su propia ventana.",
   "d5955ff43dc976f4": "Ventanas emergentes de hilos",
-  "0419a86dcbff1088": "beta popout emergente separar flotante independiente hilo ventana"
+  "0419a86dcbff1088": "beta popout emergente separar flotante independiente hilo ventana",
+  "e777e0b0e69bb860": "La API del portapapeles no está disponible al copiar los detalles del error.",
+  "1494573bb6221920": "No se pudieron copiar los detalles del error al portapapeles.",
+  "b98c20b1d8015a9d": "Ocultar detalles",
+  "5faa5776ef150126": "Mostrar detalles",
+  "fd29c2a4d0837103": "Copiar error"
 }

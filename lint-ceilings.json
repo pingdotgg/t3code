@@ -561,7 +561,7 @@
     "apps/web/src/components/chat/TimelineAssistantRows.tsx": 2,
     "apps/web/src/components/chat/TimelineMinimap.tsx": 2,
     "apps/web/src/components/chat/TimelineUserMessageRow.tsx": 1,
-    "apps/web/src/components/chat/TimelineWorkEntryRow.tsx": 5,
+    "apps/web/src/components/chat/TimelineWorkEntryRow.tsx": 4,
     "apps/web/src/components/chat/UserMessageContextChips.tsx": 9,
     "apps/web/src/components/chat/V2ItemInspector.tsx": 2,
     "apps/web/src/components/chat/V2LifecycleRow.tsx": 1,

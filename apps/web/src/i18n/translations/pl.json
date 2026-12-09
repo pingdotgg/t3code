@@ -26122,5 +26122,10 @@
   "fdce7a834dd0dc4e": "Otwórz w osobnym oknie",
   "3c308ae0ad70a2b1": "Kliknij wątek prawym przyciskiem myszy, aby otworzyć go w osobnym oknie.",
   "d5955ff43dc976f4": "Osobne okna wątków",
-  "0419a86dcbff1088": "beta popout odłącz pływające osobne wątek okno"
+  "0419a86dcbff1088": "beta popout odłącz pływające osobne wątek okno",
+  "e777e0b0e69bb860": "API schowka jest niedostępne podczas kopiowania szczegółów błędu.",
+  "1494573bb6221920": "Nie udało się skopiować szczegółów błędu do schowka.",
+  "b98c20b1d8015a9d": "Ukryj szczegóły",
+  "5faa5776ef150126": "Pokaż szczegóły",
+  "fd29c2a4d0837103": "Kopiuj błąd"
 }

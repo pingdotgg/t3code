@@ -23,6 +23,8 @@ import { useLayoutPane, useLayoutPaneFocusedRef } from "../../layout/layoutPaneC
 import { subscribeDocumentReturn } from "../../lib/documentActivity";
 import { AudioPreviewUnmountContext } from "../files/AudioPreview";
 import { WORKING_BAR_CLASS_NAME, WorkFoldToggle, WorkingBarChip } from "./TimelineRowParts";
+import { ReadableErrorBody } from "./ReadableErrorBody";
+import { parseReadableError } from "@t3tools/client-runtime/work-log/presentation";
 import {
   AssistantMetaTimelineRow,
   AssistantTimelineRow,
@@ -53,6 +55,7 @@ import {
   WorkGroupToggleTimelineRow,
   WorkingTimelineRow,
 } from "./TimelineWorkGroupRows";
+import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
 import {
   useIncrementalTimelineRows,
   useStableHandoffRuns,
@@ -2524,7 +2527,8 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
                       row.kind === "attempt-fold" ||
                       row.kind === "html-render" ||
                       row.kind === "sent-message" ||
-                      row.kind === "mcp-app"
+                      row.kind === "mcp-app" ||
+                      row.kind === "viewed-images"
                     ? "pb-2"
                     : "pb-4",
         (row.kind === "message" && row.message.role === "assistant") ||
@@ -2590,6 +2594,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       {row.kind === "proposed-plan" ? <ProposedPlanTimelineRow row={row} /> : null}
       {row.kind === "html-render" ? <HtmlRenderTimelineRow row={row} /> : null}
       {row.kind === "sent-message" ? <SentMessageTimelineRow row={row} /> : null}
+      {row.kind === "viewed-images" ? <ViewedImagesTimelineRow row={row} /> : null}
       {row.kind === "mcp-app" ? <McpAppTimelineRow row={row} /> : null}
       {row.kind === "working" ? <WorkingTimelineRow row={row} /> : null}
       {row.kind === "worktree-setup" ? <WorktreeSetupTimelineRow row={row} /> : null}
@@ -2818,9 +2823,7 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
           timestampFormat={ctx.timestampFormat}
         />
       ) : failureMessage ? (
-        <p className="whitespace-pre-wrap break-words px-1 pt-2 text-body text-muted-foreground">
-          {failureMessage}
-        </p>
+        <ReadableErrorBody message={failureMessage} className="px-1 pt-2" />
       ) : null}
     </div>
   );
@@ -2873,9 +2876,10 @@ function TurnFoldRetryNotice({
   const nowMs = Date.parse(`${nowMinute}:00Z`);
   const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
   const resetTime = formatUpcomingTimestamp(resetAt, timestampFormat, nowMs, timeZone, messages);
+  const summary = message ? parseReadableError(message).summary : null;
   return (
-    <p className="whitespace-pre-wrap break-words px-1 pt-2 text-body text-muted-foreground">
-      {message ? `${message} ` : ""}
+    <p className="whitespace-pre-wrap break-words px-1 pt-2 text-body text-foreground select-text">
+      {summary ? `${summary} ` : ""}
       <T>
         Retry after <Var>{resetTime}</Var> (<Var>{timeZone}</Var>).
       </T>
