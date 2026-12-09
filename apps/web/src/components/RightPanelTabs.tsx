@@ -125,7 +125,10 @@ import { previewBridge } from "./preview/previewBridge";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { preventThumbButtonFocus, takeThumbButtonNavigation } from "./preview/thumbButtons";
 import { PierreEntryIcon } from "./chat/PierreEntryIcon";
-import { resolvePullRequestState } from "./pullRequest/pullRequestPresentation";
+import {
+  resolvePullRequestState,
+  usePullRequestAutoMergeLabel,
+} from "./pullRequest/pullRequestPresentation";
 import { resolvePullRequestReferenceHost } from "./pullRequest/pullRequestDetail.logic";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
@@ -965,6 +968,8 @@ function PullRequestSurfaceIcon({
     { restoreDetail: true },
   );
   const status = summary ?? seed ?? null;
+  const autoMerge = summary?.autoMergeEnabled !== undefined ? summary : linkedSnapshot;
+  const autoMergeLabel = usePullRequestAutoMergeLabel(autoMerge?.autoMergeMethod);
   if (status === null) {
     return <PullRequestGlyph.pullRequest className="size-3 shrink-0 text-muted-foreground" />;
   }
@@ -972,6 +977,16 @@ function PullRequestSurfaceIcon({
     state: status.state,
     isDraft: status.isDraft ?? seed?.isDraft ?? false,
   });
+  // Armed auto-merge takes the state icon's place: a corner dot already means "needs input" here.
+  if (status.state === "open" && autoMerge?.autoMergeEnabled === true) {
+    return (
+      <PullRequestGlyph.autoMerge
+        role="img"
+        aria-label={autoMergeLabel}
+        className="size-3 shrink-0 text-info"
+      />
+    );
+  }
   return <presentation.Icon className={cn("size-3 shrink-0", presentation.toneClassName)} />;
 }
 

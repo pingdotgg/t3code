@@ -298,7 +298,11 @@ export function useThreadGitMenu(input: {
           link.snapshot === null
             ? m(msg("Waiting for host state"))
             : truncateEnd(
-                `${m(pullRequestStatus(link.snapshot).label)} · ${link.snapshot.title}`,
+                `${
+                  link.snapshot.state === "open" && link.snapshot.autoMergeEnabled === true
+                    ? m(msg("Auto-merge pending"))
+                    : m(pullRequestStatus(link.snapshot).label)
+                } · ${link.snapshot.title}`,
                 MAX_LINKED_PR_SUBTITLE_LENGTH,
               ),
         onPress: () => {

@@ -377,6 +377,10 @@ function snapshotFieldsOf(summary: PullRequestSummary): SnapshotFields {
     ...(summary.checksState === undefined ? {} : { checksState: summary.checksState }),
     ...(summary.mergeability === undefined ? {} : { mergeability: summary.mergeability }),
     ...(summary.rebaseRequired === undefined ? {} : { rebaseRequired: summary.rebaseRequired }),
+    ...(summary.autoMergeEnabled === undefined
+      ? {}
+      : { autoMergeEnabled: summary.autoMergeEnabled }),
+    ...(summary.autoMergeMethod === undefined ? {} : { autoMergeMethod: summary.autoMergeMethod }),
   };
 }
 
@@ -426,7 +430,9 @@ function snapshotFieldsEqual(left: SnapshotFields, right: SnapshotFields): boole
     (left.reviewDecision ?? null) === (right.reviewDecision ?? null) &&
     (left.checksState ?? null) === (right.checksState ?? null) &&
     left.mergeability === right.mergeability &&
-    left.rebaseRequired === right.rebaseRequired
+    left.rebaseRequired === right.rebaseRequired &&
+    left.autoMergeEnabled === right.autoMergeEnabled &&
+    left.autoMergeMethod === right.autoMergeMethod
   );
 }
 

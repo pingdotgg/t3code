@@ -456,7 +456,7 @@ export function newestPullRequestSummary(
 
 export type ObservedPullRequestStatus = Pick<
   PullRequestSummary,
-  "state" | "isDraft" | "title" | "updatedAt"
+  "state" | "isDraft" | "title" | "updatedAt" | "autoMergeEnabled" | "autoMergeMethod"
 >;
 
 /**
@@ -479,21 +479,30 @@ export function reconcileThreadPullRequestSnapshots(
     };
     if (comparePullRequestSummaries(saved, answer) < 0) return link;
     const isDraft = answer.isDraft ?? snapshot.isDraft;
+    // A read that leaves auto-merge out keeps the saved state.
+    const reportsAutoMerge = answer.autoMergeEnabled !== undefined;
+    const autoMergeEnabled = reportsAutoMerge ? answer.autoMergeEnabled : snapshot.autoMergeEnabled;
+    const autoMergeMethod = reportsAutoMerge ? answer.autoMergeMethod : snapshot.autoMergeMethod;
     if (
       answer.state === snapshot.state &&
       isDraft === snapshot.isDraft &&
-      answer.title === snapshot.title
+      answer.title === snapshot.title &&
+      autoMergeEnabled === snapshot.autoMergeEnabled &&
+      autoMergeMethod === snapshot.autoMergeMethod
     )
       return link;
     changed = true;
+    const { autoMergeEnabled: _enabled, autoMergeMethod: _method, ...rest } = snapshot;
     return {
       ...link,
       snapshot: {
-        ...snapshot,
+        ...rest,
         state: answer.state,
         isDraft,
         title: answer.title,
         updatedAt: answer.updatedAt,
+        ...(autoMergeEnabled === undefined ? {} : { autoMergeEnabled }),
+        ...(autoMergeMethod === undefined ? {} : { autoMergeMethod }),
       },
     };
   });

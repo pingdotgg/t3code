@@ -45,10 +45,13 @@ import {
 } from "../pullRequest/pullRequestDetail.logic";
 import { PullRequestChecksPopover } from "../pullRequest/PullRequestChecksPopover";
 import {
+  isPullRequestAutoMergeArmed,
+  PullRequestAutoMergeGlyph,
   pullRequestChecksState,
   PullRequestCheckStatusIcon,
   PullRequestDiffStat,
   resolvePullRequestState,
+  usePullRequestAutoMergeLabel,
 } from "../pullRequest/pullRequestPresentation";
 import {
   usePullRequestActionRunner,
@@ -199,6 +202,8 @@ export function ThreadDetailsPrRow({
   const conflicting = isPullRequestConflicting(detail);
   const checksState = detail === null ? "none" : classifyPullRequestChecks(detail.checks);
   const checksRollup = detail === null ? null : pullRequestChecksState(detail.checks);
+  const autoMergeArmed = isPullRequestAutoMergeArmed(detail);
+  const autoMergeLabel = usePullRequestAutoMergeLabel(detail?.autoMergeMethod);
   const selectedMergeMethod = resolvePullRequestMergeMethod(
     allowedPullRequestMergeMethods(detail),
     null,
@@ -376,6 +381,12 @@ export function ThreadDetailsPrRow({
                     <div className="min-w-0 truncate text-foreground/75">
                       {describePullRequestChecks(detail.checks, m)}
                     </div>
+                  </div>
+                ) : null}
+                {autoMergeArmed ? (
+                  <div className="flex min-w-0 items-center gap-2">
+                    <PullRequestGlyph.autoMerge aria-hidden className="size-3 shrink-0 text-info" />
+                    <div className="min-w-0 truncate text-foreground/75">{autoMergeLabel}</div>
                   </div>
                 ) : null}
                 {detail.isDraft && conflicting ? (
@@ -575,7 +586,7 @@ export function ThreadDetailsPrRow({
 
   return (
     <>
-      {detail !== null && (showChecks || trailingAction !== null || watching) ? (
+      {detail !== null && (showChecks || autoMergeArmed || trailingAction !== null || watching) ? (
         <div className="pb-1.5">
           {openRow(detail.title, "row", true)}
           <div className="flex h-5 min-w-0 items-center gap-0.5 ps-9 pe-2.5 text-xs text-muted-foreground">
@@ -589,6 +600,9 @@ export function ThreadDetailsPrRow({
                 variant="count"
                 render={<ThreadDetailsControl part="meta" className="min-w-0 shrink" />}
               />
+            ) : null}
+            {autoMergeArmed ? (
+              <PullRequestAutoMergeGlyph method={detail.autoMergeMethod} className="mx-1" />
             ) : null}
             {watchControl("icon")}
             <span className="flex-1" />

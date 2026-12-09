@@ -24,6 +24,9 @@ fragment PullRequestSummaryFields on PullRequest {
       name
     }
   }
+  autoMergeRequest {
+    mergeMethod
+  }
   latestReviews(first: 20) {
     nodes {
       state

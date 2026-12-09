@@ -41,7 +41,8 @@ export type LinkedPullRequestMenuIcon =
   | "arrow.triangle.pull"
   | "arrow.triangle.merge"
   | "xmark.circle"
-  | "pencil.circle";
+  | "pencil.circle"
+  | "clock";
 
 export interface InlineLinkedPullRequestsPlan {
   readonly inline: ReadonlyArray<PullRequestListLine>;
@@ -94,7 +95,9 @@ export function linkedPullRequestMenuIcon(link: ThreadPullRequestLink): LinkedPu
   if (snapshot === null) return "arrow.triangle.pull";
   if (snapshot.state === "merged") return "arrow.triangle.merge";
   if (snapshot.state === "closed") return "xmark.circle";
-  return snapshot.isDraft ? "pencil.circle" : "arrow.triangle.pull";
+  if (snapshot.isDraft) return "pencil.circle";
+  // Armed auto-merge reads as a clock, never as the merged glyph.
+  return snapshot.autoMergeEnabled === true ? "clock" : "arrow.triangle.pull";
 }
 
 export function linkedPullRequestMenuTitle(link: ThreadPullRequestLink): string {

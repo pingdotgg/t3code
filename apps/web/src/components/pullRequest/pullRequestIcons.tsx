@@ -1,4 +1,5 @@
 import {
+  ClockIcon,
   GitMergeIcon,
   GitPullRequestArrowIcon,
   GitPullRequestClosedIcon,
@@ -18,6 +19,8 @@ export const PullRequestGlyph = {
   draft: GitPullRequestDraftIcon,
   closed: GitPullRequestClosedIcon,
   merged: GitMergeIcon,
+  /** Auto-merge armed: the host merges on its own later, so it must not read as merged. */
+  autoMerge: ClockIcon,
   conflicting: TriangleAlertIcon,
   stack: LayersIcon,
   link: Link2Icon,

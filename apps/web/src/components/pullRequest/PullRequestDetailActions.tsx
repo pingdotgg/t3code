@@ -235,7 +235,7 @@ export function PullRequestPrimaryAction({
         <SharedTooltipTrigger
           render={
             <Badge size="control" variant="info" role="img" aria-label={armedAutoMergeLabel}>
-              <PullRequestGlyph.merged aria-hidden className="size-3.5" />
+              <PullRequestGlyph.autoMerge aria-hidden className="size-3.5" />
               <span className="@max-[30rem]/pr-header:hidden">{armedAutoMergeLabel}</span>
             </Badge>
           }
@@ -327,7 +327,7 @@ export function PullRequestPrimaryAction({
         <SharedTooltipTrigger
           render={
             <Badge size="control" variant="info" role="img" aria-label={armedAutoMergeLabel}>
-              <PullRequestGlyph.merged aria-hidden className="size-3.5" />
+              <PullRequestGlyph.autoMerge aria-hidden className="size-3.5" />
               <span className="@max-[30rem]/pr-header:hidden">{armedAutoMergeLabel}</span>
             </Badge>
           }

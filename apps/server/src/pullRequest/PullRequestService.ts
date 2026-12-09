@@ -3889,6 +3889,12 @@ export const make = Effect.gen(function* () {
     changedFiles: detail.changedFiles,
     mergeability: detail.mergeability,
     ...(detail.rebaseRequired === undefined ? {} : { rebaseRequired: detail.rebaseRequired }),
+    ...(detail.autoMergeEnabled === undefined
+      ? {}
+      : {
+          autoMergeEnabled: detail.autoMergeEnabled,
+          autoMergeMethod: detail.autoMergeMethod,
+        }),
     headBranch: detail.headBranch,
     baseBranch: detail.baseBranch,
     closedAt: detail.closedAt,

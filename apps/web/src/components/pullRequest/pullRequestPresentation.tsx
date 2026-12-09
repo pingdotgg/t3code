@@ -6,6 +6,7 @@ import type {
   PullRequestChecksState,
   PullRequestLabel,
   PullRequestMergeability,
+  PullRequestMergeMethod,
   PullRequestReviewDecision,
   PullRequestState,
   ScopedThreadRef,
@@ -109,6 +110,49 @@ export function PullRequestReviewDecisionGlyph({
     >
       <presentation.Icon aria-hidden className={cn("size-3.5", presentation.toneClassName)} />
       <span className="sr-only">{m(presentation.label)}</span>
+    </SharedTooltipTrigger>
+  );
+}
+
+export const PULL_REQUEST_AUTO_MERGE_LABELS: Record<PullRequestMergeMethod, string> = {
+  merge: msg("Auto-merge (merge)"),
+  squash: msg("Auto-merge (squash and merge)"),
+  rebase: msg("Auto-merge (rebase and merge)"),
+  "fast-forward": msg("Auto-merge (fast-forward merge)"),
+};
+
+/** Only a host that said auto-merge is on counts; an absent flag means unknown, not off. */
+export function isPullRequestAutoMergeArmed(
+  pullRequest:
+    | { readonly state: PullRequestState; readonly autoMergeEnabled?: boolean | undefined }
+    | null
+    | undefined,
+): boolean {
+  return pullRequest?.state === "open" && pullRequest.autoMergeEnabled === true;
+}
+
+export function usePullRequestAutoMergeLabel(method: PullRequestMergeMethod | undefined): string {
+  const gt = useGT();
+  const resolve = useMessages();
+  return method ? resolve(PULL_REQUEST_AUTO_MERGE_LABELS[method]) : gt`Auto-merge`;
+}
+
+export function PullRequestAutoMergeGlyph({
+  method,
+  className,
+}: {
+  method: PullRequestMergeMethod | undefined;
+  className?: string;
+}) {
+  const gt = useGT();
+  const label = usePullRequestAutoMergeLabel(method);
+  return (
+    <SharedTooltipTrigger
+      render={<span className="inline-flex shrink-0" />}
+      label={gt`${{ label }}: the host will merge this on its own once its requirements are met`}
+    >
+      <PullRequestGlyph.autoMerge aria-hidden className={cn("size-3.5 text-info", className)} />
+      <span className="sr-only">{label}</span>
     </SharedTooltipTrigger>
   );
 }

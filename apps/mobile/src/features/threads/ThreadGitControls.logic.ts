@@ -72,10 +72,11 @@ export function linkedPullRequestMenuSubtitle(
   if (link.snapshot === null) {
     return resolve(msg("Waiting for host state"));
   }
-  return truncateEnd(
-    `${pullRequestStatus(link.snapshot, resolve).label} · ${link.snapshot.title}`,
-    MAX_LINKED_PR_SUBTITLE_LENGTH,
-  );
+  const status =
+    link.snapshot.state === "open" && link.snapshot.autoMergeEnabled === true
+      ? resolve(msg("Auto-merge pending"))
+      : pullRequestStatus(link.snapshot, resolve).label;
+  return truncateEnd(`${status} · ${link.snapshot.title}`, MAX_LINKED_PR_SUBTITLE_LENGTH);
 }
 
 export function compactMenuStatus(

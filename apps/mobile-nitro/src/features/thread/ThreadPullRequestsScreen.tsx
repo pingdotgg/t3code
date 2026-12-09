@@ -116,6 +116,9 @@ function LinkedPullRequestRow(props: {
           {isOpenLink(link) && link.watch !== undefined ? (
             <Icon name="eye" size={13} color={theme.muted} />
           ) : null}
+          {isOpenLink(link) && snapshot?.autoMergeEnabled === true ? (
+            <Icon name="clock" size={13} color={theme.info} />
+          ) : null}
         </View>
         <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={2}>
           {snapshot?.title ?? m(msg("Waiting for host state"))}

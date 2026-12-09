@@ -697,9 +697,22 @@ const sharedPullRequestSummaries = Atom.family((key: string) => {
       summary !== null && summary.isDraft === undefined && remembered?.isDraft !== undefined
         ? { ...summary, isDraft: remembered.isDraft }
         : summary;
+    // List reads leave auto-merge out, which must not hide what an earlier detail read reported.
+    const withAutoMerge =
+      withDraft !== null &&
+      withDraft.autoMergeEnabled === undefined &&
+      remembered?.autoMergeEnabled !== undefined
+        ? {
+            ...withDraft,
+            autoMergeEnabled: remembered.autoMergeEnabled,
+            ...(remembered.autoMergeMethod === undefined
+              ? {}
+              : { autoMergeMethod: remembered.autoMergeMethod }),
+          }
+        : withDraft;
     return applyPullRequestSummaryEdits(
       reference,
-      withDraft,
+      withAutoMerge,
       get(pullRequestPendingEditsFor(environmentId, reference)),
     );
   }).pipe(Atom.withEquality((previous, next) => JSON.stringify(previous) === JSON.stringify(next)));

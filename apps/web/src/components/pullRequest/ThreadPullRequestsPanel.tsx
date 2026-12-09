@@ -67,6 +67,7 @@ import {
   PullRequestRowLines,
 } from "./PullRequestListRow";
 import {
+  PullRequestAutoMergeGlyph,
   PullRequestDiffStat,
   PullRequestReviewDecisionGlyph,
   pullRequestChecksStatePresentation,
@@ -142,8 +143,16 @@ function LinkRowImpl({
   const status = summary ?? snapshot;
   const isDraft = status?.isDraft ?? snapshot?.isDraft ?? false;
   const open = status === null || status.state === "open";
-  const { checksState, reviewDecision, additions, deletions, author, updatedAt } =
-    linkedPullRequestRowDetails(summary, snapshot);
+  const {
+    checksState,
+    reviewDecision,
+    additions,
+    deletions,
+    author,
+    updatedAt,
+    autoMergeEnabled,
+    autoMergeMethod,
+  } = linkedPullRequestRowDetails(summary, snapshot);
   const watching = link.watch !== undefined;
   const linkHost =
     sourceControlClients.findByChangeRequestUrl(link.url) ?? UNKNOWN_SOURCE_CONTROL_CLIENT;
@@ -256,6 +265,9 @@ function LinkRowImpl({
                   </SharedTooltipTrigger>
                 ) : null}
                 {checksState ? <ChecksGlyph state={checksState} /> : null}
+                {autoMergeEnabled === true ? (
+                  <PullRequestAutoMergeGlyph method={autoMergeMethod} />
+                ) : null}
                 {reviewDecision ? (
                   <PullRequestReviewDecisionGlyph decision={reviewDecision} />
                 ) : null}

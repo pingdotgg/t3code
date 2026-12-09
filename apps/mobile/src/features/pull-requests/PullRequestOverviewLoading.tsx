@@ -54,7 +54,7 @@ export function PullRequestOverviewLoading({
               ? "checkmark.circle"
               : summary.checksState === "failing"
                 ? "exclamationmark.circle"
-                : "clock"
+                : "circle.inset.filled"
           }
           tint={
             summary.checksState === "passing"

@@ -91,7 +91,7 @@ export function checkStatus(check: PullRequestCheck, resolve: MessageResolver) {
     case "pending":
       return {
         label: resolve(msg({ context: "CI check status" })`Pending`),
-        icon: "clock",
+        icon: "circle.inset.filled",
         tone: "warning",
       } as const;
     case "cancelled":
@@ -164,7 +164,7 @@ export function pullRequestChecksSummary(
       count: resolve(
         msg`${plural({ count: pending }, { one: part`${{ count: pending }} pending`, other: part`${{ count: pending }} pending` })}`,
       ),
-      icon: "clock",
+      icon: "circle.inset.filled",
       tone: "warning",
     } as const;
   if (passed)
@@ -402,7 +402,7 @@ export function mergeUnavailableReason(
 export function pullRequestListChecks(state: PullRequestListEntry["checksState"]) {
   if (state === "passing") return { icon: "checkmark.circle", tone: "success" } as const;
   if (state === "failing") return { icon: "xmark.circle.fill", tone: "danger" } as const;
-  if (state === "pending") return { icon: "clock", tone: "warning" } as const;
+  if (state === "pending") return { icon: "circle.inset.filled", tone: "warning" } as const;
   return null;
 }
 

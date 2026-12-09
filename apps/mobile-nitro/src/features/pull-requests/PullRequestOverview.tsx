@@ -1186,7 +1186,7 @@ export function PullRequestOverviewLoading(props: {
                   ? "checkmark.circle"
                   : summary.checksState === "failing"
                     ? "exclamationmark.circle"
-                    : "clock"
+                    : "circle.inset.filled"
               }
               tint={
                 summary.checksState === "passing"
@@ -1289,7 +1289,11 @@ export function PullRequestOverviewLoading(props: {
       </View>
       <SkeletonBar flex height={32} />
       <CardGroup>
-        <CardRow key="checks" title={m(msg({ context: "CI checks row" })`Checks`)} icon="clock">
+        <CardRow
+          key="checks"
+          title={m(msg({ context: "CI checks row" })`Checks`)}
+          icon="circle.inset.filled"
+        >
           <SkeletonBar width={64} height={12} />
         </CardRow>
         <CardRow key="reviews" title={m(msg("Reviews"))} icon="bubble.left">

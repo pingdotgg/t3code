@@ -82,6 +82,7 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
         )
       : null;
   const watching = open && link.watch !== undefined;
+  const autoMerge = open && snapshot?.autoMergeEnabled === true;
   const additions = snapshot?.additions ?? 0;
   const deletions = snapshot?.deletions ?? 0;
   const term = changeRequestTermKind(
@@ -118,6 +119,7 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
             )}`
           : undefined,
         watching ? gt`watching` : undefined,
+        autoMerge ? gt`auto-merge on` : undefined,
         checks === null
           ? undefined
           : snapshot?.checksState === "passing"
@@ -193,6 +195,13 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
           ) : null}
           {checks ? (
             <SymbolView name={checks.icon} size={13} tintColorClassName={checks.tint} />
+          ) : null}
+          {autoMerge ? (
+            <SymbolView
+              name={PullRequestGlyph.autoMerge}
+              size={13}
+              tintColorClassName="accent-adaptive-blue-600-400"
+            />
           ) : null}
           {review ? (
             <SymbolView name={review.icon} size={13} tintColorClassName={review.tint} />

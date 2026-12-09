@@ -1162,6 +1162,12 @@ export function linkedPullRequestRowDetails(
     author: summary?.author !== undefined ? summary.author : snapshot?.author,
     additions: summary?.additions ?? snapshot?.additions ?? 0,
     deletions: summary?.deletions ?? snapshot?.deletions ?? 0,
+    ...(summary?.autoMergeEnabled !== undefined
+      ? { autoMergeEnabled: summary.autoMergeEnabled, autoMergeMethod: summary.autoMergeMethod }
+      : {
+          autoMergeEnabled: snapshot?.autoMergeEnabled,
+          autoMergeMethod: snapshot?.autoMergeMethod,
+        }),
     // Undated saved links are seeded with the epoch; keep them undated.
     updatedAt:
       summary !== null && summary.updatedAt !== UNDATED_PULL_REQUEST_UPDATED_AT
