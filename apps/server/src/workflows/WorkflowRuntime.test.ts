@@ -9,6 +9,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Path from "effect/Path";
@@ -282,6 +283,30 @@ it.effect(
         Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a workflow without a payload does not stop other workflows from registering", () =>
+  Effect.gen(function* () {
+    const { fileSystem, at, runtime } = yield* setup();
+    yield* fileSystem.writeFileString(
+      at("missing-payload.ts"),
+      'T3.workflow("missing-payload", { version: 1 }, () => Effect.void);\n',
+    );
+    const warnings: unknown[] = [];
+    const logger = Logger.layer([
+      Logger.make(({ logLevel, message }) => {
+        if (logLevel === "Warn") warnings.push(message);
+      }),
+    ]);
+    yield* Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      yield* workflows.start("hold", {}, { idempotencyKey: "h" });
+      assert.deepInclude(warnings, [
+        "A workflow definitions file was not loaded",
+        { file: "missing-payload.ts", message: "Workflow missing-payload is missing `payload`." },
+      ]);
+    }).pipe(Effect.provide(runtime.pipe(Layer.provide(logger))), Effect.scoped);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 // Vitest's module runner loads a file its own way; only Node keeps a CommonJS file by its path.

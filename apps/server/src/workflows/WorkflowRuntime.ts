@@ -259,6 +259,13 @@ export const loadDefinitions = Effect.fn("WorkflowRuntime.loadDefinitions")(func
       cause: "Something it exports is not a workflow. Export only what `T3.workflow` returned.",
     });
   }
+  const missingPayload = definitions.find((definition) => definition.payload === undefined);
+  if (missingPayload !== undefined) {
+    return yield* new WorkflowDefinitionsLoadError({
+      module,
+      cause: `Workflow ${missingPayload.name} is missing \`payload\`.`,
+    });
+  }
   return definitions;
 });
 
