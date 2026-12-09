@@ -8,6 +8,10 @@ import * as NodeCrypto from "node:crypto";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
+import {
+  KEYBINDINGS_DEFAULTS_DIGEST,
+  extractKeybindingOverrides,
+} from "@t3tools/shared/keybindings";
 import * as Context from "effect/Context";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -81,6 +85,7 @@ import {
   OrchestrationV2GetThreadProjectionError,
   OrchestrationV2ThreadLaunchError,
   type OrchestrationProjectShell,
+  type OrchestrationV2GetArchivedShellSnapshotInput,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadStreamItem,
@@ -99,11 +104,17 @@ import {
   ProviderSetupError,
   RelayClientInstallFailedError,
   type RelayClientInstallProgressEvent,
+  type CompactServerConfig,
+  type ResolvedKeybindingsConfig,
+  SERVER_SETTINGS_DEFAULTS_DIGEST,
   type ServerConfig as ClientServerConfig,
   type ServerConfigStreamEvent,
   type ServerLifecycleStreamEvent,
   type ServerProvider,
+  type ServerSettings as ContractServerSettings,
   compactProviderModelCapabilities,
+  diffServerSettingsWire,
+  encodeSparseServerSettings,
   serverProviderDeltas,
   type FilesystemBrowseFailure,
   FilesystemBrowseError,
@@ -150,6 +161,7 @@ import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
 import {
+  applyShellStreamWireOptions,
   bufferShellLiveStream,
   coalesceShellApplicationEvents,
   composeShellStreamWithEnrichment,
@@ -181,6 +193,7 @@ import {
   isThreadReplayRawPayloadSafe,
   threadReplayEncodedBytes,
   THREAD_RESUME_MAX_REPLAY_EVENTS,
+  withLiveTextDeltas,
 } from "./orchestration-v2/ThreadStream.ts";
 import {
   buildBoundedThreadProjection,
@@ -188,6 +201,7 @@ import {
   THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
 } from "./orchestration-v2/threadHistoryPaging.ts";
 import {
+  compactThreadStreamItemForWire,
   makeLiveBodyDeduper,
   projectDomainEventForWire,
   projectThreadProjectionForWire,
@@ -305,6 +319,8 @@ import * as SourceControlRateLimit from "@t3tools/source-control-core/server/Sou
 import { isNetworkPath } from "@t3tools/shared/path";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import {
+  parseSocketAckWindow,
+  SOCKET_ACK_WINDOW_QUERY_PARAM,
   SOCKET_FRAME_PARTS_QUERY_PARAM,
   splitLargeSocketFrames,
 } from "@t3tools/shared/socketFrameParts";
@@ -598,39 +614,6 @@ const onlyCheckedAtChanged = (
     );
   });
 
-// Runs after provider deltas so those compare lists as the provider registry reports them.
-const withModelCapabilityProfiles = (event: ServerConfigStreamEvent): ServerConfigStreamEvent => {
-  if (event.type === "snapshot") {
-    const { providers, modelCapabilityProfiles } = compactProviderModelCapabilities(
-      event.config.providers,
-    );
-    return modelCapabilityProfiles === undefined
-      ? event
-      : {
-          version: 1,
-          type: "compactSnapshot",
-          config: { ...event.config, providers, modelCapabilityProfiles },
-        };
-  }
-  if (event.type === "providerStatuses") {
-    const { providers, modelCapabilityProfiles } = compactProviderModelCapabilities(
-      event.payload.providers,
-    );
-    return modelCapabilityProfiles === undefined
-      ? event
-      : { ...event, payload: { providers, modelCapabilityProfiles } };
-  }
-  if (event.type === "providerStatusDeltas") {
-    const { providers, modelCapabilityProfiles } = compactProviderModelCapabilities(
-      event.payload.providers,
-    );
-    return modelCapabilityProfiles === undefined
-      ? event
-      : { ...event, payload: { providers, modelCapabilityProfiles } };
-  }
-  return event;
-};
-
 // Deltas are taken from the list this client last received, which a late snapshot replaces.
 const withProviderStatusDeltas = (sent: ReadonlyArray<ServerProvider>) =>
   Stream.mapAccum(
@@ -653,6 +636,151 @@ const withProviderStatusDeltas = (sent: ReadonlyArray<ServerProvider>) =>
           },
         ],
       ];
+    },
+  );
+
+const compactKeybindingsResult = <T extends { readonly keybindings: ResolvedKeybindingsConfig }>(
+  result: T,
+  input: {
+    readonly overridesOnly?: boolean;
+    readonly keybindingsDefaultsDigest?: string;
+  },
+) => {
+  if (
+    input.overridesOnly !== true ||
+    input.keybindingsDefaultsDigest !== KEYBINDINGS_DEFAULTS_DIGEST
+  ) {
+    return result;
+  }
+  const extracted = extractKeybindingOverrides(result.keybindings);
+  return extracted === result.keybindings
+    ? result
+    : { ...result, keybindings: extracted, overridesOnly: true as const };
+};
+
+// Runs outermost after discovery and provider deltas so internal comparisons stay uncompacted.
+const withCompactServerConfigStream = (options: {
+  readonly keybindingsOverridesOnly: boolean;
+  readonly modelCapabilityProfiles: boolean;
+  readonly sparseSettings: boolean;
+}) =>
+  Stream.mapAccum(
+    (): ContractServerSettings | undefined => undefined,
+    (
+      lastSentSettings,
+      event: ServerConfigStreamEvent,
+    ): readonly [ContractServerSettings | undefined, ReadonlyArray<ServerConfigStreamEvent>] => {
+      switch (event.type) {
+        case "snapshot": {
+          const nextSettings = event.config.settings;
+          const extractedKeybindings = options.keybindingsOverridesOnly
+            ? extractKeybindingOverrides(event.config.keybindings)
+            : event.config.keybindings;
+          const keybindingsCompacted =
+            options.keybindingsOverridesOnly && extractedKeybindings !== event.config.keybindings;
+          const compactedProviders = options.modelCapabilityProfiles
+            ? compactProviderModelCapabilities(event.config.providers)
+            : { providers: event.config.providers };
+          if (
+            !keybindingsCompacted &&
+            compactedProviders.modelCapabilityProfiles === undefined &&
+            !options.sparseSettings
+          ) {
+            return [nextSettings, [event]];
+          }
+          const { settings, ...restConfig } = event.config;
+          const compactConfig: CompactServerConfig = {
+            ...restConfig,
+            keybindings: extractedKeybindings,
+            ...(keybindingsCompacted ? { keybindingsOverridesOnly: true as const } : {}),
+            providers: compactedProviders.providers,
+            ...(options.sparseSettings
+              ? { sparseSettings: encodeSparseServerSettings(settings) }
+              : { settings }),
+            ...(compactedProviders.modelCapabilityProfiles === undefined
+              ? {}
+              : { modelCapabilityProfiles: compactedProviders.modelCapabilityProfiles }),
+          };
+          return [nextSettings, [{ version: 1, type: "compactSnapshot", config: compactConfig }]];
+        }
+        case "keybindingsUpdated": {
+          if (!options.keybindingsOverridesOnly) return [lastSentSettings, [event]];
+          const extracted = extractKeybindingOverrides(event.payload.keybindings);
+          if (extracted === event.payload.keybindings) {
+            return [lastSentSettings, [event]];
+          }
+          return [
+            lastSentSettings,
+            [
+              {
+                version: 1,
+                type: "keybindingsUpdated",
+                payload: {
+                  keybindings: extracted,
+                  issues: event.payload.issues,
+                  overridesOnly: true as const,
+                },
+              },
+            ],
+          ];
+        }
+        case "providerStatuses": {
+          if (!options.modelCapabilityProfiles) return [lastSentSettings, [event]];
+          const compacted = compactProviderModelCapabilities(event.payload.providers);
+          return [
+            lastSentSettings,
+            [
+              compacted.modelCapabilityProfiles === undefined
+                ? event
+                : {
+                    version: 1,
+                    type: "providerStatuses",
+                    payload: {
+                      providers: compacted.providers,
+                      modelCapabilityProfiles: compacted.modelCapabilityProfiles,
+                    },
+                  },
+            ],
+          ];
+        }
+        case "providerStatusDeltas": {
+          if (!options.modelCapabilityProfiles) return [lastSentSettings, [event]];
+          const compacted = compactProviderModelCapabilities(event.payload.providers);
+          return [
+            lastSentSettings,
+            [
+              compacted.modelCapabilityProfiles === undefined
+                ? event
+                : {
+                    version: 1,
+                    type: "providerStatusDeltas",
+                    payload: {
+                      providers: compacted.providers,
+                      modelCapabilityProfiles: compacted.modelCapabilityProfiles,
+                    },
+                  },
+            ],
+          ];
+        }
+        case "settingsUpdated": {
+          const nextSettings = event.payload.settings;
+          if (!options.sparseSettings || lastSentSettings === undefined) {
+            return [nextSettings, [event]];
+          }
+          return [
+            nextSettings,
+            [
+              {
+                version: 1,
+                type: "settingsPatched",
+                payload: diffServerSettingsWire(lastSentSettings, nextSettings),
+              },
+            ],
+          ];
+        }
+        default:
+          return [lastSentSettings, [event]];
+      }
     },
   );
 
@@ -1055,12 +1183,24 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
     readonly acceptCompactTurnItems?: boolean;
     readonly acceptDedupedBodies?: boolean;
     readonly acceptCompactIds?: boolean;
+    readonly acceptTextDeltas?: boolean;
+    readonly acceptCompactItemBodies?: boolean;
   }) {
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const dedupeBodies = input.acceptDedupedBodies === true;
-    // Replay, snapshot, and live tail share one deduper: it must see every delivered record.
-    const withLiveDedupe = <E, R>(stream: Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>) =>
-      dedupeBodies ? Stream.suspend(() => Stream.map(stream, makeLiveBodyDeduper())) : stream;
+    const textDeltas = input.acceptTextDeltas === true;
+    const compactItemBodies = input.acceptCompactItemBodies === true;
+    // Replay, snapshot, and live tail share one encoder and deduper: each must see every delivered record.
+    // Compact after delta encoding: a settling item's final chunk must match its full streamed text.
+    const withLiveDedupe = <E, R>(stream: Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>) => {
+      const withDeltas = textDeltas ? withLiveTextDeltas(stream) : stream;
+      const compacted = compactItemBodies
+        ? Stream.map(withDeltas, compactThreadStreamItemForWire)
+        : withDeltas;
+      return dedupeBodies
+        ? Stream.suspend(() => Stream.map(compacted, makeLiveBodyDeduper()))
+        : compacted;
+    };
     const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
 
     yield* Effect.annotateCurrentSpan({
@@ -1162,9 +1302,12 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
             compactTurnItems: input.acceptCompactTurnItems === true,
             dedupeBodies,
             compactIds: input.acceptCompactIds === true,
+            compactItemBodies,
           })
         : (() => {
-            const projection = projectThreadProjectionForWire(snapshot.projection);
+            const projection = projectThreadProjectionForWire(snapshot.projection, {
+              compactItemBodies,
+            });
             return {
               kind: "snapshot" as const,
               snapshotSequence,
@@ -1290,6 +1433,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     readonly requestCompletionMarker?: boolean;
     readonly omitIdleSubagents?: boolean;
     readonly omitOlderSettled?: boolean;
+    readonly compactShell?: boolean;
+    readonly compactIds?: boolean;
+    readonly acceptShellDeltas?: boolean;
   }) {
     const sql = yield* SqlClient.SqlClient;
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -1611,9 +1757,14 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
             ),
           )
         : stream;
-    return guarded.pipe(
-      skipUnchangedThreadShells,
-      dedupeShellEnrichment,
+    const deduped = (
+      input.acceptShellDeltas === true ? guarded : skipUnchangedThreadShells(guarded)
+    ).pipe(dedupeShellEnrichment);
+    return applyShellStreamWireOptions(deduped, {
+      compactShell: input.compactShell === true,
+      compactIds: input.compactIds === true,
+      acceptShellDeltas: input.acceptShellDeltas === true,
+    }).pipe(
       Stream.mapError(
         (cause) =>
           new OrchestrationV2GetShellSnapshotError({
@@ -2179,25 +2330,26 @@ export const layerWsRpc = (
           .refreshStatus(cwd)
           .pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach, Effect.asVoid);
 
-      const getOrchestrationV2ArchivedShellSnapshot = Effect.gen(function* () {
-        const { threads, projects, snapshotSequence } = yield* loadShellSnapshotParts({
-          sql,
-          readThreads: threadManagement.readShellSnapshot({ location: "archive" }),
-          listProjects: projectStore.listShells(),
-          latestSequence: applicationEvents.latestApplicationSequence,
-        });
-        return {
-          schemaVersion: threads.schemaVersion,
-          snapshotSequence,
-          projects,
-          threads: threads.archivedThreads,
-        } as const;
-      }).pipe(
-        Effect.flatMap((snapshot) =>
-          enrichProjectShells(snapshot.projects).pipe(
-            Effect.map(({ projects }) => ({ ...snapshot, projects })),
-          ),
-        ),
+      const getOrchestrationV2ArchivedShellSnapshot = Effect.fn(
+        "ws.orchestrationV2.getArchivedShellSnapshot",
+      )(
+        function* (input: OrchestrationV2GetArchivedShellSnapshotInput) {
+          const { threads, projects, snapshotSequence } = yield* loadShellSnapshotParts({
+            sql,
+            readThreads: threadManagement.readShellSnapshot({ location: "archive" }),
+            listProjects: projectStore.listShells(),
+            latestSequence: applicationEvents.latestApplicationSequence,
+          });
+          const enriched = yield* enrichProjectShells(projects);
+          return {
+            schemaVersion: threads.schemaVersion,
+            snapshotSequence,
+            projects: enriched.projects,
+            threads: threads.archivedThreads,
+            ...(input.compactShell === true ? { compactShell: true as const } : {}),
+            ...(input.compactIds === true ? { idTable: true as const } : {}),
+          } as const;
+        },
         Effect.mapError(
           (cause) =>
             new OrchestrationV2GetShellSnapshotError({
@@ -2367,12 +2519,18 @@ export const layerWsRpc = (
                 }),
             ),
           ),
-        [ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot]: (_input) =>
-          getOrchestrationV2ArchivedShellSnapshot,
+        [ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot]: (input) =>
+          getOrchestrationV2ArchivedShellSnapshot(input),
         [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: (input) =>
           readOmittableShellRows(
             { location: "active", familyOf: input.threadId },
             "Failed to load the thread family",
+          ).pipe(
+            Effect.map((family) => ({
+              ...family,
+              ...(input.compactShell === true ? { compactShell: true as const } : {}),
+              ...(input.compactIds === true ? { idTable: true as const } : {}),
+            })),
           ),
         [ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata]: (input) =>
           threadManagement.getThreadLinkMetadata(input.threadIds).pipe(
@@ -2402,6 +2560,11 @@ export const layerWsRpc = (
               threadManagement.readShellSnapshot({ location: "active", threadIds }),
             latestSequence: applicationEvents.latestApplicationSequence,
           }).pipe(
+            Effect.map((page) => ({
+              ...page,
+              ...(input.compactShell === true ? { compactShell: true as const } : {}),
+              ...(input.compactIds === true ? { idTable: true as const } : {}),
+            })),
             Effect.mapError(
               (cause) =>
                 new OrchestrationV2GetShellSnapshotError({
@@ -3044,12 +3207,12 @@ export const layerWsRpc = (
         [WS_METHODS.serverUpsertKeybinding]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (rule) {
-            return yield* keybindings.upsertKeybindingRule(rule);
+            return compactKeybindingsResult(yield* keybindings.upsertKeybindingRule(rule), rule);
           }),
         [WS_METHODS.serverRemoveKeybinding]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (rule) {
-            return yield* keybindings.removeKeybindingRule(rule);
+            return compactKeybindingsResult(yield* keybindings.removeKeybindingRule(rule), rule);
           }),
         [WS_METHODS.serverRunStorageCleanup]: () => storageCleanup.runNow,
         [WS_METHODS.serverGetStorageCleanupReport]: () => storageCleanup.reports,
@@ -3152,7 +3315,12 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.serverUpdateSettings]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
-          Effect.fnUntraced(function* ({ patch, providerInstanceMutation }) {
+          Effect.fnUntraced(function* ({
+            patch,
+            providerInstanceMutation,
+            sparseResult,
+            settingsDefaultsDigest,
+          }) {
             const deviceHosts = patch.deviceHosts
               ? yield* remoteSshDeviceHosts(patch.deviceHosts).pipe(
                   Effect.provide(deviceHostContext),
@@ -3162,7 +3330,11 @@ export const layerWsRpc = (
             const settings = yield* providerInstanceMutation === undefined
               ? serverSettings.updateSettings(nextPatch)
               : serverSettings.updateProviderInstance(providerInstanceMutation, nextPatch);
-            return ServerSettings.redactServerSettingsForClient(settings, settingsClient);
+            const redacted = ServerSettings.redactServerSettingsForClient(settings, settingsClient);
+            return sparseResult === true &&
+              settingsDefaultsDigest === SERVER_SETTINGS_DEFAULTS_DIGEST
+              ? { ...redacted, sparseWire: true as const }
+              : redacted;
           }),
         [WS_METHODS.serverDiscoverSourceControl]: (_input) => sourceControlDiscovery.discover,
         [WS_METHODS.serverCheckSecretSource]: (input) => secretCheck.check(input.source),
@@ -3861,6 +4033,15 @@ export const layerWsRpc = (
         [WS_METHODS.subscribeServerConfig]: (input) =>
           Stream.unwrap(
             Effect.gen(function* () {
+              const omitKeybindings = input.omitKeybindings === true;
+              const keybindingsOverridesOnly =
+                !omitKeybindings &&
+                input.keybindingsOverridesOnly === true &&
+                input.keybindingsDefaultsDigest === KEYBINDINGS_DEFAULTS_DIGEST;
+              const modelCapabilityProfiles = input.modelCapabilityProfiles === true;
+              const sparseSettings =
+                input.sparseSettings === true &&
+                input.settingsDefaultsDigest === SERVER_SETTINGS_DEFAULTS_DIGEST;
               const usageLimitsCommand = input.usageLimitsCommand === true;
               const workspaceSnapshotsOnDemand = input.workspaceSnapshotsOnDemand === true;
               // Only providers that can scan a cwd answer the client's on-demand catalog fetch.
@@ -3880,8 +4061,9 @@ export const layerWsRpc = (
                   : Effect.succeed(new Set<string>());
               const catalogDigests = input.providerCatalogDigests === true;
               // Buffer changes through discovery and the initial snapshot's send.
-              const keybindingsChanges =
-                input.omitKeybindings === true ? Stream.empty : yield* keybindings.subscribeChanges;
+              const keybindingsChanges = omitKeybindings
+                ? Stream.empty
+                : yield* keybindings.subscribeChanges;
               const settingsChanges = yield* serverSettings.subscribeChanges;
               const remoteTargets = yield* Effect.forkScoped(remoteOpenTargets.resolveTargets(), {
                 startImmediately: true,
@@ -3902,7 +4084,7 @@ export const layerWsRpc = (
                 usageLimitsCommand,
                 workspaceSnapshotsOnDemand,
                 deferOpenDiscovery: true,
-                omitKeybindings: input.omitKeybindings === true,
+                omitKeybindings,
                 catalogsPerCwd: yield* currentCatalogsPerCwd,
                 catalogDigests,
               });
@@ -4043,8 +4225,14 @@ export const layerWsRpc = (
                   ? updates.pipe(withProviderStatusDeltas(initialConfig.providers))
                   : updates,
               );
-              return input.modelCapabilityProfiles === true
-                ? events.pipe(Stream.map(withModelCapabilityProfiles))
+              return keybindingsOverridesOnly || modelCapabilityProfiles || sparseSettings
+                ? events.pipe(
+                    withCompactServerConfigStream({
+                      keybindingsOverridesOnly,
+                      modelCapabilityProfiles,
+                      sparseSettings,
+                    }),
+                  )
                 : events;
             }),
           ),
@@ -4205,10 +4393,13 @@ export const layer = Layer.unwrap(
         const clientAnalyticsProps = readClientAnalyticsProps(request);
         yield* analytics.recordOwners(readClientOwners(request), "client");
         const reportProfiles = yield* serverBrowser.profileReporter;
+        const ackWindow = parseSocketAckWindow(
+          url.value.searchParams.get(SOCKET_ACK_WINDOW_QUERY_PARAM),
+        );
         const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {
           const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
           yield* RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
-            Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol)),
+            Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol, { ackWindow })),
             Effect.provide(
               Layer.merge(
                 RpcAuthorization.layer(session.scopes, (method, payload) => {

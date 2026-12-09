@@ -1,6 +1,11 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { EnvironmentId, type KeybindingRule, type ServerConfig } from "@t3tools/contracts";
-import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
+import {
+  DEFAULT_KEYBINDINGS,
+  DEFAULT_RESOLVED_KEYBINDINGS,
+  compileResolvedKeybindingsConfig,
+  extractKeybindingOverrides,
+} from "@t3tools/shared/keybindings";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -129,6 +134,133 @@ describe("createShortcutKeybindingsAtom", () => {
 
     harness.registry.set(harness.primaryEnvironmentIdAtom, null);
     expect(harness.cmdN()).toBe("chat.newLocal");
+  });
+
+  it("produces identical shortcuts for overrides-only defaults, custom bindings, and unbinds", () => {
+    const emptyOverrides = makeHarness({
+      primaryEnvironmentId: PRIMARY,
+      primaryConfig: config([]),
+    });
+    expect(emptyOverrides.keybindings()).toEqual(DEFAULT_RESOLVED_KEYBINDINGS);
+    expect(emptyOverrides.cmdN()).toBe("chat.new");
+
+    const unbindCmdN: KeybindingRule[] = [
+      { key: "mod+n", command: "chat.new", when: "false" },
+      { key: "mod+shift+o", command: "chat.new" },
+    ];
+    const resolvedFull = compileResolvedKeybindingsConfig([
+      ...DEFAULT_KEYBINDINGS.filter((rule) => rule.command !== "chat.new"),
+      ...unbindCmdN,
+    ]);
+    const overrides = extractKeybindingOverrides(resolvedFull);
+    expect(overrides).toHaveLength(2);
+    const withUnbind = makeHarness({
+      primaryEnvironmentId: PRIMARY,
+      primaryConfig: {
+        ...config([]),
+        keybindings: overrides,
+      },
+    });
+    expect(withUnbind.cmdN()).toBeNull();
+    expect(
+      resolveShortcutCommand(
+        { key: "o", metaKey: true, ctrlKey: false, shiftKey: true, altKey: false },
+        withUnbind.keybindings(),
+        { platform: "MacIntel" },
+      ),
+    ).toBe("chat.new");
+
+    // Re-declaring default `thread.steerQueuedMessage` rules after `composer.sendAlternate` preserves
+    // both `Mod+Shift+Enter` and `Ctrl+Enter` steer precedence under `composerRequiresModifier`.
+    const reorderedSteerFull = compileResolvedKeybindingsConfig([
+      ...DEFAULT_KEYBINDINGS.filter((rule) => rule.command !== "thread.steerQueuedMessage"),
+      ...DEFAULT_KEYBINDINGS.filter((rule) => rule.command === "thread.steerQueuedMessage"),
+    ]);
+    const extractedSteer = extractKeybindingOverrides(reorderedSteerFull);
+    expect(extractedSteer).toBe(reorderedSteerFull);
+    const withReorderedSteer = makeHarness({
+      primaryEnvironmentId: PRIMARY,
+      primaryConfig: {
+        ...config([]),
+        keybindings: extractedSteer,
+      },
+    });
+    for (const composerRequiresModifier of [false, true]) {
+      for (const platform of ["MacIntel", "Win32"] as const) {
+        const modifier = {
+          metaKey: platform === "MacIntel",
+          ctrlKey: platform !== "MacIntel",
+        };
+        expect(
+          resolveShortcutCommand(
+            { key: "Enter", ...modifier, shiftKey: true, altKey: false },
+            withReorderedSteer.keybindings(),
+            {
+              platform,
+              context: { composerFocus: true, turnRunning: true, composerRequiresModifier },
+            },
+          ),
+        ).toBe("thread.steerQueuedMessage");
+        expect(
+          resolveShortcutCommand(
+            { key: "Enter", ...modifier, shiftKey: true, altKey: false },
+            withReorderedSteer.keybindings(),
+            {
+              platform,
+              context: { composerFocus: true, turnRunning: false, composerRequiresModifier },
+            },
+          ),
+        ).toBe("thread.steerQueuedMessage");
+        expect(
+          resolveShortcutCommand(
+            { key: "Enter", metaKey: false, ctrlKey: true, shiftKey: false, altKey: false },
+            withReorderedSteer.keybindings(),
+            {
+              platform,
+              context: {
+                composerFocus: true,
+                editableFocus: true,
+                composerEmpty: true,
+                turnRunning: true,
+                composerRequiresModifier,
+              },
+            },
+          ),
+        ).toBe("thread.steerQueuedMessage");
+        expect(
+          resolveShortcutCommand(
+            { key: "Enter", metaKey: false, ctrlKey: true, shiftKey: false, altKey: false },
+            withReorderedSteer.keybindings(),
+            {
+              platform,
+              context: {
+                composerFocus: true,
+                editableFocus: true,
+                composerEmpty: false,
+                turnRunning: true,
+                composerRequiresModifier,
+              },
+            },
+          ),
+        ).toBe(
+          platform === "MacIntel"
+            ? "thread.steerQueuedMessage"
+            : composerRequiresModifier
+              ? null
+              : "composer.sendAlternate",
+        );
+        expect(
+          resolveShortcutCommand(
+            { key: "Enter", ...modifier, shiftKey: composerRequiresModifier, altKey: false },
+            emptyOverrides.keybindings(),
+            {
+              platform,
+              context: { composerFocus: true, turnRunning: false, composerRequiresModifier },
+            },
+          ),
+        ).toBe("composer.sendAndNextThread");
+      }
+    }
   });
 });
 

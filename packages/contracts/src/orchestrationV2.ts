@@ -1,5 +1,6 @@
 import { OrchestrationMessageContext } from "./composerContext.ts";
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
+import { withCompactShellWire } from "./orchestrationV2ShellWire.ts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -1146,7 +1147,7 @@ export const OrchestrationV2Subagent = Schema.Struct({
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
   updatedAt: Schema.DateTimeUtc,
-  /** Same as this subagent's previous record on this stream: its snapshot or `subagent.updated`. */
+  /** Omitted or preview-compacted on the wire by body deduplication or `compactItemBodies` (non-failed settled records); a matching `subagent` turn item can fetch full detail via `getTurnItem`. */
   promptOmitted: DedupedBodyMarker,
   resultOmitted: DedupedBodyMarker,
 });
@@ -2058,6 +2059,8 @@ export const OrchestrationV2TurnItem = Schema.Union([
     ...OrchestrationV2TurnItemBaseFields,
     type: Schema.Literal("reasoning"),
     text: Schema.String,
+    /** Set on the wire when settled reasoning was clipped to a preview; fetch full text via `getTurnItem`. */
+    textOmitted: DedupedBodyMarker,
     streaming: Schema.Boolean,
   }),
   Schema.Struct({
@@ -2138,7 +2141,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     scopeId: CheckpointScopeId,
     files: Schema.Array(OrchestrationV2CheckpointFileSummary),
     filesTotal: Schema.optionalKey(OrchestrationV2CheckpointFileTotals),
-    /** Same as the files of checkpoint `checkpointId`. */
+    /** Omitted on the wire by body deduplication or `compactItemBodies`; restore from checkpoint `checkpointId` or fetch via `getTurnItem`. */
     filesOmitted: DedupedBodyMarker,
   }),
   Schema.Struct({
@@ -2244,7 +2247,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     prompt: Schema.String,
     progress: Schema.optional(Schema.String),
     result: Schema.NullOr(Schema.String),
-    /** Same as the prompt and result of subagent `subagentId`. */
+    /** Omitted on the wire by body deduplication or `compactItemBodies`; restore from subagent `subagentId` or fetch via `getTurnItem`. */
     promptOmitted: DedupedBodyMarker,
     resultOmitted: DedupedBodyMarker,
   }),
@@ -2619,6 +2622,85 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
 });
 export type OrchestrationV2ThreadShell = typeof OrchestrationV2ThreadShell.Type;
 
+export const OrchestrationV2ThreadShellPatch = Schema.Struct({
+  createdBy: Schema.optionalKey(OrchestrationV2ThreadShell.fields.createdBy),
+  creationSource: Schema.optionalKey(OrchestrationV2ThreadShell.fields.creationSource),
+  projectId: Schema.optionalKey(OrchestrationV2ThreadShell.fields.projectId),
+  title: Schema.optionalKey(OrchestrationV2ThreadShell.fields.title),
+  providerInstanceId: Schema.optionalKey(OrchestrationV2ThreadShell.fields.providerInstanceId),
+  modelSelection: Schema.optionalKey(OrchestrationV2ThreadShell.fields.modelSelection),
+  runtimeMode: Schema.optionalKey(OrchestrationV2ThreadShell.fields.runtimeMode),
+  interactionMode: Schema.optionalKey(OrchestrationV2ThreadShell.fields.interactionMode),
+  branch: Schema.optionalKey(OrchestrationV2ThreadShell.fields.branch),
+  worktreePath: Schema.optionalKey(OrchestrationV2ThreadShell.fields.worktreePath),
+  linkedPullRequest: OrchestrationV2ThreadShell.fields.linkedPullRequest,
+  pullRequests: OrchestrationV2ThreadShell.fields.pullRequests,
+  branchPullRequest: OrchestrationV2ThreadShell.fields.branchPullRequest,
+  issues: OrchestrationV2ThreadShell.fields.issues,
+  lineage: Schema.optionalKey(OrchestrationV2ThreadShell.fields.lineage),
+  forkedFrom: Schema.optionalKey(OrchestrationV2ThreadShell.fields.forkedFrom),
+  activeProviderThreadId: Schema.optionalKey(
+    OrchestrationV2ThreadShell.fields.activeProviderThreadId,
+  ),
+  historyOrigin: OrchestrationV2ThreadShell.fields.historyOrigin,
+  linkOrigin: OrchestrationV2ThreadShell.fields.linkOrigin,
+  delegatedFrom: OrchestrationV2ThreadShell.fields.delegatedFrom,
+  workflowRun: OrchestrationV2ThreadShell.fields.workflowRun,
+  handoff: OrchestrationV2ThreadShell.fields.handoff,
+  latestRunId: Schema.optionalKey(OrchestrationV2ThreadShell.fields.latestRunId),
+  latestRunRequestedAt: OrchestrationV2ThreadShell.fields.latestRunRequestedAt,
+  latestRunStartedAt: OrchestrationV2ThreadShell.fields.latestRunStartedAt,
+  latestRunCompletedAt: OrchestrationV2ThreadShell.fields.latestRunCompletedAt,
+  latestRunStopRequested: OrchestrationV2ThreadShell.fields.latestRunStopRequested,
+  latestRunBackgroundWake: OrchestrationV2ThreadShell.fields.latestRunBackgroundWake,
+  activeRunId: Schema.optionalKey(OrchestrationV2ThreadShell.fields.activeRunId),
+  activityRunStartedAt: OrchestrationV2ThreadShell.fields.activityRunStartedAt,
+  activityRunStatus: OrchestrationV2ThreadShell.fields.activityRunStatus,
+  blockedOnThreadWait: OrchestrationV2ThreadShell.fields.blockedOnThreadWait,
+  status: Schema.optionalKey(OrchestrationV2ThreadShell.fields.status),
+  lastError: OrchestrationV2ThreadShell.fields.lastError,
+  lastErrorClass: OrchestrationV2ThreadShell.fields.lastErrorClass,
+  lastErrorCode: OrchestrationV2ThreadShell.fields.lastErrorCode,
+  usageLimitResetAt: OrchestrationV2ThreadShell.fields.usageLimitResetAt,
+  pendingRuntimeRequest: Schema.optionalKey(
+    OrchestrationV2ThreadShell.fields.pendingRuntimeRequest,
+  ),
+  pendingGuestMessageCount: OrchestrationV2ThreadShell.fields.pendingGuestMessageCount,
+  latestVisibleMessage: Schema.optionalKey(OrchestrationV2ThreadShell.fields.latestVisibleMessage),
+  latestUserMessageAt: Schema.optionalKey(OrchestrationV2ThreadShell.fields.latestUserMessageAt),
+  latestUserAuthoredMessageAt: OrchestrationV2ThreadShell.fields.latestUserAuthoredMessageAt,
+  hasActionableProposedPlan: Schema.optionalKey(
+    OrchestrationV2ThreadShell.fields.hasActionableProposedPlan,
+  ),
+  pendingBackgroundTasks: Schema.optionalKey(Schema.Array(OrchestrationV2PendingBackgroundTask)),
+  runningSubagentCount: OrchestrationV2ThreadShell.fields.runningSubagentCount,
+  providerInstanceHistory: Schema.optionalKey(Schema.Array(ProviderInstanceId)),
+  goal: OrchestrationV2ThreadShell.fields.goal,
+  itemCount: Schema.optionalKey(OrchestrationV2ThreadShell.fields.itemCount),
+  visibleItemCount: Schema.optionalKey(OrchestrationV2ThreadShell.fields.visibleItemCount),
+  createdAt: Schema.optionalKey(OrchestrationV2ThreadShell.fields.createdAt),
+  updatedAt: Schema.optionalKey(OrchestrationV2ThreadShell.fields.updatedAt),
+  archivedAt: Schema.optionalKey(OrchestrationV2ThreadShell.fields.archivedAt),
+  settledOverride: Schema.optionalKey(OrchestrationV2ThreadShell.fields.settledOverride),
+  settledAt: Schema.optionalKey(OrchestrationV2ThreadShell.fields.settledAt),
+  unsettledAt: OrchestrationV2ThreadShell.fields.unsettledAt,
+  snoozedUntil: OrchestrationV2ThreadShell.fields.snoozedUntil,
+  snoozedAt: OrchestrationV2ThreadShell.fields.snoozedAt,
+  limitRecovery: OrchestrationV2ThreadShell.fields.limitRecovery,
+  pinnedAt: OrchestrationV2ThreadShell.fields.pinnedAt,
+  autoSettleDisabledAt: OrchestrationV2ThreadShell.fields.autoSettleDisabledAt,
+  pinOrderKey: OrchestrationV2ThreadShell.fields.pinOrderKey,
+  activeOrderKey: OrchestrationV2ThreadShell.fields.activeOrderKey,
+  tags: OrchestrationV2ThreadShell.fields.tags,
+  toolOverrides: OrchestrationV2ThreadShell.fields.toolOverrides,
+  lastVisitedAt: OrchestrationV2ThreadShell.fields.lastVisitedAt,
+  opens: OrchestrationV2ThreadShell.fields.opens,
+  titleRegeneration: OrchestrationV2ThreadShell.fields.titleRegeneration,
+  lastTitleRegeneration: OrchestrationV2ThreadShell.fields.lastTitleRegeneration,
+  deletedAt: Schema.optionalKey(OrchestrationV2ThreadShell.fields.deletedAt),
+} satisfies Record<Exclude<keyof typeof OrchestrationV2ThreadShell.fields, "id">, unknown>);
+export type OrchestrationV2ThreadShellPatch = typeof OrchestrationV2ThreadShellPatch.Type;
+
 const LIVE_SHELL_STATUSES: ReadonlySet<OrchestrationV2ShellThreadStatus> = new Set([
   "queued",
   "preparing",
@@ -2700,11 +2782,27 @@ export const OrchestrationV2ShellSnapshot = Schema.Struct({
 });
 export type OrchestrationV2ShellSnapshot = typeof OrchestrationV2ShellSnapshot.Type;
 
+/**
+ * Server-side only: set it on a response for a client that opted in, and the
+ * `withRecordIdTable` / `withCompactShellWire` codecs emit the compact wire form.
+ */
+const IdTableMarker = Schema.optionalKey(Schema.Literal(true));
+const CompactShellMarker = Schema.optionalKey(Schema.Literal(true));
+
 /** The HTTP shell snapshot. `projectIdentities` names its repository identities; see `knownProjectIdentities`. */
-export const OrchestrationV2ShellHttpSnapshot = Schema.Struct({
-  ...OrchestrationV2ShellSnapshot.fields,
-  projectIdentities: Schema.optionalKey(Schema.String),
-});
+export const OrchestrationV2ShellHttpSnapshot = withCompactShellWire(
+  Schema.Struct({
+    ...OrchestrationV2ShellSnapshot.fields,
+    projectIdentities: Schema.optionalKey(Schema.String),
+    compactShell: CompactShellMarker,
+    idTable: IdTableMarker,
+  }),
+  () => ({
+    kind: "snapshot",
+    key: null,
+    emptyArrays: ["projects", "threads", "archivedThreads"],
+  }),
+);
 export type OrchestrationV2ShellHttpSnapshot = typeof OrchestrationV2ShellHttpSnapshot.Type;
 
 /**
@@ -2716,7 +2814,7 @@ export const OrchestrationV2ShellResumable = Schema.Struct({
 });
 export type OrchestrationV2ShellResumable = typeof OrchestrationV2ShellResumable.Type;
 
-export const OrchestrationV2ShellStreamItem = Schema.Union([
+export const OrchestrationV2ShellStreamItemBase = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("synchronized"),
     /** Verified replay high-water sequence caught up through before live events. */
@@ -2730,14 +2828,21 @@ export const OrchestrationV2ShellStreamItem = Schema.Union([
     kind: Schema.Literal("snapshot-required"),
   }),
   Schema.Struct({
+    kind: Schema.Literal("cursor"),
+    sequence: NonNegativeInt,
+  }),
+  Schema.Struct({
     kind: Schema.Literal("snapshot"),
     snapshot: OrchestrationV2ShellSnapshot,
     resolvedRepositoryIdentityRoots: Schema.optionalKey(Schema.Array(Schema.String)),
+    compactShell: CompactShellMarker,
+    idTable: IdTableMarker,
   }),
   Schema.Struct({
     kind: Schema.Literal("project.updated"),
     sequence: NonNegativeInt,
     project: OrchestrationProjectShell,
+    compactShell: CompactShellMarker,
   }),
   Schema.Struct({
     kind: Schema.Literal("project.removed"),
@@ -2749,6 +2854,14 @@ export const OrchestrationV2ShellStreamItem = Schema.Union([
     sequence: NonNegativeInt,
     location: Schema.Literals(["active", "archive"]),
     thread: OrchestrationV2ThreadShell,
+    compactShell: CompactShellMarker,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("thread.patched"),
+    sequence: NonNegativeInt,
+    location: Schema.Literals(["active", "archive"]),
+    threadId: ThreadId,
+    patch: OrchestrationV2ThreadShellPatch,
   }),
   Schema.Struct({
     kind: Schema.Literal("thread.removed"),
@@ -2757,6 +2870,28 @@ export const OrchestrationV2ShellStreamItem = Schema.Union([
     threadId: ThreadId,
   }),
 ]);
+
+export const withCompactShellStreamItemWire = <S extends Schema.Top>(schema: S) =>
+  withCompactShellWire(schema, (item) => {
+    switch (item.kind) {
+      case "snapshot":
+        return {
+          kind: "snapshot",
+          key: "snapshot",
+          emptyArrays: ["projects", "threads", "archivedThreads"],
+        };
+      case "thread.updated":
+        return { kind: "thread", key: "thread" };
+      case "project.updated":
+        return { kind: "project", key: "project" };
+      default:
+        return undefined;
+    }
+  });
+
+export const OrchestrationV2ShellStreamItem = withCompactShellStreamItemWire(
+  OrchestrationV2ShellStreamItemBase,
+);
 export type OrchestrationV2ShellStreamItem = typeof OrchestrationV2ShellStreamItem.Type;
 
 export const OrchestrationV2StoredEvent = Schema.Struct({
@@ -4362,12 +4497,28 @@ export const OrchestrationV2PromptSuggestion = Schema.NullOr(
 );
 export type OrchestrationV2PromptSuggestion = typeof OrchestrationV2PromptSuggestion.Type;
 
-export const OrchestrationV2ArchivedShellSnapshot = Schema.Struct({
-  schemaVersion: PositiveInt,
-  snapshotSequence: NonNegativeInt,
-  projects: Schema.Array(OrchestrationProjectShell),
-  threads: Schema.Array(OrchestrationV2ThreadShell),
+export const OrchestrationV2GetArchivedShellSnapshotInput = Schema.Struct({
+  compactShell: Schema.optionalKey(Schema.Boolean),
+  compactIds: Schema.optionalKey(Schema.Boolean),
 });
+export type OrchestrationV2GetArchivedShellSnapshotInput =
+  typeof OrchestrationV2GetArchivedShellSnapshotInput.Type;
+
+export const OrchestrationV2ArchivedShellSnapshot = withCompactShellWire(
+  Schema.Struct({
+    schemaVersion: PositiveInt,
+    snapshotSequence: NonNegativeInt,
+    projects: Schema.Array(OrchestrationProjectShell),
+    threads: Schema.Array(OrchestrationV2ThreadShell),
+    compactShell: CompactShellMarker,
+    idTable: IdTableMarker,
+  }),
+  () => ({
+    kind: "snapshot",
+    key: null,
+    emptyArrays: ["projects", "threads"],
+  }),
+);
 export type OrchestrationV2ArchivedShellSnapshot = typeof OrchestrationV2ArchivedShellSnapshot.Type;
 
 export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
@@ -4436,11 +4587,19 @@ export const OrchestrationV2SubscribeShellInput = Schema.Struct({
    * `getOlderSettledThreads`. Send only to servers that advertise `shellOlderSettled`.
    */
   omitOlderSettled: Schema.optionalKey(Schema.Boolean),
+  /** Encodes shell rows without default/derived fields on snapshots and thread/project updates. */
+  compactShell: Schema.optionalKey(Schema.Boolean),
+  /** Interns repeated shell IDs, paths, and model identifiers in snapshot responses. */
+  compactIds: Schema.optionalKey(Schema.Boolean),
+  /** Accepts `cursor` sequence heartbeats and sparse `thread.patched` deltas on the stream. */
+  acceptShellDeltas: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2SubscribeShellInput = typeof OrchestrationV2SubscribeShellInput.Type;
 
 export const OrchestrationV2GetThreadFamilyInput = Schema.Struct({
   threadId: ThreadId,
+  compactShell: Schema.optionalKey(Schema.Boolean),
+  compactIds: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2GetThreadFamilyInput = typeof OrchestrationV2GetThreadFamilyInput.Type;
 
@@ -4449,10 +4608,19 @@ export type OrchestrationV2GetThreadFamilyInput = typeof OrchestrationV2GetThrea
  * forks, and their whole subagent trees, in any run state. An unknown thread has an empty family;
  * a deleted one still names its root.
  */
-export const OrchestrationV2ThreadFamily = Schema.Struct({
-  snapshotSequence: NonNegativeInt,
-  threads: Schema.Array(OrchestrationV2ThreadShell),
-});
+export const OrchestrationV2ThreadFamily = withCompactShellWire(
+  Schema.Struct({
+    snapshotSequence: NonNegativeInt,
+    threads: Schema.Array(OrchestrationV2ThreadShell),
+    compactShell: CompactShellMarker,
+    idTable: IdTableMarker,
+  }),
+  () => ({
+    kind: "snapshot",
+    key: null,
+    emptyArrays: ["threads"],
+  }),
+);
 export type OrchestrationV2ThreadFamily = typeof OrchestrationV2ThreadFamily.Type;
 
 export const OrchestrationV2GetThreadTitlesInput = Schema.Struct({
@@ -4511,6 +4679,8 @@ export const OrchestrationV2GetOlderSettledThreadsInput = Schema.Struct({
   projectIds: Schema.optionalKey(Schema.Array(ProjectId)),
   /** 0 reads only the counts. */
   limit: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 50 })),
+  compactShell: Schema.optionalKey(Schema.Boolean),
+  compactIds: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2GetOlderSettledThreadsInput =
   typeof OrchestrationV2GetOlderSettledThreadsInput.Type;
@@ -4520,11 +4690,20 @@ export type OrchestrationV2GetOlderSettledThreadsInput =
  * `limit: 0` read fills `counts` instead: the older settled threads below the cursor per project,
  * as `OrchestrationV2OlderSettledThreads.counts` count them. A cursor without an id is strict.
  */
-export const OrchestrationV2OlderSettledThreadsPage = Schema.Struct({
-  snapshotSequence: NonNegativeInt,
-  threads: Schema.Array(OrchestrationV2ThreadShell),
-  counts: Schema.Array(OrchestrationV2OlderSettledCount),
-});
+export const OrchestrationV2OlderSettledThreadsPage = withCompactShellWire(
+  Schema.Struct({
+    snapshotSequence: NonNegativeInt,
+    threads: Schema.Array(OrchestrationV2ThreadShell),
+    counts: Schema.Array(OrchestrationV2OlderSettledCount),
+    compactShell: CompactShellMarker,
+    idTable: IdTableMarker,
+  }),
+  () => ({
+    kind: "snapshot",
+    key: null,
+    emptyArrays: ["threads", "counts"],
+  }),
+);
 export type OrchestrationV2OlderSettledThreadsPage =
   typeof OrchestrationV2OlderSettledThreadsPage.Type;
 
@@ -4544,14 +4723,12 @@ export const OrchestrationV2SubscribeThreadInput = Schema.Struct({
   /** The client restores `*Omitted` bodies from records it already holds. */
   acceptDedupedBodies: Schema.optionalKey(Schema.Boolean),
   acceptCompactIds: Schema.optionalKey(Schema.Boolean),
+  /** The client applies incremental text-delta items for streaming text, reasoning, and plans. */
+  acceptTextDeltas: Schema.optionalKey(Schema.Boolean),
+  /** The client accepts preview-only collapsed reasoning, settled subagent, and checkpoint turn items and fetches full bodies via `getTurnItem`. */
+  acceptCompactItemBodies: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2SubscribeThreadInput = typeof OrchestrationV2SubscribeThreadInput.Type;
-
-/**
- * Server-side only: set it on a response for a client that opted in, and the
- * `withRecordIdTable` codec sends that response with an ID table.
- */
-const IdTableMarker = Schema.optionalKey(Schema.Literal(true));
 
 export const OrchestrationV2ThreadDetailSnapshot = Schema.Struct({
   snapshotSequence: NonNegativeInt,
@@ -4651,6 +4828,45 @@ const OrchestrationV2UnknownThreadStreamEvent = Schema.Struct({
   ),
 );
 
+const OrchestrationV2ThreadTextDelta = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("text-delta"),
+    sequence: NonNegativeInt,
+    target: Schema.Literal("message"),
+    id: MessageId,
+    mirrorItemId: Schema.optionalKey(TurnItemId),
+    offset: NonNegativeInt,
+    chunk: Schema.String,
+    occurredAt: Schema.DateTimeUtc,
+    updatedAt: Schema.optionalKey(Schema.DateTimeUtc),
+    mirrorUpdatedAt: Schema.optionalKey(Schema.DateTimeUtc),
+    done: Schema.optionalKey(Schema.Literal(true)),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("text-delta"),
+    sequence: NonNegativeInt,
+    target: Schema.Literal("turn-item"),
+    id: TurnItemId,
+    offset: NonNegativeInt,
+    chunk: Schema.String,
+    occurredAt: Schema.DateTimeUtc,
+    updatedAt: Schema.optionalKey(Schema.DateTimeUtc),
+    done: Schema.optionalKey(Schema.Literal(true)),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("text-delta"),
+    sequence: NonNegativeInt,
+    target: Schema.Literal("plan"),
+    id: PlanId,
+    mirrorItemId: Schema.optionalKey(TurnItemId),
+    offset: NonNegativeInt,
+    chunk: Schema.String,
+    occurredAt: Schema.DateTimeUtc,
+    mirrorUpdatedAt: Schema.optionalKey(Schema.DateTimeUtc),
+  }),
+]);
+export type OrchestrationV2ThreadTextDelta = typeof OrchestrationV2ThreadTextDelta.Type;
+
 export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
   Schema.Union([
     Schema.Struct({
@@ -4671,6 +4887,7 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
       sequence: NonNegativeInt,
       event: OrchestrationV2DomainEvent,
     }),
+    ...OrchestrationV2ThreadTextDelta.members,
     OrchestrationV2UnknownThreadStreamEvent,
   ]),
   (item) => (item.kind === "snapshot" ? "projection" : undefined),
@@ -4992,7 +5209,7 @@ export const OrchestrationV2RpcSchemas = {
     output: OrchestrationGetFullThreadDiffResult,
   },
   getArchivedShellSnapshot: {
-    input: Schema.Struct({}),
+    input: OrchestrationV2GetArchivedShellSnapshotInput,
     output: OrchestrationV2ArchivedShellSnapshot,
   },
   getThreadFamily: {

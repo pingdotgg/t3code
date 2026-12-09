@@ -10,13 +10,17 @@ import {
   type DesktopUpdateChannel,
   type EnvironmentId,
   type ProviderInstanceId,
+  SERVER_SETTINGS_DEFAULTS_DIGEST,
   type ServerConfig,
   type ServerConfigStreamEvent,
   type ServerFeatureFlags,
+  type ServerLifecycleLegacyThreadMigrationPayload,
+  type ServerLifecycleReadyPayload,
   type ServerLifecycleWelcomePayload,
   type ServerLifecycleStreamReadyEvent,
   type ServerProviderWorkspaceSnapshot,
   ServerSelfUpdateError,
+  type ServerSelfUpdateOutcome,
   applyWorkflowRunsUpdate,
   type ServerSelfUpdateProgressEvent,
   type ServerSelfUpdateResult,
@@ -27,6 +31,10 @@ import {
   type WorkflowRunsSnapshot,
   WS_METHODS,
 } from "@t3tools/contracts";
+import {
+  KEYBINDINGS_DEFAULTS_DIGEST,
+  mergeWithDefaultKeybindings,
+} from "@t3tools/shared/keybindings";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -76,7 +84,6 @@ import type { RpcSession } from "../rpc/session.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 import {
   applyServerConfigProjection,
-  expandServerConfigStreamEvent,
   reuseUnchanged,
   type ServerConfigProjection,
   withoutEnvironmentThemes,
@@ -509,6 +516,8 @@ const cachedConfigSnapshotEvent = (config: ServerConfig): ServerConfigStreamEven
 
 export interface ServerConfigSubscriptionOptions {
   readonly omitKeybindings?: boolean;
+  readonly keybindingsOverridesOnly?: boolean;
+  readonly sparseSettings?: boolean;
   readonly environmentThemes?: boolean;
   readonly usageLimitSources?: boolean;
   readonly hostPressure?: boolean;
@@ -707,8 +716,22 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
     ) => Option.Option<ServerConfigProjection>;
     // Written and read inside the one update loop below.
     let fetchedCatalogs: ReadonlyArray<FetchedMachineCatalog> = [];
+    const keybindingsOverridesOnly =
+      subscription.omitKeybindings !== true && subscription.keybindingsOverridesOnly === true;
     const configUpdates = subscribe(WS_METHODS.subscribeServerConfig, {
       ...(subscription.omitKeybindings === true ? { omitKeybindings: true } : {}),
+      ...(keybindingsOverridesOnly
+        ? {
+            keybindingsOverridesOnly: true,
+            keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
+          }
+        : {}),
+      ...(subscription.sparseSettings === true
+        ? {
+            sparseSettings: true,
+            settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+          }
+        : {}),
       ...(subscription.environmentThemes === true ? { environmentThemes: true } : {}),
       ...(subscription.usageLimitSources === true ? { usageLimitSources: true } : {}),
       ...(subscription.hostPressure === true ? { hostPressure: true } : {}),
@@ -719,7 +742,7 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       ...(subscription.modelCapabilityProfiles === true ? { modelCapabilityProfiles: true } : {}),
     }).pipe(
       Stream.map((event): Update => (current) => {
-        const next = applyServerConfigProjection(current, expandServerConfigStreamEvent(event));
+        const next = applyServerConfigProjection(current, event);
         return fetchedCatalogs.length === 0
           ? next
           : Option.map(next, (projection) =>
@@ -781,27 +804,58 @@ function serverConfigStateChanges(
   );
 }
 
-function applyServerWelcomeEvent(
-  current: EnvironmentServerWelcomeState,
+export interface EnvironmentServerWelcomeState {
+  readonly currentSession: RpcSession | null;
+  readonly welcomeSession: RpcSession | null;
+  readonly welcome: ServerLifecycleWelcomePayload | null;
+}
+
+interface EnvironmentServerLifecycleState extends EnvironmentServerWelcomeState {
+  readonly updateOutcome: Option.Option<ServerSelfUpdateOutcome>;
+  readonly legacyThreadMigration: Option.Option<ServerLifecycleLegacyThreadMigrationPayload>;
+}
+
+const EMPTY_SERVER_LIFECYCLE_STATE: EnvironmentServerLifecycleState = {
+  currentSession: null,
+  welcomeSession: null,
+  welcome: null,
+  updateOutcome: Option.none(),
+  legacyThreadMigration: Option.none(),
+};
+
+function applyServerLifecycleEvent(
+  current: EnvironmentServerLifecycleState,
   session: RpcSession,
   event: {
     readonly type: "welcome" | "ready" | "legacyThreadMigration";
     readonly payload: unknown;
   },
-): EnvironmentServerWelcomeState {
-  return event.type === "welcome" && current.currentSession === session
-    ? {
+): EnvironmentServerLifecycleState {
+  if (current.currentSession !== session) return current;
+  switch (event.type) {
+    case "welcome":
+      return {
         ...current,
         welcomeSession: session,
         welcome: event.payload as ServerLifecycleWelcomePayload,
-      }
-    : current;
-}
-
-export interface EnvironmentServerWelcomeState {
-  readonly currentSession: RpcSession | null;
-  readonly welcomeSession: RpcSession | null;
-  readonly welcome: ServerLifecycleWelcomePayload | null;
+      };
+    case "ready": {
+      const updateOutcome = (event.payload as ServerLifecycleReadyPayload).updateOutcome;
+      return updateOutcome === undefined
+        ? current
+        : {
+            ...current,
+            updateOutcome: Option.some(updateOutcome),
+          };
+    }
+    case "legacyThreadMigration":
+      return {
+        ...current,
+        legacyThreadMigration: Option.some(
+          event.payload as ServerLifecycleLegacyThreadMigrationPayload,
+        ),
+      };
+  }
 }
 
 export function resolveServerWelcomeState(
@@ -810,23 +864,22 @@ export function resolveServerWelcomeState(
   return state.currentSession === state.welcomeSession ? state.welcome : null;
 }
 
-export const makeEnvironmentServerWelcomeState = Effect.fn("EnvironmentServerWelcomeState.make")(
+export const makeEnvironmentServerWelcomeState = Effect.fn("EnvironmentServerLifecycleState.make")(
   function* () {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const initialSession = Option.getOrNull(yield* SubscriptionRef.get(supervisor.session));
-    const state = yield* SubscriptionRef.make<EnvironmentServerWelcomeState>({
+    const state = yield* SubscriptionRef.make<EnvironmentServerLifecycleState>({
+      ...EMPTY_SERVER_LIFECYCLE_STATE,
       currentSession: initialSession,
-      welcomeSession: null,
-      welcome: null,
     });
 
     const updateWithCurrentSession = Effect.fn(
-      "EnvironmentServerWelcomeState.updateWithCurrentSession",
+      "EnvironmentServerLifecycleState.updateWithCurrentSession",
     )(function* (
       update: (
-        current: EnvironmentServerWelcomeState,
+        current: EnvironmentServerLifecycleState,
         currentSession: RpcSession | null,
-      ) => EnvironmentServerWelcomeState,
+      ) => EnvironmentServerLifecycleState,
     ) {
       return yield* SubscriptionRef.modifyEffect(state, (current) =>
         SubscriptionRef.get(supervisor.session).pipe(
@@ -840,17 +893,16 @@ export const makeEnvironmentServerWelcomeState = Effect.fn("EnvironmentServerWel
 
     yield* SubscriptionRef.changes(supervisor.session).pipe(
       Stream.runForEach(() =>
-        updateWithCurrentSession((current, currentSession) => ({
-          ...current,
-          currentSession,
-        })),
+        updateWithCurrentSession((current, currentSession) =>
+          current.currentSession === currentSession ? current : { ...current, currentSession },
+        ),
       ),
       Effect.forkScoped,
     );
 
     yield* subscribeDynamicWithSession(
       WS_METHODS.subscribeServerLifecycle,
-      Effect.fn("EnvironmentServerWelcomeState.makeSubscribeInput")(function* (session) {
+      Effect.fn("EnvironmentServerLifecycleState.makeSubscribeInput")(function* (session) {
         yield* updateWithCurrentSession((current, currentSession) =>
           currentSession === session
             ? {
@@ -859,18 +911,17 @@ export const makeEnvironmentServerWelcomeState = Effect.fn("EnvironmentServerWel
                 welcomeSession: session,
                 welcome: null,
               }
-            : { ...current, currentSession },
+            : current.currentSession === currentSession
+              ? current
+              : { ...current, currentSession },
         );
         return {};
       }),
     ).pipe(
       Stream.runForEach(([session, event]) =>
         updateWithCurrentSession((current, currentSession) =>
-          applyServerWelcomeEvent(
-            {
-              ...current,
-              currentSession,
-            },
+          applyServerLifecycleEvent(
+            current.currentSession === currentSession ? current : { ...current, currentSession },
             session,
             event,
           ),
@@ -883,17 +934,30 @@ export const makeEnvironmentServerWelcomeState = Effect.fn("EnvironmentServerWel
   },
 );
 
-function serverWelcomeStateChanges(environmentId: EnvironmentId) {
+function serverLifecycleStateChanges(environmentId: EnvironmentId) {
   return followStreamInEnvironment(
     environmentId,
     Stream.unwrap(
       makeEnvironmentServerWelcomeState().pipe(
         Effect.map((state) =>
-          SubscriptionRef.changes(state).pipe(Stream.map(resolveServerWelcomeState)),
+          SubscriptionRef.changes(state).pipe(Stream.changesWith((a, b) => a === b)),
         ),
       ),
     ),
   );
+}
+
+function mapLifecycleResult<A, E>(
+  result: AsyncResult.AsyncResult<EnvironmentServerLifecycleState, E>,
+  select: (state: EnvironmentServerLifecycleState) => A | null,
+): AsyncResult.AsyncResult<A, E> {
+  return AsyncResult.flatMap(result, (state): AsyncResult.AsyncResult<A, E> => {
+    const value = select(state);
+    if (value === null) return AsyncResult.initial(result.waiting);
+    return result._tag === "Success"
+      ? AsyncResult.success(value, result)
+      : AsyncResult.success(value, { waiting: result.waiting });
+  });
 }
 
 /** Whether an environment's server turned on a feature flag; unset flags and unloaded configs are off. */
@@ -1042,6 +1106,8 @@ export function createServerEnvironmentAtoms<R, E>(
       environmentId: EnvironmentId,
     ) => Atom.Atom<ServerConfig | null>;
     readonly omitKeybindings?: boolean;
+    readonly keybindingsOverridesOnly?: boolean;
+    readonly sparseSettings?: boolean;
     readonly environmentThemes?: boolean;
     readonly usageLimitSources?: boolean;
     readonly hostPressure?: boolean;
@@ -1061,6 +1127,8 @@ export function createServerEnvironmentAtoms<R, E>(
     mode: "serial" as const,
     key: ({ environmentId }: { readonly environmentId: string }) => environmentId,
   };
+  const requestKeybindingsOverridesOnly =
+    options.omitKeybindings !== true && options.keybindingsOverridesOnly === true;
   const fetchedMachineCatalogsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make<ReadonlyArray<FetchedMachineCatalog>>([]).pipe(
       Atom.keepAlive,
@@ -1074,6 +1142,8 @@ export function createServerEnvironmentAtoms<R, E>(
           environmentId,
           {
             ...(options.omitKeybindings === true ? { omitKeybindings: true } : {}),
+            ...(requestKeybindingsOverridesOnly ? { keybindingsOverridesOnly: true } : {}),
+            ...(options.sparseSettings === true ? { sparseSettings: true } : {}),
             ...(options.environmentThemes === true ? { environmentThemes: true } : {}),
             ...(options.usageLimitSources === true ? { usageLimitSources: true } : {}),
             ...(options.hostPressure === true ? { hostPressure: true } : {}),
@@ -1547,22 +1617,43 @@ export function createServerEnvironmentAtoms<R, E>(
   );
   const bumpMcpGateway = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
     Effect.sync(() => bumpMcpGatewayRevision(registry, environmentId));
-  const welcomeStateFamily = Atom.family((environmentId: EnvironmentId) =>
+  const lifecycleStateFamily = Atom.family((environmentId: EnvironmentId) =>
     runtime
-      .atom(serverWelcomeStateChanges(environmentId), { initialValue: null })
+      .atom(serverLifecycleStateChanges(environmentId), {
+        initialValue: EMPTY_SERVER_LIFECYCLE_STATE,
+      })
       .pipe(
         Atom.setIdleTTL(5 * 60_000),
-        Atom.withLabel(`environment-data:server:welcome-state:${environmentId}`),
+        Atom.withLabel(`environment-data:server:lifecycle-state:${environmentId}`),
       ),
   );
   const welcomeFamily = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get) => {
-      const result = get(welcomeStateFamily(environmentId));
-      if (result._tag !== "Success") return result;
-      return result.value === null
-        ? AsyncResult.initial<ServerLifecycleWelcomePayload, never>(result.waiting)
-        : AsyncResult.success(result.value, result);
-    }).pipe(Atom.withLabel(`environment-data:server:welcome:${environmentId}`)),
+    Atom.make((get) =>
+      mapLifecycleResult(get(lifecycleStateFamily(environmentId)), resolveServerWelcomeState),
+    ).pipe(
+      Atom.withEquality(Equal.equals),
+      Atom.withLabel(`environment-data:server:welcome:${environmentId}`),
+    ),
+  );
+  const updateOutcomeFamily = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) =>
+      mapLifecycleResult(get(lifecycleStateFamily(environmentId)), (state) =>
+        Option.getOrNull(state.updateOutcome),
+      ),
+    ).pipe(
+      Atom.withEquality(Equal.equals),
+      Atom.withLabel(`environment-data:server:update-outcome:${environmentId}`),
+    ),
+  );
+  const legacyThreadMigrationFamily = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) =>
+      mapLifecycleResult(get(lifecycleStateFamily(environmentId)), (state) =>
+        Option.getOrNull(state.legacyThreadMigration),
+      ),
+    ).pipe(
+      Atom.withEquality(Equal.equals),
+      Atom.withLabel(`environment-data:server:legacy-thread-migration:${environmentId}`),
+    ),
   );
   const databaseStorage = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
     label: "environment-data:server:database-storage",
@@ -1636,11 +1727,34 @@ export function createServerEnvironmentAtoms<R, E>(
     readonly environmentId: EnvironmentId;
     readonly input: EnvironmentRpcInput<typeof WS_METHODS.subscribeServerLifecycle>;
   }) => welcomeFamily(target.environmentId);
+  const updateOutcome = (target: {
+    readonly environmentId: EnvironmentId;
+    readonly input: EnvironmentRpcInput<typeof WS_METHODS.subscribeServerLifecycle>;
+  }) => updateOutcomeFamily(target.environmentId);
+  const legacyThreadMigration = (target: {
+    readonly environmentId: EnvironmentId;
+    readonly input: EnvironmentRpcInput<typeof WS_METHODS.subscribeServerLifecycle>;
+  }) => legacyThreadMigrationFamily(target.environmentId);
   const updateSettings = createEnvironmentRpcCommand(runtime, {
     label: "environment-data:server:update-settings",
     tag: WS_METHODS.serverUpdateSettings,
     scheduler: configScheduler,
     concurrency: configConcurrency,
+    execute: (input) => {
+      const requestSparse =
+        input.sparseResult ?? (options.sparseSettings === true ? true : undefined);
+      return requestGuarded(
+        WS_METHODS.serverUpdateSettings,
+        requestSparse === true
+          ? {
+              ...input,
+              sparseResult: true,
+              settingsDefaultsDigest:
+                input.settingsDefaultsDigest ?? SERVER_SETTINGS_DEFAULTS_DIGEST,
+            }
+          : input,
+      );
+    },
   });
 
   return {
@@ -1813,8 +1927,8 @@ export function createServerEnvironmentAtoms<R, E>(
     liveHostResources: createEnvironmentQueryAtomFamily(runtime, {
       label: "environment-data:server:live-host-resources",
       idleTtlMs: 0,
-      staleTimeMs: 5_000,
-      refreshIntervalMs: 5_000,
+      staleTimeMs: 15_000,
+      refreshIntervalMs: 15_000,
       execute: (input: EnvironmentRpcInput<typeof WS_METHODS.serverGetHostResources>) =>
         request(WS_METHODS.serverGetHostResources, input).pipe(Effect.timeout("5 seconds")),
     }),
@@ -1936,30 +2050,8 @@ export function createServerEnvironmentAtoms<R, E>(
     }),
     configProjection,
     welcome,
-    updateOutcome: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-      label: "environment-data:server:update-outcome",
-      tag: WS_METHODS.subscribeServerLifecycle,
-      transform: (stream) =>
-        stream.pipe(
-          Stream.filterMap((event) =>
-            event.type === "ready" && event.payload.updateOutcome !== undefined
-              ? Result.succeed(event.payload.updateOutcome)
-              : Result.failVoid,
-          ),
-        ),
-    }),
-    legacyThreadMigration: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-      label: "environment-data:server:legacy-thread-migration",
-      tag: WS_METHODS.subscribeServerLifecycle,
-      transform: (stream) =>
-        stream.pipe(
-          Stream.filterMap((event) =>
-            event.type === "legacyThreadMigration"
-              ? Result.succeed(event.payload)
-              : Result.failVoid,
-          ),
-        ),
-    }),
+    updateOutcome,
+    legacyThreadMigration,
     consumeResetCredit: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:consume-reset-credit",
       tag: WS_METHODS.providerConsumeResetCredit,
@@ -2052,12 +2144,60 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverUpsertKeybinding,
       scheduler: configScheduler,
       concurrency: configConcurrency,
+      execute: (input) => {
+        const requestOverridesOnly =
+          input.overridesOnly ?? (requestKeybindingsOverridesOnly ? true : undefined);
+        return requestGuarded(
+          WS_METHODS.serverUpsertKeybinding,
+          requestOverridesOnly === true
+            ? {
+                ...input,
+                overridesOnly: true,
+                keybindingsDefaultsDigest:
+                  input.keybindingsDefaultsDigest ?? KEYBINDINGS_DEFAULTS_DIGEST,
+              }
+            : input,
+        ).pipe(
+          Effect.map((result) =>
+            result.overridesOnly === true
+              ? {
+                  keybindings: mergeWithDefaultKeybindings(result.keybindings),
+                  issues: result.issues,
+                }
+              : result,
+          ),
+        );
+      },
     }),
     removeKeybinding: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:remove-keybinding",
       tag: WS_METHODS.serverRemoveKeybinding,
       scheduler: configScheduler,
       concurrency: configConcurrency,
+      execute: (input) => {
+        const requestOverridesOnly =
+          input.overridesOnly ?? (requestKeybindingsOverridesOnly ? true : undefined);
+        return requestGuarded(
+          WS_METHODS.serverRemoveKeybinding,
+          requestOverridesOnly === true
+            ? {
+                ...input,
+                overridesOnly: true,
+                keybindingsDefaultsDigest:
+                  input.keybindingsDefaultsDigest ?? KEYBINDINGS_DEFAULTS_DIGEST,
+              }
+            : input,
+        ).pipe(
+          Effect.map((result) =>
+            result.overridesOnly === true
+              ? {
+                  keybindings: mergeWithDefaultKeybindings(result.keybindings),
+                  issues: result.issues,
+                }
+              : result,
+          ),
+        );
+      },
     }),
     updateSettings,
     mutateProviderInstance: updateSettings,

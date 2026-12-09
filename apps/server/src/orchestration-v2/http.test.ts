@@ -1,20 +1,30 @@
 import {
   AuthSessionId,
   type AuthEnvironmentScope,
+  CheckpointId,
+  CheckpointRef,
+  CheckpointScopeId,
   EnvironmentAuthenticatedAuth,
   EnvironmentAuthenticatedPrincipal,
   EnvironmentHttpApi,
   EnvironmentId,
   EventId,
+  NodeId,
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
   OrchestrationV2AppThread,
   OrchestrationV2Run,
+  OrchestrationV2ShellHttpSnapshot,
+  OrchestrationV2ThreadBoundedSnapshot,
   OrchestrationV2ThreadDetailSnapshot,
+  OrchestrationV2ThreadHistoryPage,
   OrchestrationV2TurnItem,
   OrchestrationV2ThreadTranscript,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  ProviderDriverKind,
+  ProviderInstanceId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
@@ -51,6 +61,9 @@ class TranscriptTestApi extends HttpApi.make("environment").add(
 ) {}
 const decodeTranscript = Schema.decodeUnknownEffect(
   Schema.toCodecJson(OrchestrationV2ThreadTranscript),
+);
+const decodeShellHttp = Schema.decodeUnknownEffect(
+  Schema.toCodecJson(OrchestrationV2ShellHttpSnapshot),
 );
 
 const now = DateTime.makeUnsafe("2026-09-29T00:00:00.000Z");
@@ -481,5 +494,377 @@ it.effect("leaves older settled threads out of the HTTP shell only when asked", 
     for (const cursor of [full.snapshotSequence + 1, "x"]) {
       expect((yield* shell(`?omitOlderSettled=1&resumeFrom=${cursor}`)).threads).toHaveLength(26);
     }
+
+    const readText = (query: string) =>
+      Effect.promise(async () => {
+        const response = await handler(
+          new Request(`http://localhost/api/orchestration/shell${query}`, {
+            headers: { [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT },
+          }),
+        );
+        expect(response.status).toBe(200);
+        return await response.text();
+      });
+    const plainText = yield* readText("?omitOlderSettled=1");
+    const compactText = yield* readText("?omitOlderSettled=1&compactShell=1&compactIds=1");
+    const plainJson = JSON.parse(plainText) as Record<string, unknown>;
+    const compactJson = JSON.parse(compactText) as Record<string, unknown>;
+    expect(plainJson.compactShell).toBeUndefined();
+    expect(plainJson.ids).toBeUndefined();
+    expect(compactJson.compactShell).toBe(true);
+    expect(Array.isArray(compactJson.ids)).toBe(true);
+    expect(compactText.length).toBeLessThanOrEqual(plainText.length * 0.4);
+    expect(yield* decodeShellHttp(compactJson)).toEqual(yield* decodeShellHttp(plainJson));
   }),
+);
+
+const decodeBoundedThreadSnapshot = Schema.decodeUnknownSync(
+  Schema.toCodecJson(OrchestrationV2ThreadBoundedSnapshot),
+);
+
+it.effect("returns weak ETag and 304 Not Modified for unchanged bounded thread snapshots", () =>
+  Effect.gen(function* () {
+    let allowed = true;
+    const { eventSink, handler } = yield* serveOrchestrationHttp(() => allowed);
+    yield* eventSink.write({
+      events: items.slice(0, 3).map((item) => ({
+        id: EventId.make(`bounded-create-${item.id}`),
+        type: "turn-item.updated" as const,
+        threadId: thread.id,
+        occurredAt: now,
+        payload: item,
+      })),
+    });
+
+    const readBounded = (query: string, headers?: Record<string, string>) =>
+      Effect.promise(() =>
+        handler(
+          new Request(`http://localhost/api/orchestration/threads/${thread.id}/bounded${query}`, {
+            headers: {
+              [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT,
+              ...headers,
+            },
+          }),
+        ),
+      );
+
+    const query = "?compactTurnItems=1&dedupeBodies=1&compactIds=1";
+    const initial = yield* readBounded(query);
+    expect(initial.status).toBe(200);
+    expect(initial.headers.get("content-type")).toBe("application/json");
+    expect(initial.headers.get("cache-control")).toBe("private, no-cache");
+    const etag = initial.headers.get("etag");
+    expect(etag).toMatch(/^W\/"tbs-[0-9a-f]{32}"$/);
+    const initialRaw = yield* Effect.promise(() => initial.json());
+    expect(initialRaw).toHaveProperty("ids");
+    const initialBody = decodeBoundedThreadSnapshot(initialRaw);
+    expect(initialBody.turnItemsOmitLocalVisible).toBe(true);
+    expect(initialBody.projection.visibleTurnItems).toHaveLength(3);
+
+    for (const ifNoneMatch of [etag!, etag!.replace(/^W\//, ""), `"other", ${etag!}`, "*"]) {
+      const unchanged = yield* readBounded(query, { "if-none-match": ifNoneMatch });
+      expect(unchanged.status).toBe(304);
+      expect(unchanged.headers.get("etag")).toBe(etag);
+      expect(unchanged.headers.get("cache-control")).toBe("private, no-cache");
+      expect(unchanged.headers.get("vary")).toBe("Accept-Encoding");
+      expect(yield* Effect.promise(() => unchanged.text())).toBe("");
+    }
+
+    // Different query flags produce a distinct representation and ETag.
+    const differentFlags = yield* readBounded("?compactTurnItems=1", { "if-none-match": etag! });
+    expect(differentFlags.status).toBe(200);
+    expect(differentFlags.headers.get("etag")).not.toBe(etag);
+
+    // Writing a new event advances snapshotSequence and invalidates the previous ETag.
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("bounded-create-next"),
+          type: "turn-item.updated" as const,
+          threadId: thread.id,
+          occurredAt: now,
+          payload: items[3]!,
+        },
+      ],
+    });
+    const updated = yield* readBounded(query, { "if-none-match": etag! });
+    expect(updated.status).toBe(200);
+    expect(updated.headers.get("etag")).not.toBe(etag);
+    const updatedBody = decodeBoundedThreadSnapshot(yield* Effect.promise(() => updated.json()));
+    expect(updatedBody.snapshotSequence).toBeGreaterThan(initialBody.snapshotSequence);
+
+    // Authorization still gates before returning 304.
+    allowed = false;
+    const forbidden = yield* readBounded(query, {
+      "if-none-match": updated.headers.get("etag")!,
+    });
+    expect(forbidden.status).toBe(403);
+  }),
+);
+
+const decodeHistoryPage = Schema.decodeUnknownSync(
+  Schema.toCodecJson(OrchestrationV2ThreadHistoryPage),
+);
+
+it.effect(
+  "compacts item bodies on /bounded and /history only when opted in and serves full detail on getTurnItem",
+  () =>
+    Effect.gen(function* () {
+      const { services, eventSink, handler } = yield* serveOrchestrationHttp(() => true);
+      const fullReasoning = "Detailed settled reasoning trace across paragraphs.\n".repeat(12);
+      const fullPrompt = "Deeply inspect all subagent findings in the repo. ".repeat(14);
+      const fullResult = "Subagent completed inspection with detailed notes. ".repeat(14);
+      const checkpointFiles = [
+        { path: "src/one.ts", kind: "modified", additions: 14, deletions: 3 },
+        { path: "src/two.ts", kind: "added", additions: 21, deletions: 0 },
+      ];
+      const oldSubagentId = NodeId.make("node:old-subagent");
+      const newSubagentId = NodeId.make("node:new-subagent");
+      const oldCheckpointId = CheckpointId.make("checkpoint:old");
+      const newCheckpointId = CheckpointId.make("checkpoint:new");
+      const scopeId = CheckpointScopeId.make("scope:http-compact");
+      const baseFields = {
+        threadId: thread.id,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        status: "completed" as const,
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      };
+      const makeSubagentRecord = (id: NodeId) => ({
+        id,
+        threadId: thread.id,
+        runId: null,
+        parentNodeId: NodeId.make("node:root"),
+        origin: "app_owned" as const,
+        createdBy: "agent" as const,
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerThreadId: null,
+        childThreadId: null,
+        nativeTaskRef: null,
+        prompt: fullPrompt,
+        title: "Audit repo",
+        model: null,
+        status: "completed" as const,
+        result: fullResult,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      });
+      const makeSubagentTurnItem = (id: string, ordinal: number, subagentId: NodeId) =>
+        ({
+          ...baseFields,
+          id: TurnItemId.make(id),
+          ordinal,
+          type: "subagent" as const,
+          subagentId,
+          origin: "app_owned" as const,
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          childThreadId: null,
+          title: "Audit repo",
+          prompt: fullPrompt,
+          result: fullResult,
+        }) satisfies OrchestrationV2TurnItem;
+      const makeCheckpointItem = (id: string, ordinal: number, checkpointId: CheckpointId) =>
+        ({
+          ...baseFields,
+          id: TurnItemId.make(id),
+          ordinal,
+          type: "checkpoint" as const,
+          checkpointId,
+          scopeId,
+          files: checkpointFiles,
+        }) satisfies OrchestrationV2TurnItem;
+      const makeReasoningItem = (
+        id: string,
+        ordinal: number,
+        running = false,
+      ): OrchestrationV2TurnItem => ({
+        ...baseFields,
+        id: TurnItemId.make(id),
+        ordinal,
+        type: "reasoning",
+        status: running ? "running" : "completed",
+        completedAt: running ? null : now,
+        text: fullReasoning,
+        streaming: running,
+      });
+      const fillerItems = Array.from({ length: 80 }, (_, index) => ({
+        ...baseFields,
+        id: TurnItemId.make(`filler-${index}`),
+        ordinal: 10 + index,
+        type: "command_execution" as const,
+        title: `Command ${index}`,
+        input: `echo ${index}`,
+        output: "ok",
+      })) satisfies ReadonlyArray<OrchestrationV2TurnItem>;
+
+      const oldReasoning = makeReasoningItem("old-reasoning", 1);
+      const oldSubagentItem = makeSubagentTurnItem("old-subagent", 2, oldSubagentId);
+      const oldCheckpointItem = makeCheckpointItem("old-checkpoint", 3, oldCheckpointId);
+      const recentReasoning = makeReasoningItem("recent-reasoning", 100);
+      const liveReasoning = makeReasoningItem("live-reasoning", 101, true);
+      const recentSubagentItem = makeSubagentTurnItem("recent-subagent", 102, newSubagentId);
+      const recentCheckpointItem = makeCheckpointItem("recent-checkpoint", 103, newCheckpointId);
+
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("subagent-old"),
+            type: "subagent.updated" as const,
+            threadId: thread.id,
+            occurredAt: now,
+            payload: makeSubagentRecord(oldSubagentId),
+          },
+          {
+            id: EventId.make("subagent-new"),
+            type: "subagent.updated" as const,
+            threadId: thread.id,
+            occurredAt: now,
+            payload: makeSubagentRecord(newSubagentId),
+          },
+          {
+            id: EventId.make("checkpoint-new"),
+            type: "checkpoint.captured" as const,
+            threadId: thread.id,
+            occurredAt: now,
+            payload: {
+              id: newCheckpointId,
+              threadId: thread.id,
+              scopeId,
+              runId: null,
+              nodeId: NodeId.make("node:root"),
+              parentCheckpointId: null,
+              ordinalWithinScope: 1,
+              appRunOrdinal: 1,
+              ref: CheckpointRef.make("refs/t3/checkpoints/new"),
+              status: "ready" as const,
+              files: checkpointFiles,
+              capturedAt: now,
+            },
+          },
+          ...[
+            oldReasoning,
+            oldSubagentItem,
+            oldCheckpointItem,
+            ...fillerItems,
+            recentReasoning,
+            liveReasoning,
+            recentSubagentItem,
+            recentCheckpointItem,
+          ].map((item) => ({
+            id: EventId.make(`item-${item.id}`),
+            type: "turn-item.updated" as const,
+            threadId: thread.id,
+            occurredAt: now,
+            payload: item,
+          })),
+        ],
+      });
+
+      const getJson = (path: string) =>
+        Effect.promise(async () => {
+          const response = await handler(
+            new Request(`http://localhost${path}`, {
+              headers: { [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT },
+            }),
+          );
+          expect(response.status).toBe(200);
+          return response.json();
+        });
+
+      const legacyBounded = decodeBoundedThreadSnapshot(
+        yield* getJson(`/api/orchestration/threads/${thread.id}/bounded?compactTurnItems=1`),
+      );
+      const compactBounded = decodeBoundedThreadSnapshot(
+        yield* getJson(
+          `/api/orchestration/threads/${thread.id}/bounded?compactTurnItems=1&compactItemBodies=1`,
+        ),
+      );
+      const findVisible = (snapshot: typeof legacyBounded, id: TurnItemId) =>
+        snapshot.projection.visibleTurnItems.find((row) => row.item.id === id)?.item;
+
+      expect(findVisible(legacyBounded, recentReasoning.id)).toMatchObject({ text: fullReasoning });
+      expect("textOmitted" in (findVisible(legacyBounded, recentReasoning.id) ?? {})).toBe(false);
+      expect(findVisible(legacyBounded, recentSubagentItem.id)).toMatchObject({
+        prompt: fullPrompt,
+        result: fullResult,
+      });
+      expect(findVisible(legacyBounded, recentCheckpointItem.id)).toMatchObject({
+        files: checkpointFiles,
+      });
+
+      expect(findVisible(compactBounded, recentReasoning.id)).toMatchObject({ textOmitted: true });
+      expect(findVisible(compactBounded, liveReasoning.id)).toMatchObject({ text: fullReasoning });
+      expect("textOmitted" in (findVisible(compactBounded, liveReasoning.id) ?? {})).toBe(false);
+      expect(findVisible(compactBounded, recentSubagentItem.id)).toMatchObject({
+        prompt: "",
+        promptOmitted: true,
+        resultOmitted: true,
+      });
+      expect(findVisible(compactBounded, recentCheckpointItem.id)).toMatchObject({
+        files: [],
+        filesOmitted: true,
+        filesTotal: { count: 2, additions: 35, deletions: 3 },
+      });
+      expect(compactBounded.projection.checkpoints[0]?.files).toEqual(checkpointFiles);
+
+      expect(compactBounded.historyCursor).not.toBeNull();
+      const cursor = encodeURIComponent(compactBounded.historyCursor!);
+      const legacyHistory = decodeHistoryPage(
+        yield* getJson(`/api/orchestration/threads/${thread.id}/history?cursor=${cursor}`),
+      );
+      const compactHistory = decodeHistoryPage(
+        yield* getJson(
+          `/api/orchestration/threads/${thread.id}/history?cursor=${cursor}&compactItemBodies=1`,
+        ),
+      );
+      const findPageItem = (page: typeof legacyHistory, id: TurnItemId) =>
+        page.items.find((row) => row.item.id === id)?.item;
+
+      expect(findPageItem(legacyHistory, oldReasoning.id)).toMatchObject({ text: fullReasoning });
+      expect(findPageItem(compactHistory, oldReasoning.id)).toMatchObject({ textOmitted: true });
+      expect(findPageItem(compactHistory, oldSubagentItem.id)).toMatchObject({
+        prompt: "",
+        promptOmitted: true,
+        resultOmitted: true,
+      });
+      expect(findPageItem(compactHistory, oldCheckpointItem.id)).toMatchObject({
+        files: [],
+        filesOmitted: true,
+        filesTotal: { count: 2, additions: 35, deletions: 3 },
+      });
+
+      const threadManagement = Context.get(
+        services,
+        ThreadManagementService.ThreadManagementService,
+      );
+      const reasoningDetail = yield* threadManagement.getTurnItem({
+        threadId: thread.id,
+        itemId: recentReasoning.id,
+      });
+      const subagentDetail = yield* threadManagement.getTurnItem({
+        threadId: thread.id,
+        itemId: recentSubagentItem.id,
+      });
+      const checkpointDetail = yield* threadManagement.getTurnItem({
+        threadId: thread.id,
+        itemId: recentCheckpointItem.id,
+      });
+      expect(reasoningDetail.item).toMatchObject({ text: fullReasoning });
+      expect("textOmitted" in (reasoningDetail.item ?? {})).toBe(false);
+      expect(subagentDetail.item).toMatchObject({ prompt: fullPrompt, result: fullResult });
+      expect("promptOmitted" in (subagentDetail.item ?? {})).toBe(false);
+      expect("resultOmitted" in (subagentDetail.item ?? {})).toBe(false);
+      expect(checkpointDetail.item).toMatchObject({ files: checkpointFiles });
+      expect("filesOmitted" in (checkpointDetail.item ?? {})).toBe(false);
+    }),
 );

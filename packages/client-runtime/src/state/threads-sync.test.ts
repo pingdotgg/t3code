@@ -1077,6 +1077,116 @@ describe("EnvironmentThreads", () => {
       }),
     );
 
+    it.effect(
+      "does not revert live status to synchronizing when history merge races with synchronized",
+      () =>
+        Effect.gen(function* () {
+          const older = command("older-command", "completed", 0, 1);
+          const httpStarted = yield* Deferred.make<void>();
+          const releaseHttp = yield* Deferred.make<void>();
+          const streamReady = yield* Deferred.make<void>();
+          const applying = yield* Deferred.make<void>();
+          const batchDone = yield* Deferred.make<void>();
+          const update = titleUpdated("Catch-up", CACHED_SNAPSHOT_SEQUENCE + 1);
+          if (update.kind !== "event") return yield* Effect.die("Expected an event");
+          let sequenceReads = 0;
+          Object.defineProperty(update, "sequence", {
+            get: () => {
+              if (++sequenceReads === 2) Deferred.doneUnsafe(applying, Exit.void);
+              return CACHED_SNAPSHOT_SEQUENCE + 1;
+            },
+          });
+
+          let decodedBeforeRelease = false;
+          const harness = yield* makeHarness({
+            cached: BASE_PROJECTION,
+            cachedHistory: { historyCursor: "older", hasMoreHistory: true },
+            completionMarker: true,
+            streamFor: () =>
+              Stream.unwrap(
+                Deferred.await(streamReady).pipe(
+                  Effect.as(
+                    Stream.concat(
+                      Stream.fromArray([update, synchronized()]),
+                      Stream.concat(
+                        Stream.fromEffect(Deferred.succeed(batchDone, undefined)).pipe(
+                          Stream.drain,
+                        ),
+                        Stream.never,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            historyHttpClient: HttpClient.make((request) =>
+              Deferred.succeed(httpStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseHttp)),
+                Effect.map(() => {
+                  const payload = {
+                    snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+                    items: [localRow(older, 0)],
+                    nextCursor: null,
+                    hasMoreHistory: false,
+                  };
+                  const response = historyPage(request, [localRow(older, 0)], null);
+                  const bytes = new TextEncoder().encode(JSON.stringify(payload));
+                  const buffer = bytes.buffer.slice(
+                    bytes.byteOffset,
+                    bytes.byteOffset + bytes.byteLength,
+                  );
+                  Object.defineProperty(response, "arrayBuffer", {
+                    value: Effect.sync(() => {
+                      decodedBeforeRelease = true;
+                      return buffer;
+                    }),
+                  });
+                  return response;
+                }),
+              ),
+            ),
+          });
+
+          yield* awaitSubscriptionCount(harness, 1);
+          yield* awaitThreadState(harness.observed, (value) => value.status === "synchronizing");
+
+          const dispatcher = new Scheduler.MixedScheduler("sync").makeDispatcher();
+          const loading = yield* harness.loadEarlier().pipe(
+            Effect.forkChild({ startImmediately: true }),
+            Effect.provideService(Scheduler.Scheduler, {
+              executionMode: "sync",
+              shouldYield: () => false,
+              makeDispatcher: () => dispatcher,
+            }),
+          );
+          dispatcher.flush();
+          yield* Deferred.await(httpStarted);
+
+          // Hold threadState so receiveItems acquires applyLock while awaitingCompletion is still
+          // true, then blocks before committing "live" and clearing awaitingCompletion.
+          yield* harness.threadState.semaphore.take(1);
+          yield* Effect.gen(function* () {
+            yield* Deferred.succeed(streamReady, undefined);
+            yield* Deferred.await(applying);
+
+            yield* Deferred.succeed(releaseHttp, undefined);
+            dispatcher.flush();
+          }).pipe(Effect.ensuring(harness.threadState.semaphore.release(1)));
+
+          expect(decodedBeforeRelease).toBe(true);
+          yield* Deferred.await(batchDone);
+          dispatcher.flush();
+          expect(yield* Fiber.join(loading)).toEqual({ _tag: "loaded" });
+
+          const final = yield* SubscriptionRef.get(harness.threadState);
+          expect(final.status).toBe("live");
+          expect(Option.getOrThrow(final.data).thread.title).toBe("Catch-up");
+          expect(
+            Option.getOrThrow(final.data).visibleTurnItems.some(
+              (row) => row.sourceItemId === older.id,
+            ),
+          ).toBe(true);
+        }),
+    );
     // A fork's parent row keeps its own source; the child's Stop must not touch it.
     const inheritedRow = {
       position: 0,
