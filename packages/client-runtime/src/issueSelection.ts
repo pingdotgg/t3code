@@ -61,10 +61,8 @@ export function matchingIssueLabels<T extends Pick<IssueLabelCandidate, "name" |
 ): ReadonlyArray<T> {
   const needle = foldSearchText(query.trim());
   if (needle.length === 0) return labels;
-  return labels.filter(
-    (label) =>
-      foldSearchText(label.name).includes(needle) ||
-      (label.description != null && foldSearchText(label.description).includes(needle)),
+  return labels.filter((label) =>
+    foldSearchText(`${label.name} ${label.description ?? ""}`).includes(needle),
   );
 }
 

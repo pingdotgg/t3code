@@ -95,7 +95,7 @@ describe("issue picker picks", () => {
     const names = (query: string) => matchingIssueLabels(labels, query).map((entry) => entry.name);
     expect(names("priorite")).toEqual(["Priorité"]);
     expect(names("experience")).toEqual(["ux"]);
-    expect(names("ux exp")).toEqual([]);
+    expect(names("ux exp")).toEqual(["ux"]);
     expect(names("  ")).toEqual(["Priorité", "ux", "bug"]);
   });
 });
