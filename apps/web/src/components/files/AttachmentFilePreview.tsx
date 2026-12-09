@@ -41,7 +41,7 @@ import { ScrollArea } from "~/components/ui/scroll-area";
 import { toastManager } from "~/components/ui/toast";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useClientSettings } from "~/hooks/useSettings";
-import { useFileContextMenu } from "~/fileContextMenu";
+import { hostFileContextMenuTarget, useFileContextMenu } from "~/fileContextMenu";
 import { cn } from "~/lib/utils";
 
 import type { AttachPreviewFile } from "../media/mediaContent";
@@ -163,17 +163,10 @@ export function AttachmentFilePreview(props: {
   const revealLabel = hostPath ? fileContextMenu.capabilities.revealLabel : undefined;
   const reveal = () => {
     if (!hostPath || !props.asset) return;
-    // The resolver needs a root to accept an absolute path, so split off the parent folder.
-    // A backslash separates folders only in Windows paths; on POSIX it is part of a name.
-    const windows = /^(?:[a-zA-Z]:[\\/]|\\\\)/.test(hostPath);
-    const separator = windows
-      ? Math.max(hostPath.lastIndexOf("/"), hostPath.lastIndexOf("\\"))
-      : hostPath.lastIndexOf("/");
-    void fileContextMenu.activate("reveal-in-folder", {
-      environmentId: props.asset.environmentId,
-      filePath: hostPath.slice(separator + 1),
-      workspaceRoot: hostPath.slice(0, separator) || hostPath.slice(0, separator + 1),
-    });
+    void fileContextMenu.activate(
+      "reveal-in-folder",
+      hostFileContextMenuTarget(props.asset.environmentId, hostPath),
+    );
   };
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: namedClipboardTarget(props.name),
