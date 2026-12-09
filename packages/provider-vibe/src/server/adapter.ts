@@ -350,7 +350,7 @@ interface AdapterState {
   >;
   steering: number;
   /** T3 instructions ride on the prompt, so send each block once per app-server session. */
-  instructionsDelivered: { orchestration: boolean; device: boolean };
+  instructionsDelivered: { orchestration: boolean; device: boolean; browser: boolean };
   /** Maps a T3 runtime-request id to the native callback id answered via `callback/result`. */
   callbackByRequest: Map<
     RuntimeRequestId,
@@ -630,7 +630,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       deferredTerminals: new Map(),
       steering: 0,
       callbackByRequest: new Map(),
-      instructionsDelivered: { orchestration: false, device: false },
+      instructionsDelivered: { orchestration: false, device: false, browser: false },
     };
 
     const sessionIdOf = () => state.thread?.nativeThreadRef?.nativeId ?? undefined;
@@ -1573,7 +1573,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         state.childSessions.clear();
         historyReloads.clear();
         state.deferredTerminals.clear();
-        state.instructionsDelivered = { orchestration: false, device: false };
+        state.instructionsDelivered = { orchestration: false, device: false, browser: false };
       }
       for (const turn of ensureInput.providerThreadTurns ?? []) {
         const id = turn.nativeTurnRef?.nativeId;
@@ -1829,12 +1829,15 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       }
       const mcpSession = yield* mcpSessions.read(turnInput.threadId);
       const hasDeviceTools = mcpSession?.capabilities?.has("device") === true;
+      const hasBrowserTools = mcpSession?.capabilities?.has("preview") === true;
       const promptText = t3OrchestrationPrompt({
         prompt: message.text,
         hasT3Mcp: mcpSession !== undefined,
         hasDeviceTools,
+        hasBrowserTools,
         orchestrationDelivered: state.instructionsDelivered.orchestration,
         deviceInstructionsDelivered: state.instructionsDelivered.device,
+        browserInstructionsDelivered: state.instructionsDelivered.browser,
         providerInstructions: PULL_REQUEST_LINKING_INSTRUCTIONS,
         providerInstructionsDelivered: state.instructionsDelivered.orchestration,
       });
@@ -1897,6 +1900,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         state.instructionsDelivered = {
           orchestration: true,
           device: state.instructionsDelivered.device || hasDeviceTools,
+          browser: state.instructionsDelivered.browser || hasBrowserTools,
         };
       }
     }, turnInputLock.withPermits(1));
@@ -2342,7 +2346,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         }
         if (nativeSessionId === sessionIdOf()) {
           if (nextInput >= 0) {
-            state.instructionsDelivered = { orchestration: false, device: false };
+            state.instructionsDelivered = { orchestration: false, device: false, browser: false };
           }
           const retainedIds = retainedTurnIds(
             retainedHistory,

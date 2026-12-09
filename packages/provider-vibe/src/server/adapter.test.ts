@@ -425,7 +425,18 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
           if (method === "session/read") {
             const id = params["sessionId"];
             expect(["latest", "recent-on-page-two"]).toContain(id);
-            return { result: { state: { session: { id, model: "mistral-large-4-0-3" } } } };
+            const model = id === "latest" ? "mistral-large-4-0-3" : undefined;
+            return { result: { state: { session: { id, model } } } };
+          }
+          if (method === "config/read") {
+            return {
+              result: {
+                config: {
+                  defaultModelAlias: "medium",
+                  models: [{ alias: "medium", name: "mistral-medium-3.5" }],
+                },
+              },
+            };
           }
           return undefined;
         });
@@ -443,7 +454,9 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
             timestampMs: 2000,
             totals: { uncachedInputTokens: 30, cachedInputTokens: 90, outputTokens: 15 },
           },
-          ...(mode === "all pages" ? [{ sessionId: "recent-on-page-two", timestampMs: 1500 }] : []),
+          ...(mode === "all pages"
+            ? [{ sessionId: "recent-on-page-two", model: "mistral-medium-3.5", timestampMs: 1500 }]
+            : []),
         ]);
       }),
   );

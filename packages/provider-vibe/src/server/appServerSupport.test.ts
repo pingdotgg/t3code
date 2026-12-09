@@ -192,8 +192,10 @@ describe("stripT3PromptInstructions", () => {
       prompt: "fix the bug\n\nplease",
       hasT3Mcp: true,
       hasDeviceTools: true,
+      hasBrowserTools: false,
       orchestrationDelivered: false,
       deviceInstructionsDelivered: false,
+      browserInstructionsDelivered: false,
     });
     expect(stripT3PromptInstructions(prompt)).toBe("fix the bug\n\nplease");
     expect(stripT3PromptInstructions("plain")).toBe("plain");

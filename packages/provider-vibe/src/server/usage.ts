@@ -32,6 +32,17 @@ export const readVibeUsage = Effect.fn("VibeUsage.read")(function* (
   const cursors = new Set<string>();
   let cursor: string | null = null;
   let partial = false;
+  // A session without a model pin runs Vibe's default model.
+  const defaultModel = yield* Effect.cached(
+    client.configRead().pipe(
+      Effect.map((config) => {
+        const alias = config.defaultModelAlias?.trim();
+        return config.models?.find((entry) => entry.alias === alias)?.name.trim() || alias;
+      }),
+      Effect.timeout("2 seconds"),
+      Effect.orElseSucceed(() => undefined),
+    ),
+  );
   do {
     const remaining = Math.max(0, deadline - (yield* Clock.currentTimeMillis));
     const listed = yield* client
@@ -62,8 +73,11 @@ export const readVibeUsage = Effect.fn("VibeUsage.read")(function* (
             model = yield* client
               .sessionRead({ sessionId: session.id, history: null, turns: null })
               .pipe(
-                Effect.map(({ state }) => state.session.model?.trim()),
                 Effect.timeout(lookupBudget),
+                Effect.flatMap(({ state }) => {
+                  const pinned = state.session.model?.trim();
+                  return pinned ? Effect.succeed(pinned) : defaultModel;
+                }),
                 Effect.orElseSucceed(() => undefined),
               );
           }
@@ -166,13 +180,7 @@ export const vibeUsageReader: ProviderUsageReader<VibeSettings, VibeUsageEnv> = 
               dir,
               files: [{ path: path.join(dir, "session-usage"), records }],
               status: partial ? ("partial" as const) : ("ok" as const),
-              ...(records.length === 0
-                ? {}
-                : {
-                    message: partial
-                      ? "Vibe reports totals per session on the last activity date. Some sessions have incomplete model or usage data."
-                      : "Vibe reports totals per session on the last activity date. Sessions that changed models use the last model reported by Vibe.",
-                  }),
+              ...(partial ? { message: "Some Vibe session usage could not be read." } : {}),
             })),
             Effect.orElseSucceed(() => ({
               dir,
