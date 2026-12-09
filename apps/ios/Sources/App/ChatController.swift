@@ -1,6 +1,6 @@
 import UIKit
 
-final class ChatController: UIViewController, UIGestureRecognizerDelegate {
+final class ChatController: UIViewController {
     weak var workspace: WorkspaceController?
     private(set) var project: Project
     let environment: SavedEnvironment
@@ -169,9 +169,7 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
-        let leadingTouch = UITapGestureRecognizer()
-        leadingTouch.delegate = self
-        view.addGestureRecognizer(leadingTouch)
+        view.addGestureRecognizer(BackSwipeObserver(self, scrolling: timeline.scrollView))
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in self.updateHeading() }
         registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (self: Self, _) in
             if self.pendingTimeline && self.readingOutput { self.displayTimeline() }
@@ -288,17 +286,6 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
         workspace?.restoreReadingPosition(of: self)
         updateHeading()
         setConnectionMessage(workspace?.connectionMessage)
-    }
-
-    // A coasting collection view claims the next drag before UIKit can start Back.
-    // Stop only at the leading edge and leave the touch to the system recognizers.
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        guard timeline.scrollView.isDecelerating, let nav = navigationController, nav.topViewController === self,
-              workspace?.isCollapsed == true || nav.viewControllers.first !== self else { return false }
-        let x = touch.location(in: view).x
-        let leading = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? view.bounds.width - x : x
-        if leading <= 16 { timeline.scrollView.stopScrollingAndZooming() }
-        return false
     }
 
     override func viewWillLayoutSubviews() {

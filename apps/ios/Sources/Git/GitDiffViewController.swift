@@ -34,6 +34,7 @@ final class GitDiffViewController: UITableViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         navigationItem.largeTitleDisplayMode = .never
+        view.addGestureRecognizer(BackSwipeObserver(self, scrolling: tableView))
         tableView.backgroundColor = .black
         tableView.separatorStyle = .none
         tableView.estimatedRowHeight = ceil(fonts.code.lineHeight) + 4
