@@ -15,6 +15,7 @@ const defaultRoutes = {
   "/wait-started": "waitStarted",
   "/generate": "generate",
   "/register": "register",
+  "/tool-calls": "toolCalls",
   "/dispose-tool": "disposeTool",
   "/activation": "activation",
   "/match": "match",
@@ -36,10 +37,16 @@ export async function activate(ctx) {
     await NodeFSP.readFile(new URL("./scenario.json", import.meta.url), "utf8"),
   );
   const registrations = new Map();
-  const register = (definition) => {
+  const toolCalls = new Map();
+  const register = ({ behavior, ...definition }) => {
     const { exposedName, dispose } = ctx.tools.register({
       ...definition,
-      handler: async (args, call) => ({ json: { args, call } }),
+      handler: async (args, call) => {
+        toolCalls.set(definition.name, (toolCalls.get(definition.name) ?? 0) + 1);
+        if (behavior === "throw") throw new Error("Fixture tool failed.");
+        if (behavior === "hang") return new Promise(() => {});
+        return { json: { args, call } };
+      },
     });
     registrations.set(exposedName, dispose);
     return { exposedName };
@@ -98,6 +105,7 @@ export async function activate(ctx) {
     },
     generate: async (request) => ctx.textGeneration.generate(await request.json()),
     register: async (request) => register(await request.json()),
+    toolCalls: () => Object.fromEntries(toolCalls),
     disposeTool: async (request) => {
       const { name } = await request.json();
       registrations.get(name)();

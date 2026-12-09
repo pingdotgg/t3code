@@ -97,10 +97,20 @@ For structured results, use `ctx.threads` with an `outputSchema`.
 
 ## `ctx.tools`
 
-Use `ctx.tools.register({ name, description, inputSchema, handler })` during activation or while
+Use `ctx.tools.register({ name, description, inputSchema, timeoutMs?, handler })` during activation or while
 the plugin is active. The name must use lowercase ASCII letters, digits, and underscores. The
 input schema is a JSON Schema object. The handler receives the arguments and `{ threadId }`,
 and returns text or `{ json: value }` for JSON output.
+
+Refresh compiles `inputSchema` at registration using its Draft 2020-12 validator. Registration
+throws if the validator cannot compile the schema. Refresh validates arguments before invoking
+the handler and returns an MCP tool result with `isError: true` when the arguments fail validation.
+
+The host waits up to `timeoutMs` for the handler. It defaults to 60,000 milliseconds, and registration
+throws unless the supplied value is greater than zero and at most 600,000 milliseconds. A thrown
+exception, rejected promise, or timeout returns `isError: true` to the calling agent. The session
+can continue calling tools. A timeout ends the caller's wait and the plugin's pending work may
+still complete.
 
 Registration returns `{ exposedName, dispose }`. The MCP name is `plugin_<normalized_id>_<name>`.
 Normalization lowercases the plugin ID and replaces punctuation with underscores. Registration throws

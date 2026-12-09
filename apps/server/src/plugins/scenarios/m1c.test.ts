@@ -744,6 +744,76 @@ describe("M1c scenarios index", () => {
     );
   });
 
+  it("S9: invalid input, throw and timeout return tool errors", () =>
+    withHost(
+      "0.1.0",
+      [fixture],
+      async (host) => {
+        const { get, post } = host;
+        const register = async (definition: unknown) =>
+          (await post(route("register"), definition)).json();
+        const toolName = (name: string) => `plugin_fixture_m1c_${name}`;
+        expect(await register(toolDefinition)).toEqual({
+          result: { exposedName: toolName("add_entry") },
+        });
+        const emptyInput = { type: "object" };
+        expect(
+          await register({
+            name: "boom",
+            description: "Throws",
+            inputSchema: emptyInput,
+            behavior: "throw",
+            timeoutMs: 600_000,
+          }),
+        ).toEqual({ result: { exposedName: toolName("boom") } });
+        expect(
+          await register({
+            name: "slow",
+            description: "Exceeds its deadline",
+            inputSchema: emptyInput,
+            behavior: "hang",
+            timeoutMs: 20,
+          }),
+        ).toEqual({ result: { exposedName: toolName("slow") } });
+
+        const { threadId, endpoint, authorization } = await replayMcpConnection(host);
+        const rpc = await mcpClient(endpoint, authorization);
+        const call = (name: string, args = {}) =>
+          rpc("tools/call", { name: toolName(name), arguments: args });
+        const toolError = (text: RegExp) => ({
+          result: {
+            isError: true,
+            content: [{ type: "text", text: expect.stringMatching(text) }],
+          },
+        });
+        expect(await call("add_entry", { amount: "x" })).toMatchObject(
+          toolError(/does not match .*inputSchema/),
+        );
+        const toolCalls = async () => (await get(route("tool-calls"))).json();
+        expect(await toolCalls()).toEqual({ result: {} });
+        expect(await call("boom")).toMatchObject(toolError(/handler failed/i));
+        expect(await call("slow")).toMatchObject(toolError(/timed out/i));
+
+        const args = { amount: 3 };
+        expect(await call("add_entry", args)).toMatchObject({
+          result: {
+            content: [{ type: "text", text: JSON.stringify({ args, call: { threadId } }) }],
+          },
+        });
+        expect(await toolCalls()).toEqual({ result: { add_entry: 1, boom: 1, slow: 1 } });
+        expect((await get("/api/orchestration/shell")).status).toBe(200);
+
+        for (const timeoutMs of [0, 600_001]) {
+          expect(await register({ ...toolDefinition, name: "invalid_timeout", timeoutMs })).toEqual(
+            {
+              error: expect.stringContaining("timeoutMs"),
+            },
+          );
+        }
+      },
+      { captureReplayMcp: true },
+    ));
+
   it.fails("S10: openThread resolves true for a known thread", async () => {
     await expect(openPluginThread("fixture-thread")).resolves.toBe(true);
   });

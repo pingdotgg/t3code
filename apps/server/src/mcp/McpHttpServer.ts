@@ -1715,24 +1715,24 @@ const layerPluginTools = Layer.effectDiscard(
       call: Effect.fn("McpHttpServer.callPluginTool")(function* (name, args) {
         const thread = yield* pluginToolCaller;
         if (thread === undefined) return yield* new Cause.NoSuchElementError();
-        const entry = (yield* Ref.get(plugins.registry)).get(name);
-        if (entry === undefined) {
-          return new McpSchema.CallToolResult({
-            isError: true,
-            content: [{ type: "text", text: `Tool unavailable: ${name}` }],
-          });
-        }
-        const result = yield* Effect.promise(() =>
-          entry.tool.handler(args, { threadId: thread.threadId }),
+        return yield* plugins.call(name, args, { threadId: thread.threadId }).pipe(
+          Effect.match({
+            onFailure: (error) =>
+              new McpSchema.CallToolResult({
+                isError: true,
+                content: [{ type: "text", text: error.message }],
+              }),
+            onSuccess: (result) =>
+              new McpSchema.CallToolResult({
+                content: [
+                  {
+                    type: "text",
+                    text: typeof result === "string" ? result : encodeJsonText(result.json),
+                  },
+                ],
+              }),
+          }),
         );
-        return new McpSchema.CallToolResult({
-          content: [
-            {
-              type: "text",
-              text: typeof result === "string" ? result : encodeJsonText(result.json),
-            },
-          ],
-        });
       }),
     });
   }),
