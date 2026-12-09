@@ -6,6 +6,7 @@ import {
   type ServerProvider,
   UsageLimitSourceId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -18,11 +19,12 @@ import {
   collectLimitPools,
   elapsedShare,
   exhaustedUsageWindow,
-  paceOf,
+  paceForecast,
   paceRemainingPercent,
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
+import { formatPaceForecast } from "./usageLimitsCopy.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
 
@@ -184,9 +186,62 @@ describe("pace", () => {
   it("places the clock three fifths through a five-hour window with two hours left", () => {
     expect(elapsedShare(window, now)).toBeCloseTo(0.6);
     expect(paceRemainingPercent(window, now)).toBe(40);
-    expect(paceOf(window, now)).toBe("under");
-    expect(paceOf({ ...window, usedPercent: 62 }, now)).toBe("on");
-    expect(paceOf({ ...window, usedPercent: 80 }, now)).toBe("ahead");
+    expect(paceForecast(window, now)?.pace).toBe("under");
+    expect(paceForecast({ ...window, usedPercent: 62 }, now)?.pace).toBe("on");
+    expect(paceForecast({ ...window, usedPercent: 80 }, now)?.pace).toBe("ahead");
+  });
+
+  // Cases and numbers from CodexBar's UsagePaceTests and UsagePaceTextTests.
+  const HOUR = 3_600_000;
+  const DAY = 24 * HOUR;
+  const weekly = (usedPercent: number, resetsInMs: number, windowDurationMins = 10_080) => ({
+    id: "seven_day",
+    kind: "weekly" as const,
+    label: "Weekly",
+    usedPercent,
+    windowDurationMins,
+    resetsAt: DateTime.formatIso(DateTime.makeUnsafe(now + resetsInMs)),
+  });
+
+  it("computes the delta and when the window runs out", () => {
+    const forecast = paceForecast(weekly(50, 4 * DAY), now);
+    expect(forecast?.deltaPercent).toBeCloseTo(7.143, 2);
+    expect(forecast).toMatchObject({ pace: "ahead", lastsUntilReset: false });
+    expect(forecast?.runsOutInMs).toBeCloseTo(3 * DAY, -3);
+  });
+
+  it.each([
+    [50, "7% in deficit · Runs out in 3d 0h", 4 * DAY, 10_080],
+    [10, "33% in reserve · Lasts until reset", 4 * DAY, 10_080],
+    [20, "37% in reserve · Lasts until reset", 3 * DAY, 10_080],
+    [70, "20% in reserve · Lasts until reset", 0.7 * DAY, 10_080],
+    [88, "28% in deficit · Runs out in 13h 46m", 2 * DAY + 19 * HOUR, 10_080],
+    [80, "20% in deficit · Runs out in 45m", 2 * HOUR, 300],
+    [10, "50% in reserve · Lasts until reset", 2 * HOUR, 300],
+    [100, "43% in deficit · Runs out now", 3 * DAY, 10_080],
+    [0, "57% in reserve · Lasts until reset", 3 * DAY, 10_080],
+  ])("%d%% used reads %s", (used, text, resetsIn, minutes) => {
+    const forecast = paceForecast(weekly(used, resetsIn, minutes), now);
+    expect(forecast && formatPaceForecast(forecast)).toBe(text);
+  });
+
+  it("reads on pace when the delta rounds to zero or stays within two points", () => {
+    const forecast = { pace: "on", runsOutInMs: null, lastsUntilReset: true } as const;
+    expect(formatPaceForecast({ ...forecast, deltaPercent: -0.4 })).toBe(
+      "On pace · Lasts until reset",
+    );
+    expect(paceForecast(weekly(44.8, 4 * DAY), now)?.pace).toBe("on");
+    expect(paceForecast(weekly(45, 4 * DAY), now)?.pace).toBe("ahead");
+  });
+
+  it.each([
+    ["the reset is missing", { ...weekly(10, 4 * DAY), resetsAt: undefined }],
+    ["the reset is further away than the window", weekly(10, 9 * DAY)],
+    ["usage exists but no time has passed", weekly(12, 7 * DAY)],
+    ["under 3% of the window has passed", weekly(2, 6.9 * DAY)],
+    ["the reset has passed", weekly(40, -HOUR)],
+  ])("hides when %s", (_, input) => {
+    expect(paceForecast(input, now)).toBeNull();
   });
 });
 
@@ -799,12 +854,12 @@ describe("pools", () => {
       ),
       now,
     );
-    expect(untimed[0]?.windows[0]?.pace).toBe("on");
+    expect(untimed[0]?.windows[0]?.forecast).toMatchObject({ pace: "on", runsOutInMs: null });
     expect(session).toMatchObject({
       id: "five_hour",
       remainingPercent: 40,
       usedPercent: 60,
-      pace: "under",
+      forecast: { pace: "under", runsOutInMs: null, lastsUntilReset: false },
       paceRemainingPercent: 30,
     });
     expect(

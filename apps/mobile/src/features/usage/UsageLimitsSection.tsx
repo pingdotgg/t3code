@@ -13,12 +13,17 @@ import {
 } from "@t3tools/contracts";
 import {
   type ResetCreditChoice,
-  paceOf,
+  paceForecast,
   paceRemainingPercent,
   remainingPercent,
   resetCountdown,
 } from "@t3tools/shared/usageLimits";
-import { formatDuration, limitsNotice, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
+import {
+  formatDuration,
+  formatPaceForecast,
+  limitsNotice,
+  resetCreditChoices,
+} from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { type ReactNode, use, useContext, useRef, useState } from "react";
 import { Atom } from "effect/reactivity";
@@ -42,12 +47,6 @@ import {
 } from "./usageLimitsRefresh";
 import { usageProviderKind, useProviderColors } from "./usageProviders";
 
-const PACE_LABEL = {
-  ahead: msg("ahead of pace"),
-  on: msg("on pace"),
-  under: msg("under pace"),
-} as const;
-
 type Driver = ServerProvider["driver"];
 
 function useBarColor(driver: Driver): string | null {
@@ -64,7 +63,7 @@ function WindowRow(props: {
   const { window, now } = props;
   const remaining = remainingPercent(window);
   const timeLeft = paceRemainingPercent(window, now);
-  const pace = paceOf(window, now);
+  const forecast = paceForecast(window, now);
   const m = useMessages();
   const resetsIn = resetLabels(window, now, m)?.full;
   const [barWidth, setBarWidth] = useState(0);
@@ -135,10 +134,10 @@ function WindowRow(props: {
           />
         ) : null}
       </View>
-      {pace || resetsIn ? (
+      {forecast || resetsIn ? (
         <View className="flex-row justify-between gap-3">
-          <Text className="text-xs text-foreground-tertiary">
-            {pace ? m(PACE_LABEL[pace]) : ""}
+          <Text className="shrink text-xs text-foreground-tertiary">
+            {forecast ? formatPaceForecast(forecast, m) : ""}
           </Text>
           <Text className="text-xs tabular-nums text-foreground-tertiary">{resetsIn ?? ""}</Text>
         </View>

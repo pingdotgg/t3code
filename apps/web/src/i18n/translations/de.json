@@ -10794,9 +10794,7 @@
   "4cfac1a091aae90a": "Alles erledigt",
   "89ff0ce41685e2e8": ["Aufgaben einklappen, ", ["done"], " von ", ["total"], " erledigt"],
   "fded5ecafb4a8e2c": ["Aufgaben ausklappen, ", ["done"], " von ", ["total"], " erledigt"],
-  "b00acc791a8e0a29": "Über dem Tempo",
   "552e139c0166cffe": "Im Tempo",
-  "e9a32d3bc6c4b17d": "Unter dem Tempo",
   "0424f7ef1bbd30f8": "Limits",
   "4dd4656ecbf1e048": "Einrichten",
   "f70dcd91536eb023": "Kontextfenster",
@@ -21997,9 +21995,6 @@
   "642b2fc0473884a4": "Liest den Gesprächsverlauf und die Anmeldung, um bei Google deine Limits abzufragen.",
   "c28218a21b0c1bc4": "Fragt bei Grok Build die Nutzung deines Kontos ab, mit dem API-Schlüssel, den du T3 Code gegeben hast.",
   "dd05e52097323d6a": "Liest den Sitzungsverlauf.",
-  "7c9ec5cf59c9dbda": "Über dem Tempo: Verbrauch schneller als das Zeitfenster vergeht",
-  "5c8b7faca2aff2b3": "Im Tempo des Zeitfensters",
-  "3ea87db0d6b77043": "Unter dem Tempo: Spielraum für den Rest des Zeitfensters",
   "00820760aab71c06": "Zurücksetzung angewendet. Deine Zeitfenster wurden geleert.",
   "4a026afae5f2ff86": "Gerade gibt es nichts zurückzusetzen.",
   "31f9b9adac633168": "Kein Reset-Guthaben mehr.",
@@ -23246,5 +23241,10 @@
   "56a3cb02e961194c": "Noch keine Subagenten",
   "1108860eb12b1a2c": "Subagenten-, Pull-Request- und Änderungs-Panels proaktiv öffnen",
   "5343a6d5a58c9fee": "Aktive Subagenten und verknüpfte Pull Requests zuerst öffnen. Andernfalls „Änderungen“ bei Bearbeitungen an mindestens 3 Dateien oder 50 Zeilen öffnen.",
-  "03f05e395eb0ecad": "proaktiv automatisch öffnen subagenten agenten diff pull request pr rechter bereich agent abschluss"
+  "03f05e395eb0ecad": "proaktiv automatisch öffnen subagenten agenten diff pull request pr rechter bereich agent abschluss",
+  "0d7edd431553e81d": [["delta"], " % im Defizit"],
+  "c024eb9eaf496624": [["delta"], " % in Reserve"],
+  "987c62307fc92009": "Reicht bis zum Zurücksetzen",
+  "34da534cf56fe042": "Jetzt aufgebraucht",
+  "1a05b6499ea22f41": ["Aufgebraucht in ", ["duration"]]
 }

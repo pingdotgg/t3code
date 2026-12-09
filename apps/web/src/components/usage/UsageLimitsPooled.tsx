@@ -624,7 +624,7 @@ function PoolWindowCard({
             <span>
               <T context="remaining usage percentage">left</T>
             </span>
-            {pool.pace ? <PaceIcon pace={pool.pace} /> : null}
+            {pool.forecast ? <PaceIcon forecast={pool.forecast} /> : null}
           </span>
         </span>
         {nextRefill && pool.columns.length > 1 ? (

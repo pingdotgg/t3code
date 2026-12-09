@@ -10699,9 +10699,7 @@
   "4cfac1a091aae90a": "Tudo concluído",
   "89ff0ce41685e2e8": ["Recolher tarefas, ", ["done"], " de ", ["total"], " concluídas"],
   "fded5ecafb4a8e2c": ["Expandir tarefas, ", ["done"], " de ", ["total"], " concluídas"],
-  "b00acc791a8e0a29": "Acima do ritmo",
   "552e139c0166cffe": "No ritmo",
-  "e9a32d3bc6c4b17d": "Abaixo do ritmo",
   "0424f7ef1bbd30f8": "Limites",
   "4dd4656ecbf1e048": "Configurar",
   "f70dcd91536eb023": "Janela de contexto",
@@ -21933,9 +21931,6 @@
   "642b2fc0473884a4": "Lê o histórico de conversas e o login para consultar no Google seus limites.",
   "c28218a21b0c1bc4": "Consulta no Grok Build o uso da sua conta com a chave de API que você deu ao T3 Code.",
   "dd05e52097323d6a": "Lê o histórico de sessões.",
-  "7c9ec5cf59c9dbda": "Acima do ritmo: consumindo mais rápido do que a janela passa",
-  "5c8b7faca2aff2b3": "No ritmo da janela",
-  "3ea87db0d6b77043": "Abaixo do ritmo: sobra margem para o resto da janela",
   "00820760aab71c06": "Redefinição aplicada. Suas janelas foram zeradas.",
   "4a026afae5f2ff86": "Nada para redefinir no momento.",
   "31f9b9adac633168": "Nenhum crédito de redefinição restante.",
@@ -23183,5 +23178,10 @@
   "56a3cb02e961194c": "Nenhum subagente ainda",
   "1108860eb12b1a2c": "Abrir os painéis de subagentes, pull requests e alterações proativamente",
   "5343a6d5a58c9fee": "Abre primeiro os subagentes ativos e os pull requests vinculados. Caso contrário, abre Alterações para edições em pelo menos 3 arquivos ou 50 linhas.",
-  "03f05e395eb0ecad": "proativo abrir automaticamente subagentes agentes diff pull request pr painel direito agente conclusão"
+  "03f05e395eb0ecad": "proativo abrir automaticamente subagentes agentes diff pull request pr painel direito agente conclusão",
+  "0d7edd431553e81d": [["delta"], "% em déficit"],
+  "c024eb9eaf496624": [["delta"], "% em reserva"],
+  "987c62307fc92009": "Dura até a renovação",
+  "34da534cf56fe042": "Acaba agora",
+  "1a05b6499ea22f41": ["Acaba em ", ["duration"]]
 }

@@ -533,7 +533,8 @@ export interface LimitPoolWindow {
   >;
   readonly remainingPercent: number;
   readonly usedPercent: number;
-  readonly pace: LimitPace | null;
+  /** Pools of several accounts carry no run-out time: their members reset at different times. */
+  readonly forecast: PaceForecast | null;
   readonly paceRemainingPercent: number | null;
   readonly resets: ReadonlyArray<{
     readonly member: LimitPoolMember;
@@ -832,7 +833,12 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       ),
       usedPercent: Math.round(usedPercent),
       remainingPercent: Math.round(100 - usedPercent),
-      pace: meanElapsed === null ? null : paceOfShares(timedUsed, meanElapsed),
+      forecast:
+        members.length === 1
+          ? paceForecast(first, now)
+          : meanElapsed === null
+            ? null
+            : forecastOfShares(timedUsed, meanElapsed),
       paceRemainingPercent: meanElapsed === null ? null : Math.round((1 - meanElapsed) * 100),
       resets,
     };
@@ -880,16 +886,44 @@ export function paceRemainingPercent(
 
 export type LimitPace = "ahead" | "on" | "under";
 
-export function paceOf(window: ServerProviderUsageWindow, now: number): LimitPace | null {
-  const elapsed = elapsedShare(window, now);
-  return elapsed === null ? null : paceOfShares(window.usedPercent, elapsed);
+export interface PaceForecast {
+  readonly pace: LimitPace;
+  /** Used percent minus elapsed percent: positive spends ahead of the clock. */
+  readonly deltaPercent: number;
+  /** At the window's average rate so far; 0 once it is spent. */
+  readonly runsOutInMs: number | null;
+  readonly lastsUntilReset: boolean;
 }
 
-function paceOfShares(usedPercent: number, elapsed: number): LimitPace {
-  const gap = usedPercent - elapsed * 100;
-  if (gap > 5) return "ahead";
-  if (gap < -5) return "under";
-  return "on";
+// Linear pace from CodexBar's UsagePace.weekly (steipete/CodexBar, MIT): rate = used / elapsed.
+export function paceForecast(window: ServerProviderUsageWindow, now: number): PaceForecast | null {
+  const resetsAt = resetMillis(window);
+  if (resetsAt === null || window.windowDurationMins === undefined) return null;
+  const length = window.windowDurationMins * MINUTE;
+  const untilReset = resetsAt - now;
+  if (length <= 0 || untilReset <= 0 || untilReset > length) return null;
+  const elapsed = length - untilReset;
+  const used = Math.max(0, Math.min(100, window.usedPercent));
+  const base = forecastOfShares(used, elapsed / length);
+  if (base === null) return null;
+  if (used >= 100) return { ...base, runsOutInMs: 0 };
+  // An idle window lasts; otherwise the remaining quota at the average rate decides.
+  const runsOutInMs = used > 0 ? ((100 - used) * elapsed) / used : Number.POSITIVE_INFINITY;
+  return runsOutInMs >= untilReset ? { ...base, lastsUntilReset: true } : { ...base, runsOutInMs };
+}
+
+// Hidden until 3% of the window has passed: one early burst would swing it to extremes.
+function forecastOfShares(usedPercent: number, elapsed: number): PaceForecast | null {
+  const used = Math.max(0, Math.min(100, usedPercent));
+  const expected = elapsed * 100;
+  if ((elapsed === 0 && used > 0) || (expected < 3 && used < 100)) return null;
+  const deltaPercent = used - expected;
+  return {
+    pace: Math.abs(deltaPercent) <= 2 ? "on" : deltaPercent > 0 ? "ahead" : "under",
+    deltaPercent,
+    runsOutInMs: null,
+    lastsUntilReset: false,
+  };
 }
 
 /** One redeemable reset as clients offer it; `input` already names the chosen credit. */

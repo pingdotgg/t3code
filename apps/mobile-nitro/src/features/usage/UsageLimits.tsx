@@ -17,6 +17,7 @@ import {
   collectExternalUsageLinks,
   collectLimitNotices,
   cursorUsageWindowDetails,
+  formatPaceForecast,
 } from "@t3tools/shared/usageLimitsCopy";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -48,12 +49,6 @@ import {
   limitsRefreshFailuresAtom,
   refreshEnvironmentLimits,
 } from "./usageLimitsRefresh.ts";
-
-const PACE_LABEL = {
-  ahead: msg("Ahead of pace"),
-  on: msg("On pace"),
-  under: msg("Under pace"),
-} as const;
 
 const IDLE_ATOM = Atom.make(undefined);
 
@@ -199,9 +194,9 @@ function PoolWindowCard(props: {
             </Text>
           </View>
         </View>
-        {pool.pace ? (
+        {pool.forecast ? (
           <Text fontSize={12} color={theme.tertiary}>
-            {m(PACE_LABEL[pool.pace])}
+            {formatPaceForecast(pool.forecast, m)}
           </Text>
         ) : null}
       </View>

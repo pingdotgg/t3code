@@ -12,6 +12,7 @@ import {
   cursorUsageWindowDetails as cursorUsageWindowDetailsBase,
   type LimitPool,
   type LimitPresentations,
+  type PaceForecast,
   providersWithLimits,
   type ResetCreditChoice,
   resetCountdown,
@@ -140,6 +141,29 @@ export function formatDuration(ms: number, resolve: M = mFallback): string {
   if (days > 0) return resolve(msg`${{ days }}d ${{ hours }}h`);
   if (hours > 0) return resolve(msg`${{ hours }}h ${{ minutes }}m`);
   return resolve(msg`${{ minutes }}m`);
+}
+
+/**
+ * "2% in deficit · Runs out in 4d 12h", "33% in reserve · Lasts until reset", or "On pace".
+ * @public
+ */
+export function formatPaceForecast(forecast: PaceForecast, resolve: M = mFallback): string {
+  const delta = Math.round(Math.abs(forecast.deltaPercent));
+  const pace =
+    forecast.pace === "on"
+      ? resolve(msg("On pace"))
+      : forecast.pace === "ahead"
+        ? resolve(msg({ context: "usage spent ahead of even pace" })`${{ delta }}% in deficit`)
+        : resolve(msg({ context: "usage left beyond even pace" })`${{ delta }}% in reserve`);
+  const { runsOutInMs } = forecast;
+  const outlook = forecast.lastsUntilReset
+    ? resolve(msg("Lasts until reset"))
+    : runsOutInMs === null
+      ? null
+      : runsOutInMs < MINUTE
+        ? resolve(msg("Runs out now"))
+        : resolve(msg`Runs out in ${{ duration: formatDuration(runsOutInMs, resolve) }}`);
+  return outlook === null ? pace : `${pace} · ${outlook}`;
 }
 
 /** @public */

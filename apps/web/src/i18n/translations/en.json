@@ -10502,9 +10502,7 @@
   "4cfac1a091aae90a": "All done",
   "89ff0ce41685e2e8": ["Collapse tasks, ", ["done"], " of ", ["total"], " completed"],
   "fded5ecafb4a8e2c": ["Expand tasks, ", ["done"], " of ", ["total"], " completed"],
-  "b00acc791a8e0a29": "Ahead of pace",
   "552e139c0166cffe": "On pace",
-  "e9a32d3bc6c4b17d": "Under pace",
   "0424f7ef1bbd30f8": "Limits",
   "4dd4656ecbf1e048": "Set up",
   "f70dcd91536eb023": "Context window",
@@ -21636,9 +21634,6 @@
   "642b2fc0473884a4": "Reads its conversation history, and its sign-in to ask Google for your limits.",
   "c28218a21b0c1bc4": "Asks Grok Build for your account's usage, using the API key you gave T3 Code.",
   "dd05e52097323d6a": "Reads its session history.",
-  "7c9ec5cf59c9dbda": "Ahead of pace: spending faster than the window elapses",
-  "5c8b7faca2aff2b3": "On pace with the window",
-  "3ea87db0d6b77043": "Under pace: headroom left for the rest of the window",
   "00820760aab71c06": "Reset applied. Your windows have cleared.",
   "4a026afae5f2ff86": "Nothing to reset right now.",
   "31f9b9adac633168": "No reset credit left.",
@@ -22881,5 +22876,10 @@
   "56a3cb02e961194c": "No subagents yet",
   "1108860eb12b1a2c": "Open subagents, pull requests, and changes panels proactively",
   "5343a6d5a58c9fee": "Open active subagents and linked pull requests first. Otherwise, open Changes for edits to at least 3 files or 50 lines.",
-  "03f05e395eb0ecad": "proactive automatically open subagents agents diff pull request pr right panel agent completion"
+  "03f05e395eb0ecad": "proactive automatically open subagents agents diff pull request pr right panel agent completion",
+  "0d7edd431553e81d": [["delta"], "% in deficit"],
+  "c024eb9eaf496624": [["delta"], "% in reserve"],
+  "987c62307fc92009": "Lasts until reset",
+  "34da534cf56fe042": "Runs out now",
+  "1a05b6499ea22f41": ["Runs out in ", ["duration"]]
 }
