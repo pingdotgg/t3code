@@ -286,6 +286,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("proxy sign-in", 
       );
       assert.strictEqual(stolen._tag, "ServerAuthInvalidCredentialError");
 
+      // Asked for on the route older clients use, which gives them a ticket bound to no key,
+      // a proxy session still gets the RPC ticket: nothing of its opens that socket keyless.
+      const bare = yield* auth.issueWebSocketTicket(session);
+      const bareClaims = JSON.parse(
+        Buffer.from(Redacted.value(bare.ticket).split(".")[0]!, "base64url").toString(),
+      );
+      assert.deepStrictEqual([bareClaims.aud, bareClaims.jkt], ["rpc", key.thumbprint]);
+
       // A socket upgrade crosses the gateway too.
       const ticket = yield* auth.issueWebSocketTicket(session, { use: "media" });
       const upgrade = (sub?: string) =>
@@ -567,6 +575,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("proxy sign-in", 
       const cli = yield* before.issueSession();
       const unused = yield* before.issuePairingCredential();
       const alice = yield* signIn(before, gateway, key, "alice");
+
+      // A `t3` command from a shell that names the required settings ends nothing. The
+      // server that starts with them does.
+      yield* runCommand(gateway, required);
+      assert.lengthOf(yield* sessions.listActive(), 3);
+      assert.lengthOf(yield* pairingLinks.listActive(), 1);
 
       const auth = yield* restart(gateway, required);
       const live = (yield* sessions.listActive()).map((session) => session.sessionId);

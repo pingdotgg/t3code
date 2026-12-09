@@ -2071,7 +2071,10 @@ describe("AssetAccess", () => {
           });
         // The length a player seeks by is still announced.
         expect(yield* received(clip.live.relativeUrl)).toEqual([200, 7 * 4_096, "28672"]);
-        expect((yield* received(clip.ended.relativeUrl))[1]).toBeLessThan(7 * 4_096);
+        // The same answer, started and then cut short. A refusal would be short too.
+        const [status, bytes, length] = yield* received(clip.ended.relativeUrl);
+        expect([status, length]).toEqual([200, "28672"]);
+        expect(bytes).toBeLessThan(7 * 4_096);
       }),
     ),
   );

@@ -1213,6 +1213,8 @@ export const make = Effect.gen(function* () {
   const createBrowserSession: EnvironmentAuth["Service"]["createBrowserSession"] = Effect.fn(
     "EnvironmentAuth.createBrowserSession",
   )(function* (credential, requestMetadata, previousSessionToken) {
+    // First, so a reusable dev credential gets the same answer as any other here.
+    if (proxyRequired) return yield* new ServerAuthProxyError({ code: "proxy_required" });
     if (devAuth?.matches(credential)) {
       return yield* sessions.verify(credential).pipe(
         mapSessionVerificationErrors,
@@ -1237,7 +1239,6 @@ export const make = Effect.gen(function* () {
         Effect.withSpan("EnvironmentAuth.createBrowserSession"),
       );
     }
-    if (proxyRequired) return yield* new ServerAuthProxyError({ code: "proxy_required" });
     const revocationsAtStart = yield* Ref.get(otherSessionRevocations);
     const previousSession =
       previousSessionToken === undefined
@@ -2006,11 +2007,15 @@ export const make = Effect.gen(function* () {
   const issueWebSocketTicket: EnvironmentAuth["Service"]["issueWebSocketTicket"] = (
     session,
     input,
-  ) =>
-    sessions
+  ) => {
+    // The bare ticket route serves clients older than ticket uses, with a ticket good for
+    // either route and bound to no key. No such client holds a proxy session, so one asking
+    // there gets the RPC ticket.
+    const use = input?.use ?? (session.proxy === undefined ? undefined : "rpc");
+    return sessions
       .issueWebSocketToken(session.sessionId, {
-        ...(input?.use ? { audience: input.use } : {}),
-        ...(input?.use === "rpc" && session.proofKeyThumbprint
+        ...(use === undefined ? {} : { audience: use }),
+        ...(use === "rpc" && session.proofKeyThumbprint
           ? { proofKeyThumbprint: session.proofKeyThumbprint }
           : {}),
         proxy: session.proxy !== undefined,
@@ -2026,6 +2031,7 @@ export const make = Effect.gen(function* () {
         ),
         Effect.withSpan("EnvironmentAuth.issueWebSocketTicket"),
       );
+  };
 
   const authenticateHttpRequest: EnvironmentAuth["Service"]["authenticateHttpRequest"] = (
     request,
@@ -2050,6 +2056,13 @@ export const make = Effect.gen(function* () {
           if (session.audience !== undefined && session.audience !== use) {
             return yield* new ServerAuthInvalidCredentialError({
               diagnostic: `WebSocket ticket was issued for the ${session.audience} route.`,
+            });
+          }
+          // A proxy session is its device's alone, so its RPC socket always proves the key.
+          if (session.proxy !== undefined && use === "rpc" && !session.proofKeyThumbprint) {
+            return yield* new ServerAuthInvalidCredentialError({
+              diagnostic: "A proxy session's RPC ticket must be bound to its device key.",
+              dpopFailureReason: "invalid_proof",
             });
           }
           if (session.proofKeyThumbprint) {
@@ -2301,15 +2314,12 @@ const revokePairedClientsThePolicyDisallows = Effect.fn(
   },
 ) {
   const remoteAllowed = ManagedLimits.allowsRemoteClients(policy);
-  // Where proxy sign-in is required, every other session and every unused link goes.
-  const proxyOnly = ManagedLimits.requiresProxySignIn(policy);
   const disallowed = new Set<string>();
   if (!remoteAllowed) disallowed.add(LINK_PAIRED_SUBJECTS.link);
   if (!ManagedLimits.allowsConnect(policy)) disallowed.add(LINK_PAIRED_SUBJECTS.connect);
-  if (disallowed.size === 0 && !proxyOnly) return;
+  if (disallowed.size === 0) return;
   const sessions = (yield* stores.sessions.listActive()).filter(
     (session) =>
-      (proxyOnly && session.proxySignIn === undefined) ||
       disallowed.has(session.subject) ||
       // The startup link also pairs browsers on this machine; only a device elsewhere goes.
       (!remoteAllowed &&
@@ -2319,7 +2329,6 @@ const revokePairedClientsThePolicyDisallows = Effect.fn(
   );
   const links = (yield* stores.pairingLinks.listActive()).filter(
     (link) =>
-      proxyOnly ||
       disallowed.has(link.subject) ||
       // Approval codes let an agent elsewhere sign in, as plain codes do.
       (!remoteAllowed && link.subject.startsWith(MCP_APPROVAL_SUBJECT_PREFIX)),
@@ -2337,14 +2346,34 @@ const revokePairedClientsThePolicyDisallows = Effect.fn(
 });
 
 /**
- * Auth as the running server builds it. It first ends every proxy session issued under other
- * settings: another provider or origin, a changed or removed assignment, or no trust at all.
- * A restart never brings one back. Only the server does this. A `t3` command builds auth too,
- * and its shell may not carry the server's proxy settings.
+ * Auth as the running server builds it: first it ends what its proxy sign-in settings no longer
+ * allow, which a restart never brings back. Only the server does this. A `t3` command builds
+ * auth too, from a shell that may carry other proxy settings than the server's, or none.
  */
 export const makeServing = Effect.gen(function* () {
   const sessions = yield* SessionStore.SessionStore;
   const proxyIdentity = yield* ProxyIdentity.ProxyIdentity;
+  // Where sign-in is required, every session that did not come through it and every unused
+  // link goes.
+  if (ManagedLimits.requiresProxySignIn(yield* ManagedPolicy.ManagedPolicy)) {
+    const pairingLinks = yield* PairingGrantStore.PairingGrantStore;
+    const others = (yield* sessions.listActive()).filter(
+      (session) => session.proxySignIn === undefined,
+    );
+    const links = yield* pairingLinks.listActive();
+    yield* Effect.forEach(others, (session) => sessions.revoke(session.sessionId), {
+      discard: true,
+    });
+    yield* Effect.forEach(links, (link) => pairingLinks.revoke(link.id), { discard: true });
+    if (others.length > 0 || links.length > 0) {
+      yield* Effect.logInfo("Revoked what did not come through the required sign-in.", {
+        sessions: others.length,
+        pairingLinks: links.length,
+      });
+    }
+  }
+  // So does every proxy session issued under other settings: another provider or origin, a
+  // changed or removed assignment, or no trust at all.
   const revokedSessions = yield* sessions
     .revokeProxySessionsUnless((binding) =>
       proxyIdentity.stillAssigned(binding.principalId, binding.policyFingerprint),
