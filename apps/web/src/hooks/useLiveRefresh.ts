@@ -105,16 +105,16 @@ export function useLiveRefresh(
     const visible = () => document.visibilityState === "visible";
     const onArrival = () => {
       const now = Date.now();
-      if (now - lastInteractedAt >= LIVE_REFRESH_IDLE_AFTER_MS) return;
+      const idle = now - lastInteractedAt >= LIVE_REFRESH_IDLE_AFTER_MS;
       const lastRefreshedAt = lastRefreshedAtByView.get(viewId);
       if (lastRefreshedAt === undefined) {
         // A refreshOnShow view's first read may have been skipped; seeding here would fake one.
         if (refreshOnShow) {
-          if (visible()) read(now);
+          if (!idle && visible()) read(now);
         } else lastRefreshedAtByView.set(viewId, now);
         return;
       }
-      if (shouldRefreshOnArrival({ visible: visible(), now, lastRefreshedAt })) read(now);
+      if (!idle && shouldRefreshOnArrival({ visible: visible(), now, lastRefreshedAt })) read(now);
     };
     const onInterval = () => {
       const now = Date.now();

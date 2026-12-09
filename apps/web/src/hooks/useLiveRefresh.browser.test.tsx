@@ -62,4 +62,25 @@ describe("useLiveRefresh", () => {
     expect(periodic).toHaveBeenCalledTimes(5);
     expect(untimed).not.toHaveBeenCalled();
   });
+
+  it("a view enabled while the user is idle refreshes when they return", async () => {
+    const late = vi.fn();
+    // The interaction clock starts when the first view mounts.
+    using _timers = fakeTimers({ now: 1_000_000 });
+    const views = (lateEnabled: boolean) => (
+      <>
+        <Probe refresh={vi.fn()} viewKey="present" intervalMs={null} />
+        <Probe refresh={late} viewKey="late" intervalMs={null} enabled={lateEnabled} />
+      </>
+    );
+    // A bare hook probe; nothing here navigates.
+    await using screen = await render(views(false), { router: false });
+    await act(() => vi.advanceTimersByTime(7 * 60_000));
+    await screen.rerender(views(true));
+    await act(() => vi.advanceTimersByTime(LIVE_REFRESH_MIN_INTERVAL_MS));
+
+    await act(() => document.dispatchEvent(new KeyboardEvent("keydown")));
+
+    expect(late).toHaveBeenCalledTimes(1);
+  });
 });
