@@ -301,7 +301,10 @@ import {
   isPickableProjectMember,
   pickableProjectGroups,
 } from "@t3tools/client-runtime/state/project-grouping";
-import { buildSidebarProjectPickerEntries } from "../sidebarProjectGrouping";
+import {
+  buildSidebarProjectPickerEntries,
+  getSidebarProjectSettingsKey,
+} from "../sidebarProjectGrouping";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { readPullRequestListPreferences } from "~/components/pullRequest/pullRequestListPreferences";
 import { readIssueListPreferences } from "~/components/issue/issueListPreferences";
@@ -2064,7 +2067,14 @@ function OpenCommandPaletteDialog(props: {
       run: async () => {
         await navigate({
           to: "/projects/$projectKey",
-          params: { projectKey: contextualProjectGroup.projectKey },
+          params: {
+            projectKey: getSidebarProjectSettingsKey(
+              contextualProjectGroup,
+              clientSettings,
+              projects,
+              contextualProjectRef ?? undefined,
+            ),
+          },
         });
       },
     });
