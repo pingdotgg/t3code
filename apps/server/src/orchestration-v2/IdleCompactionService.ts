@@ -19,11 +19,14 @@ import { idleCompactionWindow } from "./IdleCompaction.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
+// Claude's longest prompt cache TTL: a run that completed earlier has no warm cache left.
+const MAX_PROMPT_CACHE_TTL_MS = 60 * 60_000;
+
 /**
  * Beta: when a run completes on a Claude instance set to compact before the
  * cache expires, waits until shortly before its prompt cache expires and sends
- * `/compact` as a visible T3 Code turn. Timers live in
- * memory, so a server restart skips compactions that were still waiting.
+ * `/compact` as a visible T3 Code turn. Timers live in memory, so each start
+ * re-arms them for runs that completed within the longest cache TTL.
  */
 export const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -136,6 +139,25 @@ export const make = Effect.gen(function* () {
         event.type === "run.updated" && event.payload.status === "completed"
           ? FiberMap.run(timers, event.threadId, compactWhenDue(event.threadId, event.payload.id))
           : Effect.void,
+      ),
+    );
+    yield* forkParked(
+      Effect.gen(function* () {
+        const completedAfter = DateTime.subtract(yield* DateTime.now, {
+          milliseconds: MAX_PROMPT_CACHE_TTL_MS,
+        });
+        const completed = yield* projections.listRunsCompletedAfter(completedAfter);
+        // Newest first; a timer already armed by a completion since this start wins.
+        yield* Effect.forEach(
+          completed,
+          ({ threadId, runId }) =>
+            FiberMap.run(timers, threadId, compactWhenDue(threadId, runId), {
+              onlyIfMissing: true,
+            }),
+          { discard: true },
+        );
+      }).pipe(
+        Effect.catch((cause) => Effect.logWarning("idle compaction re-arm skipped", { cause })),
       ),
     );
   });
