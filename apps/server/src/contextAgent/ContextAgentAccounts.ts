@@ -39,7 +39,7 @@ export class ContextAgentAccounts extends Context.Service<
       input: ContextAgentAccountCommandInput,
     ) => Effect.Effect<ContextAgentAccountCommandResult, ContextAgentAccountError>;
   }
->()("t3/contextAgent/ContextAgentAccounts") {}
+>()("ca-desktop/contextAgent/ContextAgentAccounts") {}
 
 const decodeSettings = Schema.decodeUnknownOption(ContextAgentSettings);
 const DEFAULT_SETTINGS = Schema.decodeSync(ContextAgentSettings)({});

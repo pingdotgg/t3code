@@ -55,7 +55,7 @@ export class GoalStopStore extends Context.Service<
     readonly add: (stop: GoalStop) => Effect.Effect<void>;
     readonly remove: (key: GoalStopKey) => Effect.Effect<void>;
   }
->()("t3/contextAgent/GoalStopStore") {}
+>()("ca-desktop/contextAgent/GoalStopStore") {}
 
 const make = Effect.fnUntraced(function* (backing: {
   readonly load: Effect.Effect<ReadonlyArray<GoalStop>>;

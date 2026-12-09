@@ -1,14 +1,14 @@
 {
-  "name": "t3",
+  "name": "ca-desktop",
   "version": "0.1.15",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/pingdotgg/t3code",
+    "url": "https://github.com/CreeJee/context-generactive-t3code",
     "directory": "apps/server"
   },
   "bin": {
-    "t3": "./dist/bin.mjs"
+    "ca-desktop": "./dist/bin.mjs"
   },
   "files": [
     "dist"

@@ -206,10 +206,10 @@ it.layer(NodeServices.layer)("ca-desktop uninstall launcher", (it) => {
 
       // npx can run another version than the installed one, so uninstall also reads the
       // recorded launchers: through a symlinked home, and dangling after a prune.
-      const throughAlias = path.join(root, "bin/t3-alias");
-      const pruned = path.join(root, "bin/t3-pruned");
-      const scriptThroughAlias = path.join(scriptDir, "t3-alias");
-      const prunedScript = path.join(scriptDir, "t3-pruned");
+      const throughAlias = path.join(root, "bin/ca-desktop-alias");
+      const pruned = path.join(root, "bin/ca-desktop-pruned");
+      const scriptThroughAlias = path.join(scriptDir, "ca-desktop-alias");
+      const prunedScript = path.join(scriptDir, "ca-desktop-pruned");
       yield* fs.symlink(root, path.join(root, "alias"));
       yield* fs.symlink(path.join(root, "alias/runtime/versions/1.0.0/ca-desktop"), throughAlias);
       yield* fs.symlink(path.join(versionsDir, "0.9.0/ca-desktop"), pruned);
@@ -224,7 +224,7 @@ it.layer(NodeServices.layer)("ca-desktop uninstall launcher", (it) => {
         { mode: 0o755 },
       );
       // Another program inside a version is not a launcher.
-      const sibling = path.join(root, "bin/t3-sibling");
+      const sibling = path.join(root, "bin/ca-desktop-sibling");
       yield* fs.symlink(path.join(versionsDir, "1.0.0/node"), sibling);
       yield* fs.writeFileString(
         path.join(root, "runtime/launchers"),

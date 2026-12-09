@@ -24,7 +24,7 @@ export class ResetCreditCoordinator extends Context.Service<
       isSettled?: (error: E) => boolean,
     ) => Effect.Effect<ProviderConsumeResetCreditOutcome, E | PlatformError.PlatformError, R>;
   }
->()("t3/provider/resetCreditCoordinator") {}
+>()("ca-desktop/provider/resetCreditCoordinator") {}
 
 /** @public */
 export const make = Effect.gen(function* () {

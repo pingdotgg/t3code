@@ -37,7 +37,7 @@ export class ContextAgentGoalWatch extends Context.Service<
     /** Each Goal that starts waiting for the user, from now on; nothing told before is replayed. */
     readonly attention: Stream.Stream<ContextAgentAttention>;
   }
->()("t3/contextAgent/ContextAgentGoalWatch") {}
+>()("ca-desktop/contextAgent/ContextAgentGoalWatch") {}
 
 /** The kinds of wait a board shows, each established once its part of the board was read. */
 type WaitCategory = "decisions" | "cards" | "calls" | "goal";

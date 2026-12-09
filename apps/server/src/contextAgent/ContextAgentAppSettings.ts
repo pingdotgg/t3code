@@ -47,7 +47,7 @@ export class ContextAgentAppSettings extends Context.Service<
       input: ContextAgentImprovementScanInput,
     ) => Effect.Effect<void, ContextAgentAppSettingsError>;
   }
->()("t3/contextAgent/ContextAgentAppSettings") {}
+>()("ca-desktop/contextAgent/ContextAgentAppSettings") {}
 
 const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettingsService.ServerSettingsService;
