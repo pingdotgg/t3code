@@ -1,3 +1,5 @@
+import * as Effect from "effect/Effect";
+
 import { createSourceControlEnvironmentAtoms } from "@t3tools/client-runtime/state/source-control";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -9,17 +11,20 @@ export const sourceControlEnvironment = {
   ...commands,
   startProjectClone: {
     ...commands.startProjectClone,
-    run: async (...[registry, target]: Parameters<typeof commands.startProjectClone.run>) => {
-      const result = await commands.startProjectClone.run(registry, target);
-      if (result._tag === "Success" && result.value.projectId === target.input.projectId) {
-        useProjectRailStore
-          .getState()
-          .setVisible(
-            [{ environmentId: target.environmentId, projectId: result.value.projectId }],
-            true,
-          );
-      }
-      return result;
-    },
+    run: (...[registry, target]: Parameters<typeof commands.startProjectClone.run>) =>
+      commands.startProjectClone.run(registry, target).pipe(
+        Effect.tap((result) =>
+          Effect.sync(() => {
+            if (result.projectId === target.input.projectId) {
+              useProjectRailStore
+                .getState()
+                .setVisible(
+                  [{ environmentId: target.environmentId, projectId: result.projectId }],
+                  true,
+                );
+            }
+          }),
+        ),
+      ),
   },
 };

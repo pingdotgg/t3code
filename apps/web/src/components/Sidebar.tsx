@@ -1483,7 +1483,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 : []),
               { id: "project-settings", label: gt`Project settings`, icon: "settings" },
               ...(fromRail
-                ? [{ id: "hide-from-rail", label: "Hide from project rail", icon: "eye-off" }]
+                ? [{ id: "hide-from-rail", label: gt`Hide from project rail`, icon: "eye-off" }]
                 : []),
             ],
             position,

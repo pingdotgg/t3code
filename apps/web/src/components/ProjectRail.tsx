@@ -1,5 +1,7 @@
 import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 import { LayoutGridIcon, PlusIcon, XIcon } from "lucide-react";
+import { T, msg, useGT, useMessages } from "gt-react";
+import { type MessageResolver } from "../i18n/messages";
 import { memo, useState } from "react";
 
 import { cn } from "~/lib/utils";
@@ -29,16 +31,20 @@ const PROJECT_VISIBILITY_ROW_CLASS =
   "flex cursor-pointer items-center gap-2 rounded-md px-2 py-2 hover:bg-accent";
 
 const ACTIVITY_TOOLTIP: Record<Exclude<ProjectRailActivity, null>, string> = {
-  attention: "Waiting on you",
-  working: "Working",
-  done: "Finished, not yet viewed",
+  attention: msg("Waiting on you"),
+  working: msg("Working"),
+  done: msg("Finished, not yet viewed"),
 };
 
-function railTooltip(entry: RailEntry, activity: ProjectRailActivity): string {
+function railTooltip(
+  entry: RailEntry,
+  activity: ProjectRailActivity,
+  resolve: MessageResolver,
+): string {
   const parts = [entry.group.displayName];
   if (entry.environmentLabel) parts.push(entry.environmentLabel);
-  if (entry.offline) parts.push("offline");
-  else if (activity) parts.push(ACTIVITY_TOOLTIP[activity].toLowerCase());
+  if (entry.offline) parts.push(resolve(msg("offline")));
+  else if (activity) parts.push(resolve(ACTIVITY_TOOLTIP[activity]));
   return parts.join(" · ");
 }
 
@@ -57,9 +63,10 @@ interface ProjectRailProps {
 }
 
 function ActivityDot({ activity }: { activity: ProjectRailActivity }) {
+  const resolve = useMessages();
   return activity ? (
     <span
-      aria-label={ACTIVITY_TOOLTIP[activity]}
+      aria-label={resolve(ACTIVITY_TOOLTIP[activity])}
       role="img"
       className={cn(
         "block size-2.5 shrink-0 rounded-full border-2 border-sidebar",
@@ -70,10 +77,12 @@ function ActivityDot({ activity }: { activity: ProjectRailActivity }) {
 }
 
 function ProjectRailMachine({ entries, ...input }: ProjectRailProps) {
+  const gt = useGT();
+  const resolve = useMessages();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const firstEntry = entries[0]!;
-  const environmentLabel = firstEntry.environmentLabel ?? "Machine";
+  const environmentLabel = firstEntry.environmentLabel ?? gt`Machine`;
   const machineKind = input.machineByEnvironmentId?.get(firstEntry.environmentId) ?? "desktop";
   const offline = firstEntry.offline;
   const hidden = entries.filter((entry) => !input.visibleProjectKeys.has(entry.key));
@@ -83,8 +92,8 @@ function ProjectRailMachine({ entries, ...input }: ProjectRailProps) {
   const hiddenAttention = hidden.some(
     (entry) => !entry.offline && input.activityByProjectKey.get(entry.key) === "attention",
   );
-  const moreLabel = `All projects on ${environmentLabel}`;
-  const machineTooltip = `${environmentLabel} · Show/hide projects${offline ? " · offline" : ""}`;
+  const moreLabel = gt`All projects on ${{ environmentLabel }}`;
+  const machineTooltip = `${environmentLabel} · ${gt`Show/hide projects`}${offline ? gt` · offline` : ""}`;
   const filtered = entries.filter((entry) =>
     `${entry.group.displayName} ${entry.group.workspaceRoot}`
       .toLowerCase()
@@ -145,8 +154,8 @@ function ProjectRailMachine({ entries, ...input }: ProjectRailProps) {
           />
           <TooltipPopup side="right">
             {machineTooltip}
-            {hidden.length ? ` · ${hidden.length} hidden` : ""}
-            {hiddenSelected.length ? ` · ${hiddenSelected.length} selected` : ""}
+            {hidden.length ? gt` · ${{ count: hidden.length }} hidden` : ""}
+            {hiddenSelected.length ? gt` · ${{ count: hiddenSelected.length }} selected` : ""}
           </TooltipPopup>
         </Tooltip>
         <PopoverPopup
@@ -159,10 +168,12 @@ function ProjectRailMachine({ entries, ...input }: ProjectRailProps) {
           <div className="flex flex-col gap-3">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0 space-y-1.5">
-                <PopoverTitle>Show in project rail</PopoverTitle>
+                <PopoverTitle>
+                  <T>Show in project rail</T>
+                </PopoverTitle>
                 <p className="truncate text-xs text-muted-foreground">
                   {environmentLabel}
-                  {offline ? " · Offline" : ""}
+                  {offline ? gt` · Offline` : ""}
                 </p>
               </div>
               <PopoverClose
@@ -170,8 +181,8 @@ function ProjectRailMachine({ entries, ...input }: ProjectRailProps) {
                   <Button
                     variant="ghost"
                     size="icon-xs"
-                    aria-label="Close project list"
-                    title="Close"
+                    aria-label={gt`Close project list`}
+                    title={gt`Close`}
                   />
                 }
               >
@@ -179,22 +190,28 @@ function ProjectRailMachine({ entries, ...input }: ProjectRailProps) {
               </PopoverClose>
             </div>
             <Input
-              aria-label={`Search projects on ${environmentLabel}`}
-              placeholder="Search projects…"
+              aria-label={gt`Search projects on ${{ environmentLabel }}`}
+              placeholder={gt`Search projects…`}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
             <div
               className="max-h-80 overflow-y-auto"
               role="group"
-              aria-label="Show in project rail"
+              aria-label={gt`Show in project rail`}
             >
               <div className="sticky top-0 z-10 border-b border-border bg-popover pb-1">
                 <label className={PROJECT_VISIBILITY_ROW_CLASS}>
-                  <span className="min-w-0 flex-1 text-sm">All projects</span>
+                  <span className="min-w-0 flex-1 text-sm">
+                    <T>All projects</T>
+                  </span>
                   <Checkbox
-                    aria-label={`Show all projects on ${environmentLabel}`}
-                    title={`${allProjectsVisible ? "Hide" : "Show"} every project on this machine, regardless of the search`}
+                    aria-label={gt`Show all projects on ${{ environmentLabel }}`}
+                    title={
+                      allProjectsVisible
+                        ? gt`Hide every project on this machine, regardless of the search`
+                        : gt`Show every project on this machine, regardless of the search`
+                    }
                     checked={allProjectsVisible}
                     indeterminate={someProjectsVisible}
                     onCheckedChange={() => input.onVisibilityChange(entries, !allProjectsVisible)}
@@ -209,7 +226,7 @@ function ProjectRailMachine({ entries, ...input }: ProjectRailProps) {
                       <span className="block truncate text-sm">{entry.group.displayName}</span>
                       <span className="block truncate text-xs text-muted-foreground">
                         {entry.group.workspaceRoot}
-                        {entry.offline ? " · offline" : ""}
+                        {entry.offline ? gt` · offline` : ""}
                       </span>
                     </span>
                   </>
@@ -218,7 +235,7 @@ function ProjectRailMachine({ entries, ...input }: ProjectRailProps) {
                   <label key={entry.group.projectKey} className={PROJECT_VISIBILITY_ROW_CLASS}>
                     {content}
                     <Checkbox
-                      aria-label={`Show ${entry.group.displayName} in project rail`}
+                      aria-label={gt`Show ${{ name: entry.group.displayName }} in project rail`}
                       checked={input.visibleProjectKeys.has(entry.key)}
                       onCheckedChange={(checked) => input.onVisibilityChange([entry], checked)}
                     />
@@ -227,13 +244,13 @@ function ProjectRailMachine({ entries, ...input }: ProjectRailProps) {
               })}
               {filtered.length === 0 ? (
                 <p className="px-2 py-4 text-center text-sm text-muted-foreground">
-                  No matching projects
+                  <T>No matching projects</T>
                 </p>
               ) : null}
             </div>
             <div className="border-t border-border pt-2 text-xs text-muted-foreground">
               <span
-                aria-label={`${entries.length - hidden.length} of ${entries.length} projects shown`}
+                aria-label={gt`${{ shown: entries.length - hidden.length }} of ${{ total: entries.length }} projects shown`}
               >
                 {entries.length - hidden.length} / {entries.length}
               </span>
@@ -254,7 +271,7 @@ function ProjectRailMachine({ entries, ...input }: ProjectRailProps) {
                 render={
                   <button
                     type="button"
-                    aria-label={railTooltip(entry, activity)}
+                    aria-label={railTooltip(entry, activity, resolve)}
                     aria-pressed={selection !== undefined}
                     disabled={entry.offline}
                     onClick={(event) =>
@@ -277,7 +294,7 @@ function ProjectRailMachine({ entries, ...input }: ProjectRailProps) {
                   </button>
                 }
               />
-              <TooltipPopup side="right">{railTooltip(entry, activity)}</TooltipPopup>
+              <TooltipPopup side="right">{railTooltip(entry, activity, resolve)}</TooltipPopup>
             </Tooltip>
           );
         })}
@@ -286,6 +303,7 @@ function ProjectRailMachine({ entries, ...input }: ProjectRailProps) {
 }
 
 export const ProjectRail = memo(function ProjectRail(input: ProjectRailProps) {
+  const gt = useGT();
   const machines = new Map<string, RailEntry[]>();
   for (const entry of input.entries) {
     const entries = machines.get(entry.environmentId) ?? [];
@@ -295,7 +313,7 @@ export const ProjectRail = memo(function ProjectRail(input: ProjectRailProps) {
   return (
     <TooltipProvider>
       <nav
-        aria-label="Projects"
+        aria-label={gt`Projects`}
         data-slot="project-rail"
         className="flex w-[52px] shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-sidebar-border py-2 [scrollbar-width:none]"
       >
@@ -304,7 +322,7 @@ export const ProjectRail = memo(function ProjectRail(input: ProjectRailProps) {
             render={
               <button
                 type="button"
-                aria-label="All projects"
+                aria-label={gt`All projects`}
                 aria-pressed={input.allProjectsSelected}
                 onClick={input.onOpenAllProjects}
                 className={cn(
@@ -316,7 +334,9 @@ export const ProjectRail = memo(function ProjectRail(input: ProjectRailProps) {
               </button>
             }
           />
-          <TooltipPopup side="right">All projects</TooltipPopup>
+          <TooltipPopup side="right">
+            <T>All projects</T>
+          </TooltipPopup>
         </Tooltip>
         {[...machines].map(([id, entries]) => (
           <ProjectRailMachine key={id} {...input} entries={entries} />
@@ -327,7 +347,7 @@ export const ProjectRail = memo(function ProjectRail(input: ProjectRailProps) {
             render={
               <button
                 type="button"
-                aria-label="Add project"
+                aria-label={gt`Add project`}
                 onClick={input.onAddProject}
                 className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-dashed border-sidebar-border text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-2 focus-visible:outline-ring"
               >
@@ -335,7 +355,9 @@ export const ProjectRail = memo(function ProjectRail(input: ProjectRailProps) {
               </button>
             }
           />
-          <TooltipPopup side="right">Add project</TooltipPopup>
+          <TooltipPopup side="right">
+            <T>Add project</T>
+          </TooltipPopup>
         </Tooltip>
       </nav>
     </TooltipProvider>

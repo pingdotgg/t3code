@@ -23,6 +23,7 @@ test(
       await dialog.getByPlaceholder("backend.example.com").fill(host);
       await dialog.getByPlaceholder("PAIRCODE").fill(token);
       await dialog.getByRole("button", "Add environment").tap();
+      await screen.getByRole("button", "List", { exact: true }).tap();
       await expect(screen.getByRole("button", /^More actions for (?!this machine$)/)).toBeVisible();
       await app.open("/");
       const icons = screen.getByRole("navigation", "Projects").getByRole("button", /reddb/);
@@ -32,7 +33,7 @@ test(
       await app.screenshot("local-project-selected");
       await expect(icons.nth(1)).toHaveAttribute("aria-pressed", "false");
 
-      const filter = screen.getByRole("combobox", /^Filter threads by project/);
+      const filter = screen.getByRole("combobox", /^Projects/);
       await filter.tap();
       const repository = screen.getByRole("option", /reddb/);
       await expect(repository).toHaveAttribute("aria-selected", "true");

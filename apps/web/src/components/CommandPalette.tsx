@@ -333,7 +333,9 @@ function openIntentView(
     case "switch-project":
       return {
         addonIcon: <ArrowLeftRightIcon className={ADDON_ICON_CLASS} />,
-        groups: [{ value: SWITCH_PROJECT_GROUP, label: resolve(msg("Switch to project")), items: [] }],
+        groups: [
+          { value: SWITCH_PROJECT_GROUP, label: resolve(msg("Switch to project")), items: [] },
+        ],
       };
     case "change-theme":
       return {
