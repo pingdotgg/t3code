@@ -11,6 +11,7 @@ import { issueListPreferences } from "./issueListPreferences";
 import {
   issueSourcePresence,
   issueSourceOptionState,
+  issueSourceSettingsSearchId,
   issueSourcesSettled,
 } from "./IssueSourceToggle";
 import type { HeldIssuePage } from "@t3tools/client-runtime/issue-list";
@@ -184,6 +185,16 @@ describe("issueSourcePresence", () => {
     });
   });
 
+  it("marks every kind unknown when the listing itself failed", () => {
+    const presence = issueSourcePresence([], new Map([connection("jira", true, true)]), true);
+    expect([...presence.unread].sort()).toEqual(["github", "jira", "linear"]);
+    // A failed listing settles, so a kind without an issue reads unchecked, never absent.
+    expect(issueSourceOptionState("jira", presence, true)).toEqual({
+      live: false,
+      state: "unchecked",
+    });
+  });
+
   it("reads a settled absent kind without a failed read as absent", () => {
     const presence = issueSourcePresence([], new Map([connection("jira", true, true)]));
     expect(issueSourceOptionState("linear", presence, true)).toEqual({
@@ -202,6 +213,14 @@ describe("issueSourcePresence", () => {
     expect(issueSourcesSettled(true, failed)).toBe(false);
     expect(issueSourcesSettled(false, pending)).toBe(false);
     expect(issueSourcesSettled(false, new Map())).toBe(true);
+  });
+});
+
+describe("issueSourceSettingsSearchId", () => {
+  it("points a git host at its provider row and a standalone tracker at its own row", () => {
+    expect(issueSourceSettingsSearchId("github")).toBe("source-control-host-github");
+    expect(issueSourceSettingsSearchId("jira")).toBe("issue-tracker-jira");
+    expect(issueSourceSettingsSearchId("linear")).toBe("issue-tracker-linear");
   });
 });
 

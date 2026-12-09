@@ -24,19 +24,24 @@ export interface IssueSourcePresence {
   readonly connected: ReadonlySet<string>;
   /** A connected standalone tracker no project is bound to, so its option points at the binding. */
   readonly unbound: ReadonlySet<string>;
-  /** Kinds whose connections read failed: connected or not is unknown. */
+  /** Kinds whose listing or connections read failed: connected or not is unknown. */
   readonly unread: ReadonlySet<string>;
 }
 
-/** One presence read from the listing's trackers and each environment's tracker connections. */
+/**
+ * One presence read from the listing's trackers and each environment's tracker connections. A
+ * failed listing settles nothing: the kinds it never got to report may exist anywhere.
+ */
 export function issueSourcePresence(
   trackers: ReadonlyArray<IssueTrackerSummary>,
   connections: ReadonlyMap<EnvironmentId, IssueTrackerConnectionList | null | false>,
+  listingFailed = false,
 ): IssueSourcePresence {
   const kinds = new Set<string>(trackers.map((tracker) => tracker.tracker));
   const connected = new Set<string>();
   const unbound = new Set<string>();
   const unread = new Set<string>();
+  if (listingFailed) for (const kind of SOURCE_KINDS) unread.add(kind);
   for (const list of connections.values()) {
     // A failed connections read settles nothing: the kind may be connected anywhere.
     if (list === false) {
@@ -88,7 +93,7 @@ export function issueSourceOptionState(
  * Issue trackers; a git host's row sits under Source control providers, so it navigates there —
  * but only when that host defines a settings panel, else the option stays inert with its hint.
  */
-function issueSourceSettingsSearchId(kind: string): string | null {
+export function issueSourceSettingsSearchId(kind: string): string | null {
   const host = sourceControlClients.find(kind);
   return host !== undefined
     ? host.settings

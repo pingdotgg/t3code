@@ -361,11 +361,13 @@ export function IssuesPage() {
     capableEnvironments.map((e) => e.environmentId),
   );
   // Until the listing and the tracker connections answer, an absent kind is only not-read-yet;
-  // a failed connections read settles with its kinds unknown, so the toggle still filters.
+  // a failed listing or connections read settles with its kinds unknown, so the toggle still
+  // filters rather than claim a connected source is absent.
   const sourcesReady = issueSourcesSettled(list.isPending, issueTrackerConnections);
   const sourcePresence = issueSourcePresence(
     [...held.values()].flatMap((page) => page.answer.trackers),
     issueTrackerConnections,
+    list.error !== null,
   );
 
   const updateSearch = (patch: { [Key in keyof IssuesSearch]?: IssuesSearch[Key] | undefined }) => {
