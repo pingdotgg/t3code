@@ -196,7 +196,7 @@ export function issueTrackerBindInput(
     : { projectId, binding };
 }
 
-/** Tells same-named projects apart: the checkout's own repository (a fork's, not its upstream's), else its folder. */
+/** A project's own repository (a fork's, not its upstream's), else its folder, to tell same-named projects apart. */
 export function issueTrackerProjectLocation(
   project: Pick<OrchestrationProjectShell, "repositoryIdentity" | "workspaceRoot">,
 ): string {
