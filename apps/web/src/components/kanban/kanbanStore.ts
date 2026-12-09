@@ -125,6 +125,12 @@ interface KanbanStoreState {
   /** To review shows only requests with one of these labels; none shows them all. */
   readonly reviewLabels: ReadonlyArray<string>;
   setReviewLabels: (labels: ReadonlyArray<string>) => void;
+  /** The first message of a review thread; null keeps the default. */
+  readonly reviewPromptTemplate: string | null;
+  setReviewPromptTemplate: (template: string | null) => void;
+  /** Plain summaries of merge requests, by URL, kept while the request is unchanged. */
+  readonly mergeRequestSummaries: Readonly<Record<string, KanbanMergeRequestSummary>>;
+  saveMergeRequestSummary: (url: string, summary: KanbanMergeRequestSummary) => void;
   /** Adds a card to Backlog, or to `column` as if it were dragged there. */
   addCard: (input: KanbanCardContent, column?: KanbanColumnId) => string;
   updateCard: (id: string, input: KanbanCardContent) => void;
@@ -213,6 +219,29 @@ function decodeCoordinator(value: unknown): KanbanCoordinatorRef | null {
   const { environmentId, threadId, draftId } = value as Record<string, unknown>;
   if (typeof environmentId !== "string" || typeof threadId !== "string") return null;
   return { environmentId, threadId, draftId: typeof draftId === "string" ? draftId : null };
+}
+
+export interface KanbanMergeRequestSummary {
+  readonly updatedAt: string;
+  readonly text: string;
+}
+
+const MAX_MERGE_REQUEST_SUMMARIES = 60;
+
+function decodeMergeRequestSummaries(value: unknown): Record<string, KanbanMergeRequestSummary> {
+  if (typeof value !== "object" || value === null) return {};
+  const result: Record<string, KanbanMergeRequestSummary> = {};
+  for (const [url, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const { updatedAt, text } = raw as Record<string, unknown>;
+    if (typeof updatedAt === "string" && typeof text === "string")
+      result[url] = { updatedAt, text };
+  }
+  return result;
+}
+
+function decodeTemplate(value: unknown): string | null {
+  return typeof value === "string" && value.trim().length > 0 ? value : null;
 }
 
 function decodeReviewLabels(value: unknown): string[] {
@@ -333,11 +362,22 @@ export const useKanbanStore = create<KanbanStoreState>()(
       baseBranchByProject: {},
       settledWorktrees: {},
       reviewLabels: [],
+      reviewPromptTemplate: null,
+      mergeRequestSummaries: {},
       assistantModel: null,
       assistantThreads: {},
       setCoordinator: (coordinator) => set({ coordinator }),
       setAssistantModel: (assistantModel) => set({ assistantModel }),
       setReviewLabels: (reviewLabels) => set({ reviewLabels }),
+      setReviewPromptTemplate: (template) =>
+        set({ reviewPromptTemplate: decodeTemplate(template) }),
+      saveMergeRequestSummary: (url, summary) =>
+        set((state) => {
+          const { [url]: _previous, ...rest } = state.mergeRequestSummaries;
+          // Oldest first, so the cap drops the summaries read longest ago.
+          const kept = Object.entries(rest).slice(-(MAX_MERGE_REQUEST_SUMMARIES - 1));
+          return { mergeRequestSummaries: { ...Object.fromEntries(kept), [url]: summary } };
+        }),
       settleWorktree: (worktreePath) =>
         set((state) => ({
           settledWorktrees: { ...state.settledWorktrees, [worktreePath]: true },
@@ -470,6 +510,8 @@ export const useKanbanStore = create<KanbanStoreState>()(
           baseBranchByProject: decodeBaseBranches(value.baseBranchByProject),
           settledWorktrees: decodeSettledWorktrees(value.settledWorktrees),
           reviewLabels: decodeReviewLabels(value.reviewLabels),
+          reviewPromptTemplate: decodeTemplate(value.reviewPromptTemplate),
+          mergeRequestSummaries: decodeMergeRequestSummaries(value.mergeRequestSummaries),
           assistantModel: decodeAssistantModel(value.assistantModel),
           assistantThreads: decodeAssistantThreads(value.assistantThreads),
         };
@@ -484,6 +526,8 @@ export const useKanbanStore = create<KanbanStoreState>()(
           baseBranchByProject: decodeBaseBranches(value.baseBranchByProject),
           settledWorktrees: decodeSettledWorktrees(value.settledWorktrees),
           reviewLabels: decodeReviewLabels(value.reviewLabels),
+          reviewPromptTemplate: decodeTemplate(value.reviewPromptTemplate),
+          mergeRequestSummaries: decodeMergeRequestSummaries(value.mergeRequestSummaries),
           assistantModel: decodeAssistantModel(value.assistantModel),
           assistantThreads: decodeAssistantThreads(value.assistantThreads),
         };
@@ -495,6 +539,8 @@ export const useKanbanStore = create<KanbanStoreState>()(
         baseBranchByProject,
         settledWorktrees,
         reviewLabels,
+        reviewPromptTemplate,
+        mergeRequestSummaries,
         assistantModel,
         assistantThreads,
       }) => ({
@@ -504,6 +550,8 @@ export const useKanbanStore = create<KanbanStoreState>()(
         baseBranchByProject,
         settledWorktrees,
         reviewLabels,
+        reviewPromptTemplate,
+        mergeRequestSummaries,
         assistantModel,
         assistantThreads,
       }),

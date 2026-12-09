@@ -8,6 +8,7 @@ import { useProjects } from "../../state/entities";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { Button } from "../ui/button";
 import type { KanbanReviewEntry } from "./kanbanReviewRequests";
+import { DEFAULT_REVIEW_PROMPT_TEMPLATE, fillReviewPrompt } from "./kanbanReviewPrompt";
 import { type KanbanCardKey, useKanbanStore } from "./kanbanStore";
 
 /** A colleague's open request awaiting the user's review, before any thread works on it. */
@@ -19,6 +20,7 @@ export function KanbanReviewCard(props: {
   const { entry } = props;
   const gt = useGT();
   const archiveCard = useKanbanStore((state) => state.archiveCard);
+  const promptTemplate = useKanbanStore((state) => state.reviewPromptTemplate);
   const projects = useProjects();
   const project =
     projects.find(
@@ -31,7 +33,7 @@ export function KanbanReviewCard(props: {
   const startReview = () => {
     setStarting(true);
     void handleNewThread(scopeProjectRef(entry.environmentId, entry.projectId), {
-      prompt: gt`Review this merge request: ${{ url: entry.url }}. Read the changes, then list the problems you find, most important first.`,
+      prompt: fillReviewPrompt(promptTemplate ?? DEFAULT_REVIEW_PROMPT_TEMPLATE, entry),
       envMode: "worktree",
       branch: entry.headBranch,
       worktreePath: null,

@@ -49,6 +49,7 @@ import { cn } from "~/lib/utils";
 import { useShortcutModifierState } from "~/shortcutModifierState";
 import { useProjects, useServerConfigs, useThreadShell } from "~/state/entities";
 import { PullRequestChangeBreakdownStat } from "./PullRequestChangeBreakdownStat";
+import { MergeRequestBrief } from "./MergeRequestBrief";
 import { PullRequestsUnavailableState } from "./PullRequestsUnavailableState";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -523,6 +524,8 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
     );
   };
   const supportsWatch = capabilities?.threadPullRequestWatch === true;
+  const briefLink = links.find((link) => link.snapshot?.state === "open") ?? null;
+  const briefReference = briefLink === null ? null : references.get(briefLink);
   const canStartWatch = thread !== null && canStartThreadPullRequestWatch(thread);
   const handleUnlink = (link: ThreadPullRequestLink) => {
     void unlink({
@@ -589,19 +592,29 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
           keyExtractor={lineKey}
           extraData={rowInputs}
           ListHeaderComponent={
-            issues.length > 0 ? (
+            briefLink !== null || issues.length > 0 ? (
               <>
-                <section aria-label={gt`Linked issues`} className="flex flex-col">
-                  <h2 className="px-2 py-1 text-xs font-medium text-muted-foreground">
-                    <T>Issues</T>
-                  </h2>
-                  <ThreadDetailsIssueRows
-                    links={issues}
+                {briefLink !== null && briefReference ? (
+                  <MergeRequestBrief
+                    key={briefLink.url}
                     threadRef={threadRef}
-                    compact={false}
-                    mountScope="linked-items"
+                    link={briefLink}
+                    reference={briefReference}
                   />
-                </section>
+                ) : null}
+                {issues.length > 0 ? (
+                  <section aria-label={gt`Linked issues`} className="flex flex-col">
+                    <h2 className="px-2 py-1 text-xs font-medium text-muted-foreground">
+                      <T>Issues</T>
+                    </h2>
+                    <ThreadDetailsIssueRows
+                      links={issues}
+                      threadRef={threadRef}
+                      compact={false}
+                      mountScope="linked-items"
+                    />
+                  </section>
+                ) : null}
                 {linkCount > 0 ? (
                   <h2 className="mt-2 border-t border-border/60 px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground">
                     <T>Pull requests</T>
