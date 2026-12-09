@@ -44,6 +44,7 @@ export function assertSubagentContinueOutput(
 
   const childProjection = result.projections.get(subagent.childThreadId);
   assert.isDefined(childProjection);
+  assert.equal(childProjection.thread.title, "Reply exactly: initial subagent response");
   assert.lengthOf(childProjection.runs, 0);
   assert.lengthOf(childProjection.providerTurns, 2);
   assertUserMessagesInclude(childProjection, [subagent.prompt, SUBAGENT_CONTINUE_CHILD_PROMPT]);
