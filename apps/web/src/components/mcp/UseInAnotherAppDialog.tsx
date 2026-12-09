@@ -336,6 +336,8 @@ function useGate(environment: EnvironmentPresentation) {
   useEffect(() => {
     if (isSignedIn) discoverIfUnasked();
   }, [isSignedIn]);
+  // An opened tunnel ends the attempt, so a tunnel turned off later offers Turn on again.
+  if (connecting && gate.kind === "open") setConnecting(false);
   // An open gate keeps polling so the URL goes away if the host turns its tunnel off.
   const polling =
     gate.kind === "open" || gate.kind === "offline" || (connecting && gate.kind === "turn-on");
@@ -354,7 +356,7 @@ function useGate(environment: EnvironmentPresentation) {
   }, [connecting]);
   return {
     gate,
-    connecting: connecting && gate.kind !== "open",
+    connecting,
     check: runReachabilityCheck,
     // A disconnected machine cannot be checked; its list entry says when it is back.
     refreshList: () => void refreshDiscovery(),
