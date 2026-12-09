@@ -7,9 +7,13 @@ description: Rebase the T2 Code fork (ashutoshpw/t2code) onto upstream T3 Code (
 
 This fork tracks `pingdotgg/t3code` (upstream) and publishes as **T2 Code** on `ashutoshpw/t2code` (origin). A rebase replays the fork's rebrand commits on top of new upstream work, and upstream's new commits routinely contain `T3` strings the rebrand has never seen. The rebase is not done when git says it is; it is done when the brand audit passes.
 
+## Where to work
+
+Rebase in the project's main worktree, on the real `main` branch, in place. Do not run `git worktree add`, and do not rebase on a side branch or in a second checkout, unless the user explicitly confirms it for this rebase; ask first and wait for the answer. A worktree the user approved is removed only after they confirm, and local `main` must still end the run in sync with `origin/main` (see Sync local main).
+
 ## Pre-flight
 
-1. Work from a clean tree with local `main` == `origin/main`. `git fetch origin main && git fetch upstream main`.
+1. Work from the main worktree (`git worktree list`, first entry), on `main`, with a clean tree and local `main` == `origin/main`. `git fetch origin main && git fetch upstream main`. If local `main` differs from `origin/main`, stop and sort that out with the user before rebasing.
 2. Gate on CI before touching history; a red base makes the post-push loop chase failures the rebase never caused. Check both workflows:
    ```sh
    gh run list --repo ashutoshpw/t2code --branch main --commit "$(git rev-parse origin/main)"
@@ -33,7 +37,7 @@ This fork tracks `pingdotgg/t3code` (upstream) and publishes as **T2 Code** on `
 
 ## Rebase
 
-1. `git rebase upstream/main`.
+1. `git rebase upstream/main`, run on `main` in the main worktree.
 2. Conflict policy. Fork intent wins for fork-owned files; upstream wins on structure. When both touched the same lines, re-apply the fork's change inside upstream's new shape; never take a whole file from either side, and never resolve toward the fork's older text just because it is what was there.
    - **Fork-owned, keep:** the T2 rebrand (copy, package scopes, env namespace `T2CODE_*`, URLs; upstream repo URLs stay), GitHub-hosted runners, the web-test `strategy.matrix.shard`, `pnpm-workspace.yaml` overrides the fork added (`unenv` pin), the fork migration ledger (`forkMigrations.ts`, `ForkMigrations/`), the Spaces migration chain, `agentContextBudget.json` (take the larger value), and the lists in `migrate-dev-db.test.ts`.
    - **Upstream-owned, take:** new upstream jobs, steps, conditions, lint rules (`oxlint-plugin-*/rules/*` and their enabling in `vite.config.ts`), migrations (ids and names verbatim, never renumbered), tests and test cases, release package versions (`chore(release): prepare vX` bumps in `apps/*/package.json` and `packages/contracts/package.json`; a replayed fork commit that rewinds one makes the nightlies trail upstream), and docs. Then rebrand them.
@@ -85,7 +89,7 @@ Upstream's new tests hardcode `T3` copy that the rebrand commits predate. These 
 
 ## Push and CI loop
 
-1. `git push --force-with-lease origin main`.
+1. `git push --force-with-lease origin main`, from `main` in the main worktree.
 2. A round is not finished until every run for the pushed head has concluded `success` or `skipped`. Gating runs are `CI`, `Rebrand check`, and **`Release`** (it runs on the nightly schedule, so a workflow broken by the rebase fails silently until the next nightly; watch any run the push starts, and never `workflow_dispatch` it to test, because that can publish):
    ```sh
    gh run list --repo ashutoshpw/t2code --branch main --commit "$(git rev-parse HEAD)"
@@ -97,11 +101,20 @@ Upstream's new tests hardcode `T3` copy that the rebrand commits predate. These 
 5. Fold the fix into the fork commit it repairs, rerun Verify from the top, push. Hooks stay on.
 6. When green, check the nightly gate: the scheduled `Release` run must publish or explain itself with a warning annotation from `.github/scripts/check-nightly-release.cjs`. A silent skip means the gate is wrong (for example the last nightly tag is not an ancestor of `main`).
 
+## Sync local main
+
+Every rebase ends with local `main` identical to `origin/main`, whatever happened along the way. The rebase rewrites history, so a stale local `main` is diverged from `origin/main`, not just behind, and later work on it would resurrect the old commits.
+
+1. `git fetch origin main`, then check `[ "$(git rev-parse main)" = "$(git rev-parse origin/main)" ]` and `git status -sb` clean in the main worktree. `origin/main` may have moved past the rebased head while CI ran; that is fine, it is the target.
+2. If they differ (the rebase ran elsewhere with the user's confirmation, the push was rejected and retried, or `origin/main` advanced), bring `main` to `origin/main` in the main worktree: `git merge --ff-only origin/main` when `main` is an ancestor of it, otherwise `git reset --hard origin/main`.
+3. Before a `reset --hard`, run `git status --short` and `git log origin/main..main`. Uncommitted changes stop the reset until the user decides. A commit that exists only on local `main` is checked against `origin/main` by subject, since the rebase rewrote every hash; one that is truly missing stops the reset and goes to the user. The old tip stays in the reflog and the `pre-rebase-*` branch.
+4. Delete `pre-rebase-*` branches or any approved rebase worktree only when the user says so.
+
 ## Report what changed
 
 A finished rebase is not just a green push — close every run with a short summary the user can scan. Keep it to bullets, one line each; cite `file:line` when pointing at a specific decision.
 
-1. **The rebase**: upstream range (old tip → new tip), how many upstream commits were picked up, how many fork commits replayed, and the pushed head SHA.
+1. **The rebase**: upstream range (old tip → new tip), how many upstream commits were picked up, how many fork commits replayed, the pushed head SHA, and that local `main` == `origin/main` (both SHAs).
 2. **Conflict work**: the resolutions that mattered, not every file — structural calls (whose side won and why), rebrands re-applied inside upstream's new shape, and any fork commit that became obsolete, was dropped, or was folded away.
 3. **Rebrand gaps found**: what the audit caught and fixed, plus keeper classifications worth remembering (things that look like gaps but are intentional).
 4. **Accepted losses**: every `--accept`ed item, every obsolete or dropped fork commit, and every `REVIEW` note with its decision (kept for upstream, kept for the fork, and why). Empty is written as "none".
