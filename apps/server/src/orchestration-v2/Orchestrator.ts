@@ -287,11 +287,14 @@ export class OrchestratorDispatchError extends Schema.TaggedError<OrchestratorDi
   {
     commandId: CommandId,
     commandType: Schema.String,
-    reason: Schema.optional(Schema.Literal("stale-snapshot")),
+    reason: Schema.optional(Schema.Literals(["stale-snapshot", "background-work-running"])),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
   override get message(): string {
+    if (this.reason === "background-work-running") {
+      return "The current session is still running background agents or commands, and this change would end them. Wait for them to finish, or press Stop, then try again.";
+    }
     return `Failed to dispatch orchestration command ${this.commandType} (${this.commandId}).`;
   }
 }
@@ -5648,8 +5651,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
-            cause:
-              "The current session is still running background agents or commands, and this change would end them. Wait for them to finish, or press Stop, then try again.",
+            reason: "background-work-running",
           });
         }
       }
