@@ -233,7 +233,8 @@ const sharingPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
 
 const MICROPHONE_PERMISSION =
   "Allow T3 Code to use your microphone for voice input and voice conversations.";
-const CAMERA_PERMISSION = "Allow T3 Code to use your camera to scan pairing QR codes and take photos to attach.";
+const CAMERA_PERMISSION =
+  "Allow T3 Code to use your camera to scan pairing QR codes and take photos to attach.";
 
 // Match iOS PostScript names on Android so RN and the native composer share fonts before runtime loading.
 

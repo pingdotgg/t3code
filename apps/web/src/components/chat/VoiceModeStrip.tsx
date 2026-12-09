@@ -101,12 +101,12 @@ export const VoiceModeStrip = memo(function VoiceModeStrip({
   if (!isOnThread) return null;
 
   const status = !isActive
-    ? gt("Connecting…")
+    ? gt`Connecting…`
     : speaking
-      ? gt("Speaking")
+      ? gt`Speaking`
       : state.muted
-        ? gt("Muted")
-        : gt("Listening");
+        ? gt`Muted`
+        : gt`Listening`;
   const captions = state.captions.slice(-VISIBLE_CAPTIONS);
   // Reduced motion keeps the meters still: full while a channel is live, low while muted.
   const staticMicrophoneLevel = prefersReducedMotion && isActive && !state.muted ? 0.4 : 0;
@@ -118,7 +118,7 @@ export const VoiceModeStrip = memo(function VoiceModeStrip({
         <ComposerBanner.Icon>{isActive ? <AudioLinesIcon /> : <Spinner />}</ComposerBanner.Icon>
         <ComposerBanner.Content className="gap-2">
           <span className="sr-only" role="status">
-            {isActive ? gt("Voice connected") : gt("Connecting voice…")}
+            {isActive ? gt`Voice connected` : gt`Connecting voice…`}
           </span>
           <span className="shrink-0 whitespace-nowrap text-muted-foreground">{status}</span>
           {isActive ? (
@@ -131,7 +131,7 @@ export const VoiceModeStrip = memo(function VoiceModeStrip({
                 )}
                 <LevelMeter
                   meterRef={microphoneMeterRef}
-                  label={gt("Microphone level")}
+                  label={gt`Microphone level`}
                   staticLevel={staticMicrophoneLevel}
                 />
               </span>
@@ -139,7 +139,7 @@ export const VoiceModeStrip = memo(function VoiceModeStrip({
                 <AudioLinesIcon className="size-3" aria-hidden />
                 <LevelMeter
                   meterRef={speakerMeterRef}
-                  label={gt("Speaker level")}
+                  label={gt`Speaker level`}
                   staticLevel={staticSpeakerLevel}
                 />
               </span>
@@ -148,11 +148,11 @@ export const VoiceModeStrip = memo(function VoiceModeStrip({
         </ComposerBanner.Content>
         <ComposerBanner.Actions>
           <Button size="xs" variant="ghost" onClick={() => voiceMode.toggleMuted()}>
-            {state.muted ? gt("Unmute") : gt("Mute")}
+            {state.muted ? gt`Unmute` : gt`Mute`}
           </Button>
           <Button size="xs" variant="ghost" onClick={() => voiceMode.stop()}>
             <SquareIcon className="size-3" aria-hidden />
-            {gt("Stop")}
+            {gt`Stop`}
           </Button>
         </ComposerBanner.Actions>
       </ComposerBanner.Row>
@@ -185,7 +185,7 @@ export function ComposerVoiceButton(props: {
   readonly onToggle: () => void;
 }) {
   const gt = useGT();
-  const label = props.engaged ? gt("Stop voice conversation") : gt("Start voice conversation");
+  const label = props.engaged ? gt`Stop voice conversation` : gt`Start voice conversation`;
   return (
     <Tooltip>
       <TooltipTrigger

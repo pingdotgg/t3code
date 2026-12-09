@@ -38,7 +38,7 @@ export function ComposerVoiceModeButton(props: {
   const live = props.phase !== "idle";
   return (
     <Pressable
-      accessibilityLabel={live ? gt("End voice conversation") : gt("Start voice conversation")}
+      accessibilityLabel={live ? gt`End voice conversation` : gt`Start voice conversation`}
       accessibilityRole="button"
       accessibilityState={{ disabled: props.disabled, selected: live }}
       className="size-[44px] shrink-0 items-center justify-center active:opacity-70"
@@ -148,12 +148,12 @@ export function ComposerVoiceStrip() {
           {m(VOICE_STRIP_STATUS_LABEL[status])}
         </Text>
         <StripButton
-          accessibilityLabel={state.muted ? gt("Unmute microphone") : gt("Mute microphone")}
+          accessibilityLabel={state.muted ? gt`Unmute microphone` : gt`Mute microphone`}
           icon={state.muted ? "mic.slash" : "mic"}
           onPress={() => voiceMode.toggleMuted()}
         />
         <StripButton
-          accessibilityLabel={gt("End voice conversation")}
+          accessibilityLabel={gt`End voice conversation`}
           icon="stop.fill"
           onPress={() => voiceMode.stop()}
         />

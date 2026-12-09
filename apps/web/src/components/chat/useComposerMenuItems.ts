@@ -314,8 +314,8 @@ export function useComposerMenuItems({
                 label: "/voice",
                 description:
                   voiceSlashCommand === "stop"
-                    ? gt("Stop the voice conversation")
-                    : gt("Start a voice conversation"),
+                    ? gt`Stop the voice conversation`
+                    : gt`Start a voice conversation`,
               },
             ] as const)
           : []),
