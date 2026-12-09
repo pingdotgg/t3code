@@ -15,7 +15,8 @@ afterAll(() => NodeFS.rmSync(directory, { recursive: true, force: true }));
 const workerPath = NodePath.join(directory, "worker.cjs");
 NodeFS.writeFileSync(
   workerPath,
-  `require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  `process.stdout.write(JSON.stringify({ ready: true }) + "\\n");
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
   const { id, path } = JSON.parse(line);
   if (path === "stall") for (;;) {}
   if (path === "crash") process.exit(1);
@@ -24,11 +25,23 @@ NodeFS.writeFileSync(
 );
 const worker = { command: process.execPath, args: [workerPath], environment: process.env };
 
+it("leaves the first open to the caller's fallback while the worker starts", async () => {
+  const opener = makeWindowsFolderOpener(worker, 5_000);
+  try {
+    assert.equal(await opener.open("C:\\project"), "failed");
+    assert.isTrue(await opener.warm());
+    assert.equal(await opener.open("C:\\project"), "opened");
+  } finally {
+    opener.close();
+  }
+});
+
 it("times out a stalled open and starts a new worker for the next one", async () => {
   const opener = makeWindowsFolderOpener(worker, 1_000);
   try {
-    assert.equal(await opener.open("C:\\project"), "opened");
+    assert.isTrue(await opener.warm());
     assert.equal(await opener.open("stall"), "timed-out");
+    assert.isTrue(await opener.warm());
     assert.equal(await opener.open("C:\\project"), "opened");
   } finally {
     opener.close();
@@ -38,8 +51,23 @@ it("times out a stalled open and starts a new worker for the next one", async ()
 it("reports a worker that ends so the caller can fall back", async () => {
   const opener = makeWindowsFolderOpener(worker, 5_000);
   try {
+    assert.isTrue(await opener.warm());
     assert.equal(await opener.open("crash"), "failed");
+    assert.isTrue(await opener.warm());
     assert.equal(await opener.open("C:\\project"), "opened");
+  } finally {
+    opener.close();
+  }
+});
+
+it("stops starting a worker that ends before it is ready", async () => {
+  const broken = NodePath.join(directory, "broken.cjs");
+  NodeFS.writeFileSync(broken, "process.exit(1);");
+  const opener = makeWindowsFolderOpener({ ...worker, args: [broken] });
+  try {
+    assert.isFalse(await opener.warm());
+    assert.equal(await opener.open("C:\\project"), "failed");
+    assert.isFalse(await opener.warm());
   } finally {
     opener.close();
   }

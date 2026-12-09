@@ -7,10 +7,9 @@ export interface WindowsShellOpenRequest {
   readonly path: string;
 }
 
-export interface WindowsShellOpenReply {
-  readonly id: number;
-  readonly opened: boolean;
-}
+export type WindowsShellOpenReply =
+  | { readonly ready: true }
+  | { readonly id: number; readonly opened: boolean };
 
 const SW_SHOWNORMAL = 1;
 const COINIT_APARTMENTTHREADED = 0x2;
@@ -36,6 +35,8 @@ export function runWindowsShellOpenWorker(): void {
     paramsType: [DataType.BigInt, DataType.U32],
     paramsValue: [0n, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE],
   });
+  const ready: WindowsShellOpenReply = { ready: true };
+  process.stdout.write(`${JSON.stringify(ready)}\n`);
   NodeReadline.createInterface({ input: process.stdin }).on("line", (line) => {
     const { id, path } = JSON.parse(line) as WindowsShellOpenRequest;
     let opened = false;
