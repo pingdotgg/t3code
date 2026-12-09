@@ -892,7 +892,7 @@ it.effect("refuses to fork from a turn its session does not have", () =>
   }).pipe(Effect.scoped),
 );
 
-it("limits only an investigation to read-only tools behind the hook", async () => {
+it("keeps background text sessions bare, with read-only tools only for an investigation", async () => {
   const configs: Array<Parameters<CopilotClient["createSession"]>[0]> = [];
   const client = {
     start: async () => undefined,
@@ -909,10 +909,23 @@ it("limits only an investigation to read-only tools behind the hook", async () =
   };
   const input = { cwd: "/repo", model: "m", prompt: "p", timeoutMs: 1 };
 
-  await generateCopilotText(client, input);
-  await generateCopilotText(client, { ...input, investigate: true });
+  await generateCopilotText(client, {
+    ...input,
+    skipInstructions: true,
+    mcpServers: async () => ["mine"],
+  });
+  await generateCopilotText(client, {
+    ...input,
+    investigate: true,
+    mcpServers: async () => Promise.reject(new Error("no list")),
+  });
 
   assert.deepEqual(configs[0]?.tools?.availableTools, []);
+  assert.deepEqual(configs[0]?.skills, { enabled: false });
+  assert.deepEqual(configs[0]?.mcp, { disabledServers: ["mine"] });
+  assert.deepEqual(configs[0]?.instructions, { skipCustomInstructions: true });
+  assert.deepEqual(configs[1]?.mcp, { disabledServers: [] });
+  assert.isUndefined(configs[1]?.instructions);
   assert.deepEqual(configs[0]?.hooks, { enableRepositoryHooks: false, enableHostHooks: false });
   assert.deepEqual(configs[1]?.tools?.availableTools, ["view", "grep", "glob", "bash"]);
   assert.isDefined(configs[1]?.hooks?.handlers?.onPreToolUse);

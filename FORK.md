@@ -177,8 +177,6 @@ cherry-picked here. When their branch gains a fix we also carry, drop ours at th
 
 - Review-guide read-only rules are disabled on Windows and have only unit-test coverage. They need
   a macOS or Linux machine with Copilot signed in.
-- Title sessions still load the user's personal Copilot MCP servers; with many servers, small
-  models can exceed their context budget.
 - sensslen's provider changes some behaviour shared by all providers without tests (when a
   follow-up steers versus queues, and the status of ACP proposed plans) and turns on Copilot's MCP
   Apps feature with an environment variable.

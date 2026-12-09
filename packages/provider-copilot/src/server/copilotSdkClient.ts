@@ -192,6 +192,7 @@ export interface CopilotSdkClient {
     readonly timeoutMs: number;
     /** Lets the model read the checkout, limited by `copilotInvestigationToolDecision`. */
     readonly investigate?: boolean;
+    readonly skipInstructions?: boolean;
     /** Background work such as a title: a free utility model answers first when its reply passes this. */
     readonly utility?: (reply: string) => Promise<boolean>;
     /** The longest the utility model, catalog lookup included, may delay `model`. */
@@ -335,6 +336,10 @@ export async function generateCopilotText(
     readonly prompt: string;
     readonly timeoutMs: number;
     readonly investigate?: boolean;
+    /** A title needs nothing from the project's instruction files. */
+    readonly skipInstructions?: boolean;
+    /** Names of the MCP servers a session here would start. */
+    readonly mcpServers?: () => Promise<ReadonlyArray<string>>;
   },
   /** When given, a utility model from `list` answers first and `input.model` is the fallback. */
   utility?: {
@@ -344,10 +349,18 @@ export async function generateCopilotText(
     readonly timeoutMs?: number | undefined;
   },
 ) {
+  let disabledServers: ReadonlyArray<string> = [];
   const ask = async (model: string, timeoutMs: number) => {
     const session = await client.createSession({
       model,
       workingDirectory: input.cwd,
+      // These requests can call no skill or MCP tool, so loading them only costs time and tokens.
+      skills: { enabled: false },
+      mcp: { disabledServers },
+      state: { memory: { enabled: false } },
+      ...(input.skipInstructions === true
+        ? { instructions: { skipCustomInstructions: true } }
+        : {}),
       tools: { availableTools: input.investigate === true ? INVESTIGATION_TOOLS : [] },
       permissions: {
         onRequest: (request) =>
@@ -377,6 +390,7 @@ export async function generateCopilotText(
   };
   try {
     await client.start();
+    disabledServers = (await input.mcpServers?.().catch(() => undefined)) ?? [];
     if (utility !== undefined) {
       const stageTimeoutMs = utility.timeoutMs ?? DEFAULT_UTILITY_TIMEOUT_MS;
       // Utility models are free but rate limited and weaker, so any failure, unusable reply or
@@ -528,7 +542,13 @@ export function makeCopilotSdkClient(input: {
     generateText: ({ utility, utilityTimeoutMs, ...generateInput }) =>
       generateCopilotText(
         client,
-        generateInput,
+        {
+          ...generateInput,
+          mcpServers: async () =>
+            (await client.rpc.mcp.discover({ workingDirectory: generateInput.cwd })).servers.map(
+              (server) => server.name,
+            ),
+        },
         utility === undefined
           ? undefined
           : {
