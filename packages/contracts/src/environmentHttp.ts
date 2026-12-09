@@ -448,6 +448,14 @@ const EnvironmentProxyIdentityErrors = [
   EnvironmentProxyVerifierUnavailableError,
 ] as const;
 
+/** What only a proxy sign-in server answers. A client names each of these to the person. */
+export const EnvironmentProxySignInError = Schema.Union([
+  ...EnvironmentProxyIdentityErrors,
+  EnvironmentMismatchError,
+  EnvironmentRateLimitedError,
+]);
+export type EnvironmentProxySignInError = typeof EnvironmentProxySignInError.Type;
+
 export const EnvironmentHttpCommonError = Schema.Union([
   EnvironmentRequestInvalidError,
   EnvironmentAuthInvalidError,

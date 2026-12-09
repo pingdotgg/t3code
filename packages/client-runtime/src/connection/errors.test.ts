@@ -1,4 +1,8 @@
-import { EnvironmentAuthInvalidError } from "@t3tools/contracts";
+import {
+  EnvironmentAuthInvalidError,
+  EnvironmentProxyAccessError,
+  EnvironmentProxySignInRequiredError,
+} from "@t3tools/contracts";
 import { RelayEnvironmentConnectNotAuthorizedError } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 
@@ -9,6 +13,7 @@ import {
   mapRemoteEnvironmentError,
 } from "./errors.ts";
 import { ManagedRelayRequestFailedError } from "../relay/managedRelay.ts";
+import { RemoteEnvironmentAuthUndeclaredStatusError } from "../rpc/http.ts";
 
 describe("mapManagedRelayError", () => {
   it("retries a tunnel that is still being set up, and blocks other refusals", () => {
@@ -123,5 +128,27 @@ describe("mapRemoteEnvironmentError / mapRemoteDpopEnvironmentError", () => {
       reason: "authentication",
       failureCause: "dpop_proof_rejected",
     });
+  });
+
+  it("names what an organization's sign-in refused, and never as a pairing problem", () => {
+    const refusals = [
+      new EnvironmentProxySignInRequiredError({ code: "session_ended", traceId: "trace" }),
+      new EnvironmentProxyAccessError({ code: "proxy_access_denied", traceId: "trace" }),
+      new EnvironmentProxyAccessError({ code: "proxy_required", traceId: "trace" }),
+      // The gateway answering in the host's place: its redirect to a login.
+      new RemoteEnvironmentAuthUndeclaredStatusError({
+        status: 302,
+        requestUrl: "https://box.corp.example/api/auth/session",
+      }),
+    ].map((error) => mapRemoteEnvironmentError(error));
+
+    expect(refusals.map((error) => [error.reason, error.failureCause])).toEqual([
+      ["authentication", "proxy_sign_in_required"],
+      ["permission", "proxy_access_denied"],
+      ["permission", "proxy_required"],
+      ["authentication", "gateway_sign_in_required"],
+    ]);
+    // Pairing again fixes none of them, so none marks the route as refused.
+    expect(refusals.map(isHostCredentialRefusal)).toEqual([false, false, false, false]);
   });
 });

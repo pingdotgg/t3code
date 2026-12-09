@@ -16,6 +16,20 @@ const ConnectionProfileBase = {
   label: Schema.String,
 };
 
+/**
+ * How a route passes a company gateway. The sign-in the gateway asks for lives in a native
+ * profile local to this device and pinned to the route's HTTPS origin; no other route shares it.
+ */
+export const GatewayTransport = Schema.Struct({
+  profileId: Schema.String,
+  /**
+   * Where the T3 session came from: a pairing code, or the gateway's own identity on a host
+   * that trusts it. Saved with the route. Only the person changes it, never a retry.
+   */
+  grant: Schema.Literals(["pairing", "proxy"]),
+});
+export type GatewayTransport = typeof GatewayTransport.Type;
+
 export class BearerConnectionProfile extends Schema.TaggedClass<BearerConnectionProfile>()(
   "BearerConnectionProfile",
   {
@@ -34,6 +48,7 @@ export class BearerConnectionProfile extends Schema.TaggedClass<BearerConnection
      * holds it for the signed-in account, so signing out or switching accounts removes it.
      */
     pairedOver: Schema.optionalKey(Schema.Literal("t3-connect")),
+    gateway: Schema.optionalKey(GatewayTransport),
   },
 ) {}
 
@@ -79,9 +94,29 @@ export class DpopConnectionCredential extends Schema.TaggedClass<DpopConnectionC
   },
 ) {}
 
+/**
+ * A session a host issued for the person its gateway signed in. Bound to this device's DPoP key
+ * and renewed like a `DpopConnectionCredential`, but only through the gateway and only until
+ * `resumeUntilEpochMs`. Its own type, so it is never read as a paired device's token.
+ */
+export class ProxyConnectionCredential extends Schema.TaggedClass<ProxyConnectionCredential>()(
+  "ProxyConnectionCredential",
+  {
+    accessToken: Schema.String,
+    expiresAtEpochMs: Schema.Number,
+    /** When to renew: a minute before expiry, or sooner into a lease shorter than five. */
+    renewAtEpochMs: Schema.Number,
+    resumeUntilEpochMs: Schema.Number,
+    sessionId: Schema.String,
+    /** Opaque and local to the host. A different value means a different person signed in. */
+    principalId: Schema.String,
+  },
+) {}
+
 export const ConnectionCredential = Schema.Union([
   BearerConnectionCredential,
   DpopConnectionCredential,
+  ProxyConnectionCredential,
 ]);
 export type ConnectionCredential = typeof ConnectionCredential.Type;
 

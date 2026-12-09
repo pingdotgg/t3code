@@ -263,6 +263,22 @@ export type ExecutionEnvironmentCapabilities = typeof ExecutionEnvironmentCapabi
 /** The proxy sign-in flow this build speaks; a server advertises it as `proxySignIn.version`. */
 export const PROXY_SIGN_IN_VERSION = 1;
 
+/**
+ * What a client does about proxy sign-in on a machine that describes itself this way: nothing,
+ * offer it beside pairing, insist on it, or ask for an update when the server speaks a version
+ * or mode this build does not know.
+ */
+export const proxySignInSupport = (
+  capabilities: Pick<ExecutionEnvironmentCapabilities, "proxySignIn">,
+): "none" | "optional" | "required" | "update-needed" => {
+  const advertised = capabilities.proxySignIn;
+  if (advertised === undefined) return "none";
+  if (advertised.version !== PROXY_SIGN_IN_VERSION) return "update-needed";
+  return advertised.mode === "optional" || advertised.mode === "required"
+    ? advertised.mode
+    : "update-needed";
+};
+
 export const ExecutionEnvironmentDescriptor = Schema.Struct({
   environmentId: EnvironmentId,
   label: TrimmedNonEmptyString,

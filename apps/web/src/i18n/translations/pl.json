@@ -24838,5 +24838,23 @@
   "ca834f7ebabb9f37": [["label"], ": wykorzystano ", ["used"], "% na ", ["accounts"], " kontach"],
   "39b83a62239554fc": "Zresetuj kierunek pasków limitów użycia do domyślnego",
   "1d28859f957f9a4b": "Wykorzystano",
-  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"]
+  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"],
+  "66f9df626b5cc88b": "To logowanie dobiegło końca. Zaloguj się ponownie.",
+  "eb8c029b9570e42a": "Zaloguj się przez swoją organizację, aby uzyskać dostęp do tego środowiska.",
+  "ccd636fe43416af9": "To środowisko akceptuje tylko logowanie przez Twoją organizację.",
+  "edb52afefd765f06": "Logowanie Twojej organizacji nie daje temu kontu dostępu do tego środowiska.",
+  "22b199781ab76986": "Środowisko nie mogło teraz zweryfikować logowania Twojej organizacji.",
+  "fa90077276c5bb67": "Zbyt wiele prób logowania. Spróbuj ponownie za chwilę.",
+  "46a2d5b1e157584e": "Ten adres prowadzi do innego środowiska niż żądane.",
+  "f0face0d963440e2": "Logowanie Twojej organizacji jest ponownie wymagane.",
+  "11cd9db8cefb881b": [
+    "To urządzenie nie mogło otworzyć logowania Twojej organizacji: ",
+    ["cause"]
+  ],
+  "7acb7f8128704aa9": "Ta aplikacja nie może zalogować się przez bramę organizacji.",
+  "64b7169beb12c745": "Wpisz adres HTTPS maszyny, bez ścieżki i bez kodu parowania.",
+  "356895e073d67f32": "Logowanie zostało zakończone, ale ten adres nie odpowiedział jako środowisko T3 Code.",
+  "e7cb1bf0f4ee01d0": "Zaktualizuj T3 Code na tym urządzeniu, aby zalogować się do tego środowiska.",
+  "b7ce03409962678d": "To środowisko wymaga kodu parowania.",
+  "f9264ad6b688d0ec": "To urządzenie nie mogło podpisać żądania logowania."
 }

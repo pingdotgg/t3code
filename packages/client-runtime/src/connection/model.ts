@@ -95,6 +95,12 @@ export const ConnectionFailureCause = Schema.Literals([
   "tunnel_pending",
   "tunnel_not_enabled",
   "approval_pending",
+  // A company gateway answered in the host's place and wants its own sign-in.
+  "gateway_sign_in_required",
+  // The host's session for the person its gateway signed in is over, or needs that sign-in.
+  "proxy_sign_in_required",
+  "proxy_access_denied",
+  "proxy_required",
 ]);
 export type ConnectionFailureCause = typeof ConnectionFailureCause.Type;
 

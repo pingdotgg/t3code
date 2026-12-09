@@ -26,6 +26,7 @@ import {
   SshConnectionProfile,
 } from "./catalog.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
+import { GatewayAccess, pinGatewayProfile } from "./gateway.ts";
 import {
   credentialMissingError,
   environmentMismatchError,
@@ -149,6 +150,17 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
         actual: profile.environmentId,
       });
     }
+    if (profile.gateway !== undefined) {
+      if (Option.isNone(yield* GatewayAccess)) {
+        return yield* new ConnectionBlockedError({
+          reason: "unsupported",
+          ...translatableDetail(msg("This app cannot sign in through an organization's gateway.")),
+          hop: "device",
+        });
+      }
+      // Before the first request, so every one of them to this host rides the profile.
+      pinGatewayProfile(profile.httpBaseUrl, profile.gateway.profileId);
+    }
     if (profile.authorization === "t3-connect") {
       const authorized = yield* remote.authorizeDpop({
         expectedEnvironmentId: target.environmentId,
@@ -165,7 +177,7 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
       ),
     );
     const authorized =
-      credential._tag === "DpopConnectionCredential"
+      credential._tag !== "BearerConnectionCredential"
         ? yield* remote.authorizeDirectDpop({
             expectedEnvironmentId: target.environmentId,
             connectionId: credentialConnectionId(target.connectionId),

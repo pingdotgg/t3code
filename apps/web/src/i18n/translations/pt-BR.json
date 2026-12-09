@@ -23213,5 +23213,23 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% usado em ", ["accounts"], " contas"],
   "39b83a62239554fc": "Redefinir a direção das barras de limite de uso para o padrão",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"]
+  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"],
+  "66f9df626b5cc88b": "Este login foi encerrado. Entre novamente.",
+  "eb8c029b9570e42a": "Entre pela sua organização para acessar este ambiente.",
+  "ccd636fe43416af9": "Este ambiente só aceita login pela sua organização.",
+  "edb52afefd765f06": "O login da sua organização não dá a esta conta acesso a este ambiente.",
+  "22b199781ab76986": "O ambiente não conseguiu verificar o login da sua organização agora.",
+  "fa90077276c5bb67": "Muitas tentativas de login. Tente novamente em instantes.",
+  "46a2d5b1e157584e": "Este endereço leva a um ambiente diferente do solicitado.",
+  "f0face0d963440e2": "O login da sua organização é necessário novamente.",
+  "11cd9db8cefb881b": [
+    "Este dispositivo não conseguiu abrir o login da sua organização: ",
+    ["cause"]
+  ],
+  "7acb7f8128704aa9": "Este aplicativo não consegue entrar pelo gateway de uma organização.",
+  "64b7169beb12c745": "Digite o endereço HTTPS da máquina, sem caminho nem código de pareamento.",
+  "356895e073d67f32": "O login foi concluído, mas este endereço não respondeu como um ambiente do T3 Code.",
+  "e7cb1bf0f4ee01d0": "Atualize o T3 Code neste dispositivo para entrar neste ambiente.",
+  "b7ce03409962678d": "Este ambiente precisa de um código de pareamento.",
+  "f9264ad6b688d0ec": "Este dispositivo não conseguiu assinar a solicitação de login."
 }

@@ -40,6 +40,28 @@ sockets whose access token nears expiry renew in place on the same session so op
 not interrupted. Session listings retain unrevoked connected sessions after credential expiry so
 active connections stay manageable without extending the credential's lifetime.
 
+## Routes through a company gateway
+
+A route can sit behind a gateway that wants its own login before anything reaches T3 Code
+([`gateway.ts`](../../packages/client-runtime/src/connection/gateway.ts)). The gateway's sign-in
+and the T3 session are two credentials and stay apart.
+
+- **The platform owns the gateway's sign-in.** It lives in a native browser profile pinned to
+  one HTTPS origin. Shared code names a profile and never reads a cookie from it.
+- **Requests find their profile by host.** A client makes requests from many places that know
+  only a URL, so a saved gateway route pins its host and every request and socket to that host
+  rides the route's profile. A new call site needs no change, and must not build its own
+  `fetch` around the runtime's.
+- **A sign-in in progress is explicit.** Until a route is saved, its requests are sent through
+  the profile by providing `FetchHttpClient.Fetch` on the fiber. Building a second HTTP client
+  layer does not work: the layer is memoized, so the first client built answers.
+- **Gateway routes are stored under their own key.** A build from before them ignores it. Among
+  the other routes it would connect around the gateway, or fail the whole catalog on a
+  credential type it does not know.
+- **A gateway route shares nothing.** No address is learned over it, and its credential never
+  travels to another route. A redirect or a sign-in refusal blocks the route and is never
+  reported as a pairing problem.
+
 ## Transport health and data freshness are separate
 
 - An open socket does not mean the environment is usable. The RPC session waits for initial server

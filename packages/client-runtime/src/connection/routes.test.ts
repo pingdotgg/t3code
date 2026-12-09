@@ -193,6 +193,31 @@ describe("learned routes", () => {
     expect(credentialConnectionId(connectionRouteId(learned.target))).toBe("lan");
   });
 
+  it("learns nothing over a route that passes a company gateway", () => {
+    const behindGateway: ConnectionRoute = {
+      target: PUBLIC.target,
+      profile: Option.some(
+        new BearerConnectionProfile({
+          connectionId: "public",
+          environmentId: ENVIRONMENT_ID,
+          label: "Desk",
+          httpBaseUrl: "https://box.corp.example/",
+          wsBaseUrl: "wss://box.corp.example/",
+          gateway: { profileId: "profile-1", grant: "proxy" },
+        }),
+      ),
+    };
+    // Its sign-in and its session belong to that one address.
+    expect(
+      mergeLearnedRoutes({
+        entry: entryWithRoutes(relayOnly, [behindGateway]),
+        activeRoute: behindGateway,
+        reported: [{ kind: "tailnet", httpBaseUrl: "https://desk.tail1234.ts.net/" }],
+        allowInsecure: true,
+      }),
+    ).toBeNull();
+  });
+
   it("keeps a token paired over HTTPS off plain HTTP addresses outside the tailnet", () => {
     const entry = entryWithRoutes(relayOnly, [PUBLIC, RELAY]);
     const routes = mergeLearnedRoutes({

@@ -6,6 +6,7 @@ import {
   type ClientConnectionMethod,
   type AuthEnvironmentScope,
   type AuthWebSocketTicketResult,
+  type EnvironmentId,
   type AuthWebSocketTicketUse,
 } from "@t3tools/contracts";
 import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
@@ -27,6 +28,7 @@ export { RemoteEnvironmentAuthUndeclaredStatusError } from "../rpc/http.ts";
 export type RemoteEnvironmentAuthError = RemoteEnvironmentRequestError;
 
 const DEFAULT_REMOTE_REQUEST_TIMEOUT_MS = 10_000;
+export const PROXY_SESSION_PATH = "/api/auth/proxy-session";
 const isUndeclaredStatusError = Schema.is(RemoteEnvironmentAuthUndeclaredStatusError);
 
 const clientMetadataTokenExchangeFields = (
@@ -142,6 +144,32 @@ export const exchangeRemoteDpopAccessToken = Effect.fn(
     }),
   );
   return response;
+});
+
+/**
+ * Asks a host that trusts its gateway for a session for whoever the gateway signed in. The
+ * request carries no T3 credential: the gateway's assertion and this device's proof are it.
+ */
+export const requestRemoteProxySession = Effect.fn(
+  "clientRuntime.authorization.requestRemoteProxySession",
+)(function* (input: {
+  readonly httpBaseUrl: string;
+  readonly environmentId: EnvironmentId;
+  readonly clientMetadata?: AuthClientPresentationMetadata;
+  readonly dpopProof: string;
+}) {
+  const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
+  return yield* executeEnvironmentHttpRequest(
+    environmentEndpointUrl(input.httpBaseUrl, PROXY_SESSION_PATH),
+    DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
+    client.proxySession({
+      headers: { dpop: input.dpopProof },
+      payload: {
+        environmentId: input.environmentId,
+        ...(input.clientMetadata === undefined ? {} : { client: input.clientMetadata }),
+      },
+    }),
+  );
 });
 
 export const bootstrapRemoteBearerSession = Effect.fn(

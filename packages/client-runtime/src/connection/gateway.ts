@@ -1,0 +1,232 @@
+import type { EnvironmentId, ExecutionEnvironmentDescriptor } from "@t3tools/contracts";
+import { msg } from "gt-i18n";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import { FetchHttpClient } from "effect/http";
+
+import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
+import { translatableDetail } from "../errors/translatable.ts";
+import type { ConnectionCatalogEntry } from "./catalog.ts";
+import { mapRemoteEnvironmentError } from "./errors.ts";
+import { ConnectionBlockedError, type ConnectionAttemptError } from "./model.ts";
+import { connectionRoutes } from "./routes.ts";
+
+/**
+ * What a platform supplies so a route can pass a company gateway. A profile is an isolated
+ * browser session on this device, pinned to one HTTPS origin: the gateway's sign-in view, its
+ * requests and its sockets all use it and nothing else does. Nothing here reads a cookie; the
+ * platform keeps the gateway's sign-in and attaches it itself.
+ */
+export interface GatewayPlatform {
+  /** Opens an empty profile for `origin` and names it. */
+  readonly begin: (origin: string) => Promise<string>;
+  /**
+   * Shows the gateway's own sign-in in the profile, starting at `returnUrl`, until `returnUrl`
+   * is served by its own origin or the person closes the view. Only ever called for a person
+   * who asked to sign in.
+   */
+  readonly present: (profileId: string, returnUrl: string) => Promise<"returned" | "cancelled">;
+  /** Deletes the profile and everything the gateway stored in it. */
+  readonly discard: (profileId: string) => Promise<void>;
+  /** Every profile on this device, so the ones no saved route owns can be deleted. */
+  readonly list: () => Promise<ReadonlyArray<string>>;
+  /** A request through the profile. It never follows a redirect: a login is the person's to start. */
+  readonly fetch: (
+    profileId: string,
+    input: RequestInfo | URL,
+    init?: RequestInit,
+  ) => Promise<Response>;
+  readonly openWebSocket: (
+    profileId: string,
+    url: string,
+    protocols?: string | Array<string>,
+  ) => globalThis.WebSocket;
+}
+
+/** None where the platform cannot pass a gateway, such as a browser tab. */
+export class GatewayAccess extends Context.Reference<Option.Option<GatewayPlatform>>(
+  "@t3tools/client-runtime/connection/gateway/GatewayAccess",
+  { defaultValue: () => Option.none() },
+) {}
+
+// Requests are made all over a client and know only a URL, so which profile carries one is
+// decided by its host. A gateway route is HTTPS and owns its host, so nothing else can match.
+const profileIdsByHost = new Map<string, string>();
+// Sign-ins under way. No saved route names their profile yet, and the sweep leaves them alone.
+const provisionalProfileIds = new Set<string>();
+
+export function pinGatewayProfile(httpBaseUrl: string, profileId: string): void {
+  profileIdsByHost.set(new URL(httpBaseUrl).host, profileId);
+}
+
+function unpinGatewayProfile(profileId: string): void {
+  for (const [host, pinned] of profileIdsByHost) {
+    if (pinned === profileId) profileIdsByHost.delete(host);
+  }
+}
+
+/** The profile that carries a request to `url`, if a gateway route owns its host. */
+export function gatewayProfileIdFor(url: string | URL): string | undefined {
+  if (profileIdsByHost.size === 0 || !URL.canParse(url)) return undefined;
+  const parsed = new URL(url);
+  return parsed.protocol === "https:" || parsed.protocol === "wss:"
+    ? profileIdsByHost.get(parsed.host)
+    : undefined;
+}
+
+/** `fetch` for a client runtime: a request to a gateway route's host rides that route's profile. */
+export const gatewayFetch =
+  (
+    platform: GatewayPlatform | undefined,
+    direct: typeof globalThis.fetch,
+  ): typeof globalThis.fetch =>
+  (input, init) => {
+    const profileId =
+      platform === undefined
+        ? undefined
+        : gatewayProfileIdFor(input instanceof Request ? input.url : input);
+    return profileId === undefined || platform === undefined
+      ? direct(input, init)
+      : platform.fetch(profileId, input, init);
+  };
+
+/**
+ * Sends an effect's requests through one profile, for the steps of a sign-in that no saved
+ * route owns yet. The HTTP client reads its `fetch` from the fiber on every request.
+ */
+export const throughGatewayProfile = (platform: GatewayPlatform, profileId: string) =>
+  Effect.provideService(FetchHttpClient.Fetch, (input, init) =>
+    platform.fetch(profileId, input, init),
+  );
+
+/**
+ * The one HTTPS origin a person may sign in to. A scheme is optional and a port is allowed.
+ * Anything else an address could carry, such as a path or a pairing code, is refused here: it
+ * would travel to the gateway's login.
+ */
+export function normalizeGatewayOrigin(input: string): Option.Option<string> {
+  const text = input.trim();
+  const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`;
+  if (text === "" || !URL.canParse(candidate)) return Option.none();
+  const url = new URL(candidate);
+  return url.protocol === "https:" &&
+    url.username === "" &&
+    url.password === "" &&
+    url.pathname === "/" &&
+    url.search === "" &&
+    url.hash === ""
+    ? Option.some(url.origin)
+    : Option.none();
+}
+
+export type GatewayProbe =
+  | { readonly _tag: "Environment"; readonly descriptor: ExecutionEnvironmentDescriptor }
+  /** The gateway answered in the machine's place: a redirect, a login page, or a refusal. */
+  | { readonly _tag: "SignInRequired" };
+
+/**
+ * Asks the address who it is, with no T3 credential. Only a decoded descriptor counts as the
+ * machine answering. A network, DNS or certificate failure, or a busy server, fails instead.
+ */
+export const probeGateway = Effect.fn("clientRuntime.connection.gateway.probe")(function* (
+  httpBaseUrl: string,
+): Effect.fn.Return<
+  GatewayProbe,
+  ConnectionAttemptError,
+  Effect.Services<ReturnType<typeof fetchRemoteEnvironmentDescriptor>>
+> {
+  return yield* fetchRemoteEnvironmentDescriptor({ httpBaseUrl }).pipe(
+    Effect.map((descriptor) => ({ _tag: "Environment" as const, descriptor })),
+    Effect.catch((error) =>
+      error._tag === "RemoteEnvironmentAuthInvalidJsonError" ||
+      (error._tag === "RemoteEnvironmentAuthUndeclaredStatusError" &&
+        error.status < 500 &&
+        error.status !== 429)
+        ? Effect.succeed({ _tag: "SignInRequired" as const })
+        : Effect.fail(mapRemoteEnvironmentError(error)),
+    ),
+  );
+});
+
+const platformError = (cause: unknown) =>
+  new ConnectionBlockedError({
+    reason: "configuration",
+    ...translatableDetail(
+      msg`This device could not open your organization's sign-in: ${{ cause: String(cause) }}`,
+    ),
+    hop: "device",
+  });
+
+export const beginGatewayProfile = (platform: GatewayPlatform, origin: string) =>
+  Effect.tryPromise({ try: () => platform.begin(origin), catch: platformError }).pipe(
+    Effect.tap((profileId) => Effect.sync(() => provisionalProfileIds.add(profileId))),
+  );
+
+export const presentGatewaySignIn = (
+  platform: GatewayPlatform,
+  profileId: string,
+  returnUrl: string,
+) => Effect.tryPromise({ try: () => platform.present(profileId, returnUrl), catch: platformError });
+
+/** The profile now belongs to a saved route, which the sweep reads from the registry. */
+export const commitGatewayProfile = (httpBaseUrl: string, profileId: string) =>
+  Effect.sync(() => {
+    pinGatewayProfile(httpBaseUrl, profileId);
+    provisionalProfileIds.delete(profileId);
+  });
+
+export const discardGatewayProfile = (platform: GatewayPlatform, profileId: string) =>
+  Effect.sync(() => {
+    provisionalProfileIds.delete(profileId);
+    unpinGatewayProfile(profileId);
+  }).pipe(
+    Effect.andThen(Effect.promise(() => platform.discard(profileId))),
+    Effect.catchDefect((cause) =>
+      Effect.logWarning("Could not delete a gateway sign-in profile.", { cause }),
+    ),
+  );
+
+/**
+ * Deletes every profile no saved route owns: at startup, what an interrupted sign-in left
+ * behind, and afterwards the profile of each route that is removed or replaced. Runs until
+ * interrupted.
+ */
+export const sweepGatewayProfiles = Effect.fn("clientRuntime.connection.gateway.sweep")(function* (
+  saved: SubscriptionRef.SubscriptionRef<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>,
+) {
+  const platform = Option.getOrUndefined(yield* GatewayAccess);
+  if (platform === undefined) return;
+  yield* SubscriptionRef.changes(saved).pipe(
+    Stream.map((entries) =>
+      [...entries.values()]
+        .flatMap(connectionRoutes)
+        .flatMap((route) => {
+          const profile = Option.getOrUndefined(route.profile);
+          return profile?._tag === "BearerConnectionProfile" && profile.gateway !== undefined
+            ? [profile.gateway.profileId]
+            : [];
+        })
+        .sort(),
+    ),
+    Stream.changesWith((a, b) => a.join("\n") === b.join("\n")),
+    Stream.runForEach((owned) =>
+      Effect.promise(() => platform.list()).pipe(
+        Effect.flatMap((profileIds) =>
+          Effect.forEach(
+            profileIds.filter(
+              (profileId) => !owned.includes(profileId) && !provisionalProfileIds.has(profileId),
+            ),
+            (profileId) => discardGatewayProfile(platform, profileId),
+            { discard: true },
+          ),
+        ),
+        Effect.catchDefect((cause) =>
+          Effect.logWarning("Could not list gateway sign-in profiles.", { cause }),
+        ),
+      ),
+    ),
+  );
+});

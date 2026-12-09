@@ -14138,5 +14138,23 @@
       "v": "v"
     },
     " % sollten jetzt verbraucht sein"
-  ]
+  ],
+  "66f9df626b5cc88b": "Diese Anmeldung ist beendet. Melde dich erneut an.",
+  "eb8c029b9570e42a": "Melde dich über deine Organisation an, um diese Umgebung zu erreichen.",
+  "ccd636fe43416af9": "Diese Umgebung akzeptiert nur die Anmeldung über deine Organisation.",
+  "edb52afefd765f06": "Die Anmeldung deiner Organisation gibt diesem Konto keinen Zugriff auf diese Umgebung.",
+  "22b199781ab76986": "Die Umgebung konnte die Anmeldung deiner Organisation gerade nicht überprüfen.",
+  "fa90077276c5bb67": "Zu viele Anmeldeversuche. Versuche es gleich noch einmal.",
+  "46a2d5b1e157584e": "Diese Adresse führt zu einer anderen Umgebung als der angeforderten.",
+  "f0face0d963440e2": "Die Anmeldung deiner Organisation ist erneut erforderlich.",
+  "11cd9db8cefb881b": [
+    "Dieses Gerät konnte die Anmeldung deiner Organisation nicht öffnen: ",
+    ["cause"]
+  ],
+  "7acb7f8128704aa9": "Diese App kann sich nicht über das Gateway einer Organisation anmelden.",
+  "64b7169beb12c745": "Gib die HTTPS-Adresse des Rechners ein, ohne Pfad und ohne Kopplungscode.",
+  "356895e073d67f32": "Die Anmeldung wurde abgeschlossen, aber diese Adresse hat nicht als T3 Code-Umgebung geantwortet.",
+  "e7cb1bf0f4ee01d0": "Aktualisiere T3 Code auf diesem Gerät, um dich bei dieser Umgebung anzumelden.",
+  "b7ce03409962678d": "Diese Umgebung benötigt einen Kopplungscode.",
+  "f9264ad6b688d0ec": "Dieses Gerät konnte die Anmeldeanfrage nicht signieren."
 }

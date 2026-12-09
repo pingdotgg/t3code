@@ -958,6 +958,67 @@ describe("RemoteEnvironmentAuthorization", () => {
     }),
   );
 
+  it.effect("renews a proxy session on its own schedule and never past its resume deadline", () =>
+    Effect.gen(function* () {
+      const connection = { connectionId: "gateway-1", httpBaseUrl: ENDPOINT.httpBaseUrl };
+      const harness = yield* makeHarness({
+        // One renewal. A second request would run out of answers and fail the test.
+        responses: [
+          Response.json({
+            access_token: "renewed-proxy-token",
+            issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+            token_type: "DPoP",
+            expires_in: 100,
+            scope: AuthStandardClientScopes.join(" "),
+          }),
+        ],
+        credentials: [
+          [
+            "gateway-1",
+            RemoteEnvironmentAuthorization.proxyCredential({
+              accessToken: "proxy-token",
+              issuedAtEpochMs: 0,
+              expiresInSeconds: 120,
+              resumeUntilEpochMs: 250_000,
+              sessionId: "session-alice",
+              principalId: "principal-alice",
+            }),
+          ],
+        ],
+      });
+
+      yield* Effect.gen(function* () {
+        const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+        const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
+        // A two-minute lease renews once four fifths of it have passed, not a minute before.
+        yield* TestClock.adjust(95_000);
+        expect((yield* remote.authorizeDirectDpopHttp(connection)).accessToken).toBe("proxy-token");
+        yield* TestClock.adjust(1_000);
+        expect((yield* remote.authorizeDirectDpopHttp(connection)).accessToken).toBe(
+          "renewed-proxy-token",
+        );
+        // Still the same person's session, with the deadline it was issued with.
+        expect({ ...Option.getOrThrow(yield* credentials.get("gateway-1")) }).toEqual({
+          _tag: "ProxyConnectionCredential",
+          accessToken: "renewed-proxy-token",
+          expiresAtEpochMs: 196_000,
+          renewAtEpochMs: 176_000,
+          resumeUntilEpochMs: 250_000,
+          sessionId: "session-alice",
+          principalId: "principal-alice",
+        });
+
+        // Past the deadline the host would refuse, so nothing is sent and the person signs in.
+        yield* TestClock.adjust(154_000);
+        const ended = yield* remote.authorizeDirectDpopHttp(connection).pipe(Effect.flip);
+        expect([ended._tag, ended.failureCause]).toEqual([
+          "ConnectionBlockedError",
+          "proxy_sign_in_required",
+        ]);
+      }).pipe(Effect.provide(Layer.merge(harness.layer, TestClock.layer())));
+    }),
+  );
+
   it.effect("keeps renewing a direct socket after a failed renewal past token expiry", () =>
     Effect.gen(function* () {
       let markLoopRenewal = () => {};

@@ -9,6 +9,7 @@ import {
   BearerConnectionCredential,
   BearerConnectionProfile,
   BearerConnectionRegistration,
+  ProxyConnectionCredential,
   RelayConnectionRegistration,
   SshConnectionProfile,
 } from "../connection/catalog.ts";
@@ -35,6 +36,7 @@ const decodeConnectionCatalogDocument = Schema.decodeUnknownEffect(ConnectionCat
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 const decodeCatalogDocument = Schema.decodeUnknownSync(ConnectionCatalogDocument);
+const encodeCatalogDocument = Schema.encodeSync(ConnectionCatalogDocument);
 
 const RELAY_TARGET = new RelayConnectionTarget({
   environmentId: ENVIRONMENT_ID,
@@ -254,6 +256,74 @@ describe("ConnectionCatalogDocument", () => {
 
     expect(putRemoteDpopTokenInCatalog(bearer, REMOTE_TOKEN)).toBe(bearer);
     expect(putRemoteDpopTokenInCatalog(otherRelay, REMOTE_TOKEN)).toBe(otherRelay);
+  });
+
+  it("stores a gateway route apart, where a build from before gateway routes never reads it", () => {
+    const gatewayEnvironmentId = EnvironmentId.make("environment-gateway");
+    const gatewayTarget = new BearerConnectionTarget({
+      environmentId: gatewayEnvironmentId,
+      label: "Dev box",
+      connectionId: "bearer-gateway",
+    });
+    const gatewayRegistration = new BearerConnectionRegistration({
+      target: gatewayTarget,
+      profile: new BearerConnectionProfile({
+        connectionId: gatewayTarget.connectionId,
+        environmentId: gatewayEnvironmentId,
+        label: gatewayTarget.label,
+        httpBaseUrl: "https://box.corp.example/",
+        wsBaseUrl: "wss://box.corp.example/",
+        gateway: { profileId: "profile-1", grant: "proxy" },
+      }),
+      credential: new ProxyConnectionCredential({
+        accessToken: "proxy-token",
+        expiresAtEpochMs: 300_000,
+        renewAtEpochMs: 240_000,
+        resumeUntilEpochMs: 43_200_000,
+        sessionId: "session-alice",
+        principalId: "principal-alice",
+      }),
+    });
+    const lastTarget = new RelayConnectionTarget({
+      environmentId: EnvironmentId.make("environment-last"),
+      label: "Last",
+    });
+    // The gateway route sits between two others, so its place in the order is at stake.
+    const document = [
+      new BearerConnectionRegistration({
+        target: BEARER_TARGET,
+        profile: BEARER_PROFILE,
+        credential: BEARER_CREDENTIAL,
+      }),
+      gatewayRegistration,
+      new RelayConnectionRegistration({ target: lastTarget }),
+    ].reduce(
+      (catalog, registration) => registerConnectionInCatalog(catalog, registration),
+      EMPTY_CONNECTION_CATALOG_DOCUMENT,
+    );
+
+    const stored = encodeCatalogDocument(document);
+    // All an older build decodes: the two routes it understands, and no proxy credential.
+    expect({
+      targets: stored.targets,
+      profiles: stored.profiles,
+      credentials: stored.credentials,
+    }).toEqual({
+      targets: [{ ...BEARER_TARGET }, { ...lastTarget }],
+      profiles: [{ ...BEARER_PROFILE }],
+      credentials: [
+        { connectionId: BEARER_TARGET.connectionId, credential: { ...BEARER_CREDENTIAL } },
+      ],
+    });
+    expect(stored.gatewayRoutes).toHaveLength(1);
+
+    const loaded = decodeCatalogDocument(stored);
+    expect(loaded.targets).toEqual([BEARER_TARGET, gatewayTarget, lastTarget]);
+    expect(loaded.profiles).toEqual([BEARER_PROFILE, gatewayRegistration.profile]);
+    expect(loaded.credentials.at(-1)).toEqual({
+      connectionId: gatewayTarget.connectionId,
+      credential: gatewayRegistration.credential,
+    });
   });
 
   it("decodes a document written before the disabled list existed", () => {

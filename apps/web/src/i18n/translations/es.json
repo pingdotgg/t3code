@@ -23205,5 +23205,23 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % usado entre ", ["accounts"], " cuentas"],
   "39b83a62239554fc": "Restablecer la dirección de las barras de límites de uso al valor predeterminado",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"]
+  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"],
+  "66f9df626b5cc88b": "Este inicio de sesión ha terminado. Vuelve a iniciar sesión.",
+  "eb8c029b9570e42a": "Inicia sesión a través de tu organización para acceder a este entorno.",
+  "ccd636fe43416af9": "Este entorno solo acepta el inicio de sesión a través de tu organización.",
+  "edb52afefd765f06": "El inicio de sesión de tu organización no da a esta cuenta acceso a este entorno.",
+  "22b199781ab76986": "El entorno no pudo verificar el inicio de sesión de tu organización en este momento.",
+  "fa90077276c5bb67": "Demasiados intentos de inicio de sesión. Vuelve a intentarlo en breve.",
+  "46a2d5b1e157584e": "Esta dirección lleva a un entorno distinto del solicitado.",
+  "f0face0d963440e2": "Se necesita de nuevo el inicio de sesión de tu organización.",
+  "11cd9db8cefb881b": [
+    "Este dispositivo no pudo abrir el inicio de sesión de tu organización: ",
+    ["cause"]
+  ],
+  "7acb7f8128704aa9": "Esta aplicación no puede iniciar sesión a través de la pasarela de una organización.",
+  "64b7169beb12c745": "Introduce la dirección HTTPS de la máquina, sin ruta ni código de emparejamiento.",
+  "356895e073d67f32": "El inicio de sesión terminó, pero esta dirección no respondió como un entorno de T3 Code.",
+  "e7cb1bf0f4ee01d0": "Actualiza T3 Code en este dispositivo para iniciar sesión en este entorno.",
+  "b7ce03409962678d": "Este entorno necesita un código de emparejamiento.",
+  "f9264ad6b688d0ec": "Este dispositivo no pudo firmar la solicitud de inicio de sesión."
 }

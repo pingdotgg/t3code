@@ -23046,5 +23046,23 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % använt över ", ["accounts"], " konton"],
   "39b83a62239554fc": "Återställ riktning för användningsgränsstaplar till standard",
   "1d28859f957f9a4b": "Använt",
-  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"]
+  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"],
+  "66f9df626b5cc88b": "Den här inloggningen har avslutats. Logga in igen.",
+  "eb8c029b9570e42a": "Logga in via din organisation för att nå den här miljön.",
+  "ccd636fe43416af9": "Den här miljön accepterar bara inloggning via din organisation.",
+  "edb52afefd765f06": "Din organisations inloggning ger inte det här kontot åtkomst till den här miljön.",
+  "22b199781ab76986": "Miljön kunde inte verifiera din organisations inloggning just nu.",
+  "fa90077276c5bb67": "För många inloggningsförsök. Försök igen om en stund.",
+  "46a2d5b1e157584e": "Den här adressen leder till en annan miljö än den begärda.",
+  "f0face0d963440e2": "Din organisations inloggning behövs igen.",
+  "11cd9db8cefb881b": [
+    "Den här enheten kunde inte öppna din organisations inloggning: ",
+    ["cause"]
+  ],
+  "7acb7f8128704aa9": "Den här appen kan inte logga in via en organisations gateway.",
+  "64b7169beb12c745": "Ange maskinens HTTPS-adress, utan sökväg och utan parkopplingskod.",
+  "356895e073d67f32": "Inloggningen slutfördes, men den här adressen svarade inte som en T3 Code-miljö.",
+  "e7cb1bf0f4ee01d0": "Uppdatera T3 Code på den här enheten för att logga in i den här miljön.",
+  "b7ce03409962678d": "Den här miljön behöver en parkopplingskod.",
+  "f9264ad6b688d0ec": "Den här enheten kunde inte signera inloggningsbegäran."
 }
