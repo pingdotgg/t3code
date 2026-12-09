@@ -587,6 +587,30 @@ interface CatalogStore {
   ) => Effect.Effect<void, ConnectionTransientError>;
 }
 
+const CATALOG_LOCK_NAME = "t3code:connection-catalog";
+
+// Tabs and windows share the stored catalog, so overlapping read-modify-writes would drop one
+// tab's change unless they take turns.
+function withCrossTabCatalogLock<A, E>(effect: Effect.Effect<A, E>) {
+  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+  if (locks === undefined) return effect;
+  const acquire = Effect.callback<() => void>((resume) => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    locks
+      .request(CATALOG_LOCK_NAME, () => {
+        resume(Effect.succeed(release));
+        return held;
+      })
+      .catch(() => resume(Effect.succeed(release)));
+  });
+  return Effect.acquireUseRelease(
+    acquire,
+    () => effect,
+    (release) => Effect.sync(release),
+  );
+}
+
 export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStore")(function* (
   backend: CatalogBackend,
 ) {
@@ -640,11 +664,13 @@ export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStor
   const update: CatalogStore["update"] = Effect.fn("web.connectionStorage.updateCatalog")(
     function* (transform, sshTunnelClaim) {
       yield* lock.withPermits(1)(
-        Effect.gen(function* () {
-          const next = transform(yield* loadUnlocked(true));
-          yield* backend.write(yield* encodeCatalog(next), sshTunnelClaim);
-          yield* Ref.set(state, Option.some(next));
-        }),
+        withCrossTabCatalogLock(
+          Effect.gen(function* () {
+            const next = transform(yield* loadUnlocked(true));
+            yield* backend.write(yield* encodeCatalog(next), sshTunnelClaim);
+            yield* Ref.set(state, Option.some(next));
+          }),
+        ),
       );
     },
   );
