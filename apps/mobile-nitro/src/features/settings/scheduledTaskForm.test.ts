@@ -4,6 +4,7 @@ import { mFallback } from "gt-i18n";
 import {
   DEFAULT_SCHEDULE,
   describeSchedule,
+  nextWholeHour,
   scheduleDraftForTask,
   scheduleFromDraft,
   toggleWeekday,
@@ -122,6 +123,23 @@ describe("describeSchedule", () => {
     expect(describe({ type: "interval", everyMs: 5_400_000 })).toBe("Every 1 hour 30 minutes");
     expect(describe({ type: "interval", everyMs: 60_000 })).toBe("Every minute");
     expect(describe({ type: "webhook", signature: null })).toBe("On webhook");
+  });
+});
+
+describe("nextWholeHour", () => {
+  it.each([
+    ["UTC", "2026-01-05T10:00:00.000Z", "2026-01-05T11:00:00.000Z"],
+    ["Asia/Kolkata", "2026-01-05T04:40:00.000Z", "2026-01-05T05:30:00.000Z"],
+    ["Asia/Kathmandu", "2026-01-05T04:40:00.000Z", "2026-01-05T05:15:00.000Z"],
+  ])("rounds up to the next whole hour in %s", (zone, now, expected) => {
+    const previousZone = process.env.TZ;
+    process.env.TZ = zone;
+    try {
+      expect(nextWholeHour(Date.parse(now))).toBe(expected);
+    } finally {
+      if (previousZone === undefined) delete process.env.TZ;
+      else process.env.TZ = previousZone;
+    }
   });
 });
 

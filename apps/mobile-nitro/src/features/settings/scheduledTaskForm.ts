@@ -220,7 +220,7 @@ export function formatRunAtTime(value: Date): string {
 
 /** The next whole hour, where a one-time run starts when the user picks "Once". */
 export function nextWholeHour(now: number): string {
-  return new Date(Math.ceil(now / 3_600_000) * 3_600_000).toISOString();
+  return new Date(new Date(now).setMinutes(60, 0, 0)).toISOString();
 }
 
 export function describeSchedule(
