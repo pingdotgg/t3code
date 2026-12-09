@@ -12,6 +12,7 @@ import type {
 import { ExternalLinkIcon, RefreshCwIcon } from "lucide-react";
 import { useGT, useLocale } from "gt-react";
 
+import { openExternalLink } from "../../lib/openExternalLink";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
 import { cn } from "../../lib/utils";
@@ -19,7 +20,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
-import { openUsageExternalUrl, useProviderSubscriptionUsage } from "./useProviderSubscriptionUsage";
+import { useProviderSubscriptionUsage } from "./useProviderSubscriptionUsage";
 
 function UsageWindowCard({
   window,
@@ -100,7 +101,7 @@ function UsageStatusFooter({
           type="button"
           size="xs"
           variant="outline"
-          onClick={() => openUsageExternalUrl(externalUrl)}
+          onClick={() => openExternalLink(externalUrl)}
         >
           <ExternalLinkIcon />
           {gt("Open usage page")}

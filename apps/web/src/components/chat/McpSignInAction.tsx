@@ -5,7 +5,7 @@ import { CheckIcon, CopyIcon, ExternalLinkIcon } from "lucide-react";
 import { useId, useRef, useState, type KeyboardEvent } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
-import { ensureLocalApi } from "../../localApi";
+import { openExternalLink } from "../../lib/openExternalLink";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -153,11 +153,7 @@ export function McpSignInAction({
                 }}
               >
                 <div className="flex flex-wrap gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => void ensureLocalApi().shell.openExternal(url)}
-                  >
+                  <Button variant="outline" size="sm" onClick={() => openExternalLink(url)}>
                     <ExternalLinkIcon aria-hidden />
                     <T>Open sign-in page</T>
                   </Button>

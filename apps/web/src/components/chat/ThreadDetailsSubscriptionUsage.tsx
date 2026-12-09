@@ -7,13 +7,11 @@ import type { EnvironmentId, ServerProvider } from "@t3tools/contracts";
 import { ExternalLinkIcon, RefreshCwIcon } from "lucide-react";
 import { useGT, useLocale } from "gt-react";
 
+import { openExternalLink } from "../../lib/openExternalLink";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
 import { cn } from "../../lib/utils";
-import {
-  openUsageExternalUrl,
-  useProviderSubscriptionUsage,
-} from "../settings/useProviderSubscriptionUsage";
+import { useProviderSubscriptionUsage } from "../settings/useProviderSubscriptionUsage";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
@@ -159,7 +157,7 @@ export function ThreadDetailsSubscriptionUsage({
               type="button"
               size="micro"
               variant="outline"
-              onClick={() => openUsageExternalUrl(externalUrl)}
+              onClick={() => openExternalLink(externalUrl)}
             >
               <ExternalLinkIcon />
               {gt("Open usage page")}

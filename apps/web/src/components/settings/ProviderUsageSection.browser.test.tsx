@@ -42,7 +42,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
 
 vi.mock(import("../../localApi"), async (original) => ({
   ...(await original()),
-  ensureLocalApi: () => ({ shell: { openExternal: mockState.openExternal } }) as never,
+  readLocalApi: () => ({ shell: { openExternal: mockState.openExternal } }) as never,
 }));
 
 import { ProviderUsageSection } from "./ProviderUsageSection";

@@ -1,4 +1,3 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import {
   managedCapabilityDenial,
@@ -19,7 +18,6 @@ import { CheckIcon, CopyIcon } from "lucide-react";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { m } from "~/i18n/messages";
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
 import { openRelayAuthDialog } from "~/cloud/relayAuthDialog";
@@ -37,6 +35,7 @@ import {
   writeTextToClipboard,
 } from "~/hooks/useCopyToClipboard";
 import { useNowSecond } from "~/hooks/useNowSecond";
+import { openExternalLink } from "~/lib/openExternalLink";
 import { readLocalApi } from "~/localApi";
 import {
   type EnvironmentPresentation,
@@ -645,7 +644,7 @@ function ConnectStep({
             <T>Apps that require their own client ID cannot connect.</T>
           </p>
         ) : app.docs ? (
-          <TextButton onClick={() => openLink(app.docs ?? "")}>
+          <TextButton onClick={() => openExternalLink(app.docs ?? "")}>
             {gt("{app} help", { app: app.name })}
           </TextButton>
         ) : null}
@@ -690,18 +689,6 @@ function TextButton({
   );
 }
 
-function openLink(url: string) {
-  void readLocalApi()
-    ?.shell.openExternal(url)
-    .catch((error: unknown) =>
-      toastManager.add({
-        type: "error",
-        title: m(msg("Could not open the link")),
-        description: thrownErrorMessage(error, m) ?? url,
-      }),
-    );
-}
-
 export function PrimaryAction({ app, mcpUrl }: { readonly app: McpApp; readonly mcpUrl: string }) {
   const [confirmingOutbound, setConfirmingOutbound] = useState(false);
   const gt = useGT();
@@ -728,11 +715,11 @@ export function PrimaryAction({ app, mcpUrl }: { readonly app: McpApp; readonly 
   // The desktop app reports a link nothing opens and falls back; a browser cannot tell, and
   // opens an app link in place (a new tab for it would stay blank), so its toast keeps the web.
   const openApp = () => {
-    if (appLink === null) return openLink(link);
+    if (appLink === null) return openExternalLink(link);
     if (!isElectron) return window.location.assign(appLink);
     void readLocalApi()
       ?.shell.openExternal(appLink)
-      .catch(() => openLink(link));
+      .catch(() => openExternalLink(link));
   };
   const handOff = async () => {
     if (copy !== null) {
@@ -761,7 +748,7 @@ export function PrimaryAction({ app, mcpUrl }: { readonly app: McpApp; readonly 
                   appLink === null
                     ? gt("Open {app}", { app: app.name })
                     : gt("Get {app}", { app: app.name }),
-                onClick: () => openLink(link),
+                onClick: () => openExternalLink(link),
               },
             }),
       });

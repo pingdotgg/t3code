@@ -30,6 +30,7 @@ import {
 } from "react";
 import { T, useGT, useMessages } from "gt-react";
 
+import { openExternalLink } from "../../lib/openExternalLink";
 import { ensureLocalApi } from "../../localApi";
 import { managedInstanceLocks, useManagedPolicy } from "../../state/managedPolicy";
 import { ManagedControl } from "../ManagedPolicy";
@@ -784,11 +785,7 @@ function ManagedCodexSetup({
         </form>
         {!remoteWeb ? (
           <div>
-            <Button
-              size="xs"
-              variant="ghost-muted"
-              onClick={() => void ensureLocalApi().shell.openExternal(url)}
-            >
+            <Button size="xs" variant="ghost-muted" onClick={() => openExternalLink(url)}>
               <T>Try sign-in in your browser</T>
               <ExternalLinkIcon className="size-3.5" />
             </Button>

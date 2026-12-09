@@ -18,7 +18,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { useGT, useMessages } from "gt-react";
 import { useRef, useState, useSyncExternalStore } from "react";
 
-import { ensureLocalApi } from "../../localApi";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 
@@ -44,10 +43,6 @@ function resolveProviderUsageUnreadyReason(
   if (!provider.installed) return "notInstalled";
   if (provider.auth.status === "unauthenticated") return "unauthenticated";
   return null;
-}
-
-export function openUsageExternalUrl(url: string): void {
-  void ensureLocalApi().shell.openExternal(url);
 }
 
 export function useProviderSubscriptionUsage(input: {
