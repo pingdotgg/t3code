@@ -323,6 +323,31 @@ import * as Effect from "effect/Effect";
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+// A helper whose name ends in the file's name is named first in the stack, but is not the file.
+it.effect("a load error points at the file's line, not a helper whose name ends the same", () =>
+  Effect.gen(function* () {
+    const { fileSystem, at, runtime } = yield* setup();
+    yield* fileSystem.writeFileString(
+      at("_greet.ts"),
+      'export const fail = () => {\n  throw new Error("no");\n};\n',
+    );
+    yield* fileSystem.writeFileString(
+      at("greet.ts"),
+      'import { fail } from "./_greet.ts";\n\nfail();\n',
+    );
+    const { files } = yield* Effect.flatMap(
+      WorkflowRuntime.WorkflowDefinitions,
+      (definitions) => definitions.read,
+    ).pipe(Effect.provide(runtime), Effect.scoped);
+    assert.deepStrictEqual(
+      files
+        .find((file) => file.name === "greet.ts")
+        ?.problems.map((problem) => [problem.file, problem.line]),
+      [["greet.ts", 3]],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 // Node keeps an imported module by its address, so a helper the file imports must load again too.
 it.live("a file loads again with the current version of the helpers it imports", () =>
   Effect.gen(function* () {
