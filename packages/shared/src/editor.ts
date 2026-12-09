@@ -22,7 +22,7 @@ const isPrereleaseZedPath = (filePath: string) => {
 };
 
 const installNames: Partial<Record<Editor["id"], ReadonlyArray<string>>> = {
-  // Grok Build took over the `cursor` id; the legacy Cursor install stays a fallback.
+  // Grok Build is the renamed Cursor; existing Cursor installs keep working.
   cursor: ["Grok Build", "Cursor"],
   vscode: ["Visual Studio Code"],
   "vscode-insiders": ["Visual Studio Code - Insiders"],
@@ -39,8 +39,8 @@ const isVersionedBundle = (entry: string, name: string) => {
   return /^\d[\d.]*$/.test(entry.slice(name.length + 1, -".app".length));
 };
 
-// OpenZFS's event daemon is also named zed, and the legacy Cursor Agent CLI installs a cursor
-// script that fails without an IDE behind it; both reject `--version` instead of starting.
+// OpenZFS's event daemon is also named zed, and the Cursor Agent CLI installs a cursor script
+// that fails without an IDE behind it; both reject `--version` instead of starting.
 const isEditorCommand = Effect.fn("editor.isEditorCommand")(
   function* (command: string, isZed: boolean) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -58,7 +58,7 @@ const isEditorCommand = Effect.fn("editor.isEditorCommand")(
     return exitCode === 0 && (!isZed || Option.getOrElse(stdout, () => "").startsWith("Zed"));
   },
   Effect.scoped,
-  // A slow first start after an update must not hide a working Grok Build or Cursor.
+  // A slow first start after an update must not hide a working Cursor.
   (probe, _command, isZed) =>
     Effect.timeoutOrElse(probe, { duration: "2 seconds", orElse: () => Effect.succeed(!isZed) }),
   Effect.catchCause(() => Effect.succeed(false)),
@@ -76,81 +76,6 @@ const isKiroIdeLauncher = Effect.fn("editor.isKiroIdeLauncher")(function* (comma
     .pipe(Effect.orElseSucceed(() => false));
 });
 
-const macApplicationRoots = (home: string | undefined, path: Path.Path) => [
-  ...(home ? [path.join(home, "Applications")] : []),
-  "/Applications",
-];
-
-const windowsInstallRoots = (env: NodeJS.ProcessEnv, path: Path.Path) => [
-  ...(env.LOCALAPPDATA ? [path.join(env.LOCALAPPDATA, "Programs")] : []),
-  ...[env.ProgramFiles, env["ProgramFiles(x86)"], env.ProgramW6432].filter(
-    (root): root is string => !!root,
-  ),
-];
-
-const linuxBinDirectories = (home: string | undefined, path: Path.Path) => [
-  ...(home ? [path.join(home, ".local/bin")] : []),
-  "/usr/local/bin",
-  "/usr/bin",
-  "/snap/bin",
-];
-
-// Grok Build replaced Cursor under the `cursor` id. Each product's candidates stay together, Grok
-// Build first, so a working legacy `cursor` on PATH cannot hide a Grok Build install.
-const cursorCandidates = Effect.fn("editor.cursorCandidates")(function* (
-  commands: ReadonlyArray<string>,
-  names: ReadonlyArray<string>,
-  platform: NodeJS.Platform,
-  env: NodeJS.ProcessEnv,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const listings = new Map<string, ReadonlyArray<string>>();
-  if (platform === "darwin") {
-    for (const root of macApplicationRoots(env.HOME, path)) {
-      listings.set(root, yield* fs.readDirectory(root).pipe(Effect.orElseSucceed(() => [])));
-    }
-  }
-
-  const candidates: string[] = [];
-  for (const [index, bareCommand] of commands.entries()) {
-    const appName = names[index];
-    candidates.push(bareCommand);
-    if (appName !== undefined) {
-      for (const [root, entries] of listings) {
-        const bundles = [`${appName}.app`];
-        bundles.push(...entries.filter((entry) => isVersionedBundle(entry, appName)));
-        for (const bundle of bundles) {
-          const contents = path.join(root, bundle, "Contents");
-          candidates.push(
-            ...commands.map((command) => path.join(contents, "Resources/app/bin", command)),
-            path.join(contents, "Resources/app/bin/code"),
-          );
-        }
-      }
-      if (platform === "win32") {
-        for (const root of windowsInstallRoots(env, path)) {
-          const install = path.join(root, appName);
-          candidates.push(
-            ...commands.flatMap((command) => [
-              path.join(install, "resources/app/bin", `${command}.cmd`),
-              path.join(install, "bin", `${command}.cmd`),
-            ]),
-            path.join(install, "resources/app/bin/code.cmd"),
-            path.join(install, "bin/code.cmd"),
-          );
-        }
-      }
-    }
-    if (platform === "linux") {
-      candidates.push(
-        ...linuxBinDirectories(env.HOME, path).map((dir) => path.join(dir, bareCommand)),
-      );
-    }
-  }
-  return candidates;
-});
-
 export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(function* (
   editor: Editor,
   env: NodeJS.ProcessEnv,
@@ -161,8 +86,7 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
   // Prefer Zed's macOS bundle because OpenZFS also installs a zed executable.
   const preferBundle = platform === "darwin" && editor.id === "zed";
   const preferZeditor = platform === "linux" && editor.id === "zed";
-  const isCursor = editor.id === "cursor";
-  const probeCursor = isCursor && platform !== "win32";
+  const probeCursor = editor.id === "cursor" && platform !== "win32";
   if (platform === "win32" && editor.id === "zed") {
     const isStable = (resolved: string) => !isPrereleaseZedPath(resolved);
     let firstCommand: string | undefined;
@@ -177,7 +101,7 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
       if (firstCommand === undefined && matches.length > 0) firstCommand = command;
     }
     if (firstCommand !== undefined) return Option.some({ command: firstCommand, baseArgs });
-  } else if (!preferBundle && !preferZeditor && !isCursor) {
+  } else if (!preferBundle && !preferZeditor && !probeCursor) {
     for (const command of editor.commands) {
       // Launch the uncached match that was classified, so a newer PATH entry cannot swap it.
       if (editor.id === "kiro") {
@@ -196,15 +120,13 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
   const home = env.HOME;
   const names = installNames[editor.id] ?? [editor.label];
   const command = editor.commands[0];
-  const commandNames: ReadonlyArray<string> = editor.commands;
   const jetbrains = editor.launchStyle === "line-column";
-  const candidates: string[] = [];
+  const candidates: string[] = probeCursor ? [...editor.commands] : [];
   let toolbox: { dir: string; suffix: string } | undefined;
 
-  if (isCursor) {
-    candidates.push(...(yield* cursorCandidates(editor.commands, names, platform, env)));
-  } else if (platform === "darwin") {
-    for (const root of macApplicationRoots(home, path)) {
+  if (platform === "darwin") {
+    const roots = [...(home ? [path.join(home, "Applications")] : []), "/Applications"];
+    for (const root of roots) {
       // JetBrains Toolbox appends versions to bundle names; accept exact and versioned names.
       const entries = yield* fs.readDirectory(root).pipe(Effect.orElseSucceed(() => []));
       const bundles = new Set(names.map((name) => `${name}.app`));
@@ -219,7 +141,7 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
           ...(jetbrains || editor.id === "zed"
             ? [path.join(contents, "MacOS", editor.id === "zed" ? "cli" : command)]
             : [
-                path.join(contents, "Resources/app/bin", command),
+                ...editor.commands.map((name) => path.join(contents, "Resources/app/bin", name)),
                 path.join(contents, "Resources/app/bin/code"),
               ]),
         );
@@ -233,7 +155,12 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
       candidates.push(path.join(toolbox.dir, command));
     }
   } else if (platform === "win32") {
-    const roots = windowsInstallRoots(env, path);
+    const roots = [
+      ...(env.LOCALAPPDATA ? [path.join(env.LOCALAPPDATA, "Programs")] : []),
+      ...[env.ProgramFiles, env["ProgramFiles(x86)"], env.ProgramW6432].filter(
+        (root): root is string => !!root,
+      ),
+    ];
     if (jetbrains) {
       if (env.LOCALAPPDATA) {
         toolbox = { dir: path.join(env.LOCALAPPDATA, "JetBrains/Toolbox/scripts"), suffix: ".cmd" };
@@ -249,29 +176,40 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
         }
       }
     } else {
-      const name =
+      const folders =
         editor.id === "vscode"
-          ? "Microsoft VS Code"
+          ? ["Microsoft VS Code"]
           : editor.id === "vscode-insiders"
-            ? "Microsoft VS Code Insiders"
-            : editor.label;
-      for (const root of roots) {
-        candidates.push(
-          path.join(root, name, "resources/app/bin", `${command}.cmd`),
-          path.join(root, name, "resources/app/bin/code.cmd"),
-          path.join(root, name, "bin", `${command}.cmd`),
-          path.join(root, name, "bin/code.cmd"),
-        );
-        if (editor.id === "zed") {
+            ? ["Microsoft VS Code Insiders"]
+            : editor.id === "cursor"
+              ? names
+              : [editor.label];
+      for (const name of folders) {
+        for (const root of roots) {
           candidates.push(
-            path.join(root, name, "bin", "zed.exe"),
-            path.join(root, name, "zed.exe"),
+            ...editor.commands.map((cli) =>
+              path.join(root, name, "resources/app/bin", `${cli}.cmd`),
+            ),
+            path.join(root, name, "resources/app/bin/code.cmd"),
+            ...editor.commands.map((cli) => path.join(root, name, "bin", `${cli}.cmd`)),
+            path.join(root, name, "bin/code.cmd"),
           );
+          if (editor.id === "zed") {
+            candidates.push(
+              path.join(root, name, "bin", "zed.exe"),
+              path.join(root, name, "zed.exe"),
+            );
+          }
         }
       }
     }
   } else if (platform === "linux") {
-    const dirs = linuxBinDirectories(home, path);
+    const dirs = [
+      ...(home ? [path.join(home, ".local/bin")] : []),
+      "/usr/local/bin",
+      "/usr/bin",
+      "/snap/bin",
+    ];
     const dataHome = env.XDG_DATA_HOME || (home ? path.join(home, ".local/share") : undefined);
     if (jetbrains && dataHome) {
       toolbox = { dir: path.join(dataHome, "JetBrains/Toolbox/scripts"), suffix: "" };
@@ -310,24 +248,23 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
   const probeZed = editor.id === "zed" && platform !== "win32";
   const rejected = new Set<string>();
   for (const candidate of candidates) {
-    // An earlier PATH entry can hold OpenZFS zed or the legacy Cursor Agent CLI's script.
+    // An earlier PATH entry can hold OpenZFS zed or the Cursor Agent CLI's cursor script.
     const matches =
-      (probeZed && candidate === command) || (probeCursor && commandNames.includes(candidate))
+      (probeZed && candidate === command) ||
+      (probeCursor && editor.commands.some((name) => name === candidate))
         ? yield* resolveCommandPaths(candidate, { env, until: () => false })
         : [yield* resolveCommandPath(candidate, { env })];
     for (const resolved of matches) {
-      if (resolved === null) continue;
-      const executable = path.isAbsolute(resolved) ? resolved : path.resolve(resolved);
-      if (rejected.has(executable)) continue;
+      if (resolved === null || rejected.has(resolved)) continue;
       const probed = probeCursor || (probeZed && path.basename(candidate) === "zed");
-      if (probed && !(yield* isEditorCommand(executable, probeZed))) {
-        rejected.add(executable);
+      if (probed && !(yield* isEditorCommand(resolved, probeZed))) {
+        rejected.add(resolved);
         continue;
       }
       return Option.some({
-        command: resolved === matches[0] ? candidate : executable,
+        command: resolved === matches[0] ? candidate : resolved,
         baseArgs:
-          editor.id === "kiro" && (platform !== "linux" || (yield* isKiroIdeLauncher(executable)))
+          editor.id === "kiro" && (platform !== "linux" || (yield* isKiroIdeLauncher(resolved)))
             ? []
             : baseArgs,
       });
