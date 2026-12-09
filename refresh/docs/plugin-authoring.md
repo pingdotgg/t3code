@@ -47,7 +47,11 @@ const turn = await ctx.threads.start({
 const result = await ctx.threads.result(turn, { signal: request.signal });
 ```
 
-`ctx.threads.result` waits for the turn to finish. A completed result contains the last assistant `reply`, the submitted `output` when available, and `usage` when the provider reported token counts. Aborting `signal` ends that call while the turn continues. Use the same turn IDs to wait again.
+Call `ctx.threads.send(threadId, { key, prompt, model?, outputSchema? })` to start another turn in the same thread after a completion, failure, or interruption. Use a new key for each new turn and reuse that key to retry the same send. When you omit `model`, Refresh resolves the project's new-thread model defaults. Both `start` and `send` reject before writing a thread or message if the project is missing, the selected Provider instance is disabled, or no usable model resolves.
+
+`ctx.threads.result` waits for the turn to finish. Read `ending` to tell whether the turn `completed`, `failed`, or was `interrupted`. Failed turns carry the failure reason in `detail`. The result includes the turn's last assistant `reply`, its submitted `output` when available, and `usage` when the Provider reported token counts.
+
+Call `await ctx.threads.interrupt(turn)` to request a stop for that turn, then call `result(turn)` to read its final state. Aborting the `signal` passed to `result` ends only the wait. The turn continues, and you can use the same IDs to wait again.
 
 A thread started by a plugin carries its plugin ID in the native thread read model. Deactivation, reactivation, and uninstall reject that plugin's outstanding result waits with `插件已停用`. The threads remain available in Refresh and any running turns continue.
 

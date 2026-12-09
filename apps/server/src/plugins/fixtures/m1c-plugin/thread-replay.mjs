@@ -11,6 +11,8 @@ const send = (message) =>
 const update = (sessionId, update) =>
   send({ method: "session/update", params: { sessionId, update } });
 
+const active = new Map();
+
 // This recording reports usage and submits output through the same MCP tool a live agent uses.
 async function submitOutput() {
   const result = await Effect.runPromise(
@@ -44,12 +46,27 @@ const handlers = {
       availableModels: [{ modelId: "plugin-turn", name: "Plugin turn" }],
     },
   }),
-  "session/prompt": async ({ sessionId }) => {
-    const released = await fetch(`${fixtureOrigin}/api/plugins/fixture.m1c/hold-replay`, {
-      headers: { Authorization: `Bearer ${fixtureToken}` },
-    });
-    if (!released.ok) throw new Error(`Replay gate returned ${released.status}.`);
-    await released.text();
+  "session/prompt": async ({ sessionId, prompt }) => {
+    if (
+      prompt.some((part) => part.type === "text" && part.text.includes("Fail this replay turn."))
+    ) {
+      throw new Error("Fixture replay turn failed.");
+    }
+    const controller = new AbortController();
+    active.set(sessionId, controller);
+    try {
+      const released = await fetch(`${fixtureOrigin}/api/plugins/fixture.m1c/hold-replay`, {
+        headers: { Authorization: `Bearer ${fixtureToken}` },
+        signal: controller.signal,
+      });
+      if (!released.ok) throw new Error(`Replay gate returned ${released.status}.`);
+      await released.text();
+    } catch (error) {
+      if (controller.signal.aborted) return { stopReason: "cancelled" };
+      throw error;
+    } finally {
+      active.delete(sessionId);
+    }
     update(sessionId, {
       sessionUpdate: "agent_message_chunk",
       content: { type: "text", text: "Review complete." },
@@ -60,14 +77,19 @@ const handlers = {
       usage: { totalTokens: 1200, inputTokens: 1000, outputTokens: 200 },
     };
   },
+  "session/cancel": ({ sessionId }) => active.get(sessionId)?.abort(),
 };
 
-for await (const line of NodeReadline.createInterface({ input: process.stdin })) {
+async function handleLine(line) {
   const { id, method, params } = JSON.parse(line);
-  if (id === undefined) continue;
   try {
-    send({ id, result: (await handlers[method]?.(params)) ?? {} });
+    const result = await handlers[method]?.(params);
+    if (id !== undefined) send({ id, result: result ?? {} });
   } catch (error) {
-    send({ id, error: { code: -32603, message: error.message } });
+    if (id !== undefined) send({ id, error: { code: -32603, message: error.message } });
   }
 }
+
+NodeReadline.createInterface({ input: process.stdin }).on("line", (line) => {
+  void handleLine(line);
+});

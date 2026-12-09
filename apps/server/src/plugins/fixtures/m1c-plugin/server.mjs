@@ -4,9 +4,12 @@ import * as NodePath from "node:path";
 const defaultRoutes = {
   "/read-config": "config",
   "/start": "start",
+  "/send": "send",
+  "/interrupt": "interrupt",
   "/result": "result",
   "/abort-result": "abortResult",
   "/hold-replay": "holdReplay",
+  "/replay-started": "replayStarted",
   "/release-replay": "releaseReplay",
   "/wait-started": "waitStarted",
   "/generate": "generate",
@@ -61,6 +64,14 @@ export async function activate(ctx) {
   const handlers = {
     config: () => ctx.config,
     start: async (request) => ctx.threads.start(await request.json()),
+    send: async (request) => {
+      const { threadId, ...input } = await request.json();
+      return ctx.threads.send(threadId, input);
+    },
+    interrupt: async (request) => {
+      await ctx.threads.interrupt(await request.json());
+      return true;
+    },
     result: async (request) => {
       const result = ctx.threads.result(await request.json());
       resultStarted.resolve();
@@ -77,6 +88,7 @@ export async function activate(ctx) {
       replayStarted.resolve();
       return replayGate.promise;
     },
+    replayStarted: () => replayStarted.promise,
     releaseReplay: () => replayGate.resolve(),
     waitStarted: async () => {
       await Promise.all([replayStarted.promise, resultStarted.promise]);

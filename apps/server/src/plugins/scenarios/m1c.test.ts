@@ -7,6 +7,7 @@ import {
   OrchestrationV2ThreadDetailSnapshot,
   pluginConfigEndpointPath,
   pluginHostActionPath,
+  ProviderDriverKind,
   ProviderInstanceId,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -29,6 +30,14 @@ const decodeSnapshot = Schema.decodeUnknownSync(
 const decodeShellSnapshot = Schema.decodeUnknownSync(
   Schema.toCodecJson(OrchestrationV2ShellHttpSnapshot),
 );
+const replayAgent = new URL("../fixtures/m1c-plugin/thread-replay.mjs", import.meta.url);
+const replayModel = { instanceId: ProviderInstanceId.make("pluginReplay"), model: "plugin-turn" };
+const disabledReplayId = ProviderInstanceId.make("blockedReplay");
+const outputSchema = {
+  type: "object",
+  properties: { verdict: { type: "string" } },
+  required: ["verdict"],
+};
 
 const toolDefinition = {
   name: "add_entry",
@@ -40,7 +49,6 @@ const toolDefinition = {
   },
 };
 
-const replayAgent = new URL("../fixtures/m1c-plugin/thread-replay.mjs", import.meta.url);
 const createReplayProject = async ({
   post,
   stateDir,
@@ -52,10 +60,7 @@ const createReplayProject = async ({
     title: "Fixture Project",
     workspaceRoot: `${stateDir}/fixture-project`,
     createWorkspaceRootIfMissing: true,
-    defaultModelSelection: {
-      instanceId: ProviderInstanceId.make("pluginReplay"),
-      model: "plugin-turn",
-    },
+    defaultModelSelection: replayModel,
   });
   expect(project.status).toBe(200);
 };
@@ -76,7 +81,7 @@ describe("M1c scenarios index", () => {
         expect(activation.status).toBe(200);
         expect(await activation.json()).toEqual({
           result: {
-            threads: { error: "ctx.threads.send: 未实现" },
+            threads: { error: "Thread fixture-thread was not found." },
             textGeneration: "function",
             tools: { result: { exposedName: "plugin_fixture_m1c_echo" } },
           },
@@ -182,14 +187,7 @@ describe("M1c scenarios index", () => {
       [fixture],
       async ({ get, post, restart, stateDir }) => {
         await createReplayProject({ post, stateDir });
-        const input = {
-          ...turnRequest,
-          outputSchema: {
-            type: "object",
-            properties: { verdict: { type: "string" } },
-            required: ["verdict"],
-          },
-        };
+        const input = { ...turnRequest, outputSchema };
         const start = async () => (await post(route("start"), input)).json();
         const [first, duplicate] = await Promise.all([start(), start()]);
         expect(first).toEqual({
@@ -287,14 +285,165 @@ describe("M1c scenarios index", () => {
       { replayAgent },
     ));
 
-  it.fails("S7: start rejects a missing project with a project error", () =>
-    withHost("0.1.0", [fixture], async ({ post }) => {
-      expect(
-        await (await post(route("start"), { ...turnRequest, projectId: "missing-project" })).json(),
-      ).toMatchObject({
-        error: expect.stringMatching(/project.*not found|unknown project/iu),
-      });
-    }));
+  it("S7: reports an unsuccessful turn and sends a new turn after each terminal ending", () =>
+    withHost(
+      "0.1.0",
+      [fixture],
+      async ({ get, post, stateDir }) => {
+        await createReplayProject({ post, stateDir });
+
+        const call = async (action: string, input?: unknown) =>
+          (await post(route(action), input)).json();
+        const failed = decodeStarted(
+          await call("start", { ...turnRequest, prompt: "Fail this replay turn." }),
+        ).result;
+        expect(await call("result", failed)).toMatchObject({
+          result: {
+            ending: "failed",
+            detail: expect.stringContaining("Fixture replay turn failed."),
+          },
+        });
+
+        const send = (key: string, prompt: string) =>
+          call("send", { threadId: failed.threadId, key, prompt, outputSchema });
+        const held = decodeStarted(await send("held", "Hold this replay turn.")).result;
+        expect(held.threadId).toBe(failed.threadId);
+        expect(held.turnId).not.toBe(failed.turnId);
+        expect((await get(route("replay-started"))).status).toBe(200);
+
+        const detailPath = `/api/orchestration/threads/${encodeURIComponent(failed.threadId)}`;
+        const snapshot = async () =>
+          decodeSnapshot(await (await get(detailPath)).json()).projection;
+        expect(await call("interrupt", failed)).toEqual({ result: true });
+        expect((await snapshot()).runs).toContainEqual(
+          expect.objectContaining({ id: held.turnId, status: "running" }),
+        );
+        expect(await call("interrupt", held)).toEqual({ result: true });
+        expect(await call("result", held)).toMatchObject({ result: { ending: "interrupted" } });
+
+        const [first, retry] = await Promise.all([
+          send("resume", "Resume after the interruption."),
+          send("resume", "Resume after the interruption."),
+        ]);
+        expect(retry).toEqual(first);
+        const resumed = decodeStarted(first).result;
+        await call("release-replay");
+        expect(await call("result", resumed)).toMatchObject({
+          result: { ending: "completed", reply: "Review complete.", output: { verdict: "pass" } },
+        });
+
+        const followUp = decodeStarted(
+          await send("follow-up", "Follow up after completion."),
+        ).result;
+        expect(await call("result", followUp)).toMatchObject({ result: { ending: "completed" } });
+        const recorded = await snapshot();
+        expect(recorded.runs).toMatchObject([
+          { id: failed.turnId, status: "failed" },
+          { id: held.turnId, status: "interrupted" },
+          { id: resumed.turnId, status: "completed" },
+          { id: followUp.turnId, status: "completed" },
+        ]);
+        expect(recorded.messages.filter((message) => message.role === "user")).toMatchObject([
+          { text: "Fail this replay turn." },
+          { text: "Hold this replay turn." },
+          { text: "Resume after the interruption." },
+          { text: "Follow up after completion." },
+        ]);
+      },
+      { replayAgent },
+    ));
+
+  it("S7: rejects missing projects, disabled providers and missing models before writing", () =>
+    withHost(
+      "0.1.0",
+      [fixture],
+      async ({ get, post, stateDir }) => {
+        const project = await post("/api/projects/mutate", {
+          type: "project.create",
+          commandId: "create-s7-validation-project",
+          projectId: turnRequest.projectId,
+          title: "Fixture Project",
+          workspaceRoot: `${stateDir}/fixture-project`,
+          createWorkspaceRootIfMissing: true,
+        });
+        expect(project.status).toBe(200);
+
+        const readThreads = async () => {
+          const { threads, archivedThreads } = decodeShellSnapshot(
+            await (await get("/api/orchestration/shell")).json(),
+          );
+          return { threads, archivedThreads };
+        };
+        const before = await readThreads();
+        expect(before).toEqual({ threads: [], archivedThreads: [] });
+        const disabledModel = { ...replayModel, instanceId: disabledReplayId };
+        for (const [input, error] of [
+          [
+            { ...turnRequest, projectId: "missing-project" },
+            /project missing-project .*not found/iu,
+          ],
+          [
+            { ...turnRequest, model: disabledModel },
+            /provider instance "blockedReplay" is disabled/iu,
+          ],
+          [turnRequest, /no usable model/iu],
+        ] as const) {
+          expect(await (await post(route("start"), input)).json()).toEqual({
+            error: expect.stringMatching(error),
+          });
+          expect(await readThreads()).toEqual(before);
+        }
+
+        const { result: turn } = decodeStarted(
+          await (
+            await post(route("start"), {
+              ...turnRequest,
+              model: replayModel,
+              prompt: "Fail this replay turn.",
+            })
+          ).json(),
+        );
+        expect(await (await post(route("result"), turn)).json()).toMatchObject({
+          result: { ending: "failed" },
+        });
+        const detailPath = `/api/orchestration/threads/${encodeURIComponent(turn.threadId)}`;
+        const snapshot = async () =>
+          decodeSnapshot(await (await get(detailPath)).json()).projection;
+        const recorded = await snapshot();
+        for (const [model, error] of [
+          [disabledModel, /provider instance "blockedReplay" is disabled/iu],
+          [undefined, /no usable model/iu],
+        ] as const) {
+          expect(
+            await (
+              await post(route("send"), {
+                threadId: turn.threadId,
+                key: "rejected",
+                prompt: "This message must not be persisted.",
+                model,
+              })
+            ).json(),
+          ).toEqual({ error: expect.stringMatching(error) });
+          const after = await snapshot();
+          expect(after.runs).toEqual(recorded.runs);
+          expect(after.messages).toEqual(recorded.messages);
+        }
+      },
+      {
+        replayAgent,
+        settings: {
+          defaultModelSelection: null,
+          fallbackModelSelection: null,
+          providerInstances: {
+            [disabledReplayId]: {
+              driver: ProviderDriverKind.make("acpRegistry"),
+              enabled: false,
+              config: { source: "local", commandPath: process.execPath },
+            },
+          },
+        },
+      },
+    ));
 
   it("S8: text generation forwards the prompt and uses the configured model without a thread", async () => {
     const prompt = "  把这句话分为 A 或 B：…\n";
