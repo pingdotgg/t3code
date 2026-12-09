@@ -69,6 +69,7 @@ internal class CodeSegment(
   override val quoteDepth: Int,
   private val fontSizePx: Float,
   private val color: Int,
+  override val listIndent: Int = 0,
 ) : MarkdownSegment() {
   val layout: StaticLayout by lazy {
     val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
@@ -85,7 +86,7 @@ internal class CodeSegment(
   }
 
   override fun sameContent(other: MarkdownSegment): Boolean =
-    other is CodeSegment && code == other.code && language == other.language
+    other is CodeSegment && code == other.code && language == other.language && listIndent == other.listIndent
 }
 
 /** A table's cells laid out: column widths come from the cells alone, never from the screen. */

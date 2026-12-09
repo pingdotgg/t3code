@@ -111,11 +111,31 @@ const HTML_TAG_OPEN = /<!--|<\/?[a-z][a-z0-9-]*/gi;
 
 function htmlTags(content: string): RegExpExecArray[] {
   const tags: RegExpExecArray[] = [];
+  let htmlRanges: Array<readonly [number, number]> | undefined;
+  let htmlIndex = 0;
   HTML_TAG_OPEN.lastIndex = 0;
   let tag: RegExpExecArray | null;
   while ((tag = HTML_TAG_OPEN.exec(content)) !== null) {
     let end = -1;
     if (tag[0] === "<!--") {
+      if (isEscaped(content, tag.index)) {
+        if (htmlRanges === undefined) {
+          htmlRanges = [];
+          const [bom, source] = splitLeadingBom(content);
+          const visit = (node: MarkdownNode) => {
+            if (node.type === "html" && node.position)
+              htmlRanges!.push([
+                bom.length + node.position.start.offset!,
+                bom.length + node.position.end.offset!,
+              ]);
+            else if ("children" in node) node.children.forEach(visit);
+          };
+          visit(parse(source));
+        }
+        while (htmlRanges[htmlIndex] && htmlRanges[htmlIndex]![1] <= tag.index) htmlIndex++;
+        const range = htmlRanges[htmlIndex];
+        if (range === undefined || tag.index < range[0]) continue;
+      }
       const close = content.indexOf("-->", HTML_TAG_OPEN.lastIndex);
       if (close < 0) continue;
       end = close + 3;
@@ -871,6 +891,23 @@ export function markdownCodeRanges(markdown: string): ReadonlyArray<readonly [nu
   }
   visit(parse(codeSource));
   return ranges.sort(([a], [b]) => a - b);
+}
+
+/** Image labels inside an authored link must not become nested playback links. */
+export function markdownLinkLabelRanges(
+  markdown: string,
+): ReadonlyArray<readonly [number, number]> {
+  const [bom, source] = splitLeadingBom(markdown);
+  const ranges: Array<readonly [number, number]> = [];
+  const visit = (node: MarkdownNode) => {
+    if ((node.type === "link" || node.type === "linkReference") && node.position) {
+      const end = node.children.at(-1)?.position?.end.offset;
+      if (end !== undefined)
+        ranges.push([bom.length + node.position.start.offset!, bom.length + end]);
+    } else if ("children" in node) node.children.forEach(visit);
+  };
+  visit(parse(source));
+  return ranges;
 }
 
 /** Keep tables and their containing list items together when splitting around images. */

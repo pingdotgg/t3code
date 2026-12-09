@@ -1,6 +1,7 @@
 import { mediaMimeType } from "@t3tools/shared/mediaPreview";
 import {
   markdownCodeRanges,
+  markdownLinkLabelRanges,
   markdownHtmlTags,
   decodeMarkdownDestination,
   markdownReferenceDefinitionUrls,
@@ -215,10 +216,11 @@ function nativeHtmlFenceSource(markdown: string): string {
 }
 
 /** Keeps native image destinations associated with their authored callback identity. */
-export const nativeMarkdownDocument = cached((markdown: string) => {
+function prepareNativeDocument(markdown: string, android: boolean) {
   const imageHrefByUrl = new Map<string, string>();
   const videoByUrl = new Map<string, MarkdownImage>();
-  const videoBySerializedUrl = new Map<string, MarkdownImage>();
+  const videoLinks: Array<{ url: string; destination: string }> = [];
+  let videoPrefix: string | undefined;
   const imageUrlByHref = new Map<string, string>();
   const serializedHrefByUrl = new Map<string, string>();
   const rewritten = multilineFileLinks(nativeHtmlFenceSource(splitLeadingBom(markdown)[1]));
@@ -234,7 +236,16 @@ export const nativeMarkdownDocument = cached((markdown: string) => {
     (url, image, markdownUrl) => {
       const prepared = { ...image, url };
       if (!videoByUrl.has(url)) videoByUrl.set(url, prepared);
-      if (!videoBySerializedUrl.has(markdownUrl)) videoBySerializedUrl.set(markdownUrl, prepared);
+      if (!android) return markdownUrl;
+      if (videoPrefix === undefined) {
+        const used = new Set([...markdown.matchAll(/t3-video:(\d+):/g)].map((match) => match[1]));
+        let index = 0;
+        while (used.has(String(index))) index++;
+        videoPrefix = `t3-video:${index}:`;
+      }
+      const alias = `${videoPrefix}${videoLinks.length}`;
+      videoLinks.push({ url: alias, destination: url });
+      return alias;
     },
   );
   for (const [url, href] of serializedHrefByUrl)
@@ -246,9 +257,16 @@ export const nativeMarkdownDocument = cached((markdown: string) => {
     imageHrefByUrl,
     imageUrlByHref,
     videoByUrl,
-    videoBySerializedUrl,
+    videoLinksJson: videoLinks.length === 0 ? "" : JSON.stringify(videoLinks),
   };
-});
+}
+
+export const nativeMarkdownDocument = cached((markdown: string) =>
+  prepareNativeDocument(markdown, false),
+);
+export const androidMarkdownDocument = cached((markdown: string) =>
+  prepareNativeDocument(markdown, true),
+);
 
 /** Both visible and prewarmed documents need paragraph starts for md4c tables. */
 export const markdownForNativeRendering = (markdown: string): string =>
@@ -818,7 +836,7 @@ function rewriteImageUrls(
   replacements: ReadonlyMap<string, string>,
   normalizeForNative: boolean,
   onRewrittenImage?: (href: string, renderedUrl: string, markdownUrl: string) => void,
-  onRewrittenVideo?: (url: string, image: MarkdownImage, markdownUrl: string) => void,
+  onRewrittenVideo?: (url: string, image: MarkdownImage, markdownUrl: string) => string,
 ): string {
   const hasHtmlImage = /<img(?=[\s/>])/i.test(markdown);
   if (
@@ -833,6 +851,14 @@ function rewriteImageUrls(
     : new Map<string, string>();
   let changed = false;
   const skipCode = codeSkipper(markdown);
+  let linkLabels: ReadonlyArray<readonly [number, number]> | undefined;
+  let linkIndex = 0;
+  const inLinkLabel = (position: number) => {
+    linkLabels ??= markdownLinkLabelRanges(markdown);
+    while (linkLabels[linkIndex] && linkLabels[linkIndex]![1] <= position) linkIndex++;
+    const link = linkLabels[linkIndex];
+    return link !== undefined && position >= link[0];
+  };
   let offset = 0;
   const rewritten = rawLines.map((line) => {
     const lineStart = offset;
@@ -862,9 +888,17 @@ function rewriteImageUrls(
           if (normalizeForNative && mediaMimeType(nativeUrl)?.startsWith("video/")) {
             const label = (parsed.image.alt || "▶").replace(/[\\[\]|]/g, "\\$&");
             out += line.slice(cursor, parsed.start);
-            const destination = imageDestination(nativeUrl.replaceAll("\\", "\\\\"))!;
-            out += `[${label}](<${destination}>)`;
-            onRewrittenVideo?.(decodeMarkdownDestination(destination), parsed.image, destination);
+            if (inLinkLabel(lineStart + parsed.start)) out += label;
+            else {
+              const destination = imageDestination(nativeUrl.replaceAll("\\", "\\\\"))!;
+              const target =
+                onRewrittenVideo?.(
+                  decodeMarkdownDestination(destination),
+                  parsed.image,
+                  destination,
+                ) ?? destination;
+              out += `[${label}](<${target}>)`;
+            }
             cursor = parsed.end;
             pos = parsed.end;
             changed = true;
@@ -918,9 +952,18 @@ function rewriteImageUrls(
           out += line.slice(cursor, pos);
           const marker =
             normalizeForNative && mediaMimeType(parsed.url)?.startsWith("video/") ? "" : "!";
-          out += `${marker}[${marker === "" ? escapedAlt || "▶" : escapedAlt}](<${replacement}>)`;
-          if (marker === "")
-            onRewrittenVideo?.(decodeMarkdownDestination(replacement), parsed, replacement);
+          if (marker === "" && inLinkLabel(lineStart + pos)) out += escapedAlt || "▶";
+          else {
+            const target =
+              marker === ""
+                ? (onRewrittenVideo?.(
+                    decodeMarkdownDestination(replacement),
+                    parsed,
+                    replacement,
+                  ) ?? replacement)
+                : replacement;
+            out += `${marker}[${marker === "" ? escapedAlt || "▶" : escapedAlt}](<${target}>)`;
+          }
           cursor = pos + tag.length;
         }
         pos += tag.length;

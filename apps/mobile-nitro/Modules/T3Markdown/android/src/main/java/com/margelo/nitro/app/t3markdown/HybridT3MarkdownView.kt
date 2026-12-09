@@ -349,6 +349,7 @@ private constructor(
     private fun parseLinkVariant(obj: JSONObject): LinkVariant {
       val pill = obj.optJSONObject("pill")
       return LinkVariant(
+        destination = obj.optString("destination").takeIf { it.isNotEmpty() },
         color = parseCssColor(obj.optString("color")),
         icon = obj.optString("icon"),
         iconTint = parseCssColor(obj.optString("iconTint"))?.let {
@@ -984,7 +985,7 @@ private constructor(
 
     private fun isIndentedCode(line: String): Boolean = line.startsWith("    ") || line.startsWith("\t")
 
-    private fun codeSegment(code: String, langHint: String, quoteDepth: Int, context: RenderContext): CodeSegment {
+    private fun codeSegment(code: String, langHint: String, quoteDepth: Int, context: RenderContext, listIndent: Int = 0): CodeSegment {
       val style = context.style
       val body = SpannableStringBuilder(code.ifEmpty { " " })
       if (style.codeBlockLineHeight > 0f) {
@@ -1003,6 +1004,7 @@ private constructor(
         quoteDepth,
         style.codeBlockFontSize * context.density,
         style.codeBlockColor,
+        listIndent,
       )
     }
 
@@ -1338,12 +1340,18 @@ private constructor(
 
         val continuationIndent = line.length - line.trimStart().length
         val continuationOwner = if (afterList) listIndents.lastOrNull { continuationIndent >= it.content } else null
-        // Indented code outside a list item's content column.
-        if (continuationOwner == null && isIndentedCode(line)) {
-          afterList = false
+        if (continuationOwner != null) {
+          listContentMargin = continuationOwner.margin
+          while (listIndents.lastOrNull()?.let { it.marker > continuationOwner.marker } == true) {
+            listIndents.removeAt(listIndents.size - 1)
+          }
+        }
+        val codePrefix = continuationOwner?.content ?: 0
+        if (isIndentedCode(line.drop(codePrefix))) {
+          afterList = continuationOwner != null
           val codeLines = ArrayList<String>()
-          while (i < lines.size && (lines[i].isBlank() || isIndentedCode(lines[i]))) {
-            val codeLine = lines[i]
+          while (i < lines.size && (lines[i].isBlank() || isIndentedCode(lines[i].drop(codePrefix)))) {
+            val codeLine = lines[i].drop(codePrefix)
             codeLines.add(
               when {
                 codeLine.startsWith("\t") -> codeLine.substring(1)
@@ -1355,7 +1363,7 @@ private constructor(
           }
           while (codeLines.isNotEmpty() && codeLines[codeLines.size - 1].isBlank()) codeLines.removeAt(codeLines.size - 1)
           beginView()
-          out.emit(codeSegment(codeLines.joinToString("\n"), "", quoteDepth, context))
+          out.emit(codeSegment(codeLines.joinToString("\n"), "", quoteDepth, context, continuationOwner?.margin ?: 0))
           continue
         }
 
@@ -1365,12 +1373,6 @@ private constructor(
         beginText(if (setext > 0) BLOCK_MARGIN_DP else 0f)
         val continuationMargin = continuationOwner?.margin ?: 0
         afterList = continuationOwner != null
-        if (continuationOwner != null) {
-          listContentMargin = continuationMargin
-          while (listIndents.lastOrNull()?.let { it.marker > continuationOwner.marker } == true) {
-            listIndents.removeAt(listIndents.size - 1)
-          }
-        }
         val paraStart = sb.length
         var hardBreak = false
         while (i < lines.size) {
@@ -1587,19 +1589,21 @@ private constructor(
     ) {
       val style = context.style
       val start = sb.length
-      val color = variant?.color ?: style.linkColor
-      val icon = loadIcon(variant?.icon)
-      val pill = variant?.pill
+      val destination = variant?.destination ?: url
+      val appearance = if (destination != url) context.variantFor(destination) ?: variant else variant
+      val color = appearance?.color ?: style.linkColor
+      val icon = loadIcon(appearance?.icon)
+      val pill = appearance?.pill
       if (variant != null && pill != null) {
         val shown = pill.label.ifEmpty { label }
         sb.append(shown)
         sb.setSpan(
           MarkdownPillLinkSpan(
-            url,
+            destination,
             shown,
             color,
             icon,
-            variant.iconTint,
+            appearance.iconTint,
             pill.padHDp * context.density,
           ),
           start,
@@ -1613,13 +1617,13 @@ private constructor(
       // A replacement reads as a neutral character, so right-to-left text keeps its words in order without one.
       if (icon != null && iconStart >= 0 && !hasRightToLeft(label)) {
         sb.setSpan(
-          MarkdownLinkIconSpan(icon, variant?.iconTint, color, style.linkUnderline),
+          MarkdownLinkIconSpan(icon, appearance?.iconTint, color, style.linkUnderline),
           start + iconStart,
           start + iconRunEnd(label, iconStart, style.bodyFontSize * context.density),
           EXCLUSIVE,
         )
       }
-      sb.setSpan(MarkdownLinkSpan(url, color, style.linkUnderline), start, sb.length, EXCLUSIVE)
+      sb.setSpan(MarkdownLinkSpan(destination, color, style.linkUnderline), start, sb.length, EXCLUSIVE)
     }
 
     /** Plain text, where the document's `textLinkPattern` (a `$skill` or a model mention) makes links. */
@@ -1989,6 +1993,7 @@ internal data class LinkMenuItem(val id: String, val label: String, val disabled
 
 /** How a link is drawn: with a `pill` as one unbreakable box, else as its own text behind the icon. */
 internal class LinkVariant(
+  val destination: String?,
   val color: Int?,
   val icon: String,
   val iconTint: ColorFilter?,

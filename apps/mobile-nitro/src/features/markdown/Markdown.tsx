@@ -10,7 +10,6 @@ import {
 } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
-import { openUrl } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { appearanceTypographyAtom, useAppearanceTypography } from "../../ui/fonts.ts";
 import { type Theme, useTheme } from "../../ui/theme.ts";
@@ -19,8 +18,8 @@ import {
   type MarkdownImage,
   markdownLinksJson,
   markdownParts,
-  markdownForNativeRendering,
   nativeMarkdownDocument,
+  androidMarkdownDocument,
 } from "./markdownDocument.ts";
 import { fileLinkColor, markdownStyleJson, type MarkdownStyleVariant } from "./markdownStyle.ts";
 
@@ -94,13 +93,27 @@ export function prewarmMarkdown(
       if (part.kind !== "markdown") continue;
       const source = parts.length === 1 ? text : part.text;
       if (source.trim().length === 0) continue;
-      const prepared = markdownForNativeRendering(source);
-      prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
+      const prepared = (
+        Platform.OS === "android" ? androidMarkdownDocument : nativeMarkdownDocument
+      )(source);
+      prewarmHost.prewarm(
+        prepared.text,
+        styleJson,
+        joinLinksJson(prepared.videoLinksJson, markdownLinksJson(prepared.text, fileColor)),
+        width,
+      );
     }
     return;
   }
-  const prepared = markdownForNativeRendering(text);
-  prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
+  const prepared = (Platform.OS === "android" ? androidMarkdownDocument : nativeMarkdownDocument)(
+    text,
+  );
+  prewarmHost.prewarm(
+    prepared.text,
+    styleJson,
+    joinLinksJson(prepared.videoLinksJson, markdownLinksJson(prepared.text, fileColor)),
+    width,
+  );
 }
 
 export type { MarkdownImage };
@@ -210,14 +223,11 @@ const MarkdownText = memo(function MarkdownText(props: {
   const {
     text: preparedText,
     imageHrefByUrl,
-    videoByUrl,
-    videoBySerializedUrl,
-  } = nativeMarkdownDocument(props.text);
-  // Android link spans return Markdown entities; md4c on iOS returns decoded destinations.
-  const videoCallbacks = Platform.OS === "android" ? videoBySerializedUrl : videoByUrl;
+    videoLinksJson,
+  } = (Platform.OS === "android" ? androidMarkdownDocument : nativeMarkdownDocument)(props.text);
   const linksJson = joinLinksJson(
-    props.linksJson ?? "",
-    markdownLinksJson(preparedText, fileLinkColor(theme)),
+    videoLinksJson,
+    joinLinksJson(props.linksJson ?? "", markdownLinksJson(preparedText, fileLinkColor(theme))),
   );
   const { onLinkPress, onLinkMenuAction, onImagePress, onTaskListItemPress, onBlockSlotsLayout } =
     props;
@@ -227,13 +237,11 @@ const MarkdownText = memo(function MarkdownText(props: {
       if (view === null) return;
       // An image loading changes the height outside a commit, so the view asks for a layout pass.
       if (requestLayout !== undefined) view.setOnLayoutInvalidated(requestLayout);
-      if (onLinkPress !== undefined || (Platform.OS === "android" && videoCallbacks.size > 0)) {
-        view.setOnLinkPress((url) => (onLinkPress ?? openUrl)(videoCallbacks.get(url)?.url ?? url));
+      if (onLinkPress !== undefined) {
+        view.setOnLinkPress(onLinkPress);
       }
       if (onLinkMenuAction !== undefined) {
-        view.setOnLinkMenuAction((url, id) =>
-          onLinkMenuAction(videoCallbacks.get(url)?.url ?? url, id),
-        );
+        view.setOnLinkMenuAction(onLinkMenuAction);
       }
       if (imagePress !== undefined) {
         view.setOnImagePress((url) => imagePress(imageHrefByUrl.get(url) ?? url));
@@ -259,7 +267,6 @@ const MarkdownText = memo(function MarkdownText(props: {
       onLinkMenuAction,
       imagePress,
       imageHrefByUrl,
-      videoCallbacks,
       onTaskListItemPress,
       onBlockSlotsLayout,
     ],

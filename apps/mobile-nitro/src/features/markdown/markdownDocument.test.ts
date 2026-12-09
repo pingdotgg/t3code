@@ -4,6 +4,7 @@ import { markdownReferenceDefinitionsForFragments } from "@t3tools/shared/markdo
 import {
   extractInlineMarkdownImageUrls,
   nativeMarkdownDocument,
+  androidMarkdownDocument,
   markdownLinksJson,
   markdownParts,
   markdownWithMultilineFileLinks,
@@ -96,6 +97,15 @@ describe("markdownParts", () => {
   });
 
   it("keeps video rows in tables as playable links while preserving image cells", () => {
+    for (const image of [
+      "![Demo](https://example.com/demo.mp4)",
+      "![Demo][clip]",
+      '<img src="https://example.com/demo.mp4" alt="Demo">',
+    ]) {
+      const source = `- Clips\n  Clip\n  | --- |\n  [${image}](https://example.com/docs)\n\n[clip]: https://example.com/demo.mp4`;
+      expect(markdownForNativeRendering(source)).toContain("[Demo](https://example.com/docs)");
+      expect(nativeMarkdownDocument(source).videoByUrl.size).toBe(0);
+    }
     {
       const url = "https://example.com/demo.mp4?a=1";
       for (const [authored, prepared, serialized] of [
@@ -106,17 +116,26 @@ describe("markdownParts", () => {
         const source = `- Clips\n  Clip\n  | --- |\n  ![Demo](${url}${authored})`;
         const doc = nativeMarkdownDocument(source);
         expect(doc.videoByUrl.get(url + prepared)).toEqual({ url: url + prepared, alt: "Demo" });
-        expect(doc.videoBySerializedUrl.get(url + serialized)).toEqual({
-          url: url + prepared,
-          alt: "Demo",
-        });
+        expect(doc.text).toContain(url + serialized);
+        const android = androidMarkdownDocument(source);
+        expect(JSON.parse(android.videoLinksJson)).toEqual([
+          { url: "t3-video:0:0", destination: url + prepared },
+        ]);
+        expect(android.text).toContain("[Demo](<t3-video:0:0>)");
       }
       const collision = nativeMarkdownDocument(
         `- Clips\n  Clip\n  | --- |\n  ![Decoded](${url}&b=2)\n  ![Literal](${url}\\&amp;b=2)`,
       );
       expect(collision.videoByUrl.get(url + "&amp;b=2")?.alt).toBe("Literal");
-      expect(collision.videoBySerializedUrl.get(url + "&amp;b=2")?.alt).toBe("Decoded");
-      expect(collision.videoBySerializedUrl.get(url + "&amp;amp;b=2")?.alt).toBe("Literal");
+      const ordinary = `[Docs](${url}&amp;b=2)`;
+      const android = androidMarkdownDocument(`${ordinary}\n\n![Demo](${url}&b=2)`);
+      expect(android.text).toContain(ordinary);
+      expect(android.text).toContain("[Demo](<t3-video:0:0>)");
+      expect(JSON.parse(android.videoLinksJson)).toEqual([
+        { url: "t3-video:0:0", destination: url + "&b=2" },
+      ]);
+      const reserved = androidMarkdownDocument(`t3-video:0:0\n\n![Demo](${url}&b=2)`);
+      expect(JSON.parse(reserved.videoLinksJson)[0].url).toBe("t3-video:1:0");
     }
     const source =
       "- Clips\n  Clip\n  | --- |\n  ![Walkthrough](https://example.com/demo.mp4)\n  ![Poster](https://example.com/poster.png)";
@@ -652,6 +671,26 @@ describe("markdownParts", () => {
         new Map([["https://example.com/plot.png", "https://signed/plot.png"]]),
       ),
     ).toContain("https://signed/plot.png");
+    for (const prefix of ["Example \\", "Example \\\\\\"]) {
+      const source = `${prefix}<!-- literal <img src="https://example.com/plot.png"> -->`;
+      expect(extractInlineMarkdownImageUrls(source)).toEqual(["https://example.com/plot.png"]);
+      expect(
+        rewriteInlineMarkdownImageUrls(
+          source,
+          new Map([["https://example.com/plot.png", "https://signed/plot.png"]]),
+        ),
+      ).toContain("https://signed/plot.png");
+    }
+    expect(
+      extractInlineMarkdownImageUrls(
+        'Example <!-- literal <img src="https://example.com/plot.png"> -->',
+      ),
+    ).toEqual([]);
+    expect(
+      extractInlineMarkdownImageUrls(
+        '<div>\n\\<!-- literal <img src="https://example.com/plot.png"> -->\n</div>',
+      ),
+    ).toEqual([]);
     // A `>` inside a quoted attribute does not end the tag, in a list item either.
     const listed = `- <img title='a > b' src="/tmp/a.png" data-by=it's alt="Shot"> after`;
     expect(extractInlineMarkdownImageUrls(listed)).toEqual(["/tmp/a.png"]);
