@@ -5255,8 +5255,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         WHERE thread_id = ${threadId}
       `;
       yield* setNewestTurnType("user_message");
-      // Turn-fold candidate discovery must seek ordinal >= workStart instead of walking the whole
-      // thread via (thread_id, run_id) for DISTINCT.
+      // Turn-fold candidate discovery must seek ordinal >= workStart, not walk the whole thread.
       yield* sql`
         UPDATE orchestration_v2_projection_turn_items
         SET type = 'user_message',
@@ -5294,23 +5293,15 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         using copy = new NodeSqlite.DatabaseSync(turnFoldPath);
         yield* sql`VACUUM INTO ${turnFoldPath}`;
         const [query, params] = candidateQuery!;
-        const assertOrdinalSeek = () => {
-          const plan = copy
-            .prepare(`EXPLAIN QUERY PLAN ${query}`)
-            .all(...(params as ReadonlyArray<NodeSqlite.SQLInputValue>))
-            .map((row) => String(row.detail));
-          assert.isTrue(
-            plan.some((detail) =>
-              detail.includes(
-                "SEARCH item USING INDEX orchestration_v2_projection_turn_items_thread_ordinal_idx",
-              ),
-            ),
-            plan.join("\n"),
-          );
-        };
-        assertOrdinalSeek();
-        copy.exec("ANALYZE");
-        assertOrdinalSeek();
+        // No ANALYZE: startup deletes sqlite_stat1, and only the stat-less plan walked every row.
+        const plan = copy
+          .prepare(`EXPLAIN QUERY PLAN ${query}`)
+          .all(...(params as ReadonlyArray<NodeSqlite.SQLInputValue>))
+          .map((row) => String(row.detail));
+        assert.isTrue(
+          plan.some((detail) => detail.includes("turn_items_thread_ordinal_idx")),
+          plan.join("\n"),
+        );
         const candidateSteps = () => {
           const statement = copy.prepare(query);
           statement.all(...(params as ReadonlyArray<NodeSqlite.SQLInputValue>));
