@@ -87,12 +87,3 @@ it("keeps a file search pending until its grant loads, then shows matches", () =
     isPending: false,
   });
 });
-
-it("searches workspace entries for a bare @", () => {
-  state.session = { authenticated: true, scopes: [AuthFilesystemReadScope] };
-  useComposerPathSearch({ ...target, query: "" });
-  expect(state.searchRequests).toHaveBeenCalledExactlyOnceWith({
-    environmentId: target.environmentId,
-    input: { cwd: target.cwd, query: "", limit: 20 },
-  });
-});

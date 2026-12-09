@@ -18,6 +18,15 @@ import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirecti
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
 export type MarkdownNode = Root | RootContent;
 
+// A message usually reaches native unchanged by the HTML pass, so the file link pass after it
+// would parse the same text again (~20 ms for a long reply on Android). These passes only read
+// the tree; parseMarkdownDocument hands its tree out, so it parses its own.
+let lastParse: { readonly markdown: string; readonly root: Root } | null = null;
+function parse(markdown: string): Root {
+  if (lastParse?.markdown !== markdown) lastParse = { markdown, root: parser.parse(markdown) };
+  return lastParse.root;
+}
+
 interface MarkdownEdit {
   readonly start: number;
   readonly end: number;
@@ -93,7 +102,7 @@ function attribute(tag: string, name: string): string | null {
 }
 
 function markdownDestination(url: string): string {
-  const normalized = url.replace(/\n/g, "");
+  const normalized = url.replace(/[\r\n]/g, "");
   const escaped = normalized.replace(/&/g, isWindowsAbsolutePath(normalized) ? "&amp;" : "\\&");
   return `<${escaped.replace(/</g, "%3C").replace(/>/g, "%3E").replace(/\|/g, "%7C")}>`;
 }
@@ -143,39 +152,62 @@ function anchorMarkdown(tags: readonly string[]): AnchorState {
   return { pending: replacements, open: 0 };
 }
 
+const REST_OF_LINE_BLANK = /[^\S\r\n]*(?:\r|\n|$)/y;
+const BACKTICK_FENCE_INFO = /[^`\r\n]*(?:\r|\n|$)/y;
+
+function isLineStart(content: string, index: number): boolean {
+  let pos = index;
+  while (pos > 0 && content[pos - 1] === " " && index - pos < 3) pos -= 1;
+  return pos === 0 || content[pos - 1] === "\n" || content[pos - 1] === "\r";
+}
+
+function isEscaped(content: string, index: number): boolean {
+  let backslashes = 0;
+  while (content[index - 1 - backslashes] === "\\") backslashes += 1;
+  return backslashes % 2 === 1;
+}
+
+function isFenceOpening(content: string, opening: RegExpExecArray): boolean {
+  if (opening[0].length < 3 || !isLineStart(content, opening.index)) return false;
+  if (opening[0][0] === "~") return true;
+  BACKTICK_FENCE_INFO.lastIndex = opening.index + opening[0].length;
+  return BACKTICK_FENCE_INFO.test(content);
+}
+
 export function markdownHtmlTags(content: string): RegExpExecArray[] {
   // An HTML block such as <details> can also contain Markdown fences and code spans.
   const codeRanges: Array<{ start: number; end: number }> = [];
   const tags = [...content.matchAll(HTML_TAG)];
+  const delimiters = [...content.matchAll(/`+|~{3,}/g)];
   let tagIndex = 0;
-  const delimiters = [...content.matchAll(/`+|~{3,}/g)].filter((delimiter) => {
-    while (tags[tagIndex] && tags[tagIndex]!.index + tags[tagIndex]![0].length <= delimiter.index)
-      tagIndex += 1;
-    const tag = tags[tagIndex];
-    return !tag || delimiter.index < tag.index;
-  });
+  let lastCodeEnd = 0;
   for (let index = 0; index < delimiters.length; index += 1) {
     const opening = delimiters[index]!;
-    const lineStart = content.lastIndexOf("\n", opening.index - 1) + 1;
-    const fenced =
-      opening[0].length >= 3 && /^ {0,3}$/.test(content.slice(lineStart, opening.index));
+    while (
+      tags[tagIndex] &&
+      (tags[tagIndex]!.index + tags[tagIndex]![0].length <= opening.index ||
+        tags[tagIndex]!.index < lastCodeEnd)
+    ) {
+      tagIndex += 1;
+    }
+    if (tags[tagIndex] && opening.index >= tags[tagIndex]!.index) continue;
+    const fenced = isFenceOpening(content, opening);
     if (opening[0][0] === "~" && !fenced) continue;
+    const escaped = !fenced && isEscaped(content, opening.index);
+    const opener = escaped ? opening[0].slice(1) : opening[0];
+    if (!opener) continue;
+    const openerStart = opening.index + (escaped ? 1 : 0);
     let closingIndex = -1;
     for (let candidate = index + 1; candidate < delimiters.length; candidate += 1) {
       const closing = delimiters[candidate]!;
-      if (!fenced && closing[0] === opening[0]) {
+      if (!fenced && isFenceOpening(content, closing)) break;
+      if (!fenced && closing[0] === opener) {
         closingIndex = candidate;
         break;
       }
-      if (!fenced || closing[0][0] !== opening[0][0] || closing[0].length < opening[0].length)
-        continue;
-      const start = content.lastIndexOf("\n", closing.index - 1) + 1;
-      const nextLine = content.indexOf("\n", closing.index);
-      const end = nextLine === -1 ? content.length : nextLine;
-      if (
-        /^ {0,3}$/.test(content.slice(start, closing.index)) &&
-        /^\s*$/.test(content.slice(closing.index + closing[0].length, end))
-      ) {
+      if (!fenced || closing[0][0] !== opener[0] || closing[0].length < opener.length) continue;
+      REST_OF_LINE_BLANK.lastIndex = closing.index + closing[0].length;
+      if (isLineStart(content, closing.index) && REST_OF_LINE_BLANK.test(content)) {
         closingIndex = candidate;
         break;
       }
@@ -187,7 +219,8 @@ export function markdownHtmlTags(content: string): RegExpExecArray[] {
       break;
     }
     const closing = delimiters[closingIndex]!;
-    codeRanges.push({ start: opening.index, end: closing.index + closing[0].length });
+    lastCodeEnd = closing.index + closing[0].length;
+    codeRanges.push({ start: openerStart, end: lastCodeEnd });
     index = closingIndex;
   }
   return tags.filter(
@@ -298,7 +331,7 @@ export function markdownWithHtml(markdown: string): string {
       edits.push({ start, end, content });
     }
   };
-  visit(parser.parse(markdown), false, false);
+  visit(parse(markdown), false, false);
   return applyMarkdownEdits(markdown, edits);
 }
 
@@ -320,7 +353,7 @@ export function markdownReferenceDefinitions(markdown: string): string[] {
     if (!("children" in node)) return;
     for (const child of node.children) visit(child, quotes + (node.type === "blockquote" ? 1 : 0));
   };
-  visit(parser.parse(flattened), 0);
+  visit(parse(flattened), 0);
   return definitions;
 }
 
@@ -339,7 +372,9 @@ export function withReferenceDefinitions(
 }
 
 // Start only at the beginning of a backtick run to avoid retrying every suffix.
-const INLINE_CODE_SPAN = /(?<!`)`+([^`\r\n]+)`+/g;
+const INLINE_CODE_SPAN = /(?<!`)`+([^`]+)(?=`)/g;
+const INLINE_CODE_LINE_ENDING = /\r\n|[\r\n]/g;
+const INLINE_CODE_SOURCE_CONTINUATION = /(?:\r\n|[\r\n])(?:[ \t]*>[ \t]?)*/g;
 
 // The native regex stops at whitespace; the shared classifier decides paths with spaces.
 function isInlineCodeFileLink(code: string, fileLink: RegExp): boolean {
@@ -359,7 +394,9 @@ function transformNativeMarkdown(
   let linkFiles = false;
   if (fileLink) {
     for (const [, code] of markdown.matchAll(INLINE_CODE_SPAN)) {
-      if (isInlineCodeFileLink(code!.trim(), fileLink)) {
+      if (
+        isInlineCodeFileLink(code!.replace(INLINE_CODE_SOURCE_CONTINUATION, " ").trim(), fileLink)
+      ) {
         linkFiles = true;
         break;
       }
@@ -375,14 +412,15 @@ function transformNativeMarkdown(
     if (linkFiles && node.type === "inlineCode") {
       const start = node.position?.start.offset;
       const end = node.position?.end.offset;
-      const escaped = node.value.replace(/[\\[\]&|]/g, "\\$&");
+      const code = node.value.replace(INLINE_CODE_LINE_ENDING, " ");
+      const escaped = code.replace(/[\\[\]&|]/g, "\\$&");
       if (
         start !== undefined &&
         end !== undefined &&
         fileLink !== undefined &&
-        isInlineCodeFileLink(node.value, fileLink) &&
-        parseMarkdownFileLink(node.value) !== null &&
-        !/[<>]/.test(node.value)
+        isInlineCodeFileLink(code, fileLink) &&
+        parseMarkdownFileLink(code) !== null &&
+        !/[<>]/.test(code)
       ) {
         const edit = {
           start,
@@ -391,7 +429,7 @@ function transformNativeMarkdown(
         };
         edits.push(edit);
         fileEdits.push(edit);
-        if (node.value.includes("|")) rewritesPipe = true;
+        if (code.includes("|")) rewritesPipe = true;
       }
     } else if (
       linkProseFiles &&
@@ -437,7 +475,7 @@ function transformNativeMarkdown(
         visit(child);
       });
   };
-  visit(parser.parse(markdown));
+  visit(parse(markdown));
   // Rewritten pipes can change table structure, so preserve the original pass ordering.
   if (breakTables && rewritesPipe)
     return markdownWithTableBreaks(applyMarkdownEdits(markdown, fileEdits));
@@ -533,7 +571,7 @@ function markdownWithImageParagraphs(markdown: string): string {
     const ending = /\r\n?|\n/.exec(gap)?.[0] ?? "\n";
     edits.set(start, { start, end: start + gap.length, content: ending.repeat(2) });
   };
-  for (const block of parser.parse(markdown).children) {
+  for (const block of parse(markdown).children) {
     const blockStart = block.position?.start.offset;
     const blockEnd = block.position?.end.offset;
     if (block.type !== "paragraph" || blockStart === undefined || blockEnd === undefined) continue;
@@ -637,7 +675,7 @@ export function markdownWithFileEmbeds(
 ): { markdown: string; fileHrefs: ReadonlySet<string> } {
   const fileHrefs = new Set<string>();
   if (!markdown.includes("![")) return { markdown, fileHrefs };
-  const root = parser.parse(markdown);
+  const root = parse(markdown);
   const topLevelBlocks = new Set<MarkdownNode>(root.children);
   const definitions = new Map<string, string>();
   const collect = (node: MarkdownNode) => {
@@ -723,7 +761,7 @@ export function markdownWithTextDirection(markdown: string): string {
     return markdown;
   }
   const edits: MarkdownEdit[] = [];
-  for (const block of parser.parse(markdown).children) {
+  for (const block of parse(markdown).children) {
     if (block.type === "code" || block.type === "html") continue;
     const direction = textDirection(proseText(block));
     if (!direction) continue;
