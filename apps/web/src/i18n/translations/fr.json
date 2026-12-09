@@ -23295,5 +23295,10 @@
     ["environments"],
     ", ses données n’y ont donc pas été supprimées. Choisissez « Supprimer quand même » pour les y laisser."
   ],
-  "6834025c038f028b": "Supprimer quand même"
+  "6834025c038f028b": "Supprimer quand même",
+  "071d7c6a39a1c08f": [
+    "Non connecté : ",
+    ["environments"],
+    ". Les données de ce profil n’y seront pas supprimées."
+  ]
 }

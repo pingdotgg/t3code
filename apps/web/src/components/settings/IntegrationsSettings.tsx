@@ -44,7 +44,7 @@ import {
 import { usePrimaryManagedPolicy } from "~/state/managedPolicy";
 import { isValidSearchUrlTemplate } from "@t3tools/shared/preview";
 import { PREVIEW_VIEWPORT_PRESETS } from "@t3tools/shared/previewViewport";
-import { MoreVertical, Plus as PlusIcon } from "lucide-react";
+import { MoreVertical, Plus as PlusIcon, TriangleAlertIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
 import { useRef, useState } from "react";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
@@ -69,6 +69,7 @@ import {
 } from "~/components/device/DeviceSetup";
 import { isElectron } from "../../env";
 
+import { Alert, AlertDescription } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import {
   Menu,
@@ -1247,6 +1248,11 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
       if (result._tag === "Failure") throw squashAtomCommandFailure(result);
     },
   };
+  const disconnectedServerEnvironmentIds = serverProfileData.environmentIds.filter(
+    (environmentId) =>
+      environments.find((environment) => environment.environmentId === environmentId)?.connection
+        .phase !== "connected",
+  );
   const removalAvailable = browserProfileRemovalAvailable(
     previewBridge !== null,
     environmentsReady,
@@ -1364,7 +1370,13 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
         previewBridge,
         environmentsReady ? environments.map((environment) => environment.environmentId) : [],
         id,
-        serverProfileData,
+        {
+          ...serverProfileData,
+          // The dialog already told the user these copies stay; skip RPCs that cannot succeed.
+          environmentIds: serverProfileData.environmentIds.filter(
+            (environmentId) => !disconnectedServerEnvironmentIds.includes(environmentId),
+          ),
+        },
       );
       if (failed.length > 0) {
         setProfileRemovalError({
@@ -1653,6 +1665,13 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
               <p aria-live="polite" className="text-sm text-destructive">
                 {profileRemovalError.message}
               </p>
+            ) : disconnectedServerEnvironmentIds.length > 0 ? (
+              <Alert variant="warning">
+                <TriangleAlertIcon />
+                <AlertDescription>
+                  {gt`Not connected: ${{ environments: environmentNames(disconnectedServerEnvironmentIds) }}. This profile's data there won't be deleted.`}
+                </AlertDescription>
+              </Alert>
             ) : null}
             {!removalAvailable ? (
               <p className="text-sm text-muted-foreground">
@@ -1679,10 +1698,11 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
                 else if (removalAvailable) void removeProfile(profilePendingRemoval.id);
               }}
             >
-              {removeAnyway
-                ? gt`Remove anyway`
-                : profileRemovalInFlight
-                  ? gt`Removing…`
+              {profileRemovalInFlight
+                ? gt`Removing…`
+                : removeAnyway ||
+                    (profileRemovalError === null && disconnectedServerEnvironmentIds.length > 0)
+                  ? gt`Remove anyway`
                   : gt`Remove profile`}
             </Button>
           </AlertDialogFooter>

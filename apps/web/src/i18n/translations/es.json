@@ -23188,5 +23188,10 @@
     ["environments"],
     ", así que sus datos allí no se eliminaron. Elige «Quitar de todos modos» para dejarlos ahí."
   ],
-  "6834025c038f028b": "Quitar de todos modos"
+  "6834025c038f028b": "Quitar de todos modos",
+  "071d7c6a39a1c08f": [
+    "Sin conexión: ",
+    ["environments"],
+    ". Los datos de este perfil allí no se eliminarán."
+  ]
 }

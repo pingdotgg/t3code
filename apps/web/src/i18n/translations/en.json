@@ -22890,5 +22890,10 @@
     ["environments"],
     ", so its data there was not deleted. Remove anyway to leave that data in place."
   ],
-  "6834025c038f028b": "Remove anyway"
+  "6834025c038f028b": "Remove anyway",
+  "071d7c6a39a1c08f": [
+    "Not connected: ",
+    ["environments"],
+    ". This profile's data there won't be deleted."
+  ]
 }

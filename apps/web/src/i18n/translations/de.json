@@ -23259,5 +23259,10 @@
     ["environments"],
     ", daher wurden die Daten dort nicht gelöscht. Wähle „Trotzdem entfernen“, um sie dort zu belassen."
   ],
-  "6834025c038f028b": "Trotzdem entfernen"
+  "6834025c038f028b": "Trotzdem entfernen",
+  "071d7c6a39a1c08f": [
+    "Nicht verbunden: ",
+    ["environments"],
+    ". Die Profildaten dort werden nicht gelöscht."
+  ]
 }

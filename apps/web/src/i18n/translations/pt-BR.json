@@ -23196,5 +23196,10 @@
     ["environments"],
     ", então os dados lá não foram excluídos. Escolha “Remover mesmo assim” para deixá-los onde estão."
   ],
-  "6834025c038f028b": "Remover mesmo assim"
+  "6834025c038f028b": "Remover mesmo assim",
+  "071d7c6a39a1c08f": [
+    "Não conectado: ",
+    ["environments"],
+    ". Os dados deste perfil lá não serão excluídos."
+  ]
 }

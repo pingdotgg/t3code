@@ -24817,5 +24817,10 @@
     ["environments"],
     ", więc dane tam nie zostały usunięte. Wybierz „Usuń mimo to”, aby je tam zostawić."
   ],
-  "6834025c038f028b": "Usuń mimo to"
+  "6834025c038f028b": "Usuń mimo to",
+  "071d7c6a39a1c08f": [
+    "Brak połączenia: ",
+    ["environments"],
+    ". Dane tego profilu nie zostaną tam usunięte."
+  ]
 }
