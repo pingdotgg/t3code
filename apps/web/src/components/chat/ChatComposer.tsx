@@ -1280,8 +1280,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       pasteAsTextShortcutUntilRef.current = Date.now() + 1_000;
     };
     const onKeyDown = (event: Event) => {
+      // A thread pop-out's keys are `KeyboardEvent`s of its own window.
+      const formWindow = composerFormRef.current?.ownerDocument.defaultView ?? window;
       if (
-        event instanceof KeyboardEvent &&
+        event instanceof formWindow.KeyboardEvent &&
         event.target instanceof Node &&
         composerFormRef.current?.contains(event.target) &&
         isPasteAsTextShortcut(event, isMacPlatform(navigator.platform))
