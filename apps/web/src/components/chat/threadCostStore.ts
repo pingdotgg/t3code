@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
 
+import type { ThreadTotals } from "./ThreadDetailsTotals.logic";
+
 /**
  * Remembers each thread's last computed cost so the sidebar can show it for threads that are not
  * open. Shell summaries carry no token data, so a thread appears here once it has been opened.
@@ -66,5 +68,30 @@ export function useSavedThreadCost(key: string): SavedThreadCost | null {
     subscribe,
     () => entries[key] ?? null,
     () => null,
+  );
+}
+
+/** Totals of subagent threads, reported by their rows so the parent card can add them up. */
+let reported: ReadonlyMap<string, ThreadTotals> = new Map();
+
+export function reportThreadTotals(key: string, next: ThreadTotals) {
+  const previous = reported.get(key);
+  if (
+    previous &&
+    previous.totalTokens === next.totalTokens &&
+    previous.turns === next.turns &&
+    previous.partial === next.partial
+  ) {
+    return;
+  }
+  reported = new Map(reported).set(key, next);
+  for (const listener of listeners) listener();
+}
+
+export function useReportedTotals(): ReadonlyMap<string, ThreadTotals> {
+  return useSyncExternalStore(
+    subscribe,
+    () => reported,
+    () => reported,
   );
 }

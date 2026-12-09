@@ -1,6 +1,7 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { keptProviderTurns } from "@t3tools/client-runtime/state/context-window";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useEffect, useState, type ReactNode } from "react";
 
@@ -11,6 +12,7 @@ import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import {
   formatUsd,
   parsePriceTable,
+  mergeTotals,
   priceThread,
   sumThreadTotals,
   type CostParts,
@@ -18,7 +20,7 @@ import {
   type ThreadCost,
   type ThreadTotals,
 } from "./ThreadDetailsTotals.logic";
-import { saveThreadCost } from "./threadCostStore";
+import { reportThreadTotals, saveThreadCost, useReportedTotals } from "./threadCostStore";
 
 const PRICES_URL =
   "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json";
@@ -383,6 +385,13 @@ function ChildAgentRow({
   const projection = detail?.projection ?? null;
   const totals = projection ? sumThreadTotals(keptProviderTurns(projection), model) : null;
   const cost = totals && prices ? priceThread(totals, prices) : null;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands this subagent thread's totals to the parent card through the shared store.
+  useEffect(() => {
+    if (totals)
+      reportThreadTotals(scopedThreadKey(scopeThreadRef(environmentId, threadId)), totals);
+  }, [environmentId, threadId, totals]);
+
   if (!totals || totals.turns === 0) return null;
   return (
     <CostRow
@@ -396,24 +405,22 @@ function ChildAgentRow({
 }
 
 function AgentBreakdown({
-  environmentId,
-  threadId,
+  subagents,
   totals,
   cost,
+  totalUsd,
   prices,
 }: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
+  readonly subagents: ReadonlyArray<EnvironmentThreadShell>;
   readonly totals: ThreadTotals;
   readonly cost: ThreadCost | null;
+  readonly totalUsd: number;
   readonly prices: PriceTable | null;
 }) {
   const gt = useGT();
-  const children = useChildThreadInputs(scopeThreadRef(environmentId, threadId));
-  const subagents = children.filter((thread) => thread.lineage.relationshipToParent === "subagent");
   const hasOther = totals.otherInputTokens + totals.otherOutputTokens > 0;
   if (!hasOther && subagents.length === 0) return null;
-  const total = cost?.usd ?? 0;
+  const total = totalUsd;
   const mainUsd = cost ? cost.usd - cost.otherUsd : 0;
   return (
     <div className="border-t border-border/50 pt-2.5">
@@ -463,23 +470,37 @@ export function ThreadDetailsTotals({
 }) {
   const gt = useGT();
   const prices = usePriceTable();
+  const children = useChildThreadInputs(scopeThreadRef(environmentId, threadId));
+  const subagents = children.filter((thread) => thread.lineage.relationshipToParent === "subagent");
+  const reported = useReportedTotals();
+  const loaded = subagents.flatMap((thread) => {
+    const entry = reported.get(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)));
+    return entry && entry.turns > 0 ? [entry] : [];
+  });
+  // The cost bar and cache status describe this thread; spend and models add its subagent threads.
+  const combined = loaded.reduce(mergeTotals, totals);
   const cost = prices ? priceThread(totals, prices) : null;
-  const approx = totals.partial || (cost?.unpriced.length ?? 0) > 0;
+  const combinedCost = prices ? priceThread(combined, prices) : null;
+  const subagentUsd = combinedCost && cost ? combinedCost.usd - cost.usd : 0;
+  const approx = combined.partial || (combinedCost?.unpriced.length ?? 0) > 0;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors the computed spend into the persisted cost store that the sidebar reads.
   useEffect(() => {
-    if (!cost || totals.turns === 0) return;
+    if (!combinedCost || combined.turns === 0) return;
     saveThreadCost(scopedThreadKey(scopeThreadRef(environmentId, threadId)), {
-      usd: cost.usd,
-      tokens: totals.totalTokens,
+      usd: combinedCost.usd,
+      tokens: combined.totalTokens,
       approx,
     });
-  }, [approx, cost, environmentId, threadId, totals.totalTokens, totals.turns]);
+  }, [approx, combinedCost, environmentId, threadId, combined.totalTokens, combined.turns]);
 
   const notes = [
-    totals.partial ? gt`Some turns reported no usage, so totals may undercount.` : null,
-    cost && cost.unpriced.length > 0
-      ? gt`No list price for ${{ models: cost.unpriced.join(", ") }}.`
+    combined.partial ? gt`Some turns reported no usage, so totals may undercount.` : null,
+    combinedCost && combinedCost.unpriced.length > 0
+      ? gt`No list price for ${{ models: combinedCost.unpriced.join(", ") }}.`
+      : null,
+    loaded.length < subagents.length
+      ? gt`${{ loaded: loaded.length }} of ${{ total: subagents.length }} subagent threads have loaded.`
       : null,
   ].filter((entry): entry is string => entry !== null);
 
@@ -514,41 +535,51 @@ export function ThreadDetailsTotals({
                   <T>Spend</T>
                 </span>
                 <span className="text-xl leading-tight font-semibold tracking-tight text-foreground tabular-nums">
-                  {cost ? formatUsd(cost.usd) : "…"}
+                  {combinedCost ? formatUsd(combinedCost.usd) : "…"}
                 </span>
+                {subagents.length > 0 && cost ? (
+                  <span className="text-2xs text-muted-foreground tabular-nums">
+                    {gt`This thread ${{ own: formatUsd(cost.usd) }} · subagents ${{ others: formatUsd(subagentUsd) }}`}
+                  </span>
+                ) : null}
               </div>
               <div className="flex flex-col items-end text-right tabular-nums">
                 <span className="text-xs leading-tight font-medium text-foreground/85">
-                  {compact.format(totals.totalTokens)}{" "}
+                  {compact.format(combined.totalTokens)}{" "}
                   <span className="font-normal text-muted-foreground">
                     <T>tokens</T>
                   </span>
                 </span>
                 <span className="text-2xs text-muted-foreground">
-                  {totals.turns === 1
-                    ? gt`${{ turns: totals.turns }} turn`
-                    : gt`${{ turns: totals.turns }} turns`}
+                  {combined.turns === 1
+                    ? gt`${{ turns: combined.turns }} turn`
+                    : gt`${{ turns: combined.turns }} turns`}
                 </span>
               </div>
             </div>
           </Hint>
 
-          {cost && cost.usd > 0 ? <SpendBar cost={cost} /> : null}
+          {cost && cost.usd > 0 ? (
+            <div className="flex flex-col gap-1.5">
+              {subagents.length > 0 ? <Label>{gt`This thread`}</Label> : null}
+              <SpendBar cost={cost} />
+            </div>
+          ) : null}
         </div>
 
         <CacheStatus totals={totals} />
 
-        {cost && cost.models.length > 0 ? (
+        {combinedCost && combinedCost.models.length > 0 ? (
           <div className="border-t border-border/50 pt-2.5">
             <Label>{gt`Models`}</Label>
             <div className="flex flex-col gap-2">
-              {cost.models.map((entry, index) => (
+              {combinedCost.models.map((entry, index) => (
                 <CostRow
                   key={entry.model}
                   name={shortModel(entry.model)}
                   detail={gt`${{ count: compact.format(entry.tokens) }} tok`}
                   usd={entry.usd}
-                  share={cost.usd > 0 ? (entry.usd / cost.usd) * 100 : 0}
+                  share={combinedCost.usd > 0 ? (entry.usd / combinedCost.usd) * 100 : 0}
                   tone={index === 0 ? "bg-foreground/75" : "bg-foreground/45"}
                 />
               ))}
@@ -557,10 +588,10 @@ export function ThreadDetailsTotals({
         ) : null}
 
         <AgentBreakdown
-          environmentId={environmentId}
-          threadId={threadId}
+          subagents={subagents}
           totals={totals}
           cost={cost}
+          totalUsd={combinedCost?.usd ?? 0}
           prices={prices}
         />
 

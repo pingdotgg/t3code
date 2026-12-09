@@ -113,6 +113,39 @@ function prefixRank(key: string): number {
   return rank === -1 ? FIRST_PARTY_PREFIXES.length : rank;
 }
 
+/** Adds two threads' totals, so a thread and its subagent threads read as one spend. */
+export function mergeTotals(a: ThreadTotals, b: ThreadTotals): ThreadTotals {
+  const byModel = new Map<string, ModelTokens>();
+  for (const source of [a.byModel, b.byModel]) {
+    for (const [model, tokens] of source) {
+      const entry = byModel.get(model) ?? {
+        inputTokens: 0,
+        cachedInputTokens: 0,
+        cacheCreationTokens: 0,
+        outputTokens: 0,
+      };
+      entry.inputTokens += tokens.inputTokens;
+      entry.cachedInputTokens += tokens.cachedInputTokens;
+      entry.cacheCreationTokens += tokens.cacheCreationTokens;
+      entry.outputTokens += tokens.outputTokens;
+      byModel.set(model, entry);
+    }
+  }
+  return {
+    inputTokens: a.inputTokens + b.inputTokens,
+    cachedInputTokens: a.cachedInputTokens + b.cachedInputTokens,
+    cacheCreationTokens: a.cacheCreationTokens + b.cacheCreationTokens,
+    outputTokens: a.outputTokens + b.outputTokens,
+    totalTokens: a.totalTokens + b.totalTokens,
+    turns: a.turns + b.turns,
+    byModel,
+    partial: a.partial || b.partial,
+    otherInputTokens: a.otherInputTokens + b.otherInputTokens,
+    otherOutputTokens: a.otherOutputTokens + b.otherOutputTokens,
+    cacheExpiresAt: a.cacheExpiresAt,
+  };
+}
+
 /** Reads LiteLLM's public price document, the same shape T3's server prices usage from. */
 export function parsePriceTable(document: unknown): PriceTable {
   const table = new Map<string, ModelPrice>();
