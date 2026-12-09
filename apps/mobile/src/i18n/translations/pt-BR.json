@@ -13996,5 +13996,8 @@
   "96033304cbb47f28": "Inserir tabela",
   "cca4495c3d0c09cc": "Inserir bloco expansível",
   "21a45b5d97927311": "O editor recuperou um rascunho anterior. Algumas alterações podem estar faltando.",
-  "1b3635fa293bdbbf": "O texto é longo demais. Encurte-o para continuar."
+  "1b3635fa293bdbbf": "O texto é longo demais. Encurte-o para continuar.",
+  "9cdcefccf14df974": [["group"], ", ", ["label"]],
+  "395eb82850013cc8": "Esta descrição contém conteúdo do Jira que este editor não pode preservar. Edite-a no Jira.",
+  "b2c0f3e7631946a4": "Carregando imagem…"
 }

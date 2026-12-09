@@ -14050,5 +14050,8 @@
   "96033304cbb47f28": "Tabelle einfügen",
   "cca4495c3d0c09cc": "Aufklappbaren Abschnitt einfügen",
   "21a45b5d97927311": "Der Editor hat einen früheren Entwurf wiederhergestellt. Einige Änderungen fehlen möglicherweise.",
-  "1b3635fa293bdbbf": "Dieser Text ist zu lang. Kürze ihn, um fortzufahren."
+  "1b3635fa293bdbbf": "Dieser Text ist zu lang. Kürze ihn, um fortzufahren.",
+  "9cdcefccf14df974": [["group"], ", ", ["label"]],
+  "395eb82850013cc8": "Diese Beschreibung enthält Jira-Inhalte, die dieser Editor nicht erhalten kann. Bearbeite sie in Jira.",
+  "b2c0f3e7631946a4": "Bild wird geladen …"
 }

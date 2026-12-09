@@ -13858,5 +13858,8 @@
   "96033304cbb47f28": "Infoga tabell",
   "cca4495c3d0c09cc": "Infoga expanderbart block",
   "21a45b5d97927311": "Redigeraren återställde ett tidigare utkast. Vissa ändringar kan saknas.",
-  "1b3635fa293bdbbf": "Texten är för lång. Korta ned den för att fortsätta."
+  "1b3635fa293bdbbf": "Texten är för lång. Korta ned den för att fortsätta.",
+  "9cdcefccf14df974": [["group"], ", ", ["label"]],
+  "395eb82850013cc8": "Beskrivningen innehåller Jira-innehåll som redigeraren inte kan bevara. Redigera den i Jira.",
+  "b2c0f3e7631946a4": "Läser in bild…"
 }

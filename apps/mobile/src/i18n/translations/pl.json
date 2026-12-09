@@ -15095,5 +15095,8 @@
   "96033304cbb47f28": "Wstaw tabelę",
   "cca4495c3d0c09cc": "Wstaw rozwijany blok",
   "21a45b5d97927311": "Edytor odzyskał wcześniejszą wersję roboczą. Niektórych zmian może brakować.",
-  "1b3635fa293bdbbf": "Ten tekst jest za długi. Skróć go, aby kontynuować."
+  "1b3635fa293bdbbf": "Ten tekst jest za długi. Skróć go, aby kontynuować.",
+  "9cdcefccf14df974": [["group"], ", ", ["label"]],
+  "395eb82850013cc8": "Ten opis zawiera treści Jira, których edytor nie może zachować. Edytuj opis w Jira.",
+  "b2c0f3e7631946a4": "Wczytywanie obrazu…"
 }

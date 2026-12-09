@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./issue-editor": "./src/issueEditor.ts",
+    "./issue-editor-web-view": "./src/issueEditorWebView.ts",
     "./read-aloud": "./src/readAloud.ts",
     "./navigation-entries": {
       "types": "./src/navigationEntries.ts",

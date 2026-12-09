@@ -3,6 +3,7 @@ import type { IssueComment, IssueEvent } from "@t3tools/contracts";
 import { mFallback } from "gt-i18n";
 
 import { issueStatus, issueTimeline } from "./issuePresentation.ts";
+import { issueRichBodyDocument } from "./issueRichBodyDocument.ts";
 
 const comment = (id: string, createdAt: string): IssueComment => ({
   id,
@@ -43,4 +44,50 @@ describe("issueStatus", () => {
       issueStatus({ category: "closed", name: "Not planned", closeReason: "not_planned" }).tone,
     ).toBe("muted");
   });
+});
+
+it("preserves Jira table spans and disclosure while keeping image requests on the issue RPC", () => {
+  const { source, attachments } = issueRichBodyDocument(
+    [
+      {
+        kind: "table",
+        rows: [
+          [
+            {
+              header: true,
+              colSpan: 2,
+              rowSpan: 1,
+              blocks: [
+                {
+                  kind: "expand",
+                  title: "Runbook <steps>",
+                  blocks: [
+                    {
+                      kind: "markdown",
+                      text: "**Check contact.** ![Tracker](https://outside.invalid/pixel)",
+                    },
+                    { kind: "image", attachmentId: "42", alt: "Diagram" },
+                  ],
+                },
+              ],
+            },
+          ],
+        ],
+      },
+    ],
+    {
+      details: "Details",
+      image: "Image",
+      loading: "Loading image…",
+      unavailable: "Image unavailable",
+    },
+    {},
+  );
+  expect(source.html).toContain(
+    '<th colspan="2" rowspan="1"><details><summary>Runbook &lt;steps&gt;</summary>',
+  );
+  expect(source.html).toContain("<strong>Check contact.</strong>");
+  expect(source.html).toContain('<figure data-attachment="42" data-alt="Diagram">');
+  expect(source.html).not.toContain("outside.invalid");
+  expect([...attachments]).toEqual(["42"]);
 });

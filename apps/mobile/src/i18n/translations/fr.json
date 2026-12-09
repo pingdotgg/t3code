@@ -14057,5 +14057,8 @@
   "96033304cbb47f28": "Insérer un tableau",
   "cca4495c3d0c09cc": "Insérer un bloc dépliable",
   "21a45b5d97927311": "L’éditeur a récupéré un brouillon antérieur. Certaines modifications peuvent manquer.",
-  "1b3635fa293bdbbf": "Ce texte est trop long. Raccourcissez-le pour continuer."
+  "1b3635fa293bdbbf": "Ce texte est trop long. Raccourcissez-le pour continuer.",
+  "9cdcefccf14df974": [["group"], ", ", ["label"]],
+  "395eb82850013cc8": "Cette description contient des éléments Jira que cet éditeur ne peut pas conserver. Modifiez-la dans Jira.",
+  "b2c0f3e7631946a4": "Chargement de l’image…"
 }

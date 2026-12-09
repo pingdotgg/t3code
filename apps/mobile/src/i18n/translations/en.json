@@ -13793,5 +13793,8 @@
   "96033304cbb47f28": "Insert table",
   "cca4495c3d0c09cc": "Insert expand block",
   "21a45b5d97927311": "The editor recovered an earlier draft. Some of your changes may be missing.",
-  "1b3635fa293bdbbf": "This text is too long. Shorten it to continue."
+  "1b3635fa293bdbbf": "This text is too long. Shorten it to continue.",
+  "9cdcefccf14df974": [["group"], ", ", ["label"]],
+  "395eb82850013cc8": "This description holds Jira content that this editor cannot keep. Edit it in Jira.",
+  "b2c0f3e7631946a4": "Loading image…"
 }
