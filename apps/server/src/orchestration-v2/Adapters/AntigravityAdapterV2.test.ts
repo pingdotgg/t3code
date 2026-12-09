@@ -2046,6 +2046,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   steering?: { readonly agentVersion: string; readonly holdsFirstPrompt: boolean },
   options?: {
     readonly profileDirectory?: string;
+    readonly discoverSkills?: AntigravityAdapterV2Options["discoverSkills"];
     readonly initialToolCalls?: ReadonlyArray<EffectAcpSchema.SessionUpdate>;
     readonly skipInitialReply?: boolean;
     readonly skipInitialUsage?: boolean;
@@ -2201,19 +2202,23 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     withProcess: (_stop, task) => task,
     defaultModel: Effect.undefined,
     ...(profileDirectory === undefined ? {} : { profileDirectory }),
+    ...(options?.discoverSkills === undefined ? {} : { discoverSkills: options.discoverSkills }),
   };
   const finalizeGate = options?.finalizeGate;
   const trailingTranscriptGate = options?.trailingTranscriptGate;
-  const baseFlavor =
-    options === undefined
-      ? undefined
-      : makeAntigravityAcpAdapterFlavor({
-          ...adapterOptions,
-          random: crypto,
-          fileSystem: yield* FileSystem.FileSystem,
-          path,
-          host: yield* ProviderHost.ProviderHost,
-        });
+  const needsFlavorOverrides =
+    options?.hasPendingReply !== undefined ||
+    finalizeGate !== undefined ||
+    trailingTranscriptGate !== undefined;
+  const baseFlavor = needsFlavorOverrides
+    ? makeAntigravityAcpAdapterFlavor({
+        ...adapterOptions,
+        random: crypto,
+        fileSystem: yield* FileSystem.FileSystem,
+        path,
+        host: yield* ProviderHost.ProviderHost,
+      })
+    : undefined;
   const adapter =
     baseFlavor === undefined
       ? yield* makeAntigravityAdapterV2(adapterOptions)
@@ -2826,10 +2831,32 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
   // and goes on under the new one. session/cancel would end its running commands and subagents.
   it.effect("steers a running prompt with the next one and leaves its work running", () =>
     Effect.gen(function* () {
-      const opened = yield* openSessionWithRunningCommand({}, undefined, {
-        agentVersion: "1.5.11",
-        holdsFirstPrompt: true,
-      });
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const skillDir = yield* fileSystem.makeTempDirectoryScoped();
+      const skillPath = path.join(skillDir, "ship", "SKILL.md");
+      yield* fileSystem.makeDirectory(path.dirname(skillPath), { recursive: true });
+      yield* fileSystem.writeFileString(skillPath, "Deploy with ./ship.sh.\n");
+      const opened = yield* openSessionWithRunningCommand(
+        {},
+        undefined,
+        {
+          agentVersion: "1.5.11",
+          holdsFirstPrompt: true,
+        },
+        {
+          discoverSkills: () =>
+            Effect.succeed([
+              {
+                name: "ship",
+                path: skillPath,
+                scope: "user",
+                enabled: true,
+                userInvocationOnly: true,
+              },
+            ]),
+        },
+      );
       const { session, providerThread, command, usage, send, startTurn, until } = opened;
       assert.isTrue(session.providerSession.capabilities.turns.supportsActiveSteering);
       yield* startTurn(1, false);
@@ -2857,7 +2884,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         providerTurnId,
         message: {
           messageId: MessageId.make("message-antigravity-steer"),
-          text: "Use opus subagents from now on",
+          text: "Use opus subagents from now on. $ship",
           attachments: [],
           createdBy: "user",
           creationSource: "web",
@@ -2866,7 +2893,10 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       assert.equal(opened.cancels(), 0, "a steer must not cancel the agent's work");
       assert.lengthOf(opened.prompts, 2);
       assert.deepEqual(opened.prompts[1]!.prompt, [
-        { type: "text", text: "Use opus subagents from now on" },
+        {
+          type: "text",
+          text: `Use opus subagents from now on. $ship\n\nThe user invoked these skills. Follow their instructions:\n\n<skill name="ship" path="${skillPath}">\nDeploy with ./ship.sh.\n</skill>`,
+        },
       ]);
       assert.isTrue(
         yield* Deferred.isDone(opened.prompts[0]!.released!),

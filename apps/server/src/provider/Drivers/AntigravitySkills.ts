@@ -304,12 +304,32 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     path,
     input.profileDirectory,
   );
-  const roots = [
-    { directory: configSkills, scope: "user" },
-    { directory: profileConfigSkills, scope: "user" },
+  const userRootPair = Effect.fnUntraced(function* (profileDir: string, userDir: string) {
+    const [resolvedProfile, resolvedUser] = yield* Effect.all([
+      readIfPresent(fileSystem.realPath(profileDir), profileDir),
+      readIfPresent(fileSystem.realPath(userDir), userDir),
+    ]);
+    if (resolvedProfile !== undefined && resolvedProfile === resolvedUser) {
+      return [{ directory: userDir, resolved: resolvedUser, scope: "user" }];
+    }
+    return [
+      ...(resolvedProfile === undefined
+        ? []
+        : [{ directory: profileDir, resolved: resolvedProfile, scope: "user" }]),
+      ...(resolvedUser === undefined
+        ? []
+        : [{ directory: userDir, resolved: resolvedUser, scope: "user" }]),
+    ];
+  });
+  const roots: ReadonlyArray<{
+    readonly directory: string;
+    readonly scope: string;
+    readonly resolved?: string;
+    readonly agentRoot?: boolean;
+  }> = [
+    ...(yield* userRootPair(profileConfigSkills, configSkills)),
     { directory: path.resolve(input.cwd, ".gemini", "skills"), scope: "project" },
-    { directory: cliSkills, scope: "user" },
-    { directory: profileCliSkills, scope: "user" },
+    ...(yield* userRootPair(profileCliSkills, cliSkills)),
     { directory: path.resolve(input.cwd, ".agents", "skills"), scope: "project", agentRoot: true },
     { directory: path.resolve(input.cwd, ".agent", "skills"), scope: "project", agentRoot: true },
   ];
@@ -452,11 +472,14 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
 
   const scannedRoots = new Set<string>();
   for (const root of roots) {
-    // Profile roots usually symlink to ~/.gemini; resolve first so one tree is not scanned twice.
-    const resolvedRoot = yield* readIfPresent(fileSystem.realPath(root.directory), root.directory);
-    if (resolvedRoot === undefined || scannedRoots.has(resolvedRoot)) continue;
-    scannedRoots.add(resolvedRoot);
-    yield* scanDirectory(root.directory, root.scope, root.agentRoot ? "agent-root" : "directory");
+    const mode = root.agentRoot ? "agent-root" : "directory";
+    const resolvedRoot =
+      root.resolved ?? (yield* readIfPresent(fileSystem.realPath(root.directory), root.directory));
+    // Include scan mode so a symlink between `.gemini/skills` and `.agents/skills` still runs both.
+    const rootKey = resolvedRoot === undefined ? undefined : `${mode}:${resolvedRoot}`;
+    if (rootKey === undefined || scannedRoots.has(rootKey)) continue;
+    scannedRoots.add(rootKey);
+    yield* scanDirectory(root.directory, root.scope, mode);
   }
 
   for (const config of [
