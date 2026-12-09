@@ -550,9 +550,10 @@ export function buildLocalDraftThread(
 }
 
 /**
- * The fallback a draft should move to when usage-limit resolution moves on: the selection it was
- * seeded with automatically (a listed fallback, or the previous resolution) is stale, while an
- * explicit pick or a carried selection that resolution never produced is left alone.
+ * The fallback a draft should move to when usage-limit resolution moves on: a selection the
+ * previous resolution produced is stale, while an explicit pick or a carried selection that
+ * resolution never produced is left alone. List membership is not provenance — a carried model
+ * that also appears in the fallback list stays carried.
  */
 export function resolveAutomaticDraftFallbackSync(input: {
   readonly draft:
@@ -563,7 +564,6 @@ export function resolveAutomaticDraftFallbackSync(input: {
     | null
     | undefined;
   readonly fallbackSelection: ModelSelection;
-  readonly fallbackSelections: ReadonlyArray<ModelSelection>;
   readonly previousResolutionSelection?: ModelSelection | null;
 }): ModelSelection | null {
   if (hasExplicitComposerModelSelection(input.draft)) return null;
@@ -576,10 +576,9 @@ export function resolveAutomaticDraftFallbackSync(input: {
     selection.instanceId === current.instanceId && selection.model === current.model;
   if (sameModel(input.fallbackSelection)) return null;
   const automatic =
-    input.fallbackSelections.some(sameModel) ||
-    (input.previousResolutionSelection !== null && input.previousResolutionSelection !== undefined
-      ? sameModel(input.previousResolutionSelection)
-      : false);
+    input.previousResolutionSelection !== null &&
+    input.previousResolutionSelection !== undefined &&
+    sameModel(input.previousResolutionSelection);
   return automatic ? input.fallbackSelection : null;
 }
 
