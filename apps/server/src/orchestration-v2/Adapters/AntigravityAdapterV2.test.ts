@@ -448,6 +448,60 @@ describe("AntigravityAdapterV2 profile MCP wait", () => {
   );
 });
 
+describe("AntigravityAdapterV2 profile MCP servers", () => {
+  it.effect("leaves out of the session a server the profile's mcp_config.json already loads", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const random = yield* SecureRandom.SecureRandom;
+      const profileDirectory = yield* fileSystem.makeTempDirectoryScoped();
+      yield* fileSystem.makeDirectory(path.join(profileDirectory, "config"));
+      yield* fileSystem.writeFileString(
+        path.join(profileDirectory, "config", "mcp_config.json"),
+        '{"mcpServers":{"echoes":{"command":"node","args":["echoes.mjs"]}}}',
+      );
+      const t3 = { name: "t3-code", command: "t3", args: [], env: [] };
+      const echoes = { name: "echoes", command: "node", args: ["echoes.mjs"], env: [] };
+      const other = { name: "other", command: "node", args: ["other.mjs"], env: [] };
+      const forwarded: Array<ReadonlyArray<string>> = [];
+      const flavor = makeAntigravityAcpAdapterFlavor({
+        instanceId: ProviderInstanceId.make("antigravity-profile-mcp-test"),
+        random,
+        fileSystem,
+        path,
+        host: undefined as never,
+        selfInvocation: undefined as never,
+        makeRuntime: (input) =>
+          Effect.sync(() => {
+            for (const list of [input.mcpServers, input.acpMcpServers, input.httpMcpServers]) {
+              forwarded.push((list ?? []).map((server) => server.name));
+            }
+            return {} as AcpSessionRuntime.AcpSessionRuntime["Service"];
+          }),
+        withProcess: (_stop, task) => task,
+        defaultModel: Effect.undefined,
+        profileDirectory,
+      });
+      yield* flavor.makeRuntime({
+        cwd: profileDirectory,
+        mcpServers: [t3, echoes, other],
+        acpMcpServers: [{ type: "acp", name: "t3-code", serverId: "t3-code" }, echoes, other],
+        httpMcpServers: [
+          { type: "http", name: "t3-code", url: "http://t3", headers: [] },
+          echoes,
+          other,
+        ],
+      } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
+      // agy keeps both copies of a same-named server and renames the second `echoes_<hash>`.
+      assert.deepEqual(forwarded, [
+        ["t3-code", "other"],
+        ["t3-code", "other"],
+        ["t3-code", "other"],
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+});
+
 describe("AntigravityAdapterV2 plugin MCP wait", () => {
   it.live("holds the first prompt until a profile plugin's MCP server is ready", () =>
     Effect.gen(function* () {
