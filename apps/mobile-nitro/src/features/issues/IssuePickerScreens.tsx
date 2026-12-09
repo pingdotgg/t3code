@@ -2,6 +2,7 @@ import {
   issueAssigneeHeld,
   issueAssigneesAfterPicks,
   issueLabelsAfterPicks,
+  retainedIssueLabels,
 } from "@t3tools/client-runtime/issue-selection";
 import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
 import { foldSearchText } from "@t3tools/shared/path";
@@ -47,16 +48,10 @@ export function IssueLabelsScreen() {
   const { detail, access, draft } = picker;
   const allowed = access?.labels === true;
   const applied = new Set(detail?.labels.map((label) => label.name));
-  const loaded = new Map(picker.candidates?.labels.map((label) => [label.name, label]));
-  for (const label of detail?.labels ?? []) {
-    if (!loaded.has(label.name)) loaded.set(label.name, { ...label, description: null });
-  }
-  for (const { item } of draft.values()) {
-    if (!loaded.has(item.name)) loaded.set(item.name, item);
-  }
   const search = useIssueLabelSearch({
     query,
-    labels: [...loaded.values()],
+    labels: picker.candidates?.labels ?? [],
+    retained: retainedIssueLabels(detail, draft),
     scopes: picker.candidates?.labelSearch === true ? [picker.target] : [],
     localOnlyLabelsTruncated:
       picker.candidates?.labelSearch === undefined && picker.candidates?.truncated === true,
@@ -82,7 +77,7 @@ export function IssueLabelsScreen() {
         selected: isSelected(draft, label.name, applied.has(label.name)),
       }))}
       allowed={allowed}
-      notice={blocked ?? (candidates.length > 0 ? error : null)}
+      notice={candidates.length > 0 && error ? error : blocked}
       pending={(picker.candidatesPending && picker.candidates === null) || search.pending}
       loadError={error}
       onRetry={search.error ? search.retry : picker.retry}

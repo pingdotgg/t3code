@@ -36,11 +36,9 @@ export function IssueFilterSearchScreen() {
   const unoffered = unofferedIssueFilters(filters, known);
   const search = useIssueLabelSearch({
     query: labels ? query : "",
-    labels: labels
-      ? [
-          ...unoffered.labels.map((name) => ({ name, description: null, color: null })),
-          ...known.labels,
-        ]
+    labels: labels ? known.labels : [],
+    retained: labels
+      ? unoffered.labels.map((name) => ({ name, description: null, color: null }))
       : [],
     scopes: labels ? known.labelSearch : [],
     localOnlyLabelsTruncated: known.localOnlyLabelsTruncated,

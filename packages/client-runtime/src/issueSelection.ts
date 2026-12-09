@@ -11,8 +11,21 @@ import { selectionChanges, type SelectionDraft } from "./pullRequestSelection.ts
 type Labelled = Pick<IssueDetail, "labels">;
 type Assigned = Pick<IssueDetail, "assignees">;
 
+export function retainedIssueLabels(
+  detail: Labelled | null,
+  draft: SelectionDraft<IssueLabelCandidate>,
+): ReadonlyArray<IssueLabelCandidate> {
+  const retained = new Map<string, IssueLabelCandidate>();
+  for (const label of detail?.labels ?? []) {
+    retained.set(label.name, { ...label, description: null });
+  }
+  for (const { item } of draft.values()) retained.set(item.name, item);
+  return [...retained.values()];
+}
+
 export function issueLabelSearchView(input: {
   readonly data: Pick<IssueCandidates, "labels" | "labelSearch" | "truncated"> | null;
+  readonly retained: ReadonlyArray<IssueLabelCandidate>;
   readonly query: string;
   readonly debouncedQuery: string;
   readonly search: {
@@ -32,10 +45,19 @@ export function issueLabelSearchView(input: {
   for (const label of results?.labels ?? []) {
     if (!candidates.has(label.name)) candidates.set(label.name, label);
   }
+  const retained = new Map<string, IssueLabelCandidate>();
+  // Adding a draft pick must not move its row out of the search results.
+  for (const label of matchingIssueLabels(input.retained, query)) {
+    if (!candidates.has(label.name)) retained.set(label.name, label);
+  }
+  const matches =
+    query === ""
+      ? [...retained.values(), ...candidates.values()]
+      : [...candidates.values(), ...retained.values()];
   return {
-    candidates: [...candidates.values()],
-    pending: searching && (!current || input.search.isPending) && candidates.size === 0,
-    error: current && candidates.size === 0 ? input.search.error : null,
+    candidates: matches,
+    pending: searching && (!current || input.search.isPending) && matches.length === 0,
+    error: current ? input.search.error : null,
     truncated: results?.truncated ?? input.data?.labelSearch ?? input.data?.truncated ?? false,
   };
 }

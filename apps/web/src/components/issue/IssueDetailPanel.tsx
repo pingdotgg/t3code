@@ -11,6 +11,7 @@ import {
   issuePicksFor,
   issueWriteAfterPicks,
   noIssuePicks,
+  retainedIssueLabels,
 } from "@t3tools/client-runtime/issue-selection";
 import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
 import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -152,7 +153,13 @@ function IssueLabelPicker({
         })
       : null,
   );
-  const view = issueLabelSearchView({ data: candidatesQuery.data, query, debouncedQuery, search });
+  const view = issueLabelSearchView({
+    data: candidatesQuery.data,
+    retained: retainedIssueLabels(detail, draft),
+    query,
+    debouncedQuery,
+    search,
+  });
   const update = useAtomCommand(issueEnvironment.update, { reportFailure: false });
   const applied = new Set(detail.labels.map((label) => label.name));
   const onOpenChange = (nextOpen: boolean) => {
@@ -198,7 +205,8 @@ function IssueLabelPicker({
       onQueryChange={setQuery}
       searchLabel={gt`Search labels`}
       isPending={(candidatesQuery.isPending && candidatesQuery.data === null) || view.pending}
-      error={candidatesQuery.data === null ? candidatesQuery.error : view.error}
+      error={view.error ?? candidatesQuery.error}
+      retry={{ label: gt`Retry`, onPress: view.error ? search.refresh : candidatesQuery.refresh }}
       candidates={view.candidates}
       emptyLabel={gt`This tracker has no labels.`}
       noMatchLabel={gt`No label matches that.`}

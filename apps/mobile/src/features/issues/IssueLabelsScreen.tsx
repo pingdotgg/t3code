@@ -7,6 +7,7 @@ import {
   issuePicksFor,
   issueWriteAfterPicks,
   noIssuePicks,
+  retainedIssueLabels,
 } from "@t3tools/client-runtime/issue-selection";
 import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
 import type { IssueLabelCandidate } from "@t3tools/contracts";
@@ -45,7 +46,6 @@ export function IssueLabelsScreen({ route }: StaticScreenProps<IssueParams>) {
           input: { ...target.input, labelQuery: hostQuery },
         }),
   );
-  const view = issueLabelSearchView({ data: result.data, query, debouncedQuery, search });
   // The atom carries a closed sheet's picks to the next one; this sheet's own live here.
   const [stored, setStored] = useAtom(issueLabelPicksFamily(issueParamsKey(route.params)));
   // Picks against an older read are dropped once, when the sheet opens.
@@ -59,7 +59,19 @@ export function IssueLabelsScreen({ route }: StaticScreenProps<IssueParams>) {
   const draft = current.draft;
   const allowed = access?.labels === true;
   const applied = new Set(detail?.labels.map((label) => label.name));
+  const view = issueLabelSearchView({
+    data: result.data,
+    retained: retainedIssueLabels(detail, draft),
+    query,
+    debouncedQuery,
+    search,
+  });
   const candidates = view.candidates;
+  const error = view.error ?? result.error;
+  const blocked =
+    detail && !allowed
+      ? (access?.blocked ?? gt`Changing labels needs triage access on this tracker.`)
+      : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- picks are sent when the sheet leaves the navigation stack, however it is dismissed
   useEffect(
     () =>
@@ -98,14 +110,10 @@ export function IssueLabelsScreen({ route }: StaticScreenProps<IssueParams>) {
         selected: isSelected(draft, label.name, applied.has(label.name)),
       }))}
       allowed={allowed}
-      notice={
-        detail && !allowed
-          ? (access?.blocked ?? gt`Changing labels needs triage access on this tracker.`)
-          : null
-      }
+      notice={candidates.length > 0 && error ? error : blocked}
       pending={(result.isPending && !result.data) || view.pending}
-      loadError={result.data ? view.error : result.error}
-      onRetry={hostQuery === null ? result.refresh : search.refresh}
+      loadError={error}
+      onRetry={view.error ? search.refresh : result.refresh}
       truncated={view.truncated}
       onToggle={(name) => {
         const label = candidates.find((entry) => entry.name === name);

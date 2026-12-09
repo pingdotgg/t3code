@@ -31,6 +31,7 @@ function labelSearchTargets(scopes: ReadonlyArray<IssueCandidatesTarget>, labelQ
 export function useIssueLabelSearch(input: {
   readonly query: string;
   readonly labels: ReadonlyArray<IssueLabelCandidate>;
+  readonly retained: ReadonlyArray<IssueLabelCandidate>;
   readonly scopes: ReadonlyArray<IssueCandidatesTarget>;
   readonly localOnlyLabelsTruncated: boolean;
 }) {
@@ -47,6 +48,7 @@ export function useIssueLabelSearch(input: {
   const remote = useAtomValue(mergedIssueCandidates.atom(targets));
   const view = issueLabelSearchView({
     data: { labels: input.labels, labelSearch: searchable, truncated: false },
+    retained: input.retained,
     query,
     debouncedQuery,
     search: {
@@ -63,7 +65,6 @@ export function useIssueLabelSearch(input: {
   });
   return {
     ...view,
-    error: remote.error,
     truncated:
       input.localOnlyLabelsTruncated ||
       (targets.length > 0 ? view.truncated : input.scopes.length > 0),

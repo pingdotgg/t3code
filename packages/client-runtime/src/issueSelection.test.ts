@@ -4,10 +4,12 @@ import {
   issueAssigneeSearchView,
   issueAssigneesAfterPicks,
   issueLabelsAfterPicks,
+  issueLabelSearchView,
   issuePicksFor,
   issueWriteAfterPicks,
   matchingIssueLabels,
   noIssuePicks,
+  retainedIssueLabels,
   type IssuePicks,
 } from "./issueSelection.ts";
 import { emptySelection, toggleSelection } from "./pullRequestSelection.ts";
@@ -97,5 +99,64 @@ describe("issue picker picks", () => {
     expect(names("experience")).toEqual(["ux"]);
     expect(names("ux exp")).toEqual(["ux"]);
     expect(names("  ")).toEqual(["Priorité", "ux", "bug"]);
+  });
+});
+
+describe("Jira label search", () => {
+  const local = { ...label("cs-local"), description: "Loaded label" };
+  const billing = label("cs-billing");
+  const support = label("cs-support");
+  const data = { labels: [local], labelSearch: true, truncated: true };
+  const query = "cs-";
+
+  it("keeps a remote pick in place and retains it when the query is cleared", () => {
+    const detail = { labels: [label("applied-outside-the-catalogue")] };
+    const search = {
+      data: { labels: [label(local.name), billing, support], truncated: false },
+      isPending: false,
+      error: null,
+    };
+    const draft = toggleSelection(emptySelection<typeof support>(), support.name, support, false);
+    const retained = retainedIssueLabels(detail, draft);
+    const searching = issueLabelSearchView({
+      data,
+      retained,
+      query,
+      debouncedQuery: query,
+      search,
+    });
+    expect(searching.candidates).toEqual([local, billing, support]);
+
+    const cleared = issueLabelSearchView({
+      data,
+      retained,
+      query: "",
+      debouncedQuery: query,
+      search,
+    });
+    expect(cleared.candidates).toEqual([label("applied-outside-the-catalogue"), support, local]);
+  });
+
+  it("reports the current remote error alongside local matches and discards an old error", () => {
+    const search = { data: null, isPending: false, error: "Jira could not be reached." };
+    const current = issueLabelSearchView({
+      data,
+      retained: [],
+      query,
+      debouncedQuery: query,
+      search,
+    });
+    expect(current.candidates).toEqual([local]);
+    expect(current.error).toBe(search.error);
+
+    const stale = issueLabelSearchView({
+      data,
+      retained: [],
+      query,
+      debouncedQuery: "cs-b",
+      search,
+    });
+    expect(stale.candidates).toEqual([local]);
+    expect(stale.error).toBeNull();
   });
 });
