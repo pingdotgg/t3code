@@ -86,7 +86,7 @@ describe("mobile DPoP", () => {
       });
 
       // The proof's `iat` comes from the TestClock, which starts at 0.
-      expect(
+      const result = yield* Effect.promise(() =>
         verifyDpopProof({
           proof,
           method: "GET",
@@ -94,7 +94,8 @@ describe("mobile DPoP", () => {
           nowEpochSeconds: 0,
           expectedAccessToken: "access-token",
         }),
-      ).toMatchObject({ ok: true });
+      );
+      expect(result).toMatchObject({ ok: true });
     }).pipe(Effect.provide(Dpop.layer)),
   );
 });

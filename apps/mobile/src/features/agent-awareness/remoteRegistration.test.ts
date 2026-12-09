@@ -509,7 +509,7 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       if (!dpop) {
         throw new Error("Missing DPoP header.");
       }
-      expect(
+      const result = yield* Effect.promise(() =>
         verifyDpopProof({
           proof: dpop,
           method: "POST",
@@ -517,7 +517,8 @@ describe("makeRelayDeviceRegistrationRequest", () => {
           expectedAccessToken: "relay-dpop-token",
           nowEpochSeconds: proofIat(dpop),
         }),
-      ).toMatchObject({ ok: true });
+      );
+      expect(result).toMatchObject({ ok: true });
       expect(getAgentAwarenessRegistrationStatus()).toBe("registered");
     }).pipe(Effect.provide(layerRelayTest));
   });

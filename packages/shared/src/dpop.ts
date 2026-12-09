@@ -72,8 +72,8 @@ export type DpopVerificationResult =
       readonly reason: string;
     };
 
-function base64UrlToBytes(value: string): Uint8Array {
-  return Result.getOrThrow(Base64Url.decode(value));
+function base64UrlToBytes(value: string) {
+  return new Uint8Array(Result.getOrThrow(Base64Url.decode(value)));
 }
 
 function decodeBase64UrlDpopJwtHeader(value: string) {
@@ -106,14 +106,12 @@ export function computeDpopAccessTokenHash(accessToken: string): string {
   return Base64Url.encode(sha256(new TextEncoder().encode(accessToken)));
 }
 
-// WebCrypto runs natively in every runtime the relay and server ship to (workerd, Node,
-// browsers) and uses the same raw P1363 r‖s signature encoding as JWS, so no conversion is
-// needed. Measured against the pure-JS implementation this replaces: about 0.2 ms per
-// import-and-verify instead of 2.9 ms, roughly fifteen times less CPU per proof.
+// Native WebCrypto in workerd, Node and browsers; pure-JS P-256 cost ~15x the CPU per proof.
+// WebCrypto ECDSA takes the same raw r‖s (P1363) signature JWS uses, so no conversion.
 async function verifyEcdsaP256Signature(
   jwk: DpopPublicJwkType,
-  signature: Uint8Array,
-  signingInput: Uint8Array,
+  signature: Uint8Array<ArrayBuffer>,
+  signingInput: Uint8Array<ArrayBuffer>,
 ): Promise<boolean> {
   const key = await crypto.subtle.importKey(
     "jwk",
@@ -122,12 +120,7 @@ async function verifyEcdsaP256Signature(
     false,
     ["verify"],
   );
-  return crypto.subtle.verify(
-    { name: "ECDSA", hash: "SHA-256" },
-    key,
-    signature as unknown as ArrayBuffer,
-    signingInput as unknown as ArrayBuffer,
-  );
+  return crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, signature, signingInput);
 }
 
 export async function verifyDpopProof(input: {
