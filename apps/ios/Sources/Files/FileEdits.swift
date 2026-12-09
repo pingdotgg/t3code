@@ -22,8 +22,8 @@ actor FileEdits {
         if let saved = UserDefaults.standard.dictionary(forKey: "fileReplacement/" + machine) as? [String: Bool] {
             return saved
         }
-        // Earlier versions stored only explicit protection. An unset checkout
-        // still requires a grant for this specific file on every save.
+        // Earlier versions stored only explicit protection. Keep those folders
+        // on copies only when the default becomes a checked save.
         let protected = UserDefaults.standard.stringArray(forKey: "copyOnly/" + machine) ?? []
         return Dictionary(uniqueKeysWithValues: Set(protected).map { ($0, false) })
     }
