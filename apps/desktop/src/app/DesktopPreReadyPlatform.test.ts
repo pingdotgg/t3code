@@ -132,7 +132,7 @@ describe("DesktopPreReadyPlatform", () => {
           "Exec=/xdg/app.refresh-agents.desktop/open-url %U",
         );
         assert.include(identity.handler ?? "", "app='/Applications/current.AppImage'");
-        assert.include(identity.desktopEntry ?? "", "Name=T3 Code (Beta)");
+        assert.include(identity.desktopEntry ?? "", "Name=Refresh");
         assert.include(identity.desktopEntry ?? "", "MimeType=x-scheme-handler/refresh;");
         assert.include(
           identity.desktopEntry ?? "",

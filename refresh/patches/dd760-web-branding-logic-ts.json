@@ -1,0 +1,7 @@
+{
+  "id": "dd760-web-branding-logic-ts",
+  "upstreamPath": "apps/web/src/branding.logic.ts",
+  "summary": "Show the bare product name except in development, which adds (Dev).",
+  "reason": "Refresh ships under its own product name; upstream hard-codes T3 Code with Beta/Nightly stage labels.",
+  "exitCondition": "Remove when upstream derives the product name from distribution branding."
+}

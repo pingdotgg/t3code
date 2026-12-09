@@ -4,11 +4,7 @@ export function formatAppDisplayName(input: {
   readonly baseName: string;
   readonly stageLabel: string;
 }): string {
-  if (input.stageLabel.trim().toLowerCase() === "latest") {
-    return input.baseName;
-  }
-
-  return `${input.baseName} (${input.stageLabel})`;
+  return input.stageLabel === "Dev" ? `${input.baseName} (Dev)` : input.baseName;
 }
 
 export function resolveHostedAppChannelLabel(channel: string | null | undefined): string | null {

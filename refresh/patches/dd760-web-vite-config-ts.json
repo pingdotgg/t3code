@@ -1,0 +1,7 @@
+{
+  "id": "dd760-web-vite-config-ts",
+  "upstreamPath": "apps/web/vite.config.ts",
+  "summary": "Stamp Refresh into index.html's title.",
+  "reason": "Refresh ships under its own product name; upstream hard-codes T3 Code with Beta/Nightly stage labels.",
+  "exitCondition": "Remove when upstream derives the product name from distribution branding."
+}

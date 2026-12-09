@@ -1,0 +1,7 @@
+{
+  "id": "dd760-web-index-html",
+  "upstreamPath": "apps/web/index.html",
+  "summary": "Use Refresh in the boot title and splash screen labels.",
+  "reason": "Refresh ships under its own product name; upstream hard-codes T3 Code with Beta/Nightly stage labels.",
+  "exitCondition": "Remove when upstream derives the product name from distribution branding."
+}

@@ -1,0 +1,7 @@
+{
+  "id": "dd760-desktop-app-desktopappidentity-ts",
+  "upstreamPath": "apps/desktop/src/app/DesktopAppIdentity.ts",
+  "summary": "Name the Electron app Refresh (Refresh Dev in development) without a stage label.",
+  "reason": "Refresh ships under its own product name; upstream hard-codes T3 Code with Beta/Nightly stage labels.",
+  "exitCondition": "Remove when upstream derives the product name from distribution branding."
+}

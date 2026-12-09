@@ -1,0 +1,7 @@
+{
+  "id": "dd760-desktop-i18n-translations-de-json",
+  "upstreamPath": "apps/desktop/src/i18n/translations/de.json",
+  "summary": "Regenerate update dialog strings with Refresh in place of T3 Code.",
+  "reason": "Refresh ships under its own product name; upstream hard-codes T3 Code with Beta/Nightly stage labels.",
+  "exitCondition": "Remove when upstream derives the product name from distribution branding."
+}
