@@ -326,6 +326,8 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
         // The cover's clock shares this bar. Two trailing buttons displace
         // both the thread title and the machine name.
         let cover = workspace?.hasHinge == true && (view.window?.bounds.width ?? view.bounds.width) < 600
+        // The window can reach the cover before the columns decide which pane stays visible.
+        if cover && (navigationController?.parent as? ChatColumns)?.isSideBySide == true { return }
         if cover != (navigationItem.titleMenuProvider != nil) {
             if cover {
                 navigationItem.titleMenuProvider = { [weak self] _ in

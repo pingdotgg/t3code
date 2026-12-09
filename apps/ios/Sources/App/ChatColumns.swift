@@ -9,6 +9,7 @@ final class ChatColumns: UIViewController, UIGestureRecognizerDelegate {
     private let pane: UIViewController
     private var width: CGFloat?
     private var prefersChat = false
+    var isSideBySide: Bool { width != nil }
     var hiddenTool: WorkspaceAction? {
         guard width == nil, main.parent === self, main.viewIfLoaded?.isHidden == false else { return nil }
         return (inspector as? ThreadTools)?.selected
