@@ -13,6 +13,13 @@ describe("resolveWebLocaleSelection", () => {
     });
   });
 
+  it("matches a Vietnamese system language to the Vietnamese catalog", () => {
+    expect(resolveWebLocaleSelection("system", ["vi-VN", "en-US"])).toEqual({
+      catalogLocale: "vi",
+      formattingLocale: "vi-VN",
+    });
+  });
+
   it("system follows the desktop OS languages over the pinned browser list", () => {
     const pinned = ["en-US", "fr-FR", "fr"];
     expect(resolveWebLocaleSelection("system", pinned, ["fr-FR", "fr"])).toEqual({
