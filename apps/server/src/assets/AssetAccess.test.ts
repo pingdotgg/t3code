@@ -36,7 +36,13 @@ import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { assetFileResponse, layerAssetRoute } from "../http.ts";
-import { ASSET_ROUTE_PREFIX, issueAssetUrl, readMcpAppHtml, resolveAsset } from "./AssetAccess.ts";
+import {
+  ASSET_ROUTE_PREFIX,
+  assetTokenSessionId,
+  issueAssetUrl,
+  readMcpAppHtml,
+  resolveAsset,
+} from "./AssetAccess.ts";
 import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
@@ -211,6 +217,38 @@ describe("AssetAccess", () => {
         resource: { ...resource, itemId: oversizedScreenshotItem.id },
       }).pipe(Effect.flip);
       expect(oversized._tag).toBe("AssetWorkspaceAssetNotFoundError");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("resolves a link bound to a proxy session only for that session", () =>
+    Effect.gen(function* () {
+      const result = yield* issueAssetUrl({
+        resource: {
+          _tag: "tool-output-image",
+          threadId: screenshotItem.threadId,
+          itemId: screenshotItem.id,
+          index: 0,
+        },
+        boundSessionId: "session-alice",
+      });
+      const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+      const separator = suffix.indexOf("/");
+      const token = suffix.slice(0, separator);
+      const fileName = suffix.slice(separator + 1);
+      expect(assetTokenSessionId(token)).toBe("session-alice");
+      expect(yield* resolveAsset(token, fileName, "session-alice")).toMatchObject({
+        kind: "bytes",
+      });
+      // Not without the session the caller admitted, and not for another one.
+      expect(yield* resolveAsset(token, fileName)).toBeNull();
+      expect(yield* resolveAsset(token, fileName, "session-bob")).toBeNull();
+      // Cutting the session off, or swapping it, breaks the signature: no unbound link is left.
+      const [payload, signature] = token.split(".");
+      expect(yield* resolveAsset(`${payload}.${signature}`, fileName)).toBeNull();
+      expect(
+        yield* resolveAsset(`${payload}.${signature}.session-bob`, fileName, "session-bob"),
+      ).toBeNull();
+      expect(yield* resolveAsset(`${payload}.${signature}.`, fileName)).toBeNull();
     }).pipe(Effect.provide(layerTest)),
   );
 

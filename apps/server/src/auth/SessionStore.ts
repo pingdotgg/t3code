@@ -538,6 +538,10 @@ export class SessionStore extends Context.Service<
     readonly liveProxyBinding: (
       sessionId: AuthSessionId,
     ) => Effect.Effect<Option.Option<ProxySessionBinding>>;
+    /** A session's proxy binding whatever state it is in, or none when it is not a proxy session. */
+    readonly proxyBindingOf: (
+      sessionId: AuthSessionId,
+    ) => Effect.Effect<Option.Option<ProxySessionBinding>, SessionCredentialInternalError>;
     readonly proofKeyThumbprintOf: (
       sessionId: AuthSessionId,
     ) => Effect.Effect<Option.Option<string>, SessionCredentialInternalError>;
@@ -1171,10 +1175,19 @@ const make = Effect.gen(function* () {
         return yield* new SessionProxyBindingMismatchError({ sessionId: claims.sid });
       }
       yield* input.consumeProof;
+      // Verifying the gateway's sign-in can take seconds, so a proxy lease is timed from here:
+      // the resume deadline must still hold when the lease is written.
+      const leaseFrom = principal === undefined ? now : yield* DateTime.now;
+      if (principal !== undefined && DateTime.isLessThanOrEqualTo(row.value.expiresAt, leaseFrom)) {
+        return yield* new ProxySessionEndedError({
+          sessionId: claims.sid,
+          reason: "resume_deadline",
+        });
+      }
       const expiresAt =
         principal === undefined
           ? DateTime.add(now, { milliseconds: Duration.toMillis(input.ttl) })
-          : proxyLeaseUntil(now, principal.expiresAt, row.value.expiresAt);
+          : proxyLeaseUntil(leaseFrom, principal.expiresAt, row.value.expiresAt);
       const extended = yield* (
         principal === undefined
           ? authSessions.extend({
@@ -1185,7 +1198,11 @@ const make = Effect.gen(function* () {
               now,
             })
           : // Only the lease moves. The resume deadline stays where issuance put it.
-            authSessions.extendProxyLease({ sessionId: claims.sid, leaseUntil: expiresAt, now })
+            authSessions.extendProxyLease({
+              sessionId: claims.sid,
+              leaseUntil: expiresAt,
+              now: leaseFrom,
+            })
       ).pipe(
         Effect.mapError(
           (cause) => new SessionCredentialIssueError({ sessionId: claims.sid, cause }),
@@ -1461,6 +1478,22 @@ const make = Effect.gen(function* () {
     return stale.length;
   });
 
+  const proxyBindingOf: SessionStore["Service"]["proxyBindingOf"] = (sessionId) =>
+    authSessions.getById({ sessionId }).pipe(
+      Effect.map(
+        Option.flatMap((row) =>
+          row.proxy === null
+            ? Option.none<ProxySessionBinding>()
+            : Option.some<ProxySessionBinding>({
+                principalId: row.proxy.principalId,
+                policyFingerprint: row.proxy.policyFingerprint,
+              }),
+        ),
+      ),
+      Effect.mapError((cause) => new SessionCredentialVerificationError({ sessionId, cause })),
+      Effect.withSpan("SessionStore.proxyBindingOf"),
+    );
+
   const liveProxyBinding: SessionStore["Service"]["liveProxyBinding"] = Effect.fn(
     "SessionStore.liveProxyBinding",
   )(
@@ -1516,12 +1549,15 @@ const make = Effect.gen(function* () {
           );
         // Revoking any session the socket has used closes it. Events only wake this loop
         // and the rows decide: revocations are written before they are published, and
-        // clientRemoved also reports an expired session losing its last socket.
+        // clientRemoved also reports an expired session losing its last socket. An upsert
+        // wakes it too: a renewal can move a proxy lease earlier than the one being waited on.
         const chain = [sessionId];
-        const nextRemoval = Effect.gen(function* () {
+        const nextChange = Effect.gen(function* () {
           while (true) {
             const change = yield* PubSub.take(subscription);
-            if (change.type === "clientRemoved" && chain.includes(change.sessionId)) return;
+            const changed =
+              change.type === "clientRemoved" ? change.sessionId : change.clientSession.sessionId;
+            if (chain.includes(changed)) return;
           }
         });
         let current = original.value;
@@ -1534,7 +1570,7 @@ const make = Effect.gen(function* () {
           const now = yield* DateTime.now;
           const remaining = accessDeadline(current).epochMilliseconds - now.epochMilliseconds;
           if (remaining > 0) {
-            yield* Effect.raceFirst(nextRemoval, Effect.sleep(Duration.millis(remaining)));
+            yield* Effect.raceFirst(nextChange, Effect.sleep(Duration.millis(remaining)));
             continue;
           }
           // A renewal can land between the read above and the clock sample.
@@ -1586,6 +1622,7 @@ const make = Effect.gen(function* () {
     revokeAllExcept,
     revokeProxySessionsUnless,
     liveProxyBinding,
+    proxyBindingOf,
     proofKeyThumbprintOf,
     revokeByProofKey,
     markConnected,

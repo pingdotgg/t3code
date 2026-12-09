@@ -151,7 +151,9 @@ A session lasts five minutes at a time and renews while the gateway still signs 
 - Turns off pairing links, T3 Connect, guest links, webhook tasks, outside-agent sign-in, and tokens from `t3 auth session issue`. On the next start it revokes every session and pairing link that did not come through sign-in.
 - Stops `t3` commands that talk to the running server. To recover, stop the service, fix the policy, and start it again.
 
-Restrict network access to the gateway and have it replace any identity and forwarded-origin headers a client sends. A standalone host without a policy file can keep the same `proxySignIn` object in its own JSON file and name it in `T3CODE_PROXY_CONFIG`. Setting it in both places stops startup. Run `t3 policy check <file>` before deploying, and `t3 policy show` to see what is in effect.
+Restrict network access to the gateway and have it replace any identity and forwarded-origin headers a client sends. Run `t3 policy check <file>` on a policy file before deploying it, and `t3 policy show` to see what is in effect.
+
+A standalone host without a policy file can keep the same `proxySignIn` object in its own JSON file and name it in `T3CODE_PROXY_CONFIG`. Setting it in both places stops startup. That file is not a policy file, so `t3 policy check` does not read it: validate it with `T3CODE_PROXY_CONFIG=<file> t3 policy show`.
 
 ### Other capabilities
 

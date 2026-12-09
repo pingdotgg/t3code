@@ -54,11 +54,11 @@ person; this server decides whether they may use this machine.
 - **The identity is checked on every request.** A proxy session works only while the request
   carries the gateway's assertion for the same person, socket upgrades and asset links included.
   The session row is not enough on its own: a stolen token off the gateway's path is useless.
-- **Two clocks.** The lease (five minutes, never past the assertion's expiry) bounds use between
-  verifications and is the only thing renewal moves. The resume deadline (twelve hours from
-  issuance) is the session row's `expiresAt` and never moves. An open socket sees no further
-  requests, so `SessionStore.awaitInvalidation` ends it at the lease; it never follows a newer
-  session for the same device key, which may belong to someone else.
+- **Two clocks.** The lease bounds use between verifications of the gateway's sign-in, never
+  outlasts the assertion it came from, and is the only thing renewal moves, earlier as well as
+  later. The resume deadline is fixed at issuance. An open socket sees no further requests, so
+  it ends with the lease, and it never follows a newer session for the same device key, which
+  may belong to someone else.
 - **Assertions are parsed here, not by a JWT library.** A load balancer pads its base64url
   segments and signs the padded text, which Effect's `jose` (and most parsers) reject. The
   signature check itself still goes through Effect's `Signature` service.

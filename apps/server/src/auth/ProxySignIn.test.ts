@@ -57,6 +57,15 @@ const restart = (gateway: Gateway, policy: ManagedPolicyDocument | undefined) =>
     ),
   );
 
+/** Alice and Bob with the same grant, so only who they are tells their sessions apart. */
+const sameGrantPolicy = (gateway: Gateway) =>
+  proxySignInPolicy(gateway, {
+    assignments: [
+      { sub: "alice", grant: "standard" },
+      { sub: "bob", grant: "standard" },
+    ],
+  });
+
 type Auth = EnvironmentAuth.EnvironmentAuth["Service"];
 type DpopKey = ReturnType<typeof makeDpopKey>;
 
@@ -386,7 +395,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("proxy sign-in", 
               Effect.andThen(Deferred.succeed(ended, undefined)),
               Effect.forkScoped({ startImmediately: true }),
             );
-          return Deferred.isDone(ended);
+          // Awaited where a stream must have ended, so no assertion races the watcher.
+          return ended;
         });
 
         const renewedSession = yield* signIn(auth, gateway, key, "alice");
@@ -395,18 +405,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("proxy sign-in", 
         const renewed = yield* renew(auth, gateway, key, renewedSession.access_token, "alice");
         // Past the first lease: the renewal carried the stream.
         yield* TestClock.adjust("2 minutes");
-        assert.isFalse(yield* renewedEnded);
+        assert.isFalse(yield* Deferred.isDone(renewedEnded));
 
         // A newer session for the same device key is no successor: it may be someone else's.
         const other = yield* signIn(auth, gateway, key, "bob");
         const otherEnded = yield* watch(other.sessionId);
         yield* TestClock.adjust("181 seconds");
-        assert.isTrue(yield* renewedEnded);
-        assert.isFalse(yield* otherEnded);
+        yield* Deferred.await(renewedEnded);
+        assert.isFalse(yield* Deferred.isDone(otherEnded));
 
         // A revoke ends the stream at once and beats a renewal that follows it.
         yield* auth.revokeSession(other.sessionId);
-        assert.isTrue(yield* otherEnded);
+        yield* Deferred.await(otherEnded);
         assert.strictEqual(
           yield* refusal(renew(auth, gateway, key, other.access_token, "bob")),
           "session_ended",
@@ -415,9 +425,41 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("proxy sign-in", 
           yield* refusal(renew(auth, gateway, key, renewed.access_token, "bob")),
           "proxy_access_denied",
         );
-      }).pipe(Effect.scoped, Effect.provide(layerAuth(gateway, proxySignInPolicy(gateway))));
+
+        // A renewal can also shorten the lease, when the gateway's word now runs out sooner.
+        // The stream ends at the new deadline, not the one it was first waiting on.
+        const shortened = yield* signIn(auth, gateway, key, "alice");
+        const shortenedEnded = yield* watch(shortened.sessionId);
+        yield* TestClock.adjust("1 minute");
+        yield* renew(auth, gateway, key, shortened.access_token, "alice", 60);
+        yield* TestClock.adjust("61 seconds");
+        yield* Deferred.await(shortenedEnded);
+      }).pipe(Effect.scoped, Effect.provide(layerAuth(gateway, sameGrantPolicy(gateway))));
     },
   );
+
+  it.effect("revokes one proxy session and not the device's others, even past its lease", () => {
+    const gateway = makeGateway("aws-alb");
+    return Effect.gen(function* () {
+      const auth = yield* EnvironmentAuth.EnvironmentAuth;
+      const sessions = yield* SessionStore.SessionStore;
+      const key = makeDpopKey();
+      const admin = yield* auth.issueSession();
+      // The same device signs in twice. The first session's lease then lapses unrenewed.
+      const lapsed = yield* signIn(auth, gateway, key, "alice");
+      yield* TestClock.adjust("6 minutes");
+      const current = yield* signIn(auth, gateway, key, "bob");
+
+      assert.isTrue(yield* auth.revokeClientSession(admin.sessionId, lapsed.sessionId));
+      const live = (yield* sessions.listActive()).map((session) => session.sessionId);
+      assert.notInclude(live, lapsed.sessionId);
+      assert.include(live, current.sessionId);
+      assert.strictEqual(
+        (yield* use(auth, gateway, key, current.access_token, "bob")).sessionId,
+        current.sessionId,
+      );
+    }).pipe(Effect.provide(layerAuth(gateway, proxySignInPolicy(gateway))));
+  });
 
   it.effect("accepts nothing but proxy sessions once sign-in is required", () => {
     const gateway = makeGateway("aws-alb");
@@ -515,10 +557,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("proxy sign-in", 
       // A session issued while a token was still live in optional mode gets no further either.
       const stillOptional = yield* restart(gateway, optional);
       const late = yield* stillOptional.issueSession();
-      const again = yield* restart(gateway, required);
+      // Shown to the server already running in required mode, which never revoked it: the
+      // refusal is the gate on every request, not the cleanup at startup.
       assert.strictEqual(
         yield* refusal(
-          again.authenticateHttpRequest(
+          auth.authenticateHttpRequest(
             request({
               method: "GET",
               path: "/api/projects",
@@ -526,7 +569,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("proxy sign-in", 
             }),
           ),
         ),
-        "ServerAuthInvalidCredentialError",
+        "proxy_required",
       );
     }).pipe(Effect.provide(layerAuth(gateway, optional)));
   });

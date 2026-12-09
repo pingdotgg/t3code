@@ -137,6 +137,11 @@ interface Provider {
    * is why no stock JWT parser reads its assertions; every other provider sends them bare.
    */
   readonly paddedSegments: boolean;
+  /**
+   * Whether `iss` and `exp` may come from the signed protected header. A load balancer puts
+   * them there and fills the payload with the identity provider's user claims.
+   */
+  readonly timesInHeader: boolean;
   readonly audience: string | undefined;
   /** Whether the protected header names this deployment, checked before any key is fetched. */
   readonly acceptsHeader: (header: ProtectedHeader) => boolean;
@@ -145,9 +150,10 @@ interface Provider {
 }
 
 const AssertionClaims = Schema.Struct({
-  iss: Schema.String,
+  // Required of every provider but a load balancer, which may carry them in its header instead.
+  iss: Schema.optionalKey(Schema.String),
   sub: Schema.String,
-  exp: Schema.Number,
+  exp: Schema.optionalKey(Schema.Number),
   aud: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
   nbf: Schema.optionalKey(Schema.Number),
   iat: Schema.optionalKey(Schema.Number),
@@ -158,6 +164,10 @@ const decodeAssertionClaims = Schema.decodeUnknownOption(Schema.fromJsonString(A
 const decodeProtectedHeader = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
 );
+
+// AWS documents a load balancer's header expiry in quotes, so digits in a string count too.
+const epochSeconds = (value: unknown): unknown =>
+  typeof value === "string" && /^\d{1,12}$/.test(value) ? Number(value) : value;
 
 const decodeSegment = (segment: string, padded: boolean): Uint8Array | undefined => {
   const bare = padded ? segment.replace(/={1,2}$/, "") : segment;
@@ -265,14 +275,18 @@ const makeProvider = (
 ): Provider => {
   switch (settings.kind) {
     case "aws-alb": {
-      // arn:<partition>:elasticloadbalancing:<region>:...; the policy schema checked its shape.
+      // arn:<partition>:elasticloadbalancing:<region>:...; the policy schema checked its shape
+      // and admits only the partitions whose key endpoints AWS documents.
       const [, partition, , region] = settings.albArn.split(":");
-      const domain = partition === "aws-cn" ? "amazonaws.com.cn" : "amazonaws.com";
-      const endpoint = `https://public-keys.auth.elb.${region}.${domain}`;
+      const endpoint =
+        partition === "aws-us-gov"
+          ? `https://s3-${region}.amazonaws.com/aws-elb-public-keys-prod-${region}`
+          : `https://public-keys.auth.elb.${region}.amazonaws.com`;
       return {
         header: "x-amzn-oidc-data",
         algorithm: "ES256",
         paddedSegments: true,
+        timesInHeader: true,
         audience: undefined,
         // The load balancer names itself, its identity provider and the app client in the header.
         acceptsHeader: (header) =>
@@ -292,6 +306,7 @@ const makeProvider = (
         header: "cf-access-jwt-assertion",
         algorithm: "RS256",
         paddedSegments: false,
+        timesInHeader: false,
         audience: settings.audience,
         acceptsHeader: () => true,
         fetchKeys: () => fetchKeySet(get, url, "RS256"),
@@ -303,6 +318,7 @@ const makeProvider = (
         header: "x-goog-iap-jwt-assertion",
         algorithm: "ES256",
         paddedSegments: false,
+        timesInHeader: false,
         audience: settings.audience,
         acceptsHeader: () => true,
         fetchKeys: () =>
@@ -359,7 +375,11 @@ const makeKeyCache = Effect.fnUntraced(function* (provider: Provider) {
     for (const key of fetched.keys) {
       if (key.kid !== undefined) keys.set(key.kid, { key, freshUntil });
     }
-    return fresh(kid, now) ?? (yield* new ProxyIdentityDeniedError({ reason: "unknown_key" }));
+    // Straight from the answer: one the endpoint marks uncacheable is still good for this request.
+    return (
+      fetched.keys.find((key) => key.kid === kid) ??
+      (yield* new ProxyIdentityDeniedError({ reason: "unknown_key" }))
+    );
   });
 
   return Effect.fnUntraced(function* (kid: string) {
@@ -468,18 +488,29 @@ const make = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
       const audiences = typeof claims.aud === "string" ? [claims.aud] : (claims.aud ?? []);
       const startsAt = Math.max(claims.nbf ?? 0, claims.iat ?? 0) * 1_000;
+      // The header is signed with the payload, so either may name the issuer and the expiry.
+      // Whatever is present must agree with the provider, and the earliest expiry holds.
+      const headerIssuer = provider.timesInHeader ? header["iss"] : undefined;
+      const headerExpiry = provider.timesInHeader ? epochSeconds(header["exp"]) : undefined;
+      const issuers = [claims.iss, headerIssuer].filter((issuer) => issuer !== undefined);
+      const stated = [claims.exp, headerExpiry].filter((expiry) => expiry !== undefined);
+      const expiries = stated.filter((expiry) => typeof expiry === "number");
       if (
-        claims.iss !== trust.issuer ||
+        issuers.length === 0 ||
+        issuers.some((issuer) => issuer !== trust.issuer) ||
+        expiries.length === 0 ||
+        expiries.length !== stated.length ||
         (provider.audience !== undefined && !audiences.includes(provider.audience)) ||
         startsAt > now + Duration.toMillis(CLOCK_DRIFT)
       ) {
         return yield* new ProxyIdentityDeniedError({ reason: "claims" });
       }
+      const expiresAtMillis = Math.min(...expiries) * 1_000;
       // The drift allowance above is for start times; a signed expiry is the end.
-      if (claims.exp * 1_000 <= now) {
+      if (expiresAtMillis <= now) {
         return yield* new ProxyAssertionRequiredError({ reason: "expired" });
       }
-      const expiresAt = DateTime.make(claims.exp * 1_000);
+      const expiresAt = DateTime.make(expiresAtMillis);
       if (Option.isNone(expiresAt)) {
         return yield* new ProxyIdentityDeniedError({ reason: "claims" });
       }

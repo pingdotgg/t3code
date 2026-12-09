@@ -1006,22 +1006,17 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
   }
   const encodedPayload = base64UrlEncode(encodeAssetClaims(claims));
   const signer = yield* AssetSigner.AssetSigner;
+  // One signature covers the claims and the session they are bound to, so a link with its
+  // session cut off no longer verifies.
   const signature = yield* signer
-    .sign(encodedPayload)
+    .sign(signedAssetPayload(encodedPayload, input.boundSessionId))
     .pipe(
       Effect.mapError((cause) => new AssetSigningKeyLoadError({ resource: input.resource, cause })),
     );
-  const unboundToken = `${encodedPayload}.${signature}`;
   const token =
     input.boundSessionId === undefined
-      ? unboundToken
-      : `${unboundToken}.${input.boundSessionId}.${yield* signer
-          .sign(sessionBindingPayload(encodedPayload, input.boundSessionId))
-          .pipe(
-            Effect.mapError(
-              (cause) => new AssetSigningKeyLoadError({ resource: input.resource, cause }),
-            ),
-          )}`;
+      ? `${encodedPayload}.${signature}`
+      : `${encodedPayload}.${signature}.${input.boundSessionId}`;
   const mcpAppDocumentProof =
     claims.kind === "attachment" && claims.mcpAppDocumentId !== undefined
       ? yield* signer
@@ -1042,40 +1037,41 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
   };
 });
 
-const sessionBindingPayload = (encodedPayload: string, sessionId: string) =>
-  `asset-session:${sessionId}:${encodedPayload}`;
+/** What a link's signature covers: its claims alone, or its claims and the session bound to it. */
+const signedAssetPayload = (encodedPayload: string, boundSessionId: string | undefined) =>
+  boundSessionId === undefined
+    ? encodedPayload
+    : `asset-session:${boundSessionId}:${encodedPayload}`;
 
 /**
- * Splits a link's token into the part `resolveAsset` reads and the proxy session it is bound
- * to, if any. Null when the binding is not one this server signed.
+ * The proxy session a link's token names, unverified. The caller admits a request for that
+ * session and hands the same id to `resolveAsset`, which checks the signature covers it.
  */
-export const readAssetSessionBinding = Effect.fn("AssetAccess.readAssetSessionBinding")(function* (
-  token: string,
-) {
-  const [encodedPayload, signature, sessionId, bindingSignature, extra] = token.split(".");
-  if (!encodedPayload || !signature || extra !== undefined) return null;
-  if (sessionId === undefined) return { token };
-  if (!sessionId || !bindingSignature) return null;
-  const signer = yield* AssetSigner.AssetSigner;
-  const bound = yield* signer
-    .verify(sessionBindingPayload(encodedPayload, sessionId), bindingSignature)
-    .pipe(Effect.orElseSucceed(() => false));
-  return bound ? { token: `${encodedPayload}.${signature}`, boundSessionId: sessionId } : null;
-});
+export const assetTokenSessionId = (token: string): string | undefined =>
+  token.split(".")[2] || undefined;
 
+/**
+ * The file a link serves. A token bound to a proxy session resolves only for
+ * `admittedSessionId`, the session the caller admitted this request for.
+ */
 export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
   token: string,
   relativePath: string,
+  admittedSessionId?: string,
 ) {
-  // A bound token goes through `readAssetSessionBinding` first, never straight here.
-  const [encodedPayload, signature, extra] = token.split(".");
+  const [encodedPayload, signature, boundSessionId, extra] = token.split(".");
   if (!encodedPayload || !signature || extra !== undefined) return null;
+  if (boundSessionId === "" || boundSessionId !== admittedSessionId) return null;
 
   const signer = yield* AssetSigner.AssetSigner;
-  const verified = yield* signer.verify(encodedPayload, signature).pipe(
-    Effect.tapError((cause) => Effect.logError("Failed to load the asset signing key.", { cause })),
-    Effect.orElseSucceed(() => false),
-  );
+  const verified = yield* signer
+    .verify(signedAssetPayload(encodedPayload, admittedSessionId), signature)
+    .pipe(
+      Effect.tapError((cause) =>
+        Effect.logError("Failed to load the asset signing key.", { cause }),
+      ),
+      Effect.orElseSucceed(() => false),
+    );
   if (!verified) return null;
 
   const claims = decodeClaims(encodedPayload);

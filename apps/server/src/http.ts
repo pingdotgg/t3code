@@ -54,7 +54,7 @@ import { OtlpTracer, OtlpSerialization } from "effect/observability";
 import * as ServerConfig from "./config.ts";
 import {
   ASSET_ROUTE_PREFIX,
-  readAssetSessionBinding,
+  assetTokenSessionId,
   readMcpAppHtml,
   resolveAsset,
 } from "./assets/AssetAccess.ts";
@@ -718,12 +718,13 @@ export const layerAssetRoute = HttpRouter.add(
 
     // A link a proxy session minted serves only that person, and where proxy sign-in is
     // required no other link is served. A refusal reads as a missing file either way.
-    const link = yield* readAssetSessionBinding(suffix.slice(0, separatorIndex));
+    const token = suffix.slice(0, separatorIndex);
+    const boundSessionId = assetTokenSessionId(token);
     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
-    if (link === null || !(yield* serverAuth.admitAssetRequest(request, link.boundSessionId))) {
+    if (!(yield* serverAuth.admitAssetRequest(request, boundSessionId))) {
       return HttpServerResponse.text("Not Found", { status: 404 });
     }
-    const asset = yield* resolveAsset(link.token, suffix.slice(separatorIndex + 1));
+    const asset = yield* resolveAsset(token, suffix.slice(separatorIndex + 1), boundSessionId);
     if (!asset) {
       return HttpServerResponse.text("Not Found", { status: 404 });
     }

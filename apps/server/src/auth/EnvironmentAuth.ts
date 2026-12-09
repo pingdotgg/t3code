@@ -70,10 +70,12 @@ export const INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT = "administrative-bootstr
 export const CLOUD_CONNECT_SUBJECT = "cloud-connect";
 /** Sessions a person got by signing in through the organization's identity gateway. */
 const PROXY_SIGN_IN_SUBJECT = "proxy-sign-in";
-// New proxy sessions per minute, for one person and from one address. Each sign-in on a device
-// needs one, so this only slows a client that loops.
+// New proxy sessions per minute. Each sign-in on a device needs one, so the per-person limit
+// only slows a client that loops. Requests through a remote gateway all arrive from its
+// address, so the per-source limit is a budget for everyone behind it, checked before any
+// signature work; the per-person limit is the one that tells clients apart.
 const PROXY_SESSIONS_PER_PRINCIPAL = 10;
-const PROXY_SESSIONS_PER_SOURCE = 30;
+const PROXY_SESSIONS_PER_SOURCE = 120;
 const PROXY_SESSION_RATE_WINDOW = Duration.minutes(1);
 
 export interface IssuedPairingLink {
@@ -1777,10 +1779,15 @@ export const make = Effect.gen(function* () {
       Effect.withSpan("EnvironmentAuth.listSessions"),
     );
 
+  const proxyBindingOf = (sessionId: AuthSessionId) =>
+    sessions
+      .proxyBindingOf(sessionId)
+      .pipe(Effect.mapError((cause) => new ServerAuthSessionRevocationError({ cause })));
+
   const revokeSession: EnvironmentAuth["Service"]["revokeSession"] = Effect.fn(
     "EnvironmentAuth.revokeSession",
   )(function* (sessionId) {
-    const proxy = yield* sessions.liveProxyBinding(sessionId);
+    const proxy = yield* proxyBindingOf(sessionId);
     const revoked = yield* sessions
       .revoke(sessionId)
       .pipe(Effect.mapError((cause) => new ServerAuthSessionRevocationError({ cause })));
@@ -1882,8 +1889,9 @@ export const make = Effect.gen(function* () {
     "EnvironmentAuth.revokeClient",
   )(function* (sessionId) {
     // A proxy session's key is no trusted device: only that session goes, and the person can
-    // sign in again while they stay assigned.
-    if (Option.isSome(yield* sessions.liveProxyBinding(sessionId))) {
+    // sign in again while they stay assigned. Read from the stored binding, so a session whose
+    // lease has lapsed is still told apart from a device.
+    if (Option.isSome(yield* proxyBindingOf(sessionId))) {
       return yield* revokeSession(sessionId);
     }
     // A T3 Connect device would otherwise mint itself a new session right away.

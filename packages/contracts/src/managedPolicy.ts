@@ -99,11 +99,12 @@ const ExactString = Schema.String.check(
 export const ManagedProxySignInProvider = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("aws-alb"),
-    // The region in it locates the load balancer's public keys.
+    // The partition and region in it locate the load balancer's public keys. Only the
+    // partitions AWS documents a key endpoint for are accepted.
     albArn: ExactString.check(
       Schema.isPattern(
-        /^arn:aws[a-z-]*:elasticloadbalancing:[a-z0-9-]+:\d{12}:loadbalancer\/app\/\S+$/,
-        { expected: "an Application Load Balancer ARN" },
+        /^arn:(aws|aws-us-gov):elasticloadbalancing:[a-z0-9-]+:\d{12}:loadbalancer\/app\/\S+$/,
+        { expected: "an Application Load Balancer ARN in the aws or aws-us-gov partition" },
       ),
     ),
     /** The identity provider the load balancer signs in with, such as a Cognito user pool. */

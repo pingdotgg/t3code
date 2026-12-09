@@ -10,6 +10,8 @@ export const GATEWAY_ORIGIN = "https://box.example.com";
 
 const ALB_ARN =
   "arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/app/example/0123456789abcdef";
+const GOVCLOUD_ALB_ARN =
+  "arn:aws-us-gov:elasticloadbalancing:us-gov-west-1:123456789012:loadbalancer/app/example/0123456789abcdef";
 const ALB_ISSUER = "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_Example";
 const ALB_CLIENT_ID = "exampleclient";
 const CLOUDFLARE_TEAM = "example.cloudflareaccess.com";
@@ -22,7 +24,13 @@ type Kind = ManagedProxySignIn["provider"]["kind"];
  * A stand-in identity gateway: signs assertions in one provider's layout and answers that
  * provider's key endpoint, counting every fetch.
  */
-export const makeGateway = (kind: Kind) => {
+export const makeGateway = (kind: Kind, options?: { readonly govCloud?: boolean }) => {
+  const albArn = options?.govCloud === true ? GOVCLOUD_ALB_ARN : ALB_ARN;
+  // Where AWS publishes a load balancer's keys: one host per region, or a bucket in GovCloud.
+  const albKeyEndpoint =
+    options?.govCloud === true
+      ? "https://s3-us-gov-west-1.amazonaws.com/aws-elb-public-keys-prod-us-gov-west-1/"
+      : "https://public-keys.auth.elb.us-east-1.amazonaws.com/";
   const rsa = kind === "cloudflare-access";
   const generate = () => {
     const pair = rsa
@@ -35,10 +43,11 @@ export const makeGateway = (kind: Kind) => {
   const published = new Map<string, NodeCrypto.KeyObject>([[key.kid, key.publicKey]]);
   const fetches: Array<string> = [];
   let available = true;
+  let cacheControl = "max-age=86400";
 
   const provider: ManagedProxySignIn["provider"] =
     kind === "aws-alb"
-      ? { kind, albArn: ALB_ARN, issuer: ALB_ISSUER, clientId: ALB_CLIENT_ID }
+      ? { kind, albArn, issuer: ALB_ISSUER, clientId: ALB_CLIENT_ID }
       : kind === "cloudflare-access"
         ? { kind, teamDomain: CLOUDFLARE_TEAM, audience: CLOUDFLARE_AUDIENCE }
         : { kind, audience: IAP_AUDIENCE };
@@ -71,8 +80,11 @@ export const makeGateway = (kind: Kind) => {
     });
   const respond = (url: string): string | undefined => {
     if (kind === "aws-alb") {
-      const kid = url.replace("https://public-keys.auth.elb.us-east-1.amazonaws.com/", "");
-      return published.get(kid)?.export({ type: "spki", format: "pem" }).toString();
+      if (!url.startsWith(albKeyEndpoint)) return undefined;
+      return published
+        .get(url.slice(albKeyEndpoint.length))
+        ?.export({ type: "spki", format: "pem" })
+        .toString();
     }
     const endpoint =
       kind === "cloudflare-access"
@@ -93,6 +105,10 @@ export const makeGateway = (kind: Kind) => {
     setAvailable: (value: boolean) => {
       available = value;
     },
+    /** The `Cache-Control` the key endpoint answers with. */
+    setCacheControl: (value: string) => {
+      cacheControl = value;
+    },
     /** An assertion for `sub` at `now`, valid for five minutes unless `expiresInSeconds` says. */
     sign: (input: {
       readonly sub: string;
@@ -103,6 +119,11 @@ export const makeGateway = (kind: Kind) => {
       readonly claims?: Readonly<Record<string, unknown>>;
       /** Signs with a key the gateway never published under this id. */
       readonly forgedKid?: string;
+      /**
+       * The layout AWS documents for a load balancer: issuer and expiry only in the signed
+       * header, and nothing but the identity provider's user claims in the payload.
+       */
+      readonly userInfoOnly?: boolean;
     }) => {
       const iat = Math.floor(input.now / 1_000);
       const exp = iat + (input.expiresInSeconds ?? 300);
@@ -113,14 +134,13 @@ export const makeGateway = (kind: Kind) => {
         alg: rsa ? "RS256" : "ES256",
         kid: signingKey.kid,
         ...(kind === "aws-alb"
-          ? { iss: ALB_ISSUER, client: ALB_CLIENT_ID, signer: ALB_ARN, exp }
+          ? { iss: ALB_ISSUER, client: ALB_CLIENT_ID, signer: albArn, exp }
           : {}),
         ...input.header,
       };
       const claims = {
         sub: input.sub,
-        iss: issuer,
-        exp,
+        ...(input.userInfoOnly === true ? {} : { iss: issuer, exp }),
         ...(kind === "aws-alb"
           ? { email: input.email ?? `${input.sub}@example.com`, email_verified: "true" }
           : { iat, aud: kind === "google-iap" ? IAP_AUDIENCE : [CLOUDFLARE_AUDIENCE] }),
@@ -147,7 +167,7 @@ export const makeGateway = (kind: Kind) => {
             request,
             body === undefined
               ? new Response("unavailable", { status: available ? 404 : 503 })
-              : new Response(body, { status: 200, headers: { "cache-control": "max-age=86400" } }),
+              : new Response(body, { status: 200, headers: { "cache-control": cacheControl } }),
           );
         }),
       ),

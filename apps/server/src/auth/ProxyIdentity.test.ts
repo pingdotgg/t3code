@@ -182,6 +182,64 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ProxyIdentity", 
     followsKeyRotation("google-iap"),
   );
 
+  it.effect("reads a load balancer's issuer and expiry from its signed header", () => {
+    // GovCloud publishes keys in a bucket, not on the regional key host.
+    const gateway = makeGateway("aws-alb", { govCloud: true });
+    return Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      const alice = yield* identify(gateway, {
+        sub: "alice",
+        userInfoOnly: true,
+        expiresInSeconds: 90,
+      });
+      assert.strictEqual(
+        alice.expiresAt.epochMilliseconds,
+        Math.floor(now / 1_000) * 1_000 + 90_000,
+      );
+      assert.match(gateway.fetches[0] ?? "", /^https:\/\/s3-us-gov-west-1\.amazonaws\.com\//);
+
+      const expired = "ProxyAssertionRequiredError:expired";
+      const denied = "ProxyIdentityDeniedError:claims";
+      const seconds = Math.floor(now / 1_000);
+      assert.strictEqual(
+        yield* refusal(gateway, { sub: "alice", userInfoOnly: true, expiresInSeconds: -1 }),
+        expired,
+      );
+      // Where both state an expiry the earlier one holds, whichever part carries it.
+      assert.strictEqual(
+        yield* refusal(gateway, { sub: "alice", header: { exp: seconds - 1 } }),
+        expired,
+      );
+      assert.strictEqual(
+        yield* refusal(gateway, { sub: "alice", claims: { exp: seconds - 1 } }),
+        expired,
+      );
+      // AWS documents the header expiry in quotes; digits in a string are read as seconds.
+      const quoted = yield* identify(gateway, {
+        sub: "alice",
+        userInfoOnly: true,
+        header: { exp: String(seconds + 45) },
+      });
+      assert.strictEqual(quoted.expiresAt.epochMilliseconds, (seconds + 45) * 1_000);
+      // No expiry anywhere is no assertion to lease against.
+      assert.strictEqual(
+        yield* refusal(gateway, { sub: "alice", userInfoOnly: true, header: { exp: "soon" } }),
+        denied,
+      );
+    }).pipe(Effect.provide(layerProxyIdentity(gateway)));
+  });
+
+  it.effect("verifies with a key its endpoint says not to cache", () => {
+    const gateway = makeGateway("google-iap");
+    gateway.setCacheControl("no-cache, max-age=0");
+    return Effect.gen(function* () {
+      yield* identify(gateway, { sub: "alice" });
+      yield* identify(gateway, { sub: "alice" });
+      // Good for the request that fetched it, and fetched again for the next.
+      assert.lengthOf(gateway.fetches, 2);
+    }).pipe(Effect.provide(layerProxyIdentity(gateway)));
+  });
+
   it.effect("grants nothing while the signing keys are unavailable", () => {
     const gateway = makeGateway("aws-alb");
     const unavailable = "ProxyVerifierUnavailableError:";
