@@ -65,16 +65,14 @@ const layerConnectivity = Connectivity.layer({
 const networkPathChanges = Stream.callback<"network-changed">((queue) =>
   Effect.acquireRelease(
     Effect.sync(() => {
-      let previous = currentNetworkPath();
+      const initial = currentNetworkPath();
+      let previousKind = initial.status === "online" ? initial.kind : undefined;
       return onNetworkPathChange((path) => {
-        if (
-          path.status === "online" &&
-          previous.status === "online" &&
-          path.kind !== previous.kind
-        ) {
+        if (path.status !== "online") return;
+        if (previousKind !== undefined && path.kind !== previousKind) {
           Queue.offerUnsafe(queue, "network-changed");
         }
-        previous = path;
+        previousKind = path.kind;
       });
     }),
     (stop) => Effect.sync(stop),
