@@ -441,6 +441,7 @@ describe("document preview contents", () => {
       '<?test <!-- ?><!DOCTYPE html [<!ENTITY e "boom">]><html><body><!-- x --></body></html>',
       "<html><body>" + "<!--".repeat(80_000) + "</body></html>",
       "<html><body>" + "<![CDATA[".repeat(80_000) + "</body></html>",
+      '<html><body><p prototype="x">x</p></body></html>',
     ]) {
       archive.file("content.xml", source);
       await expect(openDocument(archive, kind)).rejects.toMatchObject({ code: "xml-invalid" });
