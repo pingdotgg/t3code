@@ -134,6 +134,15 @@ export function DevicePanel(props: {
       hostId: device.hostId,
       deviceId: device.id,
     });
+    // Closing the picker while the device boots keeps its tab closed, even if it is reopened.
+    const hostRef = rightPanelHostRef(props.threadRef);
+    let pickerClosed = false;
+    const stopWatchingPicker = useRightPanelStore.subscribe((store) => {
+      const pickerShown = selectThreadRightPanelState(store.byThreadKey, hostRef).surfaces.some(
+        (surface) => surface.id === props.surface.id,
+      );
+      if (!pickerShown) pickerClosed = true;
+    });
     const result = await open({
       environmentId,
       input: {
@@ -142,19 +151,15 @@ export function DevicePanel(props: {
         deviceId: device.id,
         platform: device.platform,
       },
-    }).finally(untrack);
+    }).finally(() => {
+      untrack();
+      stopWatchingPicker();
+    });
     if (result._tag === "Failure") settleOperation(formatEnvironmentQueryError(result.cause));
     else {
-      // The server opened the device for the starting thread, so its tab opens there,
-      // unless the picker that started it was closed while the device booted. Compared by
-      // identity: a picker closed and reopened meanwhile is a new surface.
-      const store = useRightPanelStore.getState();
-      const pickerOpen = selectThreadRightPanelState(
-        store.byThreadKey,
-        rightPanelHostRef(props.threadRef),
-      ).surfaces.includes(props.surface);
-      if (pickerOpen) {
-        store.openDevice(props.threadRef, {
+      // The server opened the device for the starting thread, so its tab opens there.
+      if (!pickerClosed) {
+        useRightPanelStore.getState().openDevice(props.threadRef, {
           hostId: result.value.hostId,
           deviceId: result.value.deviceId,
           platform: device.platform,

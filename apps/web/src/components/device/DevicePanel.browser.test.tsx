@@ -96,6 +96,7 @@ vi.mock("~/rightPanelStore", () => ({
       openDevice: mocks.openDevice,
       closeSurface: mocks.closeSurface,
     }),
+    subscribe: () => () => undefined,
   },
   rightPanelHostRef: (ref: unknown) => ref,
   selectThreadRightPanelState: () => ({

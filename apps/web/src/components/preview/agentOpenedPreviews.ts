@@ -239,7 +239,10 @@ export function applyDeviceSnapshot(
     if (previous.has(sessionKey(session))) continue;
     const device = deviceFor(session);
     if (!device) continue;
-    if (userDeviceOpens.has(userDeviceOpenKey(environmentId, session.threadId, session))) continue;
+    // A booted AVD or Expo simulator gets a new id; `openedAs` keeps the one the picker asked for.
+    const requested = { hostId: session.hostId, deviceId: session.openedAs ?? session.deviceId };
+    if (userDeviceOpens.has(userDeviceOpenKey(environmentId, session.threadId, requested)))
+      continue;
     const threadRef = scopeThreadRef(environmentId, session.threadId);
     const target = {
       hostId: session.hostId,
