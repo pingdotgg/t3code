@@ -270,8 +270,14 @@ describe("signing in through a company gateway", () => {
       const onboarding = yield* Onboarding.ConnectionOnboarding;
       const signIn = Option.getOrThrow(yield* begin());
       assert.deepStrictEqual(
-        [signIn.environmentId, signIn.label, signIn.proxySignIn, signIn.httpBaseUrl],
-        [ENVIRONMENT_ID, "Dev box", "optional", "https://box.corp.example/"],
+        [
+          signIn.environmentId,
+          signIn.label,
+          signIn.proxySignIn,
+          signIn.httpBaseUrl,
+          signIn.signedIn,
+        ],
+        [ENVIRONMENT_ID, "Dev box", "optional", "https://box.corp.example/", true],
       );
       // Reaching the machine saved nothing and sent no T3 credential.
       assert.deepStrictEqual(saved, []);

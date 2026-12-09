@@ -9,6 +9,7 @@ export {
   gatewayFetch,
   type GatewayPlatform,
   gatewayWebSocketConstructor,
+  normalizeGatewayOrigin,
 } from "./gateway.ts";
 export * from "./pullRequestRoutingPermissions.ts";
 export * from "./hostFreeze.ts";

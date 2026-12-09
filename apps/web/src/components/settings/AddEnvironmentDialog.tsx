@@ -10,6 +10,8 @@ import {
   type DesktopSshEnvironmentTarget,
 } from "@t3tools/contracts";
 import {
+  type ConnectionOnboarding,
+  normalizeGatewayOrigin,
   RelayConnectionRegistration,
   RelayConnectionTarget,
 } from "@t3tools/client-runtime/connection";
@@ -46,6 +48,9 @@ import { Button } from "../ui/button";
 import { AnimatedHeight } from "../AnimatedHeight";
 import { environmentCatalog } from "~/connection/catalog";
 import {
+  beginGatewaySignIn as beginGatewaySignInAtom,
+  cancelGatewaySignIn as cancelGatewaySignInAtom,
+  completeGatewaySignIn as completeGatewaySignInAtom,
   connectPairing as connectPairingAtom,
   connectSshEnvironment as connectSshEnvironmentAtom,
 } from "~/connection/onboarding";
@@ -68,6 +73,20 @@ import {
   formatDesktopSshConnectionError,
 } from "./ConnectionsSettings.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { SetupChecklist } from "./SetupChecklist";
+
+/** Where adding a machine by its address has got to. */
+type RemoteStep =
+  | { readonly kind: "address" }
+  /** The machine wants a pairing code. `reached` is its own name, when it answered. */
+  | { readonly kind: "code"; readonly reached?: string }
+  /** The machine sits behind a company gateway, and its sign-in is done. */
+  | {
+      readonly kind: "gateway";
+      readonly signIn: ConnectionOnboarding.GatewaySignIn;
+      /** Pairing with a code, where the machine would also take the company account. */
+      readonly withCode: boolean;
+    };
 
 const SSH_PROTOCOL_NAME = "SSH";
 const EMPTY_DISCOVERED_SSH_HOSTS: ReadonlyArray<DesktopDiscoveredSshHost> = [];
@@ -101,6 +120,13 @@ export function AddEnvironmentDialog({
   const connectSshEnvironment = useAtomCommand(connectSshEnvironmentAtom, {
     reportFailure: false,
   });
+  const beginGatewaySignIn = useAtomCommand(beginGatewaySignInAtom, { reportFailure: false });
+  const completeGatewaySignIn = useAtomCommand(completeGatewaySignInAtom, {
+    reportFailure: false,
+  });
+  const cancelGatewaySignIn = useAtomCommand(cancelGatewaySignInAtom, { reportFailure: false });
+  // Only the desktop app can keep a company sign-in apart from everything else it loads.
+  const canSignIn = desktopBridge?.gateway !== undefined;
   const registerEnvironment = useAtomCommand(environmentCatalog.register, {
     reportFailure: false,
   });
@@ -125,6 +151,11 @@ export function AddEnvironmentDialog({
   const [savedBackendMode, setSavedBackendMode] = useState<"remote" | "ssh">("remote");
   const [savedBackendHost, setSavedBackendHost] = useState(prefill?.host ?? "");
   const [savedBackendPairingCode, setSavedBackendPairingCode] = useState("");
+  // A machine chosen elsewhere is already known, so only its pairing code is asked for.
+  const initialRemoteStep: RemoteStep = prefill ? { kind: "code" } : { kind: "address" };
+  const [remoteStep, setRemoteStep] = useState<RemoteStep>(initialRemoteStep);
+  // A pairing link the gateway stopped. Its code is kept here, never in the sign-in's address.
+  const [signInOffered, setSignInOffered] = useState(false);
   const [savedBackendSshHost, setSavedBackendSshHost] = useState("");
   const [savedBackendSshUsername, setSavedBackendSshUsername] = useState("");
   const [savedBackendSshPort, setSavedBackendSshPort] = useState("");
@@ -161,9 +192,11 @@ export function AddEnvironmentDialog({
   const hasSshHostSuggestionContent =
     desktopBridge !== undefined &&
     (isLoadingDiscoveredSshHosts || unsavedDiscoveredSshHosts.length > 0);
-  const handleOpenChange = (nextOpen: boolean) => {
+  // `signInSaved`: the sign-in on screen now belongs to a saved route and must be kept.
+  const handleOpenChange = (nextOpen: boolean, signInSaved = false) => {
     if (!nextOpen) {
       savedBackendSessionRef.current += 1;
+      leaveRemoteStep(signInSaved);
       setSavedBackendMode("remote");
       setSavedBackendHost(prefill?.host ?? "");
       setSavedBackendPairingCode("");
@@ -173,6 +206,14 @@ export function AddEnvironmentDialog({
     }
     onOpenChange(nextOpen);
   };
+  /** Back to the start, forgetting a sign-in that was not finished. */
+  function leaveRemoteStep(signInSaved = false) {
+    if (remoteStep.kind === "gateway" && !signInSaved) {
+      void cancelGatewaySignIn(remoteStep.signIn);
+    }
+    setRemoteStep(initialRemoteStep);
+    setSignInOffered(false);
+  }
   const connectSavedBackendSshTarget = async (target: DesktopSshEnvironmentTarget) => {
     const session = savedBackendSessionRef.current;
     setIsAddingSavedBackend(true);
@@ -224,62 +265,22 @@ export function AddEnvironmentDialog({
       return;
     }
 
-    setIsAddingSavedBackend(true);
-    onErrorChange(null);
-    const session = savedBackendSessionRef.current;
-    let remotePairingInput: ReturnType<typeof parseRemotePairingFields>;
-    try {
-      remotePairingInput = parseRemotePairingFields({
-        host: savedBackendHost,
-        pairingCode: savedBackendPairingCode,
-      });
-    } catch (error) {
-      const message =
-        error instanceof Error
-          ? (thrownErrorMessage(error, m) ?? error.message)
-          : gt`Failed to add backend.`;
-      onErrorChange(message);
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Could not add backend`,
-          description: message,
-        }),
-      );
-      setIsAddingSavedBackend(false);
-      return;
-    }
+    await continueRemote();
+  };
 
-    const expected = routeTarget ?? prefill;
-    const result = await connectPairing({
-      ...remotePairingInput,
-      ...(expected ? { expectedEnvironmentId: expected.environmentId } : {}),
-    });
-    if (result._tag === "Failure") {
-      if (!isAtomCommandInterrupted(result)) {
-        const error = squashAtomCommandFailure(result);
-        const message =
-          error instanceof Error
-            ? (thrownErrorMessage(error, m) ?? error.message)
-            : gt`Failed to add backend.`;
-        onErrorChange(message);
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: gt`Could not add backend`,
-            description: message,
-          }),
-        );
-      }
-      setIsAddingSavedBackend(false);
-      return;
-    }
-
-    if (session !== savedBackendSessionRef.current) {
-      setIsAddingSavedBackend(false);
-      return;
-    }
-    handleOpenChange(false);
+  const remoteFailureMessage = (cause: unknown) =>
+    cause instanceof Error
+      ? (thrownErrorMessage(cause, m) ?? cause.message)
+      : gt`Failed to add backend.`;
+  const reportRemoteFailure = (cause: unknown) => {
+    const message = remoteFailureMessage(cause);
+    onErrorChange(message);
+    toastManager.add(
+      stackedThreadToast({ type: "error", title: gt`Could not add backend`, description: message }),
+    );
+  };
+  const finishRemote = (signInSaved = false) => {
+    handleOpenChange(false, signInSaved);
     toastManager.add(
       routeTarget
         ? {
@@ -293,6 +294,143 @@ export function AddEnvironmentDialog({
             description: gt`The environment is saved and will reconnect on app startup.`,
           },
     );
+  };
+  const expectedEnvironment = () => {
+    const expected = routeTarget ?? prefill;
+    return expected ? { expectedEnvironmentId: expected.environmentId } : {};
+  };
+
+  /** Pairs with a code at an address nothing stands in front of. True when it is saved. */
+  const pairWithCode = async (fields: { readonly host: string; readonly pairingCode: string }) => {
+    let input: ReturnType<typeof parseRemotePairingFields>;
+    try {
+      input = parseRemotePairingFields(fields);
+    } catch (cause) {
+      reportRemoteFailure(cause);
+      return false;
+    }
+    const session = savedBackendSessionRef.current;
+    const result = await connectPairing({ ...input, ...expectedEnvironment() });
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) reportRemoteFailure(squashAtomCommandFailure(result));
+      return false;
+    }
+    if (session === savedBackendSessionRef.current) finishRemote();
+    return true;
+  };
+
+  /** Reaches the address through its gateway, showing the company's sign-in if it asks. */
+  const signInAt = async (host: string) => {
+    const session = savedBackendSessionRef.current;
+    const result = await beginGatewaySignIn({ host, ...expectedEnvironment() });
+    if (session !== savedBackendSessionRef.current) {
+      if (result._tag === "Success" && Option.isSome(result.value)) {
+        void cancelGatewaySignIn(result.value.value);
+      }
+      return undefined;
+    }
+    if (result._tag === "Failure") {
+      if (isAtomCommandInterrupted(result)) return undefined;
+      const cause = squashAtomCommandFailure(result);
+      // Nothing answered over HTTPS. A machine on this network may still pair with a code.
+      if (cause instanceof Error && "_tag" in cause && cause._tag === "ConnectionTransientError") {
+        return "unreached" as const;
+      }
+      reportRemoteFailure(cause);
+      return undefined;
+    }
+    return Option.getOrUndefined(result.value);
+  };
+
+  /** One press of the button: the next thing this address needs. */
+  const advanceRemote = async () => {
+    if (remoteStep.kind === "gateway") {
+      const { signIn } = remoteStep;
+      const pairingCode = savedBackendPairingCode.trim();
+      if (remoteStep.withCode && pairingCode === "") {
+        onErrorChange(gt`Enter a pairing code.`);
+        return;
+      }
+      const session = savedBackendSessionRef.current;
+      const result = await completeGatewaySignIn({
+        signIn,
+        grant: remoteStep.withCode ? { kind: "pairing", pairingCode } : { kind: "proxy" },
+      });
+      if (result._tag === "Failure") {
+        if (!isAtomCommandInterrupted(result)) {
+          reportRemoteFailure(squashAtomCommandFailure(result));
+        }
+        return;
+      }
+      if (session !== savedBackendSessionRef.current) return;
+      finishRemote(true);
+      return;
+    }
+    const pairingLink = parsePairingUrlFields(savedBackendHost);
+    if (remoteStep.kind === "code" || pairingLink !== null) {
+      if (pairingLink === null && savedBackendPairingCode.trim() === "") {
+        onErrorChange(gt`Enter a pairing code.`);
+        return;
+      }
+      const paired = await pairWithCode({
+        host: savedBackendHost,
+        pairingCode: savedBackendPairingCode,
+      });
+      // A gateway in front of the machine stops a pairing link before the machine sees it.
+      if (!paired && pairingLink !== null && canSignIn) setSignInOffered(true);
+      return;
+    }
+    const host = savedBackendHost.trim();
+    if (host === "") {
+      onErrorChange(gt`Enter the machine's address.`);
+      return;
+    }
+    if (!canSignIn || Option.isNone(normalizeGatewayOrigin(host))) {
+      setRemoteStep({ kind: "code" });
+      return;
+    }
+    const signIn = await signInAt(host);
+    if (signIn === undefined) return;
+    if (signIn === "unreached") {
+      setRemoteStep({ kind: "code" });
+    } else if (!signIn.signedIn) {
+      // The machine answered by itself: no gateway, so an ordinary pairing reaches it.
+      void cancelGatewaySignIn(signIn);
+      setRemoteStep({ kind: "code", reached: signIn.label });
+    } else {
+      setRemoteStep({ kind: "gateway", signIn, withCode: signIn.proxySignIn === "none" });
+    }
+  };
+  // No `finally` here: React Compiler does not compile one without a `catch`.
+  const continueRemote = async () => {
+    if (isAddingSavedBackend) return;
+    setIsAddingSavedBackend(true);
+    onErrorChange(null);
+    await advanceRemote().catch(reportRemoteFailure);
+    setIsAddingSavedBackend(false);
+  };
+
+  /** After a gateway stopped a pairing link: signs in, then offers the code that was held. */
+  const signInToContinue = async () => {
+    const pairingLink = parsePairingUrlFields(savedBackendHost);
+    if (pairingLink === null || isAddingSavedBackend) return;
+    setIsAddingSavedBackend(true);
+    onErrorChange(null);
+    const resume = async () => {
+      const signIn = await signInAt(pairingLink.host);
+      if (signIn === undefined || signIn === "unreached") return;
+      if (!signIn.signedIn) {
+        void cancelGatewaySignIn(signIn);
+        return;
+      }
+      setSignInOffered(false);
+      setSavedBackendHost(pairingLink.host);
+      // Where the organization requires sign-in, the code is of no use and is dropped.
+      const withCode = signIn.proxySignIn !== "required";
+      setSavedBackendPairingCode(withCode ? pairingLink.pairingCode : "");
+      setRemoteStep({ kind: "gateway", signIn, withCode });
+    };
+    await resume().catch(reportRemoteFailure);
     setIsAddingSavedBackend(false);
   };
 
@@ -371,12 +509,10 @@ export function AddEnvironmentDialog({
   };
 
   const handleSavedBackendHostChange = (value: string) => {
-    const parsedPairingUrl = parsePairingUrlFields(value);
-    if (parsedPairingUrl) {
-      setSavedBackendHost(parsedPairingUrl.host);
-      setSavedBackendPairingCode(parsedPairingUrl.pairingCode);
-      return;
-    }
+    // Another address is another machine: what was learned about the last one no longer holds.
+    if (!prefill && remoteStep.kind !== "address") leaveRemoteStep();
+    setSignInOffered(false);
+    onErrorChange(null);
     setSavedBackendHost(value);
   };
   const renderConnectionModeCard = (input: {
@@ -422,21 +558,71 @@ export function AddEnvironmentDialog({
     );
   };
 
+  const remoteHost = URL.parse(
+    remoteStep.kind === "gateway" ? remoteStep.signIn.httpBaseUrl : "",
+  )?.host;
+  const needsNewerApp =
+    remoteStep.kind === "gateway" && remoteStep.signIn.proxySignIn === "update-needed";
+  const asksForCode =
+    remoteStep.kind === "code" || (remoteStep.kind === "gateway" && remoteStep.withCode);
   const renderRemoteFields = () => (
     <div className="space-y-3">
-      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
-        <label className="block">
-          <span className="mb-1.5 block text-xs font-medium text-foreground">
-            <T>Host</T>
-          </span>
-          <Input
-            value={savedBackendHost}
-            onChange={(event) => handleSavedBackendHostChange(event.target.value)}
-            placeholder="backend.example.com"
-            disabled={isAddingSavedBackend}
-            spellCheck={false}
-          />
-        </label>
+      <label className="block">
+        <span className="mb-1.5 block text-xs font-medium text-foreground">
+          <T>Address or pairing link</T>
+        </span>
+        <Input
+          value={savedBackendHost}
+          onChange={(event) => handleSavedBackendHostChange(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if (event.key === "Enter" && remoteStep.kind === "address") {
+              event.preventDefault();
+              void handleAddSavedBackend();
+            }
+          }}
+          placeholder="box.example.com"
+          disabled={isAddingSavedBackend || prefill !== null}
+          spellCheck={false}
+        />
+      </label>
+      {remoteStep.kind === "address" && !error ? (
+        <p className="text-2xs text-muted-foreground">
+          <T>T3 Code checks the address and asks only for what this machine needs.</T>
+        </p>
+      ) : (
+        <SetupChecklist.Root>
+          {remoteStep.kind === "gateway" ? (
+            <SetupChecklist.Item state="done">
+              <T>Company sign-in</T>
+            </SetupChecklist.Item>
+          ) : null}
+          {remoteStep.kind === "gateway" ? (
+            <SetupChecklist.Item state="done" detail={remoteHost}>
+              {gt`Reached ${{ machine: remoteStep.signIn.label }}`}
+            </SetupChecklist.Item>
+          ) : remoteStep.kind === "code" && remoteStep.reached !== undefined ? (
+            <SetupChecklist.Item state="done">
+              {gt`Reached ${{ machine: remoteStep.reached }}`}
+            </SetupChecklist.Item>
+          ) : null}
+          {needsNewerApp ? (
+            <SetupChecklist.Item state="problem">
+              <T>This machine needs a newer T3 Code to sign in. Update the app.</T>
+            </SetupChecklist.Item>
+          ) : asksForCode ? (
+            <SetupChecklist.Item state="current">
+              <T>Pairing code needed</T>
+            </SetupChecklist.Item>
+          ) : remoteStep.kind === "gateway" ? (
+            <SetupChecklist.Item state="done">
+              <T>Signs you in with your company account</T>
+            </SetupChecklist.Item>
+          ) : null}
+          {error ? <SetupChecklist.Item state="problem">{error}</SetupChecklist.Item> : null}
+        </SetupChecklist.Root>
+      )}
+      {asksForCode && !needsNewerApp ? (
         <label className="block">
           <span className="mb-1.5 block text-xs font-medium text-foreground">
             <T>Pairing code</T>
@@ -444,17 +630,20 @@ export function AddEnvironmentDialog({
           <Input
             value={savedBackendPairingCode}
             onChange={(event) => setSavedBackendPairingCode(event.target.value)}
-            placeholder={gt`PAIRCODE`}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (event.key === "Enter") {
+                event.preventDefault();
+                void handleAddSavedBackend();
+              }
+            }}
+            placeholder={gt`Paste the code from this machine`}
             disabled={isAddingSavedBackend}
             spellCheck={false}
+            autoFocus
           />
         </label>
-      </div>
-      <div>
-        <span className="mt-1 block text-2xs text-muted-foreground">
-          <T>Paste a full pairing URL here to fill both fields automatically.</T>
-        </span>
-      </div>
+      ) : null}
     </div>
   );
   const relayRouteOffer =
@@ -511,16 +700,51 @@ export function AddEnvironmentDialog({
         </div>
       ) : null}
       {renderRemoteFields()}
-      {error ? <p className="text-xs text-destructive">{error}</p> : null}
-      <Button
-        variant="outline"
-        className="w-full"
-        disabled={isAddingSavedBackend}
-        onClick={() => void handleAddSavedBackend()}
-      >
-        <PlusIcon className="size-3.5" />
-        {isAddingSavedBackend ? gt`Adding…` : routeTarget ? gt`Add route` : gt`Add environment`}
-      </Button>
+      {remoteStep.kind === "gateway" && remoteStep.signIn.proxySignIn === "optional" ? (
+        <Button
+          variant="link"
+          size="compact"
+          disabled={isAddingSavedBackend}
+          onClick={() => {
+            onErrorChange(null);
+            setRemoteStep({ ...remoteStep, withCode: !remoteStep.withCode });
+          }}
+        >
+          {remoteStep.withCode
+            ? gt`Use your company account instead`
+            : gt`Use a pairing code instead`}
+        </Button>
+      ) : null}
+      <div className="flex gap-2">
+        {signInOffered ? (
+          <Button
+            variant="outline"
+            className="flex-1"
+            disabled={isAddingSavedBackend}
+            onClick={() => void signInToContinue()}
+          >
+            <T>Sign in to continue</T>
+          </Button>
+        ) : null}
+        <Button
+          variant="outline"
+          className="flex-1"
+          disabled={isAddingSavedBackend || needsNewerApp}
+          onClick={() => void handleAddSavedBackend()}
+        >
+          {remoteStep.kind === "address" && parsePairingUrlFields(savedBackendHost) === null
+            ? isAddingSavedBackend
+              ? gt`Checking…`
+              : gt`Continue`
+            : asksForCode || remoteStep.kind === "address"
+              ? isAddingSavedBackend
+                ? gt`Pairing…`
+                : gt`Pair`
+              : isAddingSavedBackend
+                ? gt`Connecting…`
+                : gt`Connect`}
+        </Button>
+      </div>
     </div>
   );
   const renderSshFields = () => (
@@ -657,7 +881,7 @@ export function AddEnvironmentDialog({
   );
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
+    <Dialog open={open} onOpenChange={(nextOpen) => handleOpenChange(nextOpen)}>
       <SharedTooltipTrigger
         render={
           <DialogTrigger
@@ -700,7 +924,7 @@ export function AddEnvironmentDialog({
               {renderConnectionModeCard({
                 mode: "remote",
                 title: gt`Remote link`,
-                description: gt`Enter a backend host and pairing code.`,
+                description: gt`An address or a pairing link.`,
                 icon: <ChevronsLeftRightEllipsisIcon aria-hidden className="size-4" />,
               })}
               {desktopBridge

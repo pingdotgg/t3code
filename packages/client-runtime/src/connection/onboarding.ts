@@ -110,6 +110,11 @@ export interface GatewaySignInInput {
 export interface GatewaySignIn {
   readonly profileId: string;
   readonly httpBaseUrl: string;
+  /**
+   * Whether a gateway asked for its sign-in on the way. False when the machine answered by
+   * itself: it needs no gateway route, and an ordinary pairing reaches it.
+   */
+  readonly signedIn: boolean;
   readonly environmentId: EnvironmentId;
   readonly label: string;
   /** What the machine takes: a pairing code, its gateway's identity, or either. */
@@ -373,7 +378,9 @@ const beginGatewaySignIn = Effect.fn("clientRuntime.connection.onboarding.beginG
   const profileId = yield* beginGatewayProfile(platform, origin);
   const reached = yield* Effect.gen(function* () {
     const first = yield* probeGateway(httpBaseUrl);
-    if (first._tag === "Environment") return Option.some(first.descriptor);
+    if (first._tag === "Environment") {
+      return Option.some({ descriptor: first.descriptor, signedIn: false });
+    }
     const outcome = yield* presentGatewaySignIn(
       platform,
       profileId,
@@ -381,7 +388,9 @@ const beginGatewaySignIn = Effect.fn("clientRuntime.connection.onboarding.beginG
     );
     if (outcome === "cancelled") return Option.none();
     const second = yield* probeGateway(httpBaseUrl);
-    if (second._tag === "Environment") return Option.some(second.descriptor);
+    if (second._tag === "Environment") {
+      return Option.some({ descriptor: second.descriptor, signedIn: true });
+    }
     return yield* notAnEnvironmentError();
   }).pipe(
     throughGatewayProfile(platform, profileId),
@@ -393,10 +402,11 @@ const beginGatewaySignIn = Effect.fn("clientRuntime.connection.onboarding.beginG
     ),
   );
   if (Option.isNone(reached)) return Option.none<GatewaySignIn>();
-  const descriptor = reached.value;
+  const { descriptor, signedIn } = reached.value;
   const signIn: GatewaySignIn = {
     profileId,
     httpBaseUrl,
+    signedIn,
     environmentId: descriptor.environmentId,
     label: descriptor.label,
     proxySignIn: proxySignInSupport(descriptor.capabilities),

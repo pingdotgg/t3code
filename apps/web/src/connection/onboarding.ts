@@ -56,3 +56,44 @@ export const pairRouteDirectly = createRuntimeCommand(connectionAtomRuntime, {
       Effect.flatMap((onboarding) => onboarding.pairDirectly(input)),
     ),
 });
+
+/**
+ * The three steps of reaching a machine behind a company gateway. Begin shows the gateway's own
+ * sign-in when it asks, so only a person's action may start it.
+ */
+export const beginGatewaySignIn = createRuntimeCommand(connectionAtomRuntime, {
+  label: "web:connection:gateway-begin",
+  scheduler: onboardingScheduler,
+  concurrency: {
+    mode: "singleFlight",
+    key: (input: ConnectionOnboarding.GatewaySignInInput) => JSON.stringify(input),
+  },
+  execute: (input: ConnectionOnboarding.GatewaySignInInput) =>
+    ConnectionOnboarding.ConnectionOnboarding.pipe(
+      Effect.flatMap((onboarding) => onboarding.beginGateway(input)),
+    ),
+});
+
+export const completeGatewaySignIn = createRuntimeCommand(connectionAtomRuntime, {
+  label: "web:connection:gateway-complete",
+  scheduler: onboardingScheduler,
+  concurrency: {
+    mode: "singleFlight",
+    key: (input: { readonly signIn: ConnectionOnboarding.GatewaySignIn }) => input.signIn.profileId,
+  },
+  execute: (input: {
+    readonly signIn: ConnectionOnboarding.GatewaySignIn;
+    readonly grant: ConnectionOnboarding.GatewayGrant;
+  }) =>
+    ConnectionOnboarding.ConnectionOnboarding.pipe(
+      Effect.flatMap((onboarding) => onboarding.completeGateway(input.signIn, input.grant)),
+    ),
+});
+
+export const cancelGatewaySignIn = createRuntimeCommand(connectionAtomRuntime, {
+  label: "web:connection:gateway-cancel",
+  execute: (signIn: ConnectionOnboarding.GatewaySignIn) =>
+    ConnectionOnboarding.ConnectionOnboarding.pipe(
+      Effect.flatMap((onboarding) => onboarding.cancelGateway(signIn)),
+    ),
+});
