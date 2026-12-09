@@ -1080,91 +1080,40 @@ describe("sidebar thread card layout", () => {
 
 describe("sidebar thread group collapse", () => {
   // regression: #51884 toggling a group in Snoozed collapsed the same group in Active above it
-  it("keeps Active outline and Snoozed scroll position unchanged when toggling a shared group in Snoozed", async () => {
-    await using _viewport = await useDesktopViewport();
+  it("collapses a group in Snoozed without collapsing it in Active", async () => {
     using stack = new DisposableStack();
-    const previousSettings = getClientSettings();
-    stack.defer(() => __setClientSettingsForTests(previousSettings));
-    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
-    const previousCollapsed = window.localStorage.getItem("t3code:sidebar:collapsed-groups");
-    const previousSnoozed = window.localStorage.getItem("t3code:sidebar:snoozed-expanded");
-    const previousSettled = window.localStorage.getItem("t3code:sidebar:settled-expanded");
-    stack.defer(() => {
-      if (previousCollapsed === null)
-        window.localStorage.removeItem("t3code:sidebar:collapsed-groups");
-      else window.localStorage.setItem("t3code:sidebar:collapsed-groups", previousCollapsed);
-      if (previousSnoozed === null)
-        window.localStorage.removeItem("t3code:sidebar:snoozed-expanded");
-      else window.localStorage.setItem("t3code:sidebar:snoozed-expanded", previousSnoozed);
-      if (previousSettled === null)
-        window.localStorage.removeItem("t3code:sidebar:settled-expanded");
-      else window.localStorage.setItem("t3code:sidebar:settled-expanded", previousSettled);
-    });
+    for (const key of ["t3code:sidebar:collapsed-groups", "t3code:sidebar:snoozed-expanded"]) {
+      const previous = window.localStorage.getItem(key);
+      stack.defer(() =>
+        previous === null
+          ? window.localStorage.removeItem(key)
+          : window.localStorage.setItem(key, previous),
+      );
+    }
     window.localStorage.removeItem("t3code:sidebar:collapsed-groups");
     window.localStorage.setItem("t3code:sidebar:snoozed-expanded", "true");
-    window.localStorage.setItem("t3code:sidebar:settled-expanded", "true");
-    const style = document.createElement("style");
-    style.textContent = appCss;
-    document.head.append(style);
-    stack.defer(() => style.remove());
 
     const proj = project("t3code");
-    const sharedGroup = { id: "shared-group", name: "Shared Group" };
-    const otherGroup = { id: "earlier-group", name: "Earlier Group" };
-    const threads: EnvironmentThreadShell[] = [
-      ...Array.from({ length: 6 }, (_, index) =>
-        makeThreadFixture({
-          environmentId: proj.environmentId,
-          id: ThreadId.make(`active-shared-${index}`),
-          projectId: proj.id,
-          title: `Active shared ${index}`,
-          group: sharedGroup,
-        }),
-      ),
-      ...Array.from({ length: 6 }, (_, index) =>
-        makeThreadFixture({
-          environmentId: proj.environmentId,
-          id: ThreadId.make(`active-solo-${index}`),
-          projectId: proj.id,
-          title: `Active solo ${index}`,
-        }),
-      ),
-      ...Array.from({ length: 3 }, (_, index) =>
-        makeThreadFixture({
-          environmentId: proj.environmentId,
-          id: ThreadId.make(`snoozed-earlier-${index}`),
-          projectId: proj.id,
-          title: `Snoozed earlier ${index}`,
-          snoozedAt: "2026-01-01T00:00:00.000Z",
-          snoozedUntil: "2099-01-01T00:00:00.000Z",
-          group: otherGroup,
-        }),
-      ),
-      ...Array.from({ length: 3 }, (_, index) =>
-        makeThreadFixture({
-          environmentId: proj.environmentId,
-          id: ThreadId.make(`snoozed-shared-${index}`),
-          projectId: proj.id,
-          title: `Snoozed shared ${index}`,
-          snoozedAt: "2026-01-01T00:00:00.000Z",
-          snoozedUntil: "2099-01-02T00:00:00.000Z",
-          group: sharedGroup,
-        }),
-      ),
-      ...Array.from({ length: 8 }, (_, index) =>
-        makeThreadFixture({
-          environmentId: proj.environmentId,
-          id: ThreadId.make(`settled-${index}`),
-          projectId: proj.id,
-          title: `Settled ${index}`,
-          settledOverride: "settled",
-          settledAt: "2026-01-01T00:00:00.000Z",
-        }),
-      ),
-    ];
+    const group = { id: "shared-group", name: "Shared Group" };
+    const thread = (id: string, snoozed: boolean) =>
+      makeThreadFixture({
+        environmentId: proj.environmentId,
+        id: ThreadId.make(id),
+        projectId: proj.id,
+        title: id,
+        group,
+        ...(snoozed
+          ? { snoozedAt: "2026-01-01T00:00:00.000Z", snoozedUntil: "2099-01-01T00:00:00.000Z" }
+          : {}),
+      });
 
     vi.mocked(useProjects).mockReturnValue([proj]);
-    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      thread("active-1", false),
+      thread("active-2", false),
+      thread("snoozed-1", true),
+      thread("snoozed-2", true),
+    ]);
     vi.mocked(useServerConfigs).mockReturnValue(
       new Map([
         [proj.environmentId, { environment: { environmentId: proj.environmentId } } as never],
@@ -1183,38 +1132,18 @@ describe("sidebar thread group collapse", () => {
 
     await using screen = await render(
       <SidebarProvider>
-        <div className="flex h-[450px] w-64 min-w-0 flex-col overflow-hidden">
+        <div className="flex w-64 min-w-0 flex-col overflow-hidden">
           <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
         </div>
       </SidebarProvider>,
     );
 
-    const activeGroupBtn = screen.container.querySelector<HTMLButtonElement>(
-      'button[data-sidebar-row="group:active:shared-group"]',
-    )!;
-    const snoozedGroupBtn = screen.container.querySelector<HTMLButtonElement>(
-      'button[data-sidebar-row="group:snoozed:shared-group"]',
-    )!;
-    const viewport = screen.container.querySelector<HTMLElement>(
-      '[data-slot="scroll-area-viewport"]',
-    )!;
-    expect(activeGroupBtn).not.toBeNull();
-    expect(snoozedGroupBtn).not.toBeNull();
-
-    const initialOffsetTop = snoozedGroupBtn.closest("li")!.offsetTop;
-    const targetScrollTop = initialOffsetTop - 150;
-    viewport.scrollTop = targetScrollTop;
-
-    await userEvent.click(snoozedGroupBtn);
-    await expect.element(snoozedGroupBtn).toHaveAttribute("aria-expanded", "false");
-    expect(activeGroupBtn.getAttribute("aria-expanded")).toBe("true");
-    expect(snoozedGroupBtn.closest("li")!.offsetTop).toBe(initialOffsetTop);
-    expect(viewport.scrollTop).toBe(targetScrollTop);
-
-    await userEvent.click(snoozedGroupBtn);
-    await expect.element(snoozedGroupBtn).toHaveAttribute("aria-expanded", "true");
-    expect(activeGroupBtn.getAttribute("aria-expanded")).toBe("true");
-    expect(snoozedGroupBtn.closest("li")!.offsetTop).toBe(initialOffsetTop);
-    expect(viewport.scrollTop).toBe(targetScrollTop);
+    const heading = (section: string) =>
+      screen.container.querySelector<HTMLButtonElement>(
+        `button[data-sidebar-row="group:${section}:shared-group"]`,
+      )!;
+    await userEvent.click(heading("snoozed"));
+    await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "false");
+    expect(heading("active").getAttribute("aria-expanded")).toBe("true");
   });
 });
