@@ -151,17 +151,20 @@ const readPoolSizes = Effect.fn("DatabaseHealth.readPoolSizes")(function* (
     Effect.flatMap(HttpClientResponse.schemaBodyJson(PoolSizes)),
   );
   if (response.errors?.length) {
-    return yield* new DatabaseHealthError({
-      reason: response.errors.map((e) => e.message).join("; "),
-    });
+    return yield* new DatabaseHealthError({ reason: "Hyperdrive analytics returned errors" });
   }
   const group = response.data?.viewer.accounts[0]?.hyperdrivePoolSizesAdaptiveGroups[0];
   if (!group) return yield* new DatabaseHealthError({ reason: "No Hyperdrive pool samples" });
   return group.max;
 });
 
-const reportFailure = (source: string) => (error: unknown) =>
-  Effect.logWarning(`Database health: could not read ${source}`, { error: String(error) }).pipe(
+const isDatabaseHealthError = Schema.is(DatabaseHealthError);
+
+const reportFailure = (source: string) => (error: { readonly _tag: string }) =>
+  Effect.logWarning(`Database health: could not read ${source}`, {
+    error: error._tag,
+    ...(isDatabaseHealthError(error) ? { reason: error.reason } : {}),
+  }).pipe(
     Effect.andThen(
       Effect.annotateCurrentSpan({ [`relay.database_health.${source}_failed`]: true }),
     ),
