@@ -322,7 +322,7 @@ it.each([
   );
 });
 
-it("reads linked pull requests only once they scroll into view", async () => {
+it("mounts and reads only the linked pull requests near the scrolled view", async () => {
   await using screen = await setup();
   state.checksSupported = true;
   state.projects = [repositoryProject];
@@ -363,6 +363,12 @@ it("reads linked pull requests only once they scroll into view", async () => {
   await vi.waitFor(() => expect(requested(checks.mock.calls)).toContain(2));
   expect(requested(details.mock.calls)).not.toContain(count);
   expect(requested(checks.mock.calls)).not.toContain(count);
+  const mountedRows = () =>
+    screen.container.querySelectorAll(
+      '[data-thread-details-pr-list] button[aria-label^="Pull request #"]',
+    ).length;
+  expect(mountedRows()).toBeGreaterThan(0);
+  expect(mountedRows()).toBeLessThan(count / 2);
 
   const scroller = screen.container.querySelector<HTMLElement>('[data-testid="scroller"]')!;
   scroller.scrollTop = scroller.scrollHeight;
@@ -370,4 +376,5 @@ it("reads linked pull requests only once they scroll into view", async () => {
     expect(requested(details.mock.calls)).toContain(count);
     expect(requested(checks.mock.calls)).toContain(count);
   });
+  expect(mountedRows()).toBeLessThan(count / 2);
 });
