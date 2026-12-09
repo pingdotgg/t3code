@@ -41,7 +41,9 @@ import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "rea
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useNowMinute } from "../../hooks/useNowMinute";
+import { PREVIEW_PANEL_SPLIT_MIN_ROW_WIDTH } from "../../hooks/usePreviewPanelInlineSize";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { observeResize } from "../../lib/observeResize";
 import { cn, isMacPlatform } from "../../lib/utils";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { useEnvironmentQuery } from "../../state/query";
@@ -243,7 +245,13 @@ export function WorkflowInbox({
   readonly onOpenDefinitions: () => void;
 }) {
   const gt = useGT();
-  const wide = useMediaQuery("md");
+  const [tooNarrowToSplit, setTooNarrowToSplit] = useState(false);
+  const observeSplitRow = useStableCallback((row: HTMLDivElement) =>
+    observeResize(row, () =>
+      setTooNarrowToSplit(row.clientWidth < PREVIEW_PANEL_SPLIT_MIN_ROW_WIDTH),
+    ),
+  );
+  const wide = useMediaQuery("md") && !tooNarrowToSplit;
   const live = useEnvironmentQuery(serverEnvironment.workflowsLive({ environmentId, input: {} }));
   const canAnswer = useAtomValue(
     serverEnvironment.answerWorkflowQuestion.permissionAtom(environmentId),
@@ -1104,12 +1112,15 @@ export function WorkflowInbox({
   return (
     <div ref={root} className="flex min-h-0 min-w-0 flex-1 flex-col">
       {problemAlert}
-      <div className="flex min-h-0 min-w-0 flex-1">
+      <div ref={observeSplitRow} className="flex min-h-0 min-w-0 flex-1">
         <section
           aria-label={allRuns ? gt`Workflow runs` : gt`Questions waiting on you`}
           // An attribute, not a class: focus returns to the list once it is no longer hidden.
           hidden={listHidden}
-          className="@container/list flex min-h-0 w-full flex-col border-r border-divider md:w-[42%] md:max-w-[620px] md:min-w-[340px]"
+          className={cn(
+            "@container/list flex min-h-0 w-full flex-col border-r border-divider",
+            wide && "w-[42%] max-w-[620px] min-w-[340px]",
+          )}
         >
           <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-divider px-2 py-1.5">
             <div className="relative min-w-36 flex-1">
