@@ -49,6 +49,7 @@ import type {
 import {
   EnvironmentRequestInvalidError,
   AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
   clampManagedRuntimeMode,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -75,7 +76,9 @@ import { splitTransferredFiles } from "./workspaceFileDrop";
 import { createModelSelection, normalizeModelSlug } from "@t3tools/shared/model";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import {
+  lazy,
   memo,
+  Suspense,
   use,
   useEffect,
   useEffectEvent,
@@ -140,6 +143,7 @@ import {
   useRetainedContextPayloads,
 } from "./composerContextUndo";
 import { ComposerBanner } from "./ComposerBanner";
+import { ReadAloudBar } from "./ReadAloudBar";
 import { composerMainSurfaceClassName } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
@@ -269,7 +273,7 @@ import { observeResize } from "~/lib/observeResize";
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 import { toastManager } from "../ui/toast";
 import { m as resolveMessage } from "../../i18n/messages";
-import { BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
+import { ArrowRightIcon, BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { assistantCitationNavigation } from "../../lib/assistantCitationNavigation";
@@ -306,6 +310,7 @@ import { readHostEnvironmentId } from "../../state/primaryEnvironment";
 import {
   readEnvironmentScope,
   readPreparedConnection,
+  useEnvironmentScope,
   usePreparedConnection,
 } from "../../state/session";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
@@ -578,6 +583,12 @@ export interface ChatComposerProps {
   onExpandImage: (preview: ExpandedImagePreview) => void;
   onFileOpen: (attachment: ChatFileAttachment) => void;
 }
+
+const LazyComposerAddProviderDialog = lazy(() =>
+  import("./ComposerAddProviderDialog").then((module) => ({
+    default: module.ComposerAddProviderDialog,
+  })),
+);
 
 const NO_PROVIDER_SKILLS: ServerProvider["skills"] = [];
 const NO_PROVIDER_SLASH_COMMANDS: ServerProvider["slashCommands"] = [];
@@ -1094,9 +1105,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         ? providerInstanceEntries.find((entry) => hasProviderSetup(entry.snapshot))?.instanceId
         : undefined))
     : undefined;
+  const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  // One object per open, so a late close from an earlier wizard cannot clear a newer one.
+  const [addProviderRequest, setAddProviderRequest] = useState<{
+    environmentId: EnvironmentId;
+  } | null>(null);
+  const openAddProvider = useStableCallback(() => setAddProviderRequest({ environmentId }));
   // Called before the derivation below: a hook between it and its uses stops React Compiler
   // from caching the mode options, and the footer then re-renders on every keystroke.
   const managedPolicy = useManagedPolicy(environmentId);
+  // Same gate as Settings: a policy that allows no provider leaves nothing to add.
+  const canAddProvider =
+    canManageProviders && managedPolicy?.limits?.providers?.allowedDrivers?.length !== 0;
   const runtimeModeLimitsFor = runtimeModeLimitsTarget(
     environmentId,
     draftRuntimeModeLimitsInstance(selectedProviderEntry?.instanceId, multipleModelSelections),
@@ -1260,8 +1280,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       pasteAsTextShortcutUntilRef.current = Date.now() + 1_000;
     };
     const onKeyDown = (event: Event) => {
+      // A thread pop-out's keys are `KeyboardEvent`s of its own window.
+      const formWindow = composerFormRef.current?.ownerDocument.defaultView ?? window;
       if (
-        event instanceof KeyboardEvent &&
+        event instanceof formWindow.KeyboardEvent &&
         event.target instanceof Node &&
         composerFormRef.current?.contains(event.target) &&
         isPasteAsTextShortcut(event, isMacPlatform(navigator.platform))
@@ -2926,6 +2948,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         showProviderUnavailable={showProviderUnavailable}
         providerSetupInstanceId={providerSetupInstanceId}
         onOpenProviderSetup={onOpenProviderSetup}
+        onAddProvider={canAddProvider ? openAddProvider : undefined}
         providerCatalogPending={providerCatalogPending}
         isSendBusy={isSendBusy}
         multipleModelsEnabled={routeKind === "draft" && supportsMultipleModels}
@@ -4166,7 +4189,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
     },
   );
-  return (
+  const composerForm = (
     <form
       ref={composerFormRef}
       onSubmit={submitComposerStable}
@@ -4234,6 +4257,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
+          <ReadAloudBar />
           {showComposerTopDrawer ? (
             <ComposerBanner.Attachment>
               <ComposerBanner.Root data-chat-composer-top-drawer="true" variant="info">
@@ -4313,6 +4337,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     />
                   ) : showProviderUnavailable ? (
                     gt`Enable a provider in Settings`
+                  ) : prompt.length === 0 && offeredPromptSuggestion !== null ? (
+                    <span dir="auto" className="block truncate text-start">
+                      {offeredPromptSuggestion}
+                    </span>
                   ) : (
                     gt`Ask anything...`
                   )}
@@ -4520,7 +4548,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                           type="button"
                           tabIndex={-1}
                           aria-label={gt`Use suggested prompt`}
-                          className="pointer-events-auto ml-2 inline-flex cursor-pointer rounded align-[1px] [&:hover_kbd]:text-foreground"
+                          className="pointer-events-auto relative ms-2 inline-flex cursor-pointer rounded align-[1px] pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 [&:hover_kbd]:text-foreground"
                           onPointerDown={(event) => event.preventDefault()}
                           onClick={() => {
                             const accepted = promptSuggestionToAccept(
@@ -4530,7 +4558,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                             if (accepted !== null) applyPromptReplacementStable(0, 0, accepted);
                           }}
                         >
-                          <Kbd variant="outline">⇥ Tab</Kbd>
+                          <span className="pointer-coarse:hidden">
+                            <Kbd dir="ltr" variant="outline">
+                              ⇥ Tab
+                            </Kbd>
+                          </span>
+                          <span
+                            aria-hidden="true"
+                            className="hidden h-5 items-center justify-center rounded-full border border-foreground/15 px-1.5 text-muted-foreground pointer-coarse:inline-flex"
+                          >
+                            <ArrowRightIcon className="size-3.5" />
+                          </span>
                         </button>
                       ) : undefined
                     }
@@ -4716,5 +4754,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         </div>
       </div>
     </form>
+  );
+  // Outside the form: React events bubble through portals into the composer's form handlers.
+  return (
+    <>
+      {composerForm}
+      {addProviderRequest ? (
+        <Suspense fallback={null}>
+          <LazyComposerAddProviderDialog
+            environmentId={addProviderRequest.environmentId}
+            onClose={() =>
+              setAddProviderRequest((current) => (current === addProviderRequest ? null : current))
+            }
+          />
+        </Suspense>
+      ) : null}
+    </>
   );
 });

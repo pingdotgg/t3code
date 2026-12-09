@@ -110,6 +110,7 @@ function EntryRow(props: Rows["entry"]) {
           fontWeight={selected ? "bold" : "medium"}
           color={selected ? theme.foreground : node.ignored ? theme.tertiary : theme.secondary}
           numberOfLines={1}
+          iosRenderer="core-text"
           layout={{ flex: 1 }}
         >
           {node.name}

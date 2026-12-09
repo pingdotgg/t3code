@@ -19,7 +19,10 @@ import type {
   PromptLinkResult,
   PromptLinkSourceControl,
 } from "@t3tools/shared/promptLinks";
-import { parseNewThreadLink as parseNewThreadLinkWith } from "@t3tools/shared/promptLinksCopy";
+import {
+  type PromptLinkFormatOptions,
+  parseNewThreadLink as parseNewThreadLinkWith,
+} from "@t3tools/shared/promptLinksCopy";
 import { mFallback, type M } from "gt-i18n";
 import { sourceControlClients } from "./sourceControlClients.ts";
 import {
@@ -31,7 +34,10 @@ import {
 /** The repository URL a change request, commit or page URL is in; else the value itself. */
 function repositoryUrlOf(value: string): string {
   const changeRequest = sourceControlClients.parseChangeRequestUrl(value);
-  if (changeRequest !== null) return changeRequest.link.repositoryUrl;
+  if (changeRequest !== null) {
+    const { repositoryUrl } = changeRequest.link;
+    return sourceControlClients.repositoryUrlFromPage(repositoryUrl) ?? repositoryUrl;
+  }
   const commit = sourceControlClients.parseCommitUrl(value);
   if (commit !== null) {
     const url = new URL(value);
@@ -42,7 +48,8 @@ function repositoryUrlOf(value: string): string {
 }
 
 // Only the host knows how deep its repository paths go, so a path is a repository when the host
-// reads a change request built below it as that repository's. A deeper page never passes.
+// reads a change request built below it as that repository's, by path or by the repository URL it
+// gives back (TanStack Source reads `@owner/name` as `owner/name`). A deeper page never passes.
 function isRepositoryRoot(kind: string, host: string, path: string, webUrl: string): boolean {
   const changeRequestUrl = sourceControlClients
     .find(kind)
@@ -50,7 +57,11 @@ function isRepositoryRoot(kind: string, host: string, path: string, webUrl: stri
   const parsed = changeRequestUrl
     ? sourceControlClients.parseChangeRequestUrl(changeRequestUrl)
     : null;
-  return parsed !== null && parsed.link.repository === canonicalRepositoryPath(path);
+  return (
+    parsed !== null &&
+    (parsed.link.repository === canonicalRepositoryPath(path) ||
+      parsed.link.repositoryUrl === webUrl)
+  );
 }
 
 function readRepository(value: string): PromptLinkRepository | null {
@@ -103,8 +114,9 @@ export const promptLinkSourceControl: PromptLinkSourceControl = {
 export function parseNewThreadLink(
   search: string,
   resolve: M = mFallback,
+  options?: PromptLinkFormatOptions,
 ): PromptLinkResult<NewThreadLink> {
-  return parseNewThreadLinkWith(search, promptLinkSourceControl, resolve);
+  return parseNewThreadLinkWith(search, promptLinkSourceControl, resolve, options);
 }
 
 // GitCafe syncs a repository two-way with GitHub under the same path, so a checkout cloned from

@@ -12,12 +12,15 @@ import { afterAll, vi } from "vite-plus/test";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
+import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
+import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as PlatformError from "effect/PlatformError";
@@ -197,9 +200,13 @@ it.effect("runs background Git in its own lane so user commands never queue behi
 describe("Git output collection", () => {
   // Git writes in arbitrary chunk sizes; one byte per chunk splits every
   // multibyte character across reads.
-  const byteChunks = (text: string) =>
-    Stream.fromIterable(Array.from(new TextEncoder().encode(text), (byte) => Uint8Array.of(byte)));
-  const makeDriver = (output: { stdout?: string; stderr?: string }) =>
+  const byteChunks = (text: string | Uint8Array) =>
+    Stream.fromIterable(
+      Array.from(typeof text === "string" ? new TextEncoder().encode(text) : text, (byte) =>
+        Uint8Array.of(byte),
+      ),
+    );
+  const makeDriver = (output: { stdout?: string | Uint8Array; stderr?: string }) =>
     makeGitVcsDriverCore().pipe(
       Effect.provideService(
         ChildProcessSpawner.ChildProcessSpawner,
@@ -243,6 +250,29 @@ describe("Git output collection", () => {
       assert.deepEqual(withCallbacks, expected);
       assert.deepEqual(stdoutLines, ["a\\b\0雪", "last "]);
       assert.deepEqual(stderrLines, ["Receiving é", "Updating 雪", "done"]);
+    }).pipe(
+      Effect.provide(
+        layerServerConfig.pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("guesses the legacy encoding of each NUL-separated path on its own", () =>
+    Effect.gen(function* () {
+      // GBK `简体中文说明.txt` and CP949 `한국어 설명.txt`, as `git ... -z` lists them.
+      const stdout = Buffer.from(
+        "bcf2cce5d6d0cec4cbb5c3f72e74787400c7d1b1b9beee20bcb3b8ed2e74787400",
+        "hex",
+      );
+      const driver = yield* makeDriver({ stdout });
+      const result = yield* driver.execute({
+        operation: "test.legacyPaths",
+        cwd: "/repo",
+        args: ["ls-files", "-z"],
+      });
+      assert.equal(result.stdout, "简体中文说明.txt\0한국어 설명.txt\0");
     }).pipe(
       Effect.provide(
         layerServerConfig.pipe(
@@ -540,10 +570,7 @@ it.effect.each([{ hookExitCode: 0, commonDirFailure: "none" }])(
           assert.equal(created.failure.exitCode, hookExitCode);
         }
         const metadataQueries = spawnedArgs.filter((args) => args.includes("--git-common-dir"));
-        assert.deepStrictEqual(
-          metadataQueries,
-          Array.from({ length: 2 }, () => ["rev-parse", "--git-common-dir"]),
-        );
+        assert.deepStrictEqual(metadataQueries, [["rev-parse", "--git-common-dir"]]);
         assert.isFalse(spawnedArgs.some((args) => args.includes("symbolic-ref")));
         invalidationFailure = "none";
 
@@ -619,7 +646,7 @@ it.effect.each(["branch", "detached", "nested", "aliased-root", "aliased-nested"
           return;
         }
         assert.isTrue(Result.isSuccess(created));
-        assert.equal(spawnedArgs.filter((args) => args.includes("--git-common-dir")).length, 2);
+        assert.equal(spawnedArgs.filter((args) => args.includes("--git-common-dir")).length, 1);
         assert.isFalse(spawnedArgs.some((args) => args.includes("--show-toplevel")));
         assert.isFalse(spawnedArgs.some((args) => args.includes("symbolic-ref")));
         spawnedArgs.length = 0;
@@ -1864,7 +1891,7 @@ it.effect.each([
             ].join("\0");
             return Effect.succeed(makeSuccessfulHandle(config));
           }
-          if (command.args.includes("set-head")) {
+          if (command.args.includes("ls-remote")) {
             networkCommands.push(command);
             return Effect.succeed(makeSuccessfulHandle(""));
           }
@@ -1901,11 +1928,11 @@ it.effect.each([
 
       assert.deepEqual(
         networkCommands.map((command) =>
-          command.args.includes("set-head") ? "set-head" : "fetch",
+          command.args.includes("ls-remote") ? "ls-remote" : "fetch",
         ),
         scenario.expected === null
-          ? ["fetch", "set-head"]
-          : ["fetch", "fetch", "set-head", "fetch", "set-head"],
+          ? ["fetch", "ls-remote"]
+          : ["fetch", "fetch", "ls-remote", "fetch", "ls-remote"],
       );
       if (scenario.expected !== null) {
         for (const command of networkCommands.slice(0, 3)) {
@@ -2669,6 +2696,1577 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect(
+      "returns completionDelta unchanged or append-files on completionToken pass 2 and falls back on renames",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          yield* writeTextFile(cwd, "README.md", "changed\n");
+
+          // Zero untracked files: opt-in completionDelta short-circuits without resending sources.
+          const trackedNoUntracked = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            trackedOnly: true,
+            metadataOnly: true,
+          });
+          assert.isTrue(trackedNoUntracked.incomplete);
+          assert.isDefined(trackedNoUntracked.completionToken);
+          const unchanged = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            metadataOnly: true,
+            completionToken: trackedNoUntracked.completionToken!,
+            completionDelta: true,
+          });
+          assert.equal(unchanged.completionMode, "unchanged");
+          assert.deepStrictEqual(unchanged.sources, []);
+          assert.isUndefined(unchanged.incomplete);
+
+          // Legacy pass 2 without completionDelta still receives the full sources payload.
+          const trackedLegacy = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            trackedOnly: true,
+            metadataOnly: true,
+          });
+          const legacyComplete = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            metadataOnly: true,
+            completionToken: trackedLegacy.completionToken!,
+          });
+          assert.isUndefined(legacyComplete.completionMode);
+          assert.deepStrictEqual(
+            legacyComplete.sources[0]!.files?.map((file) => file.path),
+            ["README.md"],
+          );
+
+          // With an untracked file added, metadataOnly completionDelta sends only the new file.
+          yield* writeTextFile(cwd, "untracked.txt", "new line\n");
+          const trackedWithUntracked = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            trackedOnly: true,
+            metadataOnly: true,
+          });
+          assert.deepStrictEqual(
+            trackedWithUntracked.sources[0]!.files?.map((file) => file.path),
+            ["README.md"],
+          );
+          const appended = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            metadataOnly: true,
+            completionToken: trackedWithUntracked.completionToken!,
+            completionDelta: true,
+          });
+          assert.equal(appended.completionMode, "append-files");
+          assert.deepStrictEqual(
+            appended.sources[0]!.files?.map((file) => file.path),
+            ["untracked.txt"],
+          );
+
+          // An unstaged rename alters a pass-1 tracked entry (deleted -> renamed), so fall back to full payload.
+          yield* writeTextFile(cwd, "origin.txt", "line 1\nline 2\nline 3\nline 4\n");
+          yield* git(cwd, ["add", "origin.txt"]);
+          yield* git(cwd, ["commit", "-m", "Add origin.txt"]);
+          yield* fileSystem.remove(path.join(cwd, "origin.txt"));
+          yield* writeTextFile(cwd, "renamed.txt", "line 1\nline 2\nline 3\nline 4\n");
+          const trackedBeforeRename = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            trackedOnly: true,
+            metadataOnly: true,
+          });
+          const renameFallback = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            metadataOnly: true,
+            completionToken: trackedBeforeRename.completionToken!,
+            completionDelta: true,
+          });
+          assert.isUndefined(renameFallback.completionMode);
+          assert.isTrue(
+            renameFallback.sources[0]!.files?.some(
+              (file) => file.path === "renamed.txt" && file.previousPath === "origin.txt",
+            ),
+          );
+        }),
+    );
+
+    it.effect(
+      "attaches stable per-file fingerprints when includeFileFingerprints is requested",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          yield* writeTextFile(cwd, "a.txt", "aaa\n");
+          yield* writeTextFile(cwd, "b.txt", "bbb\n");
+          yield* writeTextFile(cwd, "gone.txt", "gone\n");
+          yield* git(cwd, ["add", "a.txt", "b.txt", "gone.txt"]);
+          yield* git(cwd, ["commit", "-m", "Add a and b"]);
+          yield* writeTextFile(cwd, "a.txt", "111\n");
+          yield* writeTextFile(cwd, "b.txt", "222\n");
+          // A deletion makes rename detection hash the untracked file in the preview.
+          yield* git(cwd, ["rm", "-q", "gone.txt"]);
+          yield* writeTextFile(cwd, "new.txt", "new\n");
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+
+          const withoutFlag = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            metadataOnly: true,
+          });
+          assert.isUndefined(withoutFlag.sources[0]!.files?.[0]?.fingerprint);
+
+          const first = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            metadataOnly: true,
+            includeFileFingerprints: true,
+          });
+          const second = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            metadataOnly: true,
+            includeFileFingerprints: true,
+          });
+          const fpOf = (preview: ReviewDiffPreviewResult, filePath: string) =>
+            preview.sources[0]!.files?.find((file) => file.path === filePath)?.fingerprint;
+          const aFirst = fpOf(first, "a.txt");
+          const bFirst = fpOf(first, "b.txt");
+          assert.isDefined(aFirst);
+          assert.isDefined(bFirst);
+          assert.equal(fpOf(second, "a.txt"), aFirst);
+          assert.equal(fpOf(second, "b.txt"), bFirst);
+          // A file read carries the same fingerprint, so clients can match a patch to its preview.
+          for (const stat of first.sources[0]!.files?.filter((file) =>
+            ["a.txt", "new.txt"].includes(file.path),
+          ) ?? []) {
+            const patch = yield* driver.getReviewDiffPreview({
+              cwd,
+              includeFileFingerprints: true,
+              file: {
+                sourceKind: "working-tree",
+                path: stat.path,
+                previousPath: null,
+                ...(stat.changeType ? { changeType: stat.changeType } : {}),
+              },
+            });
+            assert.isDefined(stat.fingerprint);
+            assert.equal(patch.sources[0]!.files?.[0]?.fingerprint, stat.fingerprint);
+          }
+
+          // A file that changes between its stat hash and its patch read carries no fingerprint, so
+          // restoring the hashed content cannot make a client keep the mismatched patch.
+          const delegate = yield* FileSystem.FileSystem;
+          const racing = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(
+              FileSystem.FileSystem,
+              FileSystem.FileSystem.of({
+                ...delegate,
+                open: (filePath, options) =>
+                  delegate
+                    .open(filePath, options)
+                    .pipe(
+                      Effect.tap(() =>
+                        Effect.addFinalizer(() =>
+                          delegate
+                            .writeFileString(filePath, "raced\n")
+                            .pipe(Effect.orElseSucceed(() => undefined)),
+                        ),
+                      ),
+                    ),
+              }),
+            ),
+            Effect.provide(layerServerConfig),
+          );
+          for (const stat of first.sources[0]!.files?.filter((file) =>
+            ["a.txt", "new.txt"].includes(file.path),
+          ) ?? []) {
+            const patch = yield* racing.getReviewDiffPreview({
+              cwd,
+              includeFileFingerprints: true,
+              file: {
+                sourceKind: "working-tree",
+                path: stat.path,
+                previousPath: null,
+                ...(stat.changeType ? { changeType: stat.changeType } : {}),
+              },
+            });
+            assert.include(patch.sources[0]!.diff, "+raced");
+            assert.isUndefined(patch.sources[0]!.files?.[0]?.fingerprint);
+          }
+
+          // Same byte length and line counts within the same tick must still move a.txt's fingerprint only.
+          yield* writeTextFile(cwd, "a.txt", "333\n");
+          const afterEdit = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            metadataOnly: true,
+            includeFileFingerprints: true,
+          });
+          assert.isDefined(fpOf(afterEdit, "a.txt"));
+          assert.notEqual(fpOf(afterEdit, "a.txt"), aFirst);
+          assert.equal(fpOf(afterEdit, "b.txt"), bFirst);
+        }),
+    );
+
+    // A driver that runs `race.current.before` right before `git diff --patch` starts and
+    // `race.current.after` right after it exits, so a test can change the repo only while Git
+    // reads a patch.
+    const makePatchRaceDriver = Effect.fnUntraced(function* () {
+      const race: {
+        current:
+          | { readonly before: Effect.Effect<void>; readonly after: Effect.Effect<void> }
+          | undefined;
+      } = { current: undefined };
+      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          const hooks =
+            ChildProcess.isStandardCommand(command) && command.args.includes("--patch")
+              ? race.current
+              : undefined;
+          if (hooks === undefined) return yield* delegate.spawn(command);
+          yield* hooks.before;
+          const handle = yield* delegate.spawn(command);
+          return ChildProcessSpawner.makeHandle({
+            ...handle,
+            exitCode: handle.exitCode.pipe(Effect.tap(() => hooks.after)),
+          });
+        }),
+      );
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provide(layerServerConfig),
+      );
+      return { driver, race };
+    });
+
+    it.effect(
+      "omits a file read's fingerprint when content, mode, or attributes change only while Git reads the patch",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          yield* writeTextFile(cwd, "a.txt", "base\n");
+          yield* git(cwd, ["add", "a.txt"]);
+          yield* git(cwd, ["commit", "-m", "Add a"]);
+          const commitSha = yield* git(cwd, ["rev-parse", "HEAD"]);
+          yield* writeTextFile(cwd, "a.txt", "AAA\n");
+          const fileSystem = yield* FileSystem.FileSystem;
+          const write = (relativePath: string, contents: string) =>
+            fileSystem
+              .writeFileString(NodePath.join(cwd, relativePath), contents)
+              .pipe(Effect.orDie);
+          const { driver, race } = yield* makePatchRaceDriver();
+          const readPreview = (commit?: string) =>
+            driver
+              .getReviewDiffPreview({
+                cwd,
+                ...(commit === undefined
+                  ? { sourceKind: "working-tree" as const }
+                  : { commitSha: commit }),
+                metadataOnly: true,
+                includeFileFingerprints: true,
+              })
+              .pipe(
+                Effect.map(
+                  (preview) =>
+                    preview.sources[0]!.files?.find((file) => file.path === "a.txt")?.fingerprint,
+                ),
+              );
+          const readPatch = (commit?: string) =>
+            driver
+              .getReviewDiffPreview({
+                cwd,
+                includeFileFingerprints: true,
+                ...(commit === undefined
+                  ? {
+                      file: {
+                        sourceKind: "working-tree" as const,
+                        path: "a.txt",
+                        previousPath: null,
+                        changeType: "change" as const,
+                      },
+                    }
+                  : {
+                      commitSha: commit,
+                      file: { sourceKind: "commit" as const, path: "a.txt", previousPath: null },
+                    }),
+              })
+              .pipe(
+                Effect.map((result) => ({
+                  diff: result.sources[0]!.diff,
+                  fingerprint: result.sources[0]!.files?.[0]?.fingerprint,
+                })),
+              );
+          const fingerprint = yield* readPreview();
+          assert.isDefined(fingerprint);
+          assert.equal((yield* readPatch()).fingerprint, fingerprint);
+
+          // A -> B -> A: the stats before and after the patch both hash AAA, but Git diffed BBB.
+          race.current = { before: write("a.txt", "BBB\n"), after: write("a.txt", "AAA\n") };
+          const swapped = yield* readPatch();
+          assert.include(swapped.diff, "+BBB");
+          assert.isUndefined(swapped.fingerprint);
+
+          // Both blobs' OIDs start with 3db7d758, so only whole OIDs tell them apart.
+          yield* writeTextFile(cwd, "a.txt", "variant008655\n");
+          const variantFingerprint = yield* readPreview();
+          race.current = undefined;
+          assert.equal((yield* readPatch()).fingerprint, variantFingerprint);
+          race.current = {
+            before: write("a.txt", "variant015094\n"),
+            after: write("a.txt", "variant008655\n"),
+          };
+          const collided = yield* readPatch();
+          assert.include(collided.diff, "+variant015094");
+          assert.isUndefined(collided.fingerprint);
+
+          // A mode change only while Git reads the patch leaves the same blobs on both sides. The
+          // test setup turns off `core.filemode`, so Git takes the worktree mode from the index.
+          const gitDriver = yield* GitVcsDriver.GitVcsDriver;
+          const baseBlob = yield* git(cwd, ["rev-parse", "HEAD:a.txt"]);
+          const setMode = (mode: string) =>
+            git(cwd, ["update-index", "--cacheinfo", `${mode},${baseBlob},a.txt`]).pipe(
+              Effect.provideService(GitVcsDriver.GitVcsDriver, gitDriver),
+              Effect.orDie,
+              Effect.asVoid,
+            );
+          race.current = { before: setMode("100755"), after: setMode("100644") };
+          const executable = yield* readPatch();
+          assert.include(executable.diff, "new mode 100755");
+          assert.isUndefined(executable.fingerprint);
+
+          // An attribute added before Git reads the patch makes it binary; it is removed only
+          // after the request, so the stat after the patch must read attributes again.
+          yield* writeTextFile(cwd, "a.txt", "AAA\n");
+          race.current = { before: write(".gitattributes", "a.txt -diff\n"), after: Effect.void };
+          const binary = yield* readPatch();
+          race.current = undefined;
+          yield* fileSystem.remove(NodePath.join(cwd, ".gitattributes"));
+          assert.include(binary.diff, "Binary files");
+          assert.isUndefined(binary.fingerprint);
+          assert.equal((yield* readPatch()).fingerprint, fingerprint);
+
+          // Commit reads too: attributes can change what Git diffs between two fixed commits.
+          const commitFingerprint = yield* readPreview(commitSha);
+          assert.isDefined(commitFingerprint);
+          assert.equal((yield* readPatch(commitSha)).fingerprint, commitFingerprint);
+          race.current = { before: write(".gitattributes", "a.txt -diff\n"), after: Effect.void };
+          const binaryCommit = yield* readPatch(commitSha);
+          race.current = undefined;
+          yield* fileSystem.remove(NodePath.join(cwd, ".gitattributes"));
+          assert.include(binaryCommit.diff, "Binary files");
+          assert.isUndefined(binaryCommit.fingerprint);
+          assert.equal((yield* readPatch(commitSha)).fingerprint, commitFingerprint);
+        }),
+    );
+
+    it.effect("changes worktree fingerprints when the index entry changes CRLF conversion", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        // Same automatic CRLF handling as `core.autocrlf=true`, which the test setup turns off.
+        yield* writeTextFile(cwd, ".gitattributes", "* text=auto\n");
+        yield* writeTextFile(cwd, "a.txt", "line1\n");
+        yield* git(cwd, ["add", ".gitattributes", "a.txt"]);
+        yield* git(cwd, ["commit", "-m", "Add a"]);
+        // Git keeps a worktree file's CRLF when its index entry already has CRLF.
+        yield* writeTextFile(cwd, "a.txt", "line1\r\nline2\r\n");
+        const crlfBlob = yield* git(cwd, ["hash-object", "-w", "--no-filters", "a.txt"]);
+        yield* git(cwd, ["update-index", "--cacheinfo", `100644,${crlfBlob},a.txt`]);
+        yield* writeTextFile(cwd, "a.txt", "line1\r\nline2\r\nline3\r\n");
+        yield* writeTextFile(cwd, "new.txt", "new\r\n");
+        yield* writeTextFile(cwd, "lf.txt", "lf\n");
+        const fileSystem = yield* FileSystem.FileSystem;
+        const write = (contents: string) =>
+          fileSystem.writeFileString(NodePath.join(cwd, "a.txt"), contents).pipe(Effect.orDie);
+        const { driver, race } = yield* makePatchRaceDriver();
+        const read = Effect.fnUntraced(function* (filePath: string) {
+          const preview = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            metadataOnly: true,
+            includeFileFingerprints: true,
+          });
+          const stat = preview.sources[0]!.files?.find((file) => file.path === filePath);
+          assert.isDefined(stat?.fingerprint);
+          const patch = yield* driver.getReviewDiffPreview({
+            cwd,
+            includeFileFingerprints: true,
+            file: {
+              sourceKind: "working-tree",
+              path: filePath,
+              previousPath: null,
+              ...(stat?.changeType ? { changeType: stat.changeType } : {}),
+            },
+          });
+          return {
+            fingerprint: stat?.fingerprint,
+            patchFingerprint: patch.sources[0]!.files?.[0]?.fingerprint,
+            diff: patch.sources[0]!.diff,
+          };
+        });
+        const staged = yield* read("a.txt");
+        const untracked = yield* read("new.txt");
+        // Bytes the path's filters leave alone keep their fingerprint in a file read.
+        const lf = yield* read("lf.txt");
+        assert.equal(lf.patchFingerprint, lf.fingerprint);
+        // Git's CRLF conversion also reads the index entry, which the patch confirmation cannot
+        // reproduce, so a file read of bytes the filters would convert carries no fingerprint.
+        assert.isUndefined(staged.patchFingerprint);
+        assert.isUndefined(untracked.patchFingerprint);
+        // CRLF swapped for LF only while Git reads the patch cannot keep a stale fingerprint.
+        race.current = {
+          before: write("line1\nline2\nline3\n"),
+          after: write("line1\r\nline2\r\nline3\r\n"),
+        };
+        const swapped = yield* read("a.txt");
+        race.current = undefined;
+        assert.notInclude(swapped.diff, "-line1");
+        assert.isUndefined(swapped.patchFingerprint);
+        assert.equal(swapped.fingerprint, staged.fingerprint);
+
+        yield* git(cwd, ["restore", "--staged", "a.txt"]);
+        const restored = yield* read("a.txt");
+        assert.include(staged.diff, "-line1");
+        assert.notInclude(restored.diff, "-line1");
+        assert.notEqual(restored.fingerprint, staged.fingerprint);
+        assert.isUndefined(restored.patchFingerprint);
+        assert.equal((yield* read("new.txt")).fingerprint, untracked.fingerprint);
+      }),
+    );
+
+    it.effect("omits fingerprints while replace refs swap diffed objects", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* writeTextFile(cwd, "a.txt", "one\n");
+        yield* git(cwd, ["add", "a.txt"]);
+        yield* git(cwd, ["commit", "-m", "one"]);
+        yield* writeTextFile(cwd, "a.txt", "two\n");
+        yield* git(cwd, ["add", "a.txt"]);
+        yield* git(cwd, ["commit", "-m", "two"]);
+        const commitSha = yield* git(cwd, ["rev-parse", "HEAD"]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const read = () =>
+          driver.getReviewDiffPreview({
+            cwd,
+            commitSha,
+            metadataOnly: true,
+            includeFileFingerprints: true,
+          });
+        const before = yield* read();
+        // The replacement keeps the raw OIDs and line counts that fingerprints hash.
+        yield* writeTextFile(cwd, "three.txt", "six\n");
+        const replacement = yield* git(cwd, ["hash-object", "-w", "three.txt"]);
+        const original = yield* git(cwd, ["rev-parse", `${commitSha}:a.txt`]);
+        yield* git(cwd, ["replace", original, replacement]);
+        const patch = yield* driver.getReviewDiffPreview({
+          cwd,
+          commitSha,
+          file: { sourceKind: "commit", path: "a.txt", previousPath: null },
+        });
+        assert.include(patch.sources[0]!.diff, "+six");
+        const after = yield* read();
+        const fp = (preview: ReviewDiffPreviewResult) =>
+          preview.sources[0]!.files?.find((file) => file.path === "a.txt")?.fingerprint;
+        assert.isDefined(fp(before));
+        assert.isUndefined(fp(after));
+      }),
+    );
+
+    it.effect(
+      "omits fingerprints instead of using size+mtime when dirty files exceed the hashing budget",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          const files = [
+            "small.txt",
+            "oversized.txt",
+            ...Array.from(
+              { length: 10 },
+              (_, index) => `chunk-${String(index).padStart(2, "0")}.txt`,
+            ),
+          ];
+          for (const file of files) {
+            yield* writeTextFile(cwd, file, "base\n");
+          }
+          yield* git(cwd, ["add", ...files]);
+          yield* git(cwd, ["commit", "-m", "Add budget fixture files"]);
+
+          yield* writeTextFile(cwd, "small.txt", "edited\n");
+          // Exceeds the 128 KiB per-file hash cap.
+          yield* writeTextFile(cwd, "oversized.txt", `${"x".repeat(130 * 1024)}\n`);
+          // Ten 120 KiB dirty files exceed the 1 MiB per-preview total hash budget.
+          const chunkBody = `${"y".repeat(120 * 1024)}\n`;
+          for (let index = 0; index < 10; index += 1) {
+            yield* writeTextFile(cwd, `chunk-${String(index).padStart(2, "0")}.txt`, chunkBody);
+          }
+
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const preview = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            metadataOnly: true,
+            includeFileFingerprints: true,
+          });
+          const fpOf = (filePath: string) =>
+            preview.sources[0]!.files?.find((file) => file.path === filePath)?.fingerprint;
+
+          assert.isUndefined(fpOf("oversized.txt"));
+          assert.include(fpOf("chunk-00.txt") ?? "", ":wt-");
+          assert.isUndefined(fpOf("chunk-09.txt"));
+          assert.include(fpOf("small.txt") ?? "", ":wt-");
+        }),
+    );
+
+    it.effect(
+      "bounds working-tree fingerprint reads and charges actual bytes when files grow after stat",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          yield* writeTextFile(cwd, "stable.txt", "base\n");
+          yield* writeTextFile(cwd, "grows-over-file-cap.txt", "base\n");
+          yield* git(cwd, ["add", "stable.txt", "grows-over-file-cap.txt"]);
+          yield* git(cwd, ["commit", "-m", "Add growing-file fixture"]);
+
+          yield* writeTextFile(cwd, "stable.txt", "edited\n");
+          yield* writeTextFile(cwd, "grows-over-file-cap.txt", "small\n");
+
+          const delegate = yield* FileSystem.FileSystem;
+          const digest = yield* Digest.Digest;
+          const oversizedBody = new Uint8Array(300 * 1024).fill(0x78);
+          const sharedChunkBody = Uint8Array.from(
+            { length: 120 * 1024 },
+            (_, index) => index & 0xff,
+          );
+          const expectedGrowingHash = Hex.encode(
+            yield* digest.digest(Digest.sha256, sharedChunkBody),
+          ).slice(0, 16);
+          const growingSharedFiles = Array.from(
+            { length: 10 },
+            (_, index) => `grows-${String(index).padStart(2, "0")}.txt`,
+          );
+          const grownPaths = new Set<string>();
+          const readFileCalls: Array<string> = [];
+          const bytesReadByName = new Map<string, number>();
+
+          const wrappedFileSystem = FileSystem.FileSystem.of({
+            ...delegate,
+            readFile: (filePath) => {
+              readFileCalls.push(filePath);
+              return delegate.readFile(filePath);
+            },
+            stat: Effect.fnUntraced(function* (filePath) {
+              const info = yield* delegate.stat(filePath);
+              const name = NodePath.basename(filePath);
+              if (!grownPaths.has(name)) {
+                if (name === "grows-over-file-cap.txt") {
+                  grownPaths.add(name);
+                  yield* delegate.writeFile(filePath, oversizedBody);
+                } else if (growingSharedFiles.includes(name)) {
+                  grownPaths.add(name);
+                  yield* delegate.writeFile(filePath, sharedChunkBody);
+                }
+              }
+              return info;
+            }),
+            open: (filePath, options) =>
+              delegate.open(filePath, options).pipe(
+                Effect.map((handle): FileSystem.File => {
+                  const name = NodePath.basename(filePath);
+                  return {
+                    ...handle,
+                    read: (buffer, readOptions) =>
+                      handle.read(buffer, readOptions).pipe(
+                        Effect.tap((bytesRead) =>
+                          Effect.sync(() => {
+                            bytesReadByName.set(name, (bytesReadByName.get(name) ?? 0) + bytesRead);
+                          }),
+                        ),
+                      ),
+                    readAlloc: (size, readOptions) =>
+                      handle.readAlloc(size, readOptions).pipe(
+                        Effect.tap((chunk) =>
+                          Effect.sync(() => {
+                            if (Option.isSome(chunk)) {
+                              bytesReadByName.set(
+                                name,
+                                (bytesReadByName.get(name) ?? 0) + chunk.value.byteLength,
+                              );
+                            }
+                          }),
+                        ),
+                      ),
+                  };
+                }),
+              ),
+          });
+
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(FileSystem.FileSystem, wrappedFileSystem),
+            Effect.provide(layerServerConfig),
+          );
+
+          // Phase 1: a single file growing past the 128 KiB per-file cap stops at 128 KiB + 1.
+          const perFilePreview = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            metadataOnly: true,
+            includeFileFingerprints: true,
+          });
+          const perFileFp = (filePath: string) =>
+            perFilePreview.sources[0]!.files?.find((file) => file.path === filePath)?.fingerprint;
+
+          assert.deepEqual(
+            readFileCalls.filter((filePath) =>
+              ["stable.txt", "grows-over-file-cap.txt"].includes(NodePath.basename(filePath)),
+            ),
+            [],
+          );
+          assert.include(perFileFp("stable.txt") ?? "", ":wt-");
+          assert.isUndefined(perFileFp("grows-over-file-cap.txt"));
+          assert.equal(bytesReadByName.get("grows-over-file-cap.txt"), 128 * 1024 + 1);
+
+          // Phase 2: ten files growing to 120 KiB each after stat stay within the 1 MiB shared budget.
+          for (const file of growingSharedFiles) {
+            yield* writeTextFile(cwd, file, "base\n");
+          }
+          yield* git(cwd, ["add", ...growingSharedFiles]);
+          yield* git(cwd, ["commit", "-m", "Add shared-budget growing files"]);
+          for (const file of growingSharedFiles) {
+            yield* writeTextFile(cwd, file, "tiny\n");
+          }
+          bytesReadByName.clear();
+          readFileCalls.length = 0;
+
+          const sharedPreview = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            metadataOnly: true,
+            includeFileFingerprints: true,
+          });
+          const sharedFp = (filePath: string) =>
+            sharedPreview.sources[0]!.files?.find((file) => file.path === filePath)?.fingerprint;
+
+          assert.deepEqual(
+            readFileCalls.filter((filePath) =>
+              ["stable.txt", ...growingSharedFiles].includes(NodePath.basename(filePath)),
+            ),
+            [],
+          );
+          assert.include(sharedFp("stable.txt") ?? "", ":wt-");
+          const fingerprintedGrowing = growingSharedFiles.filter(
+            (name) => sharedFp(name)?.includes(`:wt-${expectedGrowingHash}-`) === true,
+          );
+          assert.equal(fingerprintedGrowing.length, 8);
+          assert.equal(growingSharedFiles.filter((name) => sharedFp(name) === undefined).length, 2);
+          const totalSharedBytesRead = ["stable.txt", ...growingSharedFiles].reduce(
+            (sum, name) => sum + (bytesReadByName.get(name) ?? 0),
+            0,
+          );
+          // Total read stays bounded by the 1 MiB shared budget plus at most one 1-byte overflow probe per growing file.
+          assert.isAtMost(totalSharedBytesRead, 1024 * 1024 + growingSharedFiles.length);
+        }),
+    );
+
+    it.effect(
+      "shares one 1 MiB fingerprint budget and reuses per-path hashes across comparison sources",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          const sharedFiles = Array.from(
+            { length: 8 },
+            (_, index) => `shared-${String(index).padStart(2, "0")}.txt`,
+          );
+          const wtOnlyFiles = Array.from(
+            { length: 6 },
+            (_, index) => `wt-only-${String(index).padStart(2, "0")}.txt`,
+          );
+          const brOnlyFiles = Array.from(
+            { length: 6 },
+            (_, index) => `br-only-${String(index).padStart(2, "0")}.txt`,
+          );
+          const chunk128KiB = (fillByte: number) => new Uint8Array(128 * 1024).fill(fillByte);
+
+          const delegate = yield* FileSystem.FileSystem;
+          for (const file of sharedFiles) {
+            yield* writeTextFile(cwd, file, "base\n");
+          }
+          for (const file of wtOnlyFiles) {
+            yield* delegate.writeFile(NodePath.join(cwd, file), chunk128KiB(0x41));
+          }
+          for (const file of brOnlyFiles) {
+            yield* writeTextFile(cwd, file, "base\n");
+          }
+          yield* git(cwd, ["add", ...sharedFiles, ...wtOnlyFiles, ...brOnlyFiles]);
+          yield* git(cwd, ["commit", "-m", "Add multi-source fingerprint fixtures"]);
+
+          yield* git(cwd, ["checkout", "-b", "feature/shared-budget"]);
+          yield* writeTextFile(cwd, sharedFiles[0]!, "committed-on-branch\n");
+          for (const file of wtOnlyFiles) {
+            yield* writeTextFile(cwd, file, "branch-edit\n");
+          }
+          for (const file of brOnlyFiles) {
+            yield* delegate.writeFile(NodePath.join(cwd, file), chunk128KiB(0x42));
+          }
+          yield* git(cwd, ["add", sharedFiles[0]!, ...wtOnlyFiles, ...brOnlyFiles]);
+          yield* git(cwd, ["commit", "-m", "Diverge branch from base"]);
+
+          const opensByName = new Map<string, number>();
+          const bytesReadByName = new Map<string, number>();
+          const wrappedFileSystem = FileSystem.FileSystem.of({
+            ...delegate,
+            open: (filePath, options) =>
+              delegate.open(filePath, options).pipe(
+                Effect.map((handle): FileSystem.File => {
+                  const name = NodePath.basename(filePath);
+                  opensByName.set(name, (opensByName.get(name) ?? 0) + 1);
+                  return {
+                    ...handle,
+                    read: (buffer, readOptions) =>
+                      handle.read(buffer, readOptions).pipe(
+                        Effect.tap((bytesRead) =>
+                          Effect.sync(() => {
+                            bytesReadByName.set(name, (bytesReadByName.get(name) ?? 0) + bytesRead);
+                          }),
+                        ),
+                      ),
+                  };
+                }),
+              ),
+          });
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(FileSystem.FileSystem, wrappedFileSystem),
+            Effect.provide(layerServerConfig),
+          );
+
+          // Part 1: 8 dirty 128 KiB files appearing in both sources are hashed once and reused.
+          for (const file of sharedFiles) {
+            yield* delegate.writeFile(NodePath.join(cwd, file), chunk128KiB(0x43));
+          }
+          const bothPreview = yield* driver.getReviewDiffPreview({
+            cwd,
+            baseRef: initialBranch,
+            metadataOnly: true,
+            includeFileFingerprints: true,
+          });
+          const wtSource = bothPreview.sources.find((source) => source.kind === "working-tree");
+          const brSource = bothPreview.sources.find((source) => source.kind === "branch-range");
+          assert.isDefined(wtSource);
+          assert.isDefined(brSource);
+
+          for (const file of sharedFiles) {
+            const wtFp = wtSource!.files?.find((entry) => entry.path === file)?.fingerprint;
+            const brFp = brSource!.files?.find((entry) => entry.path === file)?.fingerprint;
+            assert.include(wtFp ?? "", ":wt-");
+            assert.include(brFp ?? "", ":wt-");
+            assert.equal(opensByName.get(file), 1);
+          }
+          const wtShared0 = wtSource!.files?.find(
+            (entry) => entry.path === sharedFiles[0]!,
+          )?.fingerprint;
+          const brShared0 = brSource!.files?.find(
+            (entry) => entry.path === sharedFiles[0]!,
+          )?.fingerprint;
+          assert.notEqual(wtShared0, brShared0);
+          assert.equal(wtShared0?.split(":")[3], brShared0?.split(":")[3]);
+          const part1BytesRead = sharedFiles.reduce(
+            (sum, file) => sum + (bytesReadByName.get(file) ?? 0),
+            0,
+          );
+          assert.isAtMost(part1BytesRead, 1024 * 1024);
+
+          // Part 2: distinct dirty 128 KiB files across both sources share one 1 MiB budget,
+          // while single-source previews retain the full 1 MiB budget.
+          yield* git(cwd, ["checkout", "--", ...sharedFiles]);
+          for (const file of wtOnlyFiles) {
+            yield* delegate.writeFile(NodePath.join(cwd, file), chunk128KiB(0x41));
+          }
+          for (const file of brOnlyFiles) {
+            yield* writeTextFile(cwd, file, "staged-divergence\n");
+          }
+          yield* git(cwd, ["add", ...brOnlyFiles]);
+          for (const file of brOnlyFiles) {
+            yield* delegate.writeFile(NodePath.join(cwd, file), chunk128KiB(0x42));
+          }
+          opensByName.clear();
+          bytesReadByName.clear();
+
+          const splitPreview = yield* driver.getReviewDiffPreview({
+            cwd,
+            baseRef: initialBranch,
+            metadataOnly: true,
+            includeFileFingerprints: true,
+          });
+          const splitWt = splitPreview.sources.find((source) => source.kind === "working-tree")!;
+          const splitBr = splitPreview.sources.find((source) => source.kind === "branch-range")!;
+          const splitWtHashed = wtOnlyFiles.filter((file) =>
+            splitWt.files?.find((entry) => entry.path === file)?.fingerprint?.includes(":wt-"),
+          );
+          const splitBrHashed = brOnlyFiles.filter((file) =>
+            splitBr.files?.find((entry) => entry.path === file)?.fingerprint?.includes(":wt-"),
+          );
+          assert.equal(splitWtHashed.length + splitBrHashed.length, 8);
+          const part2BytesRead = [...wtOnlyFiles, ...brOnlyFiles].reduce(
+            (sum, file) => sum + (bytesReadByName.get(file) ?? 0),
+            0,
+          );
+          assert.isAtMost(part2BytesRead, 1024 * 1024);
+
+          const singleWtPreview = yield* driver.getReviewDiffPreview({
+            cwd,
+            baseRef: initialBranch,
+            sourceKind: "working-tree",
+            metadataOnly: true,
+            includeFileFingerprints: true,
+          });
+          assert.equal(
+            wtOnlyFiles.filter((file) =>
+              singleWtPreview.sources[0]!.files?.find(
+                (entry) => entry.path === file,
+              )?.fingerprint?.includes(":wt-"),
+            ).length,
+            wtOnlyFiles.length,
+          );
+
+          const singleBrPreview = yield* driver.getReviewDiffPreview({
+            cwd,
+            baseRef: initialBranch,
+            sourceKind: "branch-range",
+            metadataOnly: true,
+            includeFileFingerprints: true,
+          });
+          assert.equal(
+            brOnlyFiles.filter((file) =>
+              singleBrPreview.sources[0]!.files?.find(
+                (entry) => entry.path === file,
+              )?.fingerprint?.includes(":wt-"),
+            ).length,
+            brOnlyFiles.length,
+          );
+        }),
+    );
+
+    it.effect(
+      "reserves growth bytes before reading so concurrent overflow probes cannot make budget negative",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          const fillFiles = Array.from(
+            { length: 6 },
+            (_, index) => `fill-${String(index).padStart(2, "0")}.txt`,
+          );
+          const allTracked = [
+            ...fillFiles,
+            "grows-over-cap.txt",
+            "grows-last-byte.txt",
+            "shrinks.txt",
+            "after-refund.txt",
+          ];
+          for (const file of allTracked) {
+            yield* writeTextFile(cwd, file, "base\n");
+          }
+          yield* git(cwd, ["add", ...allTracked]);
+          yield* git(cwd, ["commit", "-m", "Add concurrent reservation fixtures"]);
+
+          const delegate = yield* FileSystem.FileSystem;
+          const digest = yield* Digest.Digest;
+          // 6*128 KiB + 128 KiB + (128 KiB - 102) + 100 + 0 leaves exactly 2 unreserved bytes.
+          for (const file of fillFiles) {
+            yield* delegate.writeFile(
+              NodePath.join(cwd, file),
+              new Uint8Array(128 * 1024).fill(0x51),
+            );
+          }
+          yield* delegate.writeFile(
+            NodePath.join(cwd, "grows-over-cap.txt"),
+            new Uint8Array(128 * 1024).fill(0x52),
+          );
+          yield* delegate.writeFile(
+            NodePath.join(cwd, "grows-last-byte.txt"),
+            new Uint8Array(128 * 1024 - 102).fill(0x53),
+          );
+          yield* delegate.writeFile(
+            NodePath.join(cwd, "shrinks.txt"),
+            new Uint8Array(100).fill(0x54),
+          );
+          yield* delegate.writeFile(NodePath.join(cwd, "after-refund.txt"), new Uint8Array(0));
+
+          const afterRefundBody = new Uint8Array(100).fill(0x55);
+          const expectedAfterRefundHash = Hex.encode(
+            yield* digest.digest(Digest.sha256, afterRefundBody),
+          ).slice(0, 16);
+          const mutated = new Set<string>();
+          let fillsClosed = 0;
+          const allFillsClosed = yield* Deferred.make<void>();
+          const growthReadStarted = yield* Deferred.make<void>();
+          const overflowProbeDone = yield* Deferred.make<void>();
+          const growsLastByteClosed = yield* Deferred.make<void>();
+          const shrinksClosed = yield* Deferred.make<void>();
+          let growsLastByteOneByteReads = 0;
+          let overflowProbeRead = false;
+
+          const wrappedFileSystem = FileSystem.FileSystem.of({
+            ...delegate,
+            stat: Effect.fnUntraced(function* (filePath) {
+              const info = yield* delegate.stat(filePath);
+              const name = NodePath.basename(filePath);
+              if (!mutated.has(name)) {
+                mutated.add(name);
+                if (name === "grows-over-cap.txt") {
+                  yield* delegate.writeFile(filePath, new Uint8Array(128 * 1024 + 10).fill(0x52));
+                } else if (name === "grows-last-byte.txt") {
+                  // Grows by 2 bytes: 1 byte for the initial probe and 1 byte for the growth read.
+                  yield* delegate.writeFile(filePath, new Uint8Array(128 * 1024 - 100).fill(0x53));
+                } else if (name === "shrinks.txt") {
+                  yield* delegate.writeFile(filePath, new Uint8Array(0));
+                } else if (name === "after-refund.txt") {
+                  yield* delegate.writeFile(filePath, afterRefundBody);
+                }
+              }
+              return info;
+            }),
+            open: Effect.fnUntraced(function* (filePath, options) {
+              const name = NodePath.basename(filePath);
+              if (name === "grows-over-cap.txt") {
+                yield* Deferred.await(growthReadStarted);
+              } else if (name === "grows-last-byte.txt") {
+                yield* Deferred.await(allFillsClosed);
+              } else if (name === "shrinks.txt") {
+                yield* Deferred.await(growsLastByteClosed);
+              } else if (name === "after-refund.txt") {
+                yield* Deferred.await(shrinksClosed);
+              }
+              const handle = yield* delegate.open(filePath, options);
+              if (fillFiles.includes(name)) {
+                yield* Effect.addFinalizer(() =>
+                  Effect.suspend(() => {
+                    fillsClosed += 1;
+                    return fillsClosed === fillFiles.length
+                      ? Deferred.succeed(allFillsClosed, undefined).pipe(Effect.asVoid)
+                      : Effect.void;
+                  }),
+                );
+              } else if (name === "grows-over-cap.txt") {
+                yield* Effect.addFinalizer(() =>
+                  Deferred.succeed(overflowProbeDone, undefined).pipe(Effect.asVoid),
+                );
+              } else if (name === "grows-last-byte.txt") {
+                yield* Effect.addFinalizer(() =>
+                  Deferred.succeed(growsLastByteClosed, undefined).pipe(Effect.asVoid),
+                );
+              } else if (name === "shrinks.txt") {
+                yield* Effect.addFinalizer(() =>
+                  Deferred.succeed(shrinksClosed, undefined).pipe(Effect.asVoid),
+                );
+              }
+              return {
+                ...handle,
+                read: (buffer, readOptions) =>
+                  Effect.gen(function* () {
+                    if (name === "grows-over-cap.txt" && buffer.byteLength === 1) {
+                      overflowProbeRead = true;
+                    }
+                    if (name === "grows-last-byte.txt" && buffer.byteLength === 1) {
+                      growsLastByteOneByteReads += 1;
+                      if (growsLastByteOneByteReads === 2) {
+                        yield* Deferred.succeed(growthReadStarted, undefined);
+                        yield* Deferred.await(overflowProbeDone);
+                      }
+                    }
+                    return yield* handle.read(buffer, readOptions);
+                  }),
+              };
+            }),
+          });
+
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(FileSystem.FileSystem, wrappedFileSystem),
+            Effect.provide(layerServerConfig),
+          );
+          const preview = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            metadataOnly: true,
+            includeFileFingerprints: true,
+          });
+          const fpOf = (filePath: string) =>
+            preview.sources[0]!.files?.find((file) => file.path === filePath)?.fingerprint;
+
+          assert.isTrue(Deferred.isDoneUnsafe(growthReadStarted));
+          assert.isTrue(Deferred.isDoneUnsafe(overflowProbeDone));
+          assert.isTrue(overflowProbeRead);
+          assert.isUndefined(fpOf("grows-over-cap.txt"));
+          assert.include(fpOf("grows-last-byte.txt") ?? "", ":wt-");
+          assert.include(fpOf("shrinks.txt") ?? "", ":wt-");
+          assert.include(fpOf("after-refund.txt") ?? "", `:wt-${expectedAfterRefundHash}-`);
+        }),
+    );
+
+    it.effect(
+      "omits fingerprints for worktree gitlinks while retaining OID fingerprints for commit-to-commit gitlinks",
+      () =>
+        withGitFileProtocol(
+          Effect.gen(function* () {
+            const cwd = yield* makeTmpDir();
+            const submoduleRepo = yield* makeTmpDir("git-submodule-fp-");
+            yield* initRepoWithCommit(submoduleRepo);
+            yield* writeTextFile(submoduleRepo, "sub.txt", "v1\n");
+            yield* git(submoduleRepo, ["add", "sub.txt"]);
+            yield* git(submoduleRepo, ["commit", "-m", "Submodule v1"]);
+            const oldSubSha = yield* git(submoduleRepo, ["rev-parse", "HEAD"]);
+
+            const { initialBranch } = yield* initRepoWithCommit(cwd);
+            yield* git(cwd, ["submodule", "add", NodeURL.pathToFileURL(submoduleRepo).href, "sub"]);
+            yield* git(cwd, ["commit", "-m", "Add submodule"]);
+
+            yield* git(cwd, ["checkout", "-b", "feature/submodule-fp"]);
+            const subPath = NodePath.join(cwd, "sub");
+            yield* git(subPath, ["config", "user.email", "test@test.com"]);
+            yield* git(subPath, ["config", "user.name", "Test"]);
+            yield* writeTextFile(subPath, "sub.txt", "v2\n");
+            yield* git(subPath, ["add", "sub.txt"]);
+            yield* git(subPath, ["commit", "-m", "Submodule v2"]);
+            const newSubSha = yield* git(subPath, ["rev-parse", "HEAD"]);
+
+            // Stage the bumped gitlink, then dirty the submodule so `git diff --raw HEAD` emits a
+            // non-zero submodule OID even though the patch carries a `-dirty` suffix.
+            yield* git(cwd, ["add", "sub"]);
+            yield* writeTextFile(subPath, "sub.txt", "dirty\n");
+
+            const driver = yield* GitVcsDriver.GitVcsDriver;
+            const worktreePreview = yield* driver.getReviewDiffPreview({
+              cwd,
+              sourceKind: "working-tree",
+              metadataOnly: true,
+              includeFileFingerprints: true,
+            });
+            const wtSub = worktreePreview.sources[0]!.files?.find((file) => file.path === "sub");
+            assert.isDefined(wtSub);
+            assert.isUndefined(wtSub!.fingerprint);
+
+            yield* git(cwd, ["commit", "-m", "Bump submodule"]);
+            const bumpCommitSha = yield* git(cwd, ["rev-parse", "HEAD"]);
+
+            const branchPreview = yield* driver.getReviewDiffPreview({
+              cwd,
+              baseRef: initialBranch,
+              sourceKind: "branch-range",
+              metadataOnly: true,
+              includeFileFingerprints: true,
+            });
+            const brSub = branchPreview.sources[0]!.files?.find((file) => file.path === "sub");
+            assert.isDefined(brSub);
+            assert.isUndefined(brSub!.fingerprint);
+
+            const commitPreview = yield* driver.getReviewDiffPreview({
+              cwd,
+              commitSha: bumpCommitSha,
+              metadataOnly: true,
+              includeFileFingerprints: true,
+            });
+            const commitSub = commitPreview.sources[0]!.files?.find((file) => file.path === "sub");
+            assert.isDefined(commitSub?.fingerprint);
+            const [oldMode, newMode, oldOid, newOidAndConversion, status] =
+              commitSub!.fingerprint!.split(":");
+            const [newOid, conversionHash] = newOidAndConversion!.split("-");
+            assert.equal(oldMode, "160000");
+            assert.equal(newMode, "160000");
+            assert.isTrue(oldOid!.length >= 7 && oldSubSha.startsWith(oldOid!));
+            assert.isTrue(newOid!.length >= 7 && newSubSha.startsWith(newOid!));
+            assert.match(conversionHash!, /^[0-9a-f]{16}$/);
+            assert.equal(status, "M");
+          }),
+        ),
+    );
+
+    it.effect(
+      "changes working-tree fingerprints when attributes, indexed .gitattributes, or conversion config changes and omits them for external clean filters or oversized conversion config",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const fileSystem = yield* FileSystem.FileSystem;
+          yield* initRepoWithCommit(cwd);
+          yield* writeTextFile(cwd, "doc.txt", "before\n");
+          yield* writeTextFile(cwd, "nested/child.txt", "before\n");
+          yield* git(cwd, ["add", "doc.txt", "nested/child.txt"]);
+          yield* git(cwd, ["commit", "-m", "Add attribute test files"]);
+
+          const identLine = "$Id: 0123456789abcdef0123456789abcdef01234567$\n";
+          yield* writeTextFile(cwd, "doc.txt", identLine);
+          yield* writeTextFile(cwd, "nested/child.txt", identLine);
+
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const readFp = (targetCwd: string, filePath: string) =>
+            driver
+              .getReviewDiffPreview({
+                cwd: targetCwd,
+                sourceKind: "working-tree",
+                metadataOnly: true,
+                includeFileFingerprints: true,
+              })
+              .pipe(
+                Effect.map(
+                  (preview) =>
+                    preview.sources[0]!.files?.find((file) => file.path === filePath)?.fingerprint,
+                ),
+              );
+
+          // Without attribute files, fingerprints stay stable and include the conversion digest.
+          const beforeDoc = yield* readFp(cwd, "doc.txt");
+          const beforeDocRepeat = yield* readFp(cwd, "doc.txt");
+          const beforeChild = yield* readFp(cwd, "nested/child.txt");
+          assert.isDefined(beforeDoc);
+          assert.equal(beforeDocRepeat, beforeDoc);
+          assert.match(beforeDoc!, /:wt-[0-9a-f]{16}-[0-9a-f]{16}:M$/);
+          assert.isDefined(beforeChild);
+
+          // Adding nested/.gitattributes changes nested/child.txt without busting root doc.txt.
+          yield* writeTextFile(cwd, "nested/.gitattributes", "* ident\n");
+          const docAfterNested = yield* readFp(cwd, "doc.txt");
+          const childAfterNested = yield* readFp(cwd, "nested/child.txt");
+          assert.equal(docAfterNested, beforeDoc);
+          assert.isDefined(childAfterNested);
+          assert.notEqual(childAfterNested, beforeChild);
+          assert.match(childAfterNested!, /:wt-[0-9a-f]{16}-[0-9a-f]{16}:M$/);
+
+          // Adding root .gitattributes without touching doc.txt's disk bytes changes its fingerprint.
+          yield* writeTextFile(cwd, ".gitattributes", "* ident\n");
+          const docWithIdent = yield* readFp(cwd, "doc.txt");
+          assert.isDefined(docWithIdent);
+          assert.notEqual(docWithIdent, beforeDoc);
+          assert.match(docWithIdent!, /:wt-[0-9a-f]{16}-[0-9a-f]{16}:M$/);
+
+          // Updating root .gitattributes again changes the fingerprint again.
+          yield* writeTextFile(cwd, ".gitattributes", "* -ident\n");
+          const docWithNoIdent = yield* readFp(cwd, "doc.txt");
+          assert.isDefined(docWithNoIdent);
+          assert.notEqual(docWithNoIdent, docWithIdent);
+
+          // Changing built-in conversion config (core.autocrlf) changes fingerprints without changing file bytes.
+          yield* git(cwd, ["config", "core.autocrlf", "false"]);
+          const docWithAutocrlfFalse = yield* readFp(cwd, "doc.txt");
+          assert.isDefined(docWithAutocrlfFalse);
+          yield* git(cwd, ["config", "core.autocrlf", "input"]);
+          const docWithAutocrlfInput = yield* readFp(cwd, "doc.txt");
+          assert.isDefined(docWithAutocrlfInput);
+          assert.notEqual(docWithAutocrlfInput, docWithAutocrlfFalse);
+          yield* git(cwd, ["config", "--unset", "core.autocrlf"]);
+
+          // Dirty files using external clean filters (filter.<name>.clean / .process) omit
+          // fingerprints so mutating the external filter script never produces a stale cache key,
+          // while non-filtered files in the same repo keep their fingerprints.
+          const filterScriptsDir = yield* makeTmpDir("git-filter-scripts-");
+          const cleanScriptPath = NodePath.join(filterScriptsDir, "clean.mjs");
+          const processScriptPath = NodePath.join(filterScriptsDir, "process.mjs");
+          const nodeBin = process.execPath.replaceAll("\\", "/");
+          const readDocPatch = (targetCwd: string) =>
+            driver
+              .getReviewDiffPreview({
+                cwd: targetCwd,
+                sourceKind: "working-tree",
+                file: { sourceKind: "working-tree", path: "doc.txt", previousPath: null },
+              })
+              .pipe(Effect.map((preview) => preview.sources[0]!.diff));
+          const writeProcessScript = (output: string) =>
+            writeTextFile(
+              filterScriptsDir,
+              "process.mjs",
+              [
+                'const pkt = (s) => { const b = Buffer.from(s); return Buffer.concat([Buffer.from((b.length + 4).toString(16).padStart(4, "0")), b]); };',
+                'const flush = Buffer.from("0000");',
+                'let buf = Buffer.alloc(0); let state = "handshake";',
+                'process.stdin.on("data", (chunk) => {',
+                "  buf = Buffer.concat([buf, chunk]);",
+                "  while (buf.length >= 4) {",
+                '    const len = Number.parseInt(buf.subarray(0, 4).toString("ascii"), 16);',
+                "    if (len === 0) {",
+                "      buf = buf.subarray(4);",
+                '      if (state === "handshake") { process.stdout.write(Buffer.concat([pkt("git-filter-server\\n"), pkt("version=2\\n"), flush])); state = "caps"; }',
+                '      else if (state === "caps") { process.stdout.write(Buffer.concat([pkt("capability=clean\\n"), flush])); state = "cmd"; }',
+                '      else if (state === "cmd") { state = "content"; }',
+                `      else { process.stdout.write(Buffer.concat([pkt("status=success\\n"), flush, pkt(${JSON.stringify(output)}), flush, flush])); state = "cmd"; }`,
+                "      continue;",
+                "    }",
+                "    if (buf.length < len) break;",
+                "    buf = buf.subarray(len);",
+                "  }",
+                "});",
+                "",
+              ].join("\n"),
+            );
+          yield* writeTextFile(
+            filterScriptsDir,
+            "clean.mjs",
+            'process.stdout.write("filtered-v1\\n");\n',
+          );
+          yield* writeProcessScript("proc-v1\n");
+
+          yield* writeTextFile(cwd, ".gitattributes", "doc.txt filter=custom\n");
+          const docWithUnconfiguredFilter = yield* readFp(cwd, "doc.txt");
+          const childBeforeFilterConfig = yield* readFp(cwd, "nested/child.txt");
+          assert.isDefined(docWithUnconfiguredFilter);
+          assert.isDefined(childBeforeFilterConfig);
+
+          yield* git(cwd, [
+            "config",
+            "filter.custom.clean",
+            `"${nodeBin}" "${cleanScriptPath.replaceAll("\\", "/")}"`,
+          ]);
+          const docWithCleanV1 = yield* readFp(cwd, "doc.txt");
+          const childWithCleanConfig = yield* readFp(cwd, "nested/child.txt");
+          assert.isUndefined(docWithCleanV1);
+          assert.isDefined(childWithCleanConfig);
+          assert.notEqual(childWithCleanConfig, childBeforeFilterConfig);
+          assert.include(yield* readDocPatch(cwd), "+filtered-v1");
+
+          // Mutating the external filter script changes git diff output while bytes/attrs/config stay identical.
+          yield* writeTextFile(
+            filterScriptsDir,
+            "clean.mjs",
+            'process.stdout.write("filtered-v2\\n");\n',
+          );
+          const docWithCleanV2 = yield* readFp(cwd, "doc.txt");
+          assert.isUndefined(docWithCleanV2);
+          assert.isDefined(yield* readFp(cwd, "nested/child.txt"));
+          assert.include(yield* readDocPatch(cwd), "+filtered-v2");
+
+          // Disabling filter.<name>.clean with an empty value still omits fingerprints when .process is active.
+          yield* git(cwd, ["config", "--add", "filter.custom.clean", ""]);
+          yield* git(cwd, [
+            "config",
+            "filter.custom.process",
+            `"${nodeBin}" "${processScriptPath.replaceAll("\\", "/")}"`,
+          ]);
+          assert.isUndefined(yield* readFp(cwd, "doc.txt"));
+          assert.isDefined(yield* readFp(cwd, "nested/child.txt"));
+          assert.include(yield* readDocPatch(cwd), "+proc-v1");
+          yield* writeProcessScript("proc-v2\n");
+          assert.isUndefined(yield* readFp(cwd, "doc.txt"));
+          assert.include(yield* readDocPatch(cwd), "+proc-v2");
+
+          // Disabling .process too (leaving only smudge) restores fingerprinting for doc.txt.
+          yield* git(cwd, ["config", "--add", "filter.custom.process", ""]);
+          yield* git(cwd, ["config", "filter.custom.smudge", "cat"]);
+          assert.isDefined(yield* readFp(cwd, "doc.txt"));
+          yield* git(cwd, ["config", "--unset-all", "filter.custom.clean"]);
+          yield* git(cwd, ["config", "--unset-all", "filter.custom.process"]);
+          yield* git(cwd, ["config", "--unset-all", "filter.custom.smudge"]);
+
+          // Deleting a staged .gitattributes from the worktree still reflects the indexed rules and updates when the index changes.
+          yield* writeTextFile(cwd, ".gitattributes", "doc.txt binary\n");
+          yield* git(cwd, ["add", ".gitattributes"]);
+          yield* fileSystem.remove(NodePath.join(cwd, ".gitattributes"));
+          const docWithIndexedBinary = yield* readFp(cwd, "doc.txt");
+          assert.isDefined(docWithIndexedBinary);
+
+          yield* writeTextFile(cwd, ".gitattributes", "doc.txt -binary\n");
+          yield* git(cwd, ["add", ".gitattributes"]);
+          yield* fileSystem.remove(NodePath.join(cwd, ".gitattributes"));
+          const docWithIndexedText = yield* readFp(cwd, "doc.txt");
+          assert.isDefined(docWithIndexedText);
+          assert.notEqual(docWithIndexedText, docWithIndexedBinary);
+
+          yield* git(cwd, ["rm", "--cached", ".gitattributes"]);
+          const docAfterIndexAttrsRemoved = yield* readFp(cwd, "doc.txt");
+          assert.isDefined(docAfterIndexAttrsRemoved);
+          assert.notEqual(docAfterIndexAttrsRemoved, docWithIndexedText);
+          assert.notEqual(docAfterIndexAttrsRemoved, docWithIndexedBinary);
+
+          // Editing an external core.attributesFile changes fingerprints without editing .git/config.
+          const externalAttrsDir = yield* makeTmpDir("git-external-attrs-");
+          const externalAttrsPath = NodePath.join(externalAttrsDir, "attributes");
+          yield* writeTextFile(externalAttrsDir, "attributes", "doc.txt ident\n");
+          yield* git(cwd, ["config", "core.attributesFile", externalAttrsPath]);
+          const docWithExternalV1 = yield* readFp(cwd, "doc.txt");
+          assert.isDefined(docWithExternalV1);
+          yield* writeTextFile(externalAttrsDir, "attributes", "doc.txt binary\n");
+          const docWithExternalV2 = yield* readFp(cwd, "doc.txt");
+          assert.isDefined(docWithExternalV2);
+          assert.notEqual(docWithExternalV2, docWithExternalV1);
+          yield* git(cwd, ["config", "--unset", "core.attributesFile"]);
+
+          // Linked worktrees resolve info/attributes through commondir and worktree-local config.
+          const worktreeParent = yield* makeTmpDir();
+          const linkedCwd = NodePath.join(worktreeParent, "linked");
+          yield* git(cwd, ["worktree", "add", "-b", "attrs-wt", linkedCwd]);
+          yield* writeTextFile(linkedCwd, "doc.txt", identLine);
+          const linkedBeforeInfo = yield* readFp(linkedCwd, "doc.txt");
+          assert.isDefined(linkedBeforeInfo);
+          assert.match(linkedBeforeInfo!, /:wt-[0-9a-f]{16}-[0-9a-f]{16}:M$/);
+
+          yield* writeTextFile(cwd, ".git/info/attributes", "* ident\n");
+          const linkedAfterInfo = yield* readFp(linkedCwd, "doc.txt");
+          assert.isDefined(linkedAfterInfo);
+          assert.notEqual(linkedAfterInfo, linkedBeforeInfo);
+          assert.match(linkedAfterInfo!, /:wt-[0-9a-f]{16}-[0-9a-f]{16}:M$/);
+
+          yield* git(cwd, ["config", "extensions.worktreeConfig", "true"]);
+          yield* git(linkedCwd, ["config", "--worktree", "filter.wt.clean", "cat"]);
+          const linkedAfterWorktreeConfig = yield* readFp(linkedCwd, "doc.txt");
+          assert.isDefined(linkedAfterWorktreeConfig);
+          assert.notEqual(linkedAfterWorktreeConfig, linkedAfterInfo);
+
+          // Conversion config exceeding the per-file byte budget omits wt- fingerprints cleanly.
+          const configPath = NodePath.join(cwd, ".git", "config");
+          const existingConfig = yield* fileSystem.readFileString(configPath);
+          const padSection = [
+            '[diff "oversized"]',
+            ...Array.from(
+              { length: 20 },
+              (_, index) => `\tkey${String(index).padStart(2, "0")} = ${"x".repeat(8 * 1024)}`,
+            ),
+          ].join("\n");
+          yield* fileSystem.writeFileString(configPath, `${existingConfig}\n${padSection}\n`);
+          const docWithOversizedConfig = yield* readFp(cwd, "doc.txt");
+          assert.isUndefined(docWithOversizedConfig);
+        }),
+    );
+
+    it.effect(
+      "changes OID-backed and symlink fingerprints when .gitattributes or info/attributes changes without changing OIDs",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          const fileSystem = yield* FileSystem.FileSystem;
+          yield* writeTextFile(cwd, "committed.txt", "v1\n");
+          yield* writeTextFile(cwd, "staged.txt", "before\n");
+          yield* writeTextFile(cwd, "deleted.txt", "remove me\n");
+          yield* writeTextFile(cwd, "old-dir/moved.txt", "line1\nline2\nline3\n");
+          if (symlinksSupported) {
+            yield* writeTextFile(cwd, "typechange.txt", "regular\n");
+          }
+          yield* git(cwd, ["add", "."]);
+          yield* git(cwd, ["commit", "-m", "Add OID attribute test fixtures"]);
+
+          yield* git(cwd, ["checkout", "-b", "feature/oid-attrs"]);
+          yield* writeTextFile(cwd, "committed.txt", "v2\n");
+          yield* git(cwd, ["add", "committed.txt"]);
+          yield* git(cwd, ["commit", "-m", "Update committed.txt"]);
+          const commitSha = yield* git(cwd, ["rev-parse", "HEAD"]);
+
+          // Stage-only worktree changes keep working tree equal to index so git emits nonzero OIDs.
+          yield* writeTextFile(cwd, "staged.txt", "after\n");
+          yield* git(cwd, ["add", "staged.txt"]);
+          yield* git(cwd, ["rm", "deleted.txt"]);
+          yield* writeTextFile(cwd, "new-dir/moved.txt", "line1\nline2\nline3\nline4\n");
+          yield* git(cwd, ["rm", "old-dir/moved.txt"]);
+          yield* git(cwd, ["add", "new-dir/moved.txt"]);
+          if (symlinksSupported) {
+            yield* fileSystem.remove(NodePath.join(cwd, "typechange.txt"));
+            yield* fileSystem.symlink("target-a", NodePath.join(cwd, "typechange.txt"));
+          }
+
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const readWorktreeFp = (filePath: string) =>
+            driver
+              .getReviewDiffPreview({
+                cwd,
+                sourceKind: "working-tree",
+                metadataOnly: true,
+                includeFileFingerprints: true,
+              })
+              .pipe(
+                Effect.map(
+                  (preview) =>
+                    preview.sources[0]!.files?.find((file) => file.path === filePath)?.fingerprint,
+                ),
+              );
+          const readCommitFp = (filePath: string) =>
+            driver
+              .getReviewDiffPreview({
+                cwd,
+                commitSha,
+                metadataOnly: true,
+                includeFileFingerprints: true,
+              })
+              .pipe(
+                Effect.map(
+                  (preview) =>
+                    preview.sources[0]!.files?.find((file) => file.path === filePath)?.fingerprint,
+                ),
+              );
+          const readBranchFp = (filePath: string) =>
+            driver
+              .getReviewDiffPreview({
+                cwd,
+                baseRef: initialBranch,
+                sourceKind: "branch-range",
+                metadataOnly: true,
+                includeFileFingerprints: true,
+              })
+              .pipe(
+                Effect.map(
+                  (preview) =>
+                    preview.sources[0]!.files?.find((file) => file.path === filePath)?.fingerprint,
+                ),
+              );
+
+          // Without attribute files, OID-backed and symlink fingerprints include the conversion hash.
+          const stagedBefore = yield* readWorktreeFp("staged.txt");
+          const stagedBeforeRepeat = yield* readWorktreeFp("staged.txt");
+          const deletedBefore = yield* readWorktreeFp("deleted.txt");
+          const movedBefore = yield* readWorktreeFp("new-dir/moved.txt");
+          const commitBefore = yield* readCommitFp("committed.txt");
+          const commitBeforeRepeat = yield* readCommitFp("committed.txt");
+          const branchBefore = yield* readBranchFp("committed.txt");
+          const linkBefore = symlinksSupported
+            ? yield* readWorktreeFp("typechange.txt")
+            : undefined;
+
+          assert.isDefined(stagedBefore);
+          assert.equal(stagedBeforeRepeat, stagedBefore);
+          assert.match(
+            stagedBefore!,
+            /^100644:100644:[0-9a-f]{7,16}:[0-9a-f]{7,16}-[0-9a-f]{16}:M$/,
+          );
+          assert.isDefined(deletedBefore);
+          assert.match(deletedBefore!, /^100644:000000:[0-9a-f]{7,16}:0{7,16}-[0-9a-f]{16}:D$/);
+          assert.isDefined(movedBefore);
+          assert.match(
+            movedBefore!,
+            /^100644:100644:[0-9a-f]{7,16}:[0-9a-f]{7,16}-[0-9a-f]{16}:R\d+$/,
+          );
+          assert.isDefined(commitBefore);
+          assert.equal(commitBeforeRepeat, commitBefore);
+          assert.match(
+            commitBefore!,
+            /^100644:100644:[0-9a-f]{7,16}:[0-9a-f]{7,16}-[0-9a-f]{16}:M$/,
+          );
+          assert.isDefined(branchBefore);
+          assert.match(
+            branchBefore!,
+            /^100644:100644:[0-9a-f]{7,16}:[0-9a-f]{7,16}-[0-9a-f]{16}:M$/,
+          );
+          if (symlinksSupported) {
+            assert.isDefined(linkBefore);
+            assert.match(
+              linkBefore!,
+              /^100644:120000:[0-9a-f]{7,16}:link-[0-9a-f]{16}-[0-9a-f]{16}:T$/,
+            );
+          }
+
+          // Attributes under a rename's previousPath directory bust the renamed file only.
+          yield* writeTextFile(cwd, "old-dir/.gitattributes", "*.txt binary\n");
+          const movedAfterOldDir = yield* readWorktreeFp("new-dir/moved.txt");
+          assert.isDefined(movedAfterOldDir);
+          assert.notEqual(movedAfterOldDir, movedBefore);
+          assert.match(
+            movedAfterOldDir!,
+            /^100644:100644:[0-9a-f]{7,16}:[0-9a-f]{7,16}-[0-9a-f]{16}:R\d+$/,
+          );
+          assert.equal(yield* readWorktreeFp("staged.txt"), stagedBefore);
+          assert.equal(yield* readCommitFp("committed.txt"), commitBefore);
+          assert.equal(yield* readBranchFp("committed.txt"), branchBefore);
+
+          // Adding root .gitattributes changes staged, deleted, commit, branch-range, and symlink fingerprints.
+          yield* writeTextFile(cwd, ".gitattributes", "*.txt binary\n");
+          const stagedWithBinary = yield* readWorktreeFp("staged.txt");
+          const deletedWithBinary = yield* readWorktreeFp("deleted.txt");
+          const commitWithBinary = yield* readCommitFp("committed.txt");
+          const branchWithBinary = yield* readBranchFp("committed.txt");
+          assert.isDefined(stagedWithBinary);
+          assert.notEqual(stagedWithBinary, stagedBefore);
+          assert.match(
+            stagedWithBinary!,
+            /^100644:100644:[0-9a-f]{7,16}:[0-9a-f]{7,16}-[0-9a-f]{16}:M$/,
+          );
+          assert.equal(
+            stagedWithBinary!.split(":")[3]!.split("-")[0],
+            stagedBefore!.split(":")[3]!.split("-")[0],
+          );
+          assert.isDefined(deletedWithBinary);
+          assert.notEqual(deletedWithBinary, deletedBefore);
+          assert.match(deletedWithBinary!, /^100644:000000:[0-9a-f]{7,16}:0{7,16}-[0-9a-f]{16}:D$/);
+          assert.isDefined(commitWithBinary);
+          assert.notEqual(commitWithBinary, commitBefore);
+          assert.match(
+            commitWithBinary!,
+            /^100644:100644:[0-9a-f]{7,16}:[0-9a-f]{7,16}-[0-9a-f]{16}:M$/,
+          );
+          assert.equal(
+            commitWithBinary!.split(":")[3]!.split("-")[0],
+            commitBefore!.split(":")[3]!.split("-")[0],
+          );
+          assert.isDefined(branchWithBinary);
+          assert.notEqual(branchWithBinary, branchBefore);
+          assert.match(
+            branchWithBinary!,
+            /^100644:100644:[0-9a-f]{7,16}:[0-9a-f]{7,16}-[0-9a-f]{16}:M$/,
+          );
+          assert.equal(
+            branchWithBinary!.split(":")[3]!.split("-")[0],
+            branchBefore!.split(":")[3]!.split("-")[0],
+          );
+          if (symlinksSupported) {
+            const linkWithBinary = yield* readWorktreeFp("typechange.txt");
+            assert.isDefined(linkWithBinary);
+            assert.notEqual(linkWithBinary, linkBefore);
+            assert.match(
+              linkWithBinary!,
+              /^100644:120000:[0-9a-f]{7,16}:link-[0-9a-f]{16}-[0-9a-f]{16}:T$/,
+            );
+          }
+
+          // Updating .gitattributes and info/attributes moves the fingerprints again.
+          yield* writeTextFile(cwd, ".gitattributes", "* diff=custom\n");
+          const stagedWithDiff = yield* readWorktreeFp("staged.txt");
+          const commitWithDiff = yield* readCommitFp("committed.txt");
+          const branchWithDiff = yield* readBranchFp("committed.txt");
+          assert.isDefined(stagedWithDiff);
+          assert.notEqual(stagedWithDiff, stagedWithBinary);
+          assert.isDefined(commitWithDiff);
+          assert.notEqual(commitWithDiff, commitWithBinary);
+          assert.isDefined(branchWithDiff);
+          assert.notEqual(branchWithDiff, branchWithBinary);
+
+          yield* writeTextFile(cwd, ".git/info/attributes", "*.txt -binary\n");
+          const stagedWithInfo = yield* readWorktreeFp("staged.txt");
+          const commitWithInfo = yield* readCommitFp("committed.txt");
+          const branchWithInfo = yield* readBranchFp("committed.txt");
+          assert.isDefined(stagedWithInfo);
+          assert.notEqual(stagedWithInfo, stagedWithDiff);
+          assert.isDefined(commitWithInfo);
+          assert.notEqual(commitWithInfo, commitWithDiff);
+          assert.isDefined(branchWithInfo);
+          assert.notEqual(branchWithInfo, branchWithDiff);
+
+          // Oversized conversion config omits OID-backed and symlink fingerprints cleanly.
+          const configPath = NodePath.join(cwd, ".git", "config");
+          const existingConfig = yield* fileSystem.readFileString(configPath);
+          const padSection = [
+            '[diff "oversized"]',
+            ...Array.from(
+              { length: 20 },
+              (_, index) => `\tkey${String(index).padStart(2, "0")} = ${"x".repeat(8 * 1024)}`,
+            ),
+          ].join("\n");
+          yield* fileSystem.writeFileString(configPath, `${existingConfig}\n${padSection}\n`);
+          assert.isUndefined(yield* readWorktreeFp("staged.txt"));
+          assert.isUndefined(yield* readWorktreeFp("deleted.txt"));
+          assert.isUndefined(yield* readCommitFp("committed.txt"));
+          assert.isUndefined(yield* readBranchFp("committed.txt"));
+          if (symlinksSupported) {
+            assert.isUndefined(yield* readWorktreeFp("typechange.txt"));
+          }
+        }),
+    );
+
     it.effect("keeps the patch format clients parse when the repository changes it", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -3175,6 +4773,88 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("shows CP949-encoded Korean files as Korean in the review diff and expansion", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const before = "// 배정번호 주석\nint a = 1;\n";
+        const after = "// 건조 담당자 변경\nint a = 2;\n";
+        // CP949 bytes of `before` and `after`; most of them are also valid GB18030.
+        const writeMain = (hex: string) =>
+          Effect.sync(() =>
+            NodeFS.writeFileSync(NodePath.join(cwd, "main.c"), Buffer.from(hex, "hex")),
+          );
+        yield* writeMain("2f2f20b9e8c1a4b9f8c8a320c1d6bcae0a696e742061203d20313b0a");
+        yield* git(cwd, ["add", "main.c"]);
+        yield* git(cwd, ["commit", "-m", "add CP949 file"]);
+        yield* writeMain("2f2f20b0c7c1b620b4e3b4e7c0da20baafb0e60a696e742061203d20323b0a");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        const preview = yield* driver.getReviewDiffPreview({ cwd });
+        const diff = preview.sources.map((source) => source.diff).join("\n");
+        assert.include(diff, "-// 배정번호 주석");
+        assert.include(diff, "+// 건조 담당자 변경");
+
+        const contents = yield* driver.getReviewDiffFileContents(
+          makeReviewDiffFileContentsInput(cwd, { oldPath: "main.c", newPath: "main.c" }),
+        );
+        assert.deepStrictEqual(contents, { oldContents: before, newContents: after });
+      }),
+    );
+
+    it.effect(
+      "keeps short Korean lines of a CP949 file Korean in the review diff and expansion",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          const before = '// 사용자 이름\nlabel = "취소";\n';
+          const after = '// 사용자 이름\nlabel = "삭제";\n';
+          // CP949 bytes of `before` and `after`; alone, each label line also reads as common Chinese.
+          const writeMain = (hex: string) =>
+            Effect.sync(() =>
+              NodeFS.writeFileSync(NodePath.join(cwd, "main.c"), Buffer.from(hex, "hex")),
+            );
+          yield* writeMain("2f2f20bbe7bfebc0da20c0ccb8a70a6c6162656c203d2022c3ebbcd2223b0a");
+          yield* git(cwd, ["add", "main.c"]);
+          yield* git(cwd, ["commit", "-m", "add CP949 file"]);
+          yield* writeMain("2f2f20bbe7bfebc0da20c0ccb8a70a6c6162656c203d2022bbe8c1a6223b0a");
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+
+          const preview = yield* driver.getReviewDiffPreview({ cwd });
+          const diff = preview.sources.map((source) => source.diff).join("\n");
+          assert.include(diff, '-label = "취소";');
+          assert.include(diff, '+label = "삭제";');
+
+          const contents = yield* driver.getReviewDiffFileContents(
+            makeReviewDiffFileContentsInput(cwd, { oldPath: "main.c", newPath: "main.c" }),
+          );
+          assert.deepStrictEqual(contents, { oldContents: before, newContents: after });
+        }),
+    );
+
+    it.effect("decodes each side of the review diff in its own legacy encoding", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const write = (hex: string) =>
+          Effect.sync(() =>
+            NodeFS.writeFileSync(NodePath.join(cwd, "main.txt"), Buffer.from(hex, "hex")),
+          );
+        // GBK `简体中文说明`, then CP949 `한국어 설명`.
+        yield* write("bcf2cce5d6d0cec4cbb5c3f70a");
+        yield* git(cwd, ["add", "main.txt"]);
+        yield* git(cwd, ["commit", "-m", "add GBK file"]);
+        yield* write("c7d1b1b9beee20bcb3b8ed0a");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        const preview = yield* driver.getReviewDiffPreview({ cwd });
+        const diff = preview.sources.map((source) => source.diff).join("\n");
+        assert.include(diff, "-简体中文说明");
+        assert.include(diff, "+한국어 설명");
+      }),
+    );
+
     it.effect("reads a base ref that looks like an option as a revision", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -3549,7 +5229,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    it.effect("reads Changes totals without rewriting the real index for stat-dirty files", () =>
+    it.effect("saves stale index stats and leaves byte-identical refreshes alone", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
         yield* initRepoWithCommit(cwd);
@@ -3560,16 +5240,122 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["add", "tracked.txt"]);
         yield* git(cwd, ["commit", "-m", "add tracked file"]);
         yield* fileSystem.utimes(path.join(cwd, "tracked.txt"), 1_000_000_000, 1_000_000_000);
-        const indexPath = path.join(cwd, ".git", "index");
-        const originalIndex = yield* fileSystem.readFile(indexPath);
+        // diff-files never refreshes, so it lists every entry whose stat data is stale.
+        assert.include(yield* git(cwd, ["diff-files", "--name-only"]), "tracked.txt");
 
         const status = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
 
         assert.strictEqual(status.branchChanges?.insertions, 0);
         assert.strictEqual(status.branchChanges?.deletions, 0);
-        // Writing the index takes index.lock, which makes concurrent user Git writes fail.
-        assert.deepStrictEqual(yield* fileSystem.readFile(indexPath), originalIndex);
+        assert.strictEqual(yield* git(cwd, ["diff-files", "--name-only"]), "");
+
+        const indexPath = path.join(cwd, ".git", "index");
+        // Git rewrites an index with racily clean entries even if the refreshed bytes match.
+        yield* fileSystem.utimes(indexPath, 1_000_000_000, 1_000_000_000);
+        const before = NodeFS.statSync(indexPath, { bigint: true });
+        yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+        const after = NodeFS.statSync(indexPath, { bigint: true });
+        assert.strictEqual(after.mtimeNs, before.mtimeNs);
+        assert.strictEqual(after.ino, before.ino);
+        assert.deepStrictEqual(
+          (yield* fileSystem.readDirectory(path.join(cwd, ".git"))).filter((name) =>
+            name.startsWith("index."),
+          ),
+          [],
+        );
       }),
+    );
+
+    it.effect("keeps the real index's shared index when it saves an index refresh", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* writeTextFile(cwd, "tracked.txt", "same content\n");
+        yield* git(cwd, ["add", "tracked.txt"]);
+        yield* git(cwd, ["commit", "-m", "add tracked file"]);
+        yield* git(cwd, ["config", "core.splitIndex", "true"]);
+        yield* git(cwd, ["config", "splitIndex.sharedIndexExpire", "now"]);
+        // Zero writes a new shared index on every index write, which then expires the old one.
+        yield* git(cwd, ["config", "splitIndex.maxPercentChange", "0"]);
+        yield* git(cwd, ["update-index", "--split-index"]);
+        const sharedIndexes = Effect.map(
+          fileSystem.readDirectory(path.join(cwd, ".git")),
+          (names) => names.filter((name) => name.startsWith("sharedindex.")),
+        );
+        const before = yield* sharedIndexes;
+        for (const name of ["README.md", "tracked.txt"]) {
+          yield* fileSystem.utimes(path.join(cwd, name), 1_000_000_000, 1_000_000_000);
+        }
+
+        yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+
+        // The real index may not be swapped, so the shared index it names has to outlive the refresh.
+        const after = yield* sharedIndexes;
+        for (const name of before) assert.include(after, name);
+      }),
+    );
+
+    it.effect("keeps the untracked cache when it saves an index refresh", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const indexPath = path.join(cwd, ".git", "index");
+        yield* writeTextFile(cwd, "tracked.txt", "same content\n");
+        yield* git(cwd, ["add", "tracked.txt"]);
+        yield* git(cwd, ["commit", "-m", "add tracked file"]);
+        yield* git(cwd, ["config", "core.untrackedCache", "true"]);
+        yield* writeTextFile(cwd, "untracked.txt", "new\n");
+        yield* git(cwd, ["status"], { GIT_OPTIONAL_LOCKS: "1" });
+        yield* fileSystem.utimes(path.join(cwd, "tracked.txt"), 1_000_000_000, 1_000_000_000);
+        assert.include(
+          Buffer.from(yield* fileSystem.readFile(indexPath)).toString("latin1"),
+          "UNTR",
+        );
+
+        yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+
+        assert.strictEqual(yield* git(cwd, ["diff-files", "--name-only"]), "");
+        assert.include(
+          Buffer.from(yield* fileSystem.readFile(indexPath)).toString("latin1"),
+          "UNTR",
+        );
+      }),
+    );
+
+    it.effect("leaves a submodule's index alone when it saves an index refresh", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const submoduleRepo = yield* makeTmpDir("git-submodule-");
+        yield* initRepoWithCommit(submoduleRepo);
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["submodule", "add", NodeURL.pathToFileURL(submoduleRepo).href, "shared"]);
+        yield* git(cwd, ["commit", "-m", "add submodule"]);
+        const shared = path.join(cwd, "shared");
+        const submoduleIndex = path.resolve(
+          shared,
+          yield* git(shared, ["rev-parse", "--git-path", "index"]),
+        );
+        for (const name of yield* git(shared, ["ls-files"]).pipe(
+          Effect.map((s) => s.split("\n")),
+        )) {
+          yield* fileSystem.utimes(path.join(shared, name), 1_000_000_000, 1_000_000_000);
+        }
+        const before = NodeFS.statSync(submoduleIndex).ino;
+
+        yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+
+        // A rewrite would mean a Git child took the submodule's index.lock during T3's read.
+        assert.strictEqual(NodeFS.statSync(submoduleIndex).ino, before);
+      }).pipe(withGitFileProtocol),
     );
 
     it.effect("reads Changes totals with untracked files when requested", () =>
@@ -3625,9 +5411,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
                 "add",
               ].find((name) => command.args.includes(name));
               if (indexCommand !== undefined) {
+                // The index refresh writes the user's index, so it keeps their untracked cache.
+                const untrackedCache = command.args.includes("--refresh") ? "keep" : "false";
                 assert.deepStrictEqual(
                   command.args.slice(0, 4),
-                  ["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false"],
+                  ["-c", "core.fsmonitor=false", "-c", `core.untrackedCache=${untrackedCache}`],
                   indexCommand,
                 );
                 indexCommands.add(indexCommand);
@@ -4258,7 +6046,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
-    it.effect("repacks the packs that background upstream fetches pile up", (ctx) =>
+    it.effect("returns refreshed upstream status while repacking fetched objects", (ctx) =>
       Effect.gen(function* () {
         if (!gitAtLeast(41))
           return ctx.skip("Needs Git 2.41 or later for a safe geometric repack.");
@@ -4277,10 +6065,41 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const packCount = git(cwd, ["count-objects", "-v"]).pipe(
           Effect.map((stdout) => Number(stdout.match(/^packs: (\d+)$/m)?.[1])),
         );
-        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const repackStarted = yield* Deferred.make<void>();
+        const releaseRepack = yield* Deferred.make<void>();
+        const repackExits = yield* Queue.unbounded<number>();
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            if (
+              !ChildProcess.isStandardCommand(command) ||
+              !command.args.includes("--geometric=2")
+            ) {
+              return yield* delegate.spawn(command);
+            }
+            yield* Deferred.succeed(repackStarted, undefined);
+            yield* Deferred.await(releaseRepack);
+            const handle = yield* delegate.spawn(command);
+            return ChildProcessSpawner.makeHandle({
+              ...handle,
+              exitCode: handle.exitCode.pipe(Effect.tap((code) => Queue.offer(repackExits, code))),
+            });
+          }),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
 
         yield* pileUpPacks;
-        yield* driver.statusDetailsRemote(cwd);
+        yield* git(cwd, ["push", "origin", "HEAD"]);
+        yield* git(cwd, ["reset", "--hard", "HEAD~1"]);
+        yield* git(cwd, ["update-ref", `refs/remotes/origin/${initialBranch}`, "HEAD"]);
+
+        const status = yield* driver.statusDetailsRemote(cwd).pipe(Effect.forkChild);
+        yield* Deferred.await(repackStarted);
+        assert.equal((yield* Fiber.join(status)).behindCount, 1);
+        yield* Deferred.succeed(releaseRepack, undefined);
+        assert.equal(yield* Queue.take(repackExits), 0);
         assert.isAtMost(yield* packCount, 2);
 
         // A repack that cannot get under the limit must not run again on every poll.
@@ -4290,6 +6109,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.isAtLeast(yield* packCount, 51);
         yield* TestClock.adjust("1 hour");
         yield* driver.statusDetailsRemote(cwd);
+        assert.equal(yield* Queue.take(repackExits), 0);
         assert.isAtMost(yield* packCount, 2);
         yield* git(cwd, ["fsck", "--strict"]);
       }),
@@ -6493,6 +8313,27 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect(
+      "leaves nothing staged when a hook rejects the first commit of a new repository",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* git(cwd, ["init"]);
+          yield* git(cwd, ["config", "user.email", "test@test.com"]);
+          yield* git(cwd, ["config", "user.name", "Test"]);
+          yield* writeTextFile(cwd, "initial.txt", "hello\n");
+          yield* writeTextFile(cwd, ".git/hooks/pre-commit", "#!/bin/sh\nexit 1\n");
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          yield* fs.chmod(path.join(cwd, ".git/hooks/pre-commit"), 0o755);
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+
+          yield* driver.commit(cwd, "Rejected", "", { stage: {} }).pipe(Effect.flip);
+
+          assert.equal(yield* git(cwd, ["status", "--porcelain"]), "?? initial.txt");
+        }),
+    );
+
     const commitWithHooks = (
       hooks: Record<string, string>,
       options: {
@@ -6697,6 +8538,31 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
   });
 
   describe("remote operations", () => {
+    it.effect("fetch keeps an unchanged remote HEAD and follows a changed one", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-remote-");
+        yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["branch", "-M", "main"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "origin", "main", "main:develop"]);
+        yield* git(remote, ["--git-dir=.", "symbolic-ref", "HEAD", "refs/heads/main"]);
+        yield* git(cwd, ["remote", "set-head", "origin", "main"]);
+        const reflog = () => git(cwd, ["reflog", "show", "refs/remotes/origin/HEAD"]);
+        const reflogBefore = yield* reflog();
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        yield* driver.fetchRemote({ cwd, remoteName: "origin" });
+        yield* driver.fetchRemote({ cwd, remoteName: "origin" });
+        assert.equal(yield* reflog(), reflogBefore);
+
+        yield* git(remote, ["--git-dir=.", "symbolic-ref", "HEAD", "refs/heads/develop"]);
+        yield* driver.fetchRemote({ cwd, remoteName: "origin" });
+        assert.equal(yield* driver.resolveDefaultBranchName(cwd, "origin"), "develop");
+      }),
+    );
+
     it.effect("creates a worktree from the latest fetched remote commit", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
