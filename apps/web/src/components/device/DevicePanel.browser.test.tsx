@@ -97,7 +97,12 @@ vi.mock("~/rightPanelStore", () => ({
       closeSurface: mocks.closeSurface,
     }),
   },
-  selectThreadRightPanelState: () => ({ isOpen: false, activeSurfaceId: null, surfaces: [] }),
+  rightPanelHostRef: (ref: unknown) => ref,
+  selectThreadRightPanelState: () => ({
+    isOpen: true,
+    activeSurfaceId: "device",
+    surfaces: [{ id: "device", kind: "device" }],
+  }),
 }));
 vi.mock("~/components/device/DeviceHostUpdates", () => ({ DeviceHostUpdates: () => null }));
 vi.mock("~/components/device/DeviceWorkspace", () => ({

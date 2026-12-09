@@ -12,6 +12,7 @@ import { type ReactNode, useState } from "react";
 
 import { usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
 import {
+  rightPanelHostRef,
   selectThreadRightPanelState,
   useRightPanelStore,
   type RightPanelSurface,
@@ -138,13 +139,21 @@ export function DevicePanel(props: {
     });
     if (result._tag === "Failure") settleOperation(formatEnvironmentQueryError(result.cause));
     else {
-      // The server opened the device for the starting thread, so its tab opens there.
-      useRightPanelStore.getState().openDevice(props.threadRef, {
-        hostId: result.value.hostId,
-        deviceId: result.value.deviceId,
-        platform: device.platform,
-        name: device.name,
-      });
+      // The server opened the device for the starting thread, so its tab opens there,
+      // unless the picker that started it was closed while the device booted.
+      const store = useRightPanelStore.getState();
+      const pickerOpen = selectThreadRightPanelState(
+        store.byThreadKey,
+        rightPanelHostRef(props.threadRef),
+      ).surfaces.some((surface) => surface.id === props.surface.id);
+      if (pickerOpen) {
+        store.openDevice(props.threadRef, {
+          hostId: result.value.hostId,
+          deviceId: result.value.deviceId,
+          platform: device.platform,
+          name: device.name,
+        });
+      }
       settleOperation(null);
     }
   };
