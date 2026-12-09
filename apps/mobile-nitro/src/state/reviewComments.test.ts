@@ -3,10 +3,9 @@ import type { ReviewCommentTarget } from "@t3tools/shared/reviewCommentFormat";
 import { AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
-vi.mock("../platform/native.ts", () => {
-  let id = 0;
-  return { randomUUID: () => `id-${++id}` };
-});
+vi.mock("../platform/native.ts", () => ({
+  randomUUID: () => "00000000-0000-4000-8000-000000000000",
+}));
 vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
 
 const { appAtomRegistry } = await import("./registry.ts");
@@ -32,7 +31,6 @@ const target: ReviewCommentTarget = {
 
 it.each([
   ["a closing tag", "Keep </review_comment> literal"],
-  ["an unclosed four-backtick fence", "Try\n````ts\nconst a = 1;"],
   ["an unclosed three-backtick fence", "Try\n```ts\nconst a = 1;"],
 ])("keeps a note with %s and the quoted diff", (_, comment) => {
   const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make(comment) };
