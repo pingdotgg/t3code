@@ -17247,6 +17247,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   /**
    * A provider can queue a steered wake and drop it unread after its tasks were accepted
    * (Claude when its process exits). Those tasks go back to pending so another wake delivers them.
+   * Stop drops queued wakes on purpose and starts nothing new, as for unread user steers.
    */
   const reopenUnreadDelegatedSteers = Effect.fn("Orchestrator.reopenUnreadDelegatedSteers")(
     function* (threadId: ThreadId, runId: RunId) {
@@ -17262,61 +17263,57 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         turnItemStatuses: ["pending", "cancelled"],
         turnItemRunIds: [runId],
       });
-      for (const message of delegated) {
+      const unread = delegated.flatMap((message) => {
         const itemId = idAllocator.derive.userTurnItem({ messageId: message.id });
         const item = turnItems.find((candidate) => candidate.id === itemId);
         const ownership = message.delegatedCompletion;
-        if (item === undefined || ownership === undefined) continue;
+        return item === undefined || ownership === undefined ? [] : [{ message, item, ownership }];
+      });
+      if (unread.length === 0 || (yield* projectionStore.hasRunInterruptRequest(threadId, runId)))
+        return;
+      for (const parentRunId of new Set(unread.map(({ ownership }) => ownership.parentRunId))) {
         const projection = yield* projectionStore.getThreadRecords(
           threadId,
           ["runs", "subagents"],
-          {
-            runIds: [ownership.parentRunId],
-            subagentRunIds: [ownership.parentRunId],
-          },
+          { runIds: [parentRunId], subagentRunIds: [parentRunId] },
         );
-        const parentRun = projection.runs.find((run) => run.id === ownership.parentRunId);
+        const parentRun = projection.runs.find((run) => run.id === parentRunId);
         const cohort = parentRun?.delegatedCompletion;
-        // An unaccepted wake is still the cohort's delivery and is offered again as it is.
-        // Once a later wake than the one its acceptance reserved exists, this one was replaced.
-        const replacementGeneration = ownership.generation + 1;
-        if (
-          parentRun === undefined ||
-          cohort === undefined ||
-          cohort.disposition !== "open" ||
-          cohort.delivery?.messageId === message.id ||
-          (cohort.nextGeneration !== replacementGeneration &&
-            cohort.delivery?.generation !== replacementGeneration)
-        ) {
+        if (parentRun === undefined || cohort === undefined || cohort.disposition !== "open") {
           continue;
         }
+        // An unaccepted wake is still the cohort's delivery and is offered again as it is.
+        const accepted = unread.filter(
+          ({ message, ownership }) =>
+            ownership.parentRunId === parentRunId && cohort.delivery?.messageId !== message.id,
+        );
+        if (accepted.length === 0) continue;
+        const taskIds = new Set(accepted.flatMap(({ ownership }) => ownership.taskIds));
         const nextTaskStates = new Map(
           projection.subagents
             .filter(
               (task) =>
                 task.origin === "app_owned" &&
                 task.runId === parentRun.id &&
-                ownership.taskIds.includes(task.id) &&
+                taskIds.has(task.id) &&
                 task.completionDelivery?.state === "delivered",
             )
             .map((task) => [task.id, { state: "pending" as const, observedByRunId: null }]),
         );
-        if (nextTaskStates.size === 0) continue;
         const now = yield* DateTime.now;
-        // Nothing reads a steer left pending once its run has ended.
-        if (item.status === "pending") {
-          yield* writeSystemEvents([
-            {
-              type: "turn-item.updated",
-              threadId,
-              runId,
-              ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
-              providerInstanceId: parentRun.providerInstanceId,
-              occurredAt: now,
-              payload: { ...item, status: "cancelled", completedAt: now, updatedAt: now },
-            },
-          ]);
-        }
+        // Interrupted marks a dropped wake as handed to a new one, so it is reopened only once.
+        yield* writeSystemEvents(
+          accepted.map(({ item }) => ({
+            type: "turn-item.updated" as const,
+            threadId,
+            runId,
+            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+            providerInstanceId: parentRun.providerInstanceId,
+            occurredAt: now,
+            payload: { ...item, status: "interrupted" as const, completedAt: now, updatedAt: now },
+          })),
+        );
+        if (nextTaskStates.size === 0) continue;
         yield* settleDelegatedCompletionTasks({
           projection,
           parentRun,
