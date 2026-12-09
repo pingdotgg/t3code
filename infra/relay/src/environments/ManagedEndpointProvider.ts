@@ -355,6 +355,26 @@ export class ManagedEndpointDnsClient extends Context.Service<
 export const layerDnsClient = (client: ManagedEndpointDnsClient["Service"]) =>
   Layer.succeed(ManagedEndpointDnsClient, client);
 
+/** Names an environment's hostname, tunnel and held-webhook inbox for one user. */
+export const managedEndpointTunnelNameFor = Effect.fn("relay.managed_endpoint.tunnel_name_for")(
+  function* (input: {
+    readonly namespace: string;
+    readonly userId: string;
+    readonly environmentId: string;
+  }) {
+    const digest = yield* Digest.Digest;
+    const hash = Hex.encode(
+      yield* digest.digest(
+        Digest.sha256,
+        new TextEncoder().encode(
+          managedEndpointDigestInput(input.namespace, input.userId, input.environmentId),
+        ),
+      ),
+    );
+    return { hash, tunnelName: managedEndpointTunnelName(input.namespace, hash) };
+  },
+);
+
 const requireCloudflareSettings = Effect.fnUntraced(function* (
   settings: RelayConfiguration.RelayConfiguration["Service"],
   input: { readonly userId: string; readonly environmentId: string },
@@ -1247,15 +1267,9 @@ const make = Effect.gen(function* () {
         });
       }
       const cf = yield* requireCloudflareSettings(config, input);
-      const environmentHash = yield* digest
-        .digest(
-          Digest.sha256,
-          new TextEncoder().encode(
-            managedEndpointDigestInput(cf.namespace, input.userId, input.environmentId),
-          ),
-        )
-        .pipe(
-          Effect.map(Hex.encode),
+      const { hash: environmentHash, tunnelName: requestedTunnelName } =
+        yield* managedEndpointTunnelNameFor({ ...input, namespace: cf.namespace }).pipe(
+          Effect.provideService(Digest.Digest, digest),
           Effect.mapError(
             (cause) =>
               new ManagedEndpointProvisioningFailed({
@@ -1271,7 +1285,6 @@ const make = Effect.gen(function* () {
         cf.baseDomain,
         environmentHash,
       );
-      const requestedTunnelName = managedEndpointTunnelName(cf.namespace, environmentHash);
       const reserveAllocation = allocations
         .reserve({
           userId: input.userId,

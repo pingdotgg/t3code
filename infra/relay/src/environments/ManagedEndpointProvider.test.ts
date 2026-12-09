@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 
 import * as RelayConfiguration from "../Config.ts";
+import * as HeldHooks from "../hooks/HeldHooks.ts";
 import { makePgliteRelayDb } from "../persistence/pgliteTestDb.ts";
 import { relayEnvironmentLinks, relayManagedEndpointAllocations } from "../persistence/schema.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
@@ -523,6 +524,15 @@ describe("ManagedEndpointProvider", () => {
           tunnelName: expectedManagedTunnelName("env_ABC"),
         },
       });
+      // Removal and re-link find this environment's held-webhook inbox without an allocation.
+      const derived = yield* ManagedEndpointProvider.managedEndpointTunnelNameFor({
+        namespace: "dev_julius",
+        userId: "user_ABC",
+        environmentId: "env_ABC",
+      });
+      expect(HeldHooks.endpointKeyForTunnelName("dev_julius", derived.tunnelName)).toBe(
+        HeldHooks.endpointKeyForTunnelName("dev_julius", expectedManagedTunnelName("env_ABC")),
+      );
       expect(dnsCalls).toEqual([
         { operation: "listRecords", input: hostname },
         {

@@ -46,6 +46,7 @@ import * as RelayHttpApi from "./Api.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as RelayDb from "../db.ts";
 import * as EnvironmentCredentials from "../environments/EnvironmentCredentials.ts";
+import * as HeldHooks from "../hooks/HeldHooks.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as ManagedEndpointAllocations from "../environments/ManagedEndpointAllocations.ts";
@@ -916,7 +917,6 @@ describe("relay environment registration removal", () => {
   const userId = "user-1";
   const environmentId = "environment-1";
   const key = { userId, environmentId };
-  const endpointKey = "0123456789abcdef";
   const linkRow = (forUserId: string, environmentPublicKey: string) => ({
     userId: forUserId,
     environmentId,
@@ -933,6 +933,12 @@ describe("relay environment registration removal", () => {
   const makeHarness = Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse("2026-07-28T00:00:00.000Z"));
     const { db, layer } = yield* makePgliteRelayDb;
+    // The inbox key the relay derives from the account and environment, as a real allocation has.
+    const { tunnelName } = yield* ManagedEndpointProvider.managedEndpointTunnelNameFor({
+      namespace: "dev",
+      ...key,
+    }).pipe(Effect.provide(NodeCryptoLayer.layerDigest));
+    const endpointKey = HeldHooks.endpointKeyForTunnelName("dev", tunnelName)!;
     const teardowns: Array<{ readonly tunnelId: string | null; readonly forced: boolean }> = [];
     const clears: Array<{ readonly endpointKey: string; readonly receivedThrough?: string }> = [];
     const state = {
@@ -988,6 +994,7 @@ describe("relay environment registration removal", () => {
       Layer.mergeAll(
         layerStores,
         layerProvider,
+        NodeCryptoLayer.layerDigest,
         Layer.mock(HookInbox.HookInbox, {
           clear: (input) =>
             state.clearFails
@@ -1020,7 +1027,7 @@ describe("relay environment registration removal", () => {
             ...key,
             hostname: "environment-1.example.test",
             tunnelId,
-            tunnelName: `t3coderelay-managedendpoint-dev-${endpointKey}`,
+            tunnelName,
             generation: 3,
             createdAt: "2026-07-28T00:00:00.000Z",
             updatedAt: "2026-07-28T00:00:00.000Z",
@@ -1047,6 +1054,7 @@ describe("relay environment registration removal", () => {
     ).pipe(Effect.map((rows) => rows.map((row) => row.allocationId)));
     return {
       db,
+      endpointKey,
       state,
       teardowns,
       clears,
@@ -1083,7 +1091,7 @@ describe("relay environment registration removal", () => {
         expect((yield* h.registration).revokedAt).toBeNull();
         expect(h.teardowns).toEqual([]);
 
-        // A failed inbox clear keeps the allocation, whose tunnel name the retry needs.
+        // A failed inbox clear leaves the teardown to the retry.
         h.state.clearFails = true;
         yield* TestClock.adjust("1 minute");
         expect(yield* h.remove(r1)).toBe("revoked_teardown_incomplete");
@@ -1096,7 +1104,7 @@ describe("relay environment registration removal", () => {
         h.state.clearFails = false;
         h.state.teardownFails = true;
         expect(yield* h.remove(r1)).toBe("revoked_teardown_incomplete");
-        const bounded = { endpointKey, receivedThrough: revoked.revokedAt };
+        const bounded = { endpointKey: h.endpointKey, receivedThrough: revoked.revokedAt };
         expect(h.clears).toEqual([bounded]);
 
         h.state.teardownFails = false;
@@ -1119,9 +1127,11 @@ describe("relay environment registration removal", () => {
             generation: second.generation,
           }),
         ).toBeNull();
-        const before = { clears: h.clears.length, teardowns: h.teardowns.length };
+        const teardownsBefore = h.teardowns.length;
         expect(yield* h.remove(r1)).toBe("revoked");
-        expect({ clears: h.clears.length, teardowns: h.teardowns.length }).toEqual(before);
+        // Only the old registration's bounded clear repeats; the new allocation is untouched.
+        expect(h.teardowns).toHaveLength(teardownsBefore);
+        expect(h.clears.at(-1)).toEqual(bounded);
         yield* Effect.promise(() =>
           h.db
             .update(relayEnvironmentLinks)
@@ -1155,6 +1165,23 @@ describe("relay environment registration removal", () => {
         expect(yield* h.remove(r1)).toBe("already_absent");
         expect((yield* h.otherAccountLink).revokedAt).toBeNull();
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("clears a removed registration's held webhooks even when it has no allocation", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness;
+      yield* Effect.promise(() =>
+        h.db.insert(relayEnvironmentLinks).values(linkRow(userId, "key-1")),
+      );
+      const r1 = (yield* h.registration).registrationId;
+      h.state.clearFails = true;
+      expect(yield* h.remove(r1)).toBe("revoked_teardown_incomplete");
+      const { revokedAt } = yield* h.registration;
+      h.state.clearFails = false;
+      expect(yield* h.remove(r1)).toBe("revoked");
+      expect(h.clears).toEqual([{ endpointKey: h.endpointKey, receivedThrough: revokedAt }]);
+      expect(h.teardowns).toEqual([]);
+    }).pipe(Effect.scoped),
   );
 
   it.effect("a revival by a worker that predates registration ids still makes a new one", () =>

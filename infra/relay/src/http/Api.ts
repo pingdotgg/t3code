@@ -1,5 +1,6 @@
 import { createClerkClient, verifyToken } from "@clerk/backend";
 import { sql as drizzleSql } from "drizzle-orm";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -583,6 +584,22 @@ const cleanUpRevokedRegistration = Effect.fn("relay.api.client.cleanUpRevokedReg
     readonly cleanupAllocationId: string | null;
     readonly managedEndpointNamespace: string | undefined;
   }) {
+    // Attempted on every call for a revoked registration, so a retry needs no stored state.
+    const cleared = yield* HeldHooks.clearReceivedThrough({
+      namespace: input.managedEndpointNamespace,
+      userId: input.userId,
+      environmentId: input.environmentId,
+      receivedThrough: input.revokedAt,
+    }).pipe(
+      Effect.as(true),
+      Effect.catch((error) =>
+        Effect.logWarning("Could not clear held webhook requests", {
+          environmentId: input.environmentId,
+          errorTag: error._tag,
+        }).pipe(Effect.as(false)),
+      ),
+    );
+    if (!cleared) return "revoked_teardown_incomplete" as const;
     const { cleanupAllocationId } = input;
     if (cleanupAllocationId === null) return "revoked" as const;
     const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
@@ -596,21 +613,6 @@ const cleanUpRevokedRegistration = Effect.fn("relay.api.client.cleanUpRevokedReg
       );
     const target = yield* ownedAllocation;
     if (target === null) return "revoked" as const;
-    // On failure keep the allocation: the retry derives the inbox key from it.
-    const cleared = yield* HeldHooks.clearReceivedThrough({
-      namespace: input.managedEndpointNamespace,
-      tunnelName: target.tunnelName,
-      receivedThrough: input.revokedAt,
-    }).pipe(
-      Effect.as(true),
-      Effect.catch((error) =>
-        Effect.logWarning("Could not clear held webhook requests", {
-          environmentId: input.environmentId,
-          errorTag: error._tag,
-        }).pipe(Effect.as(false)),
-      ),
-    );
-    if (!cleared) return "revoked_teardown_incomplete" as const;
     // Forced: the removed host may still be connected, and Cloudflare refuses to delete a connected tunnel.
     if (
       yield* provider.deprovision({
@@ -1165,6 +1167,7 @@ export const layerClientApi = HttpApiBuilder.group(
     const t3Chat = yield* T3ChatAccounts.T3ChatAccounts;
     const tunnelLimits = yield* ManagedTunnelLimits.ManagedTunnelLimits;
     const hostRequests = yield* HostRequests.HostRequests;
+    const digest = yield* Digest.Digest;
     return handlers
       .handle(
         "listHostRequests",
@@ -1307,6 +1310,7 @@ export const layerClientApi = HttpApiBuilder.group(
             registrationId: params.registrationId,
             managedEndpointNamespace: config.managedEndpointNamespace,
           }).pipe(
+            Effect.provideService(Digest.Digest, digest),
             Effect.catchTags({ SqlError: () => relayInternalErrorResponse("internal_error") }),
           );
           return { outcome };

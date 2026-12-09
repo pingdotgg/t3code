@@ -140,6 +140,55 @@ describe("HookInboxStore", () => {
     ),
   );
 
+  it.effect("never sends a request at or before the cutoff that a failed clear left behind", () =>
+    withInbox(
+      Effect.gen(function* () {
+        const removed = yield* hook("removed-registration");
+        yield* HookInboxStore.hold(removed, BASE_URL);
+        // The cutoff write landed but the delete did not.
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO held_hooks_cutoff (id, received_through) VALUES (1, ${removed.receivedAt})`;
+        yield* TestClock.adjust("1 second");
+        yield* HookInboxStore.hold(yield* hook("later-registration"), BASE_URL);
+        const { sent, send } = deliverer(() => "delivered");
+        expect(yield* HookInboxStore.deliverDue(send)).toBeNull();
+        expect(sent.map((entry) => entry.hook.id)).toEqual(["later-registration"]);
+        expect(yield* sql`SELECT id FROM held_hooks`).toEqual([]);
+      }),
+    ),
+  );
+
+  it.effect("stops a run when a cutoff lands mid-send, even if the clear's delete failed", () =>
+    withInbox(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const a = yield* hook("a");
+        yield* HookInboxStore.hold(a, BASE_URL);
+        yield* TestClock.adjust("1 second");
+        const b = yield* hook("b");
+        yield* HookInboxStore.hold(b, BASE_URL);
+        yield* TestClock.adjust("1 second");
+        yield* HookInboxStore.hold(yield* hook("c"), BASE_URL);
+        const now = yield* Clock.currentTimeMillis;
+        const sent: Array<string> = [];
+        // While A is in flight the cutoff covering A and B commits, and its delete fails.
+        const send = (_baseUrl: string, held: HookInboxStore.HeldHook) =>
+          Effect.gen(function* () {
+            sent.push(held.id);
+            if (held.id === "a") {
+              yield* sql`INSERT INTO held_hooks_cutoff (id, received_through) VALUES (1, ${b.receivedAt})`;
+            }
+            return "delivered" as const;
+          }).pipe(Effect.orDie);
+        expect(yield* HookInboxStore.deliverDue(send)).toBe(now);
+        expect(sent).toEqual(["a"]);
+        expect(yield* HookInboxStore.deliverDue(send)).toBeNull();
+        expect(sent).toEqual(["a", "c"]);
+        expect(yield* sql`SELECT id FROM held_hooks`).toEqual([]);
+      }),
+    ),
+  );
+
   it.effect("migrates an inbox created before the cutoff existed", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

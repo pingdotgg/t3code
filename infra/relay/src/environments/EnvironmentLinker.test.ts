@@ -23,6 +23,7 @@ import * as EnvironmentLinks from "./EnvironmentLinks.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as EnvironmentLinker from "./EnvironmentLinker.ts";
 import * as ManagedEndpointProvider from "./ManagedEndpointProvider.ts";
+import * as HeldHooks from "../hooks/HeldHooks.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
 
 const relayKeyPair = NodeCrypto.generateKeyPairSync("ed25519", {
@@ -171,6 +172,7 @@ function layerTest(input?: {
       ),
     ),
     Layer.provideMerge(EffectNodeCrypto.layerSignature),
+    Layer.provideMerge(EffectNodeCrypto.layerDigest),
   );
 }
 
@@ -472,96 +474,103 @@ describe("EnvironmentLinker", () => {
     },
   );
 
-  it.effect("finishes a removed registration's held-webhook clear before reusing its inbox", () => {
-    const touched: Array<string> = [];
-    let clearFails = true;
-    const revokedAt = "2026-01-01T00:00:00.000Z";
-    return Effect.gen(function* () {
-      const linker = yield* EnvironmentLinker.EnvironmentLinker;
-      const link = Effect.gen(function* () {
-        const { request } = yield* makeRequest;
-        return yield* linker.link({
-          userId: "user_123",
-          request: { ...request, managedTunnelsEnabled: true },
+  it.effect.each([{ leftover: true }, { leftover: false }])(
+    "clears a removed registration's held webhooks before the next link: %o",
+    ({ leftover }) => {
+      const touched: Array<string> = [];
+      let clearFails = true;
+      const revokedAt = "2026-01-01T00:00:00.000Z";
+      return Effect.gen(function* () {
+        const linker = yield* EnvironmentLinker.EnvironmentLinker;
+        const link = Effect.gen(function* () {
+          const { request } = yield* makeRequest;
+          return yield* linker.link({
+            userId: "user_123",
+            request: { ...request, managedTunnelsEnabled: true },
+          });
         });
-      });
-      // A failed clear fails the link and keeps the allocation, so the next attempt retries it.
-      const failure = yield* link.pipe(Effect.flip);
-      expect(failure).toMatchObject({
-        _tag: "ManagedEndpointDeprovisioningFailed",
-        stage: "clear-held-hooks",
-      });
-      expect(touched).toEqual([]);
+        // A failed clear fails the link before any teardown, so the next attempt retries it.
+        const failure = yield* link.pipe(Effect.flip);
+        expect(failure).toMatchObject({
+          _tag: "ManagedEndpointDeprovisioningFailed",
+          stage: "clear-held-hooks",
+        });
+        expect(touched).toEqual([]);
 
-      clearFails = false;
-      yield* link;
-      expect(touched).toEqual([
-        `clear 0123456789abcdef through ${revokedAt}`,
-        "force-deprovision",
-        "upsert null",
-      ]);
-    }).pipe(
-      Effect.provide(
-        layerTest({
-          prepareDeprovision: (input) =>
-            Effect.succeed({
-              ...input,
-              allocationId: "00000000-0000-4000-8000-0000000000b1",
-              hostname: "managed.example.test",
-              tunnelId: "left-behind-tunnel",
-              tunnelName: "t3coderelay-managedendpoint-dev-0123456789abcdef",
-              dnsRecordId: null,
-              readyAt: null,
-              origin: null,
-              updatedAt: revokedAt,
-              generation: 1,
-              tunnelReleasedAt: null,
-            }),
-          getRegistrationState: () =>
-            Effect.succeed({
-              registrationId: "00000000-0000-4000-8000-0000000000a1",
-              revokedAt,
-              cleanupAllocationId: "00000000-0000-4000-8000-0000000000b1",
-            }),
-          clearInbox: (input) =>
-            clearFails
-              ? Effect.fail(
-                  new HookInbox.HookInboxError({
-                    operation: "clear",
-                    endpointKey: input.endpointKey,
-                    cause: new Error("unavailable"),
-                  }),
-                )
-              : Effect.sync(
-                  () =>
-                    void touched.push(
-                      `clear ${input.endpointKey} through ${input.receivedThrough}`,
-                    ),
-                ),
-          deprovision: (input) =>
-            Effect.sync(() => {
-              touched.push(input.forceDisconnect ? "force-deprovision" : "deprovision");
-              return true;
-            }),
-          upsert: (input) =>
-            Effect.sync(() => void touched.push(`upsert ${input.observedRegistrationId}`)),
-        }),
-      ),
-    );
-  });
+        clearFails = false;
+        yield* link;
+        const { tunnelName } = yield* ManagedEndpointProvider.managedEndpointTunnelNameFor({
+          namespace: "dev",
+          userId: "user_123",
+          environmentId: "env-link-test",
+        });
+        expect(touched).toEqual([
+          `clear ${HeldHooks.endpointKeyForTunnelName("dev", tunnelName)} through ${revokedAt}`,
+          `force-deprovision ${leftover ? "left-behind-tunnel" : "nothing"}`,
+          "upsert null",
+        ]);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            prepareDeprovision: (input) =>
+              Effect.succeed(
+                leftover
+                  ? {
+                      ...input,
+                      allocationId: "00000000-0000-4000-8000-0000000000b1",
+                      hostname: "managed.example.test",
+                      tunnelId: "left-behind-tunnel",
+                      tunnelName: "t3coderelay-managedendpoint-dev-0123456789abcdef",
+                      dnsRecordId: null,
+                      readyAt: null,
+                      origin: null,
+                      updatedAt: revokedAt,
+                      generation: 1,
+                      tunnelReleasedAt: null,
+                    }
+                  : null,
+              ),
+            getRegistrationState: () =>
+              Effect.succeed({
+                registrationId: "00000000-0000-4000-8000-0000000000a1",
+                revokedAt,
+                cleanupAllocationId: null,
+              }),
+            clearInbox: (input) =>
+              clearFails
+                ? Effect.fail(
+                    new HookInbox.HookInboxError({
+                      operation: "clear",
+                      endpointKey: input.endpointKey,
+                      cause: new Error("unavailable"),
+                    }),
+                  )
+                : Effect.sync(
+                    () =>
+                      void touched.push(
+                        `clear ${input.endpointKey} through ${input.receivedThrough}`,
+                      ),
+                  ),
+            deprovision: (input) =>
+              Effect.sync(() => {
+                touched.push(`force-deprovision ${input.target?.tunnelId ?? "nothing"}`);
+                return true;
+              }),
+            upsert: (input) =>
+              Effect.sync(() => void touched.push(`upsert ${input.observedRegistrationId}`)),
+          }),
+        ),
+      );
+    },
+  );
 
-  it.effect("a first link makes no registration or inbox lookup", () =>
+  // layerTest fails any inbox call; a first link has no account row to clear for.
+  it.effect("a first link makes no inbox call", () =>
     Effect.gen(function* () {
       const { request } = yield* makeRequest;
       const linker = yield* EnvironmentLinker.EnvironmentLinker;
       yield* linker.link({ userId: "user_123", request });
-    }).pipe(
-      Effect.provide(
-        layerTest({
-          getRegistrationState: () => Effect.die("unexpected registration lookup"),
-        }),
-      ),
-    ),
+    }).pipe(Effect.provide(layerTest())),
   );
 
   it.effect("rejects replayed JWT ids", () =>

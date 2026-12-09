@@ -11,6 +11,7 @@ import {
 import { validateManagedEndpoint } from "../environments/EnvironmentConnector.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as ManagedEndpointAllocations from "../environments/ManagedEndpointAllocations.ts";
+import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvider.ts";
 import * as HookInbox from "./HookInbox.ts";
 
 export const endpointKeyForTunnelName = (namespace: string, tunnelName: string): string | null => {
@@ -19,16 +20,23 @@ export const endpointKeyForTunnelName = (namespace: string, tunnelName: string):
   return MANAGED_ENDPOINT_KEY_PATTERN.test(key) ? key : null;
 };
 
-/** Drops held requests received up to a revocation; a later link of the environment shares the inbox. */
+/**
+ * Drops an environment's held requests received up to a revocation and refuses later arrivals from
+ * before it. The inbox key comes from the user and environment, so no allocation is needed.
+ */
 export const clearReceivedThrough = Effect.fn("relay.hooks.clear_received_through")(
   function* (input: {
     readonly namespace: string | undefined;
-    readonly tunnelName: string;
+    readonly userId: string;
+    readonly environmentId: string;
     readonly receivedThrough: string;
   }) {
-    const endpointKey = input.namespace
-      ? endpointKeyForTunnelName(input.namespace, input.tunnelName)
-      : null;
+    if (!input.namespace) return;
+    const { tunnelName } = yield* ManagedEndpointProvider.managedEndpointTunnelNameFor({
+      ...input,
+      namespace: input.namespace,
+    });
+    const endpointKey = endpointKeyForTunnelName(input.namespace, tunnelName);
     if (endpointKey === null) return;
     const inbox = yield* HookInbox.HookInbox;
     yield* inbox.clear({ endpointKey, receivedThrough: input.receivedThrough });

@@ -10,6 +10,7 @@ import {
   verifyRelayJwt,
 } from "@t3tools/shared/relayJwt";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as Signature from "effect/crypto/Signature";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -153,6 +154,7 @@ const make = Effect.gen(function* () {
   const config = yield* RelayConfiguration.RelayConfiguration;
   const signature = yield* Signature.Signature;
   const inbox = yield* HookInbox.HookInbox;
+  const digest = yield* Digest.Digest;
 
   return EnvironmentLinker.of({
     link: Effect.fn("relay.environment_linker.link")(function* (input) {
@@ -317,18 +319,17 @@ const make = Effect.gen(function* () {
       // revoked keeps its connector up, and Cloudflare refuses to delete a connected tunnel.
       if (existing === null) {
         const key = { userId: input.userId, environmentId: verified.environmentId };
-        const leftover = yield* managedEndpointProvider.prepareDeprovision(key);
-        // A removal whose held-webhook clear failed kept its allocation for the inbox key. Finish
-        // that clear first; requests received after the revocation belong to the next link.
-        const revokedAt =
-          leftover === null ? null : (yield* links.getRegistrationState(key))?.revokedAt;
-        if (leftover !== null && revokedAt) {
+        // A removed registration's held webhooks share this environment's inbox. Clear them before
+        // the next link can receive them; a first link has no row and makes no inbox call.
+        const revokedAt = (yield* links.getRegistrationState(key))?.revokedAt;
+        if (revokedAt) {
           yield* HeldHooks.clearReceivedThrough({
             namespace: config.managedEndpointNamespace,
-            tunnelName: leftover.tunnelName,
+            ...key,
             receivedThrough: revokedAt,
           }).pipe(
             Effect.provideService(HookInbox.HookInbox, inbox),
+            Effect.provideService(Digest.Digest, digest),
             Effect.mapError(
               (cause) =>
                 new ManagedEndpointProvider.ManagedEndpointDeprovisioningFailed({
@@ -339,6 +340,7 @@ const make = Effect.gen(function* () {
             ),
           );
         }
+        const leftover = yield* managedEndpointProvider.prepareDeprovision(key);
         const removed = yield* managedEndpointProvider.deprovision({
           ...key,
           target: leftover,

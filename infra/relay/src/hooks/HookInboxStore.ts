@@ -264,8 +264,11 @@ export const deliverDue = Effect.fn("HookInboxStore.deliverDue")(function* <R>(
 ) {
   const sql = yield* SqlClient.SqlClient;
   const startedAt = yield* Clock.currentTimeMillis;
+  // Also drops anything at or before the cutoff that a failed clear left behind.
   const expired = yield* sql<{ readonly id: string }>`
-    DELETE FROM held_hooks WHERE received_at < ${iso(startedAt - HOOK_INBOX_TTL_MS)}
+    DELETE FROM held_hooks
+    WHERE received_at < ${iso(startedAt - HOOK_INBOX_TTL_MS)}
+      OR received_at <= (SELECT received_through FROM held_hooks_cutoff)
     RETURNING id
   `;
   const target = yield* readTarget;
@@ -309,12 +312,19 @@ export const deliverDue = Effect.fn("HookInboxStore.deliverDue")(function* <R>(
       "relay.inbox.held_bytes": backlog.bytes,
     });
   });
+  // A row at or before the cutoff counts as cleared even if the clear's delete failed.
   const stillHeld = (seq: number) =>
-    sql<{ readonly seq: number }>`SELECT seq FROM held_hooks WHERE seq = ${seq}`.pipe(
-      Effect.map((rows) => rows.length > 0),
-    );
+    sql<{ readonly seq: number }>`
+      SELECT seq FROM held_hooks
+      WHERE seq = ${seq}
+        AND received_at > coalesce((SELECT received_through FROM held_hooks_cutoff), '')
+    `.pipe(Effect.map((rows) => rows.length > 0));
   // A bounded clear can leave newer requests behind; they need the next run scheduled.
   const afterClear = Effect.gen(function* () {
+    yield* sql`
+      DELETE FROM held_hooks
+      WHERE received_at <= (SELECT received_through FROM held_hooks_cutoff)
+    `;
     yield* annotateRun("cleared");
     return (yield* hasPending) ? yield* Clock.currentTimeMillis : null;
   });
