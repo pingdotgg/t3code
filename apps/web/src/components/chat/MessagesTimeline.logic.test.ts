@@ -1448,6 +1448,31 @@ describe("v2 run and attempt history", () => {
       ]);
       expect(rowIds(entries, "zen")).toEqual(["user-1", "assistant-summary", "assistant-final"]);
     });
+
+    it("keeps the reply that introduces an HTML render", () => {
+      const answer =
+        "Yes, the tooltip should stay open while the pointer crosses a small gap between toolbar buttons. The usual fix is a short grace period that is cancelled when the pointer reaches the next button. Once one tooltip has shown, neighbours open theirs immediately.";
+      const entries: TimelineEntry[] = [
+        message("user-1", "user", "Should a tooltip hide in the gap? Show a mock.", 0),
+        message("assistant-answer", "assistant", answer, 2),
+        tool("work-render", 3, "mcp__t3-code__html_render"),
+        {
+          id: "render-1",
+          kind: "html-render",
+          createdAt: at(4),
+          runId,
+          htmlRender: { attachmentId: "render-1", title: "Toolbar mock", height: 120 },
+        },
+        message("assistant-final", "assistant", "The mock is above.", 5),
+      ];
+      expect(rowIds(entries)).toEqual([
+        "user-1",
+        "turn-fold:turn-1",
+        "assistant-answer",
+        "render-1",
+        "assistant-final",
+      ]);
+    });
   });
 
   it("hides tool calls or everything but the final answer", () => {
