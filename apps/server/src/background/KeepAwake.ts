@@ -70,9 +70,11 @@ function inhibitorCommand(
           "--why=Agents are working",
           "--mode=block",
           // systemd-inhibit starts this only after logind grants the lock.
+          // Not `tail --pid -f /dev/null`: uutils tail (Ubuntu 25.10+) inotify-watches /dev/null
+          // and wakes on every write to it by any process.
           "sh",
           "-c",
-          'echo && exec tail --pid="$0" -f /dev/null',
+          'echo && while kill -0 "$0" 2>/dev/null; do sleep 5; done',
           String(serverPid),
         ],
         stdin: "ignore",
