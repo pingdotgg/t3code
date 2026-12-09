@@ -27,6 +27,9 @@ const SHARED_PROFILE_DIRECTORIES = [
 
 const SLOT_AUTH_TOKEN_FILES = ["antigravity-oauth-token", "acp_token.json"] as const;
 
+const isSlotAuthTokenFile = (name: string): boolean =>
+  (SLOT_AUTH_TOKEN_FILES as ReadonlyArray<string>).includes(name);
+
 /**
  * Entries kept private to each `agy acp` process. Startup auto-resume scans only the summary store,
  * so leaving it private stops concurrent processes from resuming each other's in-flight turns.
@@ -55,6 +58,12 @@ const lstatOrUndefined = (target: string) =>
     throw error;
   });
 
+const lstatBigIntOrUndefined = (target: string) =>
+  NodeFSP.lstat(target, { bigint: true }).catch((error) => {
+    if (hasCode(error, "ENOENT", "ENOTDIR")) return undefined;
+    throw error;
+  });
+
 const ensurePrivateDirectory = async (directory: string, platform: NodeJS.Platform) => {
   await NodeFSP.mkdir(directory, { recursive: true, mode: 0o700 });
   const info = await NodeFSP.lstat(directory);
@@ -79,17 +88,76 @@ const detachLink = async (target: string) => {
   }
 };
 
+async function promoteSlotEntry(
+  name: string,
+  child: string,
+  canonicalDir: string,
+  path: Path.Path,
+): Promise<boolean> {
+  if (isPrivateRuntimeEntry(name) || name.startsWith(".")) return false;
+  const canonicalEntry = path.join(canonicalDir, name);
+  const childInfo = await lstatBigIntOrUndefined(child);
+  if (childInfo === undefined || childInfo.isSymbolicLink()) return false;
+  if (isSlotAuthTokenFile(name)) {
+    if (!childInfo.isFile()) return false;
+    const canonInfo = await lstatBigIntOrUndefined(canonicalEntry);
+    if (
+      canonInfo === undefined ||
+      canonInfo.isSymbolicLink() ||
+      !canonInfo.isFile() ||
+      (childInfo.dev === canonInfo.dev && childInfo.ino === canonInfo.ino) ||
+      childInfo.mtimeNs <= canonInfo.mtimeNs
+    ) {
+      return false;
+    }
+    return NodeFSP.rename(child, canonicalEntry).then(
+      () => true,
+      () => false,
+    );
+  }
+  if ((await lstatOrUndefined(canonicalEntry)) !== undefined) return false;
+  if (childInfo.isFile()) {
+    const linked = await NodeFSP.link(child, canonicalEntry).then(
+      () => true,
+      () => false,
+    );
+    if (!linked) return false;
+    await detachLink(child);
+    return true;
+  }
+  if (childInfo.isDirectory()) {
+    return NodeFSP.rename(child, canonicalEntry).then(
+      () => true,
+      () => false,
+    );
+  }
+  return false;
+}
+
 /**
  * Safely removes a runtime slot directory by detaching symlinks/junctions first so cleanup can
- * never follow a link into canonical `antigravity-acp/` user data.
+ * never follow a link into canonical `antigravity-acp/` user data. When `canonicalDir` is given,
+ * newly created non-private root entries and newer renamed OAuth tokens are promoted back first.
  */
-async function removeRuntimeSlotTree(slotDir: string, path: Path.Path): Promise<void> {
+async function removeRuntimeSlotTree(
+  slotDir: string,
+  path: Path.Path,
+  canonicalDir?: string,
+): Promise<void> {
   const info = await lstatOrUndefined(slotDir);
   if (info === undefined) return;
   if (info.isSymbolicLink() || !info.isDirectory()) {
     await detachLink(slotDir);
     return;
   }
+  const verifiedCanonical =
+    canonicalDir === undefined
+      ? undefined
+      : await lstatOrUndefined(canonicalDir).then((canonInfo) =>
+          canonInfo !== undefined && !canonInfo.isSymbolicLink() && canonInfo.isDirectory()
+            ? canonicalDir
+            : undefined,
+        );
   const names = await NodeFSP.readdir(slotDir).catch((error) => {
     if (hasCode(error, "ENOENT")) return [];
     throw error;
@@ -100,6 +168,11 @@ async function removeRuntimeSlotTree(slotDir: string, path: Path.Path): Promise<
     if (childInfo === undefined) continue;
     if (childInfo.isSymbolicLink()) {
       await detachLink(child);
+    } else if (
+      verifiedCanonical !== undefined &&
+      (await promoteSlotEntry(name, child, verifiedCanonical, path))
+    ) {
+      continue;
     } else {
       await NodeFSP.rm(child, { recursive: true, force: true });
     }
@@ -189,6 +262,7 @@ export const prepareAntigravityRuntimeSlot = Effect.fn("prepareAntigravityRuntim
         return {
           appDataDir: path.join(ANTIGRAVITY_RUNTIME_SLOTS_DIR, input.slotId),
           slotDir,
+          canonicalDir,
         };
       },
       catch: (cause) =>
@@ -199,10 +273,11 @@ export const prepareAntigravityRuntimeSlot = Effect.fn("prepareAntigravityRuntim
 
 export const removeAntigravityRuntimeSlot = Effect.fn("removeAntigravityRuntimeSlot")(function* (
   slotDir: string,
+  canonicalDir?: string,
 ) {
   const path = yield* Path.Path;
   return yield* Effect.tryPromise({
-    try: () => removeRuntimeSlotTree(slotDir, path),
+    try: () => removeRuntimeSlotTree(slotDir, path, canonicalDir),
     catch: (cause) =>
       authSupportError("Could not remove an Antigravity runtime slot directory.", cause),
   });
@@ -261,9 +336,10 @@ export const retireAntigravityRuntimeSlots = Effect.fn("retireAntigravityRuntime
               firstError ??= error;
               return [];
             });
+            const canonicalDir = path.join(profileDirectory, ANTIGRAVITY_SHARED_APP_DATA_DIR);
             for (const slotName of slotNames) {
               try {
-                await removeRuntimeSlotTree(path.join(runtimeDir, slotName), path);
+                await removeRuntimeSlotTree(path.join(runtimeDir, slotName), path, canonicalDir);
               } catch (error) {
                 canRemoveRetired = false;
                 firstError ??= error;

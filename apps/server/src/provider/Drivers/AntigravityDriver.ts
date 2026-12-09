@@ -677,7 +677,7 @@ export const AntigravityDriver: ProviderDriver<
           Effect.provideService(Path.Path, path),
         );
         yield* Effect.addFinalizer(() =>
-          removeAntigravityRuntimeSlot(prepared.slotDir).pipe(
+          removeAntigravityRuntimeSlot(prepared.slotDir, prepared.canonicalDir).pipe(
             Effect.provideService(Path.Path, path),
             Effect.catch(() =>
               Effect.logWarning("Could not remove an Antigravity runtime slot directory."),

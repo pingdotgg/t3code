@@ -252,9 +252,27 @@ it.layer(NodeServices.layer)("Antigravity runtime slots", (it) => {
           "summary",
         );
 
-        // Removing the slot detaches links without touching canonical data.
-        yield* removeAntigravityRuntimeSlot(slot.slotDir);
+        // Atomic-rename OAuth refresh and newly created root state promote back on slot exit.
+        yield* fs.writeFileString(path.join(slot.slotDir, "installation_id"), "inst-1");
+        yield* Effect.promise(async () => {
+          await NodeFSP.utimes(
+            path.join(canonical, "antigravity-oauth-token"),
+            1_767_225_600,
+            1_767_225_600,
+          );
+          const refreshedTmp = path.join(slot.slotDir, ".oauth.tmp");
+          await NodeFSP.writeFile(refreshedTmp, "token-v3-renamed");
+          await NodeFSP.utimes(refreshedTmp, 1_767_225_610, 1_767_225_610);
+          await NodeFSP.rename(refreshedTmp, path.join(slot.slotDir, "antigravity-oauth-token"));
+        });
+
+        // Removing the slot detaches links, promotes newer state, and keeps canonical data intact.
+        yield* removeAntigravityRuntimeSlot(slot.slotDir, slot.canonicalDir);
         expect(yield* fs.exists(slot.slotDir)).toBe(false);
+        expect(yield* fs.readFileString(path.join(canonical, "installation_id"))).toBe("inst-1");
+        expect(yield* fs.readFileString(path.join(canonical, "antigravity-oauth-token"))).toBe(
+          "token-v3-renamed",
+        );
         expect(
           yield* fs.readFileString(path.join(canonical, "conversations", `${SESSION_ID}.db`)),
         ).toBe("db");
@@ -262,15 +280,22 @@ it.layer(NodeServices.layer)("Antigravity runtime slots", (it) => {
           yield* fs.readFileString(path.join(canonical, "brain", SESSION_ID, "transcript.jsonl")),
         ).toBe("line\n");
 
-        // Startup retirement safely sweeps orphaned slots without touching canonical data.
+        // Startup retirement safely sweeps orphaned slots and never resurrects a logged-out token.
         const orphan = yield* prepareAntigravityRuntimeSlot({
           profileDirectory,
           slotId: "slot-orphan",
           platform: "darwin",
         });
+        yield* Effect.promise(async () => {
+          const orphanToken = path.join(orphan.slotDir, "antigravity-oauth-token");
+          await NodeFSP.unlink(orphanToken);
+          await NodeFSP.writeFile(orphanToken, "stale-logged-out-token");
+        });
+        yield* fs.remove(path.join(canonical, "antigravity-oauth-token"));
         const removeRetired = yield* retireAntigravityRuntimeSlots(profileDirectory);
         expect(yield* fs.exists(orphan.slotDir)).toBe(false);
         yield* removeRetired;
+        expect(yield* fs.exists(path.join(canonical, "antigravity-oauth-token"))).toBe(false);
         expect(
           yield* fs.readFileString(path.join(canonical, "conversations", `${SESSION_ID}.db`)),
         ).toBe("db");
