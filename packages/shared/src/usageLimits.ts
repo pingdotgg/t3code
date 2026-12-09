@@ -193,6 +193,7 @@ export function collectExternalUsageLinks(
     {
       readonly label: string;
       readonly url: string;
+      readonly driver: ServerProvider["driver"];
       readonly message: string | undefined;
       readonly accounts: readonly string[];
     }
@@ -207,6 +208,7 @@ export function collectExternalUsageLinks(
         );
         links.set(external.url, {
           ...external,
+          driver: provider.driver,
           message: provider.usageLimits?.unavailable?.message,
           accounts: [...new Set([...(links.get(external.url)?.accounts ?? []), account])],
         });
