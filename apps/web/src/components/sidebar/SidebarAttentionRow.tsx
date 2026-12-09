@@ -3,16 +3,16 @@ import { T } from "gt-react";
 import { BellIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
-import { useAttentionModel } from "../attention/useAttentionModel";
 import { useSidebar } from "../ui/sidebar";
 
-/** Opens Attention from the top of the sidebar, with the count of what needs the user. */
+/**
+ * Opens Attention from the top of the sidebar. No count: reading one would hold the attention
+ * stream open, so servers would poll their sources even while the board is never opened.
+ */
 export function SidebarAttentionRow() {
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebar();
   const active = useLocation({ select: (location) => location.pathname === "/attention" });
-  const model = useAttentionModel();
-  const count = model.now.length + model.overflow.length;
   return (
     <button
       type="button"
@@ -30,11 +30,6 @@ export function SidebarAttentionRow() {
       <span className="min-w-0 flex-1 truncate">
         <T>Working board</T>
       </span>
-      {count > 0 ? (
-        <span className="rounded-full bg-primary px-1.5 text-xs leading-4.5 font-medium text-primary-foreground tabular-nums">
-          {count}
-        </span>
-      ) : null}
     </button>
   );
 }
