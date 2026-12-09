@@ -249,14 +249,14 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
       const quoted = Option.isSome(current) ? generatedWindowsShimTarget(current.value) : undefined;
       if (quoted === undefined || !ownsTarget(quoted)) continue;
       yield* remember(shimPath);
-      yield* fs
-        .writeFileString(shimPath, `@echo off\r\n"${input.targetEntryPath}" %*`)
-        .pipe(
-          Effect.mapError(
-            () =>
-              new CliUpdateError({ reason: `Could not rewrite the ca-desktop launcher at ${shimPath}.` }),
-          ),
-        );
+      yield* fs.writeFileString(shimPath, `@echo off\r\n"${input.targetEntryPath}" %*`).pipe(
+        Effect.mapError(
+          () =>
+            new CliUpdateError({
+              reason: `Could not rewrite the ca-desktop launcher at ${shimPath}.`,
+            }),
+        ),
+      );
       repointed.push(shimPath);
     }
     return Option.fromNullishOr(repointed[0]);
