@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -11,14 +12,19 @@ import {
   type ThreadGuestShare,
   type ThreadGuestShareSummary,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, plural, part } from "gt-react";
 import { CheckIcon, CopyIcon, UserIcon } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { useQuietThreadProjection, useQuietThreadShell } from "~/state/entities";
+import {
+  useQuietThreadProjection,
+  useQuietThreadShell,
+  useThreadUpdatedAt,
+} from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
@@ -62,8 +68,38 @@ export function GuestShareDialogHost() {
 type CreateState =
   | { readonly status: "idle" }
   | { readonly status: "creating" }
-  | { readonly status: "created"; readonly url: string }
+  | { readonly status: "created"; readonly url: string; readonly share: ThreadGuestShare }
   | { readonly status: "failed"; readonly message: string };
+
+/**
+ * Whether the link this dialog made is still the thread's unused link. Each source counts once it
+ * has the link's creation; until then the new link stays, so it can be copied at once. A shell row
+ * without a link proves nothing on older servers, which never send one.
+ */
+function isCreatedShareCurrent(input: {
+  readonly created: ThreadGuestShare;
+  readonly threadShare: ThreadGuestShare | null;
+  readonly threadUpdatedAt: DateTime.Utc | null;
+  readonly shell: EnvironmentThreadShell | null;
+  readonly shellSendsLinks: boolean;
+}): boolean {
+  const { created, threadShare, shell } = input;
+  const createdAtMs = Date.parse(created.createdAt);
+  if (
+    input.threadUpdatedAt !== null &&
+    DateTime.toEpochMillis(input.threadUpdatedAt) >= createdAtMs
+  ) {
+    return threadShare?.id === created.id && threadShare.guestName === null;
+  }
+  if (
+    shell !== null &&
+    (input.shellSendsLinks || shell.guestLink != null) &&
+    Date.parse(shell.updatedAt) >= createdAtMs
+  ) {
+    return shell.guestLink?.expiresAt === created.expiresAt && shell.guestLink.guestName === null;
+  }
+  return true;
+}
 
 function GuestShareDialog({
   threadRef,
@@ -74,9 +110,16 @@ function GuestShareDialog({
 }) {
   const gt = useGT();
   // The shell row has the share before the thread loads; older servers send it on the thread only.
-  const shellShare = useQuietThreadShell(threadRef)?.guestLink;
+  const shell = useQuietThreadShell(threadRef);
+  const shellShare = shell?.guestLink;
   const threadShare = useThreadGuestShare(threadRef);
-  const activeShare: ThreadGuestShareSummary | null = shellShare ?? threadShare;
+  const threadUpdatedAt = useThreadUpdatedAt(threadRef);
+  // Once the shell row has shown a link, this server sends them, and a row without one means the
+  // link ended. The thread may not be loaded, or may be a copy that no longer updates.
+  const [shellSendsLinks, setShellSendsLinks] = useState(false);
+  if (shellShare != null && !shellSendsLinks) setShellSendsLinks(true);
+  const activeShare: ThreadGuestShareSummary | null =
+    shellShare ?? (shellSendsLinks ? null : threadShare);
   const canCreate = useAtomValue(
     serverEnvironment.createGuestShare.permissionAtom(threadRef.environmentId),
   );
@@ -91,15 +134,33 @@ function GuestShareDialog({
     },
   });
   const [state, setState] = useState<CreateState>({ status: "idle" });
+  const [stopping, setStopping] = useState(false);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const createdExpired = useDeadlinePassed(
+    state.status === "created" ? Date.parse(state.share.expiresAt) : null,
+  );
+  const createdLink =
+    state.status === "created" &&
+    !createdExpired &&
+    isCreatedShareCurrent({
+      created: state.share,
+      threadShare,
+      threadUpdatedAt,
+      shell,
+      shellSendsLinks,
+    })
+      ? state
+      : null;
 
   const create = async () => {
+    if (stopping) return;
     setState({ status: "creating" });
     const result = await createGuestShare({
       environmentId: threadRef.environmentId,
       input: { threadId: threadRef.threadId },
     });
     if (result._tag === "Success") {
-      setState({ status: "created", url: result.value.url });
+      setState({ status: "created", url: result.value.url, share: result.value.share });
       return;
     }
     if (isAtomCommandInterrupted(result)) {
@@ -120,7 +181,8 @@ function GuestShareDialog({
         if (!open && state.status !== "creating") onClose();
       }}
     >
-      <DialogPopup className="max-w-lg">
+      {/* The first control can be Stop sharing, so a second Enter from the command palette must not land on it. */}
+      <DialogPopup className="max-w-lg" initialFocus={cancelRef}>
         <DialogHeader>
           <DialogTitle>
             <T>Share with guest</T>
@@ -142,19 +204,21 @@ function GuestShareDialog({
               <StopSharingButton
                 threadRef={threadRef}
                 variant="destructive-outline"
+                disabled={state.status === "creating"}
+                onStoppingChange={setStopping}
                 onStopped={() => setState({ status: "idle" })}
               />
             </div>
           ) : null}
-          {state.status === "created" ? (
+          {createdLink !== null ? (
             <div className="flex items-center gap-2">
               <Input
                 readOnly
                 aria-label={gt`Guest link`}
-                value={state.url}
+                value={createdLink.url}
                 onFocus={(event) => event.currentTarget.select()}
               />
-              <Button size="sm" variant="outline" onClick={() => copyToClipboard(state.url)}>
+              <Button size="sm" variant="outline" onClick={() => copyToClipboard(createdLink.url)}>
                 {isCopied ? <CheckIcon /> : <CopyIcon />}
                 {isCopied ? gt`Copied` : gt({ context: "verb, copy the link" })`Copy`}
               </Button>
@@ -173,13 +237,14 @@ function GuestShareDialog({
           ) : null}
         </DialogPanel>
         <DialogFooter>
-          {state.status === "created" ? (
+          {createdLink !== null ? (
             <Button size="sm" onClick={onClose}>
               <T context="button that closes the dialog">Done</T>
             </Button>
           ) : (
             <>
               <Button
+                ref={cancelRef}
                 variant="outline"
                 size="sm"
                 onClick={onClose}
@@ -190,7 +255,7 @@ function GuestShareDialog({
               <Button
                 size="sm"
                 onClick={() => void create()}
-                disabled={!canCreate || state.status === "creating"}
+                disabled={!canCreate || stopping || state.status === "creating"}
               >
                 {state.status === "creating" ? gt`Creating...` : gt`Create link`}
               </Button>
@@ -207,13 +272,18 @@ export function StopSharingButton({
   threadRef,
   size = "xs",
   variant = "ghost-muted",
+  disabled = false,
+  onStoppingChange,
   onStopped,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly size?: ButtonSize;
   readonly variant?: ButtonVariant;
+  readonly disabled?: boolean;
+  readonly onStoppingChange?: (stopping: boolean) => void;
   readonly onStopped?: () => void;
 }) {
+  const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   const closeGuestShare = useOrchestrationCommand(threadEnvironment.closeGuestShare, {
     label: "stop guest share",
   });
@@ -222,14 +292,16 @@ export function StopSharingButton({
     <Button
       size={size}
       variant={variant}
-      disabled={closing}
+      disabled={disabled || closing || !canOperate}
       onClick={async () => {
         setClosing(true);
+        onStoppingChange?.(true);
         const result = await closeGuestShare({
           environmentId: threadRef.environmentId,
           input: { threadId: threadRef.threadId },
         });
         setClosing(false);
+        onStoppingChange?.(false);
         if (result._tag === "Success") onStopped?.();
       }}
     >

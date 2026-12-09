@@ -179,7 +179,7 @@ describe("omitIdleSubagentShells", () => {
       ...overrides,
     });
 
-  it("drops idle children and dormant chains but keeps live ones and the chains above them", () => {
+  it("drops idle children and dormant chains but keeps live or shared ones and the chains above them", () => {
     const threads = [
       row("root", null),
       row("idle", "root"),
@@ -201,6 +201,11 @@ describe("omitIdleSubagentShells", () => {
       // Nothing below it is live, so the whole chain waits for a wake to send it.
       row("dormant", "root"),
       row("dormant-child", "dormant"),
+      // Idle, but Settings lists a shared thread so its owner can stop sharing.
+      row("shared-parent", "root"),
+      row("shared", "shared-parent", {
+        guestLink: { expiresAt: "2027-01-01T00:00:00.000Z", guestName: null },
+      }),
     ];
     expect(omitIdleSubagentShells(threads).map((thread) => thread.id)).toEqual([
       "root",
@@ -210,6 +215,8 @@ describe("omitIdleSubagentShells", () => {
       "background",
       "middle",
       "grandchild",
+      "shared-parent",
+      "shared",
     ]);
   });
 });
