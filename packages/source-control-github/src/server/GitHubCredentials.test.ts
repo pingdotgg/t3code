@@ -190,7 +190,7 @@ describe("GitHubCredentials", () => {
       expect(calls).toEqual([
         ["auth", "token", "--hostname", "github.com", "--user", "gone"],
         ["config", "get", "user", "--host", "github.com"],
-        ["auth", "token", "--hostname", "github.com", "--user", "personal"],
+        ["auth", "token", "--hostname", "github.com"],
       ]);
     }).pipe(Effect.provide(layer));
   });
