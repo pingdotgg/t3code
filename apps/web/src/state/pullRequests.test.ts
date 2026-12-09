@@ -105,7 +105,15 @@ describe("pull request summary cache", () => {
   });
 
   it("keeps known status when a newer snapshot omits it, and clears it when told to", () => {
-    const list = observed(summary({ reviewDecision: "approved", observedAt: 100 }), 100);
+    const list = observed(
+      summary({
+        reviewDecision: "approved",
+        autoMergeEnabled: true,
+        autoMergeMethod: "squash",
+        observedAt: 100,
+      }),
+      100,
+    );
     const sparse = observed(
       summary({ checksState: undefined, reviewDecision: undefined, observedAt: 200 }),
       200,
@@ -113,9 +121,17 @@ describe("pull request summary cache", () => {
     expect(newestPullRequestObservation(list, sparse)?.summary).toMatchObject({
       checksState: "passing",
       reviewDecision: "approved",
+      autoMergeEnabled: true,
+      autoMergeMethod: "squash",
     });
-    const cleared = observed(summary({ checksState: null, observedAt: 300 }), 300);
-    expect(newestPullRequestObservation(list, cleared)?.summary.checksState).toBeNull();
+    const cleared = observed(
+      summary({ checksState: null, autoMergeEnabled: false, observedAt: 300 }),
+      300,
+    );
+    const clearedSummary = newestPullRequestObservation(list, cleared)?.summary;
+    expect(clearedSummary?.checksState).toBeNull();
+    expect(clearedSummary?.autoMergeEnabled).toBe(false);
+    expect(clearedSummary?.autoMergeMethod).toBeUndefined();
   });
 
   it("treats merged as final and otherwise prefers the later host update", () => {

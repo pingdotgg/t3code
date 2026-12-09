@@ -196,6 +196,16 @@ export function newestPullRequestObservation(
         incoming.summary.checksState === undefined
           ? current.summary.checksState
           : incoming.summary.checksState,
+      // List reads leave auto-merge out; an explicit `false` from a detail read still clears it.
+      ...(incoming.summary.autoMergeEnabled === undefined &&
+      current.summary.autoMergeEnabled !== undefined
+        ? {
+            autoMergeEnabled: current.summary.autoMergeEnabled,
+            ...(current.summary.autoMergeMethod === undefined
+              ? {}
+              : { autoMergeMethod: current.summary.autoMergeMethod }),
+          }
+        : {}),
     },
   };
 }
