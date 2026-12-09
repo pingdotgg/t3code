@@ -33,7 +33,7 @@ import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { isProjectPinShortcut, ProjectPinButton } from "../ProjectPinButton";
-import { useSortedProjectGroups } from "../CommandPaletteLookups";
+import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
 import {
   Combobox,
   ComboboxEmpty,
@@ -95,10 +95,7 @@ export function DraftHeroHeadline({
   const highlightedPickerValueRef = useRef<string | null>(null);
   const { canPinProjectGroup, toggleProjectGroupPin } = useProjectPin();
 
-  const environmentLabelById = new Map(
-    environments.map((environment) => [environment.environmentId, environment.label] as const),
-  );
-  const projectGroups = useSortedProjectGroups(environmentLabelById);
+  const projectGroups = useSidebarProjectGroups();
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
   const environmentMachineById = new Map(
     environments.map(
