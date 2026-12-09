@@ -185,6 +185,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     var projects: [Project] { snapshot.projects }
     private var disconnectReason: RPCClient.DisconnectReason?
     var requiresSignIn: Bool { disconnectReason == .signIn }
+    var canReadAloud: Bool { !stopped && !requiresSignIn }
     var isReconnecting: Bool { disconnectReason == .reconnecting }
     private var pendingProject: String?
     private var pendingPin: (id: String, key: String)?
@@ -1012,6 +1013,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     private func updateStatus() {
+        if requiresSignIn { ReadAloud.stop(in: environment.id) }
         let wasWritable = sidebar.canWrite
         sidebar.setOnline(shellReady)
         updatePressure()
@@ -1065,6 +1067,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     func stop() {
         guard !stopped else { return }
         stopped = true
+        ReadAloud.stop(in: environment.id)
         stopOfflineSends()
         lastReview = nil
         lastUsage = nil

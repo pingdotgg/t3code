@@ -49,6 +49,7 @@
 "Could not read this response." = "无法朗读此回复。";
 "Jump to current" = "跳到当前位置";
 "Pause reading" = "暂停朗读";
+"Play in background" = "在后台播放";
 "Play preview" = "播放试听";
 "Playback speed" = "播放速度";
 "Read aloud" = "朗读";

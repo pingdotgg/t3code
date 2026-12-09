@@ -49,6 +49,7 @@
 "Could not read this response." = "Не удалось прочитать этот ответ.";
 "Jump to current" = "К текущему месту";
 "Pause reading" = "Приостановить чтение";
+"Play in background" = "Воспроизводить в фоне";
 "Play preview" = "Воспроизвести пример";
 "Playback speed" = "Скорость воспроизведения";
 "Read aloud" = "Чтение вслух";

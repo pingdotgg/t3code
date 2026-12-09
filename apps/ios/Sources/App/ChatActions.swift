@@ -81,7 +81,7 @@ extension ChatController {
                 if let self { self.workspace?.startFreshDraft(project) }
             })
         }
-        if showingCache { return items + [common] }
+        if showingCache { return ReadAloud.controls(before: items + [common]) }
         if let retry = setupRetryAction() { items.insert(retry, at: 0) }
         var threads: [UIMenuElement] = []
         if let thread {
@@ -135,7 +135,7 @@ extension ChatController {
         if !threads.isEmpty {
             items.append(UIMenu(title: String(localized: "Thread actions"), image: UIImage(systemName: "bubble.left"), children: threads))
         }
-        return items + [common]
+        return ReadAloud.controls(before: items + [common])
     }
 
     func shareThread() {

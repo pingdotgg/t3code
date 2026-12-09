@@ -49,6 +49,7 @@
 "Could not read this response." = "이 응답을 읽을 수 없습니다.";
 "Jump to current" = "현재 위치로 이동";
 "Pause reading" = "읽기 일시정지";
+"Play in background" = "백그라운드에서 재생";
 "Play preview" = "미리 듣기 재생";
 "Playback speed" = "재생 속도";
 "Read aloud" = "소리 내어 읽기";

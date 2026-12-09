@@ -49,6 +49,7 @@
 "Could not read this response." = "この応答を読み上げられませんでした。";
 "Jump to current" = "読み上げ中の位置へ";
 "Pause reading" = "読み上げを一時停止";
+"Play in background" = "バックグラウンドで再生";
 "Play preview" = "プレビューを再生";
 "Playback speed" = "再生速度";
 "Read aloud" = "読み上げ";

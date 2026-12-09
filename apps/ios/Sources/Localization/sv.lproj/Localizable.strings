@@ -49,6 +49,7 @@
 "Could not read this response." = "Det gick inte att läsa upp det här svaret.";
 "Jump to current" = "Gå till aktuell plats";
 "Pause reading" = "Pausa uppläsningen";
+"Play in background" = "Spela i bakgrunden";
 "Play preview" = "Spela upp förhandsvisning";
 "Playback speed" = "Uppspelningshastighet";
 "Read aloud" = "Läs upp";

@@ -30,7 +30,9 @@ import UIKit
         button.accessibilityLabel = "T3 Code, " + scope
         button.accessibilityIdentifier = "sidebar.workspace"
         button.showsMenuAsPrimaryAction = true
-        button.menu = UIMenu(children: [UIDeferredMenuElement.uncached { complete in complete(actions()) }])
+        button.menu = UIMenu(children: [UIDeferredMenuElement.uncached { complete in
+            complete(ReadAloud.controls(before: actions()))
+        }])
         button.widthAnchor.constraint(lessThanOrEqualToConstant: 168).isActive = true
         button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         let item = UIBarButtonItem(customView: button)

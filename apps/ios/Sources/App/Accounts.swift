@@ -119,6 +119,7 @@ final class AccountsViewController: UITableViewController {
     }
 
     func didResetCloud(_ direct: [SavedEnvironment]) {
+        ReadAloud.stopAll()
         hasCloudRoutes = false
         saved = direct
         onCloudReset?(direct)
@@ -321,6 +322,7 @@ final class AccountsViewController: UITableViewController {
         alert.addAction(UIAlertAction(title: String(localized: "Remove"), style: .destructive) { [weak self] _ in
             self?.performAction {
                 try await EnvironmentAuth.shared.remove(env.id)
+                ReadAloud.stop(in: env.id)
                 self?.onRemoved()
             }
         })

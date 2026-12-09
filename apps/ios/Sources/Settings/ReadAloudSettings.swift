@@ -1,13 +1,22 @@
 import AVFAudio
 import UIKit
 
-enum ReadAloudPreferences {
+@MainActor enum ReadAloudPreferences {
     static let changed = Notification.Name("readAloudChanged")
     static var enabled: Bool {
         get { UserDefaults.standard.bool(forKey: "readAloud.enabled") }
         set {
             UserDefaults.standard.set(newValue, forKey: "readAloud.enabled")
+            if !newValue { ReadAloud.stopAll() }
             NotificationCenter.default.post(name: changed, object: nil)
+        }
+    }
+    static var background: Bool {
+        get { UserDefaults.standard.bool(forKey: "readAloud.background") }
+        set {
+            guard newValue != background else { return }
+            UserDefaults.standard.set(newValue, forKey: "readAloud.background")
+            ReadAloud.preferencesChanged()
         }
     }
     static var skipCode: Bool {
@@ -16,7 +25,11 @@ enum ReadAloudPreferences {
     }
     static var voice: String? {
         get { UserDefaults.standard.string(forKey: "readAloud.voice") }
-        set { UserDefaults.standard.set(newValue, forKey: "readAloud.voice") }
+        set {
+            guard newValue != voice else { return }
+            UserDefaults.standard.set(newValue, forKey: "readAloud.voice")
+            ReadAloud.preferencesChanged()
+        }
     }
 
     private static let speeds: [Float] = [0.75, 1, 1.25, 1.5]
@@ -25,12 +38,16 @@ enum ReadAloudPreferences {
             let value = UserDefaults.standard.float(forKey: "readAloud.speed")
             return speeds.contains(value) ? value : 1
         }
-        set { UserDefaults.standard.set(newValue, forKey: "readAloud.speed") }
+        set {
+            guard newValue != speed else { return }
+            UserDefaults.standard.set(newValue, forKey: "readAloud.speed")
+            ReadAloud.preferencesChanged()
+        }
     }
 
     static var speedLabel: String { speed.formatted() + "×" }
 
-    @MainActor static func speedMenu(_ change: @escaping () -> Void) -> UIMenu {
+    static func speedMenu(_ change: @escaping () -> Void = {}) -> UIMenu {
         UIMenu(title: String(localized: "Playback speed"), children: speeds.map { option in
             UIAction(title: option.formatted() + "×", state: speed == option ? .on : .off) { _ in
                 guard option != speed else { return }
@@ -90,7 +107,6 @@ final class ReadAloudSettingsViewController: SettingsList {
     private func rebuild() {
         let enabled = Row(String(localized: "System voices"), accessory: .toggle(Preferences.enabled, { [weak self] value in
             Preferences.enabled = value
-            self?.preview?.stop()
             self?.rebuild()
             if value { self?.loadVoices() }
         }))
@@ -100,10 +116,7 @@ final class ReadAloudSettingsViewController: SettingsList {
         }
         let selected = voices.first { $0.id == Preferences.voice }
         let voice = selected?.name ?? String(localized: "Default")
-        let speed = Preferences.speedMenu { [weak self] in
-            self?.preview?.changeSpeed()
-            self?.rebuild()
-        }
+        let speed = Preferences.speedMenu { [weak self] in self?.rebuild() }
         let play = Row(preview == nil ? String(localized: "Play preview") : String(localized: "Stop preview"),
                        symbol: preview == nil ? "play.fill" : "stop.fill", color: .systemBlue) { [weak self] in
             self?.togglePreview()
@@ -117,6 +130,10 @@ final class ReadAloudSettingsViewController: SettingsList {
                 Preferences.skipCode = value
                 self?.rebuild()
             })),
+            Row(String(localized: "Play in background"), accessory: .toggle(Preferences.background, { [weak self] value in
+                Preferences.background = value
+                self?.rebuild()
+            })),
             play
         ])]
     }
@@ -125,7 +142,6 @@ final class ReadAloudSettingsViewController: SettingsList {
         func choice(_ voice: Voice?) -> UIAction {
             UIAction(title: voice?.name ?? String(localized: "Default"), state: voice?.id == selected?.id ? .on : .off) { [weak self] _ in
                 Preferences.voice = voice?.id
-                self?.preview?.stop()
                 self?.rebuild()
             }
         }

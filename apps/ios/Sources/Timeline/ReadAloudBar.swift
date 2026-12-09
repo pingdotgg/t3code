@@ -62,10 +62,6 @@ final class ReadAloudBar: UIStackView {
         updateLabel()
         speed.setTitle(ReadAloudPreferences.speedLabel, for: .normal)
         speed.accessibilityValue = ReadAloudPreferences.speedLabel
-        speed.menu = ReadAloudPreferences.speedMenu { [weak player, weak self] in
-            guard let player else { return }
-            player.changeSpeed()
-            self?.update(player)
-        }
+        speed.menu = ReadAloudPreferences.speedMenu()
     }
 }

@@ -267,7 +267,7 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
                 done([])
                 return
             }
-            done([menu(for: chat, from: page)])
+            done(ReadAloud.controls(before: [menu(for: chat, from: page)]))
         }])
         let thread = keyboardButton(String(localized: "Thread"), UIImage(named: "t3-message-square"), prefix + ".thread")
         thread.addAction(UIAction { _ in showThread(from: page()) }, for: .primaryActionTriggered)

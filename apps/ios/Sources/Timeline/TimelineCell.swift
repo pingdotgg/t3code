@@ -307,7 +307,9 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
 
     // Draw over the word without invalidating the reply's TextKit layout.
     func showSpeech(_ player: ReadAloud?) {
-        guard let player, text != nil else {
+        // Narrow tables can repeat their headers. Never apply offsets from a
+        // different rendering, and only compare the strings when binding.
+        guard let player, let text, text.revision == item?.revision, player.content.matches(text.string.string) else {
             if let seek { seek.view?.removeGestureRecognizer(seek) }
             speech = nil
             seek = nil
@@ -322,7 +324,11 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
             body.addGestureRecognizer(tap)
             seek = tap
         }
-        guard let word = player.word, NSMaxRange(word) <= body.textStorage.length else {
+        updateSpokenWord()
+    }
+
+    func updateSpokenWord() {
+        guard let word = speech?.word, NSMaxRange(word) <= body.textStorage.length else {
             spokenWord?.isHidden = true
             return
         }
@@ -467,7 +473,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         } else {
             body.frame = frame
         }
-        if let speech { showSpeech(speech) }
+        if speech != nil { updateSpokenWord() }
         if let text, text.hasAccessories {
             let lines = text.accessories(from: max(0, accessoryWindow.lowerBound - frame.minY),
                                          to: min(frame.height, accessoryWindow.upperBound - frame.minY))

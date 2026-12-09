@@ -49,6 +49,7 @@
 "Could not read this response." = "No se pudo leer esta respuesta.";
 "Jump to current" = "Ir a la posición actual";
 "Pause reading" = "Pausar lectura";
+"Play in background" = "Reproducir en segundo plano";
 "Play preview" = "Reproducir vista previa";
 "Playback speed" = "Velocidad de reproducción";
 "Read aloud" = "Leer en voz alta";

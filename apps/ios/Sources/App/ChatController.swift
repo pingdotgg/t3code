@@ -185,7 +185,7 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
         filesButton.accessibilityIdentifier = "thread.files"
         filesButton.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
             guard let self else { done([]); return }
-            done([ThreadTools.menu(for: self)])
+            done(ReadAloud.controls(before: [ThreadTools.menu(for: self)]))
         }])
         resumeButton.menu = filesButton.menu
         addChild(timeline)
@@ -255,7 +255,6 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
         let chatBottom = prompts.bottomAnchor.constraint(equalTo: controls.topAnchor)
         let findBottom = prompts.bottomAnchor.constraint(equalTo: controls.bottomAnchor)
         timeline.onFindVisibility = { [weak self] searching in
-            if searching { self?.timeline.stopReadingAloud() }
             self?.finding = searching
             self?.controls.isHidden = searching
             self?.updateHeading()
@@ -415,6 +414,7 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
     func toolUncoveredChat() {
         guard isChatVisible else { return }
         if pendingTimeline { displayTimeline() }
+        timeline.syncReadingAloud()
         if pendingVisit { markVisited() }
         revealSearchIfReady()
     }
@@ -468,7 +468,7 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     func stop() {
-        timeline.stopReadingAloud()
+        timeline.detachReadingAloud()
         if subscription != nil { workspace?.rememberVisibleText(of: self) }
         timeline.closeOutput()
         opening = nil
@@ -932,7 +932,6 @@ final class ChatController: UIViewController, UIGestureRecognizerDelegate {
         let changed = connectionMessage != message
         connectionMessage = message
         guard isViewLoaded else { return }
-        if workspace?.requiresSignIn == true { timeline.stopReadingAloud() }
         if changed { timeline.refreshReplyActions() }
         updateBanner()
         refreshComposer()

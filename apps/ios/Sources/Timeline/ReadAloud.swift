@@ -50,8 +50,55 @@ struct SpokenText {
 
 @MainActor
 final class ReadAloud: NSObject, AVSpeechSynthesizerDelegate {
-    private static weak var active: ReadAloud?
+    struct Reply {
+        let machine: String
+        let thread: String
+        let id: String
+        let text: String
+
+        func matches(_ item: TimelineItem) -> Bool {
+            item.id == id && item.kind == .assistant && !item.isStreaming && item.raw["type"] != "dynamic_tool"
+                && item.text.utf8.elementsEqual(text.utf8)
+        }
+    }
+
+    // Keep the selected reply alive across navigation, without retaining its chat.
+    private static var active: ReadAloud?
+    static var currentReply: ReadAloud? { active?.reply == nil ? nil : active }
+
+    static func stop(in machine: String) {
+        if active?.reply?.machine == machine { active?.stop() }
+    }
+
+    static func stopAll() { active?.stop() }
+
+    static func preferencesChanged() {
+        guard let player = active else { return }
+        let offset = player.word?.location ?? player.section.location
+        player.cancelUtterance()
+        if !ReadAloudPreferences.background { player.releaseAudio() }
+        if !player.paused { player.play(from: offset) }
+        player.onStateChange?()
+    }
+
+    static func controls(before items: [UIMenuElement]) -> [UIMenuElement] {
+        guard let player = currentReply else { return items }
+        let paused = player.paused
+        let toggle = UIAction(title: paused ? String(localized: "Resume reading") : String(localized: "Pause reading"),
+                              image: UIImage(systemName: paused ? "play.fill" : "pause.fill")) { [weak player] _ in
+            guard let player, player === currentReply, player.paused == paused else { return }
+            if paused { player.resume() } else { player.pause() }
+        }
+        let stop = UIAction(title: String(localized: "Stop reading"), image: UIImage(systemName: "stop.fill")) { [weak player] _ in
+            guard let player, player === currentReply else { return }
+            player.stop()
+        }
+        return [UIMenu(options: .displayInline, children: [toggle, stop])] + items
+    }
+
+    let reply: Reply?
     private var voice: AVSpeechSynthesizer?
+    private var ownsAudioSession = false
     let content: SpokenText
     private var utterance: AVSpeechUtterance?
     private var section = NSRange()
@@ -61,11 +108,47 @@ final class ReadAloud: NSObject, AVSpeechSynthesizerDelegate {
     var onStateChange: (() -> Void)?
     var onStop: (() -> Void)?
 
-    init(_ content: SpokenText) {
+    init(_ content: SpokenText, reply: Reply? = nil) {
         self.content = content
+        self.reply = reply
         super.init()
-        NotificationCenter.default.addObserver(self, selector: #selector(pause),
+        NotificationCenter.default.addObserver(self, selector: #selector(enteredBackground),
                                                name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(audioChanged(_:)),
+                                               name: AVAudioSession.interruptionNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(audioChanged(_:)),
+                                               name: AVAudioSession.routeChangeNotification, object: nil)
+    }
+
+    @objc private func enteredBackground() {
+        if reply == nil { stop() }
+        else if !ownsAudioSession { pause() }
+    }
+
+    @objc nonisolated private func audioChanged(_ note: Notification) {
+        let interruption = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+        let route = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+        guard interruption == AVAudioSession.InterruptionType.began.rawValue ||
+                route == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue else { return }
+        Task { @MainActor [weak self] in self?.pause() }
+    }
+
+    private func prepareAudio() {
+        guard reply != nil, ReadAloudPreferences.background, !ownsAudioSession else { return }
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playback, mode: .spokenAudio)
+            try session.setActive(true)
+            ownsAudioSession = true
+        } catch {
+            // Leave foreground speech to the system if another app owns audio.
+        }
+    }
+
+    private func releaseAudio() {
+        guard ownsAudioSession else { return }
+        ownsAudioSession = false
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     @discardableResult
@@ -76,8 +159,9 @@ final class ReadAloud: NSObject, AVSpeechSynthesizerDelegate {
         Self.active = self
         cancelUtterance()
         if voice == nil {
+            prepareAudio()
             let synthesizer = AVSpeechSynthesizer()
-            synthesizer.usesApplicationAudioSession = false
+            synthesizer.usesApplicationAudioSession = ownsAudioSession
             synthesizer.delegate = self
             voice = synthesizer
         }
@@ -93,24 +177,16 @@ final class ReadAloud: NSObject, AVSpeechSynthesizerDelegate {
         return true
     }
 
-    func changeSpeed() {
-        let offset = word?.location ?? section.location
-        if paused {
-            cancelUtterance()
-        } else {
-            play(from: offset)
-        }
-    }
-
-    @objc func pause() {
+    func pause() {
         guard !paused, utterance != nil else { return }
-        if voice?.pauseSpeaking(at: .immediate) != true { cancelUtterance() }
+        if ownsAudioSession || voice?.pauseSpeaking(at: .immediate) != true { cancelUtterance() }
+        releaseAudio()
         paused = true
         onStateChange?()
     }
 
     func resume() {
-        guard paused else { return }
+        guard Self.active === self, paused else { return }
         if utterance != nil, voice?.continueSpeaking() == true {
             paused = false
             onStateChange?()
@@ -132,8 +208,12 @@ final class ReadAloud: NSObject, AVSpeechSynthesizerDelegate {
     func stop() {
         if Self.active === self { Self.active = nil }
         cancelUtterance()
-        onStop?()
+        releaseAudio()
+        onWord = nil
+        onStateChange = nil
+        let stopped = onStop
         onStop = nil
+        stopped?()
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, willSpeakRangeOfSpeechString range: NSRange,

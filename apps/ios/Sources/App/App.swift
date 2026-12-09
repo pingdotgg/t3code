@@ -115,6 +115,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneDidDisconnect(_ scene: UIScene) {
+        ReadAloud.stopAll()
         restoring?.cancel()
         sessions.stop()
     }
