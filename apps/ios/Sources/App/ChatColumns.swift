@@ -107,6 +107,10 @@ final class ChatColumns: UIViewController, UIGestureRecognizerDelegate {
 
     private func layoutColumns() {
         let bounds = view.bounds
+        // The split view adopts the new display before these bounds change.
+        // Don't rewrap a file at the old screen width or shrink chat to zero.
+        if let workspace = splitViewController as? WorkspaceController, workspace.hasHinge,
+           bounds.width > workspace.view.bounds.width || (width ?? 0) >= bounds.width { return }
         let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
         #if canImport(UIKit, _version: 9127.0.85)
         // The workspace can switch to one column while this view still spans

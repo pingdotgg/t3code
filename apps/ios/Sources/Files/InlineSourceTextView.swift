@@ -196,8 +196,10 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         selectedRange = range
         layoutIfNeeded()
         showAnchor(saved)
-        reading = saved.showsCaret == false ? saved : nil
+        // A nonempty selection has no insertion caret. Keep the saved top line
+        // while the keyboard and syntax layout catch up with the restored text.
         if saved.showsCaret == true { revealInsertionOnLayout() }
+        else { reading = saved }
     }
 
     // A link marks a line without selecting text that the first keystroke would replace.
