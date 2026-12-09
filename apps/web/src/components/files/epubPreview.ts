@@ -260,7 +260,7 @@ function cssUnescape(value: string) {
 
 // An @import condition is an optional layer, an optional supports() and a media query list.
 function importCondition(condition: string) {
-  const layer = /^layer(?:\(\s*([^\s(){};]+)\s*\))?(?![\w(-])\s*/i.exec(condition);
+  const layer = /^layer(?:\(\s*([^\s(){};]+)\s*\)|(?![\w(-]))\s*/i.exec(condition);
   return {
     layer: layer ? (layer[1] ?? "") : undefined,
     ...supportsCondition(condition.slice(layer?.[0].length ?? 0)),
@@ -750,6 +750,12 @@ export async function openEpub(archive: JSZip) {
       styleBytes += css.length;
       if (depth >= 8 || styleBytes > 1024 * 1024 || styles.length >= 64) return;
       css = css.replace(/^\uFEFF/, "").replace(/^\s*@charset\s+["'][^"']+["']\s*;/i, "");
+      // `@layer a, b;` may precede `@import`, so it waits here until the first import that runs.
+      let layers =
+        /^(?:(?=((?:\s|\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/)*))\1@layer(?=\s|\/\*)(?=((?:\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/|[^;{}"'/])*))\2;)*/i.exec(
+          css,
+        )![0];
+      css = css.slice(layers.length);
       // `(?=(x))\1` makes the target and the tail atomic; backtracking into them is quadratic.
       const prelude =
         /^\s*(?:\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/\s*)*@import\s+(?:url\(\s*)?(?:"(?=((?:\\[\s\S]|[^"\\])+))\1"|'(?=((?:\\[\s\S]|[^'\\])+))\2'|(?=((?:\\(?:[\da-f]{6}|[\da-f]{1,5}(?![\da-f]))(?:\r\n|[ \t\r\n\f])?|\\[^\da-f]|[^\s;)\\])+))\3)(?=(\s*\)?\s*([^;]*)))\4;/i;
@@ -762,6 +768,11 @@ export async function openEpub(archive: JSZip) {
         );
         const { layer, supports, media } = importCondition(match[5]?.trim() ?? "");
         if (target && !stylePaths.has(target)) {
+          if (layers) {
+            const block = nested.reduceRight((inner, prelude) => `${prelude}{${inner}}`, layers);
+            styles.push({ css: block.replaceAll(/<(?=\/style)/gi, "\\3c "), media: query });
+            layers = "";
+          }
           stylePaths.add(target);
           const imported = await archive.file(target)!.async("string");
           await addStyle(imported, target, query || media, depth + 1, [
@@ -777,6 +788,7 @@ export async function openEpub(archive: JSZip) {
           stylePaths.delete(target);
         }
       }
+      css = layers + css;
       if (css.trim()) {
         // @namespace is invalid inside conditional rules, so it stays ahead of the nested blocks.
         const namespaces =
