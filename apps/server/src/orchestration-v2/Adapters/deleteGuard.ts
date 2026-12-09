@@ -41,8 +41,9 @@ const FORBIDDEN_OPERAND_SYNTAX_RE = /[,({]|::/;
 const PS_DRIVE_PREFIX_RE = /^(?![a-zA-Z]:[/\\])[^/\\]+:/;
 const PS_FILTER_WILDCARD_RE = /[*?[\]$%,({`]/;
 const CMD_ENV_VAR_RE = /%[^%\s]+%/;
-const DOTNET_DELETE_RE = /\[(?:System\.)?IO\.(?:File|Directory)\]::Delete\b/i;
-const METHOD_DELETE_RE = /(?:\.|::)\s*delete\s*\(/i;
+const DOTNET_DELETE_RE =
+  /\[(?:System\.)?IO\.(?:File|Directory)\]::Delete\w*\b|::\s*delete\w*\s*\(/i;
+const METHOD_DELETE_RE = /(?:\.|::)\s*delete\w*\s*\(/i;
 const isPowerShellEncodedCommandFlag = (value: string): boolean => {
   if (!value.startsWith("-") && !value.startsWith("/")) return false;
   const flag = value.slice(1).toLowerCase();
@@ -60,9 +61,29 @@ const PS_FILTER_FLAG_RE =
   /^-(?:inc|incl|inclu|includ|include|exc|excl|exclu|exclud|exclude|fil|filt|filte|filter)$/i;
 const CMD_SWITCH_RE = /^\/(?:[sqfp]|a(?::[+-]?[rhsailo]+)?)$/i;
 const ENV_ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
-const CD_MENTION_RE = /(?<![A-Za-z0-9_-])(?:cd|chdir|pushd|popd|set-location|sl)(?![A-Za-z0-9_-])/i;
+const CD_MENTION_RE =
+  /(?<![A-Za-z0-9_-])(?:cd|chdir|pushd|popd|set-location|push-location|pop-location|sl)(?![A-Za-z0-9_-])/i;
 const RSYNC_DELETE_FLAG_RE = /^--delete(?:-[a-z-]+)?$|^--del$/i;
 const ROBOCOPY_DELETE_SWITCH_RE = /^\/(?:mir|purge)$/i;
+const GIT_TREE_ENV_RE = /^(?:GIT_WORK_TREE|GIT_DIR)=/i;
+const GIT_CORE_WORKTREE_CONFIG_RE = /^core\.worktree(?:=|$)/i;
+const PS_LINK_ITEM_TYPE_RE =
+  /-(?:i(?:t(?:e(?:m(?:t(?:y(?:p(?:e)?)?)?)?)?)?)?|t(?:y(?:p(?:e)?)?)?)(?:[:\s]+['"]?)(?:symboliclink|junction|hardlink)\b/i;
+const LINK_CREATION_BACKSTOP_RE =
+  /(?<![A-Za-z0-9_-])(?:ln|mklink)(?![A-Za-z0-9_-])|\bfsutil\s+hardlink\s+create\b/i;
+const PIPE_TO_IEX_RE = /\|\s*(?:iex|invoke-expression)(?![A-Za-z0-9_-])/i;
+const EVAL_PRIMITIVE_RE = /\b(?:exec|eval|iex|invoke-expression)\b/i;
+const BASE64_DECODE_RE = /\b(?:base64|frombase64\w*|buffer\.from|b64decode|atob)\b/i;
+const hasBase64EvalPayload = (text: string): boolean =>
+  EVAL_PRIMITIVE_RE.test(text) && BASE64_DECODE_RE.test(text);
+const ZIP_MOVE_SHORT_FLAG_RE = /^-[A-Za-z0-9]*m[A-Za-z0-9]*$/;
+const SCRIPT_FILE_EXT_RE =
+  /\.(?:ps1|psm1|sh|bash|zsh|py|js|mjs|cjs|ts|mts|cts|rb|pl|php|vbs|bat|cmd)$/i;
+const CALL_CONCAT_RE = /['"]\+|\+['"]/;
+const CALL_OPAQUE_RE = /[$`%*?[]/;
+
+const TAR_VERBS = new Set(["tar", "gtar", "bsdtar"]);
+const SEVENZ_VERBS = new Set(["7z", "7za", "7zz", "7zr"]);
 
 const DIRECT_DELETE_VERBS = new Set([
   "rm",
@@ -70,6 +91,9 @@ const DIRECT_DELETE_VERBS = new Set([
   "rmdir",
   "shred",
   "srm",
+  "wipe",
+  "bcwipe",
+  "scrub",
   "del",
   "erase",
   "rd",
@@ -158,14 +182,17 @@ const SHRED_VALUE_FLAGS = new Set(["-n", "--iterations", "-s", "--size", "--rand
 
 const DELETE_SYNTAX_BACKSTOP_RE = new RegExp(
   [
-    String.raw`(?<![A-Za-z0-9_-])(?:rm|rmdir|unlink|shred|srm|del|erase|rd|remove-item|ri|rimraf)(?![A-Za-z0-9_-])`,
-    String.raw`(?:\.|::)\s*delete\s*\(`,
-    String.raw`\[(?:System\.)?IO\.(?:File|Directory)\]::Delete\b`,
-    String.raw`(?<![A-Za-z0-9_-])(?:--delete(?:-[a-z-]+)?|--del|-delete)(?![A-Za-z0-9_-])`,
+    String.raw`(?<![A-Za-z0-9_-])(?:rm|rmdir|unlink|shred|srm|wipe|bcwipe|scrub|del|erase|rd|remove-item|ri|rimraf)(?![A-Za-z0-9_-])`,
+    String.raw`(?:\.|::)\s*delete\w*\s*\(`,
+    String.raw`\[(?:System\.)?IO\.(?:File|Directory)\]::Delete\w*\b`,
+    String.raw`(?<![A-Za-z0-9_-])(?:--delete(?:-[a-z-]+)?|--del|-delete|--remove-files|[-/]sdel)(?![A-Za-z0-9_-])`,
+    String.raw`\bzip\s+(?:[^\s;|&]+\s+)*(?:--move|-[A-Za-z0-9]*m[A-Za-z0-9]*)(?![A-Za-z0-9_-])`,
+    String.raw`\|\s*(?:iex|invoke-expression)(?![A-Za-z0-9_-])`,
     String.raw`(?:^|[\s'"(])\/(?:mir|purge)(?=$|[\s;'")])`,
     String.raw`\bgit\s+(?:(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace)\s+\S+|-\S+)\s+)*(?:rm|clean)\b`,
     String.raw`\bworktree\s+remove\b`,
     String.raw`\bfs\.(?:rm|rmSync|unlink|unlinkSync|rmdir|rmdirSync)\b`,
+    String.raw`\bDeno\.(?:remove|removeSync|unlink|unlinkSync)\b`,
     String.raw`(?<![A-Za-z0-9_-])(?:rmSync|unlinkSync|rmdirSync)(?![A-Za-z0-9_-])`,
     String.raw`\bpromises\.(?:rm|unlink|rmdir)\b`,
     String.raw`\bSHFileOperationW?\b`,
@@ -183,7 +210,7 @@ const DELETE_SYNTAX_BACKSTOP_RE = new RegExp(
 const hasDeleteSyntax = (text: string): boolean => DELETE_SYNTAX_BACKSTOP_RE.test(text);
 
 const JS_DELETE_RE =
-  /\b(?:fs\.)?(?:rm|rmSync|unlink|unlinkSync|rmdir|rmdirSync)\b|\bpromises\.(?:rm|unlink|rmdir)\b|\brimraf\b|\bSHFileOperationW?\b/i;
+  /\b(?:fs\.)?(?:rm|rmSync|unlink|unlinkSync|rmdir|rmdirSync)\b|\bDeno\.(?:remove|removeSync|unlink|unlinkSync)\b|\bpromises\.(?:rm|unlink|rmdir)\b|\brimraf\b|\bSHFileOperationW?\b/i;
 
 const PYTHON_DELETE_RE =
   /\b(?:os\.(?:remove|unlink|rmdir|removedirs|system|popen)|shutil\.rmtree|rmtree|subprocess)\b|\.(?:unlink|rmdir)\s*\(/i;
@@ -716,10 +743,107 @@ function parseDeleteOperands(
   return { kind: "ok", operands };
 }
 
+function extractScriptArg(
+  args: ReadonlyArray<Token>,
+  valueFlags: ReadonlySet<string>,
+  options?: {
+    readonly allowPlusFlags?: boolean;
+    readonly allowSlashFlags?: boolean;
+    readonly skipSubcommandRun?: boolean;
+    readonly abortFlags?: ReadonlySet<string>;
+  },
+): string | undefined {
+  let endOfFlags = false;
+  let skippedRun = false;
+  for (let i = 0; i < args.length; i += 1) {
+    const tok = args[i]!;
+    if (!endOfFlags && tok.quoted === "none") {
+      if (tok.value === "--") {
+        endOfFlags = true;
+        continue;
+      }
+      if (options?.abortFlags?.has(tok.value)) {
+        return undefined;
+      }
+      const isFlag =
+        (tok.value.startsWith("-") && tok.value.length > 1) ||
+        (options?.allowPlusFlags === true && tok.value.startsWith("+") && tok.value.length > 1) ||
+        (options?.allowSlashFlags === true && tok.value.startsWith("/") && tok.value.length > 1);
+      if (isFlag) {
+        const lower = tok.value.toLowerCase();
+        if (!lower.includes("=") && !lower.includes(":") && valueFlags.has(lower)) {
+          i += 1;
+        }
+        continue;
+      }
+    }
+    if (
+      options?.skipSubcommandRun === true &&
+      !skippedRun &&
+      tok.quoted === "none" &&
+      tok.value.toLowerCase() === "run"
+    ) {
+      skippedRun = true;
+      continue;
+    }
+    return tok.value;
+  }
+  return undefined;
+}
+
+const POSIX_SHELL_VALUE_FLAGS = new Set(["-o", "+o"]);
+const JS_VALUE_FLAGS = new Set([
+  "-r",
+  "--require",
+  "--import",
+  "--loader",
+  "-c",
+  "--conditions",
+  "--env-file",
+  "--env-file-if-exists",
+  "--inspect-port",
+  "--max-old-space-size",
+  "--config",
+  "--import-map",
+]);
+const PYTHON_VALUE_FLAGS = new Set(["-w", "-x", "--check-hash-based-pycs"]);
+const PYTHON_ABORT_FLAGS = new Set(["-m", "-c"]);
+const SCRIPT_LANG_VALUE_FLAGS = new Set(["-i", "-m", "-c", "-d"]);
+const POWERSHELL_VALUE_FLAGS = new Set([
+  "-executionpolicy",
+  "-ep",
+  "-windowstyle",
+  "-w",
+  "-inputformat",
+  "-if",
+  "-outputformat",
+  "-of",
+  "-workingdirectory",
+  "-wd",
+  "-configurationname",
+  "-settingsfile",
+]);
+
+function stepCreatesLink(verb: string, args: ReadonlyArray<Token>, trimmed: string): boolean {
+  if (verb === "ln" || verb === "mklink") return true;
+  if (verb === "cmd" && /\bmklink\b/i.test(trimmed)) return true;
+  if ((verb === "new-item" || verb === "ni") && PS_LINK_ITEM_TYPE_RE.test(trimmed)) return true;
+  if (
+    verb === "fsutil" &&
+    args[0]?.value.toLowerCase() === "hardlink" &&
+    args[1]?.value.toLowerCase() === "create"
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function classifyNestedInterpreter(
   verb: string,
   args: ReadonlyArray<Token>,
   stepRaw: string,
+  receivedPipe: boolean,
+  validateScriptPath: (scriptPath: string, stepRaw: string) => DeleteGuardResult | null,
 ): DeleteGuardResult | null {
   if (POWERSHELL_BINARIES.has(verb)) {
     for (const tok of args) {
@@ -743,12 +867,24 @@ function classifyNestedInterpreter(
       (tok) => tok.quoted === "none" && PS_COMMAND_FLAG_RE.test(tok.value),
     );
     if (hasCommandFlag || args.length > 0) {
-      if (hasDeleteSyntax(restText) || (hasCommandFlag && /[$`%]/.test(restText))) {
+      if (
+        hasDeleteSyntax(restText) ||
+        PIPE_TO_IEX_RE.test(restText) ||
+        hasBase64EvalPayload(restText) ||
+        (hasCommandFlag && /[$`%]/.test(restText))
+      ) {
         return {
           kind: "deny",
-          reason: "Nested PowerShell command carrying a delete operation is blocked",
+          reason: "Nested PowerShell command carrying a delete or opaque eval is blocked",
           offender: stepRaw,
         };
+      }
+    }
+    if (!hasCommandFlag) {
+      const scriptArg = extractScriptArg(args, POWERSHELL_VALUE_FLAGS, { allowSlashFlags: true });
+      if (scriptArg !== undefined && SCRIPT_FILE_EXT_RE.test(scriptArg)) {
+        const scriptVerdict = validateScriptPath(scriptArg, stepRaw);
+        if (scriptVerdict !== null) return scriptVerdict;
       }
     }
     return { kind: "none" };
@@ -773,12 +909,23 @@ function classifyNestedInterpreter(
     }
     if (hasDashC) {
       const restText = args.map((tok) => tok.value).join(" ");
-      if (hasDeleteSyntax(restText) || /[$`%]/.test(restText)) {
+      if (
+        hasDeleteSyntax(restText) ||
+        PIPE_TO_IEX_RE.test(restText) ||
+        hasBase64EvalPayload(restText) ||
+        /[$`%]/.test(restText)
+      ) {
         return {
           kind: "deny",
-          reason: `Nested shell invocation (${verb} -c) carrying a delete is blocked`,
+          reason: `Nested shell invocation (${verb} -c) carrying a delete or opaque eval is blocked`,
           offender: stepRaw,
         };
+      }
+    } else {
+      const scriptArg = extractScriptArg(args, POSIX_SHELL_VALUE_FLAGS, { allowPlusFlags: true });
+      if (scriptArg !== undefined) {
+        const scriptVerdict = validateScriptPath(scriptArg, stepRaw);
+        if (scriptVerdict !== null) return scriptVerdict;
       }
     }
     return { kind: "none" };
@@ -788,7 +935,12 @@ function classifyNestedInterpreter(
     const hasSlashC = args.some((tok) => tok.quoted === "none" && /^[/-][ck]$/i.test(tok.value));
     if (hasSlashC) {
       const restText = args.map((tok) => tok.value).join(" ");
-      if (hasDeleteSyntax(restText) || CMD_ENV_VAR_RE.test(restText)) {
+      if (
+        hasDeleteSyntax(restText) ||
+        PIPE_TO_IEX_RE.test(restText) ||
+        hasBase64EvalPayload(restText) ||
+        CMD_ENV_VAR_RE.test(restText)
+      ) {
         return {
           kind: "deny",
           reason: "Nested cmd /c carrying a delete is blocked",
@@ -811,12 +963,24 @@ function classifyNestedInterpreter(
     );
     if (hasEval) {
       const restText = args.map((tok) => tok.value).join(" ");
-      if (JS_DELETE_RE.test(restText) || hasDeleteSyntax(restText)) {
+      if (
+        JS_DELETE_RE.test(restText) ||
+        hasDeleteSyntax(restText) ||
+        hasBase64EvalPayload(restText)
+      ) {
         return {
           kind: "deny",
-          reason: `Inline ${verb} script carrying a filesystem delete is blocked`,
+          reason: `Inline ${verb} script carrying a filesystem delete or opaque eval is blocked`,
           offender: stepRaw,
         };
+      }
+    } else {
+      const scriptArg = extractScriptArg(args, JS_VALUE_FLAGS, {
+        skipSubcommandRun: verb === "bun" || verb === "deno",
+      });
+      if (scriptArg !== undefined) {
+        const scriptVerdict = validateScriptPath(scriptArg, stepRaw);
+        if (scriptVerdict !== null) return scriptVerdict;
       }
     }
     return { kind: "none" };
@@ -826,12 +990,24 @@ function classifyNestedInterpreter(
     const hasDashC = args.some((tok) => tok.quoted === "none" && tok.value === "-c");
     if (hasDashC) {
       const restText = args.map((tok) => tok.value).join(" ");
-      if (PYTHON_DELETE_RE.test(restText) || hasDeleteSyntax(restText)) {
+      if (
+        PYTHON_DELETE_RE.test(restText) ||
+        hasDeleteSyntax(restText) ||
+        hasBase64EvalPayload(restText)
+      ) {
         return {
           kind: "deny",
-          reason: "Inline Python script carrying a filesystem delete is blocked",
+          reason: "Inline Python script carrying a filesystem delete or opaque eval is blocked",
           offender: stepRaw,
         };
+      }
+    } else {
+      const scriptArg = extractScriptArg(args, PYTHON_VALUE_FLAGS, {
+        abortFlags: PYTHON_ABORT_FLAGS,
+      });
+      if (scriptArg !== undefined) {
+        const scriptVerdict = validateScriptPath(scriptArg, stepRaw);
+        if (scriptVerdict !== null) return scriptVerdict;
       }
     }
     return { kind: "none" };
@@ -844,23 +1020,49 @@ function classifyNestedInterpreter(
     );
     if (hasInline) {
       const restText = args.map((tok) => tok.value).join(" ");
-      if (SCRIPT_DELETE_RE.test(restText) || hasDeleteSyntax(restText)) {
+      if (
+        SCRIPT_DELETE_RE.test(restText) ||
+        hasDeleteSyntax(restText) ||
+        hasBase64EvalPayload(restText)
+      ) {
         return {
           kind: "deny",
-          reason: `Inline ${verb} script carrying a filesystem delete is blocked`,
+          reason: `Inline ${verb} script carrying a filesystem delete or opaque eval is blocked`,
           offender: stepRaw,
         };
+      }
+    } else {
+      const scriptArg = extractScriptArg(args, SCRIPT_LANG_VALUE_FLAGS);
+      if (scriptArg !== undefined) {
+        const scriptVerdict = validateScriptPath(scriptArg, stepRaw);
+        if (scriptVerdict !== null) return scriptVerdict;
       }
     }
     return { kind: "none" };
   }
 
+  if (verb === "source") {
+    const scriptArg = args[0]?.value;
+    if (scriptArg !== undefined) {
+      const scriptVerdict = validateScriptPath(scriptArg, stepRaw);
+      if (scriptVerdict !== null) return scriptVerdict;
+    }
+    return { kind: "none" };
+  }
+
   if (verb === "eval" || verb === "iex" || verb === "invoke-expression") {
-    const restText = args.map((tok) => tok.value).join(" ");
-    if (hasDeleteSyntax(restText) || /[$`%]/.test(restText)) {
+    if (receivedPipe && (verb === "iex" || verb === "invoke-expression")) {
       return {
         kind: "deny",
-        reason: `Dynamic ${verb} carrying a delete or expansion is blocked`,
+        reason: `Piping into "${verb}" is opaque and blocked by the delete guard`,
+        offender: stepRaw,
+      };
+    }
+    const restText = args.map((tok) => tok.value).join(" ");
+    if (hasDeleteSyntax(restText) || hasBase64EvalPayload(stepRaw) || /[$`%]/.test(restText)) {
+      return {
+        kind: "deny",
+        reason: `Dynamic ${verb} carrying a delete, expansion, or base64 eval is blocked`,
         offender: stepRaw,
       };
     }
@@ -1081,7 +1283,89 @@ export function classifyDeleteCommand(input: DeleteGuardInput): DeleteGuardResul
   let currentCwd: string | null | "tainted" = normalizedHookCwd;
   let sawAllowedDelete = false;
   let sawVerifiedSafeDelete = false;
+  let sawLinkCreation = false;
   let hasUnparsedCompoundStep = false;
+
+  const validateScriptPath = (scriptPath: string, stepRaw: string): DeleteGuardResult | null => {
+    if (scriptPath.length === 0 || scriptPath === "-") return null;
+    if (
+      FORBIDDEN_OPERAND_SYNTAX_RE.test(scriptPath) ||
+      PS_DRIVE_PREFIX_RE.test(scriptPath) ||
+      OPAQUE_OPERAND_RE.test(scriptPath) ||
+      WIN32_DRIVE_RELATIVE_RE.test(scriptPath) ||
+      isNetworkPath(scriptPath) ||
+      (isWin32 && scriptPath.startsWith("/"))
+    ) {
+      return {
+        kind: "deny",
+        reason: `Script path "${scriptPath}" is opaque or outside workspace roots`,
+        offender: stepRaw,
+      };
+    }
+    if (resolvedRoots.length === 0) {
+      return {
+        kind: "deny",
+        reason: "No workspace roots are configured for this thread",
+        offender: stepRaw,
+      };
+    }
+
+    let candidates: ReadonlyArray<string>;
+    if (isAbsoluteForPlatform(scriptPath)) {
+      candidates = [pathImpl.resolve(scriptPath)];
+    } else {
+      if (currentCwd === "tainted") {
+        return {
+          kind: "deny",
+          reason: `Relative script path "${scriptPath}" follows a dynamic directory change`,
+          offender: stepRaw,
+        };
+      }
+      const bases = [currentCwd, normalizedHookCwd, threadRoot].filter(
+        (base): base is string => base !== null && base !== undefined,
+      );
+      if (bases.length === 0) {
+        return {
+          kind: "deny",
+          reason: `Cannot resolve relative script path "${scriptPath}" without a working directory`,
+          offender: stepRaw,
+        };
+      }
+      candidates = bases.map((base) => pathImpl.resolve(base, scriptPath));
+    }
+
+    for (const candidate of candidates) {
+      if (!resolvedRoots.some((root) => withinRoot(candidate, root))) {
+        return {
+          kind: "deny",
+          reason: `Script "${scriptPath}" resolves to "${candidate}" outside workspace roots`,
+          offender: stepRaw,
+        };
+      }
+      if (input.realPath !== undefined) {
+        const realResolved = resolveRealPathWithAncestors(candidate);
+        if (realResolved?.kind === "invalid") {
+          return {
+            kind: "deny",
+            reason: `Could not verify real path "${realResolved.raw}" for script "${scriptPath}"`,
+            offender: stepRaw,
+          };
+        }
+        if (
+          realResolved?.kind === "resolved" &&
+          !effectiveRealRoots.some((root) => withinRoot(realResolved.path, root))
+        ) {
+          return {
+            kind: "deny",
+            reason: `Script "${scriptPath}" resolves via symlink/junction to "${realResolved.path}" outside workspace roots`,
+            offender: stepRaw,
+          };
+        }
+      }
+    }
+
+    return null;
+  };
 
   const validateDeleteOperand = (
     operand: string,
@@ -1204,46 +1488,48 @@ export function classifyDeleteCommand(input: DeleteGuardInput): DeleteGuardResul
 
       if (input.realPath !== undefined) {
         const realResolved = resolveRealPathWithAncestors(candidate);
-        if (realResolved?.kind === "invalid") {
+        if (realResolved === null) {
+          return {
+            kind: "deny",
+            reason: `Could not verify the real path for delete target "${operand}"`,
+            offender: operand,
+          };
+        }
+        if (realResolved.kind === "invalid") {
           return {
             kind: "deny",
             reason: `Could not verify real path "${realResolved.raw}" for delete target "${operand}"`,
             offender: operand,
           };
         }
-        if (realResolved?.kind === "resolved") {
-          const realCandidate = realResolved.path;
-          if (isFsRoot(realCandidate)) {
-            return {
-              kind: "deny",
-              reason: `Delete target "${operand}" resolves via symlink/junction to filesystem root "${realCandidate}"`,
-              offender: operand,
-            };
-          }
-          if (effectiveRealHome !== null && withinRoot(effectiveRealHome, realCandidate)) {
-            return {
-              kind: "deny",
-              reason: `Delete target "${operand}" resolves via symlink/junction to user home or its ancestor "${realCandidate}"`,
-              offender: operand,
-            };
-          }
-          if (
-            !allowRootExact &&
-            effectiveRealRoots.some((root) => withinRoot(root, realCandidate))
-          ) {
-            return {
-              kind: "deny",
-              reason: `Delete target "${operand}" resolves via symlink/junction to workspace root or its ancestor "${realCandidate}"`,
-              offender: operand,
-            };
-          }
-          if (!effectiveRealRoots.some((root) => withinRoot(realCandidate, root))) {
-            return {
-              kind: "deny",
-              reason: `Delete target "${operand}" resolves via symlink/junction to "${realCandidate}" outside workspace roots`,
-              offender: operand,
-            };
-          }
+        const realCandidate = realResolved.path;
+        if (isFsRoot(realCandidate)) {
+          return {
+            kind: "deny",
+            reason: `Delete target "${operand}" resolves via symlink/junction to filesystem root "${realCandidate}"`,
+            offender: operand,
+          };
+        }
+        if (effectiveRealHome !== null && withinRoot(effectiveRealHome, realCandidate)) {
+          return {
+            kind: "deny",
+            reason: `Delete target "${operand}" resolves via symlink/junction to user home or its ancestor "${realCandidate}"`,
+            offender: operand,
+          };
+        }
+        if (!allowRootExact && effectiveRealRoots.some((root) => withinRoot(root, realCandidate))) {
+          return {
+            kind: "deny",
+            reason: `Delete target "${operand}" resolves via symlink/junction to workspace root or its ancestor "${realCandidate}"`,
+            offender: operand,
+          };
+        }
+        if (!effectiveRealRoots.some((root) => withinRoot(realCandidate, root))) {
+          return {
+            kind: "deny",
+            reason: `Delete target "${operand}" resolves via symlink/junction to "${realCandidate}" outside workspace roots`,
+            offender: operand,
+          };
         }
       }
     }
@@ -1266,6 +1552,68 @@ export function classifyDeleteCommand(input: DeleteGuardInput): DeleteGuardResul
     const rawTokens = tokenizeStep(trimmed);
     if (rawTokens.length === 0) continue;
 
+    // PowerShell / POSIX call & dot-source operators (`& expr`, `. expr`).
+    if (
+      rawTokens[0]!.quoted === "none" &&
+      (rawTokens[0]!.value === "&" || rawTokens[0]!.value === ".")
+    ) {
+      const target = rawTokens[1];
+      if (target === undefined) {
+        return {
+          kind: "deny",
+          reason: `Call operator "${rawTokens[0]!.value}" has no target`,
+          offender: trimmed,
+        };
+      }
+      if (target.value !== "{") {
+        const isDynamicTarget =
+          target.raw.includes("(") ||
+          target.raw.includes(")") ||
+          CALL_CONCAT_RE.test(target.raw) ||
+          CALL_OPAQUE_RE.test(target.raw) ||
+          (rawTokens[2]?.quoted === "none" && rawTokens[2].value === "+");
+        if (isDynamicTarget) {
+          return {
+            kind: "deny",
+            reason: `Dynamic invocation via "${rawTokens[0]!.value}" is opaque and blocked by the delete guard`,
+            offender: trimmed,
+          };
+        }
+        if (rawTokens[0]!.value === "." || SCRIPT_FILE_EXT_RE.test(target.value)) {
+          const scriptVerdict = validateScriptPath(target.value, trimmed);
+          if (scriptVerdict !== null) return scriptVerdict;
+        }
+      }
+    }
+
+    // Disguised or dynamic command names (e.g. `r\m`, `\r\m`, `r$()m`, `${x:-rm}`).
+    const unwrappedPreview = stripLeadingWrappers(rawTokens);
+    const cmdTok = unwrappedPreview[0];
+    if (cmdTok !== undefined) {
+      const isPowerShellVarAssign =
+        isWin32 &&
+        unwrappedPreview.length >= 2 &&
+        unwrappedPreview[1]!.quoted === "none" &&
+        unwrappedPreview[1]!.value === "=" &&
+        /^\$[A-Za-z_][A-Za-z0-9_:]*$/.test(cmdTok.value);
+      if (!isPowerShellVarAssign) {
+        if (!isWin32 && (cmdTok.value.includes("\\", 1) || cmdTok.raw.includes("\\", 1))) {
+          return {
+            kind: "deny",
+            reason: `Disguised command name "${cmdTok.raw}" containing backslash escape is opaque and blocked`,
+            offender: trimmed,
+          };
+        }
+        if (cmdTok.raw.includes("$") || cmdTok.raw.includes("`")) {
+          return {
+            kind: "deny",
+            reason: `Disguised or dynamic command name "${cmdTok.raw}" is opaque and blocked`,
+            offender: trimmed,
+          };
+        }
+      }
+    }
+
     // PowerShell pipeline `... | ForEach-Object { ... }`, `... | foreach { ... }`, or `... | % { ... }`.
     const firstLower = rawTokens[0]!.value.toLowerCase();
     if (
@@ -1283,7 +1631,10 @@ export function classifyDeleteCommand(input: DeleteGuardInput): DeleteGuardResul
     if (stepHasCompoundOrGroupingSyntax(trimmed) || CONTROL_FLOW_KEYWORDS.has(firstLower)) {
       hasUnparsedCompoundStep = true;
       currentCwd = "tainted";
-      if (hasDeleteSyntax(trimmed)) {
+      if (LINK_CREATION_BACKSTOP_RE.test(trimmed) || PS_LINK_ITEM_TYPE_RE.test(trimmed)) {
+        sawLinkCreation = true;
+      }
+      if (hasDeleteSyntax(trimmed) || hasBase64EvalPayload(trimmed)) {
         return {
           kind: "deny",
           reason: "could not verify delete target inside workspace",
@@ -1293,12 +1644,16 @@ export function classifyDeleteCommand(input: DeleteGuardInput): DeleteGuardResul
       continue;
     }
 
-    const tokens = stripLeadingWrappers(rawTokens);
+    const tokens = unwrappedPreview;
     if (tokens.length === 0) continue;
 
     const verb = normalizeVerb(tokens[0]!.value);
     const args = tokens.slice(1);
     let positivelyClassified = false;
+
+    if (stepCreatesLink(verb, args, trimmed)) {
+      sawLinkCreation = true;
+    }
 
     // Track working directory changes across chained commands (e.g. `cd /tmp && rm -rf x`).
     if (
@@ -1306,15 +1661,49 @@ export function classifyDeleteCommand(input: DeleteGuardInput): DeleteGuardResul
       verb === "chdir" ||
       verb === "pushd" ||
       verb === "set-location" ||
+      verb === "push-location" ||
       verb === "sl"
     ) {
-      const targetArg = args.find((tok) => !tok.value.startsWith("-"))?.value;
-      if (targetArg === undefined) {
+      let targetArg: string | undefined;
+      let ambiguous = false;
+      for (let i = 0; i < args.length; i += 1) {
+        const tok = args[i]!;
+        if (tok.quoted === "none" && tok.value.startsWith("-")) {
+          const lower = tok.value.toLowerCase();
+          const colonIndex = lower.indexOf(":");
+          const flagHead = colonIndex > 0 ? lower.slice(0, colonIndex) : lower;
+          if (PS_PATH_FLAG_RE.test(flagHead)) {
+            const val = colonIndex > 0 ? tok.value.slice(colonIndex + 1) : args[i + 1]?.value;
+            if (colonIndex < 0) i += 1;
+            if (val === undefined || targetArg !== undefined) {
+              ambiguous = true;
+              break;
+            }
+            targetArg = val;
+            continue;
+          }
+          if (lower === "-l" || lower === "-p" || lower === "-e" || lower === "-passthru") {
+            continue;
+          }
+          ambiguous = true;
+          break;
+        }
+        if (targetArg !== undefined) {
+          ambiguous = true;
+          break;
+        }
+        targetArg = tok.value;
+      }
+      if (ambiguous) {
+        currentCwd = "tainted";
+      } else if (targetArg === undefined) {
         currentCwd = resolvedHome ?? "tainted";
       } else if (
         targetArg === "-" ||
         OPAQUE_OPERAND_RE.test(targetArg) ||
         WIN32_DRIVE_RELATIVE_RE.test(targetArg) ||
+        PS_DRIVE_PREFIX_RE.test(targetArg) ||
+        isNetworkPath(targetArg) ||
         (isWin32 && targetArg.startsWith("/"))
       ) {
         currentCwd = "tainted";
@@ -1327,7 +1716,7 @@ export function classifyDeleteCommand(input: DeleteGuardInput): DeleteGuardResul
         currentCwd = base === undefined ? "tainted" : pathImpl.resolve(base, targetArg);
       }
       positivelyClassified = true;
-    } else if (verb === "popd") {
+    } else if (verb === "popd" || verb === "pop-location") {
       currentCwd = "tainted";
       positivelyClassified = true;
     } else if (
@@ -1354,12 +1743,52 @@ export function classifyDeleteCommand(input: DeleteGuardInput): DeleteGuardResul
           offender: trimmed,
         };
       }
+    } else if (TAR_VERBS.has(verb)) {
+      if (args.some((tok) => tok.quoted === "none" && /^--remove-files$/i.test(tok.value))) {
+        return {
+          kind: "deny",
+          reason: "tar --remove-files is blocked by the delete guard",
+          offender: trimmed,
+        };
+      }
+    } else if (verb === "zip") {
+      for (const tok of args) {
+        if (tok.quoted === "none" && tok.value === "--") break;
+        if (
+          tok.quoted === "none" &&
+          (tok.value === "--move" || ZIP_MOVE_SHORT_FLAG_RE.test(tok.value))
+        ) {
+          return {
+            kind: "deny",
+            reason: "zip -m/--move is blocked by the delete guard",
+            offender: trimmed,
+          };
+        }
+      }
+    } else if (SEVENZ_VERBS.has(verb)) {
+      if (args.some((tok) => tok.quoted === "none" && /^[-/]sdel$/i.test(tok.value))) {
+        return {
+          kind: "deny",
+          reason: "7z -sdel is blocked by the delete guard",
+          offender: trimmed,
+        };
+      }
     } else {
       // Nested interpreters & indirection.
-      const nested = classifyNestedInterpreter(verb, args, trimmed);
+      const nested = classifyNestedInterpreter(
+        verb,
+        args,
+        trimmed,
+        step.receivedPipe,
+        validateScriptPath,
+      );
       if (nested !== null) {
         if (nested.kind === "deny") return nested;
       } else if (verb === "git") {
+        const leadingTokens = rawTokens.slice(0, rawTokens.length - tokens.length);
+        let hasUnsafeGitTreeOverride = leadingTokens.some(
+          (tok) => tok.quoted === "none" && GIT_TREE_ENV_RE.test(tok.value),
+        );
         const gitDirOverrides: Array<string> = [];
         let subIndex = 0;
         while (subIndex < args.length) {
@@ -1374,13 +1803,38 @@ export function classifyDeleteCommand(input: DeleteGuardInput): DeleteGuardResul
             subIndex += 1;
             continue;
           }
-          if (
-            (arg === "-c" ||
-              arg === "--git-dir" ||
-              arg === "--work-tree" ||
-              arg === "--namespace") &&
-            subIndex + 1 < args.length
-          ) {
+          if ((arg === "--git-dir" || arg === "--work-tree") && subIndex + 1 < args.length) {
+            hasUnsafeGitTreeOverride = true;
+            subIndex += 2;
+            continue;
+          }
+          if (arg.startsWith("--git-dir=") || arg.startsWith("--work-tree=")) {
+            hasUnsafeGitTreeOverride = true;
+            subIndex += 1;
+            continue;
+          }
+          if (arg === "-c" && subIndex + 1 < args.length) {
+            if (GIT_CORE_WORKTREE_CONFIG_RE.test(args[subIndex + 1]!.value)) {
+              hasUnsafeGitTreeOverride = true;
+            }
+            subIndex += 2;
+            continue;
+          }
+          if (arg.startsWith("-c") && arg.length > 2) {
+            if (GIT_CORE_WORKTREE_CONFIG_RE.test(arg.slice(2))) {
+              hasUnsafeGitTreeOverride = true;
+            }
+            subIndex += 1;
+            continue;
+          }
+          if (arg.startsWith("--config-env=")) {
+            if (GIT_CORE_WORKTREE_CONFIG_RE.test(arg.slice("--config-env=".length))) {
+              hasUnsafeGitTreeOverride = true;
+            }
+            subIndex += 1;
+            continue;
+          }
+          if (arg === "--namespace" && subIndex + 1 < args.length) {
             subIndex += 2;
             continue;
           }
@@ -1471,6 +1925,13 @@ export function classifyDeleteCommand(input: DeleteGuardInput): DeleteGuardResul
             positivelyClassified = true;
             sawVerifiedSafeDelete = true;
           } else {
+            if (hasUnsafeGitTreeOverride) {
+              return {
+                kind: "deny",
+                reason: "git work-tree or git-dir override is blocked on deleting git commands",
+                offender: trimmed,
+              };
+            }
             const gitBase = resolveGitBase();
             if (gitBase.kind === "deny") return gitBase.result;
             const targetCheck = validateDeleteOperand(".", trimmed, true, gitBase.base);
@@ -1531,6 +1992,13 @@ export function classifyDeleteCommand(input: DeleteGuardInput): DeleteGuardResul
             positivelyClassified = true;
             sawVerifiedSafeDelete = true;
           } else {
+            if (hasUnsafeGitTreeOverride) {
+              return {
+                kind: "deny",
+                reason: "git work-tree or git-dir override is blocked on deleting git commands",
+                offender: trimmed,
+              };
+            }
             if (operands.length === 0) {
               return {
                 kind: "deny",
@@ -1584,6 +2052,9 @@ export function classifyDeleteCommand(input: DeleteGuardInput): DeleteGuardResul
           sawAllowedDelete = true;
           positivelyClassified = true;
         }
+      } else if (SCRIPT_FILE_EXT_RE.test(tokens[0]!.value)) {
+        const scriptVerdict = validateScriptPath(tokens[0]!.value, trimmed);
+        if (scriptVerdict !== null) return scriptVerdict;
       }
     }
 
@@ -1599,6 +2070,14 @@ export function classifyDeleteCommand(input: DeleteGuardInput): DeleteGuardResul
         };
       }
     }
+  }
+
+  if (sawLinkCreation && sawAllowedDelete) {
+    return {
+      kind: "deny",
+      reason: "Command creates a link and deletes in the same command",
+      offender: command,
+    };
   }
 
   if (hasDeleteSyntax(command)) {
