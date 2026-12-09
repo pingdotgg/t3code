@@ -3418,7 +3418,7 @@ const make = Effect.gen(function* () {
       await leaveBusyPage(tab, tab.cdp, Math.max(1, (deadline - performance.now()) / 2));
       if (dialog.aborted || generation !== tab.control.generation)
         throw new BrowserControlInterrupted();
-      return settleOnAuth(tab, () => stagehand.navigate(tab.page, tab.cdp, url, deadline, dialog));
+      return settleOnAuth(tab, () => stagehand.navigate(tab.page, tab.cdp, url, deadline));
     }).catch((cause: unknown) => {
       if (isBrowserControlInterrupted(cause)) throw cause;
       const message = cause instanceof Error ? cause.message : String(cause);

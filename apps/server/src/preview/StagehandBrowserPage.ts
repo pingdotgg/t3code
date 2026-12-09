@@ -174,17 +174,16 @@ export class StagehandBrowserPage {
     return this.withTab(page, cdp, deadline, () => Promise.resolve());
   }
 
-  navigate(page: Page, cdp: CDPSession, url: string, deadline: number, dialog: AbortSignal) {
+  navigate(page: Page, cdp: CDPSession, url: string, deadline: number) {
+    // The trusted goto can finish its readiness checks after the user dismisses a dialog.
     return this.withTab(page, cdp, deadline, (connection, signal) =>
-      connection.duringRun(dialog, () =>
-        this.run(
-          connection,
-          signal,
-          `await page.goto(${quoted(url)}, {
-            waitUntil: "domcontentloaded",
-            timeout: ${Math.max(1, Math.floor(deadline - performance.now()))}
-          });`,
-        ),
+      this.run(
+        connection,
+        signal,
+        `await page.goto(${quoted(url)}, {
+          waitUntil: "domcontentloaded",
+          timeout: ${Math.max(1, Math.floor(deadline - performance.now()))}
+        });`,
       ),
     );
   }
