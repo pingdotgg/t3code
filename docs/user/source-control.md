@@ -71,6 +71,34 @@ Without a supported hosting integration, the link is saved but its status cannot
   - Watched threads stay in the **Working** section while checks run (or until merge/close if the agent is waiting to act) and never auto-settle.
   - Watching stops automatically on merge/close, Stop, settle/archive, 10 comment-only wakes in a row, or 8 consecutive read failures. Subagents cannot watch PRs—the parent thread watches instead.
 
+### Organize threads by issue status
+
+Threads can follow the status of the issues linked to them. Open the connected tracker under
+**Settings → Source control & issues**, choose **Add team** for Linear or **Add board** for Jira,
+and use the **+** buttons to put the team's or board's statuses in **Wake**, **Snooze**, or
+**Settle**. The rule applies to every thread linked to one of its issues, in any project. It
+changes threads, never issues. For each tracker, rules read statuses through the first connected
+account and cover its workspace.
+
+Search Jira boards by name, or by a project key to find that project's boards. A Jira Service
+Management project without a board is offered as itself when you search for its key, with the
+statuses of all its issue types. A board's rule covers the issues of the projects the board
+shows, on the connected site.
+
+The server checks linked issues about once a minute while it runs, with or without a client
+open. The first check after you save a rule or organize a thread by hand records the current
+statuses. Status changes picked up by later checks can move the thread. A thread wakes when any
+linked issue maps to **Wake**. Short of that, it stays as it is while any
+linked issue has a status in no bucket, could not be read, or is outside every rule’s team or board;
+it settles only when all of them map to **Settle**, and otherwise snoozes. A rule snoozes a thread
+indefinitely. The thread shows **∞** in the Snoozed list until a status change, **Wake thread**,
+or a message wakes it. A thread with work still running waits until it is idle before it snoozes
+or settles. A thread with an active pull request watch waits until the watch ends before it
+settles. A rule never settles a pinned thread. Rules leave a thread whose **Auto-settle behavior**
+is **Never** alone: they do not wake,
+snooze, or settle it, and an action still waiting for the thread to go idle is dropped. After you
+switch it back to **Follow settings**, only later status changes count.
+
 ## GitHub stacks
 
 The Pull requests page displays stack layer positions and navigation:

@@ -25,6 +25,7 @@ import {
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
+  createEnvironmentRpcSubscriptionAtomFamily,
   createEnvironmentQueryAtomFamily,
 } from "./runtime.ts";
 import { createLinkedThreadRefreshesAtomFamily } from "./pullRequests.ts";
@@ -276,6 +277,10 @@ export function createIssueEnvironmentAtoms<R, E>(
       ),
     );
   });
+  const statusRefreshes = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "environment-data:issues:status-refreshes",
+    tag: WS_METHODS.issuesSubscribeStatusRefreshes,
+  });
   type DetailRequest = ReturnType<typeof request<typeof WS_METHODS.issuesDetail>>;
   const detail = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:detail",
@@ -294,6 +299,21 @@ export function createIssueEnvironmentAtoms<R, E>(
         request(WS_METHODS.issuesDetail, refresh ? { ...input, refresh } : input),
       );
     }),
+    refreshTrigger: (target: {
+      readonly environmentId: EnvironmentId;
+      readonly input: IssueRef;
+    }) => {
+      const { environmentId, input } = target;
+      const signal = statusRefreshes({
+        environmentId,
+        input: { tracker: input.tracker, key: input.key.toUpperCase() },
+      });
+      return Atom.make((get) => {
+        const revision = get(signal);
+        if (revision._tag === "Success" && !revision.waiting) owe(get.registry, detail(target));
+        return revision;
+      });
+    },
   });
   const detailRef = ({ projectId, tracker, host, scope, key }: IssueRef): IssueRef => ({
     projectId,
