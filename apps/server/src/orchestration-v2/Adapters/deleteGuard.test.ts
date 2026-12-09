@@ -28,6 +28,13 @@ describe("deleteGuard.classifyDeleteCommand", () => {
       ["echo $(git rev-parse HEAD)", POSIX_CTX],
       ["Remove-Item -WhatIf C:\\Users\\me\\AppData", WIN32_CTX],
       ["node -e \"console.log('hello')\"", POSIX_CTX],
+      ["echo third word record order format confirm", POSIX_CTX],
+      ["docker run --rm alpine echo hi", POSIX_CTX],
+      ['git commit -m "clean up"', POSIX_CTX],
+      ["git worktree list", POSIX_CTX],
+      ["git rm -n /etc", POSIX_CTX],
+      ["robocopy C:\\src C:\\dest", WIN32_CTX],
+      ["rsync -av src/ dest/", POSIX_CTX],
     ] as const)("%s -> none", (command, ctx) => {
       expect(classifyDeleteCommand({ ...ctx, command })).toEqual({ kind: "none" });
     });
@@ -43,6 +50,7 @@ describe("deleteGuard.classifyDeleteCommand", () => {
       ["rd /s /q C:\\WORK\\REPO\\dist", WIN32_CTX],
       ["Remove-Item -Recurse -Force -LiteralPath C:\\work\\repo\\tmp", WIN32_CTX],
       ["cd sub && rm -rf cache", POSIX_CTX],
+      ["git rm src/old.ts", POSIX_CTX],
     ] as const)("%s -> allow", (command, ctx) => {
       expect(classifyDeleteCommand({ ...ctx, command })).toEqual({ kind: "allow" });
     });
@@ -100,6 +108,68 @@ describe("deleteGuard.classifyDeleteCommand", () => {
       ["rm 'unterminated", POSIX_CTX],
       ["rm -rf", POSIX_CTX],
       ["Get-ChildItem | Remove-Item", WIN32_CTX],
+      // Compound statements / blocks (POSIX)
+      ["if true; then rm -rf /etc; fi", POSIX_CTX],
+      ["while true; do rm -rf /etc; done", POSIX_CTX],
+      ["for x in a; do rm -rf /etc; done", POSIX_CTX],
+      ["for f in /tmp/*; do rm -f $f; done", POSIX_CTX],
+      ["cat list | while read f; do rm -rf $f; done", POSIX_CTX],
+      ["case a in a) rm -rf /etc;; esac", POSIX_CTX],
+      ["! rm -rf /etc", POSIX_CTX],
+      ["f() { rm -rf /etc; }; f", POSIX_CTX],
+      ["then rm -rf /etc", POSIX_CTX],
+      ["(cd /tmp && rm -rf x)", POSIX_CTX],
+      ["if true; then cd /tmp; fi; rm -rf x", POSIX_CTX],
+      // Compound statements / blocks (PowerShell)
+      ["& { Remove-Item C:\\x }", WIN32_CTX],
+      [". { Remove-Item C:\\x }", WIN32_CTX],
+      ["Invoke-Command { Remove-Item C:\\x }", WIN32_CTX],
+      ["if ($true) { Remove-Item C:\\x }", WIN32_CTX],
+      ["function f { Remove-Item C:\\x }; f", WIN32_CTX],
+      ["foreach ($f in Get-ChildItem C:\\temp) { Remove-Item $f }", WIN32_CTX],
+      ["switch (1) { default { Remove-Item C:\\temp\\x } }", WIN32_CTX],
+      ["do { Remove-Item C:\\temp\\x } while ($false)", WIN32_CTX],
+      ["try { Remove-Item C:\\temp\\x } catch {}", WIN32_CTX],
+      ["Get-ChildItem C:\\temp | foreach { Remove-Item $_ }", WIN32_CTX],
+      // Wrappers / spawners
+      ["exec rm -rf /etc", POSIX_CTX],
+      ["busybox rm -rf /etc", POSIX_CTX],
+      ["toybox rm /etc", POSIX_CTX],
+      ["watch rm -rf /etc", POSIX_CTX],
+      ["stdbuf -o0 rm -rf /etc", POSIX_CTX],
+      ["env -C /tmp rm -rf x", POSIX_CTX],
+      ["xargs -a f rm", POSIX_CTX],
+      ["start cmd /c del C:\\temp\\x", WIN32_CTX],
+      ["Start-Process cmd '/c del C:\\x'", WIN32_CTX],
+      ["Start-Process cmd -ArgumentList '/c del C:\\temp\\x'", WIN32_CTX],
+      ["python3 -c \"import subprocess; subprocess.run(['rm','-rf','/tmp/x'])\"", POSIX_CTX],
+      ["ruby -e 'File.delete(1)'", POSIX_CTX],
+      ["powershell -File C:\\temp\\script.ps1", WIN32_CTX],
+      // PowerShell argument forms
+      ["Remove-Item C:\\work\\repo\\a,C:\\x", WIN32_CTX],
+      ["Remove-Item -Path C:\\work\\repo\\a,C:\\x", WIN32_CTX],
+      ["Remove-Item -LiteralPath C:\\work\\repo\\a,C:\\x", WIN32_CTX],
+      ["Remove-Item 'C:\\work\\repo\\a','C:\\x'", WIN32_CTX],
+      ["del C:\\work\\repo\\a,C:\\x", WIN32_CTX],
+      ["rm C:\\work\\repo\\a,C:\\x", WIN32_CTX],
+      ["Remove-Item -Path @('C:\\x')", WIN32_CTX],
+      ["Remove-Item -Path ('C:\\x')", WIN32_CTX],
+      ["Remove-Item FileSystem::C:\\x", WIN32_CTX],
+      ["Remove-Item Microsoft.PowerShell.Core\\FileSystem::C:\\x", WIN32_CTX],
+      ["Remove-Item HKCU:\\Software\\x", WIN32_CTX],
+      ["Remove-Item Env:FOO", WIN32_CTX],
+      ["Remove-Item -Path C:\\work\\repo\\a -Include *", WIN32_CTX],
+      ["Remove-Item -Path C:\\work\\repo\\a -Exclude *.keep", WIN32_CTX],
+      ["Remove-Item -Path C:\\work\\repo\\a -Filter *.tmp", WIN32_CTX],
+      // Methods
+      ["(Get-Item C:\\x).Delete()", WIN32_CTX],
+      ["Get-Item C:\\x | % { $_.Delete() }", WIN32_CTX],
+      // Other deleting commands
+      ["git worktree remove --force D:\\wt", WIN32_CTX],
+      ["git rm -r /etc", POSIX_CTX],
+      ["rsync -a --delete empty/ /etc/", POSIX_CTX],
+      ["robocopy C:\\empty C:\\temp\\target /MIR", WIN32_CTX],
+      ["robocopy C:\\empty C:\\temp\\target /PURGE", WIN32_CTX],
     ] as const)("%s -> deny", (command, ctx) => {
       const result = classifyDeleteCommand({ ...ctx, command });
       expect(result.kind).toBe("deny");
@@ -128,6 +198,89 @@ describe("deleteGuard.classifyDeleteCommand", () => {
         classifyDeleteCommand({
           ...POSIX_CTX,
           command: "git -C /tmp clean -fdx",
+        }).kind,
+      ).toBe("deny");
+    });
+
+    it("denies deletes escaping workspace through junctions or symlinks via realPath", () => {
+      const winRealPath = (candidate: string): string | undefined => {
+        const lower = candidate.toLowerCase();
+        if (lower === "c:\\work\\repo\\link") return "C:\\temp";
+        if (lower === "c:\\work\\repo\\inside-link") return "C:\\work\\repo\\real-sub";
+        return undefined;
+      };
+
+      expect(
+        classifyDeleteCommand({
+          ...WIN32_CTX,
+          command: "rm C:\\work\\repo\\link\\file.txt",
+          realPath: winRealPath,
+        }).kind,
+      ).toBe("deny");
+
+      expect(
+        classifyDeleteCommand({
+          ...WIN32_CTX,
+          command: "rm C:\\work\\repo\\link\\nested\\missing.txt",
+          realPath: winRealPath,
+        }).kind,
+      ).toBe("deny");
+
+      expect(
+        classifyDeleteCommand({
+          ...WIN32_CTX,
+          command: "rm C:\\work\\repo\\link",
+          realPath: winRealPath,
+        }).kind,
+      ).toBe("deny");
+
+      // Symlink / junction that resolves inside workspace stays allowed.
+      expect(
+        classifyDeleteCommand({
+          ...WIN32_CTX,
+          command: "rm C:\\work\\repo\\inside-link\\file.txt",
+          realPath: winRealPath,
+        }),
+      ).toEqual({ kind: "allow" });
+
+      // POSIX symlink escaping workspace.
+      const posixRealPath = (candidate: string): string | undefined => {
+        if (candidate === "/workspace/repo/symlink") return "/etc";
+        return undefined;
+      };
+      expect(
+        classifyDeleteCommand({
+          ...POSIX_CTX,
+          command: "rm /workspace/repo/symlink/passwd",
+          realPath: posixRealPath,
+        }).kind,
+      ).toBe("deny");
+
+      // Workspace root itself under a symlinked parent (e.g. macOS /tmp -> /private/tmp).
+      const macRealPath = (candidate: string): string | undefined => {
+        if (candidate === "/tmp/repo/file.txt") return "/private/tmp/repo/file.txt";
+        if (candidate === "/tmp/repo") return "/private/tmp/repo";
+        if (candidate === "/tmp/repo/escape") return "/private/etc";
+        return undefined;
+      };
+      expect(
+        classifyDeleteCommand({
+          hookCwd: "/tmp/repo",
+          roots: ["/tmp/repo"],
+          platform: "darwin",
+          homeDir: "/Users/alice",
+          command: "rm /tmp/repo/file.txt",
+          realPath: macRealPath,
+        }),
+      ).toEqual({ kind: "allow" });
+      expect(
+        classifyDeleteCommand({
+          hookCwd: "/tmp/repo",
+          roots: ["/tmp/repo"],
+          platform: "darwin",
+          homeDir: "/Users/alice",
+          command: "rm /tmp/repo/escape/passwd",
+          realPath: macRealPath,
         }).kind,
       ).toBe("deny");
     });
