@@ -90,7 +90,7 @@ export function SidebarThreadHeader({
                 <Button size="icon-micro" variant="ghost-muted" aria-label={gt`Recent searches`} />
               }
             >
-              <HistoryIcon className="size-3" />
+              <HistoryIcon className="size-4" />
             </MenuTrigger>
             <MenuPopup align="end" finalFocus={searchInputRef}>
               {history.queries.map((query) => (
@@ -122,7 +122,7 @@ export function SidebarThreadHeader({
               searchInputRef.current?.focus();
             }}
           >
-            <XIcon className="size-3" />
+            <XIcon className="size-4" />
           </Button>
         ) : null}
       </div>
