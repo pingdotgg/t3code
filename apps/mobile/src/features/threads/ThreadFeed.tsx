@@ -62,6 +62,7 @@ import {
 } from "./worktree-setup-card";
 import * as Haptics from "expo-haptics";
 import { KeyboardAwareLegendList } from "@legendapp/list/keyboard";
+import { KeyboardController } from "react-native-keyboard-controller";
 import { useViewabilityAmount, type LegendListRef } from "@legendapp/list/react-native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -290,6 +291,7 @@ import {
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import {
   resolveThreadFeedReflowAnchor,
+  resolveThreadWorkGroupInitialScroll,
   type ThreadFeedReflowAnchor,
   type ThreadWorkGroupScrollPosition,
 } from "./thread-feed-scroll-position";
@@ -387,6 +389,10 @@ import {
 import { useMessageTimeFormatter } from "./useMessageTimeFormatter";
 import { perfProbe, type PerfProbe } from "../development/perf-probe-hooks";
 
+// iOS interactive dismissal starts only once the finger reaches the keyboard, below the floating
+// composer, so a drag toward older messages dismisses it explicitly.
+const KEYBOARD_DISMISS_DRAG_DISTANCE = 16;
+
 const linkedThreadEnvironmentIds = (markdown: string, environmentId: EnvironmentId) =>
   hasThreadLinks(markdown)
     ? threadLinkRefs(markdown, environmentId).map((ref) => ref.environmentId)
@@ -430,7 +436,10 @@ export interface ThreadFeedHistoryControls {
 }
 
 export interface ThreadFeedProps {
+  /** The cached messages can be out of date while the thread checks in; they dim until it is current. */
+  readonly syncing?: boolean;
   readonly toolCallVisibility?: ToolCallVisibility;
+  readonly windowsHost?: boolean;
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
   readonly preparingWorktree?: boolean;
   readonly queuedMessages: ReadonlyArray<QueuedThreadMessage>;
@@ -456,6 +465,8 @@ export interface ThreadFeedProps {
   /** A message to scroll to once it is in the feed; see `onJumpedToMessage`. */
   readonly jumpToMessageId?: MessageId | null;
   readonly onJumpedToMessage?: () => void;
+  /** Opens the feed at this row instead of its end, when the first render holds the row. */
+  readonly resumePosition?: ThreadWorkGroupScrollPosition;
   readonly contentInsetEndAdjustment: SharedValue<number>;
   readonly keyboardOffset: number;
   readonly sendingWithKeyboard?: boolean;
@@ -3097,6 +3108,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
     return (
       <SelectableMarkdownText
         markdown={text}
+        userMessage
         contextClipboardFragment={contextClipboardFragment}
         skills={props.skills}
         models={models}
@@ -3130,6 +3142,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
           <SelectableMarkdownText
             key={segment.id}
             markdown={text}
+            userMessage
             contextClipboardFragment={contextClipboardFragment}
             skills={props.skills}
             models={models}
@@ -3197,7 +3210,11 @@ function useThreadFeedPresentation(
       props.activeWorkStartedAt,
       props.runlessWorkActive ?? false,
       feedCache,
-      { toolCallVisibility: props.toolCallVisibility ?? "showAll", revealedMessageId },
+      {
+        toolCallVisibility: props.toolCallVisibility ?? "showAll",
+        revealedMessageId,
+        windowsHost: props.windowsHost ?? false,
+      },
       messages,
       locale,
     ),
@@ -3226,10 +3243,13 @@ function feedContentEnd(state: ReturnType<LegendListRef["getState"]>): number | 
   return position === undefined ? undefined : position + state.sizeAtIndex(last);
 }
 
+const SYNC_DIMMED_STYLE = { opacity: 0.76 } as const;
+
 function DisclosureRow(props: {
   itemKey: string;
   index: number;
   layout: DisclosureLayout | null;
+  dimmed: boolean;
   children: ReactNode;
 }) {
   const { itemKey, layout } = props;
@@ -3274,7 +3294,7 @@ function DisclosureRow(props: {
       style={
         layout
           ? {
-              opacity: entering && !layout.playing ? 0 : 1,
+              opacity: entering && !layout.playing ? 0 : props.dimmed ? 0.76 : 1,
               transform: [{ translateY: offset }],
               transitionProperty: layout?.playing ? (entering ? "opacity" : "transform") : "none",
               transitionDuration: entering
@@ -3283,7 +3303,9 @@ function DisclosureRow(props: {
               transitionDelay: entering ? DISCLOSURE_DETAIL_DELAY_MS : 0,
               transitionTimingFunction: "ease-out",
             }
-          : undefined
+          : props.dimmed
+            ? SYNC_DIMMED_STYLE
+            : undefined
       }
     >
       {props.children}
@@ -4032,6 +4054,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const listAppearanceData = {
     // Rows hold translated text, so a language switch has to invalidate them.
     locale,
+    syncing: props.syncing,
     setupDetailsOpen,
     disclosureLayout,
     reduceMotion,
@@ -4091,6 +4114,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const autoLoadThreadKeyRef = useRef(feedThreadKey);
   const autoLoadSettleFrameRef = useRef<number | null>(null);
   const isDraggingRef = useRef(false);
+  const keyboardDismissDragOriginRef = useRef<number | null>(null);
   const reflowScrollPendingRef = useRef(false);
   const reflowSettleFrameRef = useRef<number | null>(null);
   const headerSizeRef = useRef(usesNativeAutomaticInsets ? 0 : topContentInset);
@@ -4168,6 +4192,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     workflowOpeningMessageId: workflowOpening?.messageId,
     setupAnchorIndex: props.worktreeSetup || props.preparingWorktree ? setupAnchorIndex : undefined,
   });
+  // The list reads its initial scroll once, so later rows cannot move a feed that opened at its end.
+  const [resumeScroll] = useState(() =>
+    resolveThreadWorkGroupInitialScroll(groupedFeed, props.resumePosition),
+  );
   const gapSeamsByRow = historyGapSeamsByRow(props.historyControls?.gaps, groupedFeed, (row) =>
     row.type === "guest-pending" || row.type === "pending-fold"
       ? undefined
@@ -4348,6 +4376,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     );
     handleMetricsChange();
     readAloudFeedScrolled();
+    const dragOrigin = keyboardDismissDragOriginRef.current;
+    if (
+      dragOrigin !== null &&
+      dragOrigin - nativeEvent.contentOffset.y > KEYBOARD_DISMISS_DRAG_DISTANCE
+    ) {
+      keyboardDismissDragOriginRef.current = null;
+      void KeyboardController.dismiss();
+    }
     if (props.historyControls !== undefined || historyAutoLoadRef.current.phase !== "idle") {
       const normalizedOffset = nativeEvent.contentOffset.y + contentTopInsetOffset;
       dispatchHistoryAutoLoad(
@@ -4825,6 +4861,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       itemKey={info.item.id}
       index={info.index}
       layout={disclosureLayout}
+      // Messages waiting to send are this device's own, so they stay clear.
+      dimmed={
+        props.syncing === true &&
+        info.item.type !== "guest-pending" &&
+        info.item.type !== "pending-fold" &&
+        info.item.pendingMessage === undefined
+      }
     >
       <MessageImageGalleryScope
         entry={info.item}
@@ -4996,9 +5039,19 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             scrollToOverflowEnabled
             estimatedItemSize={180}
             alignItemsAtEnd
-            initialScrollAtEnd
+            {...(resumeScroll
+              ? {
+                  // The position was read from the viewport's top, which the content inset covers.
+                  initialScrollIndex: {
+                    index: resumeScroll.index,
+                    viewOffset: resumeScroll.viewOffset - contentTopInsetOffset,
+                  },
+                }
+              : { initialScrollAtEnd: true })}
             onReady={() => {
               setLoadedListKey(feedThreadKey);
+              // A feed that opens at a row has no way to travel to its end, so it has landed.
+              if (resumeScroll) setLandedListKey(feedThreadKey);
               reportMetrics(true);
               // Never leave the feed hidden if end following stalls short of the end.
               landingFallback.current = setTimeout(() => setLandedListKey(feedThreadKey), 1000);
@@ -5011,8 +5064,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             }}
             onItemSizeChanged={handleItemSizeChanged}
             onScroll={handleScroll}
-            onScrollBeginDrag={() => {
+            onScrollBeginDrag={(event) => {
               isDraggingRef.current = true;
+              keyboardDismissDragOriginRef.current =
+                Platform.OS === "ios" && KeyboardController.isVisible()
+                  ? event.nativeEvent.contentOffset.y
+                  : null;
               reflowAnchorRef.current = null;
               markReadAloudUserScroll();
               reflowScrollPendingRef.current = false;
@@ -5023,6 +5080,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             }}
             onScrollEndDrag={() => {
               isDraggingRef.current = false;
+              keyboardDismissDragOriginRef.current = null;
             }}
             scrollEventThrottle={16}
             ListHeaderComponent={

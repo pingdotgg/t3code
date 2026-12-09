@@ -3,6 +3,8 @@ import { GENERIC_MIME_TYPES } from "./image.ts";
 export function filePreviewDelimiter(file: { name: string; mimeType?: string }): "," | "\t" | null {
   const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase();
   if (mime === "text/csv") return ",";
+  // Windows labels .csv files as Excel sheets when Excel is installed.
+  if (mime === "application/vnd.ms-excel" && /\.csv$/i.test(file.name)) return ",";
   if (mime === "text/tab-separated-values") return "\t";
   if (mime && mime !== "text/plain" && !GENERIC_MIME_TYPES.has(mime)) return null;
   if (/\.csv$/i.test(file.name)) return ",";

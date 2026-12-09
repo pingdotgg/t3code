@@ -68,6 +68,7 @@ export function ThreadSideChatsSection(props: {
                 fontSize={14}
                 color={theme.foreground}
                 numberOfLines={1}
+                iosRenderer="label"
                 layout={{ flexShrink: 1 }}
               >
                 {sideChat.title}

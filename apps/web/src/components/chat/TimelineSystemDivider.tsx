@@ -51,7 +51,12 @@ export function TimelineSystemDivider(props: {
       {props.detail ? (
         <>
           {" "}
-          <span className="text-body whitespace-pre-wrap wrap-break-word text-dim-foreground">
+          <span
+            className={cn(
+              "text-body whitespace-pre-wrap wrap-break-word",
+              danger ? "text-foreground" : "text-dim-foreground",
+            )}
+          >
             {props.detail}
           </span>
         </>
@@ -61,9 +66,20 @@ export function TimelineSystemDivider(props: {
     <span className={cn("flex min-w-0 items-baseline gap-1.25", hasInlineDetail && "flex-wrap")}>
       {verb}
       {hasInlineDetail ? (
-        <span className="inline-flex min-w-0 items-center text-dim-foreground">{props.detail}</span>
+        <span
+          className={cn(
+            "inline-flex min-w-0 items-center",
+            danger ? "text-foreground" : "text-dim-foreground",
+          )}
+        >
+          {props.detail}
+        </span>
       ) : props.detail ? (
-        <WorkLogTarget>{props.detail}</WorkLogTarget>
+        danger ? (
+          <span className="min-w-0 truncate text-body text-foreground">{props.detail}</span>
+        ) : (
+          <WorkLogTarget>{props.detail}</WorkLogTarget>
+        )
       ) : null}
     </span>
   );

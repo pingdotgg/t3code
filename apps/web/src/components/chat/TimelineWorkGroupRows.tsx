@@ -11,7 +11,15 @@ import {
   type WorkGroupViewedImage,
 } from "./timelineRowContext";
 import { V2SubagentGroup } from "./TimelineV2EventRow";
-import { ApprovalWorkEntryRow } from "./TimelineWorkEntryRow";
+import {
+  ApprovalWorkEntryRow,
+  ReasoningTraceContent,
+  SimpleWorkEntryRow,
+  ThreadReadLabel,
+  threadReadLabel,
+  useThreadReadTarget,
+  ViewedImagesStrip,
+} from "./TimelineWorkEntryRow";
 import {
   ActivityShimmerOverlay,
   MESSAGE_HEADING_LEVEL,
@@ -30,13 +38,6 @@ import {
   toolIconAcceptsTint,
 } from "./TimelineToolActivityIcon";
 import { toolGroupSummaryIconName, workEntryIconName } from "./TimelineWorkEntryRow.logic";
-import {
-  ReasoningTraceContent,
-  SimpleWorkEntryRow,
-  ThreadReadLabel,
-  threadReadLabel,
-  useThreadReadTarget,
-} from "./TimelineWorkEntryRow";
 import { formatWorkingTimer, formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic";
 import { WorkLogButton, WorkLogList, WorkLogRow, WorkLogTarget, WorkLogVerb } from "./WorkLog";
 import { type ToolActivityIcon, type OrchestrationV2TurnItem } from "@t3tools/contracts";
@@ -137,8 +138,8 @@ export const WorkGroupSection = memo(function WorkGroupSection({
   if (singleItem?.type === "approval_request") {
     return <ApprovalWorkEntryRow item={singleItem} />;
   }
-  const nonEmptyEntries = groupedEntries.filter((entry) =>
-    workEntryIsVisibleInGroup(entry, isExpandedToolGroup),
+  const nonEmptyEntries = groupedEntries.filter(
+    (entry) => entry.itemType !== "reasoning" || workEntryIsVisibleInGroup(entry),
   );
 
   if (nonEmptyEntries.length === 0) return null;
@@ -540,6 +541,11 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
       ) : setupRows ? (
         <div className="flex min-w-0 flex-col gap-1 pt-2">{setupRows}</div>
       ) : null}
+      {window && window.viewedImages.length > 0 ? (
+        <div className="pt-2">
+          <ViewedImagesStrip images={window.viewedImages} />
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -730,7 +736,7 @@ export function LiveWorkEntryTimelineRow({
     ctx.activeThreadEnvironmentId,
     ctx.threadRef !== null,
   );
-  const label = liveWorkEntryLabel(row.entry, ctx.workspaceRoot, row.active, m);
+  const label = liveWorkEntryLabel(row.entry, ctx.workspaceRoot, row.active, m, ctx.windowsHost);
   const threadLabel = threadReadLabel(label, row.entry, threadTarget, m);
 
   const item = row.entry.projectedItem?.item;

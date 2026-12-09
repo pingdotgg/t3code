@@ -135,7 +135,15 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --workspace-controls-edge-right: env(safe-area-inset-right);
     --workspace-topbar-height: var(--workspace-chrome-row-height);
     --workspace-controls-top: var(--workspace-chrome-controls-top);
-    --workspace-controls-left: calc(env(safe-area-inset-left) + 0.75rem);
+    --workspace-titlebar-control-size: 2rem;
+    --workspace-titlebar-control-gap: 0.75rem;
+    /* Center the 1rem trigger glyph on the sidebar's 1.5rem icon column (Search and footer). */
+    --workspace-controls-left-inset: calc(
+      var(--sidebar-content-inset) + 0.5rem - (var(--workspace-titlebar-control-size) - 1rem) / 2
+    );
+    --workspace-controls-left: calc(
+      env(safe-area-inset-left) + var(--workspace-controls-left-inset)
+    );
     --workspace-controls-right: calc(var(--workspace-controls-edge-right) + 0.75rem);
     --workspace-native-controls-inset: 0px;
     /* The inset content pane on the chrome (pen mSaSF) is centered on the chrome
@@ -159,8 +167,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
      full-bleed, those match the window's. */
     --workspace-pane-local-controls-top: var(--workspace-controls-top);
     --workspace-pane-local-controls-right: var(--workspace-controls-right);
-    --workspace-titlebar-control-size: 1.75rem;
-    --workspace-titlebar-control-gap: 0.75rem;
     --workspace-titlebar-scroll-fade-height: 1.5rem;
     --chat-content-max-width: 45rem;
     --html-preview-max-width: var(--chat-content-max-width);
@@ -191,6 +197,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
     @variant sm {
       --workspace-gutter: 1.25rem;
+      --workspace-titlebar-control-size: 1.75rem;
       --type-title: 1.375rem;
       --type-prompt: 0.875rem;
       --type-label: 0.875rem;
@@ -216,7 +223,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --workspace-controls-edge-right: calc(
     100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px)
   );
-  --workspace-controls-left: calc(env(titlebar-area-x, 0px) + 0.75rem);
+  --workspace-controls-left: calc(env(titlebar-area-x, 0px) + var(--workspace-controls-left-inset));
   --workspace-native-controls-inset: calc(var(--workspace-controls-edge-right) + 0.75rem);
   /* The caption buttons already reach past the pane's right edge. */
   --workspace-pane-controls-right: calc(var(--workspace-controls-edge-right) + 0.75rem);
@@ -886,6 +893,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     )
   );
   --color-success: var(--success);
+  --color-thread-group: var(--thread-group);
   --color-diff-addition: var(--diff-addition);
   --color-diff-deletion: var(--diff-deletion);
   --color-diff-addition-foreground: var(--diff-addition-foreground);
@@ -1839,8 +1847,16 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   box-shadow: var(--thumb-shadow, var(--raised-shadow));
 }
 
-/* Paint find results without changing rendered markdown or copied text. */
-::highlight(t3-thread-find) {
+/* A bare ::highlight rule makes every element compute a highlight style each time it restyles,
+   such as a reply under the pointer during a scroll. Each rule here sits under a marker that its
+   feature sets only while it paints. */
+
+/* Paint find results without changing rendered markdown or copied text. File find has its own
+   names and marker, so it and thread find can be open at the same time. */
+[data-thread-find-highlights]::highlight(t3-thread-find),
+[data-thread-find-highlights] ::highlight(t3-thread-find),
+[data-file-find-highlights]::highlight(t3-file-find),
+[data-file-find-highlights] ::highlight(t3-file-find) {
   color: var(--app-theme-search-match-foreground, oklch(0.216164 0.028283 77.423));
   background-color: var(--app-theme-search-match-background, oklch(0.915 0.11 85));
 
@@ -1850,7 +1866,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
-::highlight(t3-thread-find-active) {
+[data-thread-find-highlights]::highlight(t3-thread-find-active),
+[data-thread-find-highlights] ::highlight(t3-thread-find-active),
+[data-file-find-highlights]::highlight(t3-file-find-active),
+[data-file-find-highlights] ::highlight(t3-file-find-active) {
   color: var(--app-theme-search-match-active-foreground, oklch(0.216164 0.028283 77.423));
   background-color: var(
     --app-theme-search-match-active-background,
@@ -1860,11 +1879,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
 /* Read aloud keeps the text's own colour, so it stays legible under find matches on either theme.
    The tokens carry the theme because a highlight selector cannot take the dark variant. */
-::highlight(t3-read-aloud-block) {
+:root[data-read-aloud-highlights] ::highlight(t3-read-aloud-block) {
   background-color: var(--read-aloud-block);
 }
 
-::highlight(t3-read-aloud-word) {
+:root[data-read-aloud-highlights] ::highlight(t3-read-aloud-word) {
   background-color: var(--read-aloud-word);
 }
 
@@ -1877,7 +1896,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 }
 
 /* The word a click reads from while a reply is read aloud. */
-::highlight(t3-read-aloud-hover) {
+:root[data-read-aloud-highlights] ::highlight(t3-read-aloud-hover) {
   text-decoration-line: underline;
   text-decoration-thickness: 2px;
   text-decoration-color: var(--read-aloud-word);
@@ -2328,14 +2347,16 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
 }
 
 @layer base {
-  ::highlight(t3-assistant-citation) {
+  /* The cited reply carries the marker and the animated opacity. */
+  [data-citation-highlighted]::highlight(t3-assistant-citation),
+  [data-citation-highlighted] ::highlight(t3-assistant-citation) {
     background-color: color-mix(
       in oklab,
       var(--primary) calc(var(--assistant-citation-highlight-opacity) * 100%),
       transparent
     );
   }
-  ::highlight(t3-assistant-citation-comment) {
+  :root[data-citation-comment-highlights] ::highlight(t3-assistant-citation-comment) {
     background-color: color-mix(in oklab, var(--primary) 45%, transparent);
   }
   :root {
@@ -2898,6 +2919,7 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
     --read-aloud-block: color-mix(in srgb, var(--info) 9%, transparent);
     --read-aloud-word: color-mix(in srgb, var(--info) 32%, transparent);
     --success: #3fb950;
+    --thread-group: var(--sidebar-foreground);
     --success-foreground: #349842;
     --warning: #d29922;
     --warning-foreground: #b0801c;
@@ -3079,6 +3101,7 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
     --read-aloud-word: color-mix(in srgb, var(--info) 55%, transparent);
     --guest-foreground: var(--color-fuchsia-300);
     --success-foreground: #3fb950;
+    --thread-group: var(--sidebar-foreground);
     --warning-foreground: #d29922;
     --merged-foreground: #a371f7;
     --update: #7dd3fc;
@@ -6191,7 +6214,7 @@ body {
 /* Spaces a user typed at the start of a line, which Markdown would otherwise drop. pre-wrap, not
    pre, so an indent wider than the bubble wraps instead of pushing the line's text out of view.
    Not selectable, so a selection, a drag or a copy carries the text as it did before. */
-.chat-markdown.user-message-markdown [data-leading-whitespace] {
+.chat-markdown [data-leading-whitespace] {
   white-space: pre-wrap;
   user-select: none;
 }
@@ -6230,6 +6253,13 @@ body {
   overflow-x: clip;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Italic ink overhangs the content box; the clip stops at the padding edge, so padding makes
+   room and the negative margin keeps the layout. (Safari lacks overflow-clip-margin.) */
+:is(em, i) .chat-markdown-file-link {
+  padding-inline-end: 0.15em;
+  margin-inline-end: -0.15em;
 }
 
 .chat-markdown-file-link > :is(svg, img) {
@@ -6365,7 +6395,7 @@ body {
   border-radius: var(--radius-card);
   padding: 0.75rem 0.875rem;
   scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--contrast-border) 78%, transparent) transparent;
+  scrollbar-color: var(--app-scrollbar-thumb) transparent;
 }
 
 .chat-markdown pre code {
@@ -6380,7 +6410,11 @@ body {
 
 .chat-markdown pre::-webkit-scrollbar-thumb {
   border-radius: 999px;
-  background: color-mix(in srgb, var(--contrast-border) 78%, transparent);
+  background: var(--app-scrollbar-thumb);
+}
+
+.chat-markdown pre::-webkit-scrollbar-thumb:hover {
+  background: var(--app-scrollbar-thumb-hover);
 }
 
 :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblock-header {
@@ -6963,6 +6997,11 @@ body {
 /* A suffix that would run under the actions or past the edge stays hidden, as text never wraps for it. */
 .composer-prompt-body[data-composer-suffix-hidden] [data-composer-placeholder-suffix] {
   visibility: hidden;
+}
+
+/* Touch-only devices have no Tab key, so let the suggestion button wrap instead of hiding. */
+.composer-prompt-body[data-composer-suffix-wrap] [data-composer-placeholder-suffix] {
+  width: auto;
 }
 
 .composer-tiptap p {
