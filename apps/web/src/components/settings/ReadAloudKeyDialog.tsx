@@ -128,7 +128,7 @@ export function ReadAloudKeyDialog({
             {remove ? (
               <T>
                 Everyone using <Var>{company}</Var> for dictation or read aloud on{" "}
-                <strong className="font-medium text-foreground">
+                <strong className="text-label text-foreground">
                   <Var>{environment.label}</Var>
                 </strong>{" "}
                 will lose access.
@@ -136,7 +136,7 @@ export function ReadAloudKeyDialog({
             ) : (
               <T>
                 Replies you play are sent to <Var>{company}</Var> through{" "}
-                <strong className="font-medium text-foreground">
+                <strong className="text-label text-foreground">
                   <Var>{environment.label}</Var>
                 </strong>
                 , which bills its API key. The key is shared with dictation.
@@ -153,7 +153,7 @@ export function ReadAloudKeyDialog({
                 </T>
               </p>
             ) : AsyncResult.isFailure(presence) && saved === undefined ? (
-              <Button size="sm" variant="outline" onClick={refresh}>
+              <Button size="sm" variant="secondary" onClick={refresh}>
                 <T>Retry loading API key</T>
               </Button>
             ) : saved === undefined ? (
@@ -231,12 +231,12 @@ export function ReadAloudKeyDialog({
                     </div>
                   </div>
                   {draft.trim() && !credential ? (
-                    <p className="text-sm text-muted-foreground">
+                    <p className="text-body text-muted-foreground">
                       {source?.invalidReferenceMessage ??
                         gt`Enter an API key, not a URL or secret reference.`}
                     </p>
                   ) : active ? (
-                    <p className="text-sm text-muted-foreground">
+                    <p className="text-body text-muted-foreground">
                       {gt`Updating the key keeps read aloud on.`}
                     </p>
                   ) : null}
@@ -249,7 +249,7 @@ export function ReadAloudKeyDialog({
                 </T>
               </p>
             ) : (
-              <p className="text-sm text-muted-foreground">
+              <p className="text-body text-muted-foreground">
                 <T>
                   Uses the API key saved on <Var>{environment.label}</Var>. This choice applies only
                   to this device.
@@ -259,7 +259,7 @@ export function ReadAloudKeyDialog({
           </DialogPanel>
         )}
         {error && (
-          <p className="px-6 text-sm text-destructive" role="alert">
+          <p className="px-6 text-body text-destructive" role="alert">
             {error}
           </p>
         )}
@@ -277,7 +277,7 @@ export function ReadAloudKeyDialog({
               </Button>
             </div>
           )}
-          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={close}>
+          <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={close}>
             <T>Cancel</T>
           </Button>
           {connected &&

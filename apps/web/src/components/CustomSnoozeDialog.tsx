@@ -123,7 +123,7 @@ export function CustomSnoozeDialog() {
                           render={
                             <Button
                               id={`${id}-date`}
-                              variant="outline"
+                              variant="secondary"
                               className="w-full justify-between"
                             />
                           }
@@ -244,7 +244,7 @@ export function CustomSnoozeDialog() {
               <Settings2Icon />
               <T>Edit snooze options</T>
             </Button>
-            <Button type="button" variant="outline" onClick={() => finishCustomSnooze(null)}>
+            <Button type="button" variant="secondary" onClick={() => finishCustomSnooze(null)}>
               <T>Cancel</T>
             </Button>
             <Button type="submit">

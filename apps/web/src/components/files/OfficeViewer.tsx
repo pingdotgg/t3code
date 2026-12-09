@@ -1,3 +1,4 @@
+import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { FilePasswordPrompt } from "./FilePasswordPrompt";
 /* oxlint-disable react/no-array-index-key -- Spreadsheet rows and columns retain their source positions. */
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
@@ -205,10 +206,10 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
         role="alert"
         className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1 px-6 text-center"
       >
-        <p className="text-sm font-medium">
+        <p className="text-label">
           <T>No preview for this file</T>
         </p>
-        <p className="max-w-sm text-xs leading-relaxed text-muted-foreground">
+        <p className="max-w-sm text-meta leading-relaxed text-muted-foreground">
           {gt`${{ error }} Save it or open it in another app.`}
         </p>
       </div>
@@ -276,14 +277,10 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
     page: gt`Next page`,
     slide: gt`Next slide`,
   }[navigation];
-  const sizeDetails =
-    fileSize !== undefined
-      ? ` · ${fileSize === 0 ? gt`0 bytes` : formatAttachmentSize(fileSize, messages, locale)}`
-      : "";
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {count > 0 ? (
-        <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border/60 px-3 text-xs">
+        <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border/60 px-3 text-meta">
           <FileSurfaceAction
             label={previousLabel}
             disabled={page === 0}
@@ -332,26 +329,36 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
       ) : null}
       {props.kind === "ods" && sheet ? (
         <div
-          className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-1 border-b border-border/60 px-3 py-2 text-xs text-muted-foreground tabular-nums"
+          className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-3 border-b border-border/60 px-3 py-2 text-meta text-muted-foreground tabular-nums"
           role="status"
         >
-          {gt`Sheet ${{ page: String(page + 1) }} of ${{ count: String(count) }}`} ·{" "}
-          {gt`${plural(
-            { count: sheet.rowCount },
-            {
-              one: part`${{ formatted: sheet.rowCount.toLocaleString() }} row`,
-              other: part`${{ formatted: sheet.rowCount.toLocaleString() }} rows`,
-            },
-          )}`}{" "}
-          ·{" "}
-          {gt`${plural(
-            { count: sheet.columns },
-            {
-              one: part`${{ formatted: sheet.columns.toLocaleString() }} column`,
-              other: part`${{ formatted: sheet.columns.toLocaleString() }} columns`,
-            },
-          )}`}
-          {sizeDetails}
+          <Tooltip>
+            <TooltipTrigger render={<span tabIndex={0} />}>
+              {gt`${plural(
+                { count: sheet.rowCount },
+                {
+                  one: part`${{ formatted: sheet.rowCount.toLocaleString() }} row`,
+                  other: part`${{ formatted: sheet.rowCount.toLocaleString() }} rows`,
+                },
+              )}`}
+            </TooltipTrigger>
+            <TooltipPopup>
+              <span className="block">
+                {gt`${plural(
+                  { count: sheet.columns },
+                  {
+                    one: part`${{ formatted: sheet.columns.toLocaleString() }} column`,
+                    other: part`${{ formatted: sheet.columns.toLocaleString() }} columns`,
+                  },
+                )}`}
+              </span>
+              {fileSize !== undefined ? (
+                <span className="block">
+                  {fileSize === 0 ? gt`0 bytes` : formatAttachmentSize(fileSize, messages, locale)}
+                </span>
+              ) : null}
+            </TooltipPopup>
+          </Tooltip>
         </div>
       ) : null}
       {documentPage ? (
@@ -363,7 +370,18 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
             <DocumentPages
               html={documentPage.html}
               name={`${props.name}: ${pageTitle(page)}`}
-              details={`${documentDetails}${sizeDetails}`}
+              details={
+                <Tooltip>
+                  <TooltipTrigger render={<span tabIndex={0} />}>{documentDetails}</TooltipTrigger>
+                  <TooltipPopup>
+                    {fileSize !== undefined
+                      ? fileSize === 0
+                        ? gt`0 bytes`
+                        : formatAttachmentSize(fileSize, messages, locale)
+                      : gt`Size unavailable`}
+                  </TooltipPopup>
+                </Tooltip>
+              }
             />
           </Suspense>
         </>
@@ -377,7 +395,7 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
               : gt`Cell values only. Charts, images, and formatting are not shown.`}
           </FileSurfaceNotice>
           {sheet.rowCount === 0 ? (
-            <p className="p-6 text-xs text-muted-foreground">
+            <p className="p-6 text-meta text-muted-foreground">
               {sheet.truncated ? (
                 <T>This sheet has values beyond the previewed columns.</T>
               ) : (

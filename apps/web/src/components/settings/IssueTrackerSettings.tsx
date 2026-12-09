@@ -79,7 +79,7 @@ export function IssueTrackerSettings({ environmentId }: { readonly environmentId
           title={gt`Could not load issue trackers`}
           description={query.error}
           control={
-            <Button size="xs" variant="outline" onClick={query.refresh}>
+            <Button size="xs" variant="secondary" onClick={query.refresh}>
               <T>Retry</T>
             </Button>
           }
@@ -198,19 +198,17 @@ function TrackerRow({
                 )}
               />
             </span>
-            <span className="truncate text-sm font-medium text-foreground">
-              {tracker.displayName}
-            </span>
+            <span className="truncate text-label text-foreground">{tracker.displayName}</span>
             {tracker.workspace ? (
-              <span className="truncate text-xs text-muted-foreground">{tracker.workspace}</span>
+              <span className="truncate text-meta text-muted-foreground">{tracker.workspace}</span>
             ) : null}
             {tracker.connected && tracker.account === null ? (
-              <Badge variant="destructive" size="sm">
+              <Badge variant="error" size="sm">
                 <T>Credential rejected</T>
               </Badge>
             ) : null}
           </div>
-          <p className="text-xs leading-normal text-muted-foreground/80">{summary}</p>
+          <p className="text-meta text-muted-foreground/80">{summary}</p>
         </div>
         <Button
           size="icon-xs"
@@ -472,7 +470,7 @@ function AddAccountRow({
         title={gt`Another account`}
         description={gt`Connect a second ${{ tracker: tracker.displayName }} workspace or user.`}
         control={
-          <Button type="button" size="xs" variant="outline" onClick={() => setAdding(true)}>
+          <Button type="button" size="xs" variant="secondary" onClick={() => setAdding(true)}>
             <PlusIcon className="size-3.5" />
             <T>Add account</T>
           </Button>

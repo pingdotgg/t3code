@@ -202,8 +202,12 @@ function SegmentPopover({
         <Row label={gt({ context: "remaining usage" })`Left`}>{remaining}%</Row>
         {window.resetsAt ? (
           <Row label={gt({ context: "when the usage window resets" })`Resets`}>
-            {formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m)}
-            {resetsIn ? ` · ${resetsIn}` : ""}
+            <span className="flex flex-col items-end">
+              {resetsIn ? <span>{resetsIn}</span> : null}
+              <span>
+                {formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m)}
+              </span>
+            </span>
           </Row>
         ) : null}
         {timeLeft !== null ? (
@@ -223,7 +227,7 @@ function SegmentPopover({
               {choice.availableCount > 0 ? (
                 <Button
                   size="xs"
-                  variant="outline"
+                  variant="secondary"
                   disabled={redeem.busy || !redeem.canManageProviders}
                   className="ms-auto"
                   onClick={() => onRedeem(choice)}
@@ -461,11 +465,6 @@ function SegmentTriggers({
               {refillIn ?? ""}
               {credits ? (
                 <>
-                  {resetsIn ? (
-                    <span aria-hidden className="text-muted-foreground">
-                      ·
-                    </span>
-                  ) : null}
                   <span aria-hidden className="inline-flex items-center gap-0.5 font-semibold">
                     <TicketIcon className="size-3" aria-hidden />
                     {credits}
@@ -522,7 +521,6 @@ function LegendRow({
         {resetsIn ?? ""}
         {credits ? (
           <>
-            {resetsIn ? <span aria-hidden>·</span> : null}
             <span
               aria-hidden
               className="inline-flex items-center gap-0.5 font-semibold text-foreground"
@@ -728,21 +726,21 @@ export function UsageLimitsPooled({
       </Popover>
       {quotaSources.map((source) => (
         <section key={source.key} className="space-y-3 rounded-xl border p-4">
-          <h2 className="text-sm font-medium">{source.label}</h2>
+          <h2 className="text-label text-foreground">{source.label}</h2>
           {source.quotaAccounts?.map((account) => (
             <div key={account.id} className="space-y-1">
-              <h3 className="text-sm font-medium">{account.label}</h3>
+              <h3 className="text-label text-foreground">{account.label}</h3>
               {account.windows.map((window) => {
                 const reset = formatResetsIn(window, now, m);
                 return (
                   <div
                     key={window.id}
-                    className="flex justify-between gap-3 text-sm text-muted-foreground"
+                    className="flex justify-between gap-3 text-body text-muted-foreground"
                   >
                     <span>{window.label}</span>
-                    <span>
-                      {gt`${{ remaining: remainingPercent(window) }}% left`}
-                      {reset ? ` · ${reset}` : ""}
+                    <span className="inline-flex items-baseline gap-2">
+                      <span>{gt`${{ remaining: remainingPercent(window) }}% left`}</span>
+                      {reset ? <span>{reset}</span> : null}
                     </span>
                   </div>
                 );
@@ -762,15 +760,15 @@ export function UsageLimitsPooled({
             ) : null}
             <div className="min-w-0 space-y-1">
               <h2 className="text-sm font-medium">{link.label}</h2>
-              <p className="text-xs break-words text-muted-foreground">
+              <p className="text-caption break-words text-muted-foreground">
                 {link.accounts.join(", ")}
               </p>
               {link.url === CHATGPT_USAGE_URL ? (
-                <p className="text-xs text-muted-foreground">
+                <p className="text-meta text-muted-foreground">
                   <T>View usage in ChatGPT with your connected account.</T>
                 </p>
               ) : link.message ? (
-                <p className="max-w-xl text-xs text-muted-foreground">{link.message}</p>
+                <p className="max-w-xl text-meta text-muted-foreground">{link.message}</p>
               ) : null}
             </div>
           </div>

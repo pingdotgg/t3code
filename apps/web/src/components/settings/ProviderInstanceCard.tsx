@@ -96,7 +96,7 @@ function ProviderStatusDiagnostic({
   detail,
   children,
 }: {
-  detail: string | null;
+  detail: ReactNode;
   children: ReactElement;
 }) {
   if (!detail) return children;
@@ -253,7 +253,7 @@ function ProviderVersionUpdateAction(props: {
       <Button
         type="button"
         size="xs"
-        variant="outline"
+        variant="secondary"
         className={cn(stretch ? "w-full" : "w-fit")}
         disabled={isUpdating}
         onClick={onRun}
@@ -506,7 +506,7 @@ export function ProviderEnvironmentSection(props: {
       title={gt`Variables`}
       description={gt`API keys, base URLs, and other per-instance CLI settings.`}
       control={
-        <Button type="button" size="sm" variant="outline" onClick={addVariable}>
+        <Button type="button" size="sm" variant="secondary" onClick={addVariable}>
           <PlusIcon className="size-3" />
           <T>Add variable</T>
         </Button>
@@ -518,10 +518,10 @@ export function ProviderEnvironmentSection(props: {
             if (props.managed?.names.has(variable.name)) {
               return (
                 <div key={variable.id} className="flex min-w-0 flex-wrap items-center gap-1.5">
-                  <code className="min-w-0 truncate text-xs sm:w-44 sm:shrink-0">
+                  <code className="min-w-0 truncate text-meta sm:w-44 sm:shrink-0">
                     {variable.name}
                   </code>
-                  <span className="text-xs text-muted-foreground">{props.managed.reason}</span>
+                  <span className="text-meta text-muted-foreground">{props.managed.reason}</span>
                 </div>
               );
             }
@@ -860,7 +860,7 @@ export function ProviderInstanceCard({
   const statusStyle = PROVIDER_STATUS_STYLES[statusKey];
   const summary = enabled
     ? getProviderSummary(effectiveProvider, m)
-    : { headline: gt({ context: "provider status" })`Disabled`, detail: null };
+    : { headline: gt({ context: "provider status" })`Disabled`, detail: null, authLabel: null };
   const authEmail = liveProvider?.auth.email?.trim();
   const isAuthenticated = enabled && liveProvider?.auth.status === "authenticated";
   const authLabel =
@@ -1064,7 +1064,7 @@ export function ProviderInstanceCard({
       }
       showBadge={Boolean(accentColor)}
       className="size-5"
-      iconClassName="size-4 text-foreground/80"
+      iconClassName="size-4 text-muted-foreground"
       badgeClassName="right-[-0.125rem] bottom-[-0.125rem] h-3 min-w-3 px-0.5 text-5xs"
     />
   );
@@ -1074,7 +1074,7 @@ export function ProviderInstanceCard({
   ) : null;
 
   const versionCodeNode = versionLabel ? (
-    <code className="text-xs text-muted-foreground">{versionLabel}</code>
+    <code className="font-sans text-xs text-dim-foreground">{versionLabel}</code>
   ) : null;
 
   const statusDotNode =
@@ -1082,7 +1082,19 @@ export function ProviderInstanceCard({
       <span className={cn("size-1.5 shrink-0 rounded-full", statusStyle.dot)} aria-hidden />
     ) : null;
   const needsAttention = statusKey === "warning" || statusKey === "error";
-  const statusDiagnostic = hasCompatibilityWarning && needsAttention ? summary.detail : null;
+  const statusDiagnostic = (
+    <>
+      {authLabel || summary.authLabel ? (
+        <span className="block">{authLabel ?? summary.authLabel}</span>
+      ) : null}
+      {hasCompatibilityWarning && needsAttention && summary.detail ? (
+        <span className="block">{summary.detail}</span>
+      ) : null}
+    </>
+  );
+  const hasStatusDiagnostic = Boolean(
+    authLabel || summary.authLabel || (hasCompatibilityWarning && needsAttention && summary.detail),
+  );
   const inlineStatusDetail = hasCompatibilityWarning
     ? compatibility?.status === "broken"
       ? gt`Incompatible`
@@ -1102,9 +1114,8 @@ export function ProviderInstanceCard({
             </Var>
           </T>
         </span>
-        {authLabel ? <span>· {authLabel}</span> : null}
         {inlineStatusDetail ? (
-          <span className="min-w-0 [overflow-wrap:anywhere]">· {inlineStatusDetail}</span>
+          <span className="min-w-0 basis-full [overflow-wrap:anywhere]">{inlineStatusDetail}</span>
         ) : null}
       </>
     ) : (
@@ -1112,7 +1123,7 @@ export function ProviderInstanceCard({
         {statusDotNode}
         <span>{summary.headline}</span>
         {inlineStatusDetail ? (
-          <span className="min-w-0 [overflow-wrap:anywhere]">· {inlineStatusDetail}</span>
+          <span className="min-w-0 basis-full [overflow-wrap:anywhere]">{inlineStatusDetail}</span>
         ) : null}
       </>
     );
@@ -1135,7 +1146,7 @@ export function ProviderInstanceCard({
                   <VersionAdvisoryIcon
                     className={cn(
                       mode === "list" && "size-3.5",
-                      (hasCompatibilityWarning || isReinstall) && "text-warning",
+                      (hasCompatibilityWarning || isReinstall) && "text-warning-foreground",
                     )}
                   />
                 )}
@@ -1148,13 +1159,15 @@ export function ProviderInstanceCard({
       <PopoverPopup side="bottom" align="end" width="md" aria-label={versionAdvisory.title}>
         <div className="grid min-w-0 gap-3">
           <div className="grid gap-0.5">
-            <p className="text-sm font-semibold leading-tight text-foreground">
+            <p className="text-sm font-semibold leading-tight text-strong-foreground">
               {versionAdvisory.title}
             </p>
             <p
               className={cn(
                 "text-xs leading-snug [overflow-wrap:anywhere]",
-                versionAdvisory.emphasis === "strong" ? "text-warning" : "text-muted-foreground",
+                versionAdvisory.emphasis === "strong"
+                  ? "text-warning-foreground"
+                  : "text-muted-foreground",
               )}
             >
               {versionAdvisory.detail}
@@ -1172,14 +1185,14 @@ export function ProviderInstanceCard({
             />
           ) : null}
           {onRunVersionAction && updateCommand ? (
-            <div className="flex items-center gap-2 text-3xs font-medium uppercase tracking-wider text-muted-foreground">
+            <div className="flex items-center gap-2 text-3xs font-medium text-muted-foreground">
               <span aria-hidden className="h-px flex-1 bg-border" />
               <T>or, update manually using</T>
               <span aria-hidden className="h-px flex-1 bg-border" />
             </div>
           ) : null}
           {updateCommand ? (
-            <div className="flex min-w-0 items-center gap-1 rounded-md border border-border/70 bg-muted/40 py-0.5 pr-0.5 pl-2">
+            <div className="flex min-w-0 items-center gap-1 rounded-control surface-well py-0.5 pr-0.5 pl-2">
               <code className="min-w-0 flex-1 truncate font-mono text-2xs text-foreground">
                 {updateCommand}
               </code>
@@ -1215,7 +1228,7 @@ export function ProviderInstanceCard({
         data-slot="settings-row"
         className={cn(
           "group relative flex min-h-18 items-center gap-3 px-3 py-3 transition-colors sm:px-4",
-          selected ? "bg-foreground/[0.06]" : "hover:bg-muted/25",
+          selected ? "surface-selected" : "hover:surface-ghost-hover",
         )}
       >
         <div
@@ -1236,13 +1249,13 @@ export function ProviderInstanceCard({
             <span className="flex min-w-0 items-center gap-2">
               <span className="truncate text-sm font-medium text-foreground">{displayName}</span>
               {versionLabel ? (
-                <code className="max-w-24 shrink-0 truncate text-xs text-muted-foreground">
+                <code className="max-w-24 shrink-0 truncate font-sans text-xs text-dim-foreground">
                   {versionLabel}
                 </code>
               ) : null}
               {versionAdvisoryNode}
             </span>
-            <span className="mt-0.5 flex items-start gap-1.5 text-xs leading-normal text-muted-foreground/80">
+            <span className="mt-0.5 flex items-start gap-1.5 text-xs leading-normal text-dim-foreground">
               {statusDotNode && !updateProgress ? (
                 <span className="flex h-[1.45em] shrink-0 items-center">{statusDotNode}</span>
               ) : null}
@@ -1253,11 +1266,16 @@ export function ProviderInstanceCard({
                   className="pointer-events-auto line-clamp-2 [overflow-wrap:anywhere]"
                 >
                   {updateProgress ? (
-                    gt`Updating · ${{ progress: updateProgress }}`
+                    <>
+                      <span>{gt`Updating`}</span>
+                      <span className="block">{updateProgress}</span>
+                    </>
                   ) : (
                     <>
                       {summary.headline}
-                      {needsAttention && inlineStatusDetail ? ` · ${inlineStatusDetail}` : null}
+                      {needsAttention && inlineStatusDetail ? (
+                        <span className="block">{inlineStatusDetail}</span>
+                      ) : null}
                     </>
                   )}
                 </span>
@@ -1333,9 +1351,9 @@ export function ProviderInstanceCard({
   // Provider status gets its own row instead of hanging under the name field.
   const statusContent = (
     <>
-      <ProviderStatusDiagnostic detail={statusDiagnostic}>
+      <ProviderStatusDiagnostic detail={hasStatusDiagnostic ? statusDiagnostic : null}>
         <div
-          tabIndex={statusDiagnostic ? 0 : undefined}
+          tabIndex={hasStatusDiagnostic ? 0 : undefined}
           className="flex min-w-0 flex-wrap items-baseline gap-x-1.5"
         >
           {editorStatusNode}
@@ -1360,9 +1378,9 @@ export function ProviderInstanceCard({
         </div>
       ) : null}
       {urlAuthAction && onAcceptUrlAuth ? (
-        <div className="grid max-w-xl gap-1.5 pt-1 text-xs">
+        <div className="grid max-w-xl gap-1.5 pt-1 text-meta">
           <p>{urlAuthAction.message}</p>
-          <code className="break-all text-2xs">{urlAuthAction.url}</code>
+          <code className="break-all text-caption">{urlAuthAction.url}</code>
           <Button
             render={
               <a
@@ -1373,7 +1391,7 @@ export function ProviderInstanceCard({
               />
             }
             size="xs"
-            variant="outline"
+            variant="secondary"
             className="w-fit"
             disabled={readOnly}
           >
@@ -1559,7 +1577,7 @@ export function ProviderInstanceCard({
       {driverOption !== undefined ? (
         <SettingsSection title={gt`Models`}>
           <div className="px-3 py-3 sm:px-4">
-            <p className="mb-3 text-xs text-muted-foreground">
+            <p className="mb-3 text-meta text-muted-foreground">
               <T>
                 Model preferences and custom models are saved on the selected environment and shared
                 across connected devices.

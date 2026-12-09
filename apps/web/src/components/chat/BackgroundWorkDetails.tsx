@@ -42,7 +42,7 @@ function RemoteSubagentOpenButton(props: {
   return (
     <Button
       size="sm"
-      variant="outline"
+      variant="secondary"
       {...trigger(
         (intent) => {
           props.onOpened();
@@ -167,22 +167,22 @@ export function BackgroundWorkDetails(props: {
           <div className="space-y-5">
             {sections.map(
               ({ task, item, command, title, outputItemId, childThreadId, remoteChild }) => (
-                <section key={task.taskId} className="space-y-2 text-sm">
+                <section key={task.taskId} className="space-y-2 text-body">
                   <div className="flex items-baseline justify-between gap-3">
-                    <h3 className="font-medium">{title}</h3>
-                    <span className="shrink-0 text-xs text-muted-foreground">
+                    <h3 className="text-label">{title}</h3>
+                    <span className="shrink-0 text-meta text-muted-foreground">
                       {backgroundWorkHoldsCompletion([task])
                         ? gt({ context: "status of background work" })`Waiting`
                         : gt({ context: "status of background work" })`Running`}
                     </span>
                   </div>
                   {command ? (
-                    <div className="rounded-md border border-border bg-muted/20 p-3 font-mono text-xs whitespace-pre-wrap break-words">
+                    <div className="rounded-md border border-border bg-muted/20 p-3 font-mono text-meta whitespace-pre-wrap break-words">
                       <ShellCommandBlock command={command} />
                     </div>
                   ) : null}
                   {outputItemId ? (
-                    <div className="font-mono text-xs whitespace-pre-wrap break-words">
+                    <div className="font-mono text-meta whitespace-pre-wrap break-words">
                       <CommandOutputPanel
                         environmentId={props.environmentId}
                         threadId={task.sourceThreadId ?? item?.threadId ?? props.threadId}
@@ -193,7 +193,7 @@ export function BackgroundWorkDetails(props: {
                   {childThreadId ? (
                     <Button
                       size="sm"
-                      variant="outline"
+                      variant="secondary"
                       {...trigger((intent) => {
                         setOpen(false);
                         props.onOpenThread(childThreadId, undefined, intent);

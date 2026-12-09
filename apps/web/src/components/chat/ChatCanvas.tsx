@@ -213,10 +213,11 @@ export function ChatCanvas({
           aria-hidden
           className="pointer-events-none invisible absolute h-0 w-(--html-preview-max-width)"
         />
+        {/* The docked card is 17rem; popovers and find bars use --thread-details-panel-width. */}
         <div
           ref={detailsCardWidthProbeRef}
           aria-hidden
-          className="pointer-events-none invisible absolute h-0 w-(--thread-details-panel-width)"
+          className="pointer-events-none invisible absolute h-0 w-68"
         />
         <ChatCanvasTimelineContext value={timelineContext}>{children}</ChatCanvasTimelineContext>
       </div>

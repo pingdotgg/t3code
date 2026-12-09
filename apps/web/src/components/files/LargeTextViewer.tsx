@@ -17,6 +17,7 @@ import {
 } from "./largeTextProtocol";
 import { previewFailureText } from "./previewFailureMessages";
 import VirtualTablePreview from "./VirtualTablePreview";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 const FIRST_SCREEN_BYTES = 16 * 1024;
 const PREFIX_WAIT_MS = 1_000;
@@ -354,36 +355,51 @@ export default function LargeTextViewer(props: {
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div
-        className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-1 border-b border-border/60 px-3 py-2 text-xs text-muted-foreground tabular-nums"
+        className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-1 border-b border-border/60 px-3 py-2 text-meta text-muted-foreground tabular-nums"
         role="status"
       >
         {/* Counts appear once indexing ends; the prefix count alone would understate the file. */}
-        {!meta.complete
-          ? null
-          : props.delimiter
-            ? `${gt`${plural(
-                { count: rowCount },
-                {
-                  one: part`${{ formatted: countFormat.format(rowCount) }} row`,
-                  other: part`${{ formatted: countFormat.format(rowCount) }} rows`,
-                },
-              )}`} · ${gt`${plural(
-                { count: columnCount },
-                {
-                  one: part`${{ formatted: countFormat.format(columnCount) }} column`,
-                  other: part`${{ formatted: countFormat.format(columnCount) }} columns`,
-                },
-              )}`}`
-            : gt`${plural(
-                { count: meta.count },
-                {
-                  one: part`${{ formatted: countFormat.format(meta.count) }} line`,
-                  other: part`${{ formatted: countFormat.format(meta.count) }} lines`,
-                },
-              )}`}
-        {meta.complete && meta.sizeBytes !== undefined
-          ? ` · ${meta.sizeBytes === 0 ? gt`0 bytes` : formatAttachmentSize(meta.sizeBytes, messages, locale)}`
-          : null}
+        {meta.complete ? (
+          <Tooltip>
+            <TooltipTrigger render={<span tabIndex={0} />}>
+              {props.delimiter
+                ? gt`${plural(
+                    { count: rowCount },
+                    {
+                      one: part`${{ formatted: countFormat.format(rowCount) }} row`,
+                      other: part`${{ formatted: countFormat.format(rowCount) }} rows`,
+                    },
+                  )}`
+                : gt`${plural(
+                    { count: meta.count },
+                    {
+                      one: part`${{ formatted: countFormat.format(meta.count) }} line`,
+                      other: part`${{ formatted: countFormat.format(meta.count) }} lines`,
+                    },
+                  )}`}
+            </TooltipTrigger>
+            <TooltipPopup>
+              {props.delimiter ? (
+                <span className="block">
+                  {gt`${plural(
+                    { count: columnCount },
+                    {
+                      one: part`${{ formatted: countFormat.format(columnCount) }} column`,
+                      other: part`${{ formatted: countFormat.format(columnCount) }} columns`,
+                    },
+                  )}`}
+                </span>
+              ) : null}
+              {meta.sizeBytes !== undefined ? (
+                <span className="block">
+                  {meta.sizeBytes === 0
+                    ? gt`0 bytes`
+                    : formatAttachmentSize(meta.sizeBytes, messages, locale)}
+                </span>
+              ) : null}
+            </TooltipPopup>
+          </Tooltip>
+        ) : null}
       </div>
       {!meta.complete ? (
         <div className="pointer-events-none absolute right-4 bottom-3 z-20">
@@ -415,7 +431,7 @@ export default function LargeTextViewer(props: {
           }}
         />
       ) : (
-        <div className="flex flex-1 items-center justify-center p-6 text-xs text-muted-foreground">
+        <div className="flex flex-1 items-center justify-center p-6 text-meta text-muted-foreground">
           <T>This file is empty.</T>
         </div>
       )}

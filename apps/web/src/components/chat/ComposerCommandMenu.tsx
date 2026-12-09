@@ -38,7 +38,7 @@ import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ComposerBanner } from "./ComposerBanner";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
 
-export type ComposerCommandItem =
+export type ComposerCommandItem = { readonly metadata?: string | undefined } & (
   | {
       id: string;
       type: "path";
@@ -104,7 +104,8 @@ export type ComposerCommandItem =
       acpRegistryIconUrl: string | undefined;
       label: string;
       description: string;
-    };
+    }
+);
 
 const HIDDEN_BY_MODAL = '[aria-hidden="true"], [inert]';
 
@@ -217,8 +218,9 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
       }}
     >
       <ComposerBanner.Surface
+        surface="popover"
         ref={listRef}
-        className="flex min-h-0 w-full flex-col overflow-hidden pb-(--chat-composer-attachment-overlap) **:data-[slot=scroll-area-scrollbar]:data-[orientation=vertical]:my-4"
+        className="flex min-h-0 w-full flex-col overflow-hidden pb-(--chat-composer-attachment-overlap) **:data-[slot=command-item]:rounded-lg **:data-[slot=scroll-area-scrollbar]:data-[orientation=vertical]:my-4"
         data-composer-command-drawer="true"
         onScrollCapture={(event) => {
           // Keeping the highlighted row in view must not close the tooltip it just opened.
@@ -237,6 +239,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
             aria-label={
               props.triggerKind ? m(LISTBOX_LABEL_BY_TRIGGER[props.triggerKind]) : undefined
             }
+            inset="compact"
             className="min-h-0 scroll-pb-6"
             scrollAreaClassName="max-h-72"
           >
@@ -312,6 +315,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
     <CommandItem
       render={<div id={props.optionId} />}
       aria-selected={props.isActive}
+      spacing="composer"
       value={props.item.id}
       data-composer-item-id={props.item.id}
       active={props.isActive}
@@ -336,10 +340,14 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           pathValue={props.item.path}
           kind={props.item.pathKind}
           theme={props.resolvedTheme}
+          className="size-[15px]"
         />
       ) : null}
       {props.item.type === "thread" ? (
-        <MessagesSquareIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
+        <MessagesSquareIcon
+          aria-hidden="true"
+          className="size-[15px] shrink-0 text-secondary-label"
+        />
       ) : null}
       {props.item.type === "environment" ? (
         <EnvironmentMachineIcon
@@ -362,11 +370,19 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
         <pullRequestPresentation.Icon
           role="img"
           aria-label={pullRequestPresentation.label}
-          className={cn("size-4 shrink-0", pullRequestPresentation.toneClassName)}
+          className={cn("size-[15px] shrink-0", pullRequestPresentation.toneClassName)}
         />
       ) : null}
-      <span className="flex min-w-0 flex-1 items-center gap-2">
-        <span className="min-w-0 max-w-[45%] shrink-0 truncate font-sans text-xs font-medium">
+      <span className="flex min-w-0 flex-1 items-center gap-2.5">
+        <span
+          className={cn(
+            "min-w-0 max-w-[45%] shrink-0 truncate text-xs font-medium",
+            props.item.type === "pull-request" ||
+              (props.triggerKind === "slash-command" && !isSlashSkill)
+              ? "font-mono"
+              : "font-sans",
+          )}
+        >
           {isSlashSkill ? (
             <>
               <span className="text-secondary-label">/skill:</span>
@@ -382,7 +398,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
             render={
               <span
                 ref={descriptionRef}
-                className="min-w-0 flex-1 truncate text-left text-secondary-label text-xs"
+                className="min-w-0 flex-1 truncate text-left text-dim-foreground text-xs"
               />
             }
           >
@@ -397,6 +413,9 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           />
         ) : null}
       </span>
+      {props.item.metadata ? (
+        <span className="shrink-0 text-meta text-dim-foreground">{props.item.metadata}</span>
+      ) : null}
     </CommandItem>
   );
 });

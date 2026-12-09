@@ -52,7 +52,7 @@ export function HostRequestsSection() {
 
   return (
     <>
-      <Text className="min-h-4 border-b border-clerk-border px-6 pt-8 pb-4 text-xs font-medium tracking-[0.3px] text-clerk-foreground-muted uppercase">
+      <Text className="min-h-4 border-b border-clerk-border px-6 pt-8 pb-4 text-xs font-medium text-clerk-foreground-muted">
         {gt`Machines waiting to join`}
       </Text>
       {requests.error ? (

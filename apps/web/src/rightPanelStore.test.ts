@@ -13,6 +13,7 @@ import {
   selectActiveRightPanel,
   selectActiveRightPanelSurface,
   selectThreadPanelOpen,
+  selectThreadPanelVisibility,
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "./rightPanelStore";
@@ -463,6 +464,30 @@ describe("rightPanelStore", () => {
         { id: "thread:side", kind: "thread", threadId: "side" },
         { id: "thread:sub", kind: "thread", threadId: "sub" },
       ],
+    });
+  });
+
+  it("opens fresh inline details while leaving the popover closed", () => {
+    expect(selectThreadPanelVisibility({}, refA)).toEqual({
+      inlineOpen: true,
+      popoverOpen: false,
+    });
+  });
+
+  it("keeps both explicit inline choices across reloads", async () => {
+    const store = useRightPanelStore.getState();
+    store.toggleThreadPanel(refA, "inline");
+    store.setThreadPanelOpen(refB, "inline", false);
+    store.toggleThreadPanel(refB, "inline");
+    await reloadRightPanelStore();
+    const visibility = useRightPanelStore.getState().threadPanelVisibilityByThreadKey;
+    expect(selectThreadPanelVisibility(visibility, refA)).toEqual({
+      inlineOpen: false,
+      popoverOpen: false,
+    });
+    expect(selectThreadPanelVisibility(visibility, refB)).toEqual({
+      inlineOpen: true,
+      popoverOpen: false,
     });
   });
 

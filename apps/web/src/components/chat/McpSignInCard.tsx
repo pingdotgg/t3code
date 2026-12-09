@@ -69,7 +69,7 @@ export function McpSignInCard({
         data-v2-item-type="system_notice"
         icon={icon}
         label={
-          <span className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground">
+          <span className="flex min-w-0 items-center gap-1.5 text-body text-muted-foreground">
             <span className="truncate">
               {signedIn
                 ? gt`Signed in to ${{ server }}`
@@ -96,18 +96,16 @@ export function McpSignInCard({
           <McpServerIcon icon={listed?.icon} className="size-5" />
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <p className="truncate text-sm font-medium text-foreground">
-            {gt`Sign in to ${{ server }}`}
-          </p>
+          <p className="truncate text-label text-foreground">{gt`Sign in to ${{ server }}`}</p>
           {listed?.summary ? (
-            <p className="truncate text-xs text-muted-foreground">{listed.summary}</p>
+            <p className="truncate text-meta text-muted-foreground">{listed.summary}</p>
           ) : null}
         </div>
         <Button type="button" size="xs" className="shrink-0" onClick={() => void begin()}>
           <T>Sign in</T>
         </Button>
       </div>
-      <p className="text-sm text-muted-foreground">
+      <p className="text-body text-muted-foreground">
         <T>The agent needs this sign-in to use the server. You'll finish it in your browser.</T>
       </p>
       {dialog}

@@ -19,12 +19,12 @@ describe("thread details items", () => {
     },
     {
       legacy: false,
-      items: { usage: true, retired: false, gitActions: false },
+      items: { usage: true, context: false, retired: false, gitActions: false },
       usage: true,
       context: false,
       gitActions: false,
     },
-  ])("resolves Usage and Context from overrides and the retired Labs flag: %o", (row) => {
+  ])("shows Usage and Context by default and preserves explicit choices: %o", (row) => {
     const visibility = resolveThreadDetailsVisibility({
       threadDetailsItems: row.items,
       threadDetailsUsageEnabled: row.legacy,
@@ -59,15 +59,15 @@ describe("thread details items", () => {
     ).toEqual([
       "relationships",
       "tasks",
-      "usage",
-      "context",
-      "machineLoad",
       "environment",
       "openIn",
-      "scripts",
       "branch",
       "git",
       "repositories",
+      "scripts",
+      "usage",
+      "context",
+      "machineLoad",
       "servers",
       "automations",
     ]);
@@ -81,7 +81,7 @@ describe("thread details items", () => {
       moveThreadDetailsBlock(
         resolveThreadDetailsOrder({ threadDetailsOrder: moved }),
         "usage",
-        "tasks",
+        "scripts",
       ),
     ).toEqual([]);
     expect(moveThreadDetailsBlock(order, "environment", "openIn").slice(0, 2)).toEqual([

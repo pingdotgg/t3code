@@ -17,7 +17,7 @@ const measurements = (width: number, height = 900): ChatCanvasMeasurements => ({
   maxChatWidth: 768,
   maxHtmlPreviewWidth: 768,
   minChatWidth: 640,
-  detailsCardWidth: 280,
+  detailsCardWidth: 272,
   composerHeight: 180,
   timelineGutter: 0,
   findBar: null,
@@ -42,7 +42,7 @@ describe("chat canvas model", () => {
     const resolve = (detailsCardInlineOpen: boolean, fullContentHeight = 400) =>
       resolveChatCanvasModel({
         measurements: measurements(1100, 300),
-        detailsCardMeasurement: { threadRef, width: 280, fullContentHeight },
+        detailsCardMeasurement: { threadRef, width: 272, fullContentHeight },
         threadRef,
         preview: {
           key: "browser:one",

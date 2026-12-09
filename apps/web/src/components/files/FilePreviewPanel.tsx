@@ -233,7 +233,7 @@ function WorkspaceImagePreview(props: {
   if (assetUrl._tag === "Failure") {
     return (
       <MediaActions source={actionsSource}>
-        <div className="flex min-h-0 flex-1 items-center justify-center px-6 text-center text-xs leading-relaxed text-destructive">
+        <div className="flex min-h-0 flex-1 items-center justify-center px-6 text-center text-xs leading-relaxed text-error-foreground">
           <T>Unable to load workspace image.</T>
         </div>
       </MediaActions>
@@ -1844,7 +1844,7 @@ function FilePreviewPanelContent({
         </div>
       ) : null}
       {relativePath && !attachment && !isHostFile && !canWriteFiles && !fileAccess.isPending ? (
-        <div className="shrink-0 border-b px-3 py-1.5 text-2xs text-muted-foreground">
+        <div className="shrink-0 border-b px-3 py-1.5 text-caption text-muted-foreground">
           <T>Read-only connection. Unsaved edits are kept until write access returns.</T>
         </div>
       ) : null}
@@ -1854,7 +1854,7 @@ function FilePreviewPanelContent({
       !renderBrowserFile &&
       file.data?.truncated &&
       renderMermaid ? (
-        <div className="shrink-0 border-b border-warning/20 bg-warning-surface px-3 py-1.5 text-2xs text-warning-foreground">
+        <div className="shrink-0 border-b border-warning/20 bg-warning-surface px-3 py-1.5 text-caption text-warning-foreground">
           {gt`${plural(
             { count: file.data.byteLength },
             {
@@ -1981,8 +1981,8 @@ function FilePreviewPanelContent({
               role="alert"
               className="scrollbar-gutter-both flex min-h-0 flex-1 flex-col overflow-auto"
             >
-              <div className="my-auto flex shrink-0 flex-col gap-3 px-6 py-6 text-center text-xs leading-relaxed">
-                <p className="text-destructive">
+              <div className="my-auto flex shrink-0 flex-col gap-3 px-6 py-6 text-center text-meta leading-relaxed">
+                <p className="text-error-foreground">
                   {file.readError ? filePreviewReadErrorMessage(file.readError, m) : file.error}
                 </p>
                 {attemptedPath ? (

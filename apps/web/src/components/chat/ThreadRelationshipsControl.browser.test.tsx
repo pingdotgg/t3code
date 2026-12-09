@@ -120,6 +120,7 @@ function setup() {
     thread: {
       id: threadId,
       title: "Fork",
+      modelSelection: makeThreadProjectionFixture().thread.modelSelection,
       activeProviderThreadId: null,
       lineage: { parentThreadId: ThreadId.make("source"), relationshipToParent: "fork" },
       forkedFrom: null,
@@ -152,7 +153,7 @@ it.each([["merge", "Could not merge back"]])(
       if (action === "merge") {
         await screen.getByRole("button", { name: "Merge back to source conversation" }).click();
       } else {
-        await screen.getByRole("button", { name: "More thread actions" }).click();
+        await screen.getByRole("button", { name: "Lineage actions" }).click();
         await page.getByRole("menuitem", { name: "Disconnect agent session" }).click();
       }
     };
@@ -171,9 +172,7 @@ it.each([["merge", "Could not merge back"]])(
       );
     });
     if (action === "disconnect") {
-      await expect
-        .element(screen.getByRole("button", { name: "More thread actions" }))
-        .toBeEnabled();
+      await expect.element(screen.getByRole("button", { name: "Lineage actions" })).toBeEnabled();
     }
   },
 );
@@ -218,7 +217,7 @@ it("opens an idle child beside the thread, and in its place with the modifier", 
     />,
   );
   await screen.getByRole("button", { name: /Previous agents/ }).click();
-  const child = screen.getByRole("button", { name: /Idle child/ });
+  const child = page.getByRole("menuitem", { name: /Idle child/ });
   await expect.element(child).toBeEnabled();
   const panelRef = scopeThreadRef(environmentId, projection.thread.id);
   const panel = () =>
@@ -231,6 +230,7 @@ it("opens an idle child beside the thread, and in its place with the modifier", 
   });
   expect(screen.router?.state.location.pathname).toBe("/");
   // Idle children can be omitted from the shell; the route loads the child's own detail.
+  await screen.getByRole("button", { name: /Previous agents/ }).click();
   await child.click({ modifiers: [isMacPlatform(navigator.platform) ? "Meta" : "Control"] });
   await vi.waitFor(() =>
     expect(screen.router?.state.location.pathname).toBe("/local/omitted-child"),

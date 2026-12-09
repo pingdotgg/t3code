@@ -189,7 +189,7 @@ type ModelCardProps = {
 
 function ModelBadge(props: { icon: ReactNode; label: string; tooltip: string }) {
   return (
-    <SharedTooltipTrigger render={<Badge variant="outline" />} label={props.tooltip}>
+    <SharedTooltipTrigger render={<Badge variant="secondary" />} label={props.tooltip}>
       {props.icon}
       {props.label}
     </SharedTooltipTrigger>
@@ -312,7 +312,7 @@ function ModelCard(props: ModelCardProps) {
           {downloading ? (
             <Button
               size="icon-sm"
-              variant="outline"
+              variant="secondary"
               aria-label={gt`Cancel ${{ name: model.name }} download`}
               disabled={!props.canCancel}
               onClick={props.onCancel}
@@ -320,7 +320,7 @@ function ModelCard(props: ModelCardProps) {
               <XIcon className="size-3.5" />
             </Button>
           ) : model.state === "downloadable" ? (
-            <Button size="sm" variant="outline" disabled={props.busy} onClick={props.onDownload}>
+            <Button size="sm" variant="secondary" disabled={props.busy} onClick={props.onDownload}>
               <DownloadIcon />
               <T>Download</T>
             </Button>
@@ -330,7 +330,7 @@ function ModelCard(props: ModelCardProps) {
               <T>Selected</T>
             </Button>
           ) : (
-            <Button size="sm" variant="outline" disabled={props.busy} onClick={props.onSelect}>
+            <Button size="sm" variant="secondary" disabled={props.busy} onClick={props.onSelect}>
               <T>Use model</T>
             </Button>
           )}
@@ -339,7 +339,7 @@ function ModelCard(props: ModelCardProps) {
               render={
                 <Button
                   size="icon-sm"
-                  variant="outline"
+                  variant="secondary"
                   disabled={props.busy}
                   aria-label={removeLabel}
                   onClick={props.onDelete}
@@ -422,7 +422,7 @@ function DictionaryEditor(props: {
             }}
           />
         </div>
-        <Button type="button" variant="outline" disabled={!canAddTerm} onClick={addTerm}>
+        <Button type="button" variant="secondary" disabled={!canAddTerm} onClick={addTerm}>
           <PlusIcon />
           <T>Add</T>
         </Button>
@@ -818,7 +818,7 @@ function SpeechModelMemoryRow({
       description={<span aria-live="polite">{description}</span>}
       control={
         <Button
-          variant="outline"
+          variant="secondary"
           size="sm"
           disabled={controlsDisabled || loadState !== "loaded"}
           onClick={() => {
@@ -1115,7 +1115,7 @@ function SpeechModelBrowser(props: {
           <Button
             type="submit"
             size="sm"
-            variant="outline"
+            variant="secondary"
             disabled={controlsDisabled || !existingPath.trim()}
           >
             <T>Use existing</T>
@@ -1175,7 +1175,7 @@ function TranscriptionTest(props: {
               speech.state.phase === "idle" ? (
                 <Button
                   size="sm"
-                  variant="outline"
+                  variant="secondary"
                   onClick={() => {
                     setShowTranscript(true);
                     void speech.start();
@@ -1384,7 +1384,7 @@ export function VoiceSettingsPanel() {
               render={
                 <Button
                   type="button"
-                  variant="outline"
+                  variant="secondary"
                   size="icon-sm"
                   aria-label={gt`Refresh microphones`}
                   onClick={() => void refreshMicrophones()}

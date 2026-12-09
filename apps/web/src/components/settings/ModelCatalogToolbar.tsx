@@ -84,7 +84,7 @@ export function ModelCatalogToolbar<Sort extends string>(props: {
       <MenuPrimitive.FilterProvider filter={null}>
         <Menu onOpenChange={(open) => (open ? undefined : setLanguageSearch(""))}>
           <MenuTrigger
-            render={<Button variant="outline" className="max-w-56" />}
+            render={<Button variant="secondary" className="max-w-56" />}
             aria-label={gt`Filter by language: ${{ languagesLabel }}`}
           >
             <LanguagesIcon />
@@ -131,7 +131,7 @@ export function ModelCatalogToolbar<Sort extends string>(props: {
                   </MenuCheckboxItem>
                 ))}
                 {visibleLanguages.length === 0 && (
-                  <p className="px-2 py-1.5 text-sm text-muted-foreground">
+                  <p className="px-2 py-1.5 text-body text-muted-foreground">
                     <T>No languages match.</T>
                   </p>
                 )}
@@ -142,7 +142,7 @@ export function ModelCatalogToolbar<Sort extends string>(props: {
       </MenuPrimitive.FilterProvider>
       <Menu>
         <MenuTrigger
-          render={<Button variant="outline" />}
+          render={<Button variant="secondary" />}
           aria-label={
             props.downloadedOnly
               ? gt`Sort and filter models: ${{ sort: sortLabels[sort] }}, downloaded only`

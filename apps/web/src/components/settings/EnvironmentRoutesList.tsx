@@ -218,38 +218,39 @@ function SortableRouteRow({
       )}
     >
       <div className="min-w-0 flex-1">
-        <p className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+        <p className="flex items-center gap-1.5 text-meta text-foreground">
           {label}
           {inUse ? (
-            <span className="rounded-sm bg-success/12 px-1 text-2xs font-normal text-success-foreground">
+            <span className="rounded-sm bg-success/12 px-1 text-caption text-success-foreground">
               <T>In use</T>
             </span>
           ) : null}
           {refused ? (
-            <span className="rounded-sm bg-destructive/8 px-1 text-2xs font-normal text-destructive-foreground">
+            <span className="rounded-sm bg-destructive/8 px-1 text-caption text-destructive-foreground">
               <T>Sign-in refused</T>
             </span>
           ) : null}
         </p>
         {address !== null ? (
-          <p className="truncate text-2xs text-muted-foreground">
-            {address}
-            {isLearned(route) ? ` · ${gt`found automatically`}` : ""}
+          <div className="flex min-w-0 items-baseline gap-2 text-meta text-muted-foreground">
+            <SharedTooltipTrigger
+              render={<p tabIndex={0} className="min-w-0 truncate" />}
+              label={isLearned(route) ? gt`Found automatically` : address}
+            >
+              {address}
+            </SharedTooltipTrigger>
             {isPairedOverConnect(route) ? (
-              <>
-                {" · "}
-                <SharedTooltipTrigger
-                  render={<span />}
-                  label={<T>Removed when you sign out of T3 Connect or switch accounts.</T>}
-                >
-                  {gt`paired directly`}
-                </SharedTooltipTrigger>
-              </>
+              <SharedTooltipTrigger
+                render={<span tabIndex={0} className="shrink-0 text-caption text-dim-foreground" />}
+                label={<T>Removed when you sign out of T3 Connect or switch accounts.</T>}
+              >
+                {gt`paired directly`}
+              </SharedTooltipTrigger>
             ) : null}
-          </p>
+          </div>
         ) : null}
         {refused && address !== null ? (
-          <p className="text-2xs text-muted-foreground">
+          <p className="text-meta text-muted-foreground">
             <T>The host refused this device's sign-in. Pair this address again with Add route.</T>
           </p>
         ) : null}
@@ -276,16 +277,17 @@ function SortableRouteRow({
           {pairingRouteId === id ? <T>Pairing…</T> : <T>Pair directly</T>}
         </SharedTooltipTrigger>
       ) : null}
-      <button
-        type="button"
+      <Button
+        size="icon-xs"
+        variant="ghost-muted"
         ref={setActivatorNodeRef}
         {...attributes}
         {...listeners}
         aria-label={gt`Reorder ${{ route: label }}, position ${{ position }}`}
-        className="flex size-6 shrink-0 cursor-grab touch-none items-center justify-center rounded text-muted-foreground/70 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:cursor-grabbing"
+        className="cursor-grab touch-none active:cursor-grabbing"
       >
         <GripVerticalIcon className="size-3.5" />
-      </button>
+      </Button>
       {removable ? (
         <SharedTooltipTrigger
           render={

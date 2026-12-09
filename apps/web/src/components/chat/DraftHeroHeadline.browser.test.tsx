@@ -1,3 +1,4 @@
+import "~/index.css";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { ProjectId, WS_METHODS } from "@t3tools/contracts";
@@ -61,12 +62,16 @@ it("starting without a project moves focus to the newly mounted No project trigg
 
   const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${emptyDraft}`] }));
   await router.load();
+  const container = document.createElement("div");
+  container.style.cssText = "height: 100dvh; width: 100%;";
   await using _app = await render(<AppRoot router={router} />, {
     // AppRoot brings its own router.
+    container,
     router: false,
   });
 
-  const startScratchButton = page.getByRole("button", { name: "or start without a project" });
+  // The redesign lists "No project" as a row of the draft project list.
+  const startScratchButton = page.getByRole("button", { name: /^No project/ });
   await expect.element(startScratchButton).toBeVisible();
   startScratchButton.element().focus();
   await userEvent.keyboard("{Enter}");
@@ -75,8 +80,8 @@ it("starting without a project moves focus to the newly mounted No project trigg
     .element(page.getByRole("heading", { name: "What should we work on?" }))
     .toBeVisible();
   await vi.waitFor(() => {
-    const trigger = document.querySelector<HTMLElement>("[data-draft-project-trigger]");
-    expect(trigger?.textContent).toBe("No project");
-    expect(document.activeElement).toBe(trigger);
+    const row = startScratchButton.element();
+    expect(row.getAttribute("aria-current")).toBe("true");
+    expect(document.activeElement).toBe(row);
   });
 });

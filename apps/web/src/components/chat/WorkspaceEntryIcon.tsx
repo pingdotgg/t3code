@@ -35,10 +35,12 @@ export function WorkspaceEntryTooltip(props: {
   const locale = useFormattingLocale();
   return (
     <>
-      <TooltipPath>{props.label ?? props.path}</TooltipPath>
-      {metadata?.byteLength === undefined
-        ? null
-        : ` · ${formatAttachmentSize(metadata.byteLength, messages, locale)}`}
+      <span className="block">
+        <TooltipPath>{props.label ?? props.path}</TooltipPath>
+      </span>
+      {metadata?.byteLength === undefined ? null : (
+        <span className="block">{formatAttachmentSize(metadata.byteLength, messages, locale)}</span>
+      )}
     </>
   );
 }

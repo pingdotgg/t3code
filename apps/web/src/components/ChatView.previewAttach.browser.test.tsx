@@ -162,6 +162,13 @@ async function openThreadWithBrowser(threadIds: ReadonlyArray<string>) {
   useRightPanelStore
     .getState()
     .openBrowser(scopeThreadRef(ENVIRONMENT_ID, threads[0]!.id), "tab-1");
+  // Without app CSS the redesign's inline details card sizes from a canvas that grows with it,
+  // so nothing after it in the page settles; these cases do not use the card.
+  for (const thread of threads) {
+    useRightPanelStore
+      .getState()
+      .setThreadPanelOpen(scopeThreadRef(ENVIRONMENT_ID, thread.id), "inline", false);
+  }
   // Unmounts the app, then the fake environment, as the tests' own bindings did.
   return { app: stack.move(), router, threads };
 }

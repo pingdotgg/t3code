@@ -14,7 +14,6 @@ import { flushSync } from "react-dom";
 
 import { m } from "~/i18n/messages";
 import { TextFieldSpeechControls, useTextFieldSpeech } from "~/speech/useTextFieldSpeech";
-import { cn } from "~/lib/utils";
 import { issueEnvironment, refreshIssueLists } from "~/state/issues";
 import { useAtomCommand } from "~/state/use-atom-command";
 
@@ -23,6 +22,7 @@ import { readableFailure } from "../pullRequest/pullRequestDetail.logic";
 import { Button } from "../ui/button";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
+import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 
 /** The thread composer's card, floating over the issue's timeline, with a comment as its message. */
@@ -101,20 +101,16 @@ export function IssueCommentComposer({
         >
           <form
             tabIndex={-1}
-            className="relative z-10 flex flex-col outline-none"
+            className="relative z-10 flex flex-col px-0.5 pt-1.5 text-prompt text-foreground outline-none"
             onSubmit={(event) => {
               event.preventDefault();
               submitAfterDictation();
             }}
           >
-            <textarea
+            <Textarea
+              unstyled
               ref={textareaRef}
               rows={2}
-              className={cn(
-                "field-sizing-content max-h-64 w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-base text-foreground outline-none wrap-anywhere placeholder:text-muted-foreground/70 disabled:opacity-64 sm:text-sm",
-                // Two full lines above the audience row; the padding counts against min-height.
-                audiences ? "min-h-[calc(2lh+1rem)]" : "min-h-[2lh]",
-              )}
               aria-label={gt`Add a comment`}
               placeholder={blocked ?? gt`Leave a comment`}
               value={body}
@@ -170,9 +166,10 @@ export function IssueCommentComposer({
                 </Menu>
               ) : null}
               <TextFieldSpeechControls speech={speech} disabled={locked} />
-              <button
+              <Button
                 type="submit"
-                className="flex size-8 items-center justify-center rounded-full bg-message-action text-message-action-foreground shadow-xs transition-all duration-150 enabled:cursor-pointer enabled:shadow-message-action/24 enabled:inset-shadow-control-highlight hover:scale-105 hover:bg-message-action-hover active:shadow-none active:inset-shadow-control-pressed disabled:pointer-events-none disabled:bg-foreground/12 disabled:text-muted-foreground disabled:shadow-none"
+                variant="pill"
+                size="icon"
                 disabled={submitDisabled}
                 aria-label={
                   submitting
@@ -185,7 +182,7 @@ export function IssueCommentComposer({
                 ) : (
                   <ArrowUpIcon aria-hidden className="size-4" />
                 )}
-              </button>
+              </Button>
             </div>
           </form>
         </ComposerSurface.Host>

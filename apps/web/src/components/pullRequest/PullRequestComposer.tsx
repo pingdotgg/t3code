@@ -84,7 +84,7 @@ export function PullRequestComposer({
     >
       {open ? <OpenPopupRegistration /> : null}
       <PopoverTrigger
-        render={<Button size="icon" variant="glass" />}
+        render={<Button size="icon" variant="floating" />}
         aria-label={
           pendingComments.length > 0
             ? gt`${plural(
@@ -131,7 +131,7 @@ export function PullRequestComposer({
         {pendingComments.length > 0 ? (
           <span
             aria-hidden
-            className="absolute -top-1 -right-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-info px-1 text-3xs font-semibold tabular-nums text-white"
+            className="absolute -top-1 -right-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-info/15 px-1 text-3xs font-semibold tabular-nums text-info-foreground"
           >
             {pendingComments.length}
           </span>

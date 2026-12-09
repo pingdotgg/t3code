@@ -114,10 +114,10 @@ export default function OfficeViewer(
         role="alert"
         className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1 px-6 text-center"
       >
-        <p className="text-sm font-medium">
+        <p className="text-label">
           <T>No preview for this file</T>
         </p>
-        <p className="max-w-sm text-xs leading-relaxed text-muted-foreground">
+        <p className="max-w-sm text-meta leading-relaxed text-muted-foreground">
           {gt`${{ error }} Save it or open it in another app.`}
         </p>
       </div>
@@ -138,9 +138,8 @@ export default function OfficeViewer(
     <div className="flex min-h-0 flex-1 flex-col">
       {details ? (
         <div className={FILE_SURFACE_SUBHEADER_CLASS}>
-          <span className="text-xs text-muted-foreground" aria-live="polite">
+          <span className="text-meta text-muted-foreground" aria-live="polite">
             {details}
-            {props.kind !== "xlsx" ? ` · ${gt`Fit to width`}` : ""}
           </span>
         </div>
       ) : null}

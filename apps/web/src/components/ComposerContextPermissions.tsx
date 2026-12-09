@@ -71,10 +71,10 @@ export function ComposerContextPermissions(props: {
           />
         }
         label={
-          <>
+          <span className="grid gap-1">
             <T>Permissions</T>
-            {shortcutLabel ? ` · ${shortcutLabel}` : null}
-          </>
+            {shortcutLabel ? <span>{shortcutLabel}</span> : null}
+          </span>
         }
       >
         <Icon aria-hidden="true" className="size-3" />

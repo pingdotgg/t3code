@@ -1,5 +1,6 @@
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { useGT } from "gt-react";
+import { cn } from "~/lib/utils";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { useRef } from "react";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
@@ -34,13 +35,13 @@ export function DiffFilePathCopyButton({
           }
         />
       }
-      label={
-        <>
-          <p>{isCopied ? gt`Copied` : gt`Copy path`}</p>
-        </>
-      }
+      label={<p>{isCopied ? gt`Copied` : gt`Copy path`}</p>}
     >
-      {isCopied ? <CheckIcon className="size-3 text-success" /> : <CopyIcon className="size-3" />}
+      {isCopied ? (
+        <CheckIcon className={cn("size-3", isCopied ? "text-success" : "text-dim-foreground")} />
+      ) : (
+        <CopyIcon className={cn("size-3", isCopied ? "text-success" : "text-dim-foreground")} />
+      )}
     </SharedTooltipTrigger>
   );
 }

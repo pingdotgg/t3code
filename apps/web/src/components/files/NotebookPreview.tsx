@@ -1,3 +1,4 @@
+import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 /* oxlint-disable react/no-array-index-key -- Notebook cells and outputs retain their saved source order. */
 import { EXTENSION_TO_FILE_FORMAT } from "@pierre/diffs";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
@@ -135,20 +136,30 @@ export default function NotebookPreview(props: {
   return (
     <>
       <div
-        className="border-b border-border/60 px-3 py-2 text-xs text-muted-foreground tabular-nums"
+        className="flex flex-wrap gap-x-3 border-b border-border/60 px-3 py-2 text-meta text-muted-foreground tabular-nums"
         role="status"
       >
-        {gt`${plural(
-          { count: props.notebook.cells.length },
-          {
-            one: part`${{ formatted: props.notebook.cells.length.toLocaleString() }} cell`,
-            other: part`${{ formatted: props.notebook.cells.length.toLocaleString() }} cells`,
-          },
-        )}`}{" "}
-        · {props.notebook.language}
-        {props.sizeBytes !== undefined
-          ? ` · ${props.sizeBytes === 0 ? gt`0 bytes` : formatAttachmentSize(props.sizeBytes, messages, locale)}`
-          : ""}
+        <Tooltip>
+          <TooltipTrigger render={<span tabIndex={0} />}>
+            {gt`${plural(
+              { count: props.notebook.cells.length },
+              {
+                one: part`${{ formatted: props.notebook.cells.length.toLocaleString() }} cell`,
+                other: part`${{ formatted: props.notebook.cells.length.toLocaleString() }} cells`,
+              },
+            )}`}
+          </TooltipTrigger>
+          <TooltipPopup>
+            <span className="block">{props.notebook.language}</span>
+            {props.sizeBytes !== undefined ? (
+              <span className="block">
+                {props.sizeBytes === 0
+                  ? gt`0 bytes`
+                  : formatAttachmentSize(props.sizeBytes, messages, locale)}
+              </span>
+            ) : null}
+          </TooltipPopup>
+        </Tooltip>
       </div>
       <FileSurfaceNotice>
         <T>Saved outputs only. Code is never executed.</T>
@@ -171,8 +182,15 @@ export default function NotebookPreview(props: {
                 aria-label={gt`Cell ${{ number: String(index + 1) }}`}
                 className="min-w-0 overflow-hidden rounded-md border border-border/60"
               >
-                <div className="border-b border-border/60 bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground">
-                  {cell.kind === "code" ? props.notebook.language : cell.kind} · {index + 1}
+                <div className="flex items-center gap-3 border-b border-border/60 bg-muted/30 px-3 py-1.5 text-meta text-muted-foreground">
+                  <Tooltip>
+                    <TooltipTrigger render={<span tabIndex={0} />}>
+                      {gt`Cell ${{ number: String(index + 1) }}`}
+                    </TooltipTrigger>
+                    <TooltipPopup>
+                      {cell.kind === "code" ? props.notebook.language : cell.kind}
+                    </TooltipPopup>
+                  </Tooltip>
                 </div>
                 {cell.kind === "markdown" ? (
                   <ChatMarkdown
@@ -218,7 +236,7 @@ export default function NotebookPreview(props: {
                           className="max-h-96 max-w-full p-4 object-contain"
                         />
                       ) : (
-                        <pre className="overflow-x-auto p-4 text-xs whitespace-pre-wrap break-words">
+                        <pre className="overflow-x-auto p-4 text-meta whitespace-pre-wrap break-words">
                           {output.text}
                         </pre>
                       )}
@@ -228,14 +246,14 @@ export default function NotebookPreview(props: {
               </section>
             ))}
             {props.notebook.cells.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
+              <p className="text-body text-muted-foreground">
                 <T>This notebook is empty.</T>
               </p>
             ) : null}
             {visible < props.notebook.cells.length ? (
               <div className="select-none">
                 <Button
-                  variant="outline"
+                  variant="secondary"
                   size="sm"
                   onClick={() => {
                     if (scroll.current) savePosition(scroll.current, visible + 20);

@@ -41,7 +41,7 @@ export function PullRequestsUnavailableState({
           {onRetry ? (
             <Button
               size="sm"
-              variant="outline"
+              variant="secondary"
               onClick={onRetry}
               disabled={refreshing}
               aria-busy={refreshing}
@@ -53,7 +53,7 @@ export function PullRequestsUnavailableState({
           {host ? (
             <Button
               size="sm"
-              variant="outline"
+              variant="secondary"
               render={<a href={host.url} target="_blank" rel="noopener noreferrer" />}
               onClick={(event) => {
                 event.preventDefault();

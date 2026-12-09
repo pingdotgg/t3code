@@ -37,7 +37,6 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../ui/menu";
-import { PickerRowContent } from "../ui/picker-row-content";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
 import {
@@ -178,17 +177,19 @@ function ScopeOptionLabel({
 }) {
   return (
     <>
-      <PickerRowContent
-        icon={option.icon}
-        title={<span className="truncate">{option.label}</span>}
-        description={
-          option.secondary ? (
-            <span className="truncate text-xs text-muted-foreground">{option.secondary}</span>
-          ) : null
-        }
-      />
+      {option.icon == null ? null : (
+        <span className="flex h-lh shrink-0 items-center self-start">{option.icon}</span>
+      )}
+      <span className="min-w-0 flex-1">
+        <span className="block truncate">{option.label}</span>
+        {option.secondary ? (
+          <span className="block whitespace-pre-line text-meta text-muted-foreground">
+            {option.secondary}
+          </span>
+        ) : null}
+      </span>
       {option.offline ? (
-        <span className="shrink-0 text-xs text-muted-foreground">
+        <span className="shrink-0 text-meta text-muted-foreground">
           <T>Offline</T>
         </span>
       ) : null}
@@ -232,7 +233,7 @@ function ScopeMenu({
   const trigger = (
     <Trigger
       aria-label={`${ariaLabel}: ${label}`}
-      render={<Button variant="outline" size="sm" />}
+      render={<Button variant="secondary" size="sm" />}
       className="min-w-0 max-w-[min(100%,18rem)]"
     >
       {icon}
@@ -334,6 +335,7 @@ function ScopeMenu({
       {trigger}
       <MenuPopup
         align="start"
+        variant="scope"
         onKeyDown={(event) =>
           handleHighlightedPinKeyDown(
             event,
@@ -535,13 +537,13 @@ function ProjectScopeMenu({ value, groups, environments, onChange }: SettingsSco
               ? group.workspaceRoot
               : ""
             : sameName.some((other) => other.machines === machines)
-              ? `${machines} · ${group.workspaceRoot}`
+              ? `${machines}\n${group.workspaceRoot}`
               : machines;
         return {
           value: group.projectKey,
           label: group.displayName,
           secondary: group.archived
-            ? [gt({ context: "project state" })`Archived`, location].filter(Boolean).join(" · ")
+            ? [gt({ context: "project state" })`Archived`, location].filter(Boolean).join("\n")
             : location,
           icon: <ProjectFavicon project={group} className="size-3.5 shrink-0" />,
         };

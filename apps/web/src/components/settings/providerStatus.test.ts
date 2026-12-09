@@ -36,11 +36,12 @@ describe("getProviderSummary", () => {
       getProviderSummary({
         ...provider,
         status: "error",
-        auth: { status: "unauthenticated" },
+        auth: { status: "unauthenticated", label: "ChatGPT" },
         message: "Run codex login.",
       }),
     ).toEqual({
       headline: "Not authenticated",
+      authLabel: "ChatGPT",
       detail: "Run codex login.",
     });
   });

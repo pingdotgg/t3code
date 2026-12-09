@@ -140,7 +140,7 @@ export function PoppedOutThreadState({ threadRef }: { readonly threadRef: Scoped
         <Button size="sm" onClick={() => closeThreadPopout(threadRef)}>
           <T>Bring back here</T>
         </Button>
-        <Button size="sm" variant="outline" onClick={() => revealThreadPopout(threadRef)}>
+        <Button size="sm" variant="secondary" onClick={() => revealThreadPopout(threadRef)}>
           <T>Show window</T>
         </Button>
       </EmptyContent>

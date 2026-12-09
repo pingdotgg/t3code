@@ -485,9 +485,10 @@ const listLinesByChains = new WeakMap<
 
 export function pullRequestListLines(
   chains: ReadonlyArray<ThreadPullRequestChain>,
+  limit = Infinity,
 ): ReadonlyArray<PullRequestListLine> {
   const cached = listLinesByChains.get(chains);
-  if (cached !== undefined) return cached;
+  if (cached !== undefined) return limit >= cached.length ? cached : cached.slice(0, limit);
   const ordered = chains
     .map((chain, index) => ({
       chain,
@@ -495,18 +496,23 @@ export function pullRequestListLines(
       updatedAt: maxTimestamp(chain.layers, latestUpdatedAt),
     }))
     .sort((left, right) => right.updatedAt - left.updatedAt || left.index - right.index);
-  const lines = ordered.flatMap(({ chain }) => {
+  const lines: PullRequestListLine[] = [];
+  for (const { chain } of ordered) {
+    if (lines.length >= limit) break;
     const chainKey = chainKeyOf(chain);
-    return chain.layers.map((link, index) => ({
-      link,
-      depth: chain.depths[index]!,
-      chainKey,
-      stack:
-        index === 0 && chain.layers.length > 1
-          ? { kind: chain.kind, size: chain.layers.length }
-          : null,
-    }));
-  });
-  listLinesByChains.set(chains, lines);
+    for (let index = 0; index < chain.layers.length && lines.length < limit; index += 1) {
+      lines.push({
+        link: chain.layers[index]!,
+        depth: chain.depths[index]!,
+        chainKey,
+        stack:
+          index === 0 && chain.layers.length > 1
+            ? { kind: chain.kind, size: chain.layers.length }
+            : null,
+      });
+    }
+  }
+  // Only the full list is cached; a limited preview is a prefix of it.
+  if (limit === Infinity) listLinesByChains.set(chains, lines);
   return lines;
 }
