@@ -312,6 +312,7 @@ describe("watchAntigravityPromptOutcome", () => {
               retryable: true,
             }),
             resumeWith: "continue",
+            progressed: true,
           },
         );
       }
@@ -358,6 +359,8 @@ describe("watchAntigravityPromptOutcome", () => {
             retryable: true,
           }),
           resumeWith: "continue",
+          // Only an earlier prompt reached the model, so this one made no progress.
+          progressed: false,
         },
       );
       assert.equal(
@@ -369,6 +372,22 @@ describe("watchAntigravityPromptOutcome", () => {
           ],
         ))?.failure.retryable,
         false,
+      );
+      // A steer the model answered before the 404 made progress of its own.
+      assert.equal(
+        (yield* steered(
+          [
+            [USER_INPUT, input],
+            [PLANNER_RESPONSE, reply],
+          ],
+          [
+            [USER_INPUT, input],
+            [PLANNER_RESPONSE, reply],
+            [TOOL, reply],
+            [ERROR_MESSAGE, STATUS_NOT_FOUND_ERROR],
+          ],
+        ))?.progressed,
+        true,
       );
       const errorBeforeSteer = [
         [USER_INPUT, input],

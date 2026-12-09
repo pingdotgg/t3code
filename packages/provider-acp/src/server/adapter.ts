@@ -448,9 +448,17 @@ export function acpPerTurnPromptUsage(
 interface AcpPromptOutcomeFailure {
   readonly failure: OrchestrationV2ProviderFailure;
   readonly threadDisposition: "reusable" | "broken";
-  /** The native session can carry on: the turn resends this prompt once before failing. */
+  /**
+   * The native session can carry on: the turn resends this prompt before failing. The
+   * first resume is free; later ones need `progressed`, up to `MAX_OUTCOME_RESUMES`.
+   */
   readonly resumeWith?: string;
+  /** The model answered within the failed prompt, so a resend is not a resend loop. */
+  readonly progressed?: boolean;
 }
+
+// A long turn can hit several transient upstream errors; each resume must follow progress.
+const MAX_OUTCOME_RESUMES = 3;
 
 type AcpPromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
@@ -2143,6 +2151,8 @@ interface ActiveAcpTurn {
   promptSequence: number;
   /** The turn already resent a prompt after a resumable outcome failure. */
   outcomeResumed: boolean;
+  /** How many prompts the turn resent after resumable outcome failures. */
+  outcomeResumes: number;
   /** Clock millis just before `session/prompt` was handed to the runtime. */
   promptSentAt: number | null;
   /** Completed when an update after dispatch matches `cancelAfterPromptStarts.isStart`. */
@@ -11382,9 +11392,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     hiddenFailure !== undefined &&
                     resumeWith !== undefined &&
                     steersWithPrompt &&
-                    !context.outcomeResumed
+                    (!context.outcomeResumed ||
+                      (hiddenFailure.progressed === true &&
+                        context.outcomeResumes < MAX_OUTCOME_RESUMES))
                   ) {
                     context.outcomeResumed = true;
+                    context.outcomeResumes += 1;
                     yield* reportProviderRetry({
                       sessionId: context.nativeThreadId,
                       failure: hiddenFailure.failure,
@@ -11785,6 +11798,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               foregroundIdle: yield* Deferred.make<void>(),
               promptSequence: 0,
               outcomeResumed: false,
+              outcomeResumes: 0,
               promptSentAt: null,
               promptStarted,
               promptUsage: undefined,
