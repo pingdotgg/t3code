@@ -27,6 +27,7 @@ import { PullRequestFilesScreen } from "../features/pull-requests/PullRequestFil
 import { PullRequestFilterSearchScreen } from "../features/pull-requests/PullRequestFilterSearchScreen.tsx";
 import { PullRequestGuideStopScreen } from "../features/pull-requests/guide/PullRequestGuideStopScreen.tsx";
 import { PullRequestInlineCommentScreen } from "../features/pull-requests/PullRequestInlineCommentScreen.tsx";
+import { PullRequestCheckLogsScreen } from "../features/pull-requests/PullRequestCheckLogsScreen.tsx";
 import { PullRequestLabelsScreen } from "../features/pull-requests/PullRequestLabelsScreen.tsx";
 import { PullRequestReviewersScreen } from "../features/pull-requests/PullRequestReviewersScreen.tsx";
 import { PullRequestReviewScreen } from "../features/pull-requests/PullRequestReviewScreen.tsx";
@@ -168,6 +169,11 @@ export function detailScreens(m: MessageResolver) {
         name="PullRequestReviewers"
         component={PullRequestReviewersScreen}
         options={{ title: m(msg("Request review")) }}
+      />
+      <DetailStack.Screen
+        name="PullRequestCheckLogs"
+        component={PullRequestCheckLogsScreen}
+        options={({ route }) => ({ title: route.params.checkName })}
       />
       <DetailStack.Screen
         name="ThreadTerminal"

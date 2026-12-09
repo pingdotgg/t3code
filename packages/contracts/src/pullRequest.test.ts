@@ -140,6 +140,38 @@ describe("PullRequestCapabilities", () => {
     });
     expect(decoded.title).toBe(detail.title);
   });
+
+  it("decodes optional check log and rerun capability and permission fields", () => {
+    const detail = {
+      ...LIST_RESULT.entries[0],
+      workspaceRoot: "/workspace/t3code",
+      body: "",
+      changedFiles: 1,
+      mergedAt: null,
+      closedAt: null,
+      reviewers: [],
+      checks: [],
+      mergeCapabilities: { merge: true, squash: true, rebase: true },
+      capabilities: {
+        ...base,
+        checkLogs: true,
+        rerunChecks: true,
+      },
+      viewerPermissions: {
+        actions: [],
+        comment: true,
+        resolve: true,
+        verdicts: [],
+        requestReviewers: true,
+        rerunChecks: false,
+      },
+    };
+    const decoded = decodeDetail(detail);
+
+    expect(decoded.capabilities.checkLogs).toBe(true);
+    expect(decoded.capabilities.rerunChecks).toBe(true);
+    expect(decoded.viewerPermissions.rerunChecks).toBe(false);
+  });
 });
 
 describe("resolvePullRequestAuthorFilter", () => {

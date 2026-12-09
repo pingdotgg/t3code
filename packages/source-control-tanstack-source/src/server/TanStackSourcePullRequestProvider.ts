@@ -50,6 +50,8 @@ const CAPABILITIES: PullRequestCapabilities = {
   // Source lists no collaborators to pick from; reviewers are requested by username.
   reviewers: { request: true, listCandidates: false },
   edit: { changeRequest: true, comment: true },
+  checkLogs: true,
+  rerunChecks: true,
 };
 
 const PAGE_LIMIT = 5;
@@ -187,6 +189,7 @@ export const make = Effect.gen(function* () {
       requestReviewers: open,
       labels: true,
       editChangeRequest: true,
+      rerunChecks: open,
       updateMethods: open ? ["merge", "rebase"] : [],
     };
   };

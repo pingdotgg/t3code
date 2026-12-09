@@ -50,6 +50,8 @@ const CAPABILITIES: PullRequestCapabilities = {
   },
   reviewers: { request: true, listCandidates: true, searchCandidates: false },
   edit: { changeRequest: true, comment: true },
+  checkLogs: true,
+  rerunChecks: true,
 };
 
 const PAGE_SIZE = 100;

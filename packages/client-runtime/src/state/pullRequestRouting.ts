@@ -40,6 +40,7 @@ const reads = new Set<string>([
   WS_METHODS.pullRequestsDetail,
   WS_METHODS.pullRequestsPreview,
   WS_METHODS.pullRequestsChecks,
+  WS_METHODS.pullRequestsCheckLogs,
   WS_METHODS.pullRequestsActivity,
   WS_METHODS.pullRequestsThreadComments,
   WS_METHODS.pullRequestsDiffFileContents,
@@ -53,6 +54,7 @@ const reads = new Set<string>([
 const writes = new Set<string>([
   WS_METHODS.pullRequestsSetFilesViewed,
   WS_METHODS.pullRequestsRunAction,
+  WS_METHODS.pullRequestsRerunChecks,
   WS_METHODS.pullRequestsUpdate,
   WS_METHODS.pullRequestsComment,
   WS_METHODS.pullRequestsUpdateComment,
@@ -366,9 +368,17 @@ export function createPullRequestRouter(options?: PullRequestRouterOptions) {
         )
         .pipe(Effect.orElseSucceed(() => Option.none()));
       if (Option.isNone(connected)) continue;
-      if (tag === WS_METHODS.pullRequestsChecks) {
+      const requiredCapability =
+        tag === WS_METHODS.pullRequestsChecks
+          ? "pullRequestChecks"
+          : tag === WS_METHODS.pullRequestsCheckLogs
+            ? "pullRequestCheckLogs"
+            : tag === WS_METHODS.pullRequestsRerunChecks
+              ? "pullRequestRerunChecks"
+              : null;
+      if (requiredCapability !== null) {
         const supported = yield* connected.value.initialConfig.pipe(
-          Effect.map((config) => config.environment.capabilities.pullRequestChecks === true),
+          Effect.map((config) => config.environment.capabilities[requiredCapability] === true),
           Effect.timeout("2 seconds"),
           Effect.catchCause((cause) =>
             Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.succeed(false),

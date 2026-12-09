@@ -31,8 +31,15 @@ export function usePullRequestPermissions(
   environmentId: EnvironmentId,
   pr: PullRequestDetail | null,
 ) {
-  const connected = usePullRequestConnected(environmentId);
+  const environment = useAtomValue(
+    forgeEnvironmentsAtom,
+    (environments) => environments.find((entry) => entry.environmentId === environmentId) ?? null,
+  );
+  const connected = environment?.connected === true;
+  const supportsCheckLogs = environment?.pullRequestCheckLogs === true;
+  const supportsRerunChecks = environment?.pullRequestRerunChecks === true;
   const canWrite = useAtomValue(pullRequests.runAction.permissionAtom(environmentId));
+  const canRerunChecksScope = useAtomValue(pullRequests.rerunChecks.permissionAtom(environmentId));
   const canComment = useAtomValue(pullRequests.comment.permissionAtom(environmentId));
   const canReview = useAtomValue(pullRequests.submitReview.permissionAtom(environmentId));
   const canReply = useAtomValue(pullRequests.replyToThread.permissionAtom(environmentId));
@@ -98,6 +105,14 @@ export function usePullRequestPermissions(
         pr?.state === "open" &&
         pr.capabilities.reviewers.request &&
         pr.viewerPermissions.requestReviewers,
+      canReadCheckLogs: supportsCheckLogs && pr?.capabilities.checkLogs === true,
+      canRerunChecks:
+        connected &&
+        canRerunChecksScope &&
+        supportsRerunChecks &&
+        pr?.state === "open" &&
+        pr.capabilities.rerunChecks === true &&
+        pr.viewerPermissions.rerunChecks !== false,
       canUpdate,
       verdicts:
         connected && canReview && pr?.state === "open"
@@ -110,6 +125,7 @@ export function usePullRequestPermissions(
       canComment,
       canReply,
       canRequestReviewers,
+      canRerunChecksScope,
       canResolve,
       canReview,
       canSetLabels,
@@ -119,6 +135,8 @@ export function usePullRequestPermissions(
       canWrite,
       connected,
       pr,
+      supportsCheckLogs,
+      supportsRerunChecks,
     ],
   );
 }

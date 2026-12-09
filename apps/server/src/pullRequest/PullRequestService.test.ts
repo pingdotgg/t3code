@@ -954,6 +954,114 @@ it.effect(
     }),
 );
 
+it.effect(
+  "disambiguates duplicate check names by url for check logs and reruns, derives capabilities, and enforces rerun permission",
+  () =>
+    Effect.gen(function* () {
+      const logUrls: Array<Array<string | null>> = [];
+      const rerunUrls: Array<Array<string | null>> = [];
+      let canRerun = true;
+      const runA = "https://github.com/acme/web/runs/101";
+      const runB = "https://github.com/acme/web/runs/202";
+      const service = yield* makeService({
+        projects: [
+          project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+          project({
+            id: "p2",
+            title: "gitlab",
+            workspaceRoot: "/b",
+            repository: "group/app",
+            provider: "gitlab",
+          }),
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+            getChangeRequest: () =>
+              Effect.succeed({
+                ...hostedChangeRequest("Body"),
+                viewerPermissions: {
+                  ...hostedChangeRequest("Body").viewerPermissions,
+                  rerunChecks: canRerun,
+                },
+              }),
+            getViewerPermissions: () =>
+              Effect.succeed({
+                ...hostedChangeRequest("Body").viewerPermissions,
+                rerunChecks: canRerun,
+              }),
+            getChangeRequestChecks: () =>
+              Effect.succeed({
+                state: "open" as const,
+                checks: [
+                  { name: "Test", status: "failure" as const, description: null, url: runA },
+                  { name: "Test", status: "failure" as const, description: null, url: runB },
+                ],
+              }),
+            getCheckLogs: (input) =>
+              Effect.sync(() => {
+                logUrls.push(input.checks.map((entry) => entry.url));
+                return input.checks.map((entry) => ({
+                  ...entry,
+                  log: `log:${entry.url}`,
+                  truncated: false,
+                  detail: null,
+                }));
+              }),
+            rerunChecks: (input) =>
+              Effect.sync(() => {
+                rerunUrls.push(input.checks.map((entry) => entry.url));
+                return input.checks.map((entry) => ({ ...entry, rerun: true, detail: null }));
+              }),
+          }),
+          // Provider declaring checkLogs/rerunChecks capabilities without implementing handlers.
+          {
+            ...fakePullRequestProvider(SourceControlProviderKind.make("gitlab"), {
+              getChangeRequest: () => Effect.succeed(hostedChangeRequest("GitLab body")),
+            }),
+            capabilities: {
+              ...fakePullRequestProvider(SourceControlProviderKind.make("gitlab"), {}).capabilities,
+              checkLogs: true,
+              rerunChecks: true,
+            },
+          },
+        ],
+      });
+      const ghRef = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+      const glRef = { projectId: "p2" as ProjectId, repository: "group/app", number: 1 };
+
+      const ghDetail = yield* service.detail(ghRef);
+      assert.strictEqual(ghDetail.capabilities.checkLogs, true);
+      assert.strictEqual(ghDetail.capabilities.rerunChecks, true);
+
+      const glDetail = yield* service.detail(glRef);
+      assert.strictEqual(glDetail.capabilities.checkLogs, false);
+      assert.strictEqual(glDetail.capabilities.rerunChecks, false);
+
+      const logs = yield* service.checkLogs({ ...ghRef, check: "Test", url: runB, tailLines: 50 });
+      assert.deepStrictEqual(logUrls, [[runB]]);
+      assert.strictEqual(logs[0]?.log, `log:${runB}`);
+
+      const mismatch = yield* Effect.flip(
+        service.checkLogs({
+          ...ghRef,
+          check: "Test",
+          url: "https://github.com/acme/web/runs/999",
+          tailLines: 50,
+        }),
+      );
+      assert.include(mismatch.message, "No check named Test matches");
+
+      yield* service.rerunChecks({ ...ghRef, check: "Test", url: runB });
+      assert.deepStrictEqual(rerunUrls, [[runB]]);
+
+      canRerun = false;
+      const refused = yield* Effect.flip(service.rerunChecks(ghRef));
+      assert.strictEqual(refused._tag, "PullRequestOperationError");
+      assert.include(refused.message, "write access");
+      assert.strictEqual(rerunUrls.length, 1);
+    }),
+);
+
 it.effect.each([false])(
   "re-reads checks after a rerun instead of serving the failed ones (rerun fails: %s)",
   (failAfterRerun) =>

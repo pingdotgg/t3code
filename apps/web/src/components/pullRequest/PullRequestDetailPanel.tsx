@@ -19,6 +19,7 @@ import {
   AuthSourceControlWriteScope,
   type EnvironmentId,
   type PullRequestAction,
+  type PullRequestCheck,
   type PullRequestDetail,
   type PullRequestMergeMethod,
   type PullRequestListEntry,
@@ -128,6 +129,11 @@ import { PullRequestMarkdownContext } from "./PullRequestMarkdown";
 import { pullRequestMarkdownExtensions } from "./pullRequestMarkdown.logic";
 import { PullRequestComposer } from "./PullRequestComposer";
 import { PullRequestSummaryTab } from "./PullRequestSummaryTab";
+import { PullRequestCheckLogsSheet } from "./PullRequestCheckLogsSheet";
+import {
+  usePullRequestCheckCapabilities,
+  usePullRequestRerunChecks,
+} from "./usePullRequestRerunChecks";
 import { PullRequestTimelineTab } from "./PullRequestTimelineTab";
 import {
   buildAddSelectionToAgentHandoff,
@@ -1597,6 +1603,23 @@ export function PullRequestDetailPanel({
   const can = (action: PullRequestAction) =>
     detail?.capabilities.actions.includes(action) === true &&
     detail.viewerPermissions.actions.includes(action);
+  const [popoverCheckScope, setPopoverCheckScope] = useState<{
+    readonly url: string;
+    readonly check: PullRequestCheck;
+  } | null>(null);
+  const { canReadCheckLogs, canRerunChecks } = usePullRequestCheckCapabilities(
+    environmentId,
+    detail,
+  );
+  const { rerunningKey: popoverRerunningKey, rerun: rerunPopoverCheck } = usePullRequestRerunChecks(
+    {
+      environmentId,
+      reference,
+      onRerunStarted: refreshFromHost,
+    },
+  );
+  const popoverCheck =
+    detail !== null && popoverCheckScope?.url === detail.url ? popoverCheckScope.check : null;
   const detailChecksState = detail ? pullRequestChecksState(detail.checks) : null;
   const latestChecksState =
     sharedSummary?.checksState === undefined ? detailChecksState : sharedSummary.checksState;
@@ -2177,6 +2200,11 @@ export function PullRequestDetailPanel({
                         stale={checksStale}
                         checksState={checksState}
                         threadRef={threadRef}
+                        onViewLogs={
+                          canReadCheckLogs
+                            ? (check) => setPopoverCheckScope({ url: detail.url, check })
+                            : undefined
+                        }
                       />
                     ) : (
                       <CircleDotIcon aria-hidden className="size-3.5" />
@@ -2498,6 +2526,22 @@ export function PullRequestDetailPanel({
             openReviewRequest={openReviewRequest}
           />
         </div>
+      ) : null}
+      {detail && canReadCheckLogs ? (
+        <PullRequestCheckLogsSheet
+          open={popoverCheck !== null}
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) setPopoverCheckScope(null);
+          }}
+          environmentId={environmentId}
+          reference={reference}
+          provider={detail.provider}
+          check={popoverCheck}
+          threadRef={threadRef}
+          canRerun={canRerunChecks}
+          rerunning={popoverRerunningKey !== null}
+          onRerun={(check) => void rerunPopoverCheck(check)}
+        />
       ) : null}
     </div>
   );

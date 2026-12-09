@@ -48,6 +48,8 @@ const CAPABILITIES: PullRequestCapabilities = {
   labels: true,
   edit: { changeRequest: true, comment: true, maintainerEdits: true },
   withheldFileDiff: true,
+  checkLogs: true,
+  rerunChecks: true,
 };
 
 const UNAVAILABLE_REQUIREMENT = {
@@ -89,6 +91,7 @@ function gitLabViewerPermissions(input: {
     requestReviewers: true,
     maintainerEdits: input.viewerCanEditMaintainerEdits === true,
     labels: input.viewerCanEditLabels === true,
+    rerunChecks: input.viewerCanMerge,
     ...(input.viewerCanMerge ? { updateMethods: CAPABILITIES.updateMethods } : {}),
   };
 }

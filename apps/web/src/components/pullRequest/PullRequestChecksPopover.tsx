@@ -34,10 +34,12 @@ function LazyChecksBody({
   environmentId,
   reference,
   threadRef,
+  onViewLogs,
 }: {
   environmentId: EnvironmentId;
   reference: PullRequestRef;
   threadRef: ScopedThreadRef | null;
+  onViewLogs?: ((check: PullRequestCheck) => void) | undefined;
 }) {
   const gt = useGT();
   const detailQuery = useEnvironmentQuery(
@@ -54,15 +56,23 @@ function LazyChecksBody({
       </p>
     );
   }
-  return <ChecksBody checks={detailQuery.data.checks} threadRef={threadRef} />;
+  return (
+    <ChecksBody
+      checks={detailQuery.data.checks}
+      threadRef={threadRef}
+      onViewLogs={detailQuery.data.capabilities.checkLogs === true ? onViewLogs : undefined}
+    />
+  );
 }
 
 function ChecksBody({
   checks,
   threadRef,
+  onViewLogs,
 }: {
   checks: ReadonlyArray<PullRequestCheck>;
   threadRef: ScopedThreadRef | null;
+  onViewLogs?: ((check: PullRequestCheck) => void) | undefined;
 }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -71,7 +81,10 @@ function ChecksBody({
   const { attention, running, completed } = groupPullRequestChecks(checks);
   const canCollapse = attention.length + running.length > 0 && completed.length > 0;
   const visibleChecks = [...attention, ...running, ...(showAll || !canCollapse ? completed : [])];
+  const hasLogs =
+    onViewLogs !== undefined && visibleChecks.some((check) => check.placeholder !== true);
   const hasDetails = visibleChecks.some((check) => check.url !== null);
+  const hasActions = hasLogs || hasDetails;
   if (checks.length === 0) {
     return (
       <p className="text-muted-foreground text-xs">
@@ -85,7 +98,7 @@ function ChecksBody({
         <ul
           className={cn(
             "grid gap-x-2 gap-y-1 pe-3",
-            hasDetails
+            hasActions
               ? "grid-cols-[auto_minmax(0,1fr)_auto_auto]"
               : "grid-cols-[auto_minmax(0,1fr)_auto]",
           )}
@@ -104,24 +117,37 @@ function ChecksBody({
                 <span className="justify-self-end whitespace-nowrap text-muted-foreground">
                   {pullRequestCheckStatusLabel(check, resolve)}
                 </span>
-                {check.url === null ? null : (
-                  <button
-                    type="button"
-                    className="text-primary hover:underline"
-                    onClick={() => {
-                      if (!check.url) return;
-                      void openLink(check.url).catch((error: unknown) => {
-                        console.error(error);
-                        toastManager.add({
-                          type: "error",
-                          title: m(msg("Unable to open check details")),
-                        });
-                      });
-                    }}
-                  >
-                    <T>Details</T>
-                  </button>
-                )}
+                {hasActions ? (
+                  <span className="inline-flex items-center justify-end gap-2">
+                    {onViewLogs && check.placeholder !== true ? (
+                      <button
+                        type="button"
+                        className="text-primary hover:underline"
+                        onClick={() => onViewLogs(check)}
+                      >
+                        <T context="noun, CI check logs button">Logs</T>
+                      </button>
+                    ) : null}
+                    {check.url === null ? null : (
+                      <button
+                        type="button"
+                        className="text-primary hover:underline"
+                        onClick={() => {
+                          if (!check.url) return;
+                          void openLink(check.url).catch((error: unknown) => {
+                            console.error(error);
+                            toastManager.add({
+                              type: "error",
+                              title: m(msg("Unable to open check details")),
+                            });
+                          });
+                        }}
+                      >
+                        <T>Details</T>
+                      </button>
+                    )}
+                  </span>
+                ) : null}
               </li>
             ) /* oxlint-enable react/no-array-index-key */,
           )}
@@ -148,6 +174,7 @@ export function PullRequestChecksPopover({
   environmentId,
   reference,
   threadRef = null,
+  onViewLogs,
   variant = "icon",
   className,
   render,
@@ -158,18 +185,26 @@ export function PullRequestChecksPopover({
   environmentId?: EnvironmentId;
   reference?: PullRequestRef;
   threadRef?: ScopedThreadRef | null;
+  onViewLogs?: ((check: PullRequestCheck) => void) | undefined;
   variant?: "icon" | "count";
   className?: string;
   render?: React.ReactElement;
 }) {
   const gt = useGT();
   const resolve = useMessages();
+  const [open, setOpen] = useState(false);
   const presentation = pullRequestChecksStatePresentation(checksState, resolve);
   const countLabel = checks === undefined ? null : pullRequestChecksCountLabel(checks, resolve);
   const summary =
     checks === undefined || stale ? null : summarizePullRequestChecks(checks, resolve);
+  const handleViewLogs = onViewLogs
+    ? (check: PullRequestCheck) => {
+        setOpen(false);
+        onViewLogs(check);
+      }
+    : undefined;
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         nativeButton={variant === "count"}
         aria-label={
@@ -208,12 +243,13 @@ export function PullRequestChecksPopover({
             <T>Check details are out of date. Refresh the pull request to update them.</T>
           </p>
         ) : checks !== undefined ? (
-          <ChecksBody checks={checks} threadRef={threadRef} />
+          <ChecksBody checks={checks} threadRef={threadRef} onViewLogs={handleViewLogs} />
         ) : environmentId !== undefined && reference !== undefined ? (
           <LazyChecksBody
             environmentId={environmentId}
             reference={reference}
             threadRef={threadRef}
+            onViewLogs={handleViewLogs}
           />
         ) : null}
       </PopoverPopup>
