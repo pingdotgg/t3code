@@ -114,6 +114,7 @@ export function flushRootNavigation(): void {
   const link = queued;
   queued = null;
   syncComposeTabVisibility();
+  // Before the link: its thread is not on a stack yet, so recording would drop its pending prompt.
   recordRootNavigationState();
   if (link !== null) openAppLink(link);
 }
@@ -494,9 +495,10 @@ export function openAppLink(link: AppLink): void {
         routeParams(route).environmentId === link.environmentId &&
         routeParams(route).threadId === link.threadId;
       // An unmounted tab gets its stack on a later state change, which resolves the prompt then.
-      const tabMounted = stackOf(hasTab("Chats") ? "Chats" : "SettingsTab") !== undefined;
+      const tab = hasTab("Chats") ? "Chats" : "SettingsTab";
+      const tabMounted = stackOf(tab) !== undefined;
       showDetailInTab(
-        hasTab("Chats") ? "Chats" : "SettingsTab",
+        tab,
         { name: "Thread", params: thread },
         detail === null ? [] : [detail],
         (route) =>
