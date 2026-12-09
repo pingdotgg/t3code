@@ -307,6 +307,43 @@ describe("Git output collection", () => {
       ),
     ),
   );
+
+  it.effect("ends Git output past the cap inside an uninterruptible caller", () =>
+    Effect.gen(function* () {
+      const driver = yield* makeGitVcsDriverCore();
+      const cwd = yield* makeTmpDir();
+      const run = (args: ReadonlyArray<string>, options: Partial<GitVcsDriver.ExecuteGitInput>) =>
+        driver.execute({
+          operation: "test.outputPastCap",
+          cwd,
+          args,
+          timeoutMs: null,
+          ...options,
+        });
+      yield* run(["init", "-q"], {});
+      const blob = (yield* run(["hash-object", "-w", "--stdin"], {
+        stdin: "x".repeat(4 * 1024 * 1024),
+      })).stdout.trim();
+      const readBlob = (appendTruncationMarker: boolean) =>
+        run(["cat-file", "blob", blob], { maxOutputBytes: 1000, appendTruncationMarker }).pipe(
+          Effect.uninterruptible,
+        );
+
+      const truncated = yield* readBlob(true);
+      assert.equal(truncated.stdout.length, 1000);
+      assert.isTrue(truncated.stdoutTruncated);
+
+      const error = yield* readBlob(false).pipe(Effect.flip);
+      assert.include(error.detail, "exceeded 1000 bytes");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerServerConfig.pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+  );
 });
 
 const makeTmpDir = (
