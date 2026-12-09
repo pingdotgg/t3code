@@ -479,12 +479,19 @@ describe("rightPanelStore", () => {
       ],
     });
 
-    useRightPanelStore.getState().closeSurfaces(refA, ["file:src/index.ts", "file:README.md"]);
+    useRightPanelStore.getState().closeSurface(refA, "file:src/index.ts");
+    useRightPanelStore.getState().closeSurface(refA, "file:README.md");
     expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
       isOpen: true,
       activeSurfaceId: "files",
       surfaces: [{ id: "files", kind: "files", selectedPath: "README.md" }],
     });
+
+    useRightPanelStore.getState().openFile(refA, "README.md");
+    useRightPanelStore.getState().closeSurfaces(refA, ["file:README.md"]);
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).isOpen,
+    ).toBe(false);
 
     setLocalStorageItem(FILE_EXPLORER_STORAGE_KEY, false, Schema.Boolean);
     try {

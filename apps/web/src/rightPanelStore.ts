@@ -385,6 +385,28 @@ const showsExplorer = (surface: RightPanelSurface): surface is FileSurface =>
   !isHostPath(surface.relativePath) &&
   isFileExplorerOpen();
 
+function withoutSurfaces(
+  current: ThreadRightPanelState,
+  closing: ReadonlySet<string>,
+): ThreadRightPanelState {
+  const surfaces = current.surfaces.filter((surface) => !closing.has(surface.id));
+  if (surfaces.length === current.surfaces.length) return current;
+  let activeSurfaceId = current.activeSurfaceId;
+  if (activeSurfaceId !== null && closing.has(activeSurfaceId)) {
+    const activeIndex = current.surfaces.findIndex((surface) => surface.id === activeSurfaceId);
+    const fallbackIndex = current.surfaces
+      .slice(0, activeIndex)
+      .filter((surface) => !closing.has(surface.id)).length;
+    activeSurfaceId = surfaces[Math.min(fallbackIndex, surfaces.length - 1)]?.id ?? null;
+  }
+  return {
+    ...current,
+    isOpen: surfaces.length > 0 && current.isOpen,
+    surfaces,
+    activeSurfaceId,
+  };
+}
+
 export function isPreviewFileSurface(
   surface: RightPanelSurface,
 ): surface is FileSurface & { tabMode: "preview" } {
@@ -1381,40 +1403,21 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         set((state) =>
           automaticUpdate(state, scopedThreadKey(ref), (current) => activated(current, surfaceId)),
         ),
-      closeSurface: (ref, surfaceId) => get().closeSurfaces(ref, [surfaceId]),
+      closeSurface: (ref, surfaceId) =>
+        set((state) =>
+          closeAction(state, scopedThreadKey(ref), (current) => {
+            const closed = current.surfaces.find((surface) => surface.id === surfaceId);
+            if (current.surfaces.length !== 1 || !closed || !showsExplorer(closed)) {
+              return withoutSurfaces(current, new Set([surfaceId]));
+            }
+            const files = { ...singletonSurface("files"), selectedPath: closed.relativePath };
+            return { ...current, surfaces: [files], activeSurfaceId: files.id };
+          }),
+        ),
       closeSurfaces: (ref, surfaceIds) => {
         const closing = new Set(surfaceIds);
         set((state) =>
-          closeAction(state, scopedThreadKey(ref), (current) => {
-            const surfaces = current.surfaces.filter((surface) => !closing.has(surface.id));
-            if (surfaces.length === current.surfaces.length) return current;
-            if (surfaces.length === 0) {
-              const closedFiles = current.surfaces.filter(showsExplorer);
-              const closed =
-                closedFiles.find((surface) => surface.id === current.activeSurfaceId) ??
-                closedFiles.at(-1);
-              if (closed) {
-                const files = { ...singletonSurface("files"), selectedPath: closed.relativePath };
-                return { ...current, surfaces: [files], activeSurfaceId: files.id };
-              }
-            }
-            let activeSurfaceId = current.activeSurfaceId;
-            if (activeSurfaceId !== null && closing.has(activeSurfaceId)) {
-              const activeIndex = current.surfaces.findIndex(
-                (surface) => surface.id === activeSurfaceId,
-              );
-              const fallbackIndex = current.surfaces
-                .slice(0, activeIndex)
-                .filter((surface) => !closing.has(surface.id)).length;
-              activeSurfaceId = surfaces[Math.min(fallbackIndex, surfaces.length - 1)]?.id ?? null;
-            }
-            return {
-              ...current,
-              isOpen: surfaces.length > 0 && current.isOpen,
-              surfaces,
-              activeSurfaceId,
-            };
-          }),
+          closeAction(state, scopedThreadKey(ref), (current) => withoutSurfaces(current, closing)),
         );
       },
       closeOtherSurfaces: (ref, surfaceId) =>
