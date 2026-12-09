@@ -155,6 +155,8 @@ interface KanbanStoreState {
   readonly activity: ReadonlyArray<KanbanActivityEntry>;
   /** When the user last opened the Activity tab. */
   readonly activitySeenAt: string | null;
+  /** The last visit to Activity on an earlier day: the "since yesterday" recap starts there. */
+  readonly activityRecapSince: string | null;
   recordActivity: (entry: Omit<KanbanActivityEntry, "id" | "at">) => void;
   markActivitySeen: () => void;
   clearActivity: () => void;
@@ -546,6 +548,7 @@ export const useKanbanStore = create<KanbanStoreState>()(
       mergeRequestFeedback: {},
       activity: [],
       activitySeenAt: null,
+      activityRecapSince: null,
       cardSteps: {},
       forkSource: null,
       forkUpdate: null,
@@ -572,7 +575,15 @@ export const useKanbanStore = create<KanbanStoreState>()(
             ...state.activity,
           ].slice(0, MAX_ACTIVITY),
         })),
-      markActivitySeen: () => set({ activitySeenAt: new Date().toISOString() }),
+      markActivitySeen: () =>
+        set((state) => ({
+          activitySeenAt: new Date().toISOString(),
+          activityRecapSince:
+            state.activitySeenAt !== null &&
+            new Date(state.activitySeenAt).toDateString() !== new Date().toDateString()
+              ? state.activitySeenAt
+              : state.activityRecapSince,
+        })),
       clearActivity: () => set({ activity: [] }),
       addMergeRequestFeedback: (url, feedback) =>
         set((state) => {
@@ -745,6 +756,8 @@ export const useKanbanStore = create<KanbanStoreState>()(
           mergeRequestFeedback: decodeFeedback(value.mergeRequestFeedback),
           activity: decodeActivity(value.activity),
           activitySeenAt: typeof value.activitySeenAt === "string" ? value.activitySeenAt : null,
+          activityRecapSince:
+            typeof value.activityRecapSince === "string" ? value.activityRecapSince : null,
           cardSteps: decodeCardSteps(value.cardSteps),
           forkSource: decodeStrings(value.forkSource, ["environmentId", "projectId"]),
           forkUpdate: decodeStrings(value.forkUpdate, ["branch", "worktreePath", "backupPath"]),
@@ -769,6 +782,8 @@ export const useKanbanStore = create<KanbanStoreState>()(
           mergeRequestFeedback: decodeFeedback(value.mergeRequestFeedback),
           activity: decodeActivity(value.activity),
           activitySeenAt: typeof value.activitySeenAt === "string" ? value.activitySeenAt : null,
+          activityRecapSince:
+            typeof value.activityRecapSince === "string" ? value.activityRecapSince : null,
           cardSteps: decodeCardSteps(value.cardSteps),
           forkSource: decodeStrings(value.forkSource, ["environmentId", "projectId"]),
           forkUpdate: decodeStrings(value.forkUpdate, ["branch", "worktreePath", "backupPath"]),
@@ -790,6 +805,7 @@ export const useKanbanStore = create<KanbanStoreState>()(
         mergeRequestFeedback,
         activity,
         activitySeenAt,
+        activityRecapSince,
         cardSteps,
         forkSource,
         forkUpdate,
@@ -809,6 +825,7 @@ export const useKanbanStore = create<KanbanStoreState>()(
         mergeRequestFeedback,
         activity,
         activitySeenAt,
+        activityRecapSince,
         cardSteps,
         forkSource,
         forkUpdate,

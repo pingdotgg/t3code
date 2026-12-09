@@ -1,6 +1,6 @@
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useNavigate } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
   ArrowRightLeftIcon,
   CircleAlertIcon,
@@ -9,9 +9,12 @@ import {
   MessageSquareIcon,
 } from "lucide-react";
 
+import { useState } from "react";
+
 import { cn } from "~/lib/utils";
 import { RelativeTime } from "../RelativeTime";
 import { HandleFeedbackButton } from "./HandleFeedbackButton";
+import { activityRecap } from "./kanbanActivityRecap.logic";
 import { Button } from "../ui/button";
 import { type KanbanActivityKind, useKanbanStore } from "./kanbanStore";
 
@@ -38,6 +41,50 @@ export function useUnseenActivityCount(): number {
     if (seenAt === null) return state.activity.length;
     return state.activity.filter((entry) => entry.at > seenAt).length;
   });
+}
+
+const RECAP_LABEL = {
+  feedback: msg("Feedback on"),
+  failed: msg("Failed"),
+  "needs-you": msg("Waiting for you"),
+  done: msg("Finished"),
+} as const;
+
+/** What moved since the last visit on an earlier day; the user can fold it away. */
+function ActivityRecap() {
+  const m = useMessages();
+  const activity = useKanbanStore((state) => state.activity);
+  const recapSince = useKanbanStore((state) => state.activityRecapSince);
+  // Read once per mount: the recap is about this visit.
+  const [now] = useState(() => Date.now());
+  const recap = activityRecap(activity, recapSince, now);
+  if (recap === null) return null;
+  return (
+    <details open className="mx-3 mt-2 rounded-md border bg-muted/30 px-3 py-2 text-sm">
+      <summary className="cursor-pointer font-medium">
+        <T>
+          Since{" "}
+          <Var>
+            <RelativeTime timestamp={recap.since} />
+          </Var>
+        </T>
+      </summary>
+      <ul className="mt-1.5 flex flex-col gap-1">
+        {recap.groups.map((group) => {
+          const Icon = KIND_ICON[group.kind];
+          return (
+            <li key={group.kind} className="flex items-start gap-2">
+              <Icon aria-hidden className={cn("mt-0.5 size-4 shrink-0", KIND_TONE[group.kind])} />
+              <span className="min-w-0">
+                <span className="text-muted-foreground">{m(RECAP_LABEL[group.kind])}</span>{" "}
+                {group.titles.join(", ")}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </details>
+  );
 }
 
 /** Everything that happened to the user's work, newest first; each entry opens what it is about. */
@@ -69,6 +116,7 @@ export function KanbanActivity() {
   }
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      <ActivityRecap />
       <div className="flex justify-end px-3 pt-2">
         <Button size="xs" variant="ghost" onClick={clearActivity}>
           <T>Clear</T>
