@@ -47,6 +47,9 @@ type Positioned = Pick<Node, "position">;
 
 const added = (text: string): Run => ({ text, sources: Array.from(text, () => ADDED) });
 
+/** Words put in for something the reply shows otherwise, set apart by spaces it does not have. */
+const padded = (run: Run) => concat([added(" "), run, added(" ")]);
+
 function concat(runs: ReadonlyArray<Run>): Run {
   return {
     text: runs.map((run) => run.text).join(""),
@@ -155,19 +158,18 @@ function sayAs(
   for (const match of run.text.matchAll(pattern)) {
     const said = wordsFor(match[0]);
     if (!said) continue;
-    const words = ` ${said} `;
     const sources = run.sources.slice(match.index, match.index + match[0].length);
     const shown = sources.filter((source) => source !== ADDED);
     if (shown.length) named.push({ start: Math.min(...shown), end: Math.max(...shown) + 1 });
     parts.push(
       { text: run.text.slice(from, match.index), sources: run.sources.slice(from, match.index) },
-      {
-        text: words,
+      padded({
+        text: said,
         sources: Array.from(
-          words,
-          (_, index) => sources[Math.floor((index * sources.length) / words.length)] ?? ADDED,
+          said,
+          (_, index) => sources[Math.floor((index * sources.length) / said.length)] ?? ADDED,
         ),
-      },
+      }),
     );
     from = match.index + match[0].length;
   }
@@ -322,10 +324,19 @@ export function readAloudSpeech(
       for (let index = lineStart; index < lineEnd; index++) {
         const character = run.text.charAt(index);
         const space = SPACE.test(character);
-        if (space && line.text.endsWith(" ")) continue;
+        if (space && line.text.endsWith(" ")) {
+          // A space the reply has after padding is its own, so it keeps the place.
+          const source = run.sources[index] ?? ADDED;
+          if (source !== ADDED) line.sources[line.sources.length - 1] = source;
+          continue;
+        }
         // Words put in for an emoji or address are padded with spaces; none goes before a comma.
+        // A space the reply itself has before the mark stays, as in `a ? b` or `a&nbsp;? b`, so
+        // each word is one it shows.
         const next = index + 1 < lineEnd ? run.text.charAt(index + 1) : " ";
-        if (PAUSE.test(character) && SPACE.test(next) && line.text.endsWith(" ")) {
+        // A space after a mark, as between table cells, is no padding.
+        const ownSpace = line.sources.at(-1) !== ADDED || PAUSE.test(line.text.at(-2) ?? "");
+        if (PAUSE.test(character) && SPACE.test(next) && line.text.endsWith(" ") && !ownSpace) {
           line.text = line.text.slice(0, -1);
           line.sources.pop();
         }
@@ -374,7 +385,7 @@ export function readAloudSpeech(
     if (node.type === "break") return added("\n");
     if (node.type === "html" || node.type === "image" || node.type === "imageReference")
       return added("");
-    if (node.type === "inlineMath") return spread(` ${formula(node.value, node)} `, node);
+    if (node.type === "inlineMath") return padded(spread(formula(node.value, node), node));
     // Files show as chips and bare addresses in full; both are read the way a person would say them.
     if (node.type === "inlineCode") {
       const path = inlineCodeFilePathCandidate(node.value);
@@ -387,7 +398,7 @@ export function readAloudSpeech(
       if (file) return sayFile(file, node);
       const bare =
         WEB_URL.test(node.url) && [label, `http://${label}`, `https://${label}`].includes(node.url);
-      if (bare) return spread(` ${spokenUrl(node.url)} `, node);
+      if (bare) return padded(spread(spokenUrl(node.url), node));
     }
     if ("children" in node) return concat(node.children.map(inline));
     if (node.type === "text" || node.type === "inlineCode") {
@@ -437,7 +448,7 @@ export function splitReadAloudSpans(text: string, limit = 3500) {
   let offset = text.length - text.trimStart().length;
   while (rest.length > limit) {
     const part = rest.slice(0, limit);
-    const sentence = [...part.matchAll(/[.!?。！？](?:\s|$)/gu)].at(-1);
+    const sentence = [...part.matchAll(/[.!?](?:\s|$)|[。！？]["'”’）」』]?/gu)].at(-1);
     let at = sentence ? sentence.index + sentence[0].length : part.lastIndexOf(" ");
     if (at <= 0) at = limit;
     if (/[\uD800-\uDBFF]/.test(rest[at - 1] ?? "")) at--;
@@ -537,8 +548,10 @@ export function readAloudPosition(
       ? { text, occurrence: occurrences(shown(block.spokenStart, start), text) }
       : undefined;
   };
-  // The block's outermost words with shown text, past any formula at either end.
-  const cues = [...speech.text.slice(block.spokenStart, block.spokenEnd).matchAll(/\S+/g)]
+  // The block's outermost words with shown text, past any formula at either end. A mark the reply
+  // sets apart at the end, as in "prêt ?", is in many blocks; the word before it finds this one.
+  const spoken = speech.text.slice(block.spokenStart, block.spokenEnd);
+  const cues = [...spoken.replace(/(?:\s[,.;:!?…]+)+$/, "").matchAll(/\S+/g)]
     .map((word) =>
       cue(block.spokenStart + word.index, block.spokenStart + word.index + word[0].length),
     )
