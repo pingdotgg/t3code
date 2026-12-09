@@ -43,6 +43,7 @@ export function DeviceWorkspace(props: {
     ...props,
     access,
     visible: props.visible && runsHostCommands,
+    followForeground: toolsOpen,
   });
   const saveScreenshot = () => {
     if (!access || capturing.current || !props.visible) return;
@@ -107,10 +108,7 @@ export function DeviceWorkspace(props: {
                 screenshotPending={screenshotPending}
                 onScreenshot={() => void saveScreenshot()}
                 toolsOpen={toolsOpen}
-                onTools={() => {
-                  if (!toolsOpen) controls.reread();
-                  setToolsOpen(!toolsOpen);
-                }}
+                onTools={() => setToolsOpen(!toolsOpen)}
                 onFloat={props.onFloat}
                 onClose={props.onClose}
                 onPowerOff={props.onPowerOff}

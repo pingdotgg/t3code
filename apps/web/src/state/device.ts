@@ -14,6 +14,7 @@ import {
 import * as Effect from "effect/Effect";
 import { useMessages } from "gt-react";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -126,29 +127,42 @@ export const deviceDetailAtom = Atom.family((key: DeviceDetailKey) =>
   ),
 );
 
+const readDeviceDetail = (get: Atom.Context, key: DeviceDetailKey) =>
+  deviceEnvironment.detail
+    .run(get.registry, {
+      environmentId: key.environmentId,
+      input: { hostId: key.hostId, deviceId: key.deviceId },
+    })
+    .pipe(
+      Effect.matchCause({
+        onSuccess: (detail) => get.set(deviceDetailAtom(key), { detail, error: null }),
+        // A failed reread keeps the settings the host last confirmed.
+        onFailure: (cause) =>
+          get.set(deviceDetailAtom(key), {
+            detail: get.registry.get(deviceDetailAtom(key)).detail,
+            error: formatEnvironmentQueryError(cause),
+          }),
+      }),
+    );
+
 /**
  * Reads a device's settings into its detail view while mounted. Reads and
  * actions share one serial lane per environment, so a read never answers
  * before an action that was sent ahead of it.
  */
 export const deviceDetailReadAtom = Atom.family((key: DeviceDetailKey) =>
+  Atom.make((get) => readDeviceDetail(get, key)).pipe(
+    Atom.withLabel(`device-detail-read:${key.hostId}:${key.deviceId}`),
+  ),
+);
+
+const DEVICE_DETAIL_POLL_MS = 3_000;
+
+/** Rereads while mounted, for hosts that do not push foreground app changes (Android). */
+export const deviceDetailPollAtom = Atom.family((key: DeviceDetailKey) =>
   Atom.make((get) =>
-    deviceEnvironment.detail
-      .run(get.registry, {
-        environmentId: key.environmentId,
-        input: { hostId: key.hostId, deviceId: key.deviceId },
-      })
-      .pipe(
-        Effect.matchCause({
-          onSuccess: (detail) => get.set(deviceDetailAtom(key), { detail, error: null }),
-          onFailure: (cause) =>
-            get.set(deviceDetailAtom(key), {
-              detail: null,
-              error: formatEnvironmentQueryError(cause),
-            }),
-        }),
-      ),
-  ).pipe(Atom.withLabel(`device-detail-read:${key.hostId}:${key.deviceId}`)),
+    readDeviceDetail(get, key).pipe(Effect.repeat(Schedule.spaced(DEVICE_DETAIL_POLL_MS))),
+  ).pipe(Atom.withLabel(`device-detail-poll:${key.hostId}:${key.deviceId}`)),
 );
 
 /**
