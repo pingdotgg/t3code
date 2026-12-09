@@ -3787,13 +3787,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const deferWorkMode = normalizeDeferredWorkMode(window.deferWork);
       const deferWorkEnabled = deferWorkMode !== undefined;
       const deferTurnEnabled = deferWorkMode === "turn";
-      const eligible = sql`
+      const eligibleFrom = (itemIndex = sql.literal("")) => sql`
                 WITH eligible AS NOT MATERIALIZED (
                   SELECT item.rowid AS item_rowid, item.payload_json, item.ordinal, item.turn_item_id,
                     item.run_id, item.node_id, item.type, item.status, item.inline_work_output,
                     run.status AS run_status,
                     attempt.attempt_id, attempt.status AS attempt_status
-                  FROM orchestration_v2_projection_turn_items AS item
+                  FROM orchestration_v2_projection_turn_items AS item ${itemIndex}
                   LEFT JOIN orchestration_v2_projection_runs AS run
                     ON run.run_id = item.run_id
                   LEFT JOIN orchestration_v2_projection_nodes AS node
@@ -3878,6 +3878,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       )
                     )
                 )`;
+      const eligible = eligibleFrom();
       // Resolve anchors separately: repeated CTE expansion exceeds SQLite's subquery limit.
       const anchors = yield* sql<{ readonly ordinal: number; readonly latest: number | null }>`
                 ${eligible}, run_starts AS (
@@ -4080,8 +4081,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         NonNullable<OrchestrationV2TurnItem["deferredWork"]>
       >();
       if (deferTurnEnabled && !longTurn && boundary.latest !== null && window.rowLimit !== 0) {
+        // Without stats SQLite walks the whole thread through the run index here.
         const candidateRuns = yield* sql<{ readonly run_id: string }>`
-          ${eligible}, candidate_runs AS (
+          ${eligibleFrom(
+            sql.literal("INDEXED BY orchestration_v2_projection_turn_items_thread_ordinal_idx"),
+          )}, candidate_runs AS (
             SELECT DISTINCT run_id
             FROM eligible
             WHERE ordinal >= ${workStart}
