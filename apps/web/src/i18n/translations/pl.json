@@ -11682,8 +11682,8 @@
   "f98692d4248cd7c5": "Nie udało się zmienić go w zwykły wątek",
   "7f7d9cafe0ef59ce": "Zmień w zwykły wątek",
   "25acf871e04fd9e1": ["Przeniesienie na ", ["machine"], " po zakończeniu tej tury"],
-  "baf64071cc2e04c5": "Wysłanie wiadomości zostawi go tutaj.",
   "64e89360436e3b17": "Wiadomości dodane do kolejki przeniosą się razem z nim i zostaną tam wykonane.",
+  "baf64071cc2e04c5": "Wysłanie wiadomości zostawi go tutaj.",
   "a7035bda0397843c": "Nie udało się anulować przeniesienia",
   "7741c39a6118bd1b": "Zostaw tutaj",
   "9fc74d4e879282e0": ["Przenoszenie na ", ["machine"], "…"],
@@ -11804,12 +11804,20 @@
   "261dc1d79b08bab9": ["Nie udało się przekierować portu ", ["port"]],
   "b59db11faa0ed7ac": "Nie można otworzyć podglądu",
   "db2ab9179ba7afa9": "Nie udało się zatrzymać serwera",
+  "ea7757dea8751393": "Skopiowano link publiczny",
+  "ffe2a1b67e10a9ea": "Nie udało się skopiować linku publicznego",
+  "dad4aa1a4acf21c0": ["Nie udało się udostępnić localhost:", ["port"]],
+  "850ba6fd38377f70": "Nie udało się zatrzymać udostępniania",
   "09592a930d28bb13": "Serwery",
+  "0a06bc4362679bf2": ["Publicznie pod ", ["host"]],
   "df16ec348abc57fe": ["Przekierowano na :", ["port"]],
   "7e061a21f32d4640": "Agent",
   "96dbbbeda9fe9308": "Terminal",
   "934e34d29c3f289b": ["Zatrzymaj przekierowanie localhost:", ["port"]],
   "91c91cc1064bd723": ["Przekieruj localhost:", ["port"], " na ten komputer"],
+  "dae6f31022758d0d": ["Skopiuj link publiczny localhost:", ["port"]],
+  "37081c858d970959": ["Zatrzymaj udostępnianie localhost:", ["port"]],
+  "b9ece7cadf9f0349": ["Udostępnij localhost:", ["port"], " publicznie"],
   "09756246b4f00416": ["Zatrzymaj localhost:", ["port"]],
   "e6724ed783ed298b": [
     "Otwórz w panelu przeglądarki. ",
@@ -11828,6 +11836,16 @@
     " na tym komputerze. Kliknij, aby zatrzymać."
   ],
   "92347683e33e9f02": "Przekieruj na ten komputer, dla dowolnej aplikacji tutaj",
+  "56165ac6a361e78b": "Skopiuj link publiczny",
+  "7bb29b555038c859": "Udostępnij publicznie przez NetBird, dopóki serwer działa",
+  "08f17fda8df39e08": [
+    "Publicznie pod ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Kliknij, aby zatrzymać udostępnianie."
+  ],
   "3c7763243445b28d": "Zatrzymaj serwer",
   "98221e86b713e652": "Sprawdzanie…",
   "82bae19370780d87": "Sprawdź ponownie",

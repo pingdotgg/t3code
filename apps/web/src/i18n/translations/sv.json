@@ -10652,8 +10652,8 @@
   "f98692d4248cd7c5": "Det gick inte att göra den till en vanlig tråd",
   "7f7d9cafe0ef59ce": "Gör till vanlig tråd",
   "25acf871e04fd9e1": ["Flyttas till ", ["machine"], " när den här omgången är klar"],
-  "baf64071cc2e04c5": "Om du skickar ett meddelande stannar den här i stället.",
   "64e89360436e3b17": "Meddelanden du köar följer med och körs där.",
+  "baf64071cc2e04c5": "Om du skickar ett meddelande stannar den här i stället.",
   "a7035bda0397843c": "Det gick inte att avbryta flytten",
   "7741c39a6118bd1b": "Behåll den här",
   "9fc74d4e879282e0": ["Flyttas till ", ["machine"], "…"],
@@ -10772,12 +10772,20 @@
   "261dc1d79b08bab9": ["Kunde inte vidarebefordra port ", ["port"]],
   "b59db11faa0ed7ac": "Det gick inte att öppna förhandsvisningen",
   "db2ab9179ba7afa9": "Kunde inte stoppa servern",
+  "ea7757dea8751393": "Den publika länken har kopierats",
+  "ffe2a1b67e10a9ea": "Det gick inte att kopiera den publika länken",
+  "dad4aa1a4acf21c0": ["Det gick inte att dela localhost:", ["port"]],
+  "850ba6fd38377f70": "Det gick inte att sluta dela",
   "09592a930d28bb13": "Servrar",
+  "0a06bc4362679bf2": ["Publik på ", ["host"]],
   "df16ec348abc57fe": ["Vidarebefordrad till :", ["port"]],
   "7e061a21f32d4640": "Agent",
   "96dbbbeda9fe9308": "Terminal",
   "934e34d29c3f289b": ["Sluta vidarebefordra localhost:", ["port"]],
   "91c91cc1064bd723": ["Vidarebefordra localhost:", ["port"], " till den här datorn"],
+  "dae6f31022758d0d": ["Kopiera den publika länken till localhost:", ["port"]],
+  "37081c858d970959": ["Sluta dela localhost:", ["port"]],
+  "b9ece7cadf9f0349": ["Dela localhost:", ["port"], " publikt"],
   "09756246b4f00416": ["Stoppa localhost:", ["port"]],
   "e6724ed783ed298b": [
     "Öppna i webbläsarpanelen. ",
@@ -10796,6 +10804,16 @@
     " på den här datorn. Klicka för att stoppa."
   ],
   "92347683e33e9f02": "Vidarebefordra till den här datorn, för alla appar här",
+  "56165ac6a361e78b": "Kopiera publik länk",
+  "7bb29b555038c859": "Dela publikt via NetBird tills servern stoppas",
+  "08f17fda8df39e08": [
+    "Publik på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Klicka för att sluta dela."
+  ],
   "3c7763243445b28d": "Stoppa server",
   "98221e86b713e652": "Kontrollerar…",
   "82bae19370780d87": "Kontrollera igen",

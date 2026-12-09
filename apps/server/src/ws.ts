@@ -33,6 +33,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { rpcInitialItems } from "./rpcInitialItems.ts";
 import { subscribeChatGptHandoff } from "./provider/CodexChatGptHandoff.ts";
 import {
@@ -54,6 +55,7 @@ import {
   ClientOs,
   ClientSurface,
   ClientWebDeployment,
+  type DiscoveredLocalServer,
   type DiscoveredLocalServerList,
   type EditorId,
   type FileManagerRevealKind,
@@ -235,6 +237,7 @@ import {
 import { parseBase64DataUrl } from "./imageMime.ts";
 import { deletePendingAttachment, issueAttachmentUploadUrl } from "./assets/AttachmentUpload.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
+import * as PublicShare from "./preview/PublicShare.ts";
 import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
 import * as WorkspaceFolders from "./workspace/WorkspaceFolders.ts";
 import * as LayoutCommandApprovalWrites from "./workspace/LayoutCommandApprovalWrites.ts";
@@ -1747,6 +1750,7 @@ export const layerWsRpc = (
       );
       const previewManager = yield* PreviewManager.PreviewManager;
       const portDiscovery = yield* PortScanner.PortDiscovery;
+      const publicShare = yield* PublicShare.PublicShare;
       const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
       const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
       const acpRegistryCatalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
@@ -3858,29 +3862,37 @@ export const layerWsRpc = (
         [WS_METHODS.deviceAction]: (input) => deviceService.action(input),
         [WS_METHODS.subscribeDeviceState]: (_input) => DeviceService.stateStream(deviceService),
         [WS_METHODS.previewStopLocalServer]: (input) => portDiscovery.stopServer(input),
+        [WS_METHODS.previewSharePublicly]: (input) => publicShare.share(input),
+        [WS_METHODS.previewStopPublicShare]: (input) => publicShare.stop(input),
         [WS_METHODS.subscribeDiscoveredLocalServers]: (input) =>
           Stream.callback<DiscoveredLocalServerList>((queue) =>
             Effect.gen(function* () {
               const configuredUrls = input.configuredUrls ?? [];
               yield* portDiscovery.retain;
               const initial = yield* portDiscovery.scan(configuredUrls);
-              const initialScannedAt = DateTime.formatIso(yield* DateTime.now);
-              yield* Queue.offer(queue, {
-                servers: initial,
-                scannedAt: initialScannedAt,
-                configuredUrlProbing: true,
+              const latest = yield* Ref.make(initial);
+              const publish = Effect.fnUntraced(function* (
+                servers: ReadonlyArray<DiscoveredLocalServer>,
+              ) {
+                const scannedAt = DateTime.formatIso(yield* DateTime.now);
+                const urls = yield* SubscriptionRef.get(publicShare.urls);
+                yield* Queue.offer(queue, {
+                  servers: PublicShare.withPublicUrls(servers, urls),
+                  scannedAt,
+                  configuredUrlProbing: true,
+                });
               });
+              // A share starting or ending changes no listener, so it republishes the last scan.
+              // `changes` replays the current value, which `publish(initial)` already sends.
+              yield* SubscriptionRef.changes(publicShare.urls).pipe(
+                Stream.drop(1),
+                Stream.runForEach(() => Effect.flatMap(Ref.get(latest), publish)),
+                Effect.forkScoped,
+              );
+              yield* publish(initial);
               yield* portDiscovery.subscribe(
                 { configuredUrls, initialSnapshot: initial },
-                (servers) =>
-                  Effect.gen(function* () {
-                    const scannedAt = DateTime.formatIso(yield* DateTime.now);
-                    yield* Queue.offer(queue, {
-                      servers,
-                      scannedAt,
-                      configuredUrlProbing: true,
-                    });
-                  }),
+                (servers) => Effect.andThen(Ref.set(latest, servers), publish(servers)),
               );
             }),
           ),
