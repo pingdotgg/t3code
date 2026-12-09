@@ -115,6 +115,7 @@ function setup(
     attempts: [] as OrchestrationV2ServerCommand[],
     reads: [] as ReadonlyArray<string>[],
     fail: false,
+    unreadContainers: new Set<string>(),
     busy: false,
     refuseOnce: null as "previously rejected" | "projection error" | null,
     beforeRead: Effect.void as Effect.Effect<void>,
@@ -170,7 +171,7 @@ function setup(
         Effect.gen(function* () {
           state.reads.push(input.keys);
           yield* state.beforeRead;
-          if (state.fail)
+          if (state.fail || state.unreadContainers.has(input.containerId))
             return yield* new IssueTrackerError({
               tracker: LINEAR,
               operation: "automation",
@@ -352,6 +353,31 @@ describe("IssueThreadAutomationService", () => {
         expect(state.commands).toMatchObject(
           manual ? [] : [{ action: "snooze", expectedRevision: 1 }],
         );
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect(
+    "wakes for a pending transition when a Wake status recovers before another read",
+    () => {
+      const { state, layer } = setup(
+        [rule(), rule("team-b"), rule("team-c")],
+        [link("ENG-1"), link("OPS-2"), link("DES-3")],
+      );
+      state.unreadContainers.add("team-b");
+      state.unreadContainers.add("team-c");
+      return Effect.gen(function* () {
+        const automation = yield* Automation.IssueThreadAutomationService;
+        yield* automation.sweep;
+        state.statuses.set("team-a", [{ key: "ENG-1", stateId: "done" }]);
+        yield* automation.sweep;
+        expect(state.commands).toHaveLength(0);
+
+        yield* TestClock.adjust("1 minute");
+        state.unreadContainers.delete("team-b");
+        state.statuses.set("team-b", [{ key: "OPS-2", stateId: "open" }]);
+        yield* automation.sweep;
+        expect(state.commands).toMatchObject([{ threadId, action: "wake", expectedRevision: 1 }]);
       }).pipe(Effect.provide(layer));
     },
   );

@@ -17398,7 +17398,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // Like a merged pull request, a rule never settles a pinned thread.
         if (command.action === "settle" && thread.pinnedAt != null) break;
         const { runs, runtimeRequests } = yield* projectionStore
-          .getThreadRecords(command.threadId, ["runs", "runtimeRequests"])
+          .getThreadRecords(command.threadId, ["runs", "runtimeRequests"], {
+            runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
+            runtimeRequestStatuses: ["pending"],
+          })
           .pipe(Effect.mapError(toProjectionError));
         const waitsForIdle = new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -17406,10 +17409,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: ISSUE_AUTOMATION_WAITS_FOR_IDLE,
         });
         if (
-          runs.some((run) =>
-            ["queued", "preparing", "starting", "running", "waiting"].includes(run.status),
-          ) ||
-          runtimeRequests.some((request) => request.status === "pending") ||
+          runs.length > 0 ||
+          runtimeRequests.length > 0 ||
           (yield* hasUnsettledCheckpointCapture(command.threadId))
         ) {
           return yield* waitsForIdle;

@@ -385,8 +385,8 @@ const make = Effect.gen(function* () {
           action === "unchanged" && !unknown
             ? null
             : { commandId: yield* newCommandId, action, revision };
-      } else if (pending?.action === "unchanged" && !unknown) {
-        // A change waited for an unread issue, which has now been read.
+      } else if (pending?.action === "unchanged" && (!unknown || action === "wake")) {
+        // Wake takes precedence even if another issue is still unread.
         pending = action === "unchanged" ? null : { ...pending, action };
       }
       // A waiting action keeps the revision it was decided at; organizing the thread cancels it.
