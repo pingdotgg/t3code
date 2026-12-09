@@ -9,9 +9,9 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
+import { SidebarMenuItem } from "../ui/sidebar";
 
-const RING_RADIUS = 10.5;
+const RING_RADIUS = 12.25;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 export function useForkUpdaterState(): ForkUpdaterState | null {
@@ -63,68 +63,67 @@ export function ForkUpdatePill({ state }: { readonly state: ForkUpdaterState }) 
   };
 
   return (
-    <SidebarMenuItem className="ms-auto shrink-0">
+    <SidebarMenuItem className="ms-auto flex shrink-0 items-center">
       <SharedTooltipTrigger
         label={tooltipLabel}
         align="end"
         render={
-          <SidebarMenuButton
-            size="icon"
+          <button
+            type="button"
             data-slot="fork-update-button"
             data-fork-phase={state.phase}
             aria-label={tooltipLabel}
             aria-busy={isRebuilding}
             disabled={!isRebuilding && !canRestart}
             onClick={handleClick}
-            className={cn(isRebuilding && "cursor-default")}
+            className={cn(
+              "relative inline-flex size-7 items-center justify-center rounded-full transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-64",
+              isError
+                ? "bg-error/10 text-error-foreground hover:bg-error/16"
+                : isRebuilding
+                  ? "cursor-default bg-info text-white"
+                  : "bg-info text-white shadow-sm hover:bg-info/90",
+            )}
           >
-            {/* A span, not a bare svg: the button recolors direct svg children to the muted icon color. */}
-            <span
-              className={cn(
-                "relative flex size-6 items-center justify-center",
-                isError ? "text-error-foreground" : "text-info",
-              )}
-            >
-              {isRebuilding ? (
-                <svg
-                  className={cn(
-                    "pointer-events-none absolute inset-0 size-6",
-                    !state.progress && "animate-spin motion-reduce:animate-none",
-                  )}
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  aria-hidden="true"
-                >
-                  <circle cx="12" cy="12" r={RING_RADIUS} strokeOpacity="0.28" />
-                  <circle
-                    cx="12"
-                    cy="12"
-                    r={RING_RADIUS}
-                    strokeLinecap="round"
-                    className={
-                      state.progress
-                        ? "transition-[stroke-dasharray] ease-linear motion-reduce:transition-none"
-                        : undefined
-                    }
-                    style={state.progress ? { transitionDuration: "5000ms" } : undefined}
-                    strokeDasharray={
-                      state.progress
-                        ? `${state.progress.fraction * RING_CIRCUMFERENCE} ${RING_CIRCUMFERENCE}`
-                        : `${RING_CIRCUMFERENCE / 3} ${RING_CIRCUMFERENCE}`
-                    }
-                    transform={state.progress ? "rotate(-90 12 12)" : undefined}
-                  />
-                </svg>
-              ) : null}
-              {isError ? (
-                <CloudAlertIcon className="size-4" />
-              ) : (
-                <CloudDownloadIcon className={isRebuilding ? "size-3" : "size-4"} />
-              )}
-            </span>
-          </SidebarMenuButton>
+            {isRebuilding ? (
+              <svg
+                className={cn(
+                  "pointer-events-none absolute inset-0 size-7",
+                  !state.progress && "animate-spin motion-reduce:animate-none",
+                )}
+                viewBox="0 0 28 28"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.25"
+                aria-hidden="true"
+              >
+                <circle cx="14" cy="14" r={RING_RADIUS} strokeOpacity="0.28" />
+                <circle
+                  cx="14"
+                  cy="14"
+                  r={RING_RADIUS}
+                  strokeLinecap="round"
+                  className={
+                    state.progress
+                      ? "transition-[stroke-dasharray] ease-linear motion-reduce:transition-none"
+                      : undefined
+                  }
+                  style={state.progress ? { transitionDuration: "5000ms" } : undefined}
+                  strokeDasharray={
+                    state.progress
+                      ? `${state.progress.fraction * RING_CIRCUMFERENCE} ${RING_CIRCUMFERENCE}`
+                      : `${RING_CIRCUMFERENCE / 3} ${RING_CIRCUMFERENCE}`
+                  }
+                  transform={state.progress ? "rotate(-90 14 14)" : undefined}
+                />
+              </svg>
+            ) : null}
+            {isError ? (
+              <CloudAlertIcon className="size-4" />
+            ) : (
+              <CloudDownloadIcon className={cn("size-4", isRebuilding && "scale-85 opacity-90")} />
+            )}
+          </button>
         }
       />
     </SidebarMenuItem>
