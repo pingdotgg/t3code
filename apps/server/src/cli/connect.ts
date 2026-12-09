@@ -799,8 +799,9 @@ const connectPublishCommand = Command.make("publish", {
           );
           return;
         }
-        // A desired managed link already covers publishing and must not be downgraded.
-        if (yield* CliState.readCliDesiredCloudLink) {
+        // A pending request already covers publishing; a managed one must not be downgraded. A
+        // desired mode with no pending request (its link POST failed) is not pending.
+        if ((yield* CliState.readCliLinkRequest) !== null) {
           yield* Console.log(
             "A T3 Connect link is already pending. Start T3 to finish provisioning it; publishing starts once it links.",
           );

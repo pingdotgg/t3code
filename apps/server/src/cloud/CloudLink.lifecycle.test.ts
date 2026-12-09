@@ -44,6 +44,7 @@ import {
 import {
   CLOUD_ENDPOINT_CONFIRMED_ORIGIN,
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
+  CLOUD_ENDPOINT_TUNNEL_RELEASED,
   CLOUD_LINK_REVOKED,
   CLOUD_LINKED_USER_ID,
   decodeRuntimeConfig,
@@ -1053,6 +1054,18 @@ describe("releaseManagedTunnelOnShutdown", () => {
       return startup.action;
     });
 
+    const encode = (value: string) => new TextEncoder().encode(value);
+    /** What the separate CLI process writes while the server waits on the challenge. */
+    const cliWrites = {
+      publishOnly: (values: Map<string, Uint8Array>) => {
+        values.set(CLOUD_CLI_DESIRED_LINK_SECRET, encode("publish_only"));
+        values.set(CLOUD_CLI_LINK_REQUEST_SECRET, encode("publish_only"));
+      },
+      unlink: (values: Map<string, Uint8Array>) => {
+        values.set(CLOUD_CLI_LINK_REQUEST_SECRET, encode("none"));
+        values.delete(CLOUD_CLI_DESIRED_LINK_SECRET);
+      },
+    };
     it.effect(
       "recovers a released CLI tunnel by credential after an outage, never enrolling",
       () => {
@@ -1105,19 +1118,27 @@ describe("releaseManagedTunnelOnShutdown", () => {
     );
 
     it.effect("keeps a removed host removed across restarts and shutdowns", () => {
+      // A request secret is present, so only the release marker can make it `released`.
       const { store, values } = makeMemorySecretStore([
         ...releasedManagedLink,
         [CLOUD_ENDPOINT_RUNTIME_CONFIG, JSON.stringify(tunnelRuntime)],
+        [CLOUD_CLI_LINK_REQUEST_SECRET, "none"],
       ]);
       const requests: Array<HttpClientRequest.HttpClientRequest> = [];
+      const tunnelCalls = () =>
+        requests.filter((request) => request.url.endsWith("/v1/environments/env_123/tunnel"));
 
       return Effect.gen(function* () {
         const link = yield* CloudLink.CloudLink;
-        // The relay rejects registration, then a clean shutdown releases the config.
         expect(yield* restart).toBe("none");
+        expect(values.has(CLOUD_LINK_REVOKED)).toBe(false);
         expect(yield* link.releaseManagedTunnelOnShutdown()).toBe(true);
         expect(values.has(CLOUD_ENDPOINT_RUNTIME_CONFIG)).toBe(false);
+
+        // Removed from the account while stopped: the credential recovery's 401 marks it.
         expect(yield* restart).toBe("recover_released");
+        expect(tunnelCalls()).toHaveLength(1);
+        expect(values.has(CLOUD_LINK_REVOKED)).toBe(true);
         expect(yield* link.releaseManagedTunnelOnShutdown()).toBe(false);
         expect(yield* restart).toBe("recover_released");
 
@@ -1130,10 +1151,85 @@ describe("releaseManagedTunnelOnShutdown", () => {
           applyConfigCalls: [],
           requests,
           respond: (request) =>
-            request.method === "DELETE" ? Response.json({ ok: true }) : unauthorized(),
+            request.method === "DELETE"
+              ? Response.json({ ok: true })
+              : request.url.endsWith("/tunnel/recovery")
+                ? Response.json({ status: "ready" })
+                : unauthorized(),
         }),
       );
     });
+
+    it.effect("keeps an activity-only link working after a failed switch to managed", () => {
+      const { store, values } = makeMemorySecretStore([
+        [RELAY_URL_SECRET, relayUrl],
+        [CLOUD_LINKED_USER_ID, "user_test_a"],
+        [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, "credential_test_1"],
+        [CLOUD_CLI_DESIRED_LINK_SECRET, "publish_only"],
+        [CLOUD_CLI_LINK_REQUEST_SECRET, "none"],
+      ]);
+      const requests: Array<HttpClientRequest.HttpClientRequest> = [];
+      const relay = { challenge: "" };
+      const enroll = enrollingRelay(relay, true);
+
+      return Effect.gen(function* () {
+        const link = yield* CloudLink.CloudLink;
+        relay.challenge = yield* signChallenge("user_test_a");
+        yield* setCliDesiredCloudLink(true, "managed");
+        // The link POST fails after the request is spent.
+        yield* Effect.flip(link.reconcileDesiredLinkIfStillDesired(origin));
+        const callsBefore = requests.length;
+
+        expect(yield* restart).toBe("none");
+        expect(requests).toHaveLength(callsBefore);
+        expect(values.has(CLOUD_LINK_REVOKED)).toBe(false);
+        expect(new TextDecoder().decode(values.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET))).toBe(
+          "credential_test_1",
+        );
+      }).pipe(
+        provideReleaseHarness({
+          store,
+          applyConfigCalls: [],
+          requests,
+          respond: (request) =>
+            request.url.endsWith("/v1/client/environment-links")
+              ? Response.json({}, { status: 503 })
+              : enroll(request),
+        }),
+      );
+    });
+
+    it.effect.each([
+      { name: "switch to activity-only", cli: "publishOnly", pending: "publish_only" },
+      { name: "unlink", cli: "unlink", pending: null },
+    ] as const)(
+      "a released-tunnel recovery started before a CLI $name stores and starts nothing",
+      ({ cli, pending }) => {
+        const { store, values } = makeMemorySecretStore([
+          ...releasedManagedLink,
+          [CLOUD_CLI_LINK_REQUEST_SECRET, "none"],
+          [CLOUD_ENDPOINT_TUNNEL_RELEASED, "true"],
+        ]);
+        const applyConfigCalls: Array<unknown> = [];
+
+        return Effect.gen(function* () {
+          const link = yield* CloudLink.CloudLink;
+          expect(yield* link.recoverManagedTunnel(origin, null)).toBe(false);
+          expect(values.has(CLOUD_ENDPOINT_RUNTIME_CONFIG)).toBe(false);
+          expect(applyConfigCalls).toEqual([]);
+          expect(yield* readCliLinkRequest).toBe(pending);
+        }).pipe(
+          provideReleaseHarness({
+            store,
+            applyConfigCalls,
+            requests: [],
+            onRequest: () => Effect.sync(() => cliWrites[cli](values)),
+            respond: () =>
+              Response.json({ endpoint: tunnelEndpoint, endpointRuntime: tunnelRuntime }),
+          }),
+        );
+      },
+    );
 
     it.effect("discards a released-tunnel recovery when the link is removed meanwhile", () => {
       const { store, values } = makeMemorySecretStore(releasedManagedLink);
@@ -1336,18 +1432,6 @@ describe("releaseManagedTunnelOnShutdown", () => {
       );
     });
 
-    const encode = (value: string) => new TextEncoder().encode(value);
-    /** What the separate CLI process writes while the server waits on the challenge. */
-    const cliWrites = {
-      publishOnly: (values: Map<string, Uint8Array>) => {
-        values.set(CLOUD_CLI_DESIRED_LINK_SECRET, encode("publish_only"));
-        values.set(CLOUD_CLI_LINK_REQUEST_SECRET, encode("publish_only"));
-      },
-      unlink: (values: Map<string, Uint8Array>) => {
-        values.set(CLOUD_CLI_LINK_REQUEST_SECRET, encode("none"));
-        values.delete(CLOUD_CLI_DESIRED_LINK_SECRET);
-      },
-    };
     const firstLinkRequest = [
       [CLOUD_CLI_DESIRED_LINK_SECRET, "managed"],
       [CLOUD_CLI_LINK_REQUEST_SECRET, "managed"],

@@ -68,6 +68,7 @@ import * as AgentAwarenessRelay from "../relay/AgentAwarenessRelay.ts";
 import { makeRelayEnvironmentClient } from "../relay/relayEnvironmentClient.ts";
 import { loopbackUrlHostForAddress } from "../startupAccess.ts";
 import {
+  CLOUD_CLI_LINK_REQUEST_SECRET,
   type CliDesiredLinkMode,
   dropRevokedCloudLink,
   readCliDesiredCloudLink,
@@ -80,6 +81,7 @@ import * as CliTokenManager from "./CliTokenManager.ts";
 import {
   CLOUD_ENDPOINT_CONFIRMED_ORIGIN,
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
+  CLOUD_ENDPOINT_TUNNEL_RELEASED,
   CLOUD_LINK_REVOKED,
   CLOUD_LINKED_USER_ID,
   CLOUD_MINT_PUBLIC_KEY,
@@ -823,6 +825,7 @@ const make = Effect.gen(function* () {
       yield* endpointRuntime.applyConfig(null);
       yield* secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN);
       yield* secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG);
+      yield* secrets.remove(CLOUD_ENDPOINT_TUNNEL_RELEASED);
 
       yield* secrets.set(RELAY_URL_SECRET, stringToBytes(payload.relayUrl));
       yield* secrets.set(
@@ -1112,12 +1115,27 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  // Shutdown release drops only a CLI managed link's tunnel config; any other link with no
-  // config has no tunnel to recover.
+  // Decided from what was installed, never from the desired mode alone: a failed switch to managed
+  // leaves an activity-only link the relay would reject as a tunnel. Before the marker existed,
+  // only a release dropped a CLI managed mode's config, and no newer CLI has written a request.
   const releasedByCliShutdown = Effect.gen(function* () {
+    if (Option.isSome(yield* secrets.get(CLOUD_ENDPOINT_TUNNEL_RELEASED))) return true;
     return (
+      Option.isNone(yield* secrets.get(CLOUD_CLI_LINK_REQUEST_SECRET)) &&
       (yield* readCliDesiredCloudLink.pipe(withSecrets)) &&
       (yield* readCliDesiredLinkMode.pipe(withSecrets)) === "managed"
+    );
+  });
+
+  // A CLI switch to activity-only or an unlink during the relay call must not start a tunnel.
+  // Links without a CLI mode (web, mobile, desktop) are unaffected.
+  const cliStillWantsTunnel = Effect.fn("environment.cloud.cliStillWantsTunnel")(function* (
+    cliLinkAtStart: boolean,
+  ) {
+    if (!(yield* readCliDesiredCloudLink.pipe(withSecrets))) return !cliLinkAtStart;
+    return (
+      (yield* readCliDesiredLinkMode.pipe(withSecrets)) === "managed" &&
+      (yield* readCliLinkRequest.pipe(withSecrets)) !== "publish_only"
     );
   });
 
@@ -1246,6 +1264,7 @@ const make = Effect.gen(function* () {
       try: () => parseManagedEndpointLocalOrigin(localOrigin),
       catch: () => new CloudLinkOriginInvalidError({ origin: "local" }),
     });
+    const cliLinkAtStart = yield* readCliDesiredCloudLink.pipe(withSecrets);
 
     const environmentId = yield* environment.getEnvironmentId;
     const relayUrlValue = bytesToString(relayUrl.value);
@@ -1296,11 +1315,13 @@ const make = Effect.gen(function* () {
         if (
           text(currentConfig) !== text(runtimeConfig) ||
           text(currentUserId) !== cloudUserIdValue ||
-          text(currentCredential) !== credential
+          text(currentCredential) !== credential ||
+          !(yield* cliStillWantsTunnel(cliLinkAtStart))
         ) {
           return false;
         }
         yield* secrets.set(CLOUD_ENDPOINT_RUNTIME_CONFIG, stringToBytes(encoded));
+        yield* secrets.remove(CLOUD_ENDPOINT_TUNNEL_RELEASED);
         yield* secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN);
         yield* secrets.remove(CLOUD_LINK_REVOKED);
         return true;
@@ -1418,6 +1439,7 @@ const make = Effect.gen(function* () {
       Option.isSome(storedConfig) &&
       bytesToString(storedConfig.value) === bytesToString(runtimeConfig.value)
     ) {
+      yield* secrets.set(CLOUD_ENDPOINT_TUNNEL_RELEASED, stringToBytes("true"));
       yield* secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG);
       yield* secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN);
     }
@@ -1495,6 +1517,7 @@ const make = Effect.gen(function* () {
               secrets.remove(CLOUD_MINT_PUBLIC_KEY),
               secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG),
               secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN),
+              secrets.remove(CLOUD_ENDPOINT_TUNNEL_RELEASED),
               secrets.remove(PUBLISH_AGENT_ACTIVITY_SECRET),
               secrets.remove(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET),
               secrets.remove(CLOUD_LINK_REVOKED),

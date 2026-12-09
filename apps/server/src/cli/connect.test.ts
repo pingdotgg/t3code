@@ -16,7 +16,7 @@ import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 
 import { makeCli } from "../binCli.ts";
-import { CLOUD_CLI_DESIRED_LINK_SECRET } from "../cloud/CliState.ts";
+import { CLOUD_CLI_DESIRED_LINK_SECRET, CLOUD_CLI_LINK_REQUEST_SECRET } from "../cloud/CliState.ts";
 import {
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_LINKED_USER_ID,
@@ -71,7 +71,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       recordedPid: number,
       options?: {
         readonly portFreed?: boolean;
-        readonly command?: "unlink" | "status";
+        readonly command?: "unlink" | "status" | "publish";
+        /** Secrets stored before the command runs. */
+        readonly secrets?: Readonly<Record<string, string>>;
         readonly linkMode?: "managed" | "publish_only";
         /** Linked from desktop, web, or mobile: no CLI-desired link is stored. */
         readonly linkedByApp?: boolean;
@@ -111,6 +113,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           path: `${baseDir}/userdata/server-runtime.json`,
           state: { ...state, pid: recordedPid },
         });
+        for (const [name, value] of Object.entries(options?.secrets ?? {})) {
+          yield* fs.makeDirectory(`${baseDir}/userdata/secrets`, { recursive: true });
+          yield* fs.writeFileString(`${baseDir}/userdata/secrets/${name}.bin`, value);
+        }
         if (options?.command === "status") {
           // Status asks the server for reachability only for a managed link.
           yield* fs.makeDirectory(`${baseDir}/userdata/secrets`, { recursive: true });
@@ -150,7 +156,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           })),
         );
 
-        return { requests, warnings, printed: (yield* TestConsole.logLines).join("\n") };
+        const linkRequest = yield* fs
+          .readFileString(`${baseDir}/userdata/secrets/${CLOUD_CLI_LINK_REQUEST_SECRET}.bin`)
+          .pipe(Effect.orElseSucceed(() => null));
+        return {
+          requests,
+          warnings,
+          linkRequest,
+          printed: (yield* TestConsole.logLines).join("\n"),
+        };
       }).pipe(
         Effect.scoped,
         Effect.provide(
@@ -185,6 +199,28 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         const { requests } = yield* runConnect(process.pid, { command: "status" });
 
         assert.deepEqual(requests, ["POST /api/connect/reachability"]);
+      }),
+    );
+
+    it.effect("publish does not call a spent request pending", () =>
+      Effect.gen(function* () {
+        // A first managed link whose POST failed: the mode is kept, its request is spent.
+        const { printed, linkRequest } = yield* runConnect(deadPid, {
+          command: "publish",
+          secrets: {
+            [CLOUD_CLI_DESIRED_LINK_SECRET]: "managed",
+            [CLOUD_CLI_LINK_REQUEST_SECRET]: "none",
+            "cloud-cli-oauth-token": JSON.stringify({
+              accessToken: "access_test",
+              refreshToken: "refresh_test",
+              expiresAtEpochMs: 4_102_444_800_000,
+            }),
+          },
+        });
+
+        assert.notInclude(printed, "already pending");
+        assert.include(printed, "Restart T3 to finish authorizing");
+        assert.equal(linkRequest, "publish_only");
       }),
     );
 
