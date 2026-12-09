@@ -76,7 +76,8 @@ theme CSS a user imports. A component token that a theme or style must still rep
 
 Colored labels (`text-primary`, `text-destructive` and the status `text-*-foreground` colors) clamp
 their lightness in their `--text-color-*` keys, so fills and borders keep the theme's color: below
-`--text-ceiling` in light, above `--text-floor` in dark.
+`--text-ceiling` in light, above `--text-floor` in dark. Hand-written CSS that colors a label, such
+as a shadow root's, reads the `--text-color-*` key; `--color-*` is the unclamped fill color.
 A surface that lifts off the canvas raises the floor instead of re-declaring the colors.
 
 ## Handlers in large components

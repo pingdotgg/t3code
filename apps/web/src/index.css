@@ -3589,6 +3589,7 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
   html[data-theme-id]:not([data-theme-id=""]) .surface-dialog,
   html[data-theme-id]:not([data-theme-id=""]) .surface-tooltip,
   html[data-theme-id]:not([data-theme-id=""]) .surface-card,
+  html[data-theme-id]:not([data-theme-id=""]) .surface-app-panel,
   html[data-theme-id]:not([data-theme-id=""]) [data-app-sidebar] {
     --text-floor: 0.86;
     --text-chroma: 0.08;
@@ -4110,8 +4111,8 @@ html:root[data-theme-id="t3-code-classic"] .surface-palette {
     --raised-hover-rim: var(--raised-rim);
     --lit-fill: linear-gradient(var(--primary), var(--primary));
     --lit-hover-fill: linear-gradient(
-      color-mix(in srgb, var(--primary) 90%, white),
-      color-mix(in srgb, var(--primary) 90%, white)
+      color-mix(in srgb, var(--primary) 90%, black),
+      color-mix(in srgb, var(--primary) 90%, black)
     );
     --lit-rim: linear-gradient(
       180deg,
