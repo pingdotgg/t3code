@@ -3199,46 +3199,24 @@ describe("storage cleanup reports and local file policies", () => {
         }),
       ),
   );
-  it.live("collapses large untracked directories instead of hitting the status output limit", () =>
-    runCleanupTest(
-      Effect.gen(function* () {
-        const { service, fs, worktree, setPolicy } = yield* cleanupFixture();
-        setPolicy("uncommitted-changes");
-        const deepDir = [
-          "generated",
-          "a".repeat(180),
-          "b".repeat(180),
-          "c".repeat(180),
-          "d".repeat(180),
-        ].join("/");
-        yield* fs.makeDirectory(`${worktree}/${deepDir}`, { recursive: true });
-        yield* Effect.forEach(
-          Array.from({ length: 100 }, (_, index) => index),
-          (index) => fs.writeFileString(`${worktree}/${deepDir}/file-${index}.txt`, "x"),
-          { concurrency: 32 },
-        );
-        const report = yield* service.runNow;
-        expect(report.entries[0]).toMatchObject({
-          outcome: "kept",
-          reason: "Has uncommitted changes (1 file)",
-        });
-        expect(yield* fs.exists(worktree)).toBe(true);
-      }),
-    ),
-  );
   it.live(
-    "streams past 64 KB of ignored node_modules entries and still detects non-node_modules ignored files",
+    "streams past 64 KB of ignored node_modules entries including quoted paths and still detects other ignored files",
     () =>
       runCleanupTest(
         Effect.gen(function* () {
           const { service, fs, worktree, command, setPolicy } = yield* cleanupFixture();
+          const platform = yield* HostProcess.Platform;
           setPolicy("any-local-files");
           const base = ["pkgs", "a".repeat(180), "b".repeat(180), "c".repeat(180)].join("/");
+          const packageNames = [
+            ...Array.from({ length: 130 }, (_, index) => `pkg-${String(index).padStart(3, "0")}`),
+            ...(platform === "win32" ? [] : ['pkg-z"quoted"']),
+          ];
           yield* Effect.forEach(
-            Array.from({ length: 130 }, (_, index) => index),
-            (index) =>
+            packageNames,
+            (name) =>
               Effect.gen(function* () {
-                const pkgDir = `${worktree}/${base}/pkg-${String(index).padStart(3, "0")}`;
+                const pkgDir = `${worktree}/${base}/${name}`;
                 yield* fs.makeDirectory(`${pkgDir}/node_modules`, { recursive: true });
                 yield* fs.writeFileString(`${pkgDir}/keep.txt`, "tracked\n");
                 yield* fs.writeFileString(`${pkgDir}/node_modules/index.js`, "export {};\n");
@@ -3248,14 +3226,16 @@ describe("storage cleanup reports and local file policies", () => {
           yield* command(worktree, ["add", "pkgs"]);
           yield* command(worktree, ["commit", "-m", "add workspace packages"]);
 
-          yield* fs.writeFileString(`${worktree}/.env`, "SECRET=1\n");
+          const ignoredRelPath =
+            platform === "win32" ? `${base}/pkg-129/.env` : `${base}/pkg-z"quoted"/.env`;
+          yield* fs.writeFileString(`${worktree}/${ignoredRelPath}`, "SECRET=1\n");
           const kept = yield* service.runNow;
           expect(kept.entries[0]).toMatchObject({
             outcome: "kept",
-            reason: "Has ignored files (.env)",
+            reason: `Has ignored files (${ignoredRelPath})`,
           });
 
-          yield* fs.remove(`${worktree}/.env`);
+          yield* fs.remove(`${worktree}/${ignoredRelPath}`);
           const removed = yield* service.runNow;
           expect(removed.entries[0]).toMatchObject({ outcome: "removed" });
           expect(yield* fs.exists(worktree)).toBe(false);

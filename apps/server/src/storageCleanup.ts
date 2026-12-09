@@ -22,6 +22,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import { resolveWorktreeT3Home } from "@t3tools/shared/devHome";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
@@ -1049,10 +1050,12 @@ const make = Effect.gen(function* () {
             appendTruncationMarker: true,
             keepLineCallbacksAfterTruncation: true,
             progress: {
-              onStdoutLine: (line) =>
-                /(^|\/)node_modules\/$/.test(line)
+              onStdoutLine: (line) => {
+                const entry = line.startsWith('"') ? unquoteGitPatchPath(line) : line;
+                return entry === "" || /(^|\/)node_modules\/$/.test(entry)
                   ? Effect.void
-                  : Deferred.succeed(found, line).pipe(Effect.asVoid),
+                  : Deferred.succeed(found, entry).pipe(Effect.asVoid);
+              },
             },
           })
           .pipe(
@@ -1474,8 +1477,6 @@ const make = Effect.gen(function* () {
           return { keep: submodules.reason, force: submodules.force, bytes };
         const force =
           submodules.force || (yield* nestedGitlinksOnly(checkoutPath, nestedCheckouts));
-        if (force && (yield* fs.exists(path.join(yield* worktreeAdminDir(checkoutPath), "locked"))))
-          return { keep: "worktree is locked", force: false, bytes };
         if (phase === "remove" && rules.worktreeKeepWhen === "tracked-changes" && !force)
           yield* cleanupGit(checkoutPath, ["clean", "-ffdx", "-q"], "git clean");
         return {
@@ -2210,7 +2211,6 @@ const make = Effect.gen(function* () {
               worktreePath,
               // Git requires force for submodules; recursive checks above cannot make removal atomic.
               force: submodules.force,
-              allowLocked: false,
               execute: git.execute,
               run: (args, cwd) => cleanupGit(cwd, [...args], "git worktree remove"),
             }).pipe(Effect.tapError(() => noteLeftover(adminDir, entry)));

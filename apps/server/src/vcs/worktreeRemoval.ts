@@ -63,15 +63,11 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   readonly cwd: string;
   readonly worktreePath: string;
   readonly force: boolean;
-  /** Automatic cleanup disables this so submodule force never removes a locked worktree. */
-  readonly allowLocked?: boolean;
   readonly execute: GitVcsDriver.GitVcsDriver["Service"]["execute"];
   readonly run: (args: ReadonlyArray<string>, cwd: string) => Effect.Effect<A, E, R>;
 }) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const forceLocked = input.allowLocked ?? input.force;
-  const removeForceArgs = forceLocked ? ["--force", "--force"] : input.force ? ["--force"] : [];
   // Deleting through a symlink would only unlink the alias and leave the checkout.
   const worktreePath = yield* fileSystem
     .realPath(input.worktreePath)
@@ -119,7 +115,14 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   );
   if (!linked) {
     return yield* input.run(
-      [...statusConfig, "worktree", "remove", ...removeForceArgs, "--", worktreePath],
+      [
+        ...statusConfig,
+        "worktree",
+        "remove",
+        ...(input.force ? ["--force"] : []),
+        "--",
+        worktreePath,
+      ],
       input.cwd,
     );
   }
@@ -188,29 +191,28 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   );
   if (!pointsBack || !(yield* samePath(path.dirname(adminDir), path.join(commonDir, "worktrees"))))
     return yield* notAWorktree;
-  // Git counts the file's existence as a lock and requires `-f -f` to override it.
-  // Anything but a confirmed absence refuses when lock override is not allowed.
-  if (!forceLocked) {
-    const lockFile = path.join(adminDir, "locked");
-    const locked = yield* fileSystem.stat(lockFile).pipe(
-      Effect.as(true),
-      Effect.catch((error) =>
-        error.reason._tag === "NotFound"
-          ? Effect.succeed(false)
-          : Effect.fail(refuse(`cannot inspect the lock of '${worktreePath}'`, error)),
-      ),
+  // Git counts the file's existence as a lock. T3 passes at most one
+  // `--force`, which never removes a locked worktree. Anything but a
+  // confirmed absence refuses.
+  const lockFile = path.join(adminDir, "locked");
+  const locked = yield* fileSystem.stat(lockFile).pipe(
+    Effect.as(true),
+    Effect.catch((error) =>
+      error.reason._tag === "NotFound"
+        ? Effect.succeed(false)
+        : Effect.fail(refuse(`cannot inspect the lock of '${worktreePath}'`, error)),
+    ),
+  );
+  if (locked) {
+    const reason = (yield* fileSystem.readFileString(lockFile).pipe(Effect.option)).pipe(
+      Option.map((text) => text.trim()),
+      Option.getOrElse(() => ""),
     );
-    if (locked) {
-      const reason = (yield* fileSystem.readFileString(lockFile).pipe(Effect.option)).pipe(
-        Option.map((text) => text.trim()),
-        Option.getOrElse(() => ""),
-      );
-      return yield* refuse(
-        reason === ""
-          ? "cannot remove a locked working tree;\nuse 'remove -f -f' to override or unlock first"
-          : `cannot remove a locked working tree, lock reason: ${reason}\nuse 'remove -f -f' to override or unlock first`,
-      );
-    }
+    return yield* refuse(
+      reason === ""
+        ? "cannot remove a locked working tree;\nuse 'remove -f -f' to override or unlock first"
+        : `cannot remove a locked working tree, lock reason: ${reason}\nuse 'remove -f -f' to override or unlock first`,
+    );
   }
   if (!input.force) {
     // Bound like Git's own check, so `core.worktree` can't point it elsewhere.
@@ -271,7 +273,14 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   // have been inside it; the common Git directory survives, and is named explicitly
   // because `safe.bareRepository=explicit` refuses to discover it.
   return yield* input.run(
-    [`--git-dir=${commonDir}`, "worktree", "remove", ...removeForceArgs, "--", worktreePath],
+    [
+      `--git-dir=${commonDir}`,
+      "worktree",
+      "remove",
+      ...(input.force ? ["--force"] : []),
+      "--",
+      worktreePath,
+    ],
     commonDir,
   );
 }, Effect.scoped);

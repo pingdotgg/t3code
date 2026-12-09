@@ -7872,21 +7872,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           command.args.includes("remove")
             ? Effect.succeed(
                 ChildProcessSpawner.makeHandle({
-                  pid: ChildProcessSpawner.ProcessId(1),
-                  exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-                  exitStatus: Effect.succeed({
-                    _tag: "Exited",
-                    code: ChildProcessSpawner.ExitCode(0),
-                  }),
-                  isRunning: Effect.succeed(false),
-                  kill: () => Effect.void,
-                  unref: Effect.succeed(Effect.void),
-                  stdin: Sink.drain,
-                  stdout: Stream.encodeText(Stream.make("x".repeat(1_100_000))),
+                  ...makeSuccessfulHandle("x".repeat(1_100_000)),
                   stderr: Stream.encodeText(Stream.make("y".repeat(1_100_000))),
-                  all: Stream.empty,
-                  getInputFd: () => Sink.drain,
-                  getOutputFd: () => Stream.empty,
                 }),
               )
             : delegate.spawn(command),
@@ -7925,21 +7912,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             command.args.includes("--porcelain")
               ? Effect.succeed(
                   ChildProcessSpawner.makeHandle({
-                    pid: ChildProcessSpawner.ProcessId(1),
-                    exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-                    exitStatus: Effect.succeed({
-                      _tag: "Exited",
-                      code: ChildProcessSpawner.ExitCode(0),
-                    }),
-                    isRunning: Effect.succeed(false),
-                    kill: () => Effect.void,
-                    unref: Effect.succeed(Effect.void),
-                    stdin: Sink.drain,
+                    ...makeSuccessfulHandle(""),
                     stdout: Stream.fromIterable(Array.from({ length: 66 }, () => megabyteChunk)),
-                    stderr: Stream.empty,
-                    all: Stream.empty,
-                    getInputFd: () => Sink.drain,
-                    getOutputFd: () => Stream.empty,
                   }),
                 )
               : delegate.spawn(command),
@@ -7955,35 +7929,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             assert.include(result.failure.detail, "contains modified or untracked files");
           }
           assert.isTrue(NodeFS.existsSync(worktreePath));
-        }),
-    );
-
-    it.effect(
-      "removes a locked worktree when forced while non-forced removal still refuses it",
-      () =>
-        Effect.gen(function* () {
-          const cwd = yield* makeTmpDir();
-          const { initialBranch } = yield* initRepoWithCommit(cwd);
-          const pathService = yield* Path.Path;
-          const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "locked-wt");
-          const driver = yield* GitVcsDriver.GitVcsDriver;
-          yield* driver.createWorktree({
-            cwd,
-            path: worktreePath,
-            refName: initialBranch,
-            newRefName: "feature/locked-wt",
-          });
-          yield* git(cwd, ["worktree", "lock", "--reason", "user-lock", worktreePath]);
-
-          const nonForced = yield* Effect.result(
-            driver.removeWorktree({ cwd, path: worktreePath }),
-          );
-          assert.isTrue(Result.isFailure(nonForced));
-          assert.isTrue(NodeFS.existsSync(worktreePath));
-
-          yield* driver.removeWorktree({ cwd, path: worktreePath, force: true });
-          assert.isFalse(NodeFS.existsSync(worktreePath));
-          assert.notInclude(yield* git(cwd, ["worktree", "list", "--porcelain"]), worktreePath);
         }),
     );
   });

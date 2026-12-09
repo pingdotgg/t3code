@@ -364,6 +364,13 @@ export function useThreadActions() {
     reportFailure: false,
     refresh: true,
   });
+  const loadArchivedShellSnapshot = useAtomQueryRunner(
+    orchestrationEnvironment.archivedShellSnapshot,
+    {
+      reportFailure: false,
+      refresh: true,
+    },
+  );
   const refreshVcsStatus = useAtomCommand(vcsEnvironment.refreshStatus, {
     reportFailure: false,
   });
@@ -592,26 +599,51 @@ export function useThreadActions() {
     const findOrphanedWorktreePath = async (
       candidates: ReadonlyArray<Pick<typeof thread, "id" | "worktreePath">>,
     ) => {
+      const liveProjects = readProjects().filter(
+        (project) => project.environmentId === threadRef.environmentId,
+      );
       const worktreePath = getOrphanedWorktreePathForThread(
         candidates,
         threadRef.threadId,
-        readProjects().filter((project) => project.environmentId === threadRef.environmentId),
+        liveProjects,
       );
+      if (worktreePath === null) {
+        return null;
+      }
       // A shell that leaves idle subagent children out cannot prove nobody else uses the
       // worktree, so the server's list decides. A failed read keeps the worktree.
-      if (worktreePath === null || environmentConfig?.shellThreadFamilies !== true) {
+      if (environmentConfig?.shellThreadFamilies === true) {
+        const occupants = await loadWorktreeThreadIds({
+          environmentId: threadRef.environmentId,
+          input: { worktreePath },
+        });
+        return occupants._tag === "Success" &&
+          !occupants.value.threadIds.some(
+            (threadId) => threadId !== threadRef.threadId && !removedIds.has(threadId),
+          )
+          ? worktreePath
+          : null;
+      }
+      // Without worktreeThreadIds, deleting an archived thread must re-check a fresh
+      // archived snapshot so a concurrent archive on another client keeps its checkout.
+      if (archivedThread === null) {
         return worktreePath;
       }
-      const occupants = await loadWorktreeThreadIds({
+      const freshArchived = await loadArchivedShellSnapshot({
         environmentId: threadRef.environmentId,
-        input: { worktreePath },
+        input: {},
       });
-      return occupants._tag === "Success" &&
-        !occupants.value.threadIds.some(
-          (threadId) => threadId !== threadRef.threadId && !removedIds.has(threadId),
-        )
-        ? worktreePath
-        : null;
+      if (freshArchived._tag !== "Success") {
+        return null;
+      }
+      const survivingFreshArchived = freshArchived.value.threads.filter(
+        (entry) => entry.id !== threadRef.threadId && !removedIds.has(entry.id),
+      );
+      return getOrphanedWorktreePathForThread(
+        [...candidates, ...survivingFreshArchived],
+        threadRef.threadId,
+        [...liveProjects, ...freshArchived.value.projects],
+      );
     };
     const orphanedWorktreePath = await findOrphanedWorktreePath(survivingThreads);
     const displayWorktreePath = orphanedWorktreePath
