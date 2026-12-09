@@ -341,9 +341,13 @@ async function setup(options?: {
     if ("defaultDelegateModelSelection" in patch) {
       state.mixedKeys.delete("defaultDelegateModelSelection");
     }
+    const nextServerSettings = applyServerSettingsPatch(state.settings, patch);
     state.settings = {
       ...state.settings,
-      ...applyServerSettingsPatch(state.settings, patch),
+      ...nextServerSettings,
+      favorites: nextServerSettings.favorites ?? state.settings.favorites,
+      providerModelPreferences:
+        nextServerSettings.providerModelPreferences ?? state.settings.providerModelPreferences,
     };
     rerenderState();
     return Promise.resolve(true);
