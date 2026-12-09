@@ -12,7 +12,9 @@ import {
 import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
+import { View } from "react-native";
 
+import { Button } from "../../components/ui/Button";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { useProject, useProjects, useThreadShell } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
@@ -25,6 +27,7 @@ export function useHandoffProject(
   disabled: boolean,
   projectChoices?: ReadonlyArray<ThreadHandoffProjectChoice>,
   turnItemId?: TurnItemId,
+  beforeClone?: (open: () => void) => void,
 ) {
   const gt = useGT();
   const navigation = useNavigation();
@@ -61,21 +64,23 @@ export function useHandoffProject(
       "",
   );
 
+  const clone =
+    needsProject && matches.length !== 1 && targetId && mayClone && mayCreate && remoteUrl
+      ? () =>
+          navigation.dispatch(
+            StackActions.push("AddProjectDestination", {
+              environmentId: targetId,
+              remoteUrl,
+              repositoryTitle: source?.title,
+              repositoryName: getCloneDirectoryName(remoteUrl),
+              handoff: { ...threadRef, turnItemId },
+            }),
+          )
+      : undefined;
+
   return {
     projectId: project?.id,
-    clone:
-      needsProject && project === undefined && targetId && mayClone && mayCreate && remoteUrl
-        ? () =>
-            navigation.dispatch(
-              StackActions.push("AddProjectDestination", {
-                environmentId: targetId,
-                remoteUrl,
-                repositoryTitle: source?.title,
-                repositoryName: getCloneDirectoryName(remoteUrl),
-                handoff: { ...threadRef, turnItemId },
-              }),
-            )
-        : undefined,
+    clone: project === undefined ? clone : undefined,
     picker:
       needsProject && candidates.length > 0 ? (
         <SettingsSection title={gt`Choose a project`}>
@@ -92,6 +97,16 @@ export function useHandoffProject(
               }}
             />
           ))}
+          {project !== undefined && clone ? (
+            <View className="border-t border-border-subtle">
+              <Button
+                label={gt`Add project and move`}
+                tone="text"
+                disabled={disabled}
+                onPress={() => (beforeClone ? beforeClone(clone) : clone())}
+              />
+            </View>
+          ) : null}
         </SettingsSection>
       ) : null,
   };

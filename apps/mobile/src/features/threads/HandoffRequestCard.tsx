@@ -123,14 +123,6 @@ function PendingHandoffRequest(props: {
   const needsProject =
     suggestedProject === undefined &&
     (toLink !== undefined || chosen?.projectSelectionRequired === true);
-  const project = useHandoffProject(
-    { environmentId: props.environmentId, threadId: item.threadId },
-    target?.environmentId,
-    needsProject,
-    busy !== null || !canMove,
-    chosen?.projectChoices,
-    item.id,
-  );
   const move = (environmentId: EnvironmentId, projectId?: ProjectId) =>
     start({
       environmentId: props.environmentId,
@@ -180,8 +172,8 @@ function PendingHandoffRequest(props: {
     return isAtomCommandInterrupted(linked) ? "interrupted" : squashAtomCommandFailure(linked);
   };
 
-  /** Links to a machine this client is connected to, then moves the thread there. */
-  const linkAndMove = async (machine: LinkableMachine) => {
+  /** Links to a machine this client is connected to, then continues the move. */
+  const linkThen = async (machine: LinkableMachine, then: () => void) => {
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy("move");
@@ -196,12 +188,17 @@ function PendingHandoffRequest(props: {
     // Linking took a while; a message queued here meanwhile would be stranded by the move.
     if (threadHasQueuedMessages(scopedThreadKey(props.environmentId, item.threadId))) return;
     targets.refresh();
-    if (project.clone) project.clone();
-    else
-      await answer("move", () =>
-        move(machine.environmentId, project.projectId ?? suggestedProject),
-      );
+    then();
   };
+  const project = useHandoffProject(
+    { environmentId: props.environmentId, threadId: item.threadId },
+    target?.environmentId,
+    needsProject,
+    busy !== null || !canMove,
+    chosen?.projectChoices,
+    item.id,
+    toLink ? (openClone) => void linkThen(toLink, openClone) : undefined,
+  );
 
   return (
     <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
@@ -311,8 +308,16 @@ function PendingHandoffRequest(props: {
           (needsProject && !project.projectId && !project.clone)
         }
         onPress={() => {
-          if (toLink !== undefined) void linkAndMove(toLink);
-          else if (project.clone) project.clone();
+          if (toLink !== undefined) {
+            const { clone } = project;
+            void linkThen(toLink, () => {
+              if (clone) clone();
+              else
+                void answer("move", () =>
+                  move(toLink.environmentId, project.projectId ?? suggestedProject),
+                );
+            });
+          } else if (project.clone) project.clone();
           else if (chosen !== undefined)
             void answer("move", () =>
               move(chosen.environmentId, project.projectId ?? suggestedProject),
