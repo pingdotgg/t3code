@@ -233,7 +233,7 @@ private final class ComposerTextView: UITextView {
       let pasteboard = UIPasteboard.general
       if pasteboard.hasImages ||
         pasteboard.itemProviders.contains(where: {
-          $0.canLoadObject(ofClass: UIImage.self)
+          ComposerTextView.canLoadImage(from: $0)
         }) {
         return true
       }
@@ -245,7 +245,7 @@ private final class ComposerTextView: UITextView {
     guard isEditable, !isReadOnly else { return false }
     // UIKit checks canPaste before forwarding a drag to UITextDropDelegate.
     if !itemProviders.isEmpty,
-       itemProviders.allSatisfy({ $0.canLoadObject(ofClass: UIImage.self) }) {
+       itemProviders.allSatisfy({ ComposerTextView.canLoadImage(from: $0) }) {
       return true
     }
     return super.canPaste(itemProviders)
@@ -254,7 +254,7 @@ private final class ComposerTextView: UITextView {
   override func paste(itemProviders: [NSItemProvider]) {
     guard isEditable, !isReadOnly else { return }
     if !itemProviders.isEmpty,
-       itemProviders.allSatisfy({ $0.canLoadObject(ofClass: UIImage.self) }) {
+       itemProviders.allSatisfy({ ComposerTextView.canLoadImage(from: $0) }) {
       loadImages(from: itemProviders)
       return
     }
@@ -272,7 +272,7 @@ private final class ComposerTextView: UITextView {
       return
     }
     let imageProviders = pasteboard.itemProviders.filter {
-      $0.canLoadObject(ofClass: UIImage.self)
+      ComposerTextView.canLoadImage(from: $0)
     }
     if !imageProviders.isEmpty {
       loadImages(from: imageProviders)
@@ -344,6 +344,11 @@ private final class ComposerTextView: UITextView {
     replace(textRange, withText: "")
   }
 
+  static func canLoadImage(from provider: NSItemProvider) -> Bool {
+    provider.canLoadObject(ofClass: UIImage.self) ||
+      provider.hasItemConformingToTypeIdentifier(UTType.image.identifier)
+  }
+
   func loadImages(from providers: [NSItemProvider]) {
     guard !providers.isEmpty else { return }
     onPasteImagesPending?(providers.count)
@@ -359,9 +364,30 @@ private final class ComposerTextView: UITextView {
         lock.unlock()
         group.leave()
       }
+      let loadFileAsPNG = {
+        guard let identifier = provider.registeredTypeIdentifiers.first(where: {
+          UTType($0)?.conforms(to: .image) == true
+        }) else {
+          store(nil)
+          return
+        }
+        _ = provider.loadFileRepresentation(forTypeIdentifier: identifier) { url, _ in
+          // A file representation is only valid during this callback.
+          let image = url.flatMap { UIImage(contentsOfFile: $0.path) }
+          store(image?.pngData().map { ($0, "png") })
+        }
+      }
       let loadPNG = {
+        guard provider.canLoadObject(ofClass: UIImage.self) else {
+          loadFileAsPNG()
+          return
+        }
         _ = provider.loadObject(ofClass: UIImage.self) { object, _ in
-          store((object as? UIImage)?.pngData().map { ($0, "png") })
+          if let data = (object as? UIImage)?.pngData() {
+            store((data, "png"))
+          } else {
+            loadFileAsPNG()
+          }
         }
       }
       // Re-encoding a photo as PNG inflates it several times and keeps only a GIF's first frame,
@@ -380,7 +406,7 @@ private final class ComposerTextView: UITextView {
         return
       }
       defer { self.onPasteImagesPending?(-providers.count) }
-      guard !self.isReadOnly else {
+      guard self.isEditable, !self.isReadOnly else {
         return
       }
       let urls = images.compactMap { $0 }.compactMap {
@@ -473,7 +499,7 @@ private final class ComposerTextView: UITextView {
     for identifier in provider.registeredTypeIdentifiers {
       guard let registered = UTType(identifier) else { continue }
       if let match = passthroughImageTypes.first(where: { registered.conforms(to: $0.type) }) {
-        return match
+        return (registered, match.fileExtension)
       }
     }
     return nil
@@ -1002,7 +1028,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
   private func droppedImageProviders(in drop: UITextDropRequest) -> [NSItemProvider]? {
     let providers = drop.dropSession.items.map(\.itemProvider)
     guard !providers.isEmpty,
-          providers.allSatisfy({ $0.canLoadObject(ofClass: UIImage.self) }) else {
+          providers.allSatisfy({ ComposerTextView.canLoadImage(from: $0) }) else {
       return nil
     }
     return providers

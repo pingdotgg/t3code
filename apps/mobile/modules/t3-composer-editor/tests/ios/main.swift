@@ -195,12 +195,28 @@ private let image = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).i
 }
 private let imageProvider = NSItemProvider(object: image)
 private let pngProvider = NSItemProvider(item: image.pngData()! as NSData, typeIdentifier: UTType.png.identifier)
+private let screenshotURL = FileManager.default.temporaryDirectory
+  .appendingPathComponent(UUID().uuidString).appendingPathExtension("png")
+try! image.pngData()!.write(to: screenshotURL)
+private let screenshotProvider = NSItemProvider()
+screenshotProvider.registerFileRepresentation(
+  forTypeIdentifier: UTType.image.identifier,
+  fileOptions: [],
+  visibility: .all
+) { completion in
+  completion(screenshotURL, false, nil)
+  return nil
+}
 private let textProvider = NSItemProvider(object: "plain text" as NSString)
 private let fileProvider = NSItemProvider(item: Data("file".utf8) as NSData, typeIdentifier: UTType.data.identifier)
 
 check(dropEditor.canPaste([imageProvider]), "An image drag must reach the composer's UITextDropDelegate")
 check(dropEditor.canPaste([pngProvider]), "A PNG representation must reach the image drop handler")
 check(dropEditor.canPaste([imageProvider, pngProvider]), "A multi-image drag must be accepted")
+check(!screenshotProvider.canLoadObject(ofClass: UIImage.self),
+      "The screenshot fixture must offer a file representation, not a UIImage")
+check(dropEditor.canPaste([screenshotProvider]), "A file-backed screenshot must reach the image drop handler")
+
 
 private let defaultEditor = UITextView()
 for providers in [[textProvider], [], [fileProvider], [imageProvider, textProvider], [imageProvider, fileProvider]] {
@@ -274,6 +290,10 @@ gifProvider.registerDataRepresentation(forTypeIdentifier: UTType.gif.identifier,
   completion(gifBytes, nil)
   return nil
 }
+private let screenshotEditor = ComposerTextView()
+screenshotEditor.text = "Keep this screenshot draft"
+private var screenshotPending: [Int] = []
+screenshotEditor.onPasteImagesPending = { screenshotPending.append($0) }
 private let gifEditor = ComposerTextView()
 gifEditor.onPasteImages = { urls in
   let files = urls.compactMap(URL.init(string:))
@@ -284,6 +304,22 @@ gifEditor.onPasteImages = { urls in
   check(contents.count == 2 && contents[1] == image.pngData(), "The still image beside a GIF must still attach as PNG")
   print("Composer GIF-paste checks passed")
   exit(0)
+}
+
+screenshotEditor.onPasteImages = { urls in
+  check(urls.count == 1, "One file-backed screenshot must attach exactly once")
+  let file = URL(string: urls[0])!
+  let data = try! Data(contentsOf: file)
+  check(UIImage(data: data)?.cgImage?.width == image.cgImage?.width,
+        "The file-backed attachment must contain the screenshot")
+  try? FileManager.default.removeItem(at: file)
+  try? FileManager.default.removeItem(at: screenshotURL)
+  check(screenshotEditor.text == "Keep this screenshot draft", "Screenshot drops must preserve draft text")
+  DispatchQueue.main.async {
+    check(screenshotPending == [1, -1], "Screenshot preparation must settle exactly once")
+    print("Composer file-backed screenshot checks passed")
+    gifEditor.paste(itemProviders: [gifProvider, ImmediateImageProvider(image: image)])
+  }
 }
 
 // A provider that finishes on a later main-queue turn, like a full-size photo still loading.
@@ -319,7 +355,7 @@ DispatchQueue.main.async {
       check(pendingDeltas == [1, -1], "A finished paste must settle its preparation: \(pendingDeltas)")
       print("Composer paste-preparation checks passed")
       check(gifProvider.canLoadObject(ofClass: UIImage.self), "A GIF provider must take the image paste path")
-      gifEditor.paste(itemProviders: [gifProvider, ImmediateImageProvider(image: image)])
+      screenshotEditor.paste(itemProviders: [screenshotProvider])
     }
   }
   deferredEditor.paste(itemProviders: [deferredProvider])
