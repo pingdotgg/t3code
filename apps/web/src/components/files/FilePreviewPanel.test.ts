@@ -181,6 +181,18 @@ describe("document preview contents", () => {
     }
   });
 
+  it("lets \\fcharset1 fonts follow the document code page", () => {
+    for (const [source, text] of [
+      [String.raw`{\rtf1\ansi{\fonttbl{\f0\fcharset1 A;}}\ansicpg1251\f0 \'cf\'f0\'e8}`, "При"],
+      [String.raw`{\rtf1\ansi{\fonttbl{\f0\fcharset204\fcharset1 A;}}\ansicpg1250\f0 \'e8}`, "č"],
+      [String.raw`{\rtf1\ansi\ansicpg1251{\fonttbl{\f0\fcharset0 A;}}\f0 \'cf\'f0\'e8}`, "Ïðè"],
+    ] as const) {
+      const result = openRtf(bytes(source));
+      if (result.type !== "document") throw new Error("Expected document");
+      expect(result.pages[0]!.html).toBe(`<p data-rtf-whitespace>${text}</p>`);
+    }
+  });
+
   it("reads saved notebook cells and preferred outputs without executing code", () => {
     const result = openNotebook(
       bytes(
