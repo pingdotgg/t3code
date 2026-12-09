@@ -43,10 +43,21 @@ export function useAssetUrlState(
       ? environmentSession.preparedConnectionValueAtom(environmentId)
       : NONE_CONNECTION_ATOM,
   );
-  return assetUrlStateFromResult(
-    result as Parameters<typeof assetUrlStateFromResult>[0],
+  return urlState(result, connection);
+}
+
+function urlState(
+  result: Parameters<typeof assetUrlStateFromResult>[0],
+  connection: Option.Option<{ readonly httpBaseUrl: string }>,
+): AssetUrlState {
+  const state = assetUrlStateFromResult(
+    result,
     connection._tag === "Some" ? connection.value.httpBaseUrl : null,
   );
+  // As apps/mobile: a failed URL minted again on a live connection reads as loading.
+  return state._tag === "Failure" && result.waiting && connection._tag === "Some"
+    ? { _tag: "Loading" }
+    : state;
 }
 
 /**
@@ -61,13 +72,7 @@ export function watchAssetUrlState(
   const atom = assetEnvironment.createUrl({ environmentId, input: { resource } });
   const connectionAtom = environmentSession.preparedConnectionValueAtom(environmentId);
   const emit = () => {
-    const connection = appAtomRegistry.get(connectionAtom);
-    onChange(
-      assetUrlStateFromResult(
-        appAtomRegistry.get(atom) as Parameters<typeof assetUrlStateFromResult>[0],
-        connection._tag === "Some" ? connection.value.httpBaseUrl : null,
-      ),
-    );
+    onChange(urlState(appAtomRegistry.get(atom), appAtomRegistry.get(connectionAtom)));
   };
   const stopUrl = appAtomRegistry.subscribe(atom, emit);
   const stopConnection = appAtomRegistry.subscribe(connectionAtom, emit, { immediate: true });
