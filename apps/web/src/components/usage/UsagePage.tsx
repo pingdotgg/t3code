@@ -216,7 +216,6 @@ export function UsagePage() {
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
   const hiddenProviders = new Set(preferences.hiddenProviders);
-  const shownLimitGroups = new Set(preferences.shownLimitGroups);
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
   const {
@@ -270,13 +269,6 @@ export function UsagePage() {
     if (nextMetric === "limits") setLimitsNow(Date.now());
     updatePreferences({ metric: nextMetric });
   };
-  const showLimitGroup = (id: string, shown: boolean) =>
-    updatePreferences({
-      shownLimitGroups: [
-        ...(preferences.shownLimitGroups ?? []).filter((entry) => entry !== id),
-        ...(shown ? [id] : []),
-      ],
-    });
   const refreshLimits = (automatic = false) =>
     // Settled so the timestamp still advances when a refresh throws.
     settlePromise(() =>
@@ -566,8 +558,10 @@ export function UsagePage() {
               <UsageLimitsSection
                 selectedEnvironmentIds={selectedEnvironmentIds}
                 hiddenProviders={hiddenProviders}
-                shownLimitGroups={shownLimitGroups}
-                onShowLimitGroup={showLimitGroup}
+                showOtherAntigravityLimits={preferences.showOtherAntigravityLimits ?? false}
+                onShowOtherAntigravityLimitsChange={(shown) =>
+                  updatePreferences({ showOtherAntigravityLimits: shown })
+                }
                 now={limitsNow}
               />
             ) : shown === null ? (
