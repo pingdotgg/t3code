@@ -152,8 +152,8 @@ function splitAtScriptPunctuation(node: RootContent, source: string) {
     const at = isBareLink(child, source) ? scriptPunctuationIndex(child) : -1;
     const label = child.children[0];
     if (at < 0 || label?.type !== "text") continue;
-    // GFM drops this punctuation, keeping a `)` that closes an earlier `(`, from the end of a URL;
-    // remarkKeepAutolinkSuffixes restores `_` and `~`.
+    // GFM drops trailing punctuation from a URL except `)`s that open the run and close an earlier
+    // `(`, so `a(b_)` ends at `b` as in GFM; remarkKeepAutolinkSuffixes restores `_` and `~`.
     const text = label.value.slice(0, at);
     let length = text.search(/[!"'),*.:;?_~]*$/);
     const opens = text.split("(").length - 1;
