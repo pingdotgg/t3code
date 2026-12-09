@@ -13,6 +13,7 @@ import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   CLOUD_SPEECH_LABELS,
+  cloudSpeechLabel,
   customSpeechTranscriptionsUrl,
   CLOUD_SPEECH_PROVIDER_NAMES,
   CloudSpeechProvider,
@@ -67,7 +68,7 @@ export function CloudVoiceChoice({
         label={gt`Cloud provider`}
         description={
           active
-            ? `${CLOUD_SPEECH_LABELS[active.provider]}${active.provider === "openrouter" ? ` · ${active.model}` : ""}`
+            ? `${cloudSpeechLabel(active.provider, environment.serverConfig?.settings)}${active.provider === "openrouter" ? ` · ${active.model}` : ""}`
             : usable
               ? gt`Use your own API key`
               : gt`Not connected`
@@ -242,7 +243,7 @@ function CloudChoices({ environment, active, onClose }: Props & { onClose: () =>
             footer={gt`Audio is sent through ${{ environment: environment.label }} using its API key.`}
           >
             {CloudSpeechProvider.literals.map((provider, index) => {
-              const label = CLOUD_SPEECH_LABELS[provider];
+              const label = cloudSpeechLabel(provider, environment.serverConfig?.settings);
               const routed = provider === "openrouter";
               const key = saved[provider];
               if (provider === "custom") {

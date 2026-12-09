@@ -22190,5 +22190,14 @@
     }
   ],
   "d0f01651e96f01c9": "model フィールドとして送信されます。エンドポイントが必要としない場合は空欄のままにしてください。",
-  "242717485ad57422": "http または https の URL を入力してください。"
+  "242717485ad57422": "http または https の URL を入力してください。",
+  "46584a63459697ea": "Custom endpoint",
+  "be36b30ca3c2b6a6": [
+    "Every device connected to ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " sees this name."
+  ]
 }

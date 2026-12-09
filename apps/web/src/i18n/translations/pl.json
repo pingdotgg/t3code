@@ -24844,5 +24844,14 @@
     }
   ],
   "d0f01651e96f01c9": "Wysyłane jako pole model. Pozostaw puste, jeśli punkt końcowy go nie obsługuje.",
-  "242717485ad57422": "Podaj adres URL http lub https."
+  "242717485ad57422": "Podaj adres URL http lub https.",
+  "46584a63459697ea": "Custom endpoint",
+  "be36b30ca3c2b6a6": [
+    "Every device connected to ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " sees this name."
+  ]
 }

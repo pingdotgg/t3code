@@ -410,6 +410,7 @@ it("configures a custom endpoint with its URL, model, and key in one settings wr
             .getByLabelText("Custom endpoint API key", { exact: true })
             .fill("custom-key");
           await dialog.getByLabelText("Model").fill("whisper-1");
+          await dialog.getByLabelText("Name").fill("Office Whisper");
           const endpoint = dialog.getByLabelText("Endpoint URL");
           await endpoint.fill("not-a-url");
           await expect.element(save).toBeDisabled();
@@ -436,6 +437,7 @@ it("configures a custom endpoint with its URL, model, and key in one settings wr
                 patch: {
                   cloudSpeechCustomBaseUrl: "https://stt.example.com/v1",
                   cloudSpeechCustomModel: "whisper-1",
+                  cloudSpeechCustomName: "Office Whisper",
                   cloudSpeechCredentials: { custom: "custom-key" },
                 },
               },

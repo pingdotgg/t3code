@@ -20,7 +20,8 @@ import {
   customSpeechTranscriptionsUrl,
   CloudSpeechCustomBaseUrl,
   DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
-  CLOUD_SPEECH_LABELS,
+  CloudSpeechCustomName,
+  cloudSpeechLabel,
   CLOUD_SPEECH_PROVIDER_NAMES,
   isSecretReference,
   type CloudSpeechModel,
@@ -83,6 +84,7 @@ export function useCloudRead<A, E>(
 }
 const isApiKey = Schema.is(CloudSpeechApiKey);
 const isCustomModel = Schema.is(CloudSpeechCustomModel);
+const isCustomName = Schema.is(CloudSpeechCustomName);
 const isCustomUrl = Schema.is(CloudSpeechCustomBaseUrl);
 /** The server ignores trailing slashes when it compares the saved URL with the current one. */
 function normalizeEndpoint(value: string) {
@@ -196,7 +198,7 @@ export function CloudVoiceConfiguration({
   const gt = useGT();
   const messages = useMessages();
   const id = environment.environmentId;
-  const name = CLOUD_SPEECH_LABELS[provider];
+  const name = cloudSpeechLabel(provider, environment.serverConfig?.settings);
   const company = CLOUD_SPEECH_PROVIDER_NAMES[provider];
   const routed = provider === "openrouter" || provider === "custom";
   const custom = provider === "custom";
@@ -236,6 +238,10 @@ export function CloudVoiceConfiguration({
   const [error, setError] = useState("");
   const [modelDraft, setModelDraft] = useState<string | null>(null);
   const model = modelDraft ?? savedModel;
+  const savedName = environment.serverConfig?.settings?.cloudSpeechCustomName ?? "";
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
+  const endpointName = nameDraft ?? savedName;
+  const nameChanged = custom && endpointName.trim() !== savedName;
   const saved = AsyncResult.isSuccess(presence) ? presence.value?.[provider] : undefined;
   const existing = environment.serverConfig?.settings?.cloudSpeechCredentials?.[provider];
   const sources =
@@ -293,10 +299,11 @@ export function CloudVoiceConfiguration({
   const endpointNeedsKey = endpointChanged && !keyChanged;
   const canSubmit = custom
     ? customModelReady &&
+      isCustomName(endpointName.trim()) &&
       endpointReady &&
       keyReady &&
       !endpointNeedsKey &&
-      (!active || modelChanged || keyChanged || endpointChanged)
+      (!active || modelChanged || nameChanged || keyChanged || endpointChanged)
     : routed
       ? keyReady && (!active || keyChanged)
       : credential !== undefined;
@@ -321,6 +328,7 @@ export function CloudVoiceConfiguration({
     patch: {
       cloudSpeechCustomBaseUrl?: string;
       cloudSpeechCustomModel?: string;
+      cloudSpeechCustomName?: string;
       cloudSpeechCredentials?: { custom: SettingsSecretValue };
     },
     commit: (() => void) | null,
@@ -346,6 +354,7 @@ export function CloudVoiceConfiguration({
   const customPatch = () => ({
     ...(endpointChanged ? { cloudSpeechCustomBaseUrl: endpoint.trim() } : {}),
     ...(modelChanged ? { cloudSpeechCustomModel: model.trim() } : {}),
+    ...(nameChanged ? { cloudSpeechCustomName: endpointName.trim() } : {}),
     ...(credential !== undefined && keyChanged
       ? { cloudSpeechCredentials: { custom: credential } }
       : {}),
@@ -521,6 +530,25 @@ export function CloudVoiceConfiguration({
                 {custom && (
                   <>
                     <div className="grid gap-2">
+                      <Label htmlFor="voice-cloud-name">
+                        <T>Name</T>
+                      </Label>
+                      <Input
+                        id="voice-cloud-name"
+                        placeholder={gt`Custom endpoint`}
+                        value={endpointName}
+                        maxLength={64}
+                        disabled={busy || !canManage}
+                        autoComplete="off"
+                        onChange={(event) => setNameDraft(event.target.value)}
+                      />
+                      <p className="text-sm text-muted-foreground">
+                        <T>
+                          Every device connected to <Var>{environment.label}</Var> sees this name.
+                        </T>
+                      </p>
+                    </div>
+                    <div className="grid gap-2">
                       <Label htmlFor="voice-cloud-endpoint">
                         <T>Endpoint URL</T>
                       </Label>
@@ -661,6 +689,7 @@ export function CloudVoiceConfiguration({
                         {
                           cloudSpeechCustomBaseUrl: "",
                           cloudSpeechCustomModel: "",
+                          cloudSpeechCustomName: "",
                           cloudSpeechCredentials: { custom: "" },
                         },
                         null,

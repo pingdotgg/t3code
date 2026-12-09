@@ -8,7 +8,7 @@ import {
   voiceInputBlocksSubmission,
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
-import { AuthOrchestrationOperateScope, CLOUD_SPEECH_LABELS } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, cloudSpeechLabel } from "@t3tools/contracts";
 import type {
   EnvironmentId,
   EnvironmentSpeechModel,
@@ -157,7 +157,7 @@ export function useVoiceTranscriptionDestination() {
     label: device
       ? APPLE_SPEECH_LABEL
       : provider && environment
-        ? gt`${{ provider: CLOUD_SPEECH_LABELS[provider] }} via ${{ environment: environment.label }}`
+        ? gt`${{ provider: cloudSpeechLabel(provider, environment.serverConfig?.settings) }} via ${{ environment: environment.label }}`
         : (environment?.label ?? null),
     prepared: supported && canDictate && !staleEndpoint ? connection : null,
   };

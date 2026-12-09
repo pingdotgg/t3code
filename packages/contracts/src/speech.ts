@@ -56,6 +56,7 @@ export function customSpeechTranscriptionsUrl(value: string): string | null {
 
 /** The model a custom endpoint is asked for; empty sends no model field. */
 export const CloudSpeechCustomModel = TrimmedString.check(Schema.isMaxLength(160));
+export const CloudSpeechCustomName = TrimmedString.check(Schema.isMaxLength(64));
 
 export const CloudSpeechProvider = Schema.Literals([
   "openai",
@@ -79,6 +80,15 @@ export const CLOUD_SPEECH_PROVIDER_NAMES = {
   elevenlabs: "ElevenLabs",
   custom: "Custom endpoint",
 } as const;
+/** The provider's label, using the name an environment gave its custom endpoint. */
+export function cloudSpeechLabel(
+  provider: CloudSpeechProvider,
+  settings?: { readonly cloudSpeechCustomName?: string } | null,
+) {
+  return (
+    (provider === "custom" && settings?.cloudSpeechCustomName) || CLOUD_SPEECH_LABELS[provider]
+  );
+}
 /** Servers that predate OpenRouter report only the first two providers. */
 export const CloudSpeechKeys = Schema.Struct({
   openai: Schema.Boolean,

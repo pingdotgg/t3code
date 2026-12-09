@@ -23282,5 +23282,14 @@
     }
   ],
   "d0f01651e96f01c9": "Wird als Feld „model“ gesendet. Leer lassen, wenn der Endpunkt keines erwartet.",
-  "242717485ad57422": "Gib eine http- oder https-URL ein."
+  "242717485ad57422": "Gib eine http- oder https-URL ein.",
+  "46584a63459697ea": "Custom endpoint",
+  "be36b30ca3c2b6a6": [
+    "Every device connected to ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " sees this name."
+  ]
 }

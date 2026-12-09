@@ -22023,5 +22023,14 @@
     }
   ],
   "d0f01651e96f01c9": "model 필드로 전송됩니다. 엔드포인트가 사용하지 않으면 비워 두세요.",
-  "242717485ad57422": "http 또는 https URL을 입력하세요."
+  "242717485ad57422": "http 또는 https URL을 입력하세요.",
+  "46584a63459697ea": "Custom endpoint",
+  "be36b30ca3c2b6a6": [
+    "Every device connected to ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " sees this name."
+  ]
 }

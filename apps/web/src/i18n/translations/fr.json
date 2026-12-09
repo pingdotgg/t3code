@@ -23318,5 +23318,14 @@
     }
   ],
   "d0f01651e96f01c9": "Envoyé dans le champ model. Laissez vide si le point de terminaison n’en attend pas.",
-  "242717485ad57422": "Saisissez une URL http ou https."
+  "242717485ad57422": "Saisissez une URL http ou https.",
+  "46584a63459697ea": "Custom endpoint",
+  "be36b30ca3c2b6a6": [
+    "Every device connected to ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " sees this name."
+  ]
 }

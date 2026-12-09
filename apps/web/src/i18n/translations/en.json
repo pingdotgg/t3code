@@ -22917,5 +22917,14 @@
     }
   ],
   "d0f01651e96f01c9": "Sent as the model field. Leave blank if the endpoint doesn’t take one.",
-  "242717485ad57422": "Enter an http or https URL."
+  "242717485ad57422": "Enter an http or https URL.",
+  "46584a63459697ea": "Custom endpoint",
+  "be36b30ca3c2b6a6": [
+    "Every device connected to ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " sees this name."
+  ]
 }

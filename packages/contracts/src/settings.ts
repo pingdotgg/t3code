@@ -65,6 +65,7 @@ import {
 import { PullRequestMergeMethod } from "./pullRequest.ts";
 import {
   CloudSpeechCustomModel,
+  CloudSpeechCustomName,
   CloudSpeechCustomBaseUrl,
   CloudSpeechModelId,
   SpeechAcceleration,
@@ -1506,6 +1507,8 @@ export const ServerSettings = Schema.Struct({
   cloudSpeechCustomModel: CloudSpeechCustomModel.pipe(
     Schema.withDecodingDefault(Effect.succeed("")),
   ),
+  /** Shown to every client in place of "Custom endpoint"; empty uses that label. */
+  cloudSpeechCustomName: CloudSpeechCustomName.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   speechModelId: Schema.String.pipe(
     Schema.withDecodingDefault(Effect.succeed("handy-computer/parakeet-unified-en-0.6b-gguf")),
   ),
@@ -2246,6 +2249,7 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   cloudSpeechCustomBaseUrl: Schema.optionalKey(CloudSpeechCustomBaseUrl),
   cloudSpeechCustomModel: Schema.optionalKey(CloudSpeechCustomModel),
+  cloudSpeechCustomName: Schema.optionalKey(CloudSpeechCustomName),
   speechModelId: Schema.optionalKey(Schema.String),
   speechAcceleration: Schema.optionalKey(SpeechAcceleration),
   speechModelUnloadTimeout: Schema.optionalKey(SpeechModelUnloadTimeout),
