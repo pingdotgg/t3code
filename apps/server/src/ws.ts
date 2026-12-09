@@ -221,7 +221,10 @@ import { dedupeSnapshotBodies } from "@t3tools/shared/orchestrationV2DedupedBodi
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
-import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
+import {
+  CHECKOUT_REFUSAL,
+  userFacingDispatchErrorMessage,
+} from "./orchestration-v2/UserFacingErrors.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
@@ -2730,6 +2733,12 @@ export const layerWsRpc = (
                       ...(cause._tag === "OrchestratorCommandPreviouslyRejectedError" ||
                       cause._tag === "OrchestratorCommandRejectedError"
                         ? { rejected: true as const }
+                        : {}),
+                      ...((cause._tag === "OrchestratorCommandPreviouslyRejectedError" &&
+                        cause.detail === CHECKOUT_REFUSAL) ||
+                      (cause._tag === "OrchestratorCommandRejectedError" &&
+                        cause.cause === CHECKOUT_REFUSAL)
+                        ? { reason: "checkout" as const }
                         : {}),
                       message: detail ?? "Failed to dispatch orchestration V2 command",
                       ...(detail === undefined ? {} : { detail }),

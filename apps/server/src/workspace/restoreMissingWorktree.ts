@@ -1,6 +1,7 @@
 import {
   ThreadId,
   type OrchestrationV2LinkOrigin,
+  type OrchestrationV2Run,
   type Project,
   type ProjectId,
   type TerminalCwdNotFoundError,
@@ -388,6 +389,11 @@ type RestoreError =
 export class ThreadWorktreeRestore extends Context.Service<
   ThreadWorktreeRestore,
   {
+    /** A queued reply must not recreate or switch a checkout to make it match. */
+    readonly matchesCheckout: (
+      thread: WorktreeThread,
+      expected: NonNullable<OrchestrationV2Run["expectedCheckout"]>,
+    ) => Effect.Effect<boolean>;
     readonly restore: (thread: WorktreeThread) => Effect.Effect<void, RestoreError>;
     /** `restore` for a caller already holding the worktree's workspace lease. */
     readonly restoreLeased: (thread: WorktreeThread) => Effect.Effect<void, RestoreError>;
@@ -417,6 +423,7 @@ export const layerThreadWorktreeRestore = Layer.effect(
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const projects = yield* ProjectService.ProjectService;
+    const git = yield* GitWorkflowService.GitWorkflowService;
     const { stateDir } = yield* ServerConfig.ServerConfig;
     const restore = yield* makeRestoreMissingWorktree;
     // Sends and terminals restore before dispatch, so turn start finds the checkout present and
@@ -458,6 +465,30 @@ export const layerThreadWorktreeRestore = Layer.effect(
       Effect.uninterruptible,
     );
     return {
+      matchesCheckout: Effect.fn("ThreadWorktreeRestore.matchesCheckout")(
+        function* (
+          thread: WorktreeThread,
+          expected: NonNullable<OrchestrationV2Run["expectedCheckout"]>,
+        ) {
+          if (
+            thread.projectId !== expected.projectId ||
+            thread.worktreePath !== expected.worktreePath ||
+            thread.branch !== expected.branch
+          )
+            return false;
+          const project = yield* projects.getById(thread.projectId);
+          if (Option.isNone(project)) return false;
+          const directory = thread.worktreePath ?? project.value.workspaceRoot;
+          if (
+            directory !== expected.directory ||
+            (yield* fileSystem.stat(directory)).type !== "Directory"
+          ) {
+            return false;
+          }
+          return (yield* git.currentBranch(directory)) === expected.branch;
+        },
+        Effect.orElseSucceed(() => false),
+      ),
       restore: Effect.fn("ThreadWorktreeRestore.restore")((thread: WorktreeThread) =>
         thread.worktreePath === null
           ? restoreLeased(thread)

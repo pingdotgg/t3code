@@ -99,6 +99,7 @@ struct OfflineSend: Codable, Equatable, Sendable {
                             selection: choice, attachments: attachments)
         var command = turn.dispatch(threadID: thread.id, delivery: .queue, freshContext: message.freshContext)
         command["expectedThread"] = [
+            "directory": .string(directory),
             "projectId": .string(thread.projectId), "branch": thread.branch.map(JSON.string) ?? .null,
             "worktreePath": thread.worktreePath.map(JSON.string) ?? .null,
             "runtimeMode": .string(thread.runtimeMode), "interactionMode": .string(thread.interactionMode),
@@ -270,7 +271,8 @@ extension WorkspaceController {
             } catch let error as RPCError where error.detail["rejected"] == true &&
                 error.detail["commandId"].string == reply.attempt.messageID &&
                 error.detail["commandType"] == "message.dispatch" {
-                ComposerViewController.transition(reply, to: .rejected)
+                let reason: OfflineSend.PauseReason? = error.detail["reason"] == "checkout" ? .checkout : nil
+                ComposerViewController.transition(reply, to: .rejected(reason))
                 return
             }
             ComposerViewController.transition(reply, to: .sent)

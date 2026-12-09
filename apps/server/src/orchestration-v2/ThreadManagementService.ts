@@ -811,16 +811,6 @@ const make = Effect.gen(function* () {
                 }),
               ),
             );
-      case "message.dispatch":
-        return orchestrator.getThreadRecords(command.threadId, []).pipe(
-          Effect.flatMap((projection) =>
-            assertProviderInstanceEnabled({
-              projectId: projection.thread.projectId,
-              commandId: command.commandId,
-              instanceId: (command.modelSelection ?? projection.thread.modelSelection).instanceId,
-            }),
-          ),
-        );
       case "delegated_task.request":
         return orchestrator.getThreadRecords(command.parentThreadId, []).pipe(
           Effect.flatMap((parent) =>
@@ -852,11 +842,33 @@ const make = Effect.gen(function* () {
     }
   };
 
-  const dispatch: ThreadManagementServiceShape["dispatch"] = (command) =>
-    ensureCommandTranscripts(command).pipe(
-      Effect.andThen(assertDispatchTargetEnabled(command)),
-      Effect.andThen(orchestrator.dispatch(command)),
-    );
+  const dispatch: ThreadManagementServiceShape["dispatch"] = Effect.fn(
+    "ThreadManagementService.dispatch",
+  )(function* (command) {
+    yield* ensureCommandTranscripts(command);
+    if (command.type !== "message.dispatch") {
+      yield* assertDispatchTargetEnabled(command);
+      return yield* orchestrator.dispatch(command);
+    }
+    const { thread } = yield* orchestrator.getThreadRecords(command.threadId, []);
+    yield* assertProviderInstanceEnabled({
+      projectId: thread.projectId,
+      commandId: command.commandId,
+      instanceId: (command.modelSelection ?? thread.modelSelection).instanceId,
+    });
+    const expected = command.expectedThread;
+    if (expected?.directory !== undefined && !(yield* hasReceipt(command.commandId))) {
+      const { projectId, directory, worktreePath, branch } = expected;
+      const checkout = { projectId, directory, worktreePath, branch };
+      if (yield* worktreeRestore.matchesCheckout(thread, checkout)) {
+        return yield* orchestrator.dispatch({
+          ...command,
+          [Orchestrator.verifiedCheckout]: checkout,
+        });
+      }
+    }
+    return yield* orchestrator.dispatch(command);
+  });
 
   const getProjectThreadRecords: ThreadManagementServiceShape["getProjectThreadRecords"] = (
     input,
@@ -2224,6 +2236,7 @@ const make = Effect.gen(function* () {
 });
 
 const layerThreadWorktreeRestoreNoop = Layer.succeed(ThreadWorktreeRestore, {
+  matchesCheckout: Effect.fn("ThreadWorktreeRestore.matchesCheckout")(() => Effect.succeed(false)),
   restore: Effect.fn("ThreadWorktreeRestore.restore")(function () {
     return Effect.void;
   }),

@@ -204,7 +204,8 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
 
     enum DeliveryState: Equatable {
         case review(OfflineSend.PauseReason?)
-        case sending, checking, sent, unconfirmed, retry, rejected
+        case sending, checking, sent, unconfirmed, retry
+        case rejected(OfflineSend.PauseReason?)
     }
 
     // Keep the message and its ID together on disk until the host confirms receipt.
@@ -217,8 +218,10 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
     static func transition(_ reply: OfflineSend, to state: DeliveryState, created: ThreadSummary? = nil) -> Bool {
         let key = reply.key
         let attempt = reply.attempt
-        if state == .sent || state == .unconfirmed || state == .retry || state == .rejected {
+        switch state {
+        case .sent, .unconfirmed, .retry, .rejected:
             guard delivering.remove(attempt.messageID) != nil else { return false }
+        case .review, .sending, .checking: break
         }
         guard var value = ComposerDrafts.readIfValid(key), value.queue.first == reply else { return false }
         switch state {
@@ -231,14 +234,18 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
             value.pendingSend = attempt
         case .checking:
             guard value.pendingSend == attempt, delivering.insert(attempt.messageID).inserted else { return false }
-        case .unconfirmed, .retry, .rejected, .sent:
+        case .retry, .rejected:
             guard value.pendingSend == attempt else { return false }
-            if state == .retry || state == .rejected {
-                value.pendingSend = nil
-                value.queue[0].paused = true
-                // Only a definitive refusal consumes the ID. A lost response must reuse it.
-                if state == .rejected { value.queue[0].attempt.messageID = UUID().uuidString }
-            } else if state == .sent {
+            value.pendingSend = nil
+            value.queue[0].paused = true
+            // Only a definitive refusal consumes the ID. A lost response must reuse it.
+            if case .rejected(let reason) = state {
+                value.queue[0].attempt.messageID = UUID().uuidString
+                value.queue[0].pauseReason = reason
+            }
+        case .unconfirmed, .sent:
+            guard value.pendingSend == attempt else { return false }
+            if state == .sent {
                 guard (reply.launchDraft == nil && created == nil) ||
                     (reply.launchDraft != nil && created?.id == attempt.threadID && created?.projectId == reply.projectID &&
                      value.workspace == attempt.workspace && value.reviewOrigin == nil) else { return false }

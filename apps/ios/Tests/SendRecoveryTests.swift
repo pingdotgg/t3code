@@ -94,10 +94,11 @@ final class SendRecoveryTests: XCTestCase {
         draft.queue[0].paused = false
         ComposerDrafts.save(draft, for: reply.key)
         XCTAssertTrue(ComposerViewController.transition(reply, to: .sending))
-        XCTAssertTrue(ComposerViewController.transition(reply, to: .rejected))
+        XCTAssertTrue(ComposerViewController.transition(reply, to: .rejected(.checkout)))
         let saved = ComposerDrafts.read(reply.key)
         reply = try XCTUnwrap(saved.queue.first)
         XCTAssertTrue(reply.paused)
+        XCTAssertEqual(reply.pauseReason, .checkout)
         XCTAssertNotEqual(reply.attempt.messageID, attempt.messageID)
         XCTAssertEqual(reply.attempt.message, message)
         XCTAssertEqual(saved.text, draft.text)

@@ -137,6 +137,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadTriagePrecondition: Schema.optionalKey(Schema.Boolean),
   /** Checks the saved destination and modes under the thread lock on message.dispatch. */
   messageDispatchPrecondition: Schema.optionalKey(Schema.Boolean),
+  /** Checks expectedThread.directory and the live Git branch at dispatch and turn start. */
+  messageCheckoutPrecondition: Schema.optionalKey(Schema.Boolean),
   /** Checks a selected root checkout's expectedBranch before a launch. */
   rootBranchPrecondition: Schema.optionalKey(Schema.Boolean),
   /** Serves `orchestration.forceStopThread`; hide Force stop where it is absent. */

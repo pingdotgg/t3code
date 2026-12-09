@@ -107,7 +107,8 @@ struct ProviderCatalog: Equatable, Sendable {
         maxFileUploadBytes = capabilities["fileAttachments"]["maxUploadBytes"].int
         supportsTriage = capabilities["triage"].bool == true
         supportsGuardedTriage = capabilities["threadTriagePrecondition"].bool == true
-        supportsGuardedReplies = capabilities["messageDispatchPrecondition"].bool == true
+        supportsGuardedReplies = capabilities["messageDispatchPrecondition"].bool == true &&
+            capabilities["messageCheckoutPrecondition"].bool == true
         supportsRootBranchCheck = capabilities["rootBranchPrecondition"].bool == true
         supportsProjectFromScratch = capabilities["threadProjectFromScratch"].bool == true
         supportsForceStop = capabilities["threadForceStop"].bool == true

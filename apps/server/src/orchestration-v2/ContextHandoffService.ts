@@ -27,7 +27,7 @@ import {
 } from "@t3tools/provider-core/server/handoffBudget";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
-import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
+import { isUnsentCheckoutReply, turnItemsSinceContextBoundary } from "./contextBoundary.ts";
 import type { ProjectionStoreV2Shape, ProviderSwitchHistoryItem } from "./ProjectionStore.ts";
 
 export class ContextHandoffPrepareError extends Schema.TaggedError<ContextHandoffPrepareError>()(
@@ -145,7 +145,8 @@ export function visibleConversationItems(
     attempts: projection.attempts,
     items,
   });
-  return items.filter(visible);
+  const unsent = new Set(projection.runs.filter(isUnsentCheckoutReply).map((run) => run.id));
+  return items.filter((item) => visible(item) && (item.runId === null || !unsent.has(item.runId)));
 }
 
 type ForkHistorySource = Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "attempts">;
@@ -546,7 +547,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
               }),
           ),
         );
-      const runStatuses = new Map(input.runs?.map((run) => [run.id, run.status]));
+      const runs = new Map(input.runs?.map((run) => [run.id, run]));
       const coverage = handoffCoverage({
         ...input,
         threadId: input.sourceThreadId ?? input.threadId,
@@ -554,13 +555,15 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
       const selected = selectHistory({
         messages: input.items.flatMap((item) => {
           if ("skipped" in item) return [];
+          const run = item.runId === null ? undefined : runs.get(item.runId);
+          if (run && isUnsentCheckoutReply(run)) return [];
           const message = historicalMessage(limitCommandOutput(item));
           return message === null
             ? []
             : [
                 {
                   ...message,
-                  ...(item.runId === null ? {} : { runStatus: runStatuses.get(item.runId) }),
+                  ...(item.runId === null ? {} : { runStatus: run?.status }),
                 },
               ];
         }),

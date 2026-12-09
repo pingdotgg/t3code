@@ -952,6 +952,15 @@ export const OrchestrationV2Run = Schema.Struct({
   ),
   delegatedCompletion: Schema.optional(OrchestrationV2DelegatedCompletionCohort),
   workspacePreparation: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
+  /** An offline reply can wait in the host queue across a checkout change or restart. */
+  expectedCheckout: Schema.optional(
+    Schema.Struct({
+      projectId: ProjectId,
+      directory: TrimmedNonEmptyString,
+      branch: OrchestrationV2AppThread.fields.branch,
+      worktreePath: OrchestrationV2AppThread.fields.worktreePath,
+    }),
+  ),
   /** Starts a new provider conversation; earlier runs stay visible but never reach the provider. */
   freshContext: Schema.optional(Schema.Boolean),
   /** The JSON Schema of the result this run was asked to return as data. */
@@ -3989,6 +3998,7 @@ export const OrchestrationV2Command = Schema.Union([
     expectedThread: Schema.optional(
       Schema.Struct({
         projectId: ProjectId,
+        directory: Schema.optional(TrimmedNonEmptyString),
         branch: OrchestrationV2AppThread.fields.branch,
         worktreePath: OrchestrationV2AppThread.fields.worktreePath,
         runtimeMode: RuntimeMode,
@@ -5048,6 +5058,7 @@ export class OrchestrationV2DispatchCommandError extends Schema.TaggedError<Orch
     commandType: Schema.String,
     /** The host recorded a refusal for this command id. Retrying it cannot commit. */
     rejected: Schema.optionalKey(Schema.Literal(true)),
+    reason: Schema.optionalKey(Schema.Literal("checkout")),
     message: Schema.String,
     detail: Schema.optional(Schema.String),
     cause: Schema.optional(Schema.Defect()),

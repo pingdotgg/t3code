@@ -2,6 +2,10 @@ import { PROVIDER_DISPLAY_NAMES, type ProviderDriverKind } from "@t3tools/contra
 import * as Predicate from "effect/Predicate";
 import * as SqlError from "effect/sql/SqlError";
 
+// A replay reads the same refusal from the receipt's error text.
+export const CHECKOUT_REFUSAL =
+  "Check the original folder and branch before you send this reply again.";
+
 const GENERIC_ERROR_PREFIXES = [
   "Failed to dispatch orchestration V2 command",
   "Failed to dispatch orchestration command ",

@@ -262,6 +262,7 @@ export const make = Effect.gen(function* () {
       threadSnooze: true,
       threadTriagePrecondition: true,
       messageDispatchPrecondition: true,
+      messageCheckoutPrecondition: true,
       rootBranchPrecondition: true,
       threadForceStop: true,
       hostPressure: true,

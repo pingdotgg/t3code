@@ -97,6 +97,7 @@ import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCi
 import { modelSwitchSince } from "./modelSwitch.ts";
 import {
   contextBoundaryOrdinal,
+  isUnsentCheckoutReply,
   isScheduledFreshRun,
   scheduledRunTaskId,
   turnItemsSinceContextBoundary,
@@ -104,7 +105,7 @@ import {
 import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
 import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullRequestWatch.ts";
 import { outputRequestProblem } from "./runOutput.ts";
-import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
+import { CHECKOUT_REFUSAL, userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { withoutParentSpan } from "../serverActivation.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
@@ -439,8 +440,15 @@ export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> & {
   readonly allowAlreadySettled?: true;
 };
+// Only the host's preflight can set this. Git runs before the thread lock, while
+// the decision below owns receipt replay and the check against current thread state.
+export const verifiedCheckout = Symbol("verifiedCheckout");
+type DispatchMessage = Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }> & {
+  readonly [verifiedCheckout]?: OrchestrationV2Run["expectedCheckout"];
+};
 type DispatchCommand =
-  | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" }>
+  | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" | "message.dispatch" }>
+  | DispatchMessage
   | RunInterruptCommand;
 
 export interface OrchestratorV2DispatchResult {
@@ -1768,6 +1776,7 @@ function rootProviderThreadsForProvider(
 }
 
 function isHandoffSourceRun(run: OrchestrationV2Run): boolean {
+  if (isUnsentCheckoutReply(run)) return false;
   return (
     run.status === "completed" ||
     run.status === "failed" ||
@@ -7868,7 +7877,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
-    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    command: DispatchMessage,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
@@ -7905,11 +7914,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // The thread lock serializes these checks with changes from other clients. New
     // output alone must not prevent a second queued message from reaching a busy run.
     const expected = command.expectedThread;
-    if (
+    const checkout = command[verifiedCheckout];
+    const checkoutChanged =
       expected !== undefined &&
       (expected.projectId !== projection.thread.projectId ||
         expected.branch !== projection.thread.branch ||
         expected.worktreePath !== projection.thread.worktreePath ||
+        (expected.directory !== undefined && checkout === undefined));
+    if (
+      expected !== undefined &&
+      (checkoutChanged ||
         expected.runtimeMode !== projection.thread.runtimeMode ||
         expected.interactionMode !== projection.thread.interactionMode ||
         !modelSelectionsEqual(expected.modelSelection, projection.thread.modelSelection) ||
@@ -7920,7 +7934,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* new OrchestratorCommandRejectedError({
         commandId: command.commandId,
         commandType: command.type,
-        cause: "The thread changed before this message could be sent.",
+        cause:
+          checkoutChanged && expected.directory !== undefined
+            ? CHECKOUT_REFUSAL
+            : "The thread changed before this message could be sent.",
       });
     }
     if (command.steerFollowUpOfRunId !== undefined) {
@@ -8341,9 +8358,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: schemaProblem,
       });
     }
-    const output = outputSchema === undefined ? {} : { outputSchema };
+    const runOptions = {
+      ...(outputSchema === undefined ? {} : { outputSchema }),
+      ...(checkout === undefined ? {} : { expectedCheckout: checkout }),
+    };
     if (
-      (freshContext || command.outputSchema !== undefined) &&
+      (freshContext || command.outputSchema !== undefined || checkout !== undefined) &&
       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
     ) {
       dispatchMode = { type: "queue_after_active" };
@@ -8953,7 +8973,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
         ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
         ...(freshContext ? { freshContext: true } : {}),
-        ...output,
+        ...runOptions,
       };
       const attempt: OrchestrationV2RunAttempt = {
         id: attemptId,
@@ -9384,7 +9404,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
         ...wakeWorkStartedAt(projection, command),
         ...(freshContext ? { freshContext: true } : {}),
-        ...output,
+        ...runOptions,
       };
       const attempt: OrchestrationV2RunAttempt = {
         id: attemptId,
@@ -10237,7 +10257,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
       ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
       ...wakeWorkStartedAt(projection, command),
-      ...output,
+      ...runOptions,
     };
     const attempt: OrchestrationV2RunAttempt = {
       id: attemptId,
@@ -13240,6 +13260,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     // Skipping compaction starts the message as its own turn; steering would join the current one.
+    if (queuedRun.expectedCheckout !== undefined) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "This reply needs a separate turn to check the folder and branch.",
+      });
+    }
     if (queuedRun.freshContext === true) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,

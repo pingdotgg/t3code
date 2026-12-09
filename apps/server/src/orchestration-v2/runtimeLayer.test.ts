@@ -80,6 +80,7 @@ import * as ModelManifest from "../provider/ModelManifest.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
@@ -96,7 +97,7 @@ import * as PullRequestWatchReactor from "./PullRequestWatchReactor.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
-import { layerNoTaskFolders } from "./ProviderTurnStartService.testkit.ts";
+import { layerNoTaskFolders, layerRealGit } from "./ProviderTurnStartService.testkit.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 import { shellStreamItemFromThreadShell } from "./ShellStream.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
@@ -1146,7 +1147,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
   );
 });
 
-const layerSharedApplicationDataPlaneTest = Layer.mergeAll(
+const layerSharedApplicationDataPlane = Layer.mergeAll(
   layerProjectionReplayTest,
   RuntimeLayer.layer.pipe(Layer.provide(RuntimeLayer.layerProjectService)),
   RuntimeLayer.layerProjectService,
@@ -1185,8 +1186,10 @@ const layerSharedApplicationDataPlaneTest = Layer.mergeAll(
   Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
-  Layer.provide(ServerSettings.layerTest()),
   Layer.provide(layerTestProviderInstanceRegistry),
+);
+const layerSharedApplicationDataPlaneTest = layerSharedApplicationDataPlane.pipe(
+  Layer.provide(ServerSettings.layerTest()),
   Layer.provide(layerGitWorkflowTest),
   Layer.provide(layerPlatformTest),
 );
@@ -10776,6 +10779,124 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
     }),
   );
 });
+
+it.effect(
+  "an offline reply checks the live Git branch at dispatch and again when the queue starts",
+  () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const events = yield* EventSink.EventSinkV2;
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      const git = (...args: string[]) =>
+        driver.execute({ operation: "test.offlineReply", cwd: directory, args });
+      yield* git("init", "-b", "other");
+      const projectId = ProjectId.make("offline-project");
+      const threadId = ThreadId.make("offline-thread");
+      const target = {
+        projectId,
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: "main",
+        worktreePath: null,
+      } as const;
+      yield* projects.create({
+        commandId: CommandId.make("offline-project"),
+        projectId,
+        title: "Local",
+        workspaceRoot: directory,
+      });
+      yield* threads.dispatch({
+        ...target,
+        type: "thread.create",
+        threadId,
+        commandId: CommandId.make("offline-thread"),
+        title: "Main",
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const send = (id: string, guarded = true, instanceId = modelSelection.instanceId) =>
+        threads.dispatch({
+          type: "message.dispatch",
+          threadId,
+          commandId: CommandId.make(id),
+          messageId: MessageId.make(id),
+          text: id,
+          attachments: [],
+          createdBy: "user",
+          creationSource: "mobile",
+          dispatchMode: { type: "queue_after_active" },
+          modelSelection: { ...modelSelection, instanceId },
+          ...(guarded ? { expectedThread: { ...target, directory } } : {}),
+        });
+      const refusal = yield* send("rejected").pipe(Effect.flip);
+      assert.equal(refusal._tag, "OrchestratorCommandRejectedError");
+      assert.isEmpty((yield* threads.getThreadProjection(threadId)).runs);
+      yield* git("switch", "--orphan", "main");
+      const replay = yield* send("rejected").pipe(Effect.flip);
+      assert.equal(replay._tag, "OrchestratorCommandPreviouslyRejectedError");
+      yield* send("active", false);
+      yield* send("queued");
+      const [active, queued] = (yield* threads.getThreadProjection(threadId)).runs;
+      assert.isDefined(active);
+      assert.isDefined(queued);
+      assert.equal(queued.status, "queued");
+      yield* git("switch", "--orphan", "other");
+      assert.isTrue((yield* send("queued")).replayed);
+      const now = yield* DateTime.now;
+      yield* events.write({
+        events: [
+          {
+            id: EventId.make("active-done"),
+            type: "run.updated",
+            threadId,
+            runId: active.id,
+            occurredAt: now,
+            payload: { ...active, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      yield* orchestrator.resumeQueuedRuns;
+      yield* worker.drain();
+      const after = yield* threads.getThreadProjection(threadId);
+      assert.equal(after.runs.at(-1)?.status, "failed");
+      assert.isEmpty(after.providerTurns);
+      const error = after.turnItems.find(
+        (item) => item.type === "error" && item.runId === queued.id,
+      );
+      assert.equal(error?.type === "error" && error.failure.code, "checkout_changed");
+      yield* git("switch", "--orphan", "main");
+      yield* send("next", true, alternateInstanceId);
+      const switched = yield* threads.getThreadProjection(threadId);
+      const history = switched.contextHandoffs.at(-1)?.history?.messages;
+      assert.deepEqual(
+        history?.map((message) => message.text),
+        ["active"],
+      );
+      yield* git("switch", "--orphan", "other");
+      yield* worker.drain();
+      const last = (yield* threads.getThreadProjection(threadId)).runs.at(-1);
+      assert.equal(last?.status, "failed");
+      assert.isNull(last?.startedAt);
+    }).pipe(
+      Effect.provide(
+        layerSharedApplicationDataPlane.pipe(
+          Layer.provide(
+            ServerSettings.layerTest({
+              providerInstances: { [alternateInstanceId]: { driver: "codex", enabled: true } },
+            }),
+          ),
+          Layer.provide(layerNoTaskFolders),
+          Layer.provide(layerPlatformTest),
+          Layer.provideMerge(layerRealGit),
+        ),
+      ),
+    ),
+);
 
 it.layer(layerSharedApplicationDataPlaneTest)("pending provider interruption", (it) => {
   it.effect("interrupts a pending provider start without launching provider work", () =>
