@@ -77,6 +77,8 @@ import * as T3ChatAccounts from "./t3chat/T3ChatAccounts.ts";
 import * as MobileRegistrations from "./agentActivity/MobileRegistrations.ts";
 import * as HookForwarder from "./hooks/HookForwarder.ts";
 import * as ManagedTunnelBinding from "./environments/ManagedTunnelBinding.ts";
+import * as AnalyticsTokenBinding from "./databaseHealth/AnalyticsTokenBinding.ts";
+import * as DatabaseHealth from "./databaseHealth/DatabaseHealth.ts";
 import * as AccountDeletion from "./accounts/AccountDeletion.ts";
 import * as AccountEmails from "./accounts/AccountEmails.ts";
 import * as HeldHooks from "./hooks/HeldHooks.ts";
@@ -192,13 +194,30 @@ export const layer = Api.make(
 
     const cloudMintPrivateKey = yield* cloudMintKeyPair.privateKey;
     const cloudMintPublicKey = yield* cloudMintKeyPair.publicKey;
-    const hyperdrive = yield* Cloudflare.Hyperdrive.Connect(yield* RelayDb.RelayHyperdrive);
+    const relayHyperdrive = yield* RelayDb.RelayHyperdrive;
+    const hyperdrive = yield* Cloudflare.Hyperdrive.Connect(relayHyperdrive);
     // Named statements collide behind Hyperdrive transaction pooling (Effect-TS/effect#8320); use unnamed statements.
     const db = yield* Drizzle.Postgres(hyperdrive.connectionString, {
       client: { prepare: false },
     });
 
     const managedEndpointTunnelBinding = yield* ManagedTunnelBinding.ManagedTunnel();
+    const analyticsToken = yield* AnalyticsTokenBinding.AnalyticsToken();
+    const hyperdriveId = yield* relayHyperdrive.hyperdriveId;
+    const { database: planetscaleDatabase, branch: planetscaleBranch } =
+      yield* RelayDb.PlanetscaleDatabase;
+    const planetscaleOrganization = yield* planetscaleDatabase.organization;
+    const planetscaleDatabaseName = yield* planetscaleDatabase.name;
+    const planetscaleBranchName = planetscaleBranch
+      ? yield* planetscaleBranch.name
+      : yield* planetscaleDatabase.defaultBranch;
+    // A read-only service token; stages without one skip the CPU reading.
+    const planetscaleMetricsTokenId = yield* Config.option(
+      Config.String("PLANETSCALE_METRICS_TOKEN_ID"),
+    );
+    const planetscaleMetricsToken = yield* Config.option(
+      Config.Redacted("PLANETSCALE_METRICS_TOKEN"),
+    );
     // Keep Worker custom-domain reconciliation ordered after API zone provisioning.
     yield* yield* relayApiZone.zoneId;
     const managedEndpointDnsBinding = yield* Cloudflare.DNS.ReadWriteDns(managedEndpointZone);
@@ -617,6 +636,26 @@ export const layer = Api.make(
                 : Effect.logWarning("Failed to clean up inactive managed tunnels", { cause }),
             ),
           ),
+          Effect.gen(function* () {
+            const planetscale =
+              Option.isSome(planetscaleMetricsTokenId) && Option.isSome(planetscaleMetricsToken)
+                ? {
+                    organization: yield* planetscaleOrganization,
+                    database: yield* planetscaleDatabaseName,
+                    branch: yield* planetscaleBranchName,
+                    tokenId: planetscaleMetricsTokenId.value,
+                    token: planetscaleMetricsToken.value,
+                  }
+                : undefined;
+            yield* DatabaseHealth.sample({
+              planetscale,
+              hyperdrive: Effect.all({
+                accountId: analyticsToken.accountId,
+                apiToken: analyticsToken.value,
+                configId: hyperdriveId,
+              }),
+            });
+          }).pipe(Effect.provideService(Alchemy.RuntimeContext, alchemyRuntimeContext)),
           AgentActivityPublisher.AgentActivityPublisher.pipe(
             Effect.flatMap((publisher) => publisher.endIdleLiveActivities),
             Effect.catchCause((cause) =>
@@ -626,7 +665,7 @@ export const layer = Api.make(
             ),
           ),
         ],
-        { concurrency: 4, discard: true },
+        { concurrency: 5, discard: true },
       ).pipe(
         Effect.withSpan("relay.cron.prune_expired_state"),
         Observability.withSchemaErrorSpanAttributes,
@@ -665,6 +704,7 @@ export const layer = Api.make(
         Layer.provideMerge(Cloudflare.Queues.WriteQueueBinding),
         Layer.provideMerge(Cloudflare.Queues.EventSourceLive),
         Layer.provideMerge(ManagedTunnelBinding.ManagedTunnelBinding),
+        Layer.provideMerge(AnalyticsTokenBinding.AnalyticsTokenBinding),
         Layer.provideMerge(Cloudflare.DNS.ReadWriteDnsHttp),
         Layer.provideMerge(Cloudflare.Workers.RateLimitBinding),
         Layer.provideMerge(Cloudflare.R2.ReadBucketBinding),
