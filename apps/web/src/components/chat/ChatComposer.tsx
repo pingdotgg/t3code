@@ -2238,6 +2238,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (attachmentChanges.filesToRestore.length > 0) {
       addComposerDraftFiles(attachmentDraftTarget, attachmentChanges.filesToRestore);
     }
+    for (const imageId of attachmentChanges.imageIdsToRemove) {
+      removeComposerImageFromDraft(imageId);
+    }
+    if (attachmentChanges.imagesToRestore.length > 0) {
+      // Removal revokes the retained image's blob preview URL, so a restore mints a new one.
+      addComposerDraftImages(
+        attachmentDraftTarget,
+        attachmentChanges.imagesToRestore.map((image) => ({
+          ...image,
+          previewUrl: URL.createObjectURL(image.file),
+        })),
+      );
+    }
     for (const attachmentId of attachmentChanges.queuedAttachmentIdsToRemove) {
       onRemoveEditingQueuedAttachment(attachmentId);
     }
