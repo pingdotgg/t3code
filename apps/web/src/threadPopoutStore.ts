@@ -276,10 +276,16 @@ export async function openThreadPopout(threadRef: ScopedThreadRef): Promise<bool
     // it shows it, and the composer's editor is destroyed when its first render is not shown at
     // once.
     const ready = await Promise.race([
-      Promise.all([import("./components/ChatView"), stylesLoaded(child.document)]),
+      Promise.all([
+        import("./components/ChatView"),
+        import("./pierre-icons"),
+        stylesLoaded(child.document),
+      ]),
       closed,
     ]);
     if (ready === "closed" || cancelled || child.closed) return true;
+    // The chat's file icons point at a sprite, which they find only in their own document.
+    ready[1].ensurePierreIconSprite(child.document);
     const popout: ThreadPopout = {
       key,
       name,
