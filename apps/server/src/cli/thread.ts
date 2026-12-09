@@ -67,6 +67,17 @@ export class ThreadServerNotRunningError extends Schema.TaggedError<ThreadServer
   }
 }
 
+/** The CLI signs in by writing a short-lived session into this directory's database. */
+export class ThreadStateNotWritableError extends Schema.TaggedError<ThreadStateNotWritableError>()(
+  "ThreadStateNotWritableError",
+  { stateDir: Schema.String },
+) {
+  override readonly [Runtime.errorReported] = false;
+  override get message(): string {
+    return `This command needs write access to ${this.stateDir}, where it signs in to the running T3 Code server. In a sandbox with a read-only home, ask for approval to run it outside the sandbox.`;
+  }
+}
+
 export class ThreadServerUnreachableError extends Schema.TaggedError<ThreadServerUnreachableError>()(
   "ThreadServerUnreachableError",
   { origin: Schema.String, cause: Schema.Defect() },
@@ -144,6 +155,7 @@ export class ThreadRunEndedError extends Schema.TaggedError<ThreadRunEndedError>
 
 const ThreadCliError = Schema.Union([
   ThreadServerNotRunningError,
+  ThreadStateNotWritableError,
   ThreadServerUnreachableError,
   ThreadToolFailedError,
   ThreadToolMissingError,
@@ -262,6 +274,10 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
   const logLevel = yield* GlobalFlag.LogLevel;
   const config = yield* resolveCliAuthConfig(flags, logLevel, { quietLogs: flags.json });
   const minimumLogLevel = flags.json ? "Error" : config.logLevel;
+  const fileSystem = yield* FileSystem.FileSystem;
+  yield* fileSystem
+    .access(config.stateDir, { writable: true })
+    .pipe(Effect.mapError(() => new ThreadStateNotWritableError({ stateDir: config.stateDir })));
   return yield* Effect.gen(function* () {
     const runtimeState = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
     if (Option.isNone(runtimeState)) {

@@ -15,6 +15,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
@@ -149,6 +150,63 @@ it.effect("list includes delegated threads across pages and still leaves out sub
       ),
     ),
   ),
+);
+
+it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  "list says it needs write access when the T3 home is read-only instead of failing on the database",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-readonly-" });
+      const stateDir = path.join(baseDir, "userdata");
+      const list = Command.runWith(threadCommand, { version: "0.0.0" })([
+        "list",
+        "--json",
+        "--base-dir",
+        baseDir,
+      ]);
+      yield* list.pipe(Effect.ignore);
+      yield* persistServerRuntimeState({
+        path: path.join(stateDir, "server-runtime.json"),
+        state: yield* makePersistedServerRuntimeState({
+          config: { host: "127.0.0.1", devUrl: undefined },
+          port: 3_773,
+        }),
+      });
+      yield* Effect.acquireRelease(fs.chmod(stateDir, 0o500), () =>
+        fs.chmod(stateDir, 0o700).pipe(Effect.orDie),
+      );
+
+      // A read-only mount refuses chmod, so startup cannot make the directory writable again.
+      const error = yield* Effect.flip(
+        list.pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            chmod: (path) =>
+              PlatformError.systemError({
+                _tag: "Unknown",
+                module: "FileSystem",
+                method: "chmod",
+                pathOrDescriptor: String(path),
+                description: "EROFS: read-only file system",
+              }),
+          }),
+        ),
+      );
+
+      assert.strictEqual(error._tag, "ThreadStateNotWritableError");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          NetService.layer,
+          ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+        ),
+      ),
+    ),
 );
 
 it.effect(
