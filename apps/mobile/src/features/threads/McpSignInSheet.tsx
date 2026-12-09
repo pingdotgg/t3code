@@ -186,7 +186,9 @@ export function McpSignInSheet(props: {
             fullWidth
           />
         ) : null}
-        {canDismiss && dismissedServers !== undefined && !dismissedServers.includes(server) ? (
+        {canDismiss &&
+        dismissedServers !== undefined &&
+        !dismissedServers.includes(props.target.server) ? (
           <Button
             label={gt`Don't ask again`}
             tone="secondary"
@@ -196,7 +198,9 @@ export function McpSignInSheet(props: {
               setError(null);
               const result = await updateSettings({
                 environmentId: props.environmentId,
-                input: { patch: { dismissedMcpSignIns: [...dismissedServers, server] } },
+                input: {
+                  patch: { dismissedMcpSignIns: [...dismissedServers, props.target.server] },
+                },
               });
               if (closed.current) return;
               setBusy(false);
