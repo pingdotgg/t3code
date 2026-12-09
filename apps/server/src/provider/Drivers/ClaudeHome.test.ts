@@ -7,6 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import {
+  claudeSignedOutMessage,
   makeClaudeCapabilitiesCacheKey,
   makeClaudeContinuationGroupKey,
   makeClaudeEnvironment,
@@ -99,4 +100,27 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
         ).toBe("instance");
       }),
   );
+
+  describe("claudeSignedOutMessage", () => {
+    it("quotes a Windows config dir without doubling its backslashes", () => {
+      const message = claudeSignedOutMessage({
+        configDir: "C:\\Users\\me\\.claude-second",
+        cwd: "C:\\Users\\me\\.t3\\userdata",
+      });
+
+      expect(message).toContain("C:\\Users\\me\\.claude-second");
+      expect(message).not.toContain("\\\\");
+    });
+
+    it("gives one copyable command that sets CLAUDE_CONFIG_DIR and runs claude auth login", () => {
+      const message = claudeSignedOutMessage({
+        configDir: "/home/me/.claude-second",
+        cwd: "/home/me/project",
+      });
+
+      expect(message).toMatch(
+        /`[^`]*CLAUDE_CONFIG_DIR[^`]*\/home\/me\/\.claude-second[^`]*claude auth login[^`]*`/,
+      );
+    });
+  });
 });
