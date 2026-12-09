@@ -7416,6 +7416,128 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect("a queued message the settling turn moved ahead of still runs after it", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const key = "runtime-layer-settle-after-reordered-queue";
+      const projectId = ProjectId.make(`${key}-project`);
+      const threadId = ThreadId.make(`${key}-thread`);
+
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${key}-create`),
+        threadId,
+        projectId,
+        title: "Settle after a reordered queue",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      const send = (
+        name: string,
+        dispatchMode: { readonly type: "start_immediately" | "queue_after_active" },
+      ) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "agent",
+          creationSource: "provider",
+          commandId: CommandId.make(`${key}-${name}`),
+          threadId,
+          messageId: MessageId.make(`${key}-${name}`),
+          text: name,
+          attachments: [],
+          modelSelection,
+          dispatchMode,
+        });
+      yield* send("active", { type: "start_immediately" });
+      yield* send("first", { type: "queue_after_active" });
+      yield* send("second", { type: "queue_after_active" });
+      const runFor = (name: string) =>
+        orchestrator.getThreadProjection(threadId).pipe(
+          Effect.map((projection) =>
+            projection.runs.find((run) => run.userMessageId === MessageId.make(`${key}-${name}`)),
+          ),
+          Effect.flatMap((run) =>
+            run === undefined ? Effect.die(new Error(`Run ${name} missing.`)) : Effect.succeed(run),
+          ),
+        );
+      const first = yield* runFor("first");
+      const second = yield* runFor("second");
+      yield* orchestrator.dispatch({
+        type: "queued-run.reorder",
+        commandId: CommandId.make(`${key}-reorder`),
+        threadId,
+        runId: second.id,
+        beforeRunId: first.id,
+      });
+      const complete = (name: string) =>
+        Effect.gen(function* () {
+          const run = yield* runFor(name);
+          const now = yield* DateTime.now;
+          yield* eventSink.write({
+            commandId: CommandId.make(`${key}-completed-${name}`),
+            events: [
+              {
+                id: EventId.make(`${key}-completed-${name}`),
+                type: "run.updated",
+                threadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+              },
+            ],
+          });
+        });
+      yield* complete("active");
+      const promoted = yield* runFor("second");
+      assert.notEqual(promoted.status, "queued");
+      assert.equal((yield* runFor("first")).status, "queued");
+
+      const pendingSettle = yield* threadManagement
+        .settleAfterRun({ projectId, threadId, runId: promoted.id })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      // A finished turn holds the queue until its checkpoint is captured.
+      const { checkpointScopes } = yield* orchestrator.getThreadProjection(threadId);
+      const now = yield* DateTime.now;
+      yield* eventSink.writeWithEffects({
+        commandId: CommandId.make(`${key}-completed-second`),
+        events: [
+          {
+            id: EventId.make(`${key}-completed-second`),
+            type: "run.updated",
+            threadId,
+            runId: promoted.id,
+            occurredAt: now,
+            payload: { ...promoted, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+        effects: [
+          {
+            id: `effect:checkpoint.capture:${promoted.id}`,
+            commandId: CommandId.make(`${key}-capture-second`),
+            threadId,
+            request: {
+              type: "checkpoint.capture",
+              runId: promoted.id,
+              scopeId: checkpointScopes[0]!.id,
+            },
+          },
+        ],
+      });
+      yield* Fiber.join(pendingSettle);
+
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      assert.notEqual(projection.thread.settledOverride, "settled");
+      assert.notEqual(projection.runs.find((run) => run.id === first.id)?.status, "cancelled");
+    }),
+  );
+
   // Settling detaches the provider session, which ends work running inside it.
   it.effect.each([
     { name: "a native subagent", work: "subagent" as const, settles: false },
