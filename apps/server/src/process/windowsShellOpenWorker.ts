@@ -35,6 +35,9 @@ export function runWindowsShellOpenWorker(): void {
     paramsType: [DataType.BigInt, DataType.U32],
     paramsValue: [0n, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE],
   });
+  // The worker needed ELECTRON_RUN_AS_NODE to start; a file manager built on Electron that
+  // inherited it would run as Node and exit, as the launcher's own spawns guard against.
+  delete process.env.ELECTRON_RUN_AS_NODE;
   const ready: WindowsShellOpenReply = { ready: true };
   process.stdout.write(`${JSON.stringify(ready)}\n`);
   NodeReadline.createInterface({ input: process.stdin }).on("line", (line) => {
