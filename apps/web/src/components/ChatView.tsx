@@ -776,11 +776,12 @@ export default function ChatView(props: ChatViewProps) {
   const popoutCitation = useThreadPopoutStore((state) =>
     poppedOut ? state.citations[routeThreadKey] : undefined,
   );
-  const citationHref = poppedOut ? (popoutCitation?.href ?? null) : routeCitationHref;
-  const citationKey = poppedOut ? (popoutCitation?.activation ?? null) : routeCitationKey;
-  const locationCitation =
-    citationHref === null ? null : assistantCitationFromLocation(citationHref);
-  const citationActivation = citationKey ?? citationHref ?? "";
+  const routeCitation =
+    routeCitationHref === null ? null : assistantCitationFromLocation(routeCitationHref);
+  const locationCitation = poppedOut ? (popoutCitation?.citation ?? null) : routeCitation;
+  const citationActivation = poppedOut
+    ? (popoutCitation?.activation ?? "")
+    : (routeCitationKey ?? routeCitationHref ?? "");
   const citationRequest = (
     locationCitation &&
     locationCitation.environmentId === environmentId &&
@@ -1160,7 +1161,11 @@ export default function ChatView(props: ChatViewProps) {
           void navigate({
             to: "/$environmentId/$threadId",
             params: buildThreadRouteParams(
-              resolveThreadOpenRoute(parentSubagentThreadRef, parentSubagentThread),
+              resolveThreadOpenRoute(
+                parentSubagentThreadRef,
+                parentSubagentThread,
+                view !== window,
+              ),
             ),
           });
         },

@@ -37,19 +37,22 @@ export interface SideChatParentPanel {
 }
 
 /**
- * Where opening `threadRef` should route. A side chat shows as a tab of its parent, so this opens
- * that tab and returns the parent; any other thread returns `threadRef`. So does a side chat in
- * its own thread pop-out, which is where it shows, and the side chat of a parent in one: a
- * pop-out hides the tabs that hold another conversation, and the click would show nothing.
+ * Where opening `threadRef` should route. A side chat opens as a tab of its parent and returns the
+ * parent; any other thread returns `threadRef`. So does the side chat of a parent in a thread
+ * pop-out, which shows no such tab, and for a click in a pop-out (`fromPopout`) a side chat in
+ * its own window, which the pop-out's router raises. The main window keeps the parent.
  */
 export function resolveThreadOpenRoute(
   threadRef: ScopedThreadRef,
   thread: Pick<OrchestrationV2ThreadShell, "lineage"> | null,
+  fromPopout: boolean,
 ): ScopedThreadRef {
   const parentThreadId = thread?.lineage.sideChat === true ? thread.lineage.parentThreadId : null;
   if (parentThreadId === null) return threadRef;
   const parentRef = scopeThreadRef(threadRef.environmentId, parentThreadId);
-  if (isThreadPoppedOut(threadRef) || isThreadPoppedOut(parentRef)) return threadRef;
+  if (isThreadPoppedOut(parentRef) || (fromPopout && isThreadPoppedOut(threadRef))) {
+    return threadRef;
+  }
   useRightPanelStore.getState().openThread(parentRef, threadRef.threadId);
   return parentRef;
 }

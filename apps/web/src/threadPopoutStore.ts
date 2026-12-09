@@ -1,5 +1,5 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { AssistantCitation, ScopedThreadRef } from "@t3tools/contracts";
 import { create } from "zustand";
 
 import { isElectron } from "./env";
@@ -39,7 +39,7 @@ export const useThreadPopoutStore = create<{
 }>(() => ({ popouts: [], citations: {}, workingKey: null }));
 
 export interface ThreadPopoutCitation {
-  readonly href: string;
+  readonly citation: AssistantCitation;
   /** Changes on every click, so the same quote can be revealed again. */
   readonly activation: string;
 }

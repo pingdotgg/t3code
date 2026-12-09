@@ -7,10 +7,8 @@ import { type CSSProperties, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { ComposerHandleContext } from "../composerHandleContext";
-import { assistantCitationFromLocation } from "../lib/assistantCitationNavigation";
 import { OwnerWindowContext } from "../lib/ownerWindow";
 import { moveWorkspaceFocus, startWorkspaceFocusIn } from "../lib/workspaceFocus";
-import { randomUUID } from "../lib/utils";
 import { usePanelAnimationSettings } from "../panelAnimations";
 import type { AppRouter } from "../router";
 import {
@@ -30,7 +28,6 @@ import {
   closeAllThreadPopouts,
   closeThreadPopout,
   revealThreadPopout,
-  showThreadPopoutCitation,
   useThreadPopoutStore,
   type ThreadPopout,
 } from "../threadPopoutStore";
@@ -55,13 +52,6 @@ function createPopoutRouter(router: AppRouter): AppRouter {
     if (target === undefined) {
       void window.desktopBridge?.revealWindow();
       return router.navigate(options);
-    }
-    // A quote link names the page of the thread it quotes, so this one is the target's own.
-    if (assistantCitationFromLocation(location.href) !== null) {
-      showThreadPopoutCitation(target.threadRef, {
-        href: location.href,
-        activation: location.state.assistantCitationActivation ?? randomUUID(),
-      });
     }
     revealThreadPopout(target.threadRef);
     return Promise.resolve();
