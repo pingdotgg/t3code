@@ -1,4 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  DRAFT_HERO_PROJECT_SLOT,
+  splitDraftHeroHeading,
+} from "@t3tools/client-runtime/draft-hero-heading";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -48,8 +52,6 @@ import { ProjectCloneBanner } from "./ProjectCloneBanner.tsx";
 import { useDraftGitMenu } from "./useDraftGitMenu.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
-// What RN's heading splits on to underline the project in the middle of its sentence.
-const HEADING_PROJECT_SLOT = "\uE000";
 // The hero sits a third of the way down the space above the composer, like apps/mobile; measured
 // against it, the composer's own top margin adds a little to the third.
 const HERO_RISE = 0.37;
@@ -269,13 +271,9 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     return null;
   };
 
-  const [headingBefore = "", headingAfter = ""] = m(
-    msg`What should we build in ${{ project: HEADING_PROJECT_SLOT }}?`,
-  ).split(HEADING_PROJECT_SLOT);
-  // The sentence breaks before its last word, so that word leads the project's line.
-  const headingBreak = headingBefore.trimEnd().lastIndexOf(" ");
-  const headingFirstLine = headingBreak < 0 ? headingBefore : headingBefore.slice(0, headingBreak);
-  const headingLead = headingBreak < 0 ? "" : headingBefore.slice(headingBreak + 1);
+  const heading = splitDraftHeroHeading(
+    m(msg`What should we build in ${{ project: DRAFT_HERO_PROJECT_SLOT }}?`),
+  );
   const contextProjectLabel = isScratchDraft ? m(msg("No project")) : (projectLabel ?? "");
   const environmentLabel = target?.label ?? m(msg("Environment"));
   const machineIcon = ENVIRONMENT_MACHINE_SYMBOLS[resolveEnvironmentMachineKind(context.config)];
@@ -511,10 +509,10 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         ) : (
           <View layout={{ width: "100%", alignItems: "center", gap: 24 }}>
             <View layout={{ width: "100%", alignItems: "center", gap: 9 }}>
-              <Text {...headingText}>{headingFirstLine}</Text>
+              <Text {...headingText}>{heading.firstLine}</Text>
               <View layout={{ maxWidth: "100%", flexDirection: "row", alignItems: "center" }}>
                 <Text {...headingText} layout={{ flexShrink: 0 }}>
-                  {headingLead}
+                  {heading.lead}
                 </Text>
                 <Pressable
                   onPress={chooseProject}
@@ -526,9 +524,10 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
                   <View layout={{ height: 1 }} style={{ background: theme.muted }} />
                 </Pressable>
                 <Text {...headingText} layout={{ flexShrink: 0 }}>
-                  {headingAfter}
+                  {heading.trail}
                 </Text>
               </View>
+              {heading.lastLine ? <Text {...headingText}>{heading.lastLine}</Text> : null}
             </View>
             {environmentControl}
           </View>
