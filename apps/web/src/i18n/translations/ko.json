@@ -22146,6 +22146,6 @@
   "1d0c0c1419decff5": "고정",
   "aefb74928bd5de6a": "정리",
   "4412f47232ce48f8": "넘기기",
-  "94f50e8b010fc2a3": ["Search ", ["scope"], "s"],
-  "8339fc19b56baaaa": ["Search ", ["scope"], "s…"]
+  "94f50e8b010fc2a3": ["검색: ", ["scope"]],
+  "8339fc19b56baaaa": ["검색: ", ["scope"], "…"]
 }
