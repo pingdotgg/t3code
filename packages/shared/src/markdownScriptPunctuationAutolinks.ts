@@ -152,8 +152,15 @@ function splitAtScriptPunctuation(node: RootContent, source: string) {
     const at = isBareLink(child, source) ? scriptPunctuationIndex(child) : -1;
     const label = child.children[0];
     if (at < 0 || label?.type !== "text") continue;
-    // GFM drops this punctuation from the end of a URL; remarkKeepAutolinkSuffixes restores `_` and `~`.
-    const length = label.value.slice(0, at).replace(/[!"'*,.:;?_~]+$/, "").length;
+    // GFM drops this punctuation, keeping a `)` that closes an earlier `(`, from the end of a URL;
+    // remarkKeepAutolinkSuffixes restores `_` and `~`.
+    const text = label.value.slice(0, at);
+    let length = text.search(/[!"'),*.:;?_~]*$/);
+    let closes = text.slice(0, length).split(")").length - 1;
+    while (text[length] === ")" && closes < text.split("(").length - 1) {
+      length++;
+      closes++;
+    }
     const tail: Text = { type: "text", value: label.value.slice(length) };
     const start = child.position?.start;
     if (child.position && start?.offset !== undefined) {
