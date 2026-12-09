@@ -23246,5 +23246,92 @@
   "56a3cb02e961194c": "Noch keine Subagenten",
   "1108860eb12b1a2c": "Subagenten-, Pull-Request- und Änderungs-Panels proaktiv öffnen",
   "5343a6d5a58c9fee": "Aktive Subagenten und verknüpfte Pull Requests zuerst öffnen. Andernfalls „Änderungen“ bei Bearbeitungen an mindestens 3 Dateien oder 50 Zeilen öffnen.",
-  "03f05e395eb0ecad": "proaktiv automatisch öffnen subagenten agenten diff pull request pr rechter bereich agent abschluss"
+  "03f05e395eb0ecad": "proaktiv automatisch öffnen subagenten agenten diff pull request pr rechter bereich agent abschluss",
+  "34714819462cd455": "Dieser Build enthält keinen Ordner für die Chrome-Erweiterung",
+  "e795d4fe542ffb28": ["Erstelle ihn mit ", ["command"], "."],
+  "9a3cee943866cca5": "Chrome-Erweiterung",
+  "8d251ec6c3a428ae": "Aktualisiere T3 Code auf diesem Computer, damit Agenten dein eigenes Chrome nutzen können.",
+  "62f94a5760e51142": ["Verbunden · Version ", ["version"]],
+  "dd15795345ed49e4": "Auf diesem System noch nicht verfügbar. Unterstützte Systeme stehen in der Anleitung zur Chrome-Erweiterung.",
+  "2c5fa54b015319f5": "Entfernt. Chrome erreicht T3 Code erst wieder, wenn du die Verbindung reparierst.",
+  "89b314c002c21cbd": "Noch in keinem Browser eingerichtet.",
+  "2060a9109d409f37": ["Eingerichtet für ", ["browsers"], "."],
+  "a715651c57ff3dd6": "Lass Agenten Tabs nutzen, die du in deinem eigenen Chrome teilst – mit deinen Anmeldungen. Agenten können nur Tabs in der Tabgruppe „T3 Code“ verwenden. Der integrierte Browser bleibt davon getrennt.",
+  "0ad4a3543cac21ea": "Chrome-Verbindung",
+  "70f32737d26c9f6b": "So erreicht die Erweiterung T3 Code auf diesem Computer, ohne einen Netzwerkport zu öffnen. Die Desktop-App richtet sie beim Start ein.",
+  "030a7ca03522c9ea": "Wird repariert",
+  "1fb3ec9cf3ab881d": "Chrome-Verbindung reparieren",
+  "bb83d16f0aa72f6c": "Wird entfernt",
+  "704d06e05067ff21": "Entfernen",
+  "623ea7b32662a04c": "Erweiterungsordner anzeigen",
+  "dd5e9b3be5c2c6b9": "Klicke auf „Erweiterungsordner anzeigen“.",
+  "1163443be527b132": "Die Erweiterung ist Teil der T3-Code-Desktop-App. Installiere sie auf dem Computer, auf dem du Chrome nutzt.",
+  "c7e6bc9677f8cc26": [
+    "Öffne in Chrome ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "chrome://extensions"
+    },
+    " und aktiviere den Entwicklermodus."
+  ],
+  "f4612641fae48e14": "Klicke auf „Entpackte Erweiterung laden“ und wähle den Erweiterungsordner aus.",
+  "a119365ca911679c": "chrome erweiterung echter browser tabs angemeldet anmeldungen teilen native messaging reparieren verbindung",
+  "3af368073e89aee4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Verbunden in ", ["count"], " Profil"],
+        "other": ["Verbunden in ", ["count"], " Profilen"]
+      }
+    ]
+  ],
+  "2d6809dde0fc901b": "Computersteuerung gestoppt",
+  "e76ec9375e6d5841": "Computersteuerung durch Agenten",
+  "6e1fa919fa546157": "Erlaube Agenten in diesem Projekt, Apps auf diesem Mac zu lesen und zu steuern. Gilt, sobald die Agentensitzung das nächste Mal startet.",
+  "1b5aa91afa6525dc": "Erlaube Agenten, Apps auf diesem Mac im Hintergrund zu lesen und zu steuern, ohne deinen Mauszeiger zu bewegen. Jede App fragt zuerst bei dir nach. Projekte können das überschreiben.",
+  "db1e08461795dfad": "Computersteuerung durch Agenten auf Standard zurücksetzen",
+  "cf6fa3b5937e24b8": "Die Computersteuerung benötigt die T3-Code-Desktop-App unter macOS.",
+  "f9b2b1de6e5fba04": "Erlaubt",
+  "dec7b24c7ec7a478": "Nicht erlaubt",
+  "6c5444f4f9b5551c": "Mac-Berechtigungen",
+  "aa6b13756d891437": "„Bedienungshilfen“ erlaubt Agenten, Bedienelemente zu lesen und zu drücken. „Bildschirmaufnahme“ erlaubt ihnen, ein Fenster zu sehen. Aktiviere T3 Code in jeder Liste.",
+  "5005f4b07e62e96f": [
+    "Bedienungshilfen: ",
+    ["accessibility"],
+    " · Bildschirmaufnahme: ",
+    ["screenRecording"]
+  ],
+  "cca16010b259688f": "Immer erlaubte Apps",
+  "8e2395080dca8ca5": "Agenten verwenden diese ohne Nachfrage. Andere Apps fragen beim ersten Mal in jeder Agentensitzung nach.",
+  "dd2ec73585369ce1": "Eine App immer erlauben",
+  "701feab15a2391e7": "Entfernen",
+  "e4cb429add8de58c": "Terminal-Apps",
+  "e553a6f87849b6a1": "Agenten dürfen anfragen, Terminal, iTerm, Ghostty und andere Terminals zu steuern, die beliebige Befehle ausführen können. Passwörter, Keychain Access, Passwortmanager, Systemeinstellungen und T3 Code sind nie erlaubt.",
+  "7031a0632950656a": "Computersteuerung stoppen",
+  "72613396e6894578": "Stoppen",
+  "dcd71a0565f77ad9": "Bedienungshilfen öffnen",
+  "616dbe5c890f1dce": "Bildschirmaufnahme öffnen",
+  "ac3999c3561d4b1e": "App erlauben",
+  "b9f29ef128fe959c": "computersteuerung mac apps steuern klicken tippen bedienungshilfen agenten erlauben computer use control click type accessibility agents allow",
+  "3edb3aae9cf6da64": "bedienungshilfen bildschirmaufnahme berechtigung datenschutz computersteuerung accessibility screen recording permission privacy computer use",
+  "9baa00340bd623dd": "computersteuerung erlauben app genehmigen entfernen computer use allow approve remove",
+  "9aa1388f5b0902e0": "computersteuerung terminal iterm ghostty computer use",
+  "34e35e006995c53c": "computersteuerung stoppen abbrechen tastenkürzel notfall computer use stop cancel shortcut emergency",
+  "87f24789d04e9698": "Entfernen",
+  "887910b307713a7f": "Immer erlaubte Websites",
+  "c09cde7bd54e208b": "Agents nutzen diese Websites in deinem Chrome, ohne zu fragen. Andere Websites fragen beim ersten Mal in jeder Agent-Sitzung.",
+  "413d1aa1d74d1da2": "Blockierte Websites",
+  "d83845fe373ecdb5": "Agents nutzen diese Websites in deinem Chrome nie, auch nicht in Tabs, die du teilst. Gib eine Website wie https://bank.example, einen Host oder *.example.com für alle Subdomains ein.",
+  "6dffa95bc564284b": "Zu blockierende Website",
+  "88a8209e3ae84685": "Blockieren",
+  "93446e4b868d647f": "chrome websites erlauben genehmigen entfernen erweiterung agents",
+  "7a38f0435442aab4": "chrome websites blockieren verweigern nie erweiterung agents",
+  "6458d91973a68559": "Agenten gestoppt",
+  "35e16da5c2ddb527": [
+    "Bricht ab, was Agenten gerade in deinen Apps tun; sie fragen erneut nach, bevor sie fortfahren. Tastenkürzel: ",
+    ["shortcut"],
+    " oder „Agenten stoppen“ im Menü „T3 Code“."
+  ]
 }

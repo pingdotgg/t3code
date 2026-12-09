@@ -23183,5 +23183,92 @@
   "56a3cb02e961194c": "Nenhum subagente ainda",
   "1108860eb12b1a2c": "Abrir os painéis de subagentes, pull requests e alterações proativamente",
   "5343a6d5a58c9fee": "Abre primeiro os subagentes ativos e os pull requests vinculados. Caso contrário, abre Alterações para edições em pelo menos 3 arquivos ou 50 linhas.",
-  "03f05e395eb0ecad": "proativo abrir automaticamente subagentes agentes diff pull request pr painel direito agente conclusão"
+  "03f05e395eb0ecad": "proativo abrir automaticamente subagentes agentes diff pull request pr painel direito agente conclusão",
+  "34714819462cd455": "Esta versão não tem a pasta da extensão do Chrome",
+  "e795d4fe542ffb28": ["Gere-a com ", ["command"], "."],
+  "9a3cee943866cca5": "Extensão do Chrome",
+  "8d251ec6c3a428ae": "Atualize o T3 Code neste computador para que os agentes usem o seu próprio Chrome.",
+  "62f94a5760e51142": ["Conectada · versão ", ["version"]],
+  "dd15795345ed49e4": "Ainda não disponível neste sistema. Veja os sistemas compatíveis no guia da extensão do Chrome.",
+  "2c5fa54b015319f5": "Removida. O Chrome só alcança o T3 Code depois que você reparar.",
+  "89b314c002c21cbd": "Ainda não instalada em nenhum navegador.",
+  "2060a9109d409f37": ["Instalada para ", ["browsers"], "."],
+  "a715651c57ff3dd6": "Permita que agentes usem as abas que você compartilhar no seu próprio Chrome, com seus logins. Os agentes só podem usar abas do grupo de abas T3 Code. O navegador integrado continua separado.",
+  "0ad4a3543cac21ea": "Conexão com o Chrome",
+  "70f32737d26c9f6b": "Como a extensão alcança o T3 Code neste computador, sem abrir uma porta de rede. O app para desktop configura isso ao iniciar.",
+  "030a7ca03522c9ea": "Reparando",
+  "1fb3ec9cf3ab881d": "Reparar conexão com o Chrome",
+  "bb83d16f0aa72f6c": "Removendo",
+  "704d06e05067ff21": "Remover",
+  "623ea7b32662a04c": "Mostrar pasta da extensão",
+  "dd5e9b3be5c2c6b9": "Clique em Mostrar pasta da extensão.",
+  "1163443be527b132": "A extensão vem com o app para desktop do T3 Code. Instale-o no computador onde você usa o Chrome.",
+  "c7e6bc9677f8cc26": [
+    "No Chrome, abra ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "chrome://extensions"
+    },
+    " e ative o Modo do desenvolvedor."
+  ],
+  "f4612641fae48e14": "Clique em Carregar sem compactação e escolha a pasta da extensão.",
+  "a119365ca911679c": "chrome extensão navegador real abas login compartilhar native messaging reparar conexão",
+  "3af368073e89aee4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Conectado em ", ["count"], " perfil"],
+        "other": ["Conectado em ", ["count"], " perfis"]
+      }
+    ]
+  ],
+  "2d6809dde0fc901b": "Uso do computador interrompido",
+  "e76ec9375e6d5841": "Uso do computador por agentes",
+  "6e1fa919fa546157": "Permita que agentes neste projeto leiam e controlem apps neste Mac. Aplica-se na próxima vez que a sessão do agente for iniciada.",
+  "1b5aa91afa6525dc": "Permita que agentes leiam e controlem apps neste Mac, em segundo plano, sem mover o ponteiro. Cada app pergunta a você primeiro. Os projetos podem substituir essa configuração.",
+  "db1e08461795dfad": "Redefinir o uso do computador por agentes para o padrão",
+  "cf6fa3b5937e24b8": "O uso do computador requer o app para desktop do T3 Code no macOS.",
+  "f9b2b1de6e5fba04": "Permitido",
+  "dec7b24c7ec7a478": "Não permitido",
+  "6c5444f4f9b5551c": "Permissões do Mac",
+  "aa6b13756d891437": "Acessibilidade permite que os agentes leiam e pressionem controles. Gravação de Tela permite que eles vejam uma janela. Ative o T3 Code em cada lista.",
+  "5005f4b07e62e96f": [
+    "Acessibilidade: ",
+    ["accessibility"],
+    " · Gravação de Tela: ",
+    ["screenRecording"]
+  ],
+  "cca16010b259688f": "Apps sempre permitidos",
+  "8e2395080dca8ca5": "Os agentes usam esses apps sem perguntar. Os outros apps perguntam na primeira vez em cada sessão do agente.",
+  "dd2ec73585369ce1": "Sempre permitir um app",
+  "701feab15a2391e7": "Remover",
+  "e4cb429add8de58c": "Apps de terminal",
+  "e553a6f87849b6a1": "Permita que os agentes peçam para controlar Terminal, iTerm, Ghostty e outros terminais, que podem executar qualquer comando. Senhas, Keychain Access, gerenciadores de senhas, Ajustes do Sistema e T3 Code nunca são permitidos.",
+  "7031a0632950656a": "Parar o uso do computador",
+  "72613396e6894578": "Parar",
+  "dcd71a0565f77ad9": "Abrir Acessibilidade",
+  "616dbe5c890f1dce": "Abrir Gravação de Tela",
+  "ac3999c3561d4b1e": "Permitir um app",
+  "b9f29ef128fe959c": "uso do computador mac apps controlar clicar digitar acessibilidade agentes permitir computer use control click type accessibility agents allow",
+  "3edb3aae9cf6da64": "acessibilidade gravação de tela permissão privacidade uso do computador accessibility screen recording permission privacy computer use",
+  "9baa00340bd623dd": "uso do computador permitir app aprovar remover computer use allow approve remove",
+  "9aa1388f5b0902e0": "uso do computador terminal iterm ghostty computer use",
+  "34e35e006995c53c": "uso do computador parar cancelar atalho emergência computer use stop cancel shortcut emergency",
+  "87f24789d04e9698": "Remover",
+  "887910b307713a7f": "Sites sempre permitidos",
+  "c09cde7bd54e208b": "Os agentes usam esses sites no seu Chrome sem perguntar. Outros sites perguntam na primeira vez em cada sessão do agente.",
+  "413d1aa1d74d1da2": "Sites bloqueados",
+  "d83845fe373ecdb5": "Os agentes nunca usam esses sites no seu Chrome, nem em abas que você compartilha. Digite um site como https://bank.example, um host ou *.example.com para todos os subdomínios.",
+  "6dffa95bc564284b": "Site a bloquear",
+  "88a8209e3ae84685": "Bloquear",
+  "93446e4b868d647f": "chrome sites permitir aprovar remover extensão agentes",
+  "7a38f0435442aab4": "chrome sites bloquear negar nunca extensão agentes",
+  "6458d91973a68559": "Agentes interrompidos",
+  "35e16da5c2ddb527": [
+    "Cancela o que os agentes estão fazendo nos seus apps, e eles perguntam de novo antes de continuar. Atalho: ",
+    ["shortcut"],
+    ", ou Parar agentes no menu do T3 Code."
+  ]
 }

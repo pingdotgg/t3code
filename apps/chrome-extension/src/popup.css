@@ -1,0 +1,72 @@
+:root {
+  color-scheme: light dark;
+  font:
+    13px/1.45 system-ui,
+    -apple-system,
+    sans-serif;
+}
+
+body {
+  margin: 0;
+  width: 300px;
+}
+
+main {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px 16px;
+}
+
+h1 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+p {
+  margin: 0;
+}
+
+section {
+  display: grid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+}
+
+button {
+  justify-self: start;
+  padding: 5px 10px;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+label {
+  font-weight: 500;
+}
+
+input,
+select {
+  padding: 5px 8px;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+button:hover {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.muted {
+  opacity: 0.7;
+}
+
+.error {
+  color: #c2410c;
+}

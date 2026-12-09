@@ -5341,11 +5341,12 @@ const withoutSchemaDefaults = (schema: Record<string, unknown>): Record<string, 
 // The card collects consent only; schema defaults must never grant unseen permissions.
 export function claudeMcpElicitationAcceptance(
   request: ElicitationRequest,
+  decision: "accept" | "acceptAlways" = "accept",
 ): ElicitationResult | undefined {
   if (request.mode === "url" || request.requestedSchema === undefined) return undefined;
   const response = toMcpElicitationResponse(
     { mode: "form", requestedSchema: withoutSchemaDefaults(request.requestedSchema) },
-    "accept",
+    decision,
   );
   // The helper leaves content out when the schema is not a form it can read.
   const filled = response.content;
@@ -14474,8 +14475,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             options:
               ownRequest === undefined
                 ? CLAUDE_MCP_ELICITATION_OPTIONS
-                : CLAUDE_MCP_ELICITATION_OPTIONS.filter(
-                    (option) => option.decision !== "acceptForSession",
+                : CLAUDE_MCP_ELICITATION_OPTIONS.flatMap((option) =>
+                    option.decision === "acceptForSession"
+                      ? ownRequest.alwaysLabel === undefined
+                        ? []
+                        : [{ decision: "acceptAlways" as const, label: ownRequest.alwaysLabel }]
+                      : [option],
                   ),
           });
           const decision = yield* Deferred.make<ClaudeApprovalResponse>();
@@ -14552,8 +14557,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             yield* mcpSessions.answerApprovalRequests(
               context.input.threadId,
               request.message,
-              resolved === "accept" || resolved === "acceptForSession",
+              resolved === "accept" ||
+                resolved === "acceptForSession" ||
+                resolved === "acceptAlways",
+              resolved === "acceptAlways",
             );
+          }
+          if (resolved === "acceptAlways" && ownRequest?.alwaysLabel !== undefined) {
+            return claudeMcpElicitationAcceptance(request, "acceptAlways") ?? acceptance;
           }
           if (resolved === "acceptForSession") {
             if (ownRequest === undefined) {

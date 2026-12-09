@@ -23016,5 +23016,92 @@
   "56a3cb02e961194c": "Inga subagenter ännu",
   "1108860eb12b1a2c": "Öppna panelerna för subagenter, pull requests och ändringar proaktivt",
   "5343a6d5a58c9fee": "Öppna aktiva subagenter och länkade pull requests först. Annars öppnas Ändringar för redigeringar av minst 3 filer eller 50 rader.",
-  "03f05e395eb0ecad": "proaktiv öppna automatiskt subagenter agenter diff pull request pr högerpanel agent slutförd"
+  "03f05e395eb0ecad": "proaktiv öppna automatiskt subagenter agenter diff pull request pr högerpanel agent slutförd",
+  "34714819462cd455": "Den här versionen saknar mappen för Chrome-tillägget",
+  "e795d4fe542ffb28": ["Bygg den med ", ["command"], "."],
+  "9a3cee943866cca5": "Chrome-tillägg",
+  "8d251ec6c3a428ae": "Uppdatera T3 Code på den här datorn så att agenter kan använda din egen Chrome.",
+  "62f94a5760e51142": ["Ansluten · version ", ["version"]],
+  "dd15795345ed49e4": "Inte tillgängligt på det här systemet än. Se guiden för Chrome-tillägget för system som stöds.",
+  "2c5fa54b015319f5": "Borttagen. Chrome når inte T3 Code förrän du reparerar den.",
+  "89b314c002c21cbd": "Inte installerad i någon webbläsare än.",
+  "2060a9109d409f37": ["Installerad för ", ["browsers"], "."],
+  "a715651c57ff3dd6": "Låt agenter använda flikar du delar i din egen Chrome, med dina inloggningar. Agenter kan bara använda flikar i flikgruppen T3 Code. Den inbyggda webbläsaren hålls separat.",
+  "0ad4a3543cac21ea": "Chrome-anslutning",
+  "70f32737d26c9f6b": "Så når tillägget T3 Code på den här datorn utan att öppna en nätverksport. Skrivbordsappen ställer in det när den startar.",
+  "030a7ca03522c9ea": "Reparerar",
+  "1fb3ec9cf3ab881d": "Reparera Chrome-anslutningen",
+  "bb83d16f0aa72f6c": "Tar bort",
+  "704d06e05067ff21": "Ta bort",
+  "623ea7b32662a04c": "Visa tilläggsmappen",
+  "dd5e9b3be5c2c6b9": "Klicka på Visa tilläggsmappen.",
+  "1163443be527b132": "Tillägget följer med skrivbordsappen T3 Code. Installera den på datorn där du använder Chrome.",
+  "c7e6bc9677f8cc26": [
+    "Öppna ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "chrome://extensions"
+    },
+    " i Chrome och aktivera Utvecklarläge."
+  ],
+  "f4612641fae48e14": "Klicka på Läs in okomprimerat och välj tilläggsmappen.",
+  "a119365ca911679c": "chrome tillägg riktig webbläsare flikar inloggad dela native messaging reparera anslutning",
+  "3af368073e89aee4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ansluten i ", ["count"], " profil"],
+        "other": ["Ansluten i ", ["count"], " profiler"]
+      }
+    ]
+  ],
+  "2d6809dde0fc901b": "Datoranvändning stoppad",
+  "e76ec9375e6d5841": "Agenters datoranvändning",
+  "6e1fa919fa546157": "Tillåt agenter i det här projektet att läsa och styra appar på den här Macen. Gäller när agentsessionen nästa gång startar.",
+  "1b5aa91afa6525dc": "Tillåt agenter att läsa och styra appar på den här Macen i bakgrunden, utan att flytta pekaren. Varje app frågar dig först. Projekt kan åsidosätta detta.",
+  "db1e08461795dfad": "Återställ agenters datoranvändning till standard",
+  "cf6fa3b5937e24b8": "Datoranvändning kräver T3 Code-skrivbordsappen på macOS.",
+  "f9b2b1de6e5fba04": "Tillåtet",
+  "dec7b24c7ec7a478": "Inte tillåtet",
+  "6c5444f4f9b5551c": "Mac-behörigheter",
+  "aa6b13756d891437": "Hjälpmedel låter agenter läsa och trycka på kontroller. Skärminspelning låter dem se ett fönster. Aktivera T3 Code i varje lista.",
+  "5005f4b07e62e96f": [
+    "Hjälpmedel: ",
+    ["accessibility"],
+    " · Skärminspelning: ",
+    ["screenRecording"]
+  ],
+  "cca16010b259688f": "Alltid tillåtna appar",
+  "8e2395080dca8ca5": "Agenter använder dessa utan att fråga. Andra appar frågar första gången i varje agentsession.",
+  "dd2ec73585369ce1": "Tillåt alltid en app",
+  "701feab15a2391e7": "Ta bort",
+  "e4cb429add8de58c": "Terminalappar",
+  "e553a6f87849b6a1": "Låt agenter be om att få styra Terminal, iTerm, Ghostty och andra terminaler, som kan köra vilket kommando som helst. Lösenord, Keychain Access, lösenordshanterare, Systeminställningar och T3 Code tillåts aldrig.",
+  "7031a0632950656a": "Stoppa datoranvändning",
+  "72613396e6894578": "Stoppa",
+  "dcd71a0565f77ad9": "Öppna Hjälpmedel",
+  "616dbe5c890f1dce": "Öppna Skärminspelning",
+  "ac3999c3561d4b1e": "Tillåt en app",
+  "b9f29ef128fe959c": "datoranvändning mac appar styra klicka skriva hjälpmedel agenter tillåt computer use apps control click type accessibility agents allow",
+  "3edb3aae9cf6da64": "hjälpmedel skärminspelning behörighet integritet datoranvändning accessibility screen recording permission privacy computer use",
+  "9baa00340bd623dd": "datoranvändning tillåt app godkänn ta bort computer use allow approve remove",
+  "9aa1388f5b0902e0": "datoranvändning terminal iterm ghostty computer use",
+  "34e35e006995c53c": "datoranvändning stoppa avbryt kortkommando nödläge computer use stop cancel shortcut emergency",
+  "87f24789d04e9698": "Ta bort",
+  "887910b307713a7f": "Alltid tillåtna webbplatser",
+  "c09cde7bd54e208b": "Agenter använder de här webbplatserna i din Chrome utan att fråga. Andra webbplatser frågar första gången i varje agentsession.",
+  "413d1aa1d74d1da2": "Blockerade webbplatser",
+  "d83845fe373ecdb5": "Agenter använder aldrig de här webbplatserna i din Chrome, inte ens i flikar du delar. Ange en webbplats som https://bank.example, en värd eller *.example.com för alla underdomäner.",
+  "6dffa95bc564284b": "Webbplats att blockera",
+  "88a8209e3ae84685": "Blockera",
+  "93446e4b868d647f": "chrome webbplatser tillåt godkänn ta bort tillägg agenter",
+  "7a38f0435442aab4": "chrome webbplatser blockera neka aldrig tillägg agenter",
+  "6458d91973a68559": "Agenterna stoppades",
+  "35e16da5c2ddb527": [
+    "Avbryter vad agenter gör i dina appar, och de frågar igen innan de fortsätter. Kortkommando: ",
+    ["shortcut"],
+    ", eller Stoppa agenter i menyn T3 Code."
+  ]
 }

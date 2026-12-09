@@ -6,7 +6,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-ROOTS = ("server/dist", "desktop/dist-electron")
+ROOTS = ("server/dist", "desktop/dist-electron", "chrome-extension/dist")
 REQUIRED_FILES = {
     "server/dist/bin.mjs",
     "server/dist/client/index.html",

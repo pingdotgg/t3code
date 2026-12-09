@@ -23175,5 +23175,92 @@
   "56a3cb02e961194c": "Aún no hay subagentes",
   "1108860eb12b1a2c": "Abrir los paneles de subagentes, pull requests y cambios de forma proactiva",
   "5343a6d5a58c9fee": "Abre primero los subagentes activos y las pull requests vinculadas. Si no hay, abre Cambios cuando se editan al menos 3 archivos o 50 líneas.",
-  "03f05e395eb0ecad": "proactivo abrir automáticamente subagentes agentes diff pull request pr panel derecho agente finalización"
+  "03f05e395eb0ecad": "proactivo abrir automáticamente subagentes agentes diff pull request pr panel derecho agente finalización",
+  "34714819462cd455": "Esta compilación no incluye la carpeta de la extensión de Chrome",
+  "e795d4fe542ffb28": ["Créala con ", ["command"], "."],
+  "9a3cee943866cca5": "Extensión de Chrome",
+  "8d251ec6c3a428ae": "Actualiza T3 Code en este equipo para que los agentes usen tu propio Chrome.",
+  "62f94a5760e51142": ["Conectada · versión ", ["version"]],
+  "dd15795345ed49e4": "Aún no está disponible en este sistema. Consulta la guía de la extensión de Chrome para ver los sistemas compatibles.",
+  "2c5fa54b015319f5": "Eliminada. Chrome no podrá llegar a T3 Code hasta que la repares.",
+  "89b314c002c21cbd": "Aún no está instalada en ningún navegador.",
+  "2060a9109d409f37": ["Instalada para ", ["browsers"], "."],
+  "a715651c57ff3dd6": "Permite que los agentes usen las pestañas que compartas en tu propio Chrome, con tus sesiones iniciadas. Los agentes solo pueden usar pestañas del grupo de pestañas T3 Code. El navegador integrado sigue siendo independiente.",
+  "0ad4a3543cac21ea": "Conexión con Chrome",
+  "70f32737d26c9f6b": "Así llega la extensión a T3 Code en este equipo, sin abrir un puerto de red. La aplicación de escritorio la configura al iniciarse.",
+  "030a7ca03522c9ea": "Reparando",
+  "1fb3ec9cf3ab881d": "Reparar conexión con Chrome",
+  "bb83d16f0aa72f6c": "Eliminando",
+  "704d06e05067ff21": "Eliminar",
+  "623ea7b32662a04c": "Mostrar carpeta de la extensión",
+  "dd5e9b3be5c2c6b9": "Haz clic en Mostrar carpeta de la extensión.",
+  "1163443be527b132": "La extensión viene con la aplicación de escritorio de T3 Code. Instálala en el equipo donde usas Chrome.",
+  "c7e6bc9677f8cc26": [
+    "En Chrome, abre ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "chrome://extensions"
+    },
+    " y activa el Modo de desarrollador."
+  ],
+  "f4612641fae48e14": "Haz clic en Cargar descomprimida y elige la carpeta de la extensión.",
+  "a119365ca911679c": "chrome extensión navegador real pestañas sesión iniciada compartir native messaging reparar conexión",
+  "3af368073e89aee4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Conectado en ", ["count"], " perfil"],
+        "other": ["Conectado en ", ["count"], " perfiles"]
+      }
+    ]
+  ],
+  "2d6809dde0fc901b": "Uso del ordenador detenido",
+  "e76ec9375e6d5841": "Uso del ordenador por agentes",
+  "6e1fa919fa546157": "Permite que los agentes de este proyecto lean y controlen las apps de este Mac. Se aplica la próxima vez que se inicie la sesión del agente.",
+  "1b5aa91afa6525dc": "Permite que los agentes lean y controlen las apps de este Mac en segundo plano, sin mover el puntero. Cada app te lo pregunta antes. Los proyectos pueden anular este ajuste.",
+  "db1e08461795dfad": "Restablecer el uso del ordenador por agentes a su valor predeterminado",
+  "cf6fa3b5937e24b8": "El uso del ordenador requiere la app de escritorio de T3 Code en macOS.",
+  "f9b2b1de6e5fba04": "Permitido",
+  "dec7b24c7ec7a478": "No permitido",
+  "6c5444f4f9b5551c": "Permisos del Mac",
+  "aa6b13756d891437": "Accesibilidad permite a los agentes leer y pulsar controles. Grabación de pantalla les permite ver una ventana. Activa T3 Code en cada lista.",
+  "5005f4b07e62e96f": [
+    "Accesibilidad: ",
+    ["accessibility"],
+    " · Grabación de pantalla: ",
+    ["screenRecording"]
+  ],
+  "cca16010b259688f": "Apps siempre permitidas",
+  "8e2395080dca8ca5": "Los agentes las usan sin preguntar. Las demás apps preguntan la primera vez en cada sesión del agente.",
+  "dd2ec73585369ce1": "Permitir siempre una app",
+  "701feab15a2391e7": "Quitar",
+  "e4cb429add8de58c": "Apps de terminal",
+  "e553a6f87849b6a1": "Permite que los agentes pidan controlar Terminal, iTerm, Ghostty y otras terminales, que pueden ejecutar cualquier comando. Contraseñas, Keychain Access, los gestores de contraseñas, Ajustes del Sistema y T3 Code nunca están permitidos.",
+  "7031a0632950656a": "Detener el uso del ordenador",
+  "72613396e6894578": "Detener",
+  "dcd71a0565f77ad9": "Abrir Accesibilidad",
+  "616dbe5c890f1dce": "Abrir Grabación de pantalla",
+  "ac3999c3561d4b1e": "Permitir una app",
+  "b9f29ef128fe959c": "uso del ordenador mac apps controlar clic escribir accesibilidad agentes permitir computer use control click type accessibility agents allow",
+  "3edb3aae9cf6da64": "accesibilidad grabación de pantalla permiso privacidad uso del ordenador accessibility screen recording permission privacy computer use",
+  "9baa00340bd623dd": "uso del ordenador permitir app aprobar quitar computer use allow approve remove",
+  "9aa1388f5b0902e0": "uso del ordenador terminal iterm ghostty computer use",
+  "34e35e006995c53c": "uso del ordenador detener cancelar atajo emergencia computer use stop cancel shortcut emergency",
+  "87f24789d04e9698": "Quitar",
+  "887910b307713a7f": "Sitios siempre permitidos",
+  "c09cde7bd54e208b": "Los agentes usan estos sitios en tu Chrome sin preguntar. Los demás sitios preguntan la primera vez en cada sesión del agente.",
+  "413d1aa1d74d1da2": "Sitios bloqueados",
+  "d83845fe373ecdb5": "Los agentes nunca usan estos sitios en tu Chrome, ni siquiera en pestañas que compartes. Escribe un sitio como https://bank.example, un host o *.example.com para todos los subdominios.",
+  "6dffa95bc564284b": "Sitio que bloquear",
+  "88a8209e3ae84685": "Bloquear",
+  "93446e4b868d647f": "chrome sitios permitir aprobar quitar extensión agentes",
+  "7a38f0435442aab4": "chrome sitios bloquear denegar nunca extensión agentes",
+  "6458d91973a68559": "Agentes detenidos",
+  "35e16da5c2ddb527": [
+    "Cancela lo que los agentes están haciendo en tus apps, y vuelven a preguntar antes de continuar. Atajo: ",
+    ["shortcut"],
+    ", o Detener agentes en el menú de T3 Code."
+  ]
 }

@@ -21,9 +21,13 @@ import { AiError, McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effec
 import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import {
   AuthSessionId,
+  ChromeExtensionError,
+  ComputerUseError,
   DeviceToolError,
   OrchestratorMcpFailure,
   PreviewAutomationError,
+  McpCapabilityUnavailableError,
+  PreviewAutomationUnavailableError,
   ProviderInteractionMode,
   type RunId,
   RuntimeMode,
@@ -99,6 +103,21 @@ import * as PreviewAutomationBroker from "./PreviewAutomationBroker.ts";
 import * as OrchestratorHandlers from "./toolkits/orchestrator/handlers.ts";
 import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
 import * as PreviewHandlers from "./toolkits/preview/handlers.ts";
+import * as ChromeHandlers from "./toolkits/chrome/handlers.ts";
+import {
+  ChromeSnapshotTool,
+  ChromeSnapshotToolkit,
+  ChromeStandardToolkit,
+} from "./toolkits/chrome/tools.ts";
+import * as ChromeExtensionBroker from "../chromeExtension/ChromeExtensionBroker.ts";
+import * as ComputerHandlers from "./toolkits/computer/handlers.ts";
+import {
+  ComputerSnapshotTool,
+  ComputerSnapshotToolkit,
+  ComputerStandardToolkit,
+} from "./toolkits/computer/tools.ts";
+import * as AgentControl from "../agentControl/AgentControl.ts";
+import * as ComputerUse from "../computerUse/ComputerUse.ts";
 import {
   PreviewSnapshotTool,
   PreviewSnapshotToolkit,
@@ -888,7 +907,7 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
 });
 
 interface ImageToolResult {
-  readonly screenshot: {
+  readonly screenshot?: {
     readonly mimeType: "image/png";
     readonly data: string;
     readonly width: number;
@@ -944,7 +963,7 @@ const imageToolFailure =
 
 /**
  * `McpServer.toolkit` serializes every result as JSON text, which is the wrong
- * shape for a screenshot: the model needs image content.
+ * shape for a screenshot: the model needs image content. Results without one stay text.
  */
 const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function* <
   T extends Tool.Any,
@@ -993,6 +1012,15 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
             onFailure: imageToolFailure(tool.name, operation, failureText),
             onSuccess: ({ encodedResult }) => {
               const { screenshot, ...rest } = encodedResult as ImageToolResult;
+              if (screenshot === undefined) {
+                return Effect.succeed(
+                  new McpSchema.CallToolResult({
+                    isError: false,
+                    structuredContent: rest,
+                    content: [{ type: "text", text: JSON.stringify(rest) }],
+                  }),
+                );
+              }
               const metadata = {
                 ...rest,
                 screenshot: {
@@ -1075,6 +1103,69 @@ const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(funct
       isOrchestratorMcpFailure(error) || AiError.isAiError(error)
         ? error.message
         : "HTML preview failed.",
+  );
+});
+
+const isChromeExtensionError = Schema.is(ChromeExtensionError);
+const isPreviewAutomationUnavailableError = Schema.is(PreviewAutomationUnavailableError);
+const isMcpCapabilityUnavailableError = Schema.is(McpCapabilityUnavailableError);
+
+const registerChromeSnapshot = Effect.fn("McpHttpServer.registerChromeSnapshot")(function* () {
+  const broker = yield* ChromeExtensionBroker.ChromeExtensionBroker;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const agentControl = yield* AgentControl.AgentControl;
+  const settings = yield* ServerSettings.ServerSettingsService;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const built = yield* decodeAsAdvertised(ChromeSnapshotToolkit);
+  yield* registerImageTool(
+    ChromeSnapshotTool,
+    (payload) =>
+      built
+        .handle("chrome_snapshot", payload)
+        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+    (effect) =>
+      effect.pipe(
+        Effect.provideService(ChromeExtensionBroker.ChromeExtensionBroker, broker),
+        Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+        Effect.provideService(AgentControl.AgentControl, agentControl),
+        Effect.provideService(ServerSettings.ServerSettingsService, settings),
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      ),
+    "snapshot",
+    (error) =>
+      isChromeExtensionError(error) ||
+      isOrchestratorMcpFailure(error) ||
+      isPreviewAutomationUnavailableError(error) ||
+      isMcpCapabilityUnavailableError(error)
+        ? error.message
+        : (parameterValidationMessage(error) ?? "Chrome snapshot failed."),
+  );
+});
+
+const isComputerUseError = Schema.is(ComputerUseError);
+
+const registerComputerSnapshot = Effect.fn("McpHttpServer.registerComputerSnapshot")(function* () {
+  const computerUse = yield* ComputerUse.ComputerUse;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const built = yield* decodeAsAdvertised(ComputerSnapshotToolkit);
+  yield* registerImageTool(
+    ComputerSnapshotTool,
+    (payload) =>
+      built
+        .handle("computer_snapshot", payload)
+        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+    (effect) =>
+      effect.pipe(
+        Effect.provideService(ComputerUse.ComputerUse, computerUse),
+        Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+      ),
+    "snapshot",
+    (error) =>
+      isComputerUseError(error) || isOrchestratorMcpFailure(error)
+        ? error.message
+        : (parameterValidationMessage(error) ?? "Computer snapshot failed."),
   );
 });
 
@@ -1314,6 +1405,8 @@ const SCREENSHOT_TOOLS: ReadonlySet<string> = new Set([
   "preview_snapshot",
   "device_screenshot",
   "html_preview",
+  "chrome_snapshot",
+  "computer_snapshot",
 ]);
 
 /** A screenshot tool's images and details, in the shape an MCP result takes on a tool item. */
@@ -1569,6 +1662,21 @@ export const layerPreviewToolkit = Layer.mergeAll(
   layerPreviewSnapshotRegistration,
 );
 
+const layerChromeToolkit = Layer.mergeAll(
+  toolkitRegistration(ChromeStandardToolkit, ChromeHandlers.layerStandard),
+  imageToolRegistration(registerChromeSnapshot(), ChromeHandlers.layerSnapshot),
+);
+
+const layerComputerToolkit = Layer.mergeAll(
+  toolkitRegistration(ComputerStandardToolkit, ComputerHandlers.layerStandard),
+  // The first snapshot of an app asks the user, so this image tool can answer with a question.
+  Layer.effectDiscard(
+    withToolAnalytics(
+      withToolResultCapture(withToolSpans(withClientInput(registerComputerSnapshot()))),
+    ),
+  ).pipe(Layer.provide(McpToolAccess.HandlersLayer.layer(ComputerHandlers.layerSnapshot))),
+);
+
 export const layerOrchestratorToolkit = toolkitRegistration(
   OrchestratorToolkit,
   OrchestratorHandlers.layer,
@@ -1670,6 +1778,8 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
 /** Every tool the T3 MCP server advertises. AgentContextBudget.test.ts measures this set. */
 export const layerTools = Layer.mergeAll(
   layerPreviewToolkit,
+  layerChromeToolkit,
+  layerComputerToolkit,
   layerOrchestratorToolkit,
   layerThreadToolkit,
   layerWorkflowToolkit,

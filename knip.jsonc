@@ -52,11 +52,19 @@
       // The `t3` npm package's files: copied into the package, never imported.
       "ignore": ["npm-launcher/**"],
     },
+    "apps/chrome-extension": {
+      // Chrome loads the service worker and popup named in the manifest.
+      "entry": ["src/background.ts!", "src/popup.ts!"],
+      // Loaded through tsconfig `types`.
+      "ignoreDependencies": ["@types/chrome"],
+    },
     "apps/server": {
       // Vite+ pack entries and the launcher used by installed background services.
       "entry": [
         "src/bin.ts!",
         "src/claude-history-worker.ts!",
+        // Chrome starts the native host relay by path.
+        "src/chrome-native-host.ts!",
         "scripts/cli.ts",
         "scripts/fetch-expo-schema.ts",
         "scripts/probe-claude-fork-local-rollback-replay.ts",
@@ -74,6 +82,7 @@
       // CLI archive and desktop sidecar stage them from this manifest.
       "ignoreDependencies": [
         "@effect/platform-node-shared",
+        "@t3tools/chrome-extension",
         "@t3tools/web",
         "ffi-rs",
         "koffi",
@@ -99,6 +108,8 @@
         "src/preview-pip-preload.ts!",
         "src/mac-permission-preload.ts!",
         "src/preview/Annotation.css!",
+        // The desktop release build runs this by path to compile the computer-use helper.
+        "scripts/build-computer-use.mjs",
       ],
       // The injected runtime resolves Playwright by string; release tooling runs
       // electron-builder from this workspace, outside its package scripts.

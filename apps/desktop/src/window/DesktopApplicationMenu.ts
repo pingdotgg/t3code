@@ -20,6 +20,7 @@ import { applyLanguage, m, onLocaleChange } from "../i18n/messages.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
+import { AGENT_STOP_ACCELERATOR, AGENT_STOP_ACTION, stopAgents } from "./AgentStop.ts";
 import { pickCustomFrontend } from "./DesktopFrontendPicker.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 
@@ -220,6 +221,9 @@ export const make = Effect.gen(function* () {
     const settingsClick = () => {
       runMenuEffect("open-settings", dispatchMenuAction("open-settings"));
     };
+    const stopAgentsClick = () => {
+      runMenuEffect(AGENT_STOP_ACTION, stopAgents);
+    };
     const pasteAsTextClick = (
       _item: Electron.MenuItem,
       _window: Electron.BaseWindow | undefined,
@@ -257,6 +261,13 @@ export const make = Effect.gen(function* () {
             label: m(msg("Settings...")),
             accelerator: "CmdOrCtrl+,",
             click: settingsClick,
+          },
+          {
+            label: m(msg("Stop Agents")),
+            accelerator: AGENT_STOP_ACCELERATOR,
+            // The renderer holds it globally while computer use is on; the menu only shows it.
+            registerAccelerator: false,
+            click: stopAgentsClick,
           },
           { type: "separator" },
           { role: "services", label: m(msg({ context: "macOS app menu item" })`Services`) },

@@ -314,6 +314,9 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as SourceControlDiscovery from "./sourceControl/SourceControlDiscovery.ts";
 import * as OtlpEndpointCheck from "./observability/OtlpEndpointCheck.ts";
+import * as ChromeNativeHost from "./chromeExtension/ChromeNativeHost.ts";
+import * as AgentControl from "./agentControl/AgentControl.ts";
+import * as ComputerUse from "./computerUse/ComputerUse.ts";
 import * as TextGenerators from "./textGeneration/TextGenerators.ts";
 import * as SourceControlRepositoryService from "./sourceControl/SourceControlRepositoryService.ts";
 import * as SourceControlSignIn from "./sourceControl/SourceControlSignIn.ts";
@@ -2178,6 +2181,9 @@ export const layerWsRpc = (
       const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
       const secretCheck = yield* SecretCheck.SecretCheck;
       const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
+      const chromeNativeHost = yield* ChromeNativeHost.ChromeNativeHost;
+      const computerUse = yield* ComputerUse.ComputerUse;
+      const agentControl = yield* AgentControl.AgentControl;
       const textGenerators = yield* TextGenerators.TextGenerators;
       const sourceControlRepositories =
         yield* SourceControlRepositoryService.SourceControlRepositoryService;
@@ -3720,6 +3726,12 @@ export const layerWsRpc = (
         [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,
         [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
         [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
+        [WS_METHODS.agentControlStop]: (_input) => agentControl.stop,
+        [WS_METHODS.agentControlSubscribeActivity]: (_input) => agentControl.activity,
+        [WS_METHODS.chromeExtensionGetStatus]: (_input) => chromeNativeHost.status,
+        [WS_METHODS.chromeExtensionSetupNativeHost]: (input) =>
+          input.action === "repair" ? chromeNativeHost.repair : chromeNativeHost.remove,
+        [WS_METHODS.computerUseGetStatus]: (_input) => computerUse.setupStatus,
         [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
         [WS_METHODS.serverPrepareTriage]: (input) => triage.prepare(input),
         [WS_METHODS.serverSignalProcess]: (input) => processDiagnostics.signal(input),
@@ -4735,6 +4747,9 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const chromeNativeHost = yield* ChromeNativeHost.ChromeNativeHost;
+    const computerUse = yield* ComputerUse.ComputerUse;
+    const agentControl = yield* AgentControl.AgentControl;
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -4848,6 +4863,13 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
               Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.succeed(ChromeNativeHost.ChromeNativeHost, chromeNativeHost),
+                  Layer.succeed(ComputerUse.ComputerUse, computerUse),
+                  Layer.succeed(AgentControl.AgentControl, agentControl),
+                ),
+              ),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(
                   Layer.provide(

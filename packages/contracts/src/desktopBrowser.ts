@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { AgentControlActivity } from "./agentControl.ts";
 
 const TabKey = {
   threadId: TrimmedNonEmptyString,
@@ -25,6 +26,8 @@ export const DesktopBrowserEvent = Schema.Union([
   }),
   /** Its `<webview>` started or stopped being on screen in a desktop window. */
   Schema.Struct({ type: Schema.Literal("shown"), ...TabKey, shown: Schema.Boolean }),
+  /** The user pressed Stop in the menu-bar indicator. */
+  Schema.Struct({ type: Schema.Literal("stopAgentControl") }),
 ]);
 export type DesktopBrowserEvent = typeof DesktopBrowserEvent.Type;
 
@@ -50,5 +53,7 @@ export const DesktopBrowserCommand = Schema.Union([
     threadId: TrimmedNonEmptyString,
     active: Schema.Boolean,
   }),
+  /** What agents control on this Mac, for the menu-bar indicator. */
+  Schema.Struct({ type: Schema.Literal("agentControl"), activity: AgentControlActivity }),
 ]);
 export type DesktopBrowserCommand = typeof DesktopBrowserCommand.Type;

@@ -63,6 +63,8 @@ import {
   deviceHubReadiness,
 } from "~/components/device/DeviceSetup";
 import { isElectron } from "../../env";
+import { ChromeExtensionSettings } from "./ChromeExtensionSettings";
+import { ComputerUseSettings } from "./ComputerUseSettings";
 
 import { Badge } from "../ui/badge";
 import {
@@ -1711,6 +1713,15 @@ export function BrowserSettingsPanel() {
           <BrowserRecordingInputSettings disabled={desktopOnly} />
         </SettingsUnavailableGroup>
       </SettingsSection>
+      <ChromeExtensionSettings />
+    </SettingsPageContainer>
+  );
+}
+
+export function ComputerUseSettingsPanel() {
+  return (
+    <SettingsPageContainer>
+      <ComputerUseSettings />
     </SettingsPageContainer>
   );
 }

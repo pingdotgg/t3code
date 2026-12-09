@@ -8,6 +8,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
 import { McpSchema, McpServer } from "effect/ai";
 
@@ -25,6 +26,9 @@ import { WorkspaceFolders } from "../workspace/WorkspaceFolders.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { PreviewAutomationBroker } from "../mcp/PreviewAutomationBroker.ts";
+import { ChromeExtensionBroker } from "../chromeExtension/ChromeExtensionBroker.ts";
+import { AgentControl } from "../agentControl/AgentControl.ts";
+import { ComputerUse } from "../computerUse/ComputerUse.ts";
 import {
   CLAUDE_PROVIDER,
   makeClaudeQueryOptions,
@@ -86,6 +90,9 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(PeerLinkRequests)({}),
   Layer.mock(PeerLinks)({}),
   Layer.mock(PreviewAutomationBroker)({}),
+  Layer.mock(ChromeExtensionBroker)({}),
+  Layer.mock(ComputerUse)({ supported: false }),
+  Layer.mock(AgentControl)({ activity: Stream.empty }),
   Layer.mock(PreviewBrowser)({}),
   Layer.mock(PreviewManager)({}),
   Layer.mock(Workflows)({}),

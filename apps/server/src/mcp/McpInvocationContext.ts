@@ -20,9 +20,12 @@ import { formatThreadLink, hostedThreadLink } from "@t3tools/shared/threadLinks"
 
 const ALL_MCP_CAPABILITIES = [
   "preview",
+  // The user's own signed-in Chrome; withheld from work a link started below full access.
+  "chrome",
   "orchestration",
   "worktree",
   "device",
+  "computer",
   "pull-requests",
   "issues",
   "background-wait",
@@ -237,6 +240,26 @@ export const hiddenWithoutBackgroundWait = (): boolean => {
   );
 };
 
+/**
+ * `McpSchema.EnabledWhen` for computer use: offered only to a thread allowed it here, so the
+ * many sessions that never turn it on spend no context on it.
+ */
+export const hiddenWithoutComputerUse = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope === undefined || (scope.thread !== undefined && scope.capabilities.has("computer"));
+};
+
+/**
+ * `McpSchema.EnabledWhen` for the user's own Chrome: offered only to a thread allowed it, so work
+ * a link started below full access never sees it.
+ */
+export const hiddenWithoutChrome = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope === undefined || (scope.thread !== undefined && scope.capabilities.has("chrome"));
+};
+
 /** `McpSchema.EnabledWhen` for tools only a client outside a thread drives, such as the CLI. */
 export const hiddenFromThreads = (): boolean => {
   const fiber = Fiber.getCurrent();
@@ -323,7 +346,9 @@ export const requireMcpCapability = <const C extends McpCapability>(
     Effect.withSpan("mcp.requireCapability"),
   );
 
-export const requireThreadMcpCapability = <const C extends "preview" | "device">(
+export const requireThreadMcpCapability = <
+  const C extends "preview" | "chrome" | "device" | "computer",
+>(
   capability: C,
 ): Effect.Effect<McpThreadInvocationScope, McpCapabilityError<C>, McpInvocationContext> =>
   McpInvocationContext.pipe(

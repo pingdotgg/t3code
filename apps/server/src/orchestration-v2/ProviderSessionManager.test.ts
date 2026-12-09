@@ -311,6 +311,7 @@ function makeThreadCreatedEvent(input: {
   readonly projectId?: ProjectId;
   readonly delegatedBy?: ThreadId;
   readonly toolOverrides?: ThreadToolOverrides;
+  readonly linkOrigin?: OrchestrationV2AppThread["linkOrigin"];
 }) {
   return Effect.gen(function* () {
     const projectId =
@@ -352,6 +353,7 @@ function makeThreadCreatedEvent(input: {
       lastVisitedAt: null,
       deletedAt: null,
       ...(input.toolOverrides === undefined ? {} : { toolOverrides: input.toolOverrides }),
+      ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
     };
     return {
       id: yield* input.idAllocator.allocate.event({ threadId: input.threadId }),
@@ -2445,7 +2447,7 @@ it.effect(
         assert.equal(resolved?.thread.threadId, threadId);
         assert.deepEqual(
           resolved?.capabilities,
-          new Set(["preview", "orchestration", "worktree", "pull-requests", "issues"]),
+          new Set(["preview", "chrome", "orchestration", "worktree", "pull-requests", "issues"]),
         );
 
         assert.isFalse(yield* captured!.hasPendingWake!);
@@ -2572,6 +2574,61 @@ it.effect(
           }),
         ),
       );
+    }),
+);
+
+it.effect.each([
+  { access: "auto-accept-edits", adopted: false, chrome: false },
+  { access: "full-access", adopted: false, chrome: true },
+  { access: "auto-accept-edits", adopted: true, chrome: true },
+] as const)(
+  "ProviderSessionManagerV2 offers the user's Chrome to linked work only at full access ($access, adopted $adopted)",
+  ({ access, adopted, chrome }) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const mcpConfigs = yield* Ref.make<
+        ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
+      >([]);
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-linked-chrome");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({
+              idAllocator,
+              threadId,
+              now,
+              linkOrigin: {
+                sessionId: "mcp-session:linked",
+                label: "Linked laptop",
+                access,
+                ...(adopted ? { adopted } : {}),
+              },
+            }),
+          ],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+
+        const token = (yield* Ref.get(mcpConfigs))[0]?.authorizationHeader.replace(
+          /^Bearer\s+/,
+          "",
+        );
+        const resolved = yield* registry.resolve(token!);
+        // The built-in browser stays: it holds none of the user's accounts.
+        assert.isTrue(resolved?.capabilities.has("preview"));
+        assert.equal(resolved?.capabilities.has("chrome"), chrome);
+        yield* manager.close(providerSessionId);
+      });
+
+      yield* effect.pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1_000, mcpConfigs })));
     }),
 );
 

@@ -31,6 +31,7 @@ export type SettingsPath =
   | "/settings/tools"
   | "/settings/threads"
   | "/settings/browser"
+  | "/settings/computer-use"
   | "/settings/devices"
   | "/settings/scheduled-tasks"
   | "/settings/source-control"
@@ -112,6 +113,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/providers": msg("Providers"),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
+  "/settings/computer-use": msg("Computer use"),
   "/settings/devices": msg("Devices"),
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
   "/settings/tools": msg("Tools"),
@@ -162,6 +164,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/tools",
       "/settings/threads",
       "/settings/browser",
+      "/settings/computer-use",
       "/settings/devices",
       "/settings/scheduled-tasks",
     ],
@@ -1237,6 +1240,59 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("allow disable enable open drive preview tools sessions project override")],
   },
   {
+    id: "chrome-extension",
+    title: msg("Chrome extension"),
+    to: "/settings/browser",
+    searchTerms: [
+      msg(
+        "chrome extension real browser tabs signed in sign-ins share native messaging repair connection",
+      ),
+    ],
+  },
+  {
+    id: "chrome-allowed-sites",
+    title: msg("Always allowed sites"),
+    to: "/settings/browser",
+    searchTerms: [msg("chrome sites allow approve remove extension agents")],
+  },
+  {
+    id: "chrome-blocked-sites",
+    title: msg("Blocked sites"),
+    to: "/settings/browser",
+    searchTerms: [msg("chrome sites block deny never extension agents")],
+  },
+  {
+    id: "agent-computer-use",
+    title: msg("Agent computer use"),
+    to: "/settings/computer-use",
+    scope: "project-defaults",
+    searchTerms: [msg("computer use mac apps control click type accessibility agents allow")],
+  },
+  {
+    id: "computer-use-permissions",
+    title: msg("Mac permissions"),
+    to: "/settings/computer-use",
+    searchTerms: [msg("accessibility screen recording permission privacy computer use")],
+  },
+  {
+    id: "computer-use-allowed-apps",
+    title: msg("Always allowed apps"),
+    to: "/settings/computer-use",
+    searchTerms: [msg("computer use allow app approve remove")],
+  },
+  {
+    id: "computer-use-terminals",
+    title: msg("Terminal apps"),
+    to: "/settings/computer-use",
+    searchTerms: [msg("computer use terminal iterm ghostty")],
+  },
+  {
+    id: "computer-use-stop",
+    title: msg("Stop computer use"),
+    to: "/settings/computer-use",
+    searchTerms: [msg("computer use stop cancel shortcut emergency")],
+  },
+  {
     id: "device-sources",
     title: msg("Device sources"),
     to: "/settings/devices",
@@ -1656,6 +1712,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/providers": null,
   "/settings/threads": null,
   "/settings/browser": null,
+  "/settings/computer-use": null,
   "/settings/devices": null,
   "/settings/source-control": "environment-defaults",
   "/settings/worktrees": "project-defaults",

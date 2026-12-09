@@ -126,6 +126,12 @@
   "5fc83e63e028cfed": "Förhandsvisning i webbläsaren",
   "9a977b37cce7d9ea": "Namnlös lösenordsnyckel",
   "8cfcc2b2943aae3e": "Välj en lösenordsnyckel",
+  "f2f48fc69242b9dd": ["Chrome: ", ["profile"]],
+  "b3767b8e0d5c3ecf": ["Agenter styr ", ["targets"]],
+  "632e4e00241c233a": ["Agenter får styra ", ["apps"]],
+  "4aa60feb2bcb25a7": "Agenter styr",
+  "a15740346ba9e531": "Tillåtet för den här sessionen",
+  "2c9c07e2ed475f36": "Stoppa agenter",
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Stable",
   "401d077e95c45668": "Du har den senaste versionen!",
@@ -221,5 +227,6 @@
   "699e785bd8e7ccee": "Kopiera e-postadress",
   "7b82ecc522028dbb": "Kopiera bild",
   "a99041bf11de0677": "Skrivbordskonfiguration",
-  "4188ef53a7b02ef1": "Bilder"
+  "4188ef53a7b02ef1": "Bilder",
+  "eb8186d45a830c05": "Stoppa agenter"
 }
