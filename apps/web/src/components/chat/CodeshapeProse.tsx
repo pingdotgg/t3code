@@ -1,4 +1,4 @@
-import { memo, useMemo } from "react";
+import { memo } from "react";
 
 import {
   applyInlineMarks,
@@ -17,7 +17,7 @@ function renderStyledSpan(span: CodeshapeStyledSpan, key: number) {
       <code
         key={key}
         className={cn(
-          "rounded bg-muted px-1 py-0.5 text-[0.92em] text-foreground",
+          "rounded bg-muted px-1 py-0.5 text-xs text-foreground",
           style.bold && "font-semibold",
           style.italic && "italic",
           style.strike && "line-through",
@@ -42,7 +42,10 @@ function renderStyledSpan(span: CodeshapeStyledSpan, key: number) {
         href={style.href}
         target="_blank"
         rel="noreferrer"
-        className={cn(className, "underline decoration-current/50 underline-offset-2 hover:decoration-current")}
+        className={cn(
+          className,
+          "underline decoration-current/50 underline-offset-2 hover:decoration-current",
+        )}
       >
         {text}
       </a>
@@ -67,7 +70,7 @@ export const CodeshapeProse = memo(function CodeshapeProse({
   readonly className?: string;
   readonly as?: "div" | "span";
 }) {
-  const rows = useMemo(() => {
+  const rows = (() => {
     if (node) {
       const extracted = extractHastInlineText(node);
       if (!extracted.text) return [];
@@ -78,7 +81,7 @@ export const CodeshapeProse = memo(function CodeshapeProse({
     if (!raw) return [];
     const shaped = reshapeProseParagraph(raw);
     return applyInlineMarks(raw, shaped, []);
-  }, [node, text]);
+  })();
 
   if (rows.length === 0) return null;
 
@@ -87,7 +90,7 @@ export const CodeshapeProse = memo(function CodeshapeProse({
     <Wrapper
       data-codeshape-prose="true"
       className={cn(
-        "codeshape-prose my-1.5 font-mono text-[12.5px] leading-[1.65]",
+        "codeshape-prose my-1.5 font-mono text-xs leading-relaxed",
         as === "span" && "my-0 block",
         className,
       )}
@@ -96,20 +99,19 @@ export const CodeshapeProse = memo(function CodeshapeProse({
         <span
           // oxlint-disable-next-line react/no-array-index-key -- deterministic reshaped prose rows
           key={rowIndex}
-          className="codeshape-row block whitespace-pre-wrap"
-          style={
-            row.indent > 0
-              ? {
-                  paddingLeft: `${row.indent * 1.25}rem`,
-                  backgroundImage:
-                    "repeating-linear-gradient(to right, var(--border) 0 1px, transparent 1px 1.25rem)",
-                  backgroundSize: `${row.indent * 1.25}rem 100%`,
-                  backgroundRepeat: "no-repeat",
-                  backgroundPosition: "0.35rem 0",
-                }
-              : undefined
-          }
+          className="codeshape-row relative block whitespace-pre-wrap"
+          style={row.indent > 0 ? { paddingLeft: `${row.indent * 1.25}rem` } : undefined}
         >
+          {row.indent > 0
+            ? Array.from({ length: row.indent }, (_, indentIndex) => (
+                <span
+                  aria-hidden="true"
+                  key={indentIndex}
+                  className="codeshape-indent-guide"
+                  style={{ left: `${indentIndex * 1.25 + 0.35}rem` }}
+                />
+              ))
+            : null}
           {row.spans.map((span, spanIndex) => renderStyledSpan(span, spanIndex))}
         </span>
       ))}

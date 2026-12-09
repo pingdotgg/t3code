@@ -23,19 +23,9 @@ const SOFT = new Set("that to of in on for with about from into by as than like"
 const ABBR =
   /(?:\b(?:e\.g|i\.e|etc|vs|mr|mrs|ms|dr|st|jr|sr|inc|ltd|co|approx|fig|no|vol|u\.s|a\.m|p\.m|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\.)$/i;
 
-export const DEFAULT_CODESHAPE_WIDTH = 56;
+const DEFAULT_CODESHAPE_WIDTH = 56;
 
-export type CodeshapeTokenClass =
-  | "k"
-  | "ng"
-  | "s"
-  | "nu"
-  | "ty"
-  | "ac"
-  | "c"
-  | "p"
-  | "u"
-  | null;
+export type CodeshapeTokenClass = "k" | "ng" | "s" | "nu" | "ty" | "ac" | "c" | "p" | "u" | null;
 
 export interface CodeshapeToken {
   readonly text: string;
@@ -276,7 +266,7 @@ export function applyInlineMarks(
 }
 
 /** Lowercase, normalize curly apostrophes, strip leading/trailing punctuation. */
-export function bareWord(word: string): string {
+function bareWord(word: string): string {
   return word
     .toLowerCase()
     .replace(/\u2019/g, "'")
@@ -285,7 +275,9 @@ export function bareWord(word: string): string {
 
 /** Split a paragraph into sentences while preserving common abbreviations and initials. */
 export function splitSentences(text: string): string[] {
-  const parts = text.split(/(?<=[.!?\u2026]["\u201D\u2019')\]]*)\s+(?=["\u201C\u2018(\[]?[A-Z0-9])/);
+  const parts = text.split(
+    /(?<=[.!?\u2026]["\u201D\u2019')\]]*)\s+(?=["\u201C\u2018(\[]?[A-Z0-9])/,
+  );
   const out: string[] = [];
   for (const part of parts) {
     const prev = out[out.length - 1];
@@ -362,25 +354,22 @@ export function splitClauses(text: string): Array<{ text: string; depth: number 
     const b = bareWord(word);
     const remaining = total - consumed;
     const isJoiner = SUBORD.has(b) || COORD.has(b) || ADVERB.has(b);
-    if (
-      cur.length > 0 &&
-      isJoiner &&
-      curLen >= (COORD.has(b) ? 24 : 14) &&
-      remaining >= 14
-    ) {
+    if (cur.length > 0 && isJoiner && curLen >= (COORD.has(b) ? 24 : 14) && remaining >= 14) {
       nextDepth = SUBORD.has(b) ? Math.min(Math.max(depth, 0) + 1, 2) : 1;
       flush();
     }
     cur.push(word);
     curLen += word.length + 1;
     consumed += word.length + 1;
-    if (/[,;:]$|[—–]$/.test(word) && curLen >= 18 && total - consumed >= 12) {
+    if (/[,;:]$|[\u2014\u2013]$/.test(word) && curLen >= 18 && total - consumed >= 12) {
       nextDepth = Math.max(depth, 1);
       flush();
-    } else if (word === "—" || word === "–") {
+      // oxlint-disable-next-line t3code/no-em-dash-copy -- punctuation parser, not product copy
+    } else if (word === "\u2014" || word === "\u2013") {
       cur.pop();
       if (cur.length > 0) {
-        cur[cur.length - 1] = `${cur[cur.length - 1]} —`;
+        // oxlint-disable-next-line t3code/no-em-dash-copy -- punctuation parser, not product copy
+        cur[cur.length - 1] = `${cur[cur.length - 1]} \u2014`;
       }
       nextDepth = Math.max(depth, 1);
       flush();

@@ -2883,12 +2883,52 @@ code {
   --cs-com: var(--muted-foreground);
 }
 
-.codeshape-prose .cs-k { color: var(--cs-kw); }
-.codeshape-prose .cs-ng { color: var(--cs-neg); }
-.codeshape-prose .cs-s { color: var(--cs-str); }
-.codeshape-prose .cs-nu { color: var(--cs-num); }
-.codeshape-prose .cs-ty { color: var(--cs-type); }
-.codeshape-prose .cs-ac { color: var(--cs-type); font-weight: 600; }
-.codeshape-prose .cs-c { color: var(--cs-com); font-style: italic; }
-.codeshape-prose .cs-p { color: var(--muted-foreground); }
-.codeshape-prose .cs-u { color: var(--cs-type); text-decoration: underline; text-underline-offset: 2px; }
+.codeshape-prose .cs-k {
+  color: var(--cs-kw);
+}
+.codeshape-prose .cs-ng {
+  color: var(--cs-neg);
+}
+.codeshape-prose .cs-s {
+  color: var(--cs-str);
+}
+.codeshape-prose .cs-nu {
+  color: var(--cs-num);
+}
+.codeshape-prose .cs-ty {
+  color: var(--cs-type);
+}
+.codeshape-prose .cs-ac {
+  color: var(--cs-type);
+  font-weight: 600;
+}
+.codeshape-prose .cs-c {
+  color: var(--cs-com);
+  font-style: italic;
+}
+.codeshape-prose .cs-p {
+  color: var(--muted-foreground);
+}
+.codeshape-prose .cs-u {
+  color: var(--cs-type);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.codeshape-indent-guide {
+  position: absolute;
+  top: 0.42em;
+  bottom: 0.42em;
+  width: 1px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--border) 68%, transparent);
+  opacity: 0.72;
+  transition:
+    opacity 120ms ease,
+    background-color 120ms ease;
+}
+
+.codeshape-row:hover .codeshape-indent-guide {
+  background: color-mix(in srgb, var(--muted-foreground) 48%, transparent);
+  opacity: 1;
+}
