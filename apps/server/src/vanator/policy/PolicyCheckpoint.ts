@@ -117,6 +117,10 @@ function buildApprovalSummary(
       return `${reason} Paths: ${shown}${extra}`;
     }
   }
+  if (toolName === "preview_act") {
+    const action = nonEmptyString(args.action);
+    if (action !== undefined) return `${reason} Action: ${action}.`;
+  }
   const executable = toolName === "app" ? nonEmptyString(args.executable) : undefined;
   return executable === undefined ? reason : `${reason} (${executable})`;
 }
@@ -150,8 +154,12 @@ const make = Effect.gen(function* () {
       sensitiveApps: policy.sensitiveApps,
       screenshotConsent,
     });
+    // A forced ask also replaces a generic ask (no floor rule), so tools outside `decide`'s
+    // tables show the caller's reason; a floor rule's stronger reason is never hidden.
     const decision =
-      rawDecision.kind === "allow" && input.forceAsk !== undefined
+      input.forceAsk !== undefined &&
+      (rawDecision.kind === "allow" ||
+        (rawDecision.kind === "ask" && rawDecision.floorRule === undefined))
         ? {
             ...rawDecision,
             kind: "ask" as const,

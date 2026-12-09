@@ -38,6 +38,7 @@ describe("DesktopPolicyService", () => {
         level: "read",
         allowlist: [],
         sensitiveApps: [],
+        sensitiveOrigins: [],
         screenshotConsent: false,
         runtime: { state: "running", pid: 1234 },
       });
@@ -46,6 +47,13 @@ describe("DesktopPolicyService", () => {
       yield* policy.setLists({
         allowlist: ["  notepad  ", "", "   ", "calc.exe"],
         sensitiveApps: [" 1password ", ""],
+        sensitiveOrigins: [
+          "https://Mail.Example.com/inbox",
+          "*.bank.test",
+          "",
+          "   ",
+          "mail.example.com",
+        ],
       });
       yield* policy.setConsent({ threadId: THREAD_A, scope: "screenshots", granted: true });
 
@@ -54,6 +62,7 @@ describe("DesktopPolicyService", () => {
         level: "write",
         allowlist: ["notepad", "calc.exe"],
         sensitiveApps: ["1password"],
+        sensitiveOrigins: ["mail.example.com", "bank.test"],
         screenshotConsent: true,
         runtime: { state: "running", pid: 1234 },
       });
@@ -64,12 +73,14 @@ describe("DesktopPolicyService", () => {
       expect(updatedB.screenshotConsent).toBe(false);
       expect(updatedB.allowlist).toEqual(["notepad", "calc.exe"]);
       expect(updatedB.sensitiveApps).toEqual(["1password"]);
+      expect(updatedB.sensitiveOrigins).toEqual(["mail.example.com", "bank.test"]);
 
       // Omitting threadId (used by Settings) returns global lists + safe defaults.
       const globalOnly = yield* policy.get({});
       expect(globalOnly.level).toBe("read");
       expect(globalOnly.screenshotConsent).toBe(false);
       expect(globalOnly.allowlist).toEqual(["notepad", "calc.exe"]);
+      expect(globalOnly.sensitiveOrigins).toEqual(["mail.example.com", "bank.test"]);
 
       yield* policy.setConsent({ threadId: THREAD_A, scope: "screenshots", granted: false });
       expect((yield* policy.get({ threadId: THREAD_A })).screenshotConsent).toBe(false);
@@ -92,6 +103,15 @@ describe("DesktopPolicyService", () => {
       );
       const err = yield* policy.setLists({ sensitiveApps: tooMany }).pipe(Effect.flip);
       expect(err.reason).toBe("too_many_entries");
+
+      const tooManyOrigins = Array.from(
+        { length: MAX_DESKTOP_POLICY_LIST_ENTRIES + 1 },
+        (_, i) => `site${i}.example.com`,
+      );
+      const originErr = yield* policy
+        .setLists({ sensitiveOrigins: tooManyOrigins })
+        .pipe(Effect.flip);
+      expect(originErr.reason).toBe("too_many_entries");
     }).pipe(Effect.provide(makeLayer())),
   );
 });

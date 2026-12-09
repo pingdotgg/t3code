@@ -23141,5 +23141,8 @@
   "0d20d9c01d5545e6": "Ativar Total",
   "db21b7da5808f06c": "Não foi possível parar o controle da área de trabalho",
   "3feaaaab14fb95df": "Controle da área de trabalho parado",
-  "763abfa9eb568546": "Parar o controle da área de trabalho"
+  "763abfa9eb568546": "Parar o controle da área de trabalho",
+  "99fa5eefe3d7909c": "Cliques, scripts e caixas de diálogo de agentes nesses sites, além de capturas de tela sem consentimento, exigem sua aprovação. Um host por linha, subdomínios incluídos. Sites comuns de e-mail, pagamento e login já estão cobertos.",
+  "e76013dcc022f7a2": "Sites sensíveis",
+  "2443ed803d8b744a": "navegador sites sensíveis origens domínios hosts aprovação ponto de controle"
 }

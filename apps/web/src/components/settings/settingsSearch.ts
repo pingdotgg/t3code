@@ -1266,6 +1266,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("windows desktop sensitive apps confirm approval floor")],
   },
   {
+    id: "desktop-sensitive-websites",
+    title: msg("Sensitive websites"),
+    to: "/settings/devices",
+    targetId: "devices",
+    searchTerms: [msg("browser sensitive websites origins domains hosts approval checkpoint")],
+  },
+  {
     id: "device-hub",
     title: msg("Use devices"),
     to: "/settings/devices",

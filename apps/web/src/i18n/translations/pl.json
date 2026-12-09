@@ -24766,5 +24766,8 @@
   "0d20d9c01d5545e6": "Włącz Pełny",
   "db21b7da5808f06c": "Nie udało się zatrzymać sterowania pulpitem",
   "3feaaaab14fb95df": "Sterowanie pulpitem zatrzymane",
-  "763abfa9eb568546": "Zatrzymaj sterowanie pulpitem"
+  "763abfa9eb568546": "Zatrzymaj sterowanie pulpitem",
+  "99fa5eefe3d7909c": "Kliknięcia, skrypty i okna dialogowe agentów w tych witrynach oraz zrzuty ekranu bez zgody wymagają Twojego zatwierdzenia. Jeden host na wiersz, z uwzględnieniem subdomen. Popularne witryny pocztowe, płatnicze i logowania są już objęte ochroną.",
+  "e76013dcc022f7a2": "Wrażliwe witryny",
+  "2443ed803d8b744a": "przeglądarka wrażliwe witryny źródła domeny hosty zatwierdzenie punkt kontrolny"
 }

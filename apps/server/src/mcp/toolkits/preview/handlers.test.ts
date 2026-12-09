@@ -25,8 +25,12 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { liveThreadsLayer } from "../../McpToolAccess.testkit.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
+import * as PreviewCheckpoint from "../../../vanator/policy/PreviewCheckpoint.ts";
 import { claimPreviewRecording, layerStandard } from "./handlers.ts";
 import { PreviewStandardToolkit } from "./tools.ts";
+
+const gateCalls: Array<PreviewCheckpoint.PreviewGateInput> = [];
+let declineGate = false;
 
 const withPreviewScope = flow(
   Effect.provideService(McpInvocationContext.McpInvocationContext, {
@@ -42,9 +46,23 @@ const withPreviewScope = flow(
     issuedAt: 1,
   }),
   Effect.provide(
-    Layer.mergeAll(PreviewAutomationBroker.layer, liveThreadsLayer).pipe(
-      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    ),
+    Layer.mergeAll(
+      PreviewAutomationBroker.layer,
+      liveThreadsLayer,
+      Layer.succeed(PreviewCheckpoint.PreviewCheckpoint, {
+        gate: (_scope, input) => {
+          gateCalls.push(input);
+          return declineGate
+            ? Effect.fail(
+                new PreviewCheckpoint.PreviewCheckpointError({
+                  code: "policy_denied",
+                  reason: "Declined by user.",
+                }),
+              )
+            : Effect.void;
+        },
+      }),
+    ).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   ),
 );
 
@@ -103,6 +121,61 @@ it.effect("preview_open navigates the opened tab to a dev server in one tool cal
     expect(requests[1]?.tabId).toBe(tabId);
     expect(requests[1]?.tabIdExplicit).toBe(true);
   }).pipe(withPreviewScope),
+);
+
+it.effect(
+  "a declined sensitive-site gate stops each gated tool before it reaches the browser",
+  () =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+      const connected = yield* Deferred.make<void>();
+      const requests: PreviewAutomationRequest[] = [];
+      const events = yield* broker.connect({
+        clientId: "client-1",
+        environmentId: scope.environmentId,
+      });
+      yield* Stream.runForEach(events, (event) => {
+        if (event.type === "connected") return Deferred.succeed(connected, undefined);
+        requests.push(event.request);
+        return broker.respond({
+          clientId: "client-1",
+          connectionId: event.connectionId,
+          requestId: event.request.requestId,
+          ok: true,
+          result: {},
+        });
+      }).pipe(Effect.forkScoped);
+      yield* Deferred.await(connected);
+      const toolkit = yield* PreviewStandardToolkit.pipe(
+        Effect.provide(McpToolAccess.HandlersLayer.layer(layerStandard)),
+      );
+      gateCalls.length = 0;
+      const tabId = PreviewTabId.make("mail-tab");
+      const declinedText = <A, E, R>(call: Effect.Effect<Stream.Stream<A, E, R>, E, R>) =>
+        call.pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.result,
+          Effect.map((result) => JSON.stringify(result)),
+        );
+      declineGate = true;
+      const results = [
+        yield* declinedText(toolkit.handle("preview_act", { action: "click", selector: "#send" })),
+        yield* declinedText(toolkit.handle("preview_evaluate", { expression: "1", tabId })),
+        yield* declinedText(toolkit.handle("preview_dialog", { accept: true })),
+        yield* declinedText(toolkit.handle("preview_recording_start", { tabId })),
+      ];
+      expect(gateCalls).toEqual([
+        { tool: "preview_act", action: "click", tabId: undefined },
+        { tool: "preview_evaluate", tabId },
+        { tool: "preview_dialog", tabId: undefined },
+        { tool: "preview_recording_start", tabId },
+      ]);
+      for (const text of results) expect(text).toContain("Declined by user.");
+      declineGate = false;
+      expect(requests).toEqual([]);
+    }).pipe(withPreviewScope),
 );
 
 describe("claimPreviewRecording", () => {

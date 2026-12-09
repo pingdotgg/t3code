@@ -23125,5 +23125,8 @@
   "0d20d9c01d5545e6": "Activar Completo",
   "db21b7da5808f06c": "No se pudo detener el control del escritorio",
   "3feaaaab14fb95df": "Control del escritorio detenido",
-  "763abfa9eb568546": "Detener el control del escritorio"
+  "763abfa9eb568546": "Detener el control del escritorio",
+  "99fa5eefe3d7909c": "Los clics, scripts y cuadros de diálogo de los agentes en estos sitios, así como las capturas de pantalla sin consentimiento, requieren tu aprobación. Un host por línea, subdominios incluidos. Los sitios habituales de correo, pagos e inicio de sesión ya están cubiertos.",
+  "e76013dcc022f7a2": "Sitios web sensibles",
+  "2443ed803d8b744a": "navegador sitios web sensibles orígenes dominios hosts aprobación punto de control"
 }

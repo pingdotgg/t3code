@@ -23236,5 +23236,8 @@
   "0d20d9c01d5545e6": "Activer Complet",
   "db21b7da5808f06c": "Impossible d'arrêter le contrôle du bureau",
   "3feaaaab14fb95df": "Contrôle du bureau arrêté",
-  "763abfa9eb568546": "Arrêter le contrôle du bureau"
+  "763abfa9eb568546": "Arrêter le contrôle du bureau",
+  "99fa5eefe3d7909c": "Les clics, scripts et boîtes de dialogue des agents sur ces sites, ainsi que les captures d'écran sans consentement, nécessitent votre approbation. Un hôte par ligne, sous-domaines inclus. Les sites courants de messagerie, de paiement et de connexion sont déjà couverts.",
+  "e76013dcc022f7a2": "Sites web sensibles",
+  "2443ed803d8b744a": "navigateur sites web sensibles origines domaines hôtes approbation point de contrôle"
 }

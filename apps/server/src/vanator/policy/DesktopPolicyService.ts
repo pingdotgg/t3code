@@ -12,12 +12,31 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as DesktopRuntime from "../desktop/DesktopRuntime.ts";
+import { normalizeSensitiveOriginEntry } from "./sensitiveOrigins.ts";
 import * as VanatorStore from "./VanatorStore.ts";
 
 function normalizePolicyAppList(
   entries: ReadonlyArray<string>,
 ): Effect.Effect<ReadonlyArray<string>, DesktopPolicyError> {
   const cleaned = entries.map((entry) => entry.trim()).filter((entry) => entry.length > 0);
+  if (cleaned.length > MAX_DESKTOP_POLICY_LIST_ENTRIES) {
+    return Effect.fail(new DesktopPolicyError({ reason: "too_many_entries" }));
+  }
+  return Effect.succeed(cleaned);
+}
+
+function normalizePolicyOriginList(
+  entries: ReadonlyArray<string>,
+): Effect.Effect<ReadonlyArray<string>, DesktopPolicyError> {
+  const seen = new Set<string>();
+  const cleaned: Array<string> = [];
+  for (const raw of entries) {
+    const normalized = normalizeSensitiveOriginEntry(raw);
+    if (normalized !== undefined && !seen.has(normalized)) {
+      seen.add(normalized);
+      cleaned.push(normalized);
+    }
+  }
   if (cleaned.length > MAX_DESKTOP_POLICY_LIST_ENTRIES) {
     return Effect.fail(new DesktopPolicyError({ reason: "too_many_entries" }));
   }
@@ -62,6 +81,7 @@ const make = Effect.gen(function* () {
         level,
         allowlist: policy.allowlist,
         sensitiveApps: policy.sensitiveApps,
+        sensitiveOrigins: policy.sensitiveOrigins,
         screenshotConsent,
         runtime: runtimeStatus,
       };
@@ -83,11 +103,18 @@ const make = Effect.gen(function* () {
       input.sensitiveApps === undefined
         ? undefined
         : yield* normalizePolicyAppList(input.sensitiveApps);
+    const sensitiveOrigins =
+      input.sensitiveOrigins === undefined
+        ? undefined
+        : yield* normalizePolicyOriginList(input.sensitiveOrigins);
     if (allowlist !== undefined) {
       yield* store.setAllowlist(allowlist).pipe(Effect.mapError(mapStoreError));
     }
     if (sensitiveApps !== undefined) {
       yield* store.setSensitiveApps(sensitiveApps).pipe(Effect.mapError(mapStoreError));
+    }
+    if (sensitiveOrigins !== undefined) {
+      yield* store.setSensitiveOrigins(sensitiveOrigins).pipe(Effect.mapError(mapStoreError));
     }
   });
 

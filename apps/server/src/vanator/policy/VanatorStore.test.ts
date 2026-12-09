@@ -24,7 +24,11 @@ describe("VanatorStore", () => {
       const store = yield* VanatorStore.make;
 
       expect(yield* store.getLevel(THREAD_A)).toBe("read");
-      expect(yield* store.getPolicy).toEqual({ allowlist: [], sensitiveApps: [] });
+      expect(yield* store.getPolicy).toEqual({
+        allowlist: [],
+        sensitiveApps: [],
+        sensitiveOrigins: [],
+      });
       expect(yield* store.hasConsent(THREAD_A, "screenshots")).toBe(false);
 
       yield* store.setLevel(THREAD_A, "write");
@@ -33,9 +37,11 @@ describe("VanatorStore", () => {
 
       yield* store.setAllowlist(["notepad", "code"]);
       yield* store.setSensitiveApps(["1password"]);
+      yield* store.setSensitiveOrigins(["bank.example.com", "mail.internal"]);
       expect(yield* store.getPolicy).toEqual({
         allowlist: ["notepad", "code"],
         sensitiveApps: ["1password"],
+        sensitiveOrigins: ["bank.example.com", "mail.internal"],
       });
 
       yield* store.grantConsent(THREAD_A, "screenshots");

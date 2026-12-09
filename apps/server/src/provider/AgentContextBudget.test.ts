@@ -18,6 +18,7 @@ import { DeviceService } from "../device/DeviceService.ts";
 import { DesktopRuntime } from "../vanator/desktop/DesktopRuntime.ts";
 import { NativeTrasher } from "../vanator/files/NativeTrasher.ts";
 import { PolicyCheckpoint } from "../vanator/policy/PolicyCheckpoint.ts";
+import { PreviewCheckpoint } from "../vanator/policy/PreviewCheckpoint.ts";
 import { VanatorStore } from "../vanator/policy/VanatorStore.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { GitManager } from "../git/GitManager.ts";
@@ -76,6 +77,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(DesktopRuntime)({}),
   Layer.mock(NativeTrasher)({}),
   Layer.mock(PolicyCheckpoint)({}),
+  Layer.mock(PreviewCheckpoint)({}),
   Layer.mock(VanatorStore)({}),
   Layer.mock(DocumentText)({}),
   Layer.mock(EnvironmentThemeService)({}),

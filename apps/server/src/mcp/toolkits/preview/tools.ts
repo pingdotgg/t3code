@@ -29,14 +29,20 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as PreviewCheckpoint from "../../../vanator/policy/PreviewCheckpoint.ts";
 
 const dependencies = [
   McpInvocationContext.McpInvocationContext,
   ThreadManagementService.ThreadManagementService,
   PreviewAutomationBroker.PreviewAutomationBroker,
+  PreviewCheckpoint.PreviewCheckpoint,
 ];
 
-const PreviewToolFailure = Schema.Union([PreviewAutomationError, OrchestratorMcpFailure]);
+const PreviewToolFailure = Schema.Union([
+  PreviewAutomationError,
+  OrchestratorMcpFailure,
+  PreviewCheckpoint.PreviewCheckpointError,
+]);
 
 const presentationFields = { toolIcon: Schema.optional(ToolActivityIcon) };
 

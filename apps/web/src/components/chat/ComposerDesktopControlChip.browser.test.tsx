@@ -70,6 +70,7 @@ function setup() {
       level: currentLevel,
       allowlist: ["notepad"],
       sensitiveApps: [],
+      sensitiveOrigins: [],
       screenshotConsent: currentConsent,
       runtime: { state: "stopped" },
     },
