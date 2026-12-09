@@ -1,8 +1,4 @@
-import {
-  AuthTerminalOperateScope,
-  AuthTerminalReadScope,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { AuthTerminalOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { projectScriptCwd, projectScriptRuntimeEnv } from "@t3tools/shared/projectScripts";
@@ -55,7 +51,7 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
   const canWrite = () =>
     threadRef !== null && readEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope);
 
-  // Server lists lag and colliding ids share a PTY; without read access, suffix ids to avoid unseen sessions.
+  // Colliding ids share a PTY and other clients' new sessions are not listed yet, so always suffix.
   const allocateTerminalId = () => {
     const ids = new Set([
       ...(knownSessions ?? []).map((session) => session.target.terminalId),
@@ -65,11 +61,7 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
       ),
       ...(threadRef ? closingTerminalIds(threadRef) : []),
     ]);
-    const canReuse =
-      knownSessions !== null &&
-      threadRef !== null &&
-      readEnvironmentScope(threadRef.environmentId, AuthTerminalReadScope);
-    return nextTerminalId([...ids], canReuse ? undefined : randomUUID());
+    return nextTerminalId([...ids], randomUUID());
   };
 
   const defaultLaunchLocation = (): TerminalLaunchLocation | null =>
