@@ -38,7 +38,7 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { assetFileResponse, layerAssetRoute } from "../http.ts";
 import {
   ASSET_ROUTE_PREFIX,
-  assetTokenSessionId,
+  readAssetSessionBinding,
   issueAssetUrl,
   readMcpAppHtml,
   resolveAsset,
@@ -235,7 +235,7 @@ describe("AssetAccess", () => {
       const separator = suffix.indexOf("/");
       const token = suffix.slice(0, separator);
       const fileName = suffix.slice(separator + 1);
-      expect(assetTokenSessionId(token)).toBe("session-alice");
+      expect(yield* readAssetSessionBinding(token)).toEqual({ boundSessionId: "session-alice" });
       expect(yield* resolveAsset(token, fileName, "session-alice")).toMatchObject({
         kind: "bytes",
       });
@@ -244,6 +244,9 @@ describe("AssetAccess", () => {
       expect(yield* resolveAsset(token, fileName, "session-bob")).toBeNull();
       // Cutting the session off, or swapping it, breaks the signature: no unbound link is left.
       const [payload, signature] = token.split(".");
+      // An unsigned form is refused before any session would be looked up for it.
+      expect(yield* readAssetSessionBinding(`${payload}.${signature}`)).toBeNull();
+      expect(yield* readAssetSessionBinding(`${payload}.${signature}.session-bob`)).toBeNull();
       expect(yield* resolveAsset(`${payload}.${signature}`, fileName)).toBeNull();
       expect(
         yield* resolveAsset(`${payload}.${signature}.session-bob`, fileName, "session-bob"),
@@ -1982,6 +1985,28 @@ describe("AssetAccess", () => {
         expect(unchanged.headers.get("etag")).toBe(etag);
         expect(unchanged.headers.get("vary")).toBe("Accept-Encoding");
         expect(yield* Effect.promise(() => unchanged.text())).toBe("");
+
+        // A link bound to a proxy session is asked for again on every use, so it cannot be
+        // replayed from a browser cache after that session ends.
+        expect(initial.headers.get("cache-control")).toBe("private, max-age=3600");
+        const bound = yield* issueAssetUrl({
+          resource: {
+            _tag: "tool-output-image",
+            threadId: screenshotItem.threadId,
+            itemId: screenshotItem.id,
+            index: 0,
+          },
+          boundSessionId: "session-alice",
+        }).pipe(Effect.provide(shared));
+        const boundUrl = `http://localhost${bound.relativeUrl}`;
+        const served = yield* Effect.promise(() => handler(new Request(boundUrl)));
+        expect(served.status).toBe(200);
+        expect(served.headers.get("cache-control")).toBe("private, no-cache");
+        const revalidated = yield* Effect.promise(() =>
+          handler(new Request(boundUrl, { headers: { "if-none-match": etag! } })),
+        );
+        expect(revalidated.status).toBe(304);
+        expect(revalidated.headers.get("cache-control")).toBe("private, no-cache");
       }),
     ),
   );

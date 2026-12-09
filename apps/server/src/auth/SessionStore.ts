@@ -29,7 +29,11 @@ import type {
   ServerAuthInternalError,
   ServerAuthInvalidCredentialError,
 } from "./EnvironmentAuth.ts";
-import type { ProxyIdentityError, ProxyPrincipal } from "./ProxyIdentity.ts";
+import {
+  ProxyAssertionRequiredError,
+  type ProxyIdentityError,
+  type ProxyPrincipal,
+} from "./ProxyIdentity.ts";
 import * as PayloadSigner from "./PayloadSigner.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 import {
@@ -676,6 +680,9 @@ const make = Effect.gen(function* () {
   );
   const connectedSessionsRef = yield* Ref.make(new Map<AuthSessionId, number>());
   const changesPubSub = yield* PubSub.unbounded<SessionCredentialChange>();
+  // A proxy lease that moved. Published with the write itself, so a stream waiting on the old
+  // deadline hears of it even when the rest of the renewal fails.
+  const leaseChangesPubSub = yield* PubSub.unbounded<AuthSessionId>();
   // Newest session per DPoP key. A live socket moves to it at expiry, so a
   // client that renews its short-lived token keeps its socket.
   const latestSessionByProofKey = new Map<string, AuthSessionId>();
@@ -1184,6 +1191,11 @@ const make = Effect.gen(function* () {
           reason: "resume_deadline",
         });
       }
+      // The assertion can run out during the same wait. A lease written then would already be
+      // over and would cut a still-live one short, so the caller renews with a fresh assertion.
+      if (principal !== undefined && DateTime.isLessThanOrEqualTo(principal.expiresAt, leaseFrom)) {
+        return yield* new ProxyAssertionRequiredError({ reason: "expired" });
+      }
       const expiresAt =
         principal === undefined
           ? DateTime.add(now, { milliseconds: Duration.toMillis(input.ttl) })
@@ -1198,11 +1210,15 @@ const make = Effect.gen(function* () {
               now,
             })
           : // Only the lease moves. The resume deadline stays where issuance put it.
-            authSessions.extendProxyLease({
-              sessionId: claims.sid,
-              leaseUntil: expiresAt,
-              now: leaseFrom,
-            })
+            authSessions
+              .extendProxyLease({ sessionId: claims.sid, leaseUntil: expiresAt, now: leaseFrom })
+              .pipe(
+                Effect.tap((moved) =>
+                  moved ? PubSub.publish(leaseChangesPubSub, claims.sid) : Effect.void,
+                ),
+                // The write and its notice go together, whatever interrupts the renewal.
+                Effect.uninterruptible,
+              )
       ).pipe(
         Effect.mapError(
           (cause) => new SessionCredentialIssueError({ sessionId: claims.sid, cause }),
@@ -1549,17 +1565,22 @@ const make = Effect.gen(function* () {
           );
         // Revoking any session the socket has used closes it. Events only wake this loop
         // and the rows decide: revocations are written before they are published, and
-        // clientRemoved also reports an expired session losing its last socket. An upsert
-        // wakes it too: a renewal can move a proxy lease earlier than the one being waited on.
+        // clientRemoved also reports an expired session losing its last socket. A moved proxy
+        // lease wakes it too, since a renewal can end one earlier than the deadline waited on.
+        const leaseChanges = yield* PubSub.subscribe(leaseChangesPubSub);
         const chain = [sessionId];
-        const nextChange = Effect.gen(function* () {
+        const nextRemoval = Effect.gen(function* () {
           while (true) {
             const change = yield* PubSub.take(subscription);
-            const changed =
-              change.type === "clientRemoved" ? change.sessionId : change.clientSession.sessionId;
-            if (chain.includes(changed)) return;
+            if (change.type === "clientRemoved" && chain.includes(change.sessionId)) return;
           }
         });
+        const nextLeaseChange = Effect.gen(function* () {
+          while (true) {
+            if (chain.includes(yield* PubSub.take(leaseChanges))) return;
+          }
+        });
+        const nextChange = Effect.raceFirst(nextRemoval, nextLeaseChange);
         let current = original.value;
         while (true) {
           const rows = yield* Effect.forEach(chain, readRow);

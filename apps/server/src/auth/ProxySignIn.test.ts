@@ -461,6 +461,76 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("proxy sign-in", 
     }).pipe(Effect.provide(layerAuth(gateway, proxySignInPolicy(gateway))));
   });
 
+  it.effect("refuses what ran out while a request was still being checked", () => {
+    const gateway = makeGateway("aws-alb");
+    return Effect.gen(function* () {
+      const auth = yield* EnvironmentAuth.EnvironmentAuth;
+      const key = makeDpopKey();
+      const alice = yield* signIn(auth, gateway, key, "alice");
+      const accessUntil = Effect.map(
+        auth.listSessions(),
+        (rows) =>
+          rows.find((row) => row.sessionId === alice.sessionId)?.proxySignIn?.accessUntil
+            .epochMilliseconds,
+      );
+      const leaseAtIssue = yield* accessUntil;
+
+      // The assertion runs out while the renewal's proof is recorded: no lease is written, so
+      // the one still running is not cut short, and the device renews with a fresh assertion.
+      const now = yield* Clock.currentTimeMillis;
+      const lateRenewal = auth.renewAccessToken(
+        alice.access_token,
+        key.thumbprint,
+        TestClock.adjust("90 seconds"),
+        request({
+          method: "POST",
+          path: "/oauth/token",
+          headers: {
+            [gateway.header]: gateway.sign({ sub: "alice", now, expiresInSeconds: 60 }),
+          },
+        }),
+      );
+      assert.strictEqual(yield* refusal(lateRenewal), "proxy_sign_in_required");
+      assert.strictEqual(yield* accessUntil, leaseAtIssue);
+      assert.strictEqual(
+        (yield* use(auth, gateway, key, alice.access_token, "alice")).sessionId,
+        alice.sessionId,
+      );
+
+      // Verifying the sign-in waits on a slow key fetch, and the lease lapses meanwhile. The
+      // assertion itself is still good; the session is what ended.
+      // Two seconds of lease are left when the request arrives, and the fetch takes four.
+      yield* TestClock.adjust("208 seconds");
+      gateway.rotate();
+      gateway.setDuringFetch(TestClock.adjust("4 seconds"));
+      const started = yield* Clock.currentTimeMillis;
+      const url = `${GATEWAY_ORIGIN}/api/projects`;
+      const slow = yield* auth
+        .authenticateHttpRequest(
+          request({
+            method: "GET",
+            path: "/api/projects",
+            headers: {
+              authorization: `DPoP ${alice.access_token}`,
+              dpop: key.sign({
+                method: "GET",
+                url,
+                token: alice.access_token,
+                iat: Math.floor(started / 1_000),
+              }),
+              [gateway.header]: gateway.sign({
+                sub: "alice",
+                now: started,
+                expiresInSeconds: 3_600,
+              }),
+            },
+          }),
+        )
+        .pipe(Effect.flip);
+      assert.strictEqual(slow._tag, "ServerAuthInvalidCredentialError");
+    }).pipe(Effect.provide(layerAuth(gateway, proxySignInPolicy(gateway))));
+  });
+
   it.effect("accepts nothing but proxy sessions once sign-in is required", () => {
     const gateway = makeGateway("aws-alb");
     const optional = proxySignInPolicy(gateway);

@@ -542,6 +542,8 @@ export class EnvironmentCloudEndpointUnavailableError extends Schema.TaggedError
 const EnvironmentSessionCreationErrors = [
   EnvironmentAuthInvalidError,
   EnvironmentInternalError,
+  // Where only proxy sign-in is accepted, a pairing code is refused before it is read.
+  ...EnvironmentProxyIdentityErrors,
 ] as const;
 const EnvironmentTokenExchangeErrors = [
   EnvironmentRequestInvalidError,

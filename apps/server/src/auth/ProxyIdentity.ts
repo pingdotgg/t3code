@@ -33,11 +33,11 @@ const PRINCIPAL_SECRET_NAME = "proxy-principal-key";
 const CLOCK_DRIFT = Duration.seconds(30);
 const KEY_LIFETIME_CAP = Duration.hours(1);
 const KEY_FETCH_TIMEOUT = Duration.seconds(5);
-// One fetch a minute for key ids the cache has never held, so forged ids cannot drive requests.
+// After the endpoint answers that it has no key under an id, other ids it has not served wait
+// this long, so forged ids cannot drive requests. The price: a key that rotates in during that
+// minute is refused until it ends. A key that rotates in at any other time is fetched at once.
 const UNKNOWN_KEY_REFRESH_INTERVAL = Duration.minutes(1);
 const FAILED_FETCH_BACKOFF = Duration.seconds(10);
-// A load balancer's key id becomes a path segment of its key URL, so no dots or slashes.
-const KEY_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 const LABEL_MAX_LENGTH = 320;
 
 /** No usable sign-in came with the request: the person signs in at the gateway again. */
@@ -127,7 +127,24 @@ interface FetchedKeys {
   readonly complete: boolean;
 }
 
-type ProtectedHeader = Readonly<Record<string, unknown>>;
+// A load balancer's key id becomes a path segment of its key URL, so no dots or slashes.
+const KeyId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,128}$/));
+
+/**
+ * What an assertion's protected header may say. `signer`, `client`, `iss` and `exp` are a load
+ * balancer's; AWS documents `exp` in quotes, so a string of digits decodes as seconds too.
+ */
+const ProtectedHeader = Schema.Struct({
+  alg: Schema.String,
+  kid: KeyId,
+  signer: Schema.optionalKey(Schema.String),
+  client: Schema.optionalKey(Schema.String),
+  iss: Schema.optionalKey(Schema.String),
+  exp: Schema.optionalKey(
+    Schema.Union([Schema.Finite, Schema.FiniteFromString.check(Schema.isGreaterThanOrEqualTo(0))]),
+  ),
+});
+type ProtectedHeader = typeof ProtectedHeader.Type;
 
 interface Provider {
   readonly header: string;
@@ -161,13 +178,7 @@ const AssertionClaims = Schema.Struct({
   email_verified: Schema.optionalKey(Schema.Unknown),
 });
 const decodeAssertionClaims = Schema.decodeUnknownOption(Schema.fromJsonString(AssertionClaims));
-const decodeProtectedHeader = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
-);
-
-// AWS documents a load balancer's header expiry in quotes, so digits in a string count too.
-const epochSeconds = (value: unknown): unknown =>
-  typeof value === "string" && /^\d{1,12}$/.test(value) ? Number(value) : value;
+const decodeProtectedHeader = Schema.decodeUnknownOption(Schema.fromJsonString(ProtectedHeader));
 
 const decodeSegment = (segment: string, padded: boolean): Uint8Array | undefined => {
   const bare = padded ? segment.replace(/={1,2}$/, "") : segment;
@@ -209,8 +220,12 @@ const KeySetDocument = Schema.Struct({ keys: Schema.Array(Schema.Unknown) });
 const decodeKeySetDocument = Schema.decodeUnknownEffect(Schema.fromJsonString(KeySetDocument));
 const isPublicJwk = Schema.is(Jwk.PublicJwk);
 
+/** How long an answer may be reused, or undefined when its endpoint does not say. */
 const maxAgeOf = (cacheControl: string | undefined): Duration.Duration | undefined => {
-  const seconds = /(?:^|,)\s*max-age=(\d+)/i.exec(cacheControl ?? "")?.[1];
+  const directives = cacheControl ?? "";
+  // Either one forbids reuse without asking again, whatever `max-age` says beside it.
+  if (/(?:^|,)\s*no-(?:cache|store)\s*(?:,|$)/i.test(directives)) return Duration.zero;
+  const seconds = /(?:^|,)\s*max-age=(\d+)/i.exec(directives)?.[1];
   return seconds === undefined ? undefined : Duration.seconds(Number(seconds));
 };
 
@@ -290,9 +305,9 @@ const makeProvider = (
         audience: undefined,
         // The load balancer names itself, its identity provider and the app client in the header.
         acceptsHeader: (header) =>
-          header["signer"] === settings.albArn &&
-          header["client"] === settings.clientId &&
-          header["iss"] === settings.issuer,
+          header.signer === settings.albArn &&
+          header.client === settings.clientId &&
+          header.iss === settings.issuer,
         fetchKeys: (kid) => fetchAlbKey(get, endpoint, kid),
         label: (claims) =>
           claims.email_verified === true || claims.email_verified === "true"
@@ -349,8 +364,7 @@ const makeKeyCache = Effect.fnUntraced(function* (provider: Provider) {
     const cached = fresh(kid, now);
     if (cached !== undefined) return cached;
     if (now < unavailableUntil) return yield* new ProxyVerifierUnavailableError({});
-    const unknown = !keys.has(kid);
-    if (unknown && now < unknownKeyRefreshAt) {
+    if (!keys.has(kid) && now < unknownKeyRefreshAt) {
       return yield* new ProxyIdentityDeniedError({ reason: "unknown_key" });
     }
     const fetched = yield* provider.fetchKeys(kid).pipe(
@@ -364,8 +378,6 @@ const makeKeyCache = Effect.fnUntraced(function* (provider: Provider) {
         }),
       ),
     );
-    // Armed only by an answer: after an outage the next request asks again.
-    if (unknown) unknownKeyRefreshAt = now + Duration.toMillis(UNKNOWN_KEY_REFRESH_INTERVAL);
     const lifetime = Duration.min(fetched.maxAge ?? KEY_LIFETIME_CAP, KEY_LIFETIME_CAP);
     const freshUntil = now + Duration.toMillis(lifetime);
     if (fetched.complete) keys.clear();
@@ -376,10 +388,13 @@ const makeKeyCache = Effect.fnUntraced(function* (provider: Provider) {
       if (key.kid !== undefined) keys.set(key.kid, { key, freshUntil });
     }
     // Straight from the answer: one the endpoint marks uncacheable is still good for this request.
-    return (
-      fetched.keys.find((key) => key.kid === kid) ??
-      (yield* new ProxyIdentityDeniedError({ reason: "unknown_key" }))
-    );
+    const found = fetched.keys.find((key) => key.kid === kid);
+    if (found !== undefined) return found;
+    // The endpoint answered and has no such key: a forged id, or one it has withdrawn. Forget
+    // any stale copy, so the next request for it waits out the interval like any unknown id.
+    keys.delete(kid);
+    unknownKeyRefreshAt = now + Duration.toMillis(UNKNOWN_KEY_REFRESH_INTERVAL);
+    return yield* new ProxyIdentityDeniedError({ reason: "unknown_key" });
   });
 
   return Effect.fnUntraced(function* (kid: string) {
@@ -471,14 +486,13 @@ const make = Effect.gen(function* () {
       if (parsed === undefined) return yield* new ProxyIdentityDeniedError({ reason: "malformed" });
       const header = parsed.protectedHeader;
       // The algorithm is the provider's own, never the token's choice.
-      if (header["alg"] !== provider.algorithm) {
+      if (header.alg !== provider.algorithm) {
         return yield* new ProxyIdentityDeniedError({ reason: "algorithm" });
       }
-      const kid = header["kid"];
-      if (typeof kid !== "string" || !KEY_ID_PATTERN.test(kid) || !provider.acceptsHeader(header)) {
+      if (!provider.acceptsHeader(header)) {
         return yield* new ProxyIdentityDeniedError({ reason: "header" });
       }
-      const key = yield* resolveKey(kid);
+      const key = yield* resolveKey(header.kid);
       const signed = yield* signature
         .verify(key.key, parsed.signature, parsed.signingInput)
         .pipe(Effect.orElseSucceed(() => false));
@@ -490,16 +504,14 @@ const make = Effect.gen(function* () {
       const startsAt = Math.max(claims.nbf ?? 0, claims.iat ?? 0) * 1_000;
       // The header is signed with the payload, so either may name the issuer and the expiry.
       // Whatever is present must agree with the provider, and the earliest expiry holds.
-      const headerIssuer = provider.timesInHeader ? header["iss"] : undefined;
-      const headerExpiry = provider.timesInHeader ? epochSeconds(header["exp"]) : undefined;
+      const headerIssuer = provider.timesInHeader ? header.iss : undefined;
+      const headerExpiry = provider.timesInHeader ? header.exp : undefined;
       const issuers = [claims.iss, headerIssuer].filter((issuer) => issuer !== undefined);
-      const stated = [claims.exp, headerExpiry].filter((expiry) => expiry !== undefined);
-      const expiries = stated.filter((expiry) => typeof expiry === "number");
+      const expiries = [claims.exp, headerExpiry].filter((expiry) => expiry !== undefined);
       if (
         issuers.length === 0 ||
         issuers.some((issuer) => issuer !== trust.issuer) ||
         expiries.length === 0 ||
-        expiries.length !== stated.length ||
         (provider.audience !== undefined && !audiences.includes(provider.audience)) ||
         startsAt > now + Duration.toMillis(CLOCK_DRIFT)
       ) {

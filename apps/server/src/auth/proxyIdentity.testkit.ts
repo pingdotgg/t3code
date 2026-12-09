@@ -44,6 +44,7 @@ export const makeGateway = (kind: Kind, options?: { readonly govCloud?: boolean 
   const fetches: Array<string> = [];
   let available = true;
   let cacheControl = "max-age=86400";
+  let duringFetch: Effect.Effect<void> = Effect.void;
 
   const provider: ManagedProxySignIn["provider"] =
     kind === "aws-alb"
@@ -105,6 +106,14 @@ export const makeGateway = (kind: Kind, options?: { readonly govCloud?: boolean 
     setAvailable: (value: boolean) => {
       available = value;
     },
+    /** Stops publishing the key in use, as a provider does once it retires one. */
+    withdraw: () => {
+      published.delete(key.kid);
+    },
+    /** Runs while the key endpoint is answering, such as time passing during a slow fetch. */
+    setDuringFetch: (effect: Effect.Effect<void>) => {
+      duringFetch = effect;
+    },
     /** The `Cache-Control` the key endpoint answers with. */
     setCacheControl: (value: string) => {
       cacheControl = value;
@@ -160,16 +169,20 @@ export const makeGateway = (kind: Kind, options?: { readonly govCloud?: boolean 
     layerHttp: Layer.succeed(
       HttpClient.HttpClient,
       HttpClient.make((request) =>
-        Effect.sync(() => {
-          fetches.push(request.url);
-          const body = available ? respond(request.url) : undefined;
-          return HttpClientResponse.fromWeb(
-            request,
-            body === undefined
-              ? new Response("unavailable", { status: available ? 404 : 503 })
-              : new Response(body, { status: 200, headers: { "cache-control": cacheControl } }),
-          );
-        }),
+        Effect.suspend(() => duringFetch).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              fetches.push(request.url);
+              const body = available ? respond(request.url) : undefined;
+              return HttpClientResponse.fromWeb(
+                request,
+                body === undefined
+                  ? new Response("unavailable", { status: available ? 404 : 503 })
+                  : new Response(body, { status: 200, headers: { "cache-control": cacheControl } }),
+              );
+            }),
+          ),
+        ),
       ),
     ),
   };

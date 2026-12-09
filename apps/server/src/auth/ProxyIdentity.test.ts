@@ -66,20 +66,23 @@ const followsKeyRotation = (kind: Gateway["provider"]["kind"]) => {
     yield* identify(gateway, { sub: "alice" });
     assert.lengthOf(gateway.fetches, 1);
 
-    yield* TestClock.adjust("1 minute");
+    // A key the provider rotates in is fetched at once.
     gateway.rotate();
     yield* identify(gateway, { sub: "alice" });
     assert.lengthOf(gateway.fetches, 2);
 
-    // Within a minute of that fetch, unknown key ids are refused from memory.
+    // One forged id is asked about. For a minute after that answer, others are refused from
+    // memory, and so would a real key that rotated in during it.
     const forged = "ProxyIdentityDeniedError:unknown_key";
     assert.strictEqual(yield* refusal(gateway, { sub: "alice", forgedKid: "forged-1" }), forged);
+    assert.lengthOf(gateway.fetches, 3);
     assert.strictEqual(yield* refusal(gateway, { sub: "alice", forgedKid: "forged-2" }), forged);
-    assert.lengthOf(gateway.fetches, 2);
+    assert.strictEqual(yield* refusal(gateway, { sub: "alice", forgedKid: "forged-1" }), forged);
+    assert.lengthOf(gateway.fetches, 3);
 
     yield* TestClock.adjust("1 minute");
     assert.strictEqual(yield* refusal(gateway, { sub: "alice", forgedKid: "forged-3" }), forged);
-    assert.lengthOf(gateway.fetches, 3);
+    assert.lengthOf(gateway.fetches, 4);
   }).pipe(Effect.provide(layerProxyIdentity(gateway)));
 };
 
@@ -130,7 +133,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ProxyIdentity", 
           denied("claims"),
         ],
         [{ sub: "alice", header: { alg: "HS256" } }, denied("algorithm")],
-        [{ sub: "alice", header: { kid: "../../other-host" } }, denied("header")],
+        // A key id is a path segment of the key URL; one that is not a plain id never parses.
+        [{ sub: "alice", header: { kid: "../../other-host" } }, denied("malformed")],
         [{ sub: "alice", expiresInSeconds: -1 }, "ProxyAssertionRequiredError:expired"],
       ] as const;
       for (const [input, expected] of albCases) {
@@ -221,24 +225,47 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ProxyIdentity", 
         header: { exp: String(seconds + 45) },
       });
       assert.strictEqual(quoted.expiresAt.epochMilliseconds, (seconds + 45) * 1_000);
-      // No expiry anywhere is no assertion to lease against.
+      // An expiry that is not a time does not parse, and none anywhere leaves nothing to
+      // lease against.
       assert.strictEqual(
         yield* refusal(gateway, { sub: "alice", userInfoOnly: true, header: { exp: "soon" } }),
+        "ProxyIdentityDeniedError:malformed",
+      );
+      assert.strictEqual(
+        yield* refusal(gateway, { sub: "alice", userInfoOnly: true, header: { exp: undefined } }),
         denied,
       );
     }).pipe(Effect.provide(layerProxyIdentity(gateway)));
   });
 
-  it.effect("verifies with a key its endpoint says not to cache", () => {
-    const gateway = makeGateway("google-iap");
-    gateway.setCacheControl("no-cache, max-age=0");
-    return Effect.gen(function* () {
-      yield* identify(gateway, { sub: "alice" });
-      yield* identify(gateway, { sub: "alice" });
-      // Good for the request that fetched it, and fetched again for the next.
-      assert.lengthOf(gateway.fetches, 2);
-    }).pipe(Effect.provide(layerProxyIdentity(gateway)));
-  });
+  it.effect(
+    "asks again for a key its endpoint says not to cache, and stops for one it withdrew",
+    () => {
+      const gateway = makeGateway("aws-alb");
+      return Effect.gen(function* () {
+        // Good for the request that fetched it, and fetched again for the next.
+        for (const cacheControl of ["max-age=0", "no-cache", "no-store, max-age=600"]) {
+          gateway.setCacheControl(cacheControl);
+          const before = gateway.fetches.length;
+          yield* identify(gateway, { sub: "alice" });
+          yield* identify(gateway, { sub: "alice" });
+          assert.strictEqual(gateway.fetches.length - before, 2, cacheControl);
+        }
+
+        // A cached key outlives its hour and the provider has retired it: one question, then
+        // nothing more for that id until the interval is over.
+        gateway.setCacheControl("max-age=86400");
+        yield* identify(gateway, { sub: "alice" });
+        yield* TestClock.adjust("61 minutes");
+        gateway.withdraw();
+        const asked = gateway.fetches.length;
+        const unknown = "ProxyIdentityDeniedError:unknown_key";
+        assert.strictEqual(yield* refusal(gateway, { sub: "alice" }), unknown);
+        assert.strictEqual(yield* refusal(gateway, { sub: "alice" }), unknown);
+        assert.strictEqual(gateway.fetches.length - asked, 1);
+      }).pipe(Effect.provide(layerProxyIdentity(gateway)));
+    },
+  );
 
   it.effect("grants nothing while the signing keys are unavailable", () => {
     const gateway = makeGateway("aws-alb");

@@ -1001,10 +1001,15 @@ export const make = Effect.gen(function* () {
    * Whether this request may use `session`. A proxy session needs the gateway's sign-in for the
    * same person on every request; where proxy sign-in is required, no other session gets in.
    */
-  const admitSession = <S extends { readonly proxy?: SessionStore.ProxySessionBinding }>(
+  const admitSession = <
+    S extends {
+      readonly sessionId: AuthSessionId;
+      readonly proxy?: SessionStore.ProxySessionBinding;
+    },
+  >(
     request: HttpServerRequest.HttpServerRequest,
     session: S,
-  ): Effect.Effect<S, ServerAuthProxyError> => {
+  ): Effect.Effect<S, ServerAuthProxyError | ServerAuthInvalidCredentialError> => {
     const binding = session.proxy;
     if (binding === undefined) {
       return proxyRequired
@@ -1016,6 +1021,17 @@ export const make = Effect.gen(function* () {
       Effect.filterOrFail(
         (principal) => principal.principalId === binding.principalId,
         () => new ServerAuthProxyError({ code: "proxy_access_denied" }),
+      ),
+      // Verifying can wait on a key fetch. The lease may have run out or a revoke landed in
+      // that time, so the session is read once more before the request goes through.
+      Effect.andThen(sessions.liveProxyBinding(session.sessionId)),
+      Effect.filterOrFail(
+        Option.isSome,
+        () =>
+          new ServerAuthInvalidCredentialError({
+            diagnostic: "The proxy session ended while its sign-in was verified.",
+            credentialFailureReason: "session_expired",
+          }),
       ),
       Effect.as(session),
     );
@@ -1404,10 +1420,11 @@ export const make = Effect.gen(function* () {
         return yield* new ServerAuthRateLimitedError({ retryAfterSeconds: sourceWait });
       }
       const principal = yield* proxyIdentity.identify(request).pipe(Effect.mapError(toProxyError));
+      // Sampled again: verifying may have run past the end of this person's window.
       const principalWait = takeProxySessionSlot(
         `principal:${principal.principalId}`,
         PROXY_SESSIONS_PER_PRINCIPAL,
-        now,
+        yield* Clock.currentTimeMillis,
       );
       if (principalWait !== undefined) {
         return yield* new ServerAuthRateLimitedError({ retryAfterSeconds: principalWait });
@@ -1419,6 +1436,13 @@ export const make = Effect.gen(function* () {
       const session = yield* issueUnlessOthersRevokedSince(
         revocationsAtStart,
         proof.consume.pipe(
+          // Waiting for the lock or recording the proof can outlast the assertion. A lease
+          // issued then would already be over, so the device asks again with a fresh one.
+          Effect.andThen(DateTime.now),
+          Effect.filterOrFail(
+            (issuedAt) => DateTime.isGreaterThan(principal.expiresAt, issuedAt),
+            () => new ServerAuthProxyError({ code: "proxy_sign_in_required" }),
+          ),
           Effect.andThen(
             sessions
               .issue({
@@ -1468,9 +1492,10 @@ export const make = Effect.gen(function* () {
     "EnvironmentAuth.admitAssetRequest",
   )(function* (request, boundSessionId) {
     if (boundSessionId === undefined) return !proxyRequired;
-    const binding = yield* sessions.liveProxyBinding(AuthSessionId.make(boundSessionId));
+    const sessionId = AuthSessionId.make(boundSessionId);
+    const binding = yield* sessions.liveProxyBinding(sessionId);
     if (Option.isNone(binding)) return false;
-    return yield* admitSession(request, { proxy: binding.value }).pipe(
+    return yield* admitSession(request, { sessionId, proxy: binding.value }).pipe(
       Effect.as(true),
       Effect.orElseSucceed(() => false),
     );
@@ -1482,9 +1507,11 @@ export const make = Effect.gen(function* () {
     if (session.proxy === undefined) {
       return yield* new ServerAuthProxySessionRequestError({ reason: "not_a_proxy_session" });
     }
-    yield* sessions
+    const revoked = yield* sessions
       .revoke(session.sessionId)
       .pipe(Effect.mapError((cause) => new ServerAuthSessionRevocationError({ cause })));
+    // A second sign-out that raced the first finds nothing left to end.
+    if (!revoked) return;
     yield* auditProxySignIn("session_revoked", {
       sessionId: session.sessionId,
       principalId: session.proxy.principalId,

@@ -143,7 +143,7 @@ When `maxRuntimeMode` is set, users cannot modify provider launch settings (`bin
 
 Everyone assigned to a machine shares its files, provider accounts, and running processes. Give people separate machines when they need to be kept apart.
 
-A session lasts five minutes at a time and renews while the gateway still signs the same person in, for up to twelve hours. After that, or after you revoke it in **Settings → Sharing & access** or with `t3 auth session revoke`, the person signs in again. Removing an assignment ends that person's sessions on the next restart.
+A session lasts five minutes at a time and renews while the gateway still signs the same person in, for up to twelve hours. After that, or after you revoke it in **Settings → Sharing & access** or with `t3 auth session revoke`, the person signs in again. In `required` mode that command needs the server stopped first, as below. Removing an assignment ends that person's sessions on the next restart.
 
 `required` mode:
 

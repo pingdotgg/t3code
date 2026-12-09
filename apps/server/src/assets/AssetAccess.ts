@@ -1044,11 +1044,20 @@ const signedAssetPayload = (encodedPayload: string, boundSessionId: string | und
     : `asset-session:${boundSessionId}:${encodedPayload}`;
 
 /**
- * The proxy session a link's token names, unverified. The caller admits a request for that
- * session and hands the same id to `resolveAsset`, which checks the signature covers it.
+ * The proxy session a link is bound to, once its signature checks out. Null for a token this
+ * server did not sign, so nothing is looked up on its behalf.
  */
-export const assetTokenSessionId = (token: string): string | undefined =>
-  token.split(".")[2] || undefined;
+export const readAssetSessionBinding = Effect.fn("AssetAccess.readAssetSessionBinding")(function* (
+  token: string,
+) {
+  const [encodedPayload, signature, boundSessionId, extra] = token.split(".");
+  if (!encodedPayload || !signature || boundSessionId === "" || extra !== undefined) return null;
+  const signer = yield* AssetSigner.AssetSigner;
+  const verified = yield* signer
+    .verify(signedAssetPayload(encodedPayload, boundSessionId), signature)
+    .pipe(Effect.orElseSucceed(() => false));
+  return verified ? { boundSessionId } : null;
+});
 
 /**
  * The file a link serves. A token bound to a proxy session resolves only for
