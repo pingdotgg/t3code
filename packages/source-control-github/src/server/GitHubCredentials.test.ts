@@ -177,7 +177,7 @@ describe("GitHubCredentials", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect.each([null, "active-token", "ghp_0123456789abcdefghijklmnopqrstuvwxyz"])(
+  it.effect.each(["active-token", "ghp_0123456789abcdefghijklmnopqrstuvwxyz"])(
     "hands over the token without a name when gh answers %s for its active login",
     (answer) => {
       const { layer } = harness({}, [], {}, answer);

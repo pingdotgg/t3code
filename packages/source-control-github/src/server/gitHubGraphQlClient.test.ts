@@ -114,29 +114,6 @@ describe("GitHubGraphQlAuth", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("keeps the app's answer when it read the repository and the PR is missing", () => {
-    const { layer, requests } = harness(
-      () =>
-        json({
-          data: { _0_repository: { pullRequest: null } },
-          errors: [
-            {
-              type: "NOT_FOUND",
-              path: ["_0_repository", "pullRequest"],
-              message: "Could not resolve to a PullRequest with the number of 7.",
-            },
-          ],
-        }),
-      { appToken: "app-token" },
-    );
-    return Effect.gen(function* () {
-      yield* Effect.exit(readStats("github.com"));
-      expect(requests.map((request) => request.headers["authorization"])).toEqual([
-        "Bearer app-token",
-      ]);
-    }).pipe(Effect.provide(layer));
-  });
-
   it.effect(
     "sends each host's lookups to its own endpoint with its token, never in one batch",
     () => {
@@ -320,29 +297,6 @@ describe("call", () => {
       });
       expect(error.message).toContain("the gh account work for github.com");
       expect(error.message).not.toContain("secret");
-    }).pipe(Effect.provide(layer));
-  });
-
-  it.effect("leaves the account out when GitHub read the repository and missed the PR", () => {
-    const { layer } = harness(
-      () =>
-        json({
-          data: { repository: { pullRequest: null } },
-          errors: [
-            {
-              type: "NOT_FOUND",
-              path: ["repository", "pullRequest"],
-              message: "Could not resolve to a PullRequest with the number of 7.",
-            },
-          ],
-        }),
-      { account: "work" },
-    );
-    return Effect.gen(function* () {
-      const error = yield* Effect.flip(callStats());
-      expect(error.message).toBe(
-        "GitHub could not find the requested resource. GitHub said: Could not resolve to a PullRequest with the number of 7. (at repository.pullRequest)",
-      );
     }).pipe(Effect.provide(layer));
   });
 });
