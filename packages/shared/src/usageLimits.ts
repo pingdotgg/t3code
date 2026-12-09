@@ -794,11 +794,7 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       compensatedSum(
         members.map((m) => m.window.usedPercent * weightOf.get(m)!).sort((a, b) => a - b),
       ) / totalWeight;
-    // Judge pace only for windows with reset clocks; others add spend without elapsed time.
-    const timed = members.flatMap((m) => {
-      const share = elapsedShare(m.window, now);
-      return share === null ? [] : [{ elapsed: share, weight: weightOf.get(m)! }];
-    });
+    // Judge pace only for windows in a current period; others add spend without elapsed time.
     const live = members.flatMap((m) => {
       const clock = windowClock(m.window, now);
       return clock === null
@@ -806,10 +802,9 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
         : [{ used: m.window.usedPercent, ...clock, weight: weightOf.get(m)! }];
     });
     const liveWeight = live.reduce((sum, t) => sum + t.weight, 0);
-    const timedWeight = timed.reduce((sum, t) => sum + t.weight, 0);
-    const meanElapsed =
-      timed.length > 0
-        ? timed.reduce((sum, t) => sum + t.elapsed * t.weight, 0) / timedWeight
+    const meanElapsedPercent =
+      live.length > 0
+        ? live.reduce((sum, t) => sum + t.elapsedPercent * t.weight, 0) / liveWeight
         : null;
     const resets = members
       .flatMap((member) => {
@@ -840,13 +835,14 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       forecast:
         members.length === 1
           ? paceForecast(first, now)
-          : live.length === 0
+          : meanElapsedPercent === null
             ? null
             : forecastOfPercents(
                 live.reduce((sum, t) => sum + t.used * t.weight, 0) / liveWeight,
-                live.reduce((sum, t) => sum + t.elapsedPercent * t.weight, 0) / liveWeight,
+                meanElapsedPercent,
               ),
-      paceRemainingPercent: meanElapsed === null ? null : Math.round((1 - meanElapsed) * 100),
+      paceRemainingPercent:
+        meanElapsedPercent === null ? null : Math.round(100 - meanElapsedPercent),
       resets,
     };
   });
@@ -906,14 +902,13 @@ export interface PaceForecast {
 export function paceForecast(window: ServerProviderUsageWindow, now: number): PaceForecast | null {
   const clock = windowClock(window, now);
   if (clock === null) return null;
-  const { elapsed, untilReset } = clock;
   const used = Math.max(0, Math.min(100, window.usedPercent));
   const base = forecastOfPercents(used, clock.elapsedPercent);
   if (base === null) return null;
   if (used >= 100) return { ...base, runsOutInMs: 0 };
-  // An idle window lasts; otherwise the remaining quota at the average rate decides.
-  const runsOutInMs = used > 0 ? ((100 - used) * elapsed) / used : Number.POSITIVE_INFINITY;
-  return runsOutInMs >= untilReset ? { ...base, lastsUntilReset: true } : { ...base, runsOutInMs };
+  // Spending no faster than the clock is the same as running out at or after the reset.
+  if (used <= clock.elapsedPercent) return { ...base, lastsUntilReset: true };
+  return { ...base, runsOutInMs: ((100 - used) * clock.elapsed) / used };
 }
 
 // Null outside the current window: a passed reset means stale usage, a farther one a wrong length.
@@ -924,8 +919,7 @@ function windowClock(window: ServerProviderUsageWindow, now: number) {
   const untilReset = resetsAt - now;
   if (length <= 0 || untilReset <= 0 || untilReset > length) return null;
   const elapsed = length - untilReset;
-  // Scale before dividing so whole percents stay exact for the two-point band.
-  return { elapsed, untilReset, elapsedPercent: (elapsed * 100) / length };
+  return { elapsed, elapsedPercent: (elapsed * 100) / length };
 }
 
 // Hidden until 3% of the window has passed: one early burst would swing it to extremes.
@@ -934,7 +928,8 @@ function forecastOfPercents(usedPercent: number, expected: number): PaceForecast
   if ((expected === 0 && used > 0) || (expected < 3 && used < 100)) return null;
   const deltaPercent = used - expected;
   return {
-    pace: Math.abs(deltaPercent) <= 2 ? "on" : deltaPercent > 0 ? "ahead" : "under",
+    // The epsilon keeps float noise from fractional percents (5.4 − 3.4) off the edge of the band.
+    pace: Math.abs(deltaPercent) <= 2 + 1e-9 ? "on" : deltaPercent > 0 ? "ahead" : "under",
     deltaPercent,
     runsOutInMs: null,
     lastsUntilReset: false,

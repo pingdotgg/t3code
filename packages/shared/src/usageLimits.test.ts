@@ -229,6 +229,7 @@ describe("pace", () => {
     { used: 100, text: "99% in deficit · Runs out now", resetsIn: 6.9 * DAY, minutes: 10_080 },
     { used: 51, text: "On pace · Runs out in 3d 8h", resetsIn: 3.5 * DAY, minutes: 10_080 },
     { used: 99.9, text: "40% in deficit · Runs out in 1m", resetsIn: 2 * HOUR, minutes: 300 },
+    { used: 7.4, text: "On pace · Lasts until reset", resetsIn: 277.8 * 60_000, minutes: 300 },
   ])("$used% used reads $text", ({ used, text, resetsIn, minutes }) => {
     const forecast = paceForecast(weekly(used, resetsIn, minutes), now);
     expect(forecast && formatPaceForecast(forecast)).toBe(text);
@@ -238,6 +239,7 @@ describe("pace", () => {
     expect(paceForecast(weekly(44.8, 4 * DAY), now)?.pace).toBe("on");
     expect(paceForecast(weekly(45, 4 * DAY), now)?.pace).toBe("ahead");
     expect(paceForecast(weekly(31, 213 * 60_000, 300), now)?.pace).toBe("on");
+    expect(paceForecast(weekly(5.4, 289.8 * 60_000, 300), now)?.pace).toBe("on");
   });
 
   it.each([
