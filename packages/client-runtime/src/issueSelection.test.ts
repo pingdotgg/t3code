@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import {
+  issueAssigneeSearchView,
   issueAssigneesAfterPicks,
   issueLabelsAfterPicks,
   issuePicksFor,
@@ -71,5 +72,16 @@ describe("issue picker picks", () => {
       "ui",
       "p1",
     ]);
+  });
+
+  it("finds loaded assignees by names typed without their accents", () => {
+    const view = issueAssigneeSearchView({
+      loaded: [{ ...person("jmo", "u1"), name: "José Müller" }, person("theo", "u2")],
+      searchable: false,
+      query: "jose mul",
+      debouncedQuery: "jose mul",
+      search: { data: null, isPending: false, error: null },
+    });
+    expect(view.candidates.map((candidate) => candidate.id)).toEqual(["u1"]);
   });
 });

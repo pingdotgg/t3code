@@ -11008,6 +11008,8 @@
     " "
   ],
   "247271111f0b1553": ["Zaloguj się do ", ["server"]],
+  "44217ed844aab32e": ["Nie pytaj ponownie o logowanie do ", ["server"]],
+  "7833bb766b06f6d4": "Nie pytaj ponownie",
   "03266c0790a8be16": ["Zalogowano do ", ["server"]],
   "f52e87345a345e4a": [["server"], " wymaga zalogowania w T3 Code"],
   "40444c5493b45927": "Agent potrzebuje tego logowania, aby korzystać z serwera. Dokończysz je w przeglądarce.",
