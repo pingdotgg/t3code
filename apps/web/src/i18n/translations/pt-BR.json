@@ -13215,5 +13215,12 @@
   "b6a3887f9f88accc": ["Misto · conectado em ", ["count"], " de ", ["total"]],
   "48f84d1e9a268072": ["Misto · conectado em ", ["count"], " de ", ["total"]],
   "e093287cf174e3bb": "Sem permissão para alterar",
-  "2b2a670d42a82cb0": "Desativado"
+  "2b2a670d42a82cb0": "Desativado",
+  "7e575efdbedef7d7": "Usar a barra de título do sistema",
+  "7c6aadb714440c1f": "Usa a moldura da janela e os botões do seu desktop em vez dos do T3 Code. Ative se o seu gerenciador de janelas adicionar a própria barra de título.",
+  "1d6958d44256a220": "Desativar a barra de título do sistema?",
+  "841b98648941d776": "Ativar a barra de título do sistema?",
+  "7eee6fe31c92483b": "O T3 Code será reiniciado para aplicar esta alteração. Todos os agentes e terminais em execução neste computador serão interrompidos.",
+  "4c0fe26a3113568e": "Reiniciar agora",
+  "68731b52a6f89257": "moldura janela decorações nativa barra de título botões kde kwin gnome linux"
 }
