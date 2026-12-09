@@ -135,6 +135,7 @@ const make = Effect.gen(function* () {
         detail: null,
         ...(probe.workspace === undefined ? {} : { workspace: probe.workspace }),
         scopes: probe.scopes,
+        authentication: credential.authentication ?? "token",
         fields: credential.fields,
       })),
       Effect.catch((error) =>
@@ -145,6 +146,7 @@ const make = Effect.gen(function* () {
           account: null,
           detail: IssueService.trackerDetail(error),
           scopes: [],
+          authentication: credential.authentication ?? "token",
           fields: credential.fields,
         }),
       ),
@@ -260,7 +262,24 @@ const make = Effect.gen(function* () {
         ),
       );
     }
-    const wanted = api.standalone.credential.fields ?? [];
+    const authentication = input.authentication ?? "token";
+    const environmentLogin = api.standalone.environmentLogin;
+    // A token goes with token authentication only, so an environment login never stores one.
+    if (
+      authentication === "token"
+        ? input.token === undefined
+        : environmentLogin === undefined || input.token !== undefined
+    ) {
+      return yield* new IssueTrackerConnectionError({
+        tracker: input.tracker,
+        reason: "rejected",
+        detail: `${api.standalone.displayName} cannot sign in that way.`,
+      });
+    }
+    const wanted =
+      authentication === "environment"
+        ? (environmentLogin?.fields ?? [])
+        : (api.standalone.credential.fields ?? []);
     const missing = wanted.find((field) => input.fields?.[field.key] === undefined);
     if (missing !== undefined) {
       return yield* new IssueTrackerConnectionError({
@@ -270,7 +289,8 @@ const make = Effect.gen(function* () {
       });
     }
     const credential: IssueTrackerCredential = {
-      token,
+      ...(authentication === "environment" ? { authentication } : {}),
+      token: input.token ?? "",
       fields: Object.fromEntries(wanted.map((field) => [field.key, input.fields![field.key]!])),
     };
     // The tracker is asked before the lock, so a slow probe never holds up other settings.
@@ -303,11 +323,47 @@ const make = Effect.gen(function* () {
             detail: "This credential is already connected as another account.",
           });
         }
+        const secretName = issueTrackerSecretName(api.kind, accountId);
+        if (!addAccount && api.kind === "jira") {
+          const { siteOrigin } = yield* Effect.promise(
+            () => import("@t3tools/issue-tracker-jira/server/driver"),
+          );
+          const saved = yield* secrets
+            .get(secretName)
+            .pipe(
+              Effect.mapError(secretFailure(api.kind, "The stored credential could not be read.")),
+            );
+          if (Option.isSome(saved)) {
+            const previous = decodeIssueTrackerCredential(saved.value);
+            if (
+              siteOrigin(previous.fields["site"] ?? "") !==
+              siteOrigin(credential.fields["site"] ?? "")
+            ) {
+              const current = yield* bindings
+                .list()
+                .pipe(
+                  Effect.mapError(
+                    secretFailure(api.kind, "The project bindings could not be read."),
+                  ),
+                );
+              if (
+                Array.from(current.values()).some(
+                  (binding) =>
+                    binding.tracker === api.kind && (binding.accountId ?? null) === accountId,
+                )
+              ) {
+                return yield* new IssueTrackerConnectionError({
+                  tracker: input.tracker,
+                  reason: "rejected",
+                  detail:
+                    "Add a separate account or unbind the projects before changing this Jira site.",
+                });
+              }
+            }
+          }
+        }
         yield* secrets
-          .set(
-            issueTrackerSecretName(api.kind, accountId),
-            encodeIssueTrackerCredential(credential),
-          )
+          .set(secretName, encodeIssueTrackerCredential(credential))
           .pipe(Effect.mapError(secretFailure(api.kind, "The credential could not be stored.")));
         if (addAccount && accountId !== null) {
           const createdAt = DateTime.formatIso(yield* DateTime.now);
@@ -329,6 +385,7 @@ const make = Effect.gen(function* () {
       detail: null,
       ...(probed.workspace === undefined ? {} : { workspace: probed.workspace }),
       scopes: probed.scopes,
+      authentication,
       fields: credential.fields,
     };
   });

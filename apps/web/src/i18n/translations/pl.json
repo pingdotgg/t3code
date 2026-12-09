@@ -22672,7 +22672,6 @@
   "c20dc0afc7217fec": "automatyczny pull domyślna gałąź bieżący checkout fast forward upstream",
   "28245cf117e2dba3": "Domyślna metoda scalania",
   "05687ad16a38bd2d": "pull request scalenie squash rebase ostatnio wybrane",
-  "8741aa00df2aae1a": "linear jira zgłoszenia tracker zespół klucz api połącz powiąż projekt",
   "c3b53d05717c10dd": "Kontrola wersji",
   "21eb8942d936fa12": "Interwał git fetch",
   "ae890328c0aa7f00": "automatyczne zdalne gałąź odświeżanie w tle poświadczenia bezpieczeństwo klucze sekundy wyłączone",
@@ -24808,5 +24807,14 @@
   "56a3cb02e961194c": "Brak subagentów",
   "1108860eb12b1a2c": "Proaktywnie otwieraj panele subagentów, pull requestów i zmian",
   "5343a6d5a58c9fee": "Najpierw otwieraj aktywnych subagentów i powiązane pull requesty. Poza tym otwieraj Zmiany dla edycji w co najmniej 3 plikach lub 50 wierszach.",
-  "03f05e395eb0ecad": "proaktywnie automatycznie otwórz subagenci agenci diff pull request pr prawy panel agent zakończenie"
+  "03f05e395eb0ecad": "proaktywnie automatycznie otwórz subagenci agenci diff pull request pr prawy panel agent zakończenie",
+  "682805e93477b37a": [
+    "Not connected. Add your ",
+    ["credential"],
+    " or use ",
+    ["login"],
+    " to list its issues."
+  ],
+  "53df35ba1dd6f238": "Authentication",
+  "df518841030c5fb6": "linear jira twg issues tracker team api key connect bind project"
 }

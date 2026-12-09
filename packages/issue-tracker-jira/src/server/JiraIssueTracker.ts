@@ -25,7 +25,7 @@ import type {
 import { adfToMarkdown, hasUnwritableContent, markdownToAdf } from "./adf.ts";
 import * as JiraApi from "./JiraApi.ts";
 
-const DESCRIPTOR: StandaloneIssueTrackerDescriptor = {
+export const DESCRIPTOR: StandaloneIssueTrackerDescriptor = {
   tracker: JiraApi.KIND,
   displayName: "Jira",
   // Every Jira Cloud site; the one this server reads is part of the saved credential.
@@ -38,6 +38,11 @@ const DESCRIPTOR: StandaloneIssueTrackerDescriptor = {
       { key: "site", label: "Site", placeholder: "yourteam.atlassian.net" },
       { key: "email", label: "Account email", placeholder: "you@example.com" },
     ],
+  },
+  environmentLogin: {
+    label: "TWG",
+    description: "Uses the TWG login on this environment. Run twg login there first.",
+    fields: [{ key: "site", label: "Site", placeholder: "yourteam.atlassian.net" }],
   },
 };
 
@@ -52,7 +57,7 @@ export function parseJiraIssueUrl(url: URL) {
 }
 
 /** No reactions or development panel: Jira Cloud's public API serves neither. */
-const CAPABILITIES: IssueCapabilities = {
+export const CAPABILITIES: IssueCapabilities = {
   create: true,
   edit: true,
   comment: true,
@@ -275,17 +280,6 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
       return key;
     });
 
-    const assignableBeyondPages = Effect.fn("JiraIssueTracker.assignableBeyondPages")(function* (
-      project: string,
-      named: string,
-    ) {
-      const byName = (yield* jira.findUsers(named)).find((user) => matchesUser(user, named));
-      // A picker search past the pages read sends an account id, which user search does not match.
-      if (byName !== undefined || /[\s@]/u.test(named)) return byName;
-      const { users } = yield* jira.assignable(project, { accountId: named });
-      return users.find((user) => user.accountId === named);
-    });
-
     /** The account a client named by display name, email or id, among those the project assigns. */
     const accountId = Effect.fn("JiraIssueTracker.accountId")(function* (
       operation: string,
@@ -299,10 +293,26 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
       }
       const project = projectKey(scope);
       const { users } = yield* jira.assignable(project);
-      // Jira hides users after paging, so the pages read never prove someone is missing.
-      const found =
-        users.find((user) => matchesUser(user, first)) ??
-        (yield* assignableBeyondPages(project, first));
+      if (users.some((user) => user.accountId === first)) return first;
+      // A picker can send an ID outside the loaded pages. Check it before using a display name.
+      if (!/[\s@]/u.test(first)) {
+        const exact = yield* jira.assignable(project, { accountId: first });
+        if (exact.users.some((user) => user.accountId === first)) return first;
+      }
+      const visible = users.filter((user) => matchesUser(user, first));
+      const matches =
+        visible.length > 0
+          ? visible
+          : (yield* jira.findUsers(first)).filter((user) => matchesUser(user, first));
+      const ids = new Set(matches.map((user) => user.accountId));
+      if (ids.size > 1) {
+        return yield* JiraApi.fail(
+          operation,
+          "failed",
+          `"${first}" matches more than one Jira account. Use an account ID.`,
+        );
+      }
+      const [found] = ids;
       if (found === undefined) {
         return yield* JiraApi.fail(
           operation,
@@ -310,7 +320,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
           `"${first}" cannot be assigned issues in this Jira project.`,
         );
       }
-      return found.accountId;
+      return found;
     });
 
     const labelNames = (operation: string, labels: ReadonlyArray<string>) =>

@@ -122,6 +122,10 @@ export function issueTrackerSummary(
       .split(" ")
       .map((word) => (word === word.toUpperCase() ? word : word.toLowerCase()))
       .join(" ");
+    if (tracker.environmentLogin)
+      return resolve(
+        msg`Not connected. Add your ${{ credential }} or use ${{ login: tracker.environmentLogin.label }} to list its issues.`,
+      );
     return knownTrackerSentence(
       `Not connected. Add your ${credential} to list its issues.`,
       [

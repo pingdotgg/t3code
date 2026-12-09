@@ -402,6 +402,30 @@ describe("JiraIssueTracker", () => {
     }),
   );
 
+  it.effect("uses an exact assignee ID and refuses a duplicate name before writing", () =>
+    Effect.gen(function* () {
+      const sameName = user("another_theo", "Theo");
+      const idAsName = user("different_account", THEO.accountId);
+      const { tracker, requests } = fakeJira({
+        "GET /rest/api/3/user/assignable/search": ({ query }) =>
+          query.get("accountId") === THEO.accountId
+            ? [THEO]
+            : [idAsName, sameName, user("third_theo", "Theo")],
+        "PUT /rest/api/3/issue/ENG-7": () => undefined,
+      });
+      const api = yield* tracker;
+      yield* api.update({ ...target, key: "ENG-7", assignees: [THEO.accountId] });
+      expect(requests.at(-1)?.body).toEqual({
+        fields: { assignee: { accountId: THEO.accountId } },
+      });
+      const ambiguous = yield* api
+        .update({ ...target, key: "ENG-7", assignees: ["Theo"] })
+        .pipe(Effect.flip);
+      expect(ambiguous.detail).toContain("Use an account ID");
+      expect(requests.filter((request) => request.method === "PUT")).toHaveLength(1);
+    }),
+  );
+
   it.effect("refuses to rewrite a description markdown would lose part of", () =>
     Effect.gen(function* () {
       const { tracker, requests } = fakeJira({
