@@ -411,7 +411,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     func deleteThread(_ id: String) async throws {
         let key = environment.id + "/thread/" + id
-        guard let draft = ComposerDrafts.readIfValid(key), draft.pendingSend == nil, draft.outbox == nil else {
+        guard let draft = ComposerDrafts.readIfValid(key), draft.pendingSend == nil, draft.queue.isEmpty else {
             throw ComposerProblem("Check the previous send before changing this draft.")
         }
         try await commands.deleteThread(id)
@@ -631,11 +631,6 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     func finishBackgroundLaunch(_ created: ThreadSummary, send: OfflineSend) {
-        guard let value = ComposerDrafts.readIfValid(send.key), !value.hasContent, value.pendingSend == nil,
-              value.workspace == send.attempt.workspace, value.choice == send.selection, value.reviewOrigin == nil,
-              !openChats.contains(where: { $0.draftID == send.key }) else { return }
-        ComposerDrafts.save(.init(), for: send.key)
-        ComposerDrafts.persist()
         sessions?.finishDraft(send.key, sentTo: created.id)
         let directory = created.worktreePath ?? send.directory
         for entry in recentTools where entry.project == created.projectId {

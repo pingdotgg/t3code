@@ -116,7 +116,7 @@ extension WorkspaceController {
     func rememberFile(in tools: ThreadTools, project: String) {
         guard let context = tools.context, case .draft(let id) = context.target,
               sessions?.recentThreads.contains(.init(machine: environment.id, target: context.target)) == true,
-              let draft = ComposerDrafts.readIfValid(id), !draft.hasContent, draft.pendingSend == nil,
+              let draft = ComposerDrafts.readIfValid(id), !draft.hasUnsentWork,
               let path = tools.draftFile?.draftFileKey?.path(in: environment.id, cwd: context.directory) else { return }
         recentFiles[id] = RecentFile(project: project, context: context, path: path)
     }
@@ -138,7 +138,7 @@ extension WorkspaceController {
            context == .init(target: .draft(id), directory: draft.workspace?["worktreePath"].string ?? project.workspaceRoot) {
             file = tools?.draftFile?.recentFilePath ?? saved?.path
         }
-        guard draft.hasContent || draft.pendingSend != nil || file != nil else { return nil }
+        guard draft.hasUnsentWork || file != nil else { return nil }
         return SavedDraft.read(id, environmentID: environment.id, value: draft, file: file)
     }
 

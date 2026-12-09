@@ -884,9 +884,10 @@ final class ChatController: UIViewController {
         composer.view.isHidden = !canCompose
         let catalog = workspace?.catalog?.forProject(project)
         goal.catalog = catalog
-        // Saved previews omit the model. Only new chats inherit the project default.
         let choice: ChatSelection?
-        if let thread {
+        if detail?.isCached == true, workspace?.connected == false {
+            choice = detail?.offlineModel?.choice
+        } else if let thread {
             choice = thread.modelSelection.flatMap {
                 catalog?.selection(modelSelection: $0, runtimeMode: thread.runtimeMode, interactionMode: thread.interactionMode)
             }
@@ -903,7 +904,7 @@ final class ChatController: UIViewController {
         updateWorkspaceTitle()
     }
 
-    private func updateWorkspaceTitle() {
+    func updateWorkspaceTitle() {
         fileRecovery.update()
         let newDraft = thread == nil && canWrite
         let missing = newDraft && workspace?.shellReady == true && workspace?.project(project.id)?.raw["archivedAt"] != .null
@@ -915,7 +916,7 @@ final class ChatController: UIViewController {
         }
         start.isHidden = !newDraft || missing || project.isScratch(root: workspace?.catalog?.scratchWorkspaceRoot)
         guard !start.isHidden else { return }
-        start.isEnabled = canOperate
+        start.isEnabled = canOperate && !composer.queuedForDelivery
         let useWorktree = workspace?.catalog?.prefersWorktree(for: project) == true
         var config = UIButton.Configuration.plain()
         config.title = selectedWorkspace.map(NewWorkspacePicker.title(for:)) ?? (useWorktree ? String(localized: "New worktree") : String(localized: "Current checkout"))
@@ -926,11 +927,11 @@ final class ChatController: UIViewController {
     }
 
     func chooseWorkspace() {
-        guard canOperate else { return }
+        guard canOperate, !composer.queuedForDelivery else { return }
         let useWorktree = workspace?.catalog?.prefersWorktree(for: project) == true
         let selection: JSON = selectedWorkspace ?? ["type": useWorktree ? "worktree" : "root"]
         let picker = NewWorkspacePicker(rpc: rpc, project: project, selection: selection) { [weak self] in
-            guard let self, canOperate else { return }
+            guard let self, canOperate, !composer.queuedForDelivery else { return }
             selectedWorkspace = $0
         }
         present(UINavigationController(rootViewController: picker), animated: true)

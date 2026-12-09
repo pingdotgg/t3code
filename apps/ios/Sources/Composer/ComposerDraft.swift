@@ -46,8 +46,21 @@ struct ComposerDraft: Codable, Equatable {
     var workspace: JSON?
     var initialWorkspace: JSON?
     var reviewOrigin: ReviewItem?
+    // Older drafts kept one queued message in the editor as well as in outbox.
     var outbox: OfflineSend?
+    var queuedSends: [OfflineSend]?
     var pendingSend: PendingSend?
+
+    var queue: [OfflineSend] {
+        get { queuedSends ?? [] }
+        set { queuedSends = newValue.isEmpty ? nil : newValue }
+    }
+    var waitingToSend: Bool { queue.first?.paused == false && pendingSend == nil }
+    var hasUnsentWork: Bool { hasContent || pendingSend != nil || !queue.isEmpty }
+    var localFiles: [ComposerAttachment] {
+        attachments + (pendingSend?.message.attachments ?? []) + queue.flatMap { $0.attempt.message.attachments }
+    }
+
     var message: DraftMessage {
         DraftMessage(text: text, attachments: attachments, freshContext: freshContext == true)
     }
@@ -101,6 +114,18 @@ struct ComposerDraft: Codable, Equatable {
         attachments += files
     }
 
+    mutating func mergeAfterLaunch(_ source: ComposerDraft) {
+        text = [text, source.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        attachments += source.attachments
+        if choice == nil {
+            if source.choice != nil || modelHint == nil { modelHint = source.modelHint }
+            choice = source.choice
+            choiceSubmitted = source.choiceSubmitted
+        }
+        freshContext = freshContext ?? source.freshContext
+        queue += source.queue
+    }
+
     mutating func acknowledge(_ submitted: DraftMessage) {
         if text.hasPrefix(submitted.text) { text.removeFirst(submitted.text.count) }
         if submitted.freshContext { freshContext = nil }
@@ -129,7 +154,13 @@ struct ComposerDraft: Codable, Equatable {
         if let draft = changes[key] { return draft }
         guard let value = UserDefaults.standard.object(forKey: prefix + key) else { return .init() }
         guard let data = value as? Data else { return nil }
-        return try? JSONDecoder().decode(ComposerDraft.self, from: data)
+        guard var draft = try? JSONDecoder().decode(ComposerDraft.self, from: data) else { return nil }
+        if let old = draft.outbox, draft.queue.isEmpty {
+            draft.outbox = nil
+            draft.queue = [old]
+            if old.attempt.message == draft.message { draft.acknowledge(old.attempt.message) }
+        }
+        return draft
     }
 
     static func save(_ draft: ComposerDraft, for key: String) {
@@ -159,8 +190,7 @@ struct ComposerDraft: Codable, Equatable {
         var unused = Set(files.map(\.id))
         for id in keys(startingWith: "") where id != key {
             guard let saved = readIfValid(id) else { return nil }
-            unused.subtract(saved.attachments.map(\.id))
-            unused.subtract(saved.pendingSend?.message.attachments.map(\.id) ?? [])
+            unused.subtract(saved.localFiles.map(\.id))
             if unused.isEmpty { return [] }
         }
         return files.filter { unused.contains($0.id) }
@@ -174,8 +204,7 @@ struct ComposerDraft: Codable, Equatable {
         var files: [ComposerAttachment] = []
         for id in keys(startingWith: environmentID + "/") {
             let draft = read(id)
-            files += draft.attachments
-            files += draft.pendingSend?.message.attachments ?? []
+            files += draft.localFiles
             changes[id] = .init()
         }
         persist()

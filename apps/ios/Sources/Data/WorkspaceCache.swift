@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-// Only display fields go to disk. Cached data never enters the live reducers or carries a cursor.
+// Saved previews never enter the live reducers or carry a subscription cursor.
 actor WorkspaceCache {
     static let shared = WorkspaceCache(root: URL.cachesDirectory.appendingPathComponent("workspace-v1"))
 
@@ -108,7 +108,7 @@ actor WorkspaceCache {
         guard let path = directory(owner)?.appendingPathComponent(digest(id)),
               let saved: SavedThread = read(path), saved.thread.id == id else { return nil }
         return ThreadDetail(thread: saved.thread.value, items: saved.messages.map(\.value),
-                            supportsSteer: false, isCached: true)
+                            supportsSteer: false, isCached: true, offlineModel: saved.offlineModel)
     }
 
     private func read<T: Decodable>(_ path: URL) -> T? {
@@ -325,6 +325,35 @@ private struct SavedSummary: Codable {
     }
 }
 
+// A cold preview can queue a reply, but only the live thread can supply its provider options.
+struct OfflineModel: Codable, Equatable, Sendable {
+    let choice: ChatSelection
+    let fingerprint: Data
+
+    init?(_ detail: ThreadDetail) {
+        let row = detail.thread
+        guard !detail.isCached, !row.needsAttention, detail.pendingRequests.isEmpty, !row.isProviderAgent,
+              !["departing", "departed"].contains(row.raw["handoff"]["state"].string ?? ""),
+              let raw = row.modelSelection, raw.object != nil,
+              var selection = ProviderCatalog().selection(modelSelection: raw, runtimeMode: row.runtimeMode,
+                                                          interactionMode: row.interactionMode),
+              preview(selection.instanceId, limit: 256) == selection.instanceId,
+              preview(selection.model, limit: 256) == selection.model,
+              ["approval-required", "auto-accept-edits", "auto", "full-access"].contains(selection.runtimeMode),
+              let digest = Self.digest(selection) else { return nil }
+        fingerprint = digest
+        selection.options.removeAll()
+        choice = selection
+    }
+
+    static func digest(_ choice: ChatSelection) -> Data? {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        guard let data = try? encoder.encode(choice) else { return nil }
+        return Data(SHA256.hash(data: data))
+    }
+}
+
 private struct SavedThread: Codable {
     struct Header: Decodable { let thread: SavedSummary }
 
@@ -342,10 +371,12 @@ private struct SavedThread: Codable {
     }
 
     let thread: SavedSummary
+    let offlineModel: OfflineModel?
     let messages: [Message]
 
     init(_ detail: ThreadDetail) {
         thread = SavedSummary(detail.thread)
+        offlineModel = OfflineModel(detail)
         var recent: [Message] = []
         var remaining = 192 * 1024
         // Disk previews have no gap controls. Only save the newest continuous window.

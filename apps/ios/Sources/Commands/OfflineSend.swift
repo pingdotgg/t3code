@@ -9,9 +9,15 @@ struct OfflineSend: Codable, Equatable, Sendable {
     let selection: ChatSelection
     let previous: ChatSelection?
     var launchDraft: String?
+    var cachedModelFingerprint: Data?
     var paused = false
 
     var key: String { launchDraft ?? environmentID + "/thread/" + attempt.threadID }
+
+    var preview: String {
+        let text = attempt.message.text.prefix(85).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return text.isEmpty ? attempt.message.attachments.first?.name ?? selection.model : text
+    }
 
     func belongs(to draft: SidebarDraft, on machine: String) -> Bool {
         guard environmentID == machine, key == draft.id else { return false }
@@ -21,6 +27,13 @@ struct OfflineSend: Codable, Equatable, Sendable {
         case .reply(let id):
             return launchDraft == nil && attempt.threadID == id && attempt.workspace == nil
         }
+    }
+
+    func asReply(to thread: ThreadSummary, after selection: ChatSelection) -> Self {
+        let next = PendingSend(messageID: attempt.messageID, threadID: thread.id, workspace: nil, message: attempt.message)
+        return Self(environmentID: environmentID, attempt: next, projectID: projectID,
+                    directory: thread.worktreePath ?? directory, branch: thread.branch,
+                    selection: self.selection, previous: selection, paused: paused)
     }
 
     func accepts(project: Project, catalog: ProviderCatalog) -> Bool {
@@ -34,18 +47,22 @@ struct OfflineSend: Codable, Equatable, Sendable {
         return !attempt.message.freshContext || catalog.supportsFreshContext
     }
 
-    func accepts(_ detail: ThreadDetail, project: Project, catalog: ProviderCatalog) -> Bool {
+    func resolvedSelection(_ detail: ThreadDetail, project: Project, catalog: ProviderCatalog) -> ChatSelection? {
         let thread = detail.thread
         let handoff = thread.raw["handoff"]["state"].string
         guard let previous, accepts(project: project, catalog: catalog),
               !detail.isCached, thread.id == attempt.threadID, thread.projectId == projectID, thread.archivedAt == nil,
               thread.branch == branch, (thread.worktreePath ?? project.workspaceRoot).utf8.elementsEqual(directory.utf8),
               !thread.isProviderAgent, handoff != "departing", handoff != "departed",
-              detail.pendingRequests.isEmpty, !thread.needsAttention else { return false }
-        guard let model = thread.modelSelection, thread.runtimeMode == previous.runtimeMode,
-              thread.interactionMode == previous.interactionMode else { return false }
-        return catalog.selection(modelSelection: model, runtimeMode: thread.runtimeMode,
-                                 interactionMode: thread.interactionMode) == previous
+              detail.pendingRequests.isEmpty, !thread.needsAttention,
+              let model = thread.modelSelection, thread.runtimeMode == previous.runtimeMode,
+              thread.interactionMode == previous.interactionMode,
+              let live = catalog.selection(modelSelection: model, runtimeMode: thread.runtimeMode,
+                                           interactionMode: thread.interactionMode) else { return nil }
+        guard let cachedModelFingerprint else { return live == previous ? selection : nil }
+        guard OfflineModel.digest(live) == cachedModelFingerprint else { return nil }
+        if selection != previous { return selection }
+        return catalog.providers.first { $0.id == live.instanceId }?.allowsLaunch(live) == true ? live : nil
     }
 }
 
@@ -60,8 +77,8 @@ extension WorkspaceController {
         guard canOperate, catalogReady, let socketID, let catalog else { return }
         for preview in sidebar.drafts where preview.queued {
             let key = preview.id
-            guard offlineSends[key] == nil, let reply = ComposerDrafts.readIfValid(key)?.outbox,
-                  !reply.paused, reply.belongs(to: preview, on: environment.id) else { continue }
+            guard offlineSends[key] == nil, let draft = ComposerDrafts.readIfValid(key), draft.waitingToSend,
+                  let reply = draft.queue.first, reply.belongs(to: preview, on: environment.id) else { continue }
             // Discovery publishes another catalog when the model list is ready.
             if let project = project(reply.projectID),
                catalog.forProject(project).providers.first(where: { $0.id == reply.selection.instanceId })?.checkingModels == true {
@@ -69,7 +86,15 @@ extension WorkspaceController {
             }
             offlineSends[key] = Task { [weak self] in
                 guard let self else { return }
-                defer { if !Task.isCancelled { offlineSends[key] = nil } }
+                defer {
+                    if !Task.isCancelled {
+                        offlineSends[key] = nil
+                        // A launch moves its remaining messages to the new thread's storage key.
+                        if self.socketID != socketID || ComposerDrafts.readIfValid(key)?.queue.first != reply {
+                            deliverOfflineSends()
+                        }
+                    }
+                }
                 do {
                     if let target = reply.attempt.workspace {
                         try await launch(reply, workspace: target, on: socketID)
@@ -78,7 +103,8 @@ extension WorkspaceController {
                     }
                 } catch {
                     if !ComposerViewController.transition(reply, to: .unconfirmed),
-                       !Task.isCancelled, canOperate, self.socketID == socketID {
+                       !Task.isCancelled, canOperate, self.socketID == socketID,
+                       await rpc.connectedSocketID == socketID {
                         ComposerViewController.transition(reply, to: .review)
                     }
                 }
@@ -91,7 +117,7 @@ extension WorkspaceController {
             try Task.checkCancellation()
             guard self.socketID == socketID, canOperate, catalogReady, let project = project(send.projectID),
                   let catalog, send.accepts(project: project, catalog: catalog.forProject(project)),
-                  let draft = ComposerDrafts.readIfValid(send.key), draft.outbox == send,
+                  let draft = ComposerDrafts.readIfValid(send.key), draft.queue.first == send,
                   draft.workspace == workspace, draft.reviewOrigin == nil else { throw WorkspaceError.unavailable }
             return project
         }
@@ -118,35 +144,68 @@ extension WorkspaceController {
             attachments: files, workspace: workspace, threadID: attempt.threadID, messageID: attempt.messageID,
             generateTitle: send.selection.instanceId != "devReplay", socketID: socketID)
         guard id == attempt.threadID else { throw WorkspaceError.unavailable }
-        guard ComposerViewController.transition(send, to: .sent) else { return }
-        let created = attempt.launchedThread(projectID: send.projectID, text: text, selection: send.selection)
-        if let chat = openChats.first(where: { $0.draftID == send.key && $0.threadID == nil }),
-           !hasReplacement(for: chat, sentTo: id), chat.selectedWorkspace == workspace {
-            chat.adopt(created, attempt: attempt)
+        let created: ThreadSummary
+        if (ComposerDrafts.readIfValid(send.key)?.queue.count ?? 0) > 1 {
+            // New worktree paths and branches are assigned by the host.
+            created = try await data.lookupThread(id)
         } else {
-            finishBackgroundLaunch(created, send: send)
+            created = attempt.launchedThread(projectID: send.projectID, text: text, selection: send.selection)
+        }
+        try completeLaunch(send, created: created)
+    }
+
+    private func completeLaunch(_ send: OfflineSend, created: ThreadSummary) throws {
+        let attempt = send.attempt
+        guard created.id == attempt.threadID, created.projectId == send.projectID else { throw WorkspaceError.unavailable }
+        let drafts = openChats.filter { $0.draftID == send.key && $0.threadID == nil }
+        guard ComposerViewController.transition(send, to: .sent, created: created) else { return }
+        for draft in drafts { draft.adopt(created, attempt: attempt) }
+        if drafts.isEmpty { finishBackgroundLaunch(created, send: send) }
+    }
+
+    // A lost response leaves the claimed message at the front. A check never sends it again.
+    func checkOfflineSend(_ send: OfflineSend, detail: ThreadDetail?) async throws {
+        guard send.environmentID == environment.id, canOperate, catalogReady, let socketID,
+              send.launchDraft != nil || detail?.subscription?.socketID == socketID,
+              ComposerViewController.transition(send, to: .checking) else { throw WorkspaceError.unavailable }
+        do {
+            let accepted = try await send.attempt.wasAccepted(detail: detail) { [rpc] in try await rpc.call($0, $1) }
+            guard self.socketID == socketID else { throw RPCSubscription.changed }
+            if !accepted {
+                ComposerViewController.transition(send, to: .retry)
+            } else if send.launchDraft != nil {
+                try completeLaunch(send, created: try await data.lookupThread(send.attempt.threadID))
+            } else {
+                ComposerViewController.transition(send, to: .sent)
+            }
+            deliverOfflineSends()
+        } catch {
+            ComposerViewController.transition(send, to: .unconfirmed)
+            throw error
         }
     }
 
     private func deliver(_ reply: OfflineSend, on socketID: Int) async throws {
-        func validate(_ detail: ThreadDetail) throws {
+        func validate(_ detail: ThreadDetail) throws -> ChatSelection {
             try Task.checkCancellation()
             guard self.socketID == socketID, canOperate, catalogReady,
                   let project = project(reply.projectID), let catalog,
-                  reply.accepts(detail, project: project, catalog: catalog.forProject(project)),
-                  ComposerDrafts.readIfValid(reply.key)?.outbox == reply else { throw WorkspaceError.unavailable }
+                  let choice = reply.resolvedSelection(detail, project: project, catalog: catalog.forProject(project)),
+                  ComposerDrafts.readIfValid(reply.key)?.queue.first == reply else { throw WorkspaceError.unavailable }
+            return choice
         }
         let stream = await data.thread(reply.attempt.threadID, includePreview: false)
         for try await detail in stream {
             try Task.checkCancellation()
             guard let subscription = detail.subscription, subscription.socketID == socketID else { continue }
-            try validate(detail)
+            _ = try validate(detail)
             let message = reply.attempt.message
             let files = try await ComposerAttachment.upload(message.attachments, rpc: rpc)
             let current: ThreadDetail
+            let choice: ChatSelection
             do {
                 guard let latest = await data.liveThread(reply.attempt.threadID, on: subscription) else { throw RPCSubscription.changed }
-                try validate(latest)
+                choice = try validate(latest)
                 current = latest
                 // From here on, a crash or lost reply needs the normal message ID check.
                 guard ComposerViewController.transition(reply, to: .sending) else { throw CancellationError() }
@@ -158,7 +217,7 @@ extension WorkspaceController {
             }
             let commands = ChatCommands(rpc: rpc, subscription: subscription)
             try await commands.send(thread: current.thread, text: message.text.trimmingCharacters(in: .whitespacesAndNewlines),
-                                    selection: reply.selection, attachments: files, delivery: .queue,
+                                    selection: choice, attachments: files, delivery: .queue,
                                     freshContext: message.freshContext, messageID: reply.attempt.messageID)
             ComposerViewController.transition(reply, to: .sent)
             return

@@ -45,7 +45,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         }
     }
     var pendingSend: PendingSend? { draft.pendingSend }
-    var queuedForDelivery: Bool { draft.outbox?.paused == false || deliveringMessage }
+    var queuedForDelivery: Bool { !draft.queue.isEmpty }
 
     private var target: (id: String, rpc: RPCClient)?
     // An import can span a new thread's first send, which changes its storage key.
@@ -139,100 +139,112 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         editor.text = draft.text
         editor.selectedRange = NSRange(location: draft.text.utf16.count, length: 0)
         editor.undoManager?.removeAllActions(withTarget: editor)
-        error(draft.pendingSend == nil || deliveringMessage ? nil : String(localized: "Send was not confirmed. Tap Send to check and retry."))
+        error(draft.pendingSend == nil || queuedForDelivery ? nil : String(localized: "Send was not confirmed. Tap Send to check and retry."))
         bindPicker()
         renderFiles()
         renderControls()
         suggest(force: true)
     }
 
-    func promoteDraft(to draftID: String) {
-        guard let oldID = target?.id, oldID != draftID else { return }
-        target?.id = draftID
-        if sending.contains(oldID) {
-            promoted[oldID] = draftID
-            sending.insert(draftID)
+    // A launch can complete after the user left the draft or opened its new thread.
+    private static func promote(_ source: ComposerDraft, from key: String, to destination: String) -> Bool {
+        guard key != destination, var value = ComposerDrafts.readIfValid(destination) else { return false }
+        value.mergeAfterLaunch(source)
+        ComposerDrafts.save(value, for: destination)
+        ComposerDrafts.save(.init(), for: key)
+        ComposerDrafts.persist()
+        for composer in live.allObjects {
+            if composer.draftKey == key {
+                composer.target?.id = destination
+                if composer.sending.contains(key) {
+                    composer.promoted[key] = destination
+                    composer.sending.insert(destination)
+                }
+            }
+            if composer.draftKey == destination { composer.applyDelivery(value) }
         }
-        // The user may already have opened the new thread after losing the launch reply.
-        var destination = ComposerDrafts.read(draftID)
-        destination.text = [destination.text, draft.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
-        destination.attachments += draft.attachments
-        if destination.choice == nil {
-            if draft.choice != nil || destination.modelHint == nil { destination.modelHint = draft.modelHint }
-            destination.choice = draft.choice
-            destination.choiceSubmitted = draft.choiceSubmitted
-        }
-        destination.freshContext = destination.freshContext ?? draft.freshContext
-        if destination.outbox?.attempt.message != destination.message { destination.outbox = nil }
-        draft = destination
-        ComposerDrafts.save(.init(), for: oldID)
-        ComposerDrafts.save(draft, for: draftID)
-        persist()
-        editor.text = draft.text
-        renderFiles()
-        renderControls()
+        return true
     }
 
-    enum DeliveryState { case review, sending, sent, unconfirmed }
+    func promoteDraft(to draftID: String) {
+        guard let oldID = target?.id, oldID != draftID else { return }
+        _ = Self.promote(draft, from: oldID, to: draftID)
+    }
 
-    // A conversation can be closed and reopened while its automatic send is in flight.
+    enum DeliveryState { case review, sending, checking, sent, unconfirmed, retry }
+
+    // Keep the message and its ID together on disk until the host confirms receipt.
     private static var delivering = Set<String>()
     private var deliveringMessage: Bool {
         draft.pendingSend.map { Self.delivering.contains($0.messageID) } ?? false
     }
 
     @discardableResult
-    static func transition(_ reply: OfflineSend, to state: DeliveryState) -> Bool {
+    static func transition(_ reply: OfflineSend, to state: DeliveryState, created: ThreadSummary? = nil) -> Bool {
         let key = reply.key
         let attempt = reply.attempt
-        if state == .sent || state == .unconfirmed {
+        if state == .sent || state == .unconfirmed || state == .retry {
             guard delivering.remove(attempt.messageID) != nil else { return false }
         }
-        guard var value = ComposerDrafts.readIfValid(key) else { return false }
+        guard var value = ComposerDrafts.readIfValid(key), value.queue.first == reply else { return false }
         switch state {
         case .review, .sending:
-            guard !reply.paused, value.outbox == reply, value.pendingSend == nil, value.message == attempt.message,
-                  value.choice == reply.selection else { return false }
+            guard value.waitingToSend else { return false }
             if state == .review {
-                value.outbox?.paused = true
+                value.queue[0].paused = true
             } else {
-                delivering.insert(attempt.messageID)
-                value.outbox = nil
+                guard delivering.insert(attempt.messageID).inserted else { return false }
                 value.pendingSend = attempt
-                value.choiceSubmitted = true
             }
-        case .unconfirmed, .sent:
+        case .checking:
+            guard value.pendingSend == attempt, delivering.insert(attempt.messageID).inserted else { return false }
+        case .unconfirmed, .retry, .sent:
             guard value.pendingSend == attempt else { return false }
-            if state == .sent {
-                value.acknowledge(attempt.message)
+            if state == .retry {
                 value.pendingSend = nil
-                if value.hasContent { value.choiceSubmitted = nil }
-                if !value.hasContent { value.modelHint = nil }
+                value.queue[0].paused = true
+            } else if state == .sent {
+                guard (reply.launchDraft == nil && created == nil) ||
+                    (reply.launchDraft != nil && created?.id == attempt.threadID && created?.projectId == reply.projectID &&
+                     value.workspace == attempt.workspace && value.reviewOrigin == nil) else { return false }
+                value.pendingSend = nil
+                value.queue.removeFirst()
+                if let created {
+                    var previous = reply.selection
+                    value.queue = value.queue.map { next in
+                        defer { previous = next.selection }
+                        return next.asReply(to: created, after: previous)
+                    }
+                }
+                if !value.hasContent && value.queue.isEmpty {
+                    value.modelHint = nil
+                    value.choiceSubmitted = value.choice == reply.selection ? true : nil
+                }
             }
         }
-        ComposerDrafts.save(value, for: key)
-        ComposerDrafts.persist()
-        for composer in live.allObjects where composer.draftKey == key {
-            composer.applyDelivery(value, state: state)
+        if state == .sent, let created {
+            // Never persist replies under the old project key. A relaunch would strand them there.
+            guard promote(value, from: key, to: reply.environmentID + "/thread/" + created.id) else { return false }
+        } else {
+            ComposerDrafts.save(value, for: key)
+            ComposerDrafts.persist()
+            for composer in live.allObjects where composer.draftKey == key {
+                composer.applyDelivery(value)
+            }
         }
         if state == .sent { ComposerDrafts.removeUnused(attempt.message.attachments) }
         return true
     }
 
-    private func applyDelivery(_ value: ComposerDraft, state: DeliveryState) {
+    private func applyDelivery(_ value: ComposerDraft) {
         draft = value
-        if state == .unconfirmed {
-            error(String(localized: "Send was not confirmed. Tap Send to check and retry."))
+        if editor.text != draft.text {
+            let caret = editor.selectedRange
+            editor.text = draft.text
+            editor.selectedRange = NSRange(location: min(draft.text.utf16.count, caret.location), length: 0)
         }
-        if state == .sent {
-            if editor.text != draft.text {
-                let offset = editor.selectedRange.location - (editor.text.utf16.count - draft.text.utf16.count)
-                editor.text = draft.text
-                editor.selectedRange = NSRange(location: min(draft.text.utf16.count, max(0, offset)), length: 0)
-            }
-            renderFiles()
-            if canFollowThread { save() }
-        }
+        renderFiles()
+        if canFollowThread { save() }
         renderControls()
     }
 
@@ -252,69 +264,150 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         return ["type": "root"]
     }
 
-    private var canQueueOffline: Bool {
-        guard let chat = parent as? ChatController, chat.workspace?.connected == false,
-              chat.workspace?.requiresSignIn == false, chat.canCompose,
-              !redirectingApproval, draft.edit == nil, draft.pendingSend == nil,
-              selection != nil, draft.hasContent, draft.text.utf16.count <= ComposerDraft.maxInputLength,
-              !draft.text.drop(while: { $0.isWhitespace }).starts(with: "/") else { return false }
-        if let thread = chat.thread {
-            return thread.archivedAt == nil && !thread.needsAttention && current != nil
-        }
-        return offlineWorkspace(in: chat) != nil
+    private var offline: Bool {
+        guard let chat = parent as? ChatController, chat.workspace?.connected == false else { return false }
+        return chat.workspace?.requiresSignIn == false && chat.canCompose && draft.edit == nil
     }
 
-    private func toggleOfflineDelivery() {
-        guard let key = draftKey, ComposerDrafts.readIfValid(key) == draft else { return }
-        if draft.outbox != nil {
-            cancelOfflineSend()
-        } else {
-            guard canQueueOffline, let chat = parent as? ChatController, let selection,
-                  !importing, !isRewinding, !sending.contains(key) else { return }
-            let launch = chat.thread == nil
-            if launch { draft.workspace = offlineWorkspace(in: chat) }
-            let attempt = PendingSend(threadID: chat.threadID ?? UUID().uuidString,
-                                      workspace: launch ? draft.workspace : nil, message: draft.message)
-            draft.outbox = OfflineSend(environmentID: chat.environment.id, attempt: attempt, projectID: chat.project.id,
-                                       directory: launch ? chat.project.workspaceRoot : chat.cwd, branch: chat.thread?.branch,
-                                       selection: selection, previous: launch ? nil : current, launchDraft: launch ? key : nil)
-            draft.choice = selection
-            error(nil)
-            editor.resignFirstResponder()
+    private var offlineProblem: String? {
+        guard let chat = parent as? ChatController else { return nil }
+        if redirectingApproval || chat.thread?.needsAttention == true || chat.detail?.pendingRequests.isEmpty == false {
+            return String(localized: "Respond to the request before queuing a reply.")
         }
-        save()
+        if draft.text.utf16.count > ComposerDraft.maxInputLength {
+            return String(localized: "Messages can contain up to 120,000 characters.")
+        }
+        if draft.text.drop(while: { $0.isWhitespace }).starts(with: "/") {
+            return String(localized: "Reconnect to run a command.")
+        }
+        if selection == nil || (chat.thread != nil && current == nil) {
+            return String(localized: "Reconnect to check the model before sending.")
+        }
+        if chat.thread == nil && offlineWorkspace(in: chat) == nil {
+            return String(localized: "Reconnect to check the workspace before sending.")
+        }
+        return nil
+    }
+
+    private func queueOffline() {
+        guard let key = draftKey, let chat = parent as? ChatController, let selection,
+              offline, !sendBusy, draft.hasContent, draft.pendingSend == nil, draft.queue.first?.paused != true,
+              chat.thread?.archivedAt == nil, offlineProblem == nil, ComposerDrafts.readIfValid(key) == draft else { return }
+        let launch = chat.thread == nil
+        if launch { draft.workspace = offlineWorkspace(in: chat) }
+        let id = chat.threadID ?? draft.queue.first?.attempt.threadID ?? UUID().uuidString
+        let attempt = PendingSend(threadID: id, workspace: launch ? draft.workspace : nil, message: draft.message)
+        let send = OfflineSend(environmentID: chat.environment.id, attempt: attempt, projectID: chat.project.id,
+                               directory: launch ? chat.project.workspaceRoot : chat.cwd, branch: chat.thread?.branch,
+                               selection: selection, previous: launch ? nil : current,
+                               launchDraft: launch ? key : nil, cachedModelFingerprint: chat.detail?.offlineModel?.fingerprint)
+        draft.queue.append(send)
+        if launch { draft.choice = selection }
+        draft.acknowledge(attempt.message)
+        error(nil)
+        showDraft(focusEditor: false)
+        if launch { chat.updateWorkspaceTitle() }
+        editor.undoManager?.removeAllActions(withTarget: editor)
         persist()
-        renderControls()
+        UIImpactFeedbackGenerator(style: .light, view: self.send).impactOccurred()
+        UIAccessibility.post(notification: .announcement, argument: String(localized: "Queued for delivery"))
     }
 
-    private func cancelOfflineSend() {
-        guard let key = draft.outbox?.key else { return }
-        (parent as? ChatController)?.workspace?.offlineSends.removeValue(forKey: key)?.cancel()
-        draft.outbox = nil
+    private func restoreOffline(_ send: OfflineSend) {
+        guard let key = draftKey, !sendBusy, draft.pendingSend == nil,
+              let index = draft.queue.firstIndex(of: send), ComposerDrafts.readIfValid(key) == draft else { return }
+        let message = send.attempt.message
+        do {
+            try validateRestore(message.attachments)
+            guard draft.text.utf16.count + message.text.utf16.count + (draft.text.isEmpty ? 0 : 2) <= ComposerDraft.maxInputLength else {
+                throw ComposerProblem("Save the current text before restoring this message.")
+            }
+        } catch { self.error(error.localizedDescription); return }
+        let workspace = (parent as? ChatController)?.workspace
+        if index == 0 { workspace?.offlineSends.removeValue(forKey: key)?.cancel() }
+        draft.queue.remove(at: index)
+        // A follow-up may depend on the message being withdrawn.
+        if index < draft.queue.count { draft.queue[index].paused = true }
+        // A cold preview omits provider options. Keep following the live thread on reconnect.
+        if !draft.hasContent && send.cachedModelFingerprint == nil { draft.choice = send.selection }
+        if message.freshContext { draft.freshContext = true }
+        draft.text = [message.text, draft.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        draft.attachments = message.attachments + draft.attachments
+        error(nil)
+        showDraft()
+        if threadID == nil { (parent as? ChatController)?.updateWorkspaceTitle() }
+        persist()
+        workspace?.deliverOfflineSends()
     }
 
-    private func updateOfflineButton(busy: Bool) {
+    private func deliveryMenu() -> [UIMenuElement] {
+        guard let first = draft.queue.first else { return [] }
+        if draft.pendingSend != nil {
+            let check = UIAction(title: String(localized: "Check send"), image: UIImage(systemName: "arrow.clockwise"),
+                                 attributes: enabled && !deliveringMessage ? [] : .disabled) { [weak self] _ in
+                guard let self, let chat = parent as? ChatController, let workspace = chat.workspace else { return }
+                Task {
+                    do { try await workspace.checkOfflineSend(first, detail: chat.detail) }
+                    catch { self.error(error.localizedDescription) }
+                }
+            }
+            check.subtitle = first.preview
+            return [check]
+        }
+        var items: [UIMenuElement] = []
+        if first.paused {
+            items.append(UIAction(title: String(localized: "Try again"), image: UIImage(systemName: "arrow.clockwise"),
+                                  attributes: enabled ? [] : .disabled) { [weak self] _ in
+                guard let self, let key = draftKey, draft.queue.first == first, ComposerDrafts.readIfValid(key) == draft else { return }
+                draft.queue[0].paused = false
+                save()
+                persist()
+                renderControls()
+                (parent as? ChatController)?.workspace?.deliverOfflineSends()
+            })
+        }
+        for (index, item) in draft.queue.enumerated() {
+            let title = draft.queue.count > 1 ? String(localized: "Move message \(index + 1) to draft") : String(localized: "Cancel send")
+            let action = UIAction(title: title, image: UIImage(systemName: "arrow.uturn.backward"),
+                                  attributes: sendBusy ? .disabled : []) { [weak self] _ in self?.restoreOffline(item) }
+            action.subtitle = item.preview
+            items.append(action)
+        }
+        return items
+    }
+
+    private func updateOfflineButton(problem: String?) {
         let title: String
         let symbol: String
-        if let queued = draft.outbox {
-            title = queued.paused ? String(localized: "Not sent. Review the draft.") : String(localized: "Queued · Cancel send")
-            symbol = queued.paused ? "exclamationmark.triangle" : "xmark.circle"
-        } else if !busy, canQueueOffline {
-            title = String(localized: "Send when connected")
-            symbol = "clock.arrow.circlepath"
+        let warning: Bool
+        if let first = draft.queue.first {
+            warning = first.paused || (draft.pendingSend != nil && !deliveringMessage)
+            if deliveringMessage { title = String(localized: "Sending…") }
+            else if draft.pendingSend != nil { title = String(localized: "Send unconfirmed · Check send") }
+            else if first.paused { title = String(localized: "Not sent · Review message") }
+            else if draft.queue.count > 1 { title = String(localized: "\(draft.queue.count) messages queued") }
+            else { title = String(localized: "Queued · \(first.preview)") }
+            symbol = warning ? "exclamationmark.triangle" : "clock"
+        } else if let problem {
+            warning = true
+            title = problem
+            symbol = "info.circle"
         } else {
             offlineButton.isHidden = true
             return
         }
-        if offlineButton.currentTitle != title {
+        if offlineButton.configuration?.title != title {
             var config = UIButton.Configuration.plain()
             config.title = title
+            config.titleLineBreakMode = .byTruncatingTail
             config.image = UIImage(systemName: symbol)
             config.imagePadding = 6
-            config.baseForegroundColor = draft.outbox?.paused == true ? .systemOrange : .tintColor
+            config.baseForegroundColor = warning ? .systemOrange : .tintColor
             offlineButton.configuration = config
         }
         offlineButton.accessibilityValue = destination
+        offlineButton.isUserInteractionEnabled = !draft.queue.isEmpty && !deliveringMessage
+        offlineButton.accessibilityTraits = offlineButton.isUserInteractionEnabled ? .button : .staticText
         offlineButton.isHidden = false
     }
 
@@ -332,7 +425,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
     func beginSend(_ message: DraftMessage, threadID: String?, workspace: JSON?,
                    selection: ChatSelection? = nil) throws -> PendingSend {
         guard let target else { throw WorkspaceError.unavailable }
-        guard !deliveringMessage, draft.outbox == nil, ComposerDrafts.read(target.id) == draft else { throw CancellationError() }
+        guard !deliveringMessage, draft.queue.isEmpty, ComposerDrafts.read(target.id) == draft else { throw CancellationError() }
         let choiceSubmitted: Bool? = selection != nil && draft.choice == selection ? true : nil
         let pending: PendingSend
         if let previous = draft.pendingSend, previous.message == message, previous.workspace == workspace,
@@ -450,7 +543,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         guard self.catalog != catalog || self.catalogReady != catalogReady || catalogProblem != problem || current != selection ||
                 running != isRunning || enabled != canSend || self.supportsSteer != steer ||
                 self.redirectingApproval != redirectingApproval else {
-            if isViewLoaded { updateOfflineButton(busy: sendBusy) }
+            if isViewLoaded { updateSend() }
             return
         }
         self.redirectingApproval = redirectingApproval
@@ -521,7 +614,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         guard !isRewinding, let target else { throw WorkspaceError.unavailable }
         try validateRestore(files)
         guard ComposerDrafts.read(target.id) == draft else { throw WorkspaceError.unavailable }
-        guard draft.pendingSend == nil && draft.outbox == nil else {
+        guard draft.pendingSend == nil && draft.queue.isEmpty else {
             throw ComposerProblem("Check the previous send before changing this draft.")
         }
         guard files.allSatisfy({ $0.isImage || $0.sizeBytes <= (maxFileBytes ?? 0) }) else {
@@ -633,8 +726,14 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         editNotice.accessibilityHint = String(localized: "Cancel editing")
         editNotice.addAction(UIAction { [weak self] _ in self?.cancelEdit() }, for: .touchUpInside)
         offlineButton.accessibilityIdentifier = "composer.offline"
-        offlineButton.addAction(UIAction { [weak self] _ in self?.toggleOfflineDelivery() }, for: .touchUpInside)
-        offlineButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        offlineButton.showsMenuAsPrimaryAction = true
+        offlineButton.preferredMenuElementOrder = .fixed
+        offlineButton.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
+            done(self?.deliveryMenu() ?? [])
+        }])
+        let offlineHeight = offlineButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        offlineHeight.priority = .defaultHigh
+        offlineHeight.isActive = true
         let column = UIStackView(arrangedSubviews: [notice, rewindNotice, freshNotice, editNotice, offlineButton, suggestions, surface])
         column.axis = .vertical
         column.spacing = 4
@@ -750,7 +849,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
 
     private var canFollowThread: Bool {
         threadID != nil && enabled && draft.choiceSubmitted == true && draft.choice == current &&
-            draft.pendingSend == nil && draft.text.isEmpty && draft.attachments.isEmpty
+            draft.pendingSend == nil && draft.queue.isEmpty && draft.text.isEmpty && draft.attachments.isEmpty
     }
 
     // An untouched draft has no stored hint. If typing starts during discovery, remember
@@ -778,11 +877,6 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
     }
 
     private func save() {
-        let cancel = draft.outbox.map {
-            $0.attempt.message != draft.message || $0.selection != draft.choice ||
-                ($0.launchDraft != nil && ($0.attempt.workspace != draft.workspace || draft.reviewOrigin != nil))
-        } ?? false
-        if cancel { cancelOfflineSend() }
         if canFollowThread {
             draft.choice = nil
             draft.choiceSubmitted = nil
@@ -792,7 +886,6 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         let hadHint = draft.modelHint != nil
         draft.modelHint = modelHint
         if let draftKey { ComposerDrafts.save(draft, for: draftKey) }
-        if cancel { persist() }
         if hadHint && draft.modelHint == nil { renderControls() }
     }
 
@@ -985,10 +1078,8 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
             done(self?.addItems() ?? [])
         }])
         let followUp = self.followUp
-        let offersChoice = followUp != nil && supportsSteer
-        editor.submitTitle = draft.edit != nil ? String(localized: "Update queued message") : followUp?.title ?? String(localized: "Send")
+        let offersChoice = followUp != nil && supportsSteer && !offline
         editor.alternateTitle = offersChoice ? followUp?.alternate.title : nil
-        send.accessibilityLabel = editor.submitTitle
         send.accessibilityValue = destination
         send.accessibilityHint = offersChoice ? String(localized: "Touch and hold for other delivery options.") : nil
         send.menu = offersChoice ? UIMenu(children: ComposerFollowUp.allCases.map { action in
@@ -1126,9 +1217,17 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         editor.placeholder.isHidden = editor.textStorage.length > 0
         let busy = sendBusy
         let hasContent = draft.hasContent
-        updateOfflineButton(busy: busy)
-        let ready = enabled && draft.outbox == nil && !busy && hasContent && (editing || (threadID == nil ? canLaunch : selection != nil))
-        let symbol = busy ? "ellipsis" : editing ? "checkmark" : followUp?.symbol ?? "arrow.up"
+        let offline = self.offline
+        let problem = offline && hasContent && !busy ? offlineProblem : nil
+        updateOfflineButton(problem: problem)
+        let canQueue = offline && draft.pendingSend == nil && draft.queue.first?.paused != true &&
+            (parent as? ChatController)?.thread?.archivedAt == nil && problem == nil
+        let online = enabled && draft.queue.isEmpty && (editing || (threadID == nil ? canLaunch : selection != nil))
+        let ready = !busy && hasContent && (offline ? canQueue : online)
+        editor.submitTitle = offline ? String(localized: "Send when connected")
+            : editing ? String(localized: "Update queued message") : followUp?.title ?? String(localized: "Send")
+        send.accessibilityLabel = editor.submitTitle
+        let symbol = busy ? "ellipsis" : offline ? "clock.arrow.circlepath" : editing ? "checkmark" : followUp?.symbol ?? "arrow.up"
         if sendSymbol != symbol {
             sendSymbol = symbol
             send.configuration = actionButton(symbol, foreground: .black, background: .white)
@@ -1173,6 +1272,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
 
     private func submit(_ intent: ComposerFollowUp? = nil, fromKeyboard: Bool = false) {
         guard send.isEnabled else { return }
+        if offline { queueOffline(); return }
         if draft.edit != nil { saveEdit(); return }
         guard let target, let prepared = prepareText(), let selection else { return }
         let side = prepared.side
@@ -1409,7 +1509,7 @@ private extension ComposerViewController {
 
 extension ComposerViewController {
     func editQueued(run: JSON, item: JSON) {
-        guard !isRewinding, !importing, sending.isEmpty, !deliveringMessage, draft.outbox == nil, !savingEdit else { return }
+        guard !isRewinding, !importing, sending.isEmpty, !deliveringMessage, draft.queue.isEmpty, !savingEdit else { return }
         if let existing = draft.edit {
             if existing.runID == run["id"].string { focus() }
             else { error(String(localized: "Finish editing the current queued message first.")) }

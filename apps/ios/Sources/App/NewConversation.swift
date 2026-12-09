@@ -140,12 +140,14 @@ struct SidebarDraft: Equatable, Sendable {
     private let draft: ComposerDraft
     var worktreePath: String? { draft.workspace?["worktreePath"].string }
 
-    var pending: Bool { draft.pendingSend != nil || draft.outbox?.paused == false }
+    var pending: Bool { draft.pendingSend != nil || !draft.queue.isEmpty }
     var canCopy: Bool { !pending && draft.hasContent }
 
     var messages: [DraftMessage] {
-        guard let sent = draft.pendingSend?.message else { return [draft.message] }
-        return !draft.hasContent || draft.message == sent ? [sent] : [sent, draft.message]
+        var messages = draft.queue.map { $0.attempt.message }
+        if messages.isEmpty, let sent = draft.pendingSend?.message, sent != draft.message { messages.append(sent) }
+        if draft.hasContent { messages.append(draft.message) }
+        return messages
     }
 
     // Links, reviews and shares target new/<project>. Only use a numbered slot for
@@ -181,16 +183,16 @@ struct SidebarDraft: Equatable, Sendable {
             target = .project(String(parts[2]), key: String(path))
         } else if path.hasPrefix("thread/") {
             // A model preference can survive Send. Queued edits have their own /edit slot.
-            guard draft.edit == nil, !path.hasSuffix("/edit"), draft.hasContent || draft.pendingSend != nil else { return nil }
+            guard draft.edit == nil, !path.hasSuffix("/edit"), draft.hasUnsentWork else { return nil }
             target = .reply(String(path.dropFirst("thread/".count)))
         } else { return nil }
-        let message = draft.hasContent ? draft.message : draft.pendingSend?.message ?? draft.message
+        let message = draft.queue.first?.attempt.message ?? (draft.hasContent ? draft.message : draft.pendingSend?.message ?? draft.message)
         let text = message.text.prefix(120).trimmingCharacters(in: .whitespacesAndNewlines)
         let checkout = draft.workspace.map(NewWorkspacePicker.title(for:))
         let fallback = message.attachments.first?.name ?? file ?? draft.choice?.model ?? checkout ?? String(localized: "Draft")
         let title = text.isEmpty ? fallback : text
         return Self(preview: SidebarDraft(id: id, target: target, title: title,
-                                          checkout: checkout == title ? nil : checkout, queued: draft.outbox?.paused == false), draft: draft)
+                                          checkout: checkout == title ? nil : checkout, queued: draft.waitingToSend), draft: draft)
     }
 
     func canDiscard(open: Set<String>) -> Bool {
@@ -202,7 +204,7 @@ struct SidebarDraft: Equatable, Sendable {
         let copy = try await draft.message.independentDraft()
         // The draft, its visibility and the selected project can change while files copy.
         guard source.draftRoute(preview.id) != nil, let current = ComposerDrafts.readIfValid(preview.id),
-              current.pendingSend == nil, current.outbox?.paused != false, current.message == draft.message,
+              current.pendingSend == nil, current.queue.isEmpty, current.message == draft.message,
               let project = target.draftProject(projectID), !project.isScratch(root: target.sidebar.scratchWorkspaceRoot) else {
             copy.attachments.forEach { $0.remove() }
             throw ComposerProblem("This item is no longer available.")
@@ -218,7 +220,7 @@ struct SidebarDraft: Equatable, Sendable {
     func discard(open: Set<String>) -> Bool {
         let id = preview.id
         guard canDiscard(open: open), ComposerDrafts.readIfValid(id) == draft,
-              let unused = ComposerDrafts.unusedFiles(draft.attachments, excluding: id) else { return false }
+              let unused = ComposerDrafts.unusedFiles(draft.localFiles, excluding: id) else { return false }
         ComposerDrafts.save(.init(), for: id)
         ComposerDrafts.persist()
         unused.forEach { $0.remove() }

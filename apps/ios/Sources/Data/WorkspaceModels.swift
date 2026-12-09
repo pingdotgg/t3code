@@ -97,6 +97,7 @@ struct ThreadDetail: Equatable, Sendable {
     var requestItems: [JSON] = []
     var supportsSteer = true
     var isCached = false
+    var offlineModel: OfflineModel?
     var checkpointScopes: [JSON] = []
     var rewindRuns: [String: JSON] = [:]
     var supportsRollback: Bool?

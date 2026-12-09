@@ -53,9 +53,11 @@ final class SendRecoveryTests: XCTestCase {
                                  branch: "main", selection: choice, previous: choice)
         ComposerDrafts.save(draft, for: reply.key)
         XCTAssertFalse(ComposerViewController.transition(reply, to: .sending))
+        // A previous build saved the queued text twice. Opening it frees the editor.
         draft.outbox = reply
         ComposerDrafts.save(draft, for: reply.key)
         ComposerDrafts.persist()
+        XCTAssertEqual(ComposerDrafts.read(reply.key).text, "")
         XCTAssertTrue(ComposerViewController.transition(reply, to: .sending))
         XCTAssertFalse(ComposerViewController.transition(reply, to: .sending))
 
@@ -64,11 +66,52 @@ final class SendRecoveryTests: XCTestCase {
         reopened.configure(draftID: reply.key, rpc: rpc)
         XCTAssertEqual(reopened.pendingSend, attempt)
         XCTAssertThrowsError(try reopened.beginSend(draft.message, threadID: "t", workspace: nil))
-        reopened.insert("Next")
+        reopened.insert("Check again")
         XCTAssertTrue(ComposerViewController.transition(reply, to: .sent))
-        XCTAssertEqual(ComposerDrafts.read(reply.key).text, "Next")
+        XCTAssertEqual(ComposerDrafts.read(reply.key).text, "Check again")
         XCTAssertNil(reopened.pendingSend)
         await rpc.close()
+    }
+
+    @MainActor
+    func testOfflineLaunchMovesFollowUpsInOrderAndProtectsAnUnconfirmedMessage() throws {
+        let environment = UUID().uuidString
+        defer { ComposerDrafts.remove(environmentID: environment) }
+        let key = environment + "/new/p"
+        let selection = ChatSelection(instanceId: "work", model: "swift")
+        let workspace: JSON = ["type": "worktree", "baseRef": "main"]
+        let file = ComposerAttachment(id: UUID(), name: "note", mimeType: "text/plain", sizeBytes: 4)
+        let entries = ["Start", "Next", "Last"].map { text in
+            let message = DraftMessage(text: text, attachments: text == "Next" ? [file] : [], freshContext: false)
+            let attempt = PendingSend(threadID: "t", workspace: workspace, message: message)
+            return OfflineSend(environmentID: environment, attempt: attempt, projectID: "p", directory: "/work",
+                               branch: nil, selection: selection, previous: nil, launchDraft: key)
+        }
+        var draft = ComposerDraft(text: "Last thing to type", choice: selection, workspace: workspace)
+        draft.queue = entries
+        ComposerDrafts.save(draft, for: key)
+        ComposerDrafts.persist()
+        XCTAssertFalse(ComposerViewController.transition(entries[1], to: .sending))
+        XCTAssertTrue(ComposerViewController.transition(entries[0], to: .sending))
+        let created = ThreadSummary(id: "t", projectId: "p", title: "Work", branch: "fix", worktreePath: "/new/tree")
+        XCTAssertTrue(ComposerViewController.transition(entries[0], to: .sent, created: created))
+        let target = environment + "/thread/t"
+        XCTAssertEqual(ComposerDrafts.read(key), ComposerDraft())
+        let restored = ComposerDrafts.read(target)
+        XCTAssertEqual(restored.text, draft.text)
+        XCTAssertEqual(restored.queue.map { $0.attempt.messageID }, entries.dropFirst().map { $0.attempt.messageID })
+        XCTAssertEqual(restored.queue.first?.key, target)
+        XCTAssertEqual(restored.queue.first?.directory, "/new/tree")
+        XCTAssertEqual(ComposerDrafts.unusedFiles([file]), [])
+        let next = try XCTUnwrap(restored.queue.first)
+        XCTAssertTrue(ComposerViewController.transition(next, to: .sending))
+        XCTAssertTrue(ComposerViewController.transition(next, to: .unconfirmed))
+        XCTAssertFalse(ComposerDrafts.read(target).waitingToSend)
+        XCTAssertFalse(ComposerViewController.transition(next, to: .sending))
+        XCTAssertTrue(ComposerViewController.transition(next, to: .checking))
+        XCTAssertTrue(ComposerViewController.transition(next, to: .sent))
+        XCTAssertEqual(ComposerDrafts.read(target).queue.first?.attempt.message.text, "Last")
+        XCTAssertEqual(ComposerDrafts.unusedFiles([file]), [file])
     }
 
     func testQueuedLaunchRequiresTheSameProjectFolderAndPermissionAfterReconnect() throws {
