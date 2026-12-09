@@ -23200,5 +23200,8 @@
   "0d20d9c01d5545e6": "Voll aktivieren",
   "db21b7da5808f06c": "Desktopsteuerung konnte nicht gestoppt werden",
   "3feaaaab14fb95df": "Desktopsteuerung gestoppt",
-  "763abfa9eb568546": "Desktopsteuerung stoppen"
+  "763abfa9eb568546": "Desktopsteuerung stoppen",
+  "99fa5eefe3d7909c": "Klicks, Skripte und Dialoge von Agents auf diesen Websites sowie Screenshots ohne Einwilligung erfordern deine Genehmigung. Ein Host pro Zeile, einschließlich Subdomains. Gängige Mail-, Zahlungs- und Anmeldeseiten sind bereits abgedeckt.",
+  "e76013dcc022f7a2": "Sensible Websites",
+  "2443ed803d8b744a": "browser sensible websites ursprünge domains hosts genehmigung kontrollpunkt"
 }
