@@ -103,6 +103,7 @@ describe("quiet relaunch status helpers", () => {
         automation: "install-when-idle",
         armed: true,
         manual: false,
+        supported: true,
         blockers: ["window_visible"],
       },
     };

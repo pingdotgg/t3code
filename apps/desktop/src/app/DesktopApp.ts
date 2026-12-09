@@ -443,7 +443,8 @@ const startup = Effect.gen(function* () {
   const quietMarker = yield* consumeQuietRelaunchMarker(environment.baseDir).pipe(
     Effect.catchCause(() => Effect.succeedNone),
   );
-  if (Option.isSome(quietMarker)) {
+  // A marker from an install that did not apply must not hide the old version's next start.
+  if (Option.isSome(quietMarker) && quietMarker.value.targetVersion === environment.appVersion) {
     yield* Ref.set(state.suppressInitialReveal, true);
     if (environment.platform === "darwin") {
       yield* electronApp.hide;

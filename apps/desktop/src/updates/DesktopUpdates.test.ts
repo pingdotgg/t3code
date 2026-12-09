@@ -940,6 +940,61 @@ describe("DesktopUpdates under a managed policy", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
+  it.effect("never installs a Linux .deb quietly, even in Install quietly when idle mode", () => {
+    const harness = makeHarness({ platform: "linux", packageType: "deb" });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        yield* updates.setAutomationMode("install-when-idle");
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* flushCallbacks;
+        yield* updates.armQuietRelaunch;
+        let probes = 0;
+
+        const controller = yield* makeQuietRelaunchController({
+          isOccluded: Effect.succeed(true),
+          isScreenLocked: Effect.succeed(true),
+          getActiveTunnelCount: Effect.succeed(0),
+          hasLocalBackend: Effect.succeed(true),
+          getAutomationMode: updates.getAutomationMode,
+          getDownloadedVersion: Effect.succeed("1.2.4"),
+          isManualArmed: updates.isQuietRelaunchArmed,
+          probeServer: (requestId) =>
+            Effect.sync(() => {
+              probes += 1;
+            }).pipe(
+              Effect.as(
+                Option.some({
+                  version: 1 as const,
+                  type: "quietRestartProbeResult" as const,
+                  requestId,
+                  admitted: true,
+                  blockers: [],
+                }),
+              ),
+            ),
+          releaseServerLease: () => Effect.void,
+          executeQuietInstall: (expectedVersion) =>
+            updates
+              .installQuiet({ expectedVersion, isStillOccluded: Effect.succeed(true) })
+              .pipe(Effect.map((result) => result.accepted && !result.failed)),
+          publishStatus: updates.setQuietRelaunchStatus,
+        });
+        yield* controller.scheduleCheck;
+        yield* TestClock.adjust("10 minutes");
+
+        assert.equal(probes, 0);
+        assert.equal(harness.quitAndInstalls(), 0);
+        const { quietRelaunch } = yield* updates.getState;
+        assert.isFalse(quietRelaunch?.supported);
+        assert.isFalse(quietRelaunch?.armed);
+        assert.equal(quietRelaunch?.automation, "download");
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
   it.effect("installs one settle period after the windows hide, not two", () => {
     const harness = makeHarness();
 

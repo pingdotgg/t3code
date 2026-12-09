@@ -87,7 +87,10 @@ export function showDesktopUpdateDownloadedToast(
   state: DesktopUpdateState,
 ): void {
   const releaseUrl = getDesktopUpdateReleaseUrl(getDesktopUpdateDownloadedVersion(state));
-  const showArmAction = Boolean(shell.armQuietRelaunch) && !state.quietRelaunch?.armed;
+  const showArmAction =
+    Boolean(shell.armQuietRelaunch) &&
+    state.quietRelaunch?.supported !== false &&
+    !state.quietRelaunch?.armed;
   toastManager.add({
     type: "success",
     title: m(msg("Update downloaded")),

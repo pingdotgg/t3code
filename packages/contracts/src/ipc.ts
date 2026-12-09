@@ -314,6 +314,8 @@ export interface DesktopQuietRelaunchStatus {
   readonly armed: boolean;
   /** True while a one-time "Relaunch when idle" request covers the downloaded version. */
   readonly manual: boolean;
+  /** False when this install cannot update without the user, such as a Linux .deb that needs a password. */
+  readonly supported: boolean;
   readonly blockers: ReadonlyArray<DesktopQuietRestartBlocker>;
 }
 
@@ -321,6 +323,7 @@ export const DesktopQuietRelaunchStatusSchema = Schema.Struct({
   automation: DesktopUpdateAutomationModeSchema,
   armed: Schema.Boolean,
   manual: Schema.Boolean,
+  supported: Schema.Boolean,
   blockers: Schema.Array(DesktopQuietRestartBlockerSchema),
 });
 

@@ -109,7 +109,7 @@ describe("makeQuietRelaunchController", () => {
         yield* controller.handleVisibilityChanged;
         yield* Ref.set(locked, true);
         yield* controller.handleVisibilityChanged;
-        yield* controller.handleServerIdleChanged(true);
+        yield* controller.handleServerIdle;
         yield* TestClock.adjust("10 minutes");
 
         assert.equal(yield* Ref.get(probes), 0);
@@ -123,7 +123,7 @@ describe("makeQuietRelaunchController", () => {
       Effect.gen(function* () {
         const occludedRef = yield* Ref.make(true);
         const installs = yield* Ref.make<Array<string>>([]);
-        const statuses = yield* Ref.make<Array<DesktopQuietRelaunchStatus>>([]);
+        const statuses = yield* Ref.make<Array<Omit<DesktopQuietRelaunchStatus, "supported">>>([]);
 
         const controller = yield* makeQuietRelaunchController({
           settleDelay: () => Duration.seconds(60),
@@ -195,11 +195,49 @@ describe("makeQuietRelaunchController", () => {
     ),
   );
 
+  it.effect("retries when the server did not answer the probe", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const probes = yield* Ref.make(0);
+        const installs = yield* Ref.make<Array<string>>([]);
+
+        const controller = yield* makeQuietRelaunchController({
+          settleDelay: () => Duration.seconds(60),
+          isOccluded: Effect.succeed(true),
+          isScreenLocked: Effect.succeed(false),
+          getActiveTunnelCount: Effect.succeed(0),
+          hasLocalBackend: Effect.succeed(true),
+          getAutomationMode: Effect.succeed<DesktopUpdateAutomationMode>("install-when-idle"),
+          getDownloadedVersion: Effect.succeed("1.42.0"),
+          isManualArmed: Effect.succeed(false),
+          // The first probe gets no answer, as when the backend restarts during it.
+          probeServer: () =>
+            Ref.updateAndGet(probes, (n) => n + 1).pipe(
+              Effect.map((n) => (n > 1 ? Option.some(makeServerDecision()) : Option.none())),
+            ),
+          releaseServerLease: () => Effect.void,
+          executeQuietInstall: (version) =>
+            Ref.update(installs, (list) => [...list, version]).pipe(Effect.as(true)),
+          publishStatus: () => Effect.void,
+        });
+
+        yield* controller.scheduleCheck;
+        yield* TestClock.adjust("60 seconds");
+        assert.equal(yield* Ref.get(probes), 1);
+        assert.deepEqual(yield* Ref.get(installs), []);
+
+        yield* TestClock.adjust("65 seconds");
+        assert.equal(yield* Ref.get(probes), 2);
+        assert.deepEqual(yield* Ref.get(installs), ["1.42.0"]);
+      }),
+    ),
+  );
+
   it.effect("does not install while an unprobed pooled backend is running", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const installs = yield* Ref.make<Array<string>>([]);
-        const statuses = yield* Ref.make<Array<DesktopQuietRelaunchStatus>>([]);
+        const statuses = yield* Ref.make<Array<Omit<DesktopQuietRelaunchStatus, "supported">>>([]);
         const unprobed = yield* Ref.make(1);
 
         const controller = yield* makeQuietRelaunchController({
@@ -268,7 +306,9 @@ describe("makeQuietRelaunchController", () => {
           const tunnels = yield* Ref.make(1);
           const probes = yield* Ref.make(0);
           const installs = yield* Ref.make<Array<string>>([]);
-          const statuses = yield* Ref.make<Array<DesktopQuietRelaunchStatus>>([]);
+          const statuses = yield* Ref.make<Array<Omit<DesktopQuietRelaunchStatus, "supported">>>(
+            [],
+          );
 
           const controller = yield* makeQuietRelaunchController({
             settleDelay: () => Duration.seconds(60),

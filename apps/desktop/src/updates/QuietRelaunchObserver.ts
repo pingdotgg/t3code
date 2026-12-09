@@ -113,14 +113,17 @@ export interface QuietRelaunchControllerDeps {
   ) => Effect.Effect<Option.Option<DesktopTelemetryQuietRestartProbeResult>>;
   readonly releaseServerLease: (requestId: string) => Effect.Effect<void>;
   readonly executeQuietInstall: (expectedVersion: string) => Effect.Effect<boolean>;
-  readonly publishStatus: (status: DesktopQuietRelaunchStatus) => Effect.Effect<void>;
+  readonly publishStatus: (
+    status: Omit<DesktopQuietRelaunchStatus, "supported">,
+  ) => Effect.Effect<void>;
 }
 
 export interface QuietRelaunchController {
   readonly evaluate: Effect.Effect<void>;
   readonly scheduleCheck: Effect.Effect<void>;
   readonly handleVisibilityChanged: Effect.Effect<void>;
-  readonly handleServerIdleChanged: (idle: boolean) => Effect.Effect<void>;
+  /** The server says the work behind a refused probe has ended. */
+  readonly handleServerIdle: Effect.Effect<void>;
 }
 
 /**
@@ -208,7 +211,12 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
         });
 
         if (plan.kind === "defer") {
-          if (plan.blockers.includes("ssh_tunnel")) {
+          // A server that never answered (one that restarted mid-probe) will not send its idle
+          // message, so retry through the recheck, which waits at least one interval and a settle.
+          if (
+            plan.blockers.includes("ssh_tunnel") ||
+            (hasLocalBackend && Option.isNone(serverDecision))
+          ) {
             yield* scheduleTunnelRecheck;
           } else {
             yield* FiberHandle.clear(tunnelRecheckHandle);
@@ -315,15 +323,12 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
       }),
     );
 
-    // Re-check through the settle countdown so a window that was just hidden or locked still
-    // waits it out.
-    const handleServerIdleChanged = (idle: boolean) => (idle ? scheduleCheck : Effect.void);
-
     return {
       evaluate,
       scheduleCheck,
       handleVisibilityChanged: scheduleCheck,
-      handleServerIdleChanged,
+      // Through the settle countdown, so a window that was just hidden or locked still waits it out.
+      handleServerIdle: scheduleCheck,
     };
   },
 );
@@ -446,9 +451,7 @@ export const listen: Effect.Effect<
       ),
       Effect.map((instances) => instances.length),
     ),
-    getAutomationMode: desktopSettings.get.pipe(
-      Effect.map((settings) => settings.updateAutomation),
-    ),
+    getAutomationMode: updates.getAutomationMode,
     getDownloadedVersion: updates.getState.pipe(
       Effect.map((state) => (state.status === "downloaded" ? state.downloadedVersion : null)),
     ),
@@ -500,7 +503,7 @@ export const listen: Effect.Effect<
   yield* scheduleChecksOnUpdateChanges(updates, controller.scheduleCheck).pipe(Effect.forkScoped);
 
   yield* telemetry.quietRestartIdleTransitions.pipe(
-    Stream.runForEach((transition) => controller.handleServerIdleChanged(transition.idle)),
+    Stream.runForEach(() => controller.handleServerIdle),
     Effect.forkScoped,
   );
 

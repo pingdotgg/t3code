@@ -1,5 +1,4 @@
 import {
-  DESKTOP_PRIVILEGED_INSTALL_HANDOFF_TTL_MS,
   DESKTOP_UPDATE_RESTART_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
@@ -224,10 +223,14 @@ export class DesktopUpdates extends Context.Service<
     readonly setAutomationMode: (
       mode: DesktopUpdateAutomationMode,
     ) => Effect.Effect<DesktopUpdateState, DesktopAppSettings.DesktopSettingsWriteError>;
+    /** The saved automation mode, lowered to "download" where this install cannot update quietly. */
+    readonly getAutomationMode: Effect.Effect<DesktopUpdateAutomationMode>;
     readonly armQuietRelaunch: Effect.Effect<DesktopUpdateState>;
     readonly cancelQuietRelaunch: Effect.Effect<DesktopUpdateState>;
     readonly isQuietRelaunchArmed: Effect.Effect<boolean>;
-    readonly setQuietRelaunchStatus: (status: DesktopQuietRelaunchStatus) => Effect.Effect<void>;
+    readonly setQuietRelaunchStatus: (
+      status: Omit<DesktopQuietRelaunchStatus, "supported">,
+    ) => Effect.Effect<void>;
     /** `allowDowngrade` is for a guarded track switch, which checked that older release. */
     readonly check: (
       reason: string,
@@ -423,6 +426,24 @@ export const make = Effect.gen(function* () {
   // Any user can set the mock flag, so it never replaces an administrator's update source.
   const mockUpdates = config.mockUpdates && policy.message === null;
 
+  // electron-updater uses this marker to install .deb updates with dpkg.
+  const isDebPackage =
+    environment.platform === "linux" && environment.isPackaged
+      ? yield* fileSystem
+          .readFileString(environment.path.join(environment.resourcesPath, "package-type"))
+          .pipe(
+            Effect.map((packageType) => packageType.trim() === "deb"),
+            Effect.orElseSucceed(() => false),
+          )
+      : false;
+  // A .deb install asks for a password, which nobody answers while the app is hidden or locked.
+  const quietInstallSupported = !isDebPackage;
+  const effectiveAutomationMode = (mode: DesktopUpdateAutomationMode) =>
+    !quietInstallSupported && mode === "install-when-idle" ? "download" : mode;
+  const getAutomationMode = desktopSettings.get.pipe(
+    Effect.map((settings) => effectiveAutomationMode(settings.updateAutomation)),
+  );
+
   const appUpdateYmlConfigRef = yield* Ref.make<Option.Option<AppUpdateYmlConfig>>(Option.none());
   const activeUpdateActionRef = yield* Ref.make<Option.Option<UpdateAction>>(Option.none());
   const installRefreshDepthRef = yield* Ref.make(0);
@@ -430,9 +451,10 @@ export const make = Effect.gen(function* () {
   // does not inherit it.
   const manualQuietRelaunchVersionRef = yield* Ref.make(Option.none<string>());
   const quietRelaunchStatusRef = yield* Ref.make<DesktopQuietRelaunchStatus>({
-    automation: environment.defaultDesktopSettings.updateAutomation,
+    automation: effectiveAutomationMode(environment.defaultDesktopSettings.updateAutomation),
     armed: false,
     manual: false,
+    supported: quietInstallSupported,
     blockers: [],
   });
   const installRunningBackendsRef = yield* Ref.make<
@@ -494,7 +516,10 @@ export const make = Effect.gen(function* () {
     Ref.get(updateStateRef),
   ]).pipe(
     Effect.map(
-      ([version, state]) => Option.isSome(version) && version.value === state.downloadedVersion,
+      ([version, state]) =>
+        quietInstallSupported &&
+        Option.isSome(version) &&
+        version.value === state.downloadedVersion,
     ),
   );
 
@@ -510,14 +535,15 @@ export const make = Effect.gen(function* () {
 
   // Reads the saved setting, not quietRelaunchStatusRef: the observer rewrites that copy and it
   // holds defaults until configure runs.
-  const isQuietInstallWanted = Effect.all([desktopSettings.get, isManualQuietRelaunchArmed]).pipe(
-    Effect.map(([settings, manual]) => settings.updateAutomation === "install-when-idle" || manual),
+  const isQuietInstallWanted = Effect.all([getAutomationMode, isManualQuietRelaunchArmed]).pipe(
+    Effect.map(([automation, manual]) => automation === "install-when-idle" || manual),
   );
 
   const refreshQuietRelaunchStatus = Effect.fn("desktop.updates.refreshQuietRelaunchStatus")(
     function* (automation?: DesktopUpdateAutomationMode) {
       const currentStatus = yield* Ref.get(quietRelaunchStatusRef);
-      const nextAutomation = automation ?? currentStatus.automation;
+      const nextAutomation =
+        automation === undefined ? currentStatus.automation : effectiveAutomationMode(automation);
       const manual = yield* isManualQuietRelaunchArmed;
       const { status } = yield* Ref.get(updateStateRef);
       const nextStatus: DesktopQuietRelaunchStatus = {
@@ -540,17 +566,6 @@ export const make = Effect.gen(function* () {
       }),
     ),
   );
-
-  // electron-updater uses this marker to install .deb updates with dpkg.
-  const isDebPackage =
-    environment.platform === "linux" && environment.isPackaged
-      ? yield* fileSystem
-          .readFileString(environment.path.join(environment.resourcesPath, "package-type"))
-          .pipe(
-            Effect.map((packageType) => packageType.trim() === "deb"),
-            Effect.orElseSucceed(() => false),
-          )
-      : false;
 
   const hasUpdateFeedConfig = Ref.get(appUpdateYmlConfigRef).pipe(
     Effect.map(
@@ -1105,13 +1120,21 @@ export const make = Effect.gen(function* () {
               yield* resetInstallAction;
               return { accepted: false, completed: false, failed: false };
             }
+            // The fence can wait while it retires exited tunnels, so check the user's view again.
+            if (!(yield* quietOptions.isStillOccluded) || !(yield* isQuietInstallWanted)) {
+              yield* logUpdaterWarning(
+                "A window appeared or the request was cancelled; deferring the quiet install.",
+                { version: downloadedVersion },
+              );
+              yield* resetInstallAction;
+              return { accepted: false, completed: false, failed: false };
+            }
           }
 
           if (quietOptions !== undefined && downloadedVersion !== null) {
             const markerWritten = yield* writeQuietRelaunchMarker(
               environment.baseDir,
               downloadedVersion,
-              isDebPackage ? DESKTOP_PRIVILEGED_INSTALL_HANDOFF_TTL_MS : undefined,
             ).pipe(
               Effect.provideContext(markerServices),
               Effect.as(true),
@@ -1614,9 +1637,10 @@ export const make = Effect.gen(function* () {
 
       const settings = yield* desktopSettings.get;
       yield* Ref.set(quietRelaunchStatusRef, {
-        automation: settings.updateAutomation,
+        automation: effectiveAutomationMode(settings.updateAutomation),
         armed: false,
         manual: false,
+        supported: quietInstallSupported,
         blockers: [],
       });
       const disabledReason = yield* resolveDisabledReason;
@@ -1758,9 +1782,10 @@ export const make = Effect.gen(function* () {
       }
       return nextState;
     }),
+    getAutomationMode,
     armQuietRelaunch: Effect.gen(function* () {
       const { status, downloadedVersion } = yield* Ref.get(updateStateRef);
-      if (status === "downloaded" && downloadedVersion !== null) {
+      if (quietInstallSupported && status === "downloaded" && downloadedVersion !== null) {
         yield* Ref.set(manualQuietRelaunchVersionRef, Option.some(downloadedVersion));
       }
       return yield* refreshQuietRelaunchStatus();
@@ -1772,8 +1797,9 @@ export const make = Effect.gen(function* () {
     ),
     isQuietRelaunchArmed: isManualQuietRelaunchArmed,
     setQuietRelaunchStatus: Effect.fn("desktop.updates.setQuietRelaunchStatus")(function* (
-      status: DesktopQuietRelaunchStatus,
+      published: Omit<DesktopQuietRelaunchStatus, "supported">,
     ) {
+      const status = { ...published, supported: quietInstallSupported };
       const previous = yield* Ref.get(quietRelaunchStatusRef);
       const unchanged =
         previous.automation === status.automation &&
@@ -1819,8 +1845,16 @@ export const make = Effect.gen(function* () {
     installPrepared: Effect.fn("DesktopUpdates.installPrepared")(function (expectedVersion) {
       return installWithExpectedVersion(expectedVersion);
     }),
-    installQuiet: Effect.fn("DesktopUpdates.installQuiet")(function (options) {
-      return installWithExpectedVersion(options.expectedVersion, {
+    installQuiet: Effect.fn("DesktopUpdates.installQuiet")(function* (options) {
+      if (!quietInstallSupported) {
+        return {
+          accepted: false,
+          completed: false,
+          failed: false,
+          state: yield* Ref.get(updateStateRef),
+        };
+      }
+      return yield* installWithExpectedVersion(options.expectedVersion, {
         isStillOccluded: options.isStillOccluded,
       });
     }),

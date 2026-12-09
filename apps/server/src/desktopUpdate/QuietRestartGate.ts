@@ -6,6 +6,7 @@ import {
   type DesktopTelemetryQuietRestartProbeResult,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -17,9 +18,10 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SessionStore from "../auth/SessionStore.ts";
-import { queryHasActiveRun } from "../background/KeepAwake.ts";
 import * as ServerConfig from "../config.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import { ACTIVE_RUN_STATUSES } from "../orchestration-v2/ThreadManagementService.ts";
+import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as DesktopUpdateMarker from "./DesktopUpdateMarker.ts";
@@ -29,7 +31,7 @@ import * as Admission from "./QuietRestartAdmission.ts";
  * True while a provider thread still reports native background tasks. A root run can complete
  * with such a task live, and a restart would interrupt it, so the idle quorum counts it as a run.
  */
-export const queryHasLiveBackgroundTask = (sql: SqlClient.SqlClient) =>
+const queryHasLiveBackgroundTask = (sql: SqlClient.SqlClient) =>
   sql<{ readonly active: number }>`
     SELECT EXISTS (
       SELECT 1 FROM orchestration_v2_projection_provider_threads
@@ -39,35 +41,38 @@ export const queryHasLiveBackgroundTask = (sql: SqlClient.SqlClient) =>
     ) AS active
   `.pipe(Effect.map((rows) => rows[0]?.active === 1));
 
-type QuietRestartProbeDecision = Omit<DesktopTelemetryQuietRestartProbeResult, "version" | "type">;
-
-function isLoopbackAddress(address: string | undefined): boolean {
-  if (address === undefined) return false;
-  const normalized = address.trim().toLowerCase();
-  return (
-    normalized === "127.0.0.1" ||
-    normalized === "::1" ||
-    normalized === "::ffff:127.0.0.1" ||
-    normalized === "localhost"
-  );
-}
+// A waiting run still owns its provider turn, so it counts, unlike for the sleep inhibitor.
+const queryHasActiveRun = (sql: SqlClient.SqlClient) =>
+  sql<{ readonly active: number }>`
+    SELECT EXISTS (
+      SELECT 1 FROM orchestration_v2_projection_runs
+      WHERE status IN ${sql.in(ACTIVE_RUN_STATUSES)}
+    ) AS active
+  `.pipe(Effect.map((rows) => rows[0]?.active === 1));
 
 /**
- * Distinguishes connected remote devices (mobile/tablet, T3 Connect / DPoP, peer links,
- * and non-loopback sessions) from the local desktop shell's loopback session.
+ * True while any work a restart would cut off is live: active runs, recorded background tasks,
+ * and work the live provider processes report but may not record (Codex background commands,
+ * Claude native subagents).
  */
-export function isRemoteConnectedClientSession(session: AuthClientSession): boolean {
-  if (!session.connected) return false;
-  if (session.client.deviceType === "mobile" || session.client.deviceType === "tablet") {
-    return true;
-  }
-  if (session.method === "dpop-access-token") {
-    return true;
-  }
-  if (session.client.ipAddress !== undefined && !isLoopbackAddress(session.client.ipAddress)) {
-    return true;
-  }
-  return false;
+export const queryHasActiveWork = (
+  sql: SqlClient.SqlClient,
+  sessions: Pick<ProviderSessionManager.ProviderSessionManagerV2Shape, "hasPendingBackgroundWork">,
+) =>
+  Effect.all(
+    [queryHasActiveRun(sql), queryHasLiveBackgroundTask(sql), sessions.hasPendingBackgroundWork],
+    { concurrency: "unbounded" },
+  ).pipe(Effect.map((active) => active.some(Boolean)));
+
+type QuietRestartProbeDecision = Omit<DesktopTelemetryQuietRestartProbeResult, "version" | "type">;
+
+/**
+ * Every connected client except this desktop shell, whose grants alone carry the
+ * "desktop-bootstrap" subject (see PairingGrantStore). Loopback is not enough: another machine's
+ * desktop arrives on loopback through its own SSH tunnel, and so does a local paired browser.
+ */
+export function isOtherConnectedClientSession(session: AuthClientSession): boolean {
+  return session.connected && session.subject !== "desktop-bootstrap";
 }
 
 export class QuietRestartGate extends Context.Service<
@@ -194,6 +199,7 @@ export const layer = Layer.effect(
     const sql = yield* SqlClient.SqlClient;
     const sessionStore = yield* SessionStore.SessionStore;
     const terminalManager = yield* TerminalManager.TerminalManager;
+    const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const events = yield* OrchestrationEventStore.OrchestrationEventStore;
     const receiver = yield* DesktopTelemetryReceiver.DesktopTelemetryReceiver;
     const admission = yield* Admission.QuietRestartAdmission;
@@ -205,12 +211,11 @@ export const layer = Layer.effect(
 
     const gate = yield* makeWithDeps(
       {
-        hasActiveRun: Effect.all([queryHasActiveRun(sql), queryHasLiveBackgroundTask(sql)]).pipe(
-          Effect.map(([activeRun, liveBackgroundTask]) => activeRun || liveBackgroundTask),
+        hasActiveRun: queryHasActiveWork(sql, providerSessions).pipe(
           Effect.orElseSucceed(() => true),
         ),
         remoteClientCount: sessionStore.listActive().pipe(
-          Effect.map((sessions) => sessions.filter(isRemoteConnectedClientSession).length),
+          Effect.map((sessions) => sessions.filter(isOtherConnectedClientSession).length),
           Effect.orElseSucceed(() => 1),
         ),
         hasRunningTerminalSubprocess: terminalManager.hasBusyTerminal,
@@ -241,20 +246,15 @@ export const layer = Layer.effect(
         Effect.forkScoped,
       );
 
-      // Runs, background task rosters, connected sessions and terminal subprocesses can end the wait.
-      const runChanges = Stream.unwrap(
+      // Any thread event can end the wait: runs, task rosters, and the turn items and subagents
+      // through which providers report background work that is not on the roster. A busy run
+      // streams many events, so a waiting desktop is checked once they go quiet.
+      const threadChanges = Stream.unwrap(
         events.latestApplicationSequence.pipe(
           Effect.map((afterSequence) =>
-            events.streamApplicationEvents({ afterSequence }).pipe(
-              Stream.filter(
-                (stored) =>
-                  "event" in stored &&
-                  (stored.event.type === "run.created" ||
-                    stored.event.type === "run.updated" ||
-                    stored.event.type === "provider-thread.updated"),
-              ),
-              Stream.as(undefined),
-            ),
+            events
+              .streamApplicationEvents({ afterSequence })
+              .pipe(Stream.as(undefined), Stream.debounce(Duration.millis(500))),
           ),
           Effect.orElseSucceed(() => Stream.empty),
         ),
@@ -272,8 +272,8 @@ export const layer = Layer.effect(
 
       yield* runIdleStateSync({
         gate,
-        triggers: [runChanges, sessionChanges, terminalChanges],
-        notifyIdle: receiver.sendQuietRestartIdleTransition(true).pipe(Effect.ignore),
+        triggers: [threadChanges, sessionChanges, terminalChanges],
+        notifyIdle: receiver.sendQuietRestartIdle.pipe(Effect.ignore),
       }).pipe(Effect.forkScoped);
     }
 

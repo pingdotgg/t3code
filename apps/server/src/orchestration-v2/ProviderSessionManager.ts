@@ -286,6 +286,8 @@ export interface ProviderSessionManagerV2Shape {
     ProviderSessionManagerV2Error
   >;
   readonly isLive: (providerSessionId: ProviderSessionId) => Effect.Effect<boolean>;
+  /** True while any live session reports background work; a failed probe counts as work. */
+  readonly hasPendingBackgroundWork: Effect.Effect<boolean>;
   readonly close: (
     providerSessionId: ProviderSessionId,
   ) => Effect.Effect<void, ProviderSessionManagerV2Error>;
@@ -3892,6 +3894,16 @@ export const layerWithOptions = (
           Ref.get(sessions).pipe(
             Effect.map((current) => current.has(sessionKey(providerSessionId))),
           ),
+        hasPendingBackgroundWork: Effect.gen(function* () {
+          for (const entry of (yield* Ref.get(sessions)).values()) {
+            if (entry.runtime.hasPendingBackgroundWork === undefined) continue;
+            const pending = yield* entry.runtime.hasPendingBackgroundWork.pipe(
+              Effect.catchCause(() => Effect.succeed(true)),
+            );
+            if (pending) return true;
+          }
+          return false;
+        }).pipe(Effect.withSpan("ProviderSessionManager.hasPendingBackgroundWork")),
         get: Effect.fn("ProviderSessionManager.get")(
           function* (providerSessionId) {
             const entry = (yield* Ref.get(sessions)).get(sessionKey(providerSessionId));

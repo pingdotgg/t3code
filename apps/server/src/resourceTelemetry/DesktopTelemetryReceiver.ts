@@ -222,9 +222,7 @@ export class DesktopTelemetryReceiver extends Context.Service<
     readonly sendQuietRestartProbeResult: (
       result: Omit<DesktopTelemetryQuietRestartProbeResult, "version" | "type">,
     ) => Effect.Effect<void, DesktopTelemetryControlError>;
-    readonly sendQuietRestartIdleTransition: (
-      idle: boolean,
-    ) => Effect.Effect<void, DesktopTelemetryControlError>;
+    readonly sendQuietRestartIdle: Effect.Effect<void, DesktopTelemetryControlError>;
   }
 >()("t3/resourceTelemetry/DesktopTelemetryReceiver") {}
 
@@ -813,15 +811,9 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
         });
       },
     ),
-    sendQuietRestartIdleTransition: Effect.fn(
-      "DesktopTelemetryReceiver.sendQuietRestartIdleTransition",
-    )(function (idle) {
-      return sendControlMessage({
-        version: 1,
-        type: "quietRestartIdleChanged",
-        idle,
-      });
-    }),
+    sendQuietRestartIdle: sendControlMessage({ version: 1, type: "quietRestartIdleChanged" }).pipe(
+      Effect.withSpan("DesktopTelemetryReceiver.sendQuietRestartIdle"),
+    ),
   });
 });
 
@@ -890,11 +882,7 @@ export const layerTest = (
         Effect.fn("DesktopTelemetryReceiver.sendQuietRestartProbeResult")(function () {
           return Effect.void;
         }),
-      sendQuietRestartIdleTransition:
-        overrides.sendQuietRestartIdleTransition ??
-        Effect.fn("DesktopTelemetryReceiver.sendQuietRestartIdleTransition")(function () {
-          return Effect.void;
-        }),
+      sendQuietRestartIdle: overrides.sendQuietRestartIdle ?? Effect.void,
       ...overrides,
     }),
   );

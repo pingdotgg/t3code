@@ -523,9 +523,11 @@ function AboutVersionSection() {
                 <SelectItem hideIndicator value="download">
                   <T>Download in background</T>
                 </SelectItem>
-                <SelectItem hideIndicator value="install-when-idle">
-                  <T>Install quietly when idle</T>
-                </SelectItem>
+                {updateState?.quietRelaunch?.supported === false ? null : (
+                  <SelectItem hideIndicator value="install-when-idle">
+                    <T>Install quietly when idle</T>
+                  </SelectItem>
+                )}
               </SelectPopup>
             </Select>
           }

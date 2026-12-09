@@ -46,6 +46,3 @@ export const DESKTOP_UPDATE_IN_PROGRESS_TTL_MS = 60_000;
 /** Written before an occluded quiet relaunch so the new Electron window boots hidden without stealing focus. */
 export const DESKTOP_QUIET_RELAUNCH_MARKER_FILE = "desktop-quiet-relaunch.json";
 export const DESKTOP_QUIET_RELAUNCH_TTL_MS = 60_000;
-
-/** Extended TTL for privileged package installs (e.g. Linux .deb via pkexec/dpkg) that can block for several minutes. */
-export const DESKTOP_PRIVILEGED_INSTALL_HANDOFF_TTL_MS = 15 * 60_000;

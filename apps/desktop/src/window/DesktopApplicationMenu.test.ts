@@ -93,6 +93,7 @@ const layerDesktopUpdates = ({ checkResult }: MenuServices) =>
     configure: Effect.void,
     setChannel: () => Effect.die("unexpected setChannel"),
     setAutomationMode: () => Effect.die("unexpected setAutomationMode"),
+    getAutomationMode: Effect.die("unexpected getAutomationMode"),
     armQuietRelaunch: Effect.die("unexpected armQuietRelaunch"),
     cancelQuietRelaunch: Effect.die("unexpected cancelQuietRelaunch"),
     isQuietRelaunchArmed: Effect.succeed(false),

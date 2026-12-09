@@ -1,5 +1,4 @@
 import {
-  DESKTOP_PRIVILEGED_INSTALL_HANDOFF_TTL_MS,
   DESKTOP_QUIET_RELAUNCH_MARKER_FILE,
   DESKTOP_QUIET_RELAUNCH_TTL_MS,
 } from "@t3tools/contracts";
@@ -62,12 +61,12 @@ const quietRelaunchMarkerPath = Effect.fn("desktop.updates.quietRelaunchMarkerPa
 });
 
 export const writeQuietRelaunchMarker = Effect.fn("desktop.updates.writeQuietRelaunchMarker")(
-  function* (baseDir: string, targetVersion: string, ttlMs = DESKTOP_QUIET_RELAUNCH_TTL_MS) {
+  function* (baseDir: string, targetVersion: string) {
     const now = yield* Clock.currentTimeMillis;
     const filePath = yield* quietRelaunchMarkerPath(baseDir);
     const contents = yield* encodeQuietRelaunch({
       createdAt: now,
-      expiresAt: now + ttlMs,
+      expiresAt: now + DESKTOP_QUIET_RELAUNCH_TTL_MS,
       targetVersion,
     });
     yield* writeAtomically(filePath, contents);
@@ -97,7 +96,7 @@ export const consumeQuietRelaunchMarker = Effect.fn("desktop.updates.consumeQuie
       parsed.value.createdAt,
       parsed.value.expiresAt,
       now,
-      DESKTOP_PRIVILEGED_INSTALL_HANDOFF_TTL_MS,
+      DESKTOP_QUIET_RELAUNCH_TTL_MS,
     )
       ? parsed
       : Option.none<QuietRelaunchMarker>();

@@ -2768,6 +2768,9 @@ it.layer(
         expect(inspections).toBe(4);
         expect(yield* manager.hasBusyTerminal).toBe(false);
         expect(busyChanges).toBe(2);
+        // The same two polls settle the quiet backoff, so a write costs no more scans than on main.
+        yield* TestClock.adjust("1 second");
+        expect(inspections).toBe(4);
 
         // Clients see only the observed process state, so the check sends them nothing.
         expect((yield* manager.listMetadata)[0]?.hasRunningSubprocess).toBe(false);

@@ -12,9 +12,9 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { runMigrations } from "../persistence/Migrations.ts";
 import * as Admission from "./QuietRestartAdmission.ts";
 import {
-  isRemoteConnectedClientSession,
+  isOtherConnectedClientSession,
   makeWithDeps,
-  queryHasLiveBackgroundTask,
+  queryHasActiveWork,
   runIdleStateSync,
 } from "./QuietRestartGate.ts";
 
@@ -39,40 +39,25 @@ function makeSession(overrides: Partial<AuthClientSession> = {}): AuthClientSess
   };
 }
 
-describe("isRemoteConnectedClientSession", () => {
-  it("treats disconnected sessions as non-blocking", () => {
+describe("isOtherConnectedClientSession", () => {
+  const desktopShell = makeSession({ subject: "desktop-bootstrap" });
+
+  it("ignores disconnected sessions and this desktop shell's own session", () => {
+    assert.isFalse(isOtherConnectedClientSession(desktopShell));
     assert.isFalse(
-      isRemoteConnectedClientSession(
-        makeSession({
-          connected: false,
-          method: "dpop-access-token",
-          client: { deviceType: "mobile", ipAddress: "100.64.0.2" },
-        }),
-      ),
+      isOtherConnectedClientSession(makeSession({ connected: false, method: "dpop-access-token" })),
     );
   });
 
-  it("treats loopback desktop bearer sessions as local", () => {
-    assert.isFalse(isRemoteConnectedClientSession(makeSession()));
-    assert.isFalse(
-      isRemoteConnectedClientSession(
-        makeSession({ client: { deviceType: "desktop", ipAddress: "::1" } }),
-      ),
-    );
-  });
-
-  it("treats mobile, DPoP (T3 Connect / peer link), and non-loopback clients as remote", () => {
+  it("counts every other connected session, including loopback bearer sessions", () => {
+    // Another machine's desktop over its own SSH tunnel, or a local paired browser.
+    assert.isTrue(isOtherConnectedClientSession(makeSession({ subject: "one-time-token" })));
     assert.isTrue(
-      isRemoteConnectedClientSession(
-        makeSession({ client: { deviceType: "mobile", ipAddress: "127.0.0.1" } }),
+      isOtherConnectedClientSession(
+        makeSession({ method: "browser-session-cookie", subject: "one-time-token" }),
       ),
     );
-    assert.isTrue(isRemoteConnectedClientSession(makeSession({ method: "dpop-access-token" })));
-    assert.isTrue(
-      isRemoteConnectedClientSession(
-        makeSession({ client: { deviceType: "desktop", ipAddress: "100.88.1.4" } }),
-      ),
-    );
+    assert.isTrue(isOtherConnectedClientSession(makeSession({ method: "dpop-access-token" })));
   });
 });
 
@@ -285,7 +270,9 @@ describe("QuietRestartGate", () => {
   );
 });
 
-describe("queryHasLiveBackgroundTask", () => {
+describe("queryHasActiveWork", () => {
+  const noSessionWork = { hasPendingBackgroundWork: Effect.succeed(false) };
+
   it.effect("reports a background task roster that outlives its completed root run", () =>
     Effect.gen(function* () {
       yield* runMigrations();
@@ -296,13 +283,36 @@ describe("queryHasLiveBackgroundTask", () => {
         VALUES (${id}, 'thread-1', 'claudeAgent', 'idle', '2026-01-01', ${JSON.stringify(payload)})
       `;
 
-      assert.isFalse(yield* queryHasLiveBackgroundTask(sql));
+      assert.isFalse(yield* queryHasActiveWork(sql, noSessionWork));
       yield* insertProviderThread("provider-thread-empty", { pendingBackgroundTasks: [] });
-      assert.isFalse(yield* queryHasLiveBackgroundTask(sql));
+      assert.isFalse(yield* queryHasActiveWork(sql, noSessionWork));
       yield* insertProviderThread("provider-thread-live", {
         pendingBackgroundTasks: [{ taskId: "task-1", runId: "run-1" }],
       });
-      assert.isTrue(yield* queryHasLiveBackgroundTask(sql));
+      assert.isTrue(yield* queryHasActiveWork(sql, noSessionWork));
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("counts a run that waits for the user as active", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_runs
+          (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+        VALUES ('run-1', 'thread-1', 1, 'claudeAgent', 'waiting', '2026-01-01', '{}')
+      `;
+      assert.isTrue(yield* queryHasActiveWork(sql, noSessionWork));
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("counts background work a live provider session reports but has not recorded", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      assert.isTrue(
+        yield* queryHasActiveWork(sql, { hasPendingBackgroundWork: Effect.succeed(true) }),
+      );
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });

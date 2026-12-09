@@ -562,11 +562,10 @@ export const DesktopTelemetryQuietRestartProbeResult = Schema.Struct({
 export type DesktopTelemetryQuietRestartProbeResult =
   typeof DesktopTelemetryQuietRestartProbeResult.Type;
 
-/** Server hint that active runs / remote clients / terminal subprocesses transitioned to or from idle. */
+/** Server hint that the work behind a refused quiet-restart probe has ended, so the desktop can probe again. */
 export const DesktopTelemetryIdleTransition = Schema.Struct({
   version: Schema.Literal(1),
   type: Schema.Literal("quietRestartIdleChanged"),
-  idle: Schema.Boolean,
 });
 export type DesktopTelemetryIdleTransition = typeof DesktopTelemetryIdleTransition.Type;
 

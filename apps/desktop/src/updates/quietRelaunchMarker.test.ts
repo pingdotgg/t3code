@@ -1,4 +1,3 @@
-import { DESKTOP_PRIVILEGED_INSTALL_HANDOFF_TTL_MS } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -53,33 +52,5 @@ describe("quietRelaunchMarker", () => {
         assert.isTrue(Option.isNone(consumed));
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect(
-    "keeps privileged-install relaunch markers fresh past the default TTL while honoring the capped expiry",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem;
-          const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-quiet-privileged-" });
-          // Extended privileged-install TTL survives past the default window.
-          yield* writeQuietRelaunchMarker(
-            baseDir,
-            "1.42.0",
-            DESKTOP_PRIVILEGED_INSTALL_HANDOFF_TTL_MS,
-          );
-          yield* TestClock.adjust("5 minutes");
-          assert.isTrue(Option.isSome(yield* consumeQuietRelaunchMarker(baseDir)));
-
-          // Freshness is still capped at DESKTOP_PRIVILEGED_INSTALL_HANDOFF_TTL_MS.
-          yield* writeQuietRelaunchMarker(
-            baseDir,
-            "1.42.0",
-            DESKTOP_PRIVILEGED_INSTALL_HANDOFF_TTL_MS * 2,
-          );
-          yield* TestClock.adjust(`${DESKTOP_PRIVILEGED_INSTALL_HANDOFF_TTL_MS + 1_000} millis`);
-          assert.isTrue(Option.isNone(yield* consumeQuietRelaunchMarker(baseDir)));
-        }),
-      ).pipe(Effect.provide(NodeServices.layer)),
   );
 });

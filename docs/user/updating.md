@@ -29,6 +29,7 @@ T3 Code counts as idle only after every window has been hidden or minimized for 
 
 To install one downloaded update this way without changing the setting, hover the **Update** button at the bottom of the sidebar and click **Relaunch when idle**. This applies only to that version. Click **Cancel** in the same place to undo it.
 
+- A Linux `.deb` install needs your password to update, so it downloads in the background but does not install by itself.
 - If your organization sets updates to `"off"` in a [managed policy](./managed-policy.md#updates), this setting is locked.
 
 ## Continue threads after restarts

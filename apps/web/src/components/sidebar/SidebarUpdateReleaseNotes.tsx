@@ -76,6 +76,7 @@ export function SidebarUpdateReleaseNotes({
   const quietRelaunchSummary = getDesktopQuietRelaunchSummary(state, m);
   const canArmQuietRelaunch =
     state.status === "downloaded" &&
+    state.quietRelaunch?.supported !== false &&
     Boolean(shell?.armQuietRelaunch) &&
     !state.quietRelaunch?.armed;
   const canCancelQuietRelaunch =

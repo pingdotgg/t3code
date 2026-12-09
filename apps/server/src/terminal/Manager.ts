@@ -3872,7 +3872,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         session.status === "running" &&
         session.pid === terminalPid &&
         session.process === process &&
-        session.pendingSubprocessCheckInputCount === null &&
         terminalActivityMark(session) === mark
       ) {
         quietSessions.set(session, {
