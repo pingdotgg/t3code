@@ -10831,13 +10831,79 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  it.effect("does not register the root as a child when a child messages it", () =>
+    Effect.gen(function* () {
+      const entries = resumeSubagentTranscript.entries;
+      const childStarted = entries.findIndex(
+        (entry) =>
+          entry.type === "emit_inbound" && entry.label === `turn/started/${RESUME_CHILD_TURN_1}`,
+      );
+      const rootEnd = entries.findIndex(
+        (entry) => entry.type === "emit_inbound" && entry.label === "turn/completed/root",
+      );
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "codex-child-messages-root",
+          entries: [
+            ...entries.slice(0, childStarted + 1),
+            {
+              type: "emit_inbound",
+              frame: {
+                method: "item/completed",
+                params: {
+                  item: {
+                    type: "subAgentActivity",
+                    id: "call-codex-child-messages-root",
+                    kind: "interacted",
+                    agentThreadId: RESUME_NATIVE_THREAD,
+                    agentPath: "/root",
+                  },
+                  threadId: RESUME_CHILD_THREAD,
+                  turnId: RESUME_CHILD_TURN_1,
+                  completedAtMs: 1782622441500,
+                },
+              },
+            },
+            childTurnCompleted(RESUME_CHILD_TURN_1),
+            entries[rootEnd]!,
+          ],
+        }),
+      );
+      yield* harness.runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-child-messages-root"),
+          text: RESUME_PROMPT,
+        }),
+      );
+      yield* TestClock.adjust("100 millis");
+      yield* harness.awaitTerminal(1);
+
+      assert.lengthOf(
+        harness.events.filter((event) => event.type === "app_thread.created"),
+        1,
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("keeps tracking an existing child resumed on a fresh adapter session", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const scenario = "codex-existing-child-after-restart";
         const childMessage = (
           events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
-          childThreadId: string | undefined,
+          childThreadId: string | null | undefined,
           text: string,
         ) =>
           events.some(
