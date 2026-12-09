@@ -203,33 +203,31 @@ function PoolWindowCard({
     });
   const summary = (
     <>
-      <View className={wide ? "gap-1" : "flex-row items-start justify-between gap-3"}>
-        <View className="gap-1">
-          {label !== null ? (
-            <Text className="text-sm font-t3-medium text-foreground">{label ?? pool.label}</Text>
-          ) : null}
-          <View className="flex-row items-baseline gap-1.5">
-            <Text className="text-sm leading-(--text-3xl--line-height) text-foreground-muted">
-              <T>
-                <Text className="text-3xl font-t3-bold tabular-nums text-foreground">
-                  <Var>{pool.remainingPercent}</Var>%
-                </Text>{" "}
-                left
-              </T>
-            </Text>
-          </View>
-        </View>
-        {pool.forecast ? (
-          <Text
-            className={
-              wide
-                ? "text-xs text-foreground-tertiary"
-                : "shrink text-right text-xs text-foreground-tertiary"
-            }
-          >
-            {formatPaceForecast(pool.forecast, m)}
-          </Text>
+      <View className="gap-1">
+        {label !== null ? (
+          <Text className="text-sm font-t3-medium text-foreground">{label ?? pool.label}</Text>
         ) : null}
+        <View className={wide ? "gap-1" : "flex-row items-center justify-between gap-3"}>
+          <Text className="text-sm leading-(--text-3xl--line-height) text-foreground-muted">
+            <T>
+              <Text className="text-3xl font-t3-bold tabular-nums text-foreground">
+                <Var>{pool.remainingPercent}</Var>%
+              </Text>{" "}
+              left
+            </T>
+          </Text>
+          {pool.forecast ? (
+            <Text
+              className={
+                wide
+                  ? "text-xs text-foreground-tertiary"
+                  : "shrink text-right text-xs text-foreground-tertiary"
+              }
+            >
+              {formatPaceForecast(pool.forecast, m)}
+            </Text>
+          ) : null}
+        </View>
       </View>
       {description ? <Text className="text-xs text-foreground-muted">{description}</Text> : null}
       {nextRefill ? (

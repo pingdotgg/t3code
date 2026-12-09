@@ -156,13 +156,15 @@ export function formatPaceForecast(forecast: PaceForecast, resolve: M = mFallbac
         ? resolve(msg({ context: "usage spent ahead of even pace" })`${{ delta }}% in deficit`)
         : resolve(msg({ context: "usage left beyond even pace" })`${{ delta }}% in reserve`);
   const { runsOutInMs } = forecast;
+  // Rounds up to a minute so quota still left never reads as spent.
+  const duration = runsOutInMs ? formatDuration(Math.max(runsOutInMs, MINUTE), resolve) : "";
   const outlook = forecast.lastsUntilReset
     ? resolve(msg("Lasts until reset"))
     : runsOutInMs === null
       ? null
-      : runsOutInMs < MINUTE
+      : runsOutInMs === 0
         ? resolve(msg("Runs out now"))
-        : resolve(msg`Runs out in ${{ duration: formatDuration(runsOutInMs, resolve) }}`);
+        : resolve(msg`Runs out in ${{ duration }}`);
   return outlook === null ? pace : `${pace} · ${outlook}`;
 }
 

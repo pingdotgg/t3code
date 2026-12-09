@@ -191,7 +191,7 @@ describe("pace", () => {
     expect(paceForecast({ ...window, usedPercent: 80 }, now)?.pace).toBe("ahead");
   });
 
-  // Cases and numbers from CodexBar's UsagePaceTests and UsagePaceTextTests. T3's formatDuration
+  // Most cases and numbers come from CodexBar's UsagePaceTests and UsagePaceTextTests. T3's formatDuration
   // keeps both units and rounds minutes down, so CodexBar's "3d" and "13h 47m" read "3d 0h" and "13h 46m".
   const HOUR = 3_600_000;
   const DAY = 24 * HOUR;
@@ -212,19 +212,24 @@ describe("pace", () => {
   });
 
   it.each([
-    [50, "7% in deficit · Runs out in 3d 0h", 4 * DAY, 10_080],
-    [10, "33% in reserve · Lasts until reset", 4 * DAY, 10_080],
-    [20, "37% in reserve · Lasts until reset", 3 * DAY, 10_080],
-    [70, "20% in reserve · Lasts until reset", 0.7 * DAY, 10_080],
-    [88, "28% in deficit · Runs out in 13h 46m", 2 * DAY + 19 * HOUR, 10_080],
-    [80, "20% in deficit · Runs out in 45m", 2 * HOUR, 300],
-    [10, "50% in reserve · Lasts until reset", 2 * HOUR, 300],
-    [100, "43% in deficit · Runs out now", 3 * DAY, 10_080],
-    [0, "57% in reserve · Lasts until reset", 3 * DAY, 10_080],
-    [100, "99% in deficit · Runs out now", 6.9 * DAY, 10_080],
-    [51, "On pace · Runs out in 3d 8h", 3.5 * DAY, 10_080],
-    [99.9, "40% in deficit · Runs out now", 2 * HOUR, 300],
-  ])("%d%% used reads %s", (used, text, resetsIn, minutes) => {
+    { used: 50, text: "7% in deficit · Runs out in 3d 0h", resetsIn: 4 * DAY, minutes: 10_080 },
+    { used: 10, text: "33% in reserve · Lasts until reset", resetsIn: 4 * DAY, minutes: 10_080 },
+    { used: 20, text: "37% in reserve · Lasts until reset", resetsIn: 3 * DAY, minutes: 10_080 },
+    { used: 70, text: "20% in reserve · Lasts until reset", resetsIn: 0.7 * DAY, minutes: 10_080 },
+    {
+      used: 88,
+      text: "28% in deficit · Runs out in 13h 46m",
+      resetsIn: 2 * DAY + 19 * HOUR,
+      minutes: 10_080,
+    },
+    { used: 80, text: "20% in deficit · Runs out in 45m", resetsIn: 2 * HOUR, minutes: 300 },
+    { used: 10, text: "50% in reserve · Lasts until reset", resetsIn: 2 * HOUR, minutes: 300 },
+    { used: 100, text: "43% in deficit · Runs out now", resetsIn: 3 * DAY, minutes: 10_080 },
+    { used: 0, text: "57% in reserve · Lasts until reset", resetsIn: 3 * DAY, minutes: 10_080 },
+    { used: 100, text: "99% in deficit · Runs out now", resetsIn: 6.9 * DAY, minutes: 10_080 },
+    { used: 51, text: "On pace · Runs out in 3d 8h", resetsIn: 3.5 * DAY, minutes: 10_080 },
+    { used: 99.9, text: "40% in deficit · Runs out in 1m", resetsIn: 2 * HOUR, minutes: 300 },
+  ])("$used% used reads $text", ({ used, text, resetsIn, minutes }) => {
     const forecast = paceForecast(weekly(used, resetsIn, minutes), now);
     expect(forecast && formatPaceForecast(forecast)).toBe(text);
   });
@@ -232,6 +237,7 @@ describe("pace", () => {
   it("reads on pace while the delta stays within two points", () => {
     expect(paceForecast(weekly(44.8, 4 * DAY), now)?.pace).toBe("on");
     expect(paceForecast(weekly(45, 4 * DAY), now)?.pace).toBe("ahead");
+    expect(paceForecast(weekly(31, 213 * 60_000, 300), now)?.pace).toBe("on");
   });
 
   it.each([
@@ -855,6 +861,25 @@ describe("pools", () => {
       now,
     );
     expect(untimed[0]?.windows[0]?.forecast).toMatchObject({ pace: "on", runsOutInMs: null });
+    // A member whose reset passed holds stale usage, so it is left out like an untimed one.
+    const stale = collectLimitPools(
+      collectLimitAccounts(input).map((account) =>
+        account.key === "env-a:hub:b"
+          ? {
+              ...account,
+              limits: {
+                ...account.limits,
+                windows: account.limits.windows.map((w) => ({
+                  ...w,
+                  resetsAt: DateTime.formatIso(DateTime.makeUnsafe(now - 3_600_000)),
+                })),
+              },
+            }
+          : account,
+      ),
+      now,
+    );
+    expect(stale[0]?.windows[0]?.forecast).toEqual(untimed[0]?.windows[0]?.forecast);
     expect(session).toMatchObject({
       id: "five_hour",
       remainingPercent: 40,

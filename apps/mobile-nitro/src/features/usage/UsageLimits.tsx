@@ -178,14 +178,14 @@ function PoolWindowCard(props: {
       layout={{ gap: 12, padding: 16 }}
       style={{ background: theme.groupedCard, cornerRadius: 24, cornerCurve: "continuous" }}
     >
-      <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
-        <View layout={{ flexGrow: 1, flexShrink: 0, gap: 4 }}>
-          {props.label === null ? null : (
-            <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
-              {props.label ?? pool.label}
-            </Text>
-          )}
-          <View layout={{ flexDirection: "row", alignItems: "baseline", gap: 6 }}>
+      <View layout={{ gap: 4 }}>
+        {props.label === null ? null : (
+          <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
+            {props.label ?? pool.label}
+          </Text>
+        )}
+        <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+          <View layout={{ flexDirection: "row", alignItems: "baseline", gap: 6, flexShrink: 0 }}>
             <Text fontSize={30} fontWeight="bold" color={theme.foreground}>
               {`${pool.remainingPercent}%`}
             </Text>
@@ -193,12 +193,17 @@ function PoolWindowCard(props: {
               {m(msg({ context: "follows a bold percentage, as in 40% left" })`left`)}
             </Text>
           </View>
+          {pool.forecast ? (
+            <Text
+              fontSize={12}
+              color={theme.tertiary}
+              textAlign="end"
+              layout={{ flexGrow: 1, flexShrink: 1 }}
+            >
+              {formatPaceForecast(pool.forecast, m)}
+            </Text>
+          ) : null}
         </View>
-        {pool.forecast ? (
-          <Text fontSize={12} color={theme.tertiary} textAlign="end" layout={{ flexShrink: 1 }}>
-            {formatPaceForecast(pool.forecast, m)}
-          </Text>
-        ) : null}
       </View>
       {props.description ? (
         <Text fontSize={12} color={theme.secondary} numberOfLines={0}>

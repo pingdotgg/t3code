@@ -797,12 +797,16 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
     // Judge pace only for windows with reset clocks; others add spend without elapsed time.
     const timed = members.flatMap((m) => {
       const share = elapsedShare(m.window, now);
-      return share === null
-        ? []
-        : [{ used: m.window.usedPercent, elapsed: share, weight: weightOf.get(m)! }];
+      return share === null ? [] : [{ elapsed: share, weight: weightOf.get(m)! }];
     });
+    const live = members.flatMap((m) => {
+      const clock = windowClock(m.window, now);
+      return clock === null
+        ? []
+        : [{ used: m.window.usedPercent, ...clock, weight: weightOf.get(m)! }];
+    });
+    const liveWeight = live.reduce((sum, t) => sum + t.weight, 0);
     const timedWeight = timed.reduce((sum, t) => sum + t.weight, 0);
-    const timedUsed = timed.reduce((sum, t) => sum + t.used * t.weight, 0) / timedWeight;
     const meanElapsed =
       timed.length > 0
         ? timed.reduce((sum, t) => sum + t.elapsed * t.weight, 0) / timedWeight
@@ -836,9 +840,12 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       forecast:
         members.length === 1
           ? paceForecast(first, now)
-          : meanElapsed === null
+          : live.length === 0
             ? null
-            : forecastOfShares(timedUsed, meanElapsed),
+            : forecastOfPercents(
+                live.reduce((sum, t) => sum + t.used * t.weight, 0) / liveWeight,
+                live.reduce((sum, t) => sum + t.elapsedPercent * t.weight, 0) / liveWeight,
+              ),
       paceRemainingPercent: meanElapsed === null ? null : Math.round((1 - meanElapsed) * 100),
       resets,
     };
@@ -897,14 +904,11 @@ export interface PaceForecast {
 
 // Linear pace from CodexBar's UsagePace.weekly (steipete/CodexBar, MIT): rate = used / elapsed.
 export function paceForecast(window: ServerProviderUsageWindow, now: number): PaceForecast | null {
-  const resetsAt = resetMillis(window);
-  if (resetsAt === null || window.windowDurationMins === undefined) return null;
-  const length = window.windowDurationMins * MINUTE;
-  const untilReset = resetsAt - now;
-  if (length <= 0 || untilReset <= 0 || untilReset > length) return null;
-  const elapsed = length - untilReset;
+  const clock = windowClock(window, now);
+  if (clock === null) return null;
+  const { elapsed, untilReset } = clock;
   const used = Math.max(0, Math.min(100, window.usedPercent));
-  const base = forecastOfShares(used, elapsed / length);
+  const base = forecastOfPercents(used, clock.elapsedPercent);
   if (base === null) return null;
   if (used >= 100) return { ...base, runsOutInMs: 0 };
   // An idle window lasts; otherwise the remaining quota at the average rate decides.
@@ -912,11 +916,22 @@ export function paceForecast(window: ServerProviderUsageWindow, now: number): Pa
   return runsOutInMs >= untilReset ? { ...base, lastsUntilReset: true } : { ...base, runsOutInMs };
 }
 
+// Null outside the current window: a passed reset means stale usage, a farther one a wrong length.
+function windowClock(window: ServerProviderUsageWindow, now: number) {
+  const resetsAt = resetMillis(window);
+  if (resetsAt === null || window.windowDurationMins === undefined) return null;
+  const length = window.windowDurationMins * MINUTE;
+  const untilReset = resetsAt - now;
+  if (length <= 0 || untilReset <= 0 || untilReset > length) return null;
+  const elapsed = length - untilReset;
+  // Scale before dividing so whole percents stay exact for the two-point band.
+  return { elapsed, untilReset, elapsedPercent: (elapsed * 100) / length };
+}
+
 // Hidden until 3% of the window has passed: one early burst would swing it to extremes.
-function forecastOfShares(usedPercent: number, elapsed: number): PaceForecast | null {
+function forecastOfPercents(usedPercent: number, expected: number): PaceForecast | null {
   const used = Math.max(0, Math.min(100, usedPercent));
-  const expected = elapsed * 100;
-  if ((elapsed === 0 && used > 0) || (expected < 3 && used < 100)) return null;
+  if ((expected === 0 && used > 0) || (expected < 3 && used < 100)) return null;
   const deltaPercent = used - expected;
   return {
     pace: Math.abs(deltaPercent) <= 2 ? "on" : deltaPercent > 0 ? "ahead" : "under",
