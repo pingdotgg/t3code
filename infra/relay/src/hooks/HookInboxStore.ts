@@ -122,6 +122,13 @@ export const migrate = Effect.gen(function* () {
       failures INTEGER NOT NULL DEFAULT 0
     )
   `;
+  // Requests received at or before this time belong to a removed registration. Only rises.
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS held_hooks_cutoff (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      received_through TEXT NOT NULL
+    )
+  `;
 });
 
 const setTarget = Effect.fn("HookInboxStore.setTarget")(function* (
@@ -176,7 +183,8 @@ export const hold = Effect.fn("HookInboxStore.hold")(function* (hook: HeldHook, 
       (id, received_at, method, raw_hook_id, raw_token, hook_key, query, headers, body)
     SELECT ${hook.id}, ${hook.receivedAt}, ${hook.method}, ${hook.rawHookId}, ${hook.rawToken},
       ${hook.hookKey}, ${hook.query}, ${encodeHeaders(hook.headers)}, ${hook.body}
-    WHERE (SELECT count(*) FROM held_hooks) < ${HOOK_INBOX_MAX_REQUESTS}
+    WHERE ${hook.receivedAt} > coalesce((SELECT received_through FROM held_hooks_cutoff), '')
+      AND (SELECT count(*) FROM held_hooks) < ${HOOK_INBOX_MAX_REQUESTS}
       AND (SELECT count(*) FROM held_hooks WHERE hook_key = ${hook.hookKey})
         < ${HOOK_INBOX_MAX_PER_HOOK}
       AND (SELECT coalesce(sum(length(body)), 0) FROM held_hooks) + ${hook.body.byteLength}
@@ -212,6 +220,10 @@ const refusalReason = Effect.fn("HookInboxStore.refusalReason")(function* (hook:
       SELECT id FROM held_hooks WHERE id = ${hook.id}
     `;
   if (existing.length > 0) return "already_held";
+  const cutoff = yield* sql<{ readonly received_through: string }>`
+      SELECT received_through FROM held_hooks_cutoff WHERE received_through >= ${hook.receivedAt}
+    `;
+  if (cutoff.length > 0) return "registration_removed";
   const backlog = yield* backlogSize;
   if (backlog.count >= HOOK_INBOX_MAX_REQUESTS) return "max_requests";
   if (backlog.bytes + hook.body.byteLength > HOOK_INBOX_MAX_BYTES) return "max_bytes";
@@ -224,17 +236,27 @@ export const wake = Effect.fn("HookInboxStore.wake")(function* (baseUrl: string)
   return true;
 });
 
+// Keeps the cutoff: a removed registration's late requests stay refused after a full clear.
 export const clear = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`DELETE FROM held_hooks`;
   yield* sql`DELETE FROM held_hooks_target`;
 });
 
+/** Raises the cutoff first, so a hold racing this clear is either refused or deleted here. */
 export const clearThrough = Effect.fn("HookInboxStore.clearThrough")(function* (
   receivedThrough: string,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  yield* sql`DELETE FROM held_hooks WHERE received_at <= ${receivedThrough}`;
+  yield* sql`
+    INSERT INTO held_hooks_cutoff (id, received_through) VALUES (1, ${receivedThrough})
+    ON CONFLICT (id) DO UPDATE
+      SET received_through = max(received_through, excluded.received_through)
+  `;
+  yield* sql`
+    DELETE FROM held_hooks
+    WHERE received_at <= (SELECT received_through FROM held_hooks_cutoff)
+  `;
 });
 
 export const deliverDue = Effect.fn("HookInboxStore.deliverDue")(function* <R>(

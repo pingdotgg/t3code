@@ -1,5 +1,5 @@
 import type { RelayManagedEndpoint, RelayManagedEndpointOrigin } from "@t3tools/contracts/relay";
-import { and, eq, exists, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, exists, inArray, isNull, notExists, sql } from "drizzle-orm";
 import { QueryBuilder } from "drizzle-orm/pg-core";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -124,6 +124,8 @@ interface EnableManagedEndpointRecoveryInput extends ManagedEndpointAllocationKe
 interface ClaimManagedEndpointDeprovisionInput extends ManagedEndpointAllocationKey {
   readonly allocationId: string;
   readonly generation: number;
+  /** Refuse while the user has an active link for the environment, checked in the claim itself. */
+  readonly requireNoActiveLink?: boolean;
 }
 
 interface RemoveClaimedManagedEndpointAllocationInput extends ManagedEndpointAllocationKey {
@@ -598,6 +600,20 @@ const make = Effect.gen(function* () {
               whereAllocation(input),
               eq(relayManagedEndpointAllocations.allocationId, input.allocationId),
               eq(relayManagedEndpointAllocations.generation, input.generation),
+              input.requireNoActiveLink === true
+                ? notExists(
+                    new QueryBuilder()
+                      .select({ userId: relayEnvironmentLinks.userId })
+                      .from(relayEnvironmentLinks)
+                      .where(
+                        and(
+                          eq(relayEnvironmentLinks.userId, input.userId),
+                          eq(relayEnvironmentLinks.environmentId, input.environmentId),
+                          isNull(relayEnvironmentLinks.revokedAt),
+                        ),
+                      ),
+                  )
+                : undefined,
             ),
           )
           .returning({ generation: relayManagedEndpointAllocations.generation })

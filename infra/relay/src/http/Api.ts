@@ -612,7 +612,14 @@ const cleanUpRevokedRegistration = Effect.fn("relay.api.client.cleanUpRevokedReg
     );
     if (!cleared) return "revoked_teardown_incomplete" as const;
     // Forced: the removed host may still be connected, and Cloudflare refuses to delete a connected tunnel.
-    if (yield* provider.deprovision({ ...key, target, forceDisconnect: true })) {
+    if (
+      yield* provider.deprovision({
+        ...key,
+        target,
+        forceDisconnect: true,
+        requireNoActiveLink: true,
+      })
+    ) {
       return "revoked" as const;
     }
     if ((yield* ownedAllocation) === null) return "revoked" as const;

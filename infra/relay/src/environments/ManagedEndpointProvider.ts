@@ -185,6 +185,8 @@ export class ManagedEndpointProvider extends Context.Service<
       readonly target?: ManagedEndpointDeprovisionTarget | null;
       /** Drop a tunnel's live connectors instead of failing; only when no link uses the tunnel. */
       readonly forceDisconnect?: boolean;
+      /** Returns false instead of claiming while the user has an active link for the environment. */
+      readonly requireNoActiveLink?: boolean;
     }) => Effect.Effect<boolean, ManagedEndpointDeprovisioningFailed>;
     /** True means the connector token is dead; false means concurrent provisioning kept its tunnel live. */
     readonly release: (input: {
@@ -916,6 +918,7 @@ const make = Effect.gen(function* () {
           environmentId: input.environmentId,
           allocationId: allocation.allocationId,
           generation: allocation.generation,
+          ...(input.requireNoActiveLink === true ? { requireNoActiveLink: true } : {}),
         })
         .pipe(
           Effect.mapError(
