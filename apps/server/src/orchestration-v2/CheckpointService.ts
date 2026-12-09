@@ -1046,8 +1046,6 @@ export const layer: Layer.Layer<
               ordinalWithinScope: input.ordinalWithinScope,
               excludePaths: input.nested.get(scope.id),
             }).pipe(
-              // Plain directories have no baseline to capture by design; that
-              // absence is expected, not a warning.
               Effect.catchTags({
                 VcsUnsupportedOperationError: () => Effect.void,
               }),
