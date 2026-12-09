@@ -469,38 +469,38 @@ const make = Effect.gen(function* () {
     ref: IssueScopeRef,
   ): Effect.Effect<SupportedProject & { readonly writable: boolean }, IssueError> =>
     Effect.flatMap(registry.standalone, (standalone) => {
-    const api = standalone.find((candidate) => candidate.kind === ref.tracker);
-    const host = api?.standalone.host;
-    if (
-      api === undefined ||
-      host === undefined ||
-      (ref.host?.trim().toLowerCase() ?? host) !== host
-    )
-      return Effect.fail(new IssueUnavailableError({ reason: "tracker-unsupported" }));
-    return projects.getShell(ref.projectId).pipe(
-      Effect.mapError(
-        (cause) =>
-          new IssueOperationError({
-            operation: "listProjects",
-            detail: "The project list could not be read.",
-            cause,
-          }),
-      ),
-      Effect.flatMap((shell) =>
-        Option.isNone(shell)
-          ? Effect.fail(new IssueUnavailableError({ reason: "tracker-unsupported" }))
-          : Effect.succeed({
-              project: shell.value,
-              tracker: api.kind,
-              host,
-              scope: ref.scope.trim(),
-              accountId: null,
-              api,
-              writable: true,
+      const api = standalone.find((candidate) => candidate.kind === ref.tracker);
+      const host = api?.standalone.host;
+      if (
+        api === undefined ||
+        host === undefined ||
+        (ref.host?.trim().toLowerCase() ?? host) !== host
+      )
+        return Effect.fail(new IssueUnavailableError({ reason: "tracker-unsupported" }));
+      return projects.getShell(ref.projectId).pipe(
+        Effect.mapError(
+          (cause) =>
+            new IssueOperationError({
+              operation: "listProjects",
+              detail: "The project list could not be read.",
+              cause,
             }),
-      ),
-    );
-  });
+        ),
+        Effect.flatMap((shell) =>
+          Option.isNone(shell)
+            ? Effect.fail(new IssueUnavailableError({ reason: "tracker-unsupported" }))
+            : Effect.succeed({
+                project: shell.value,
+                tracker: api.kind,
+                host,
+                scope: ref.scope.trim(),
+                accountId: null,
+                api,
+                writable: true,
+              }),
+        ),
+      );
+    });
 
   const requireWritable = (ref: IssueScopeRef, operation: string) =>
     requireProject(ref).pipe(
