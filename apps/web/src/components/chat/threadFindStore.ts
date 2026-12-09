@@ -5,13 +5,15 @@ import type {
 } from "@t3tools/contracts";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
+  findMessagePhrase,
   findSearchTokenRanges,
-  messagePhrase,
+  isMessageWordAt,
   messageSearchTokens,
 } from "@t3tools/shared/paletteSearch";
 import { create } from "zustand";
 import type { ThemeAppearance } from "~/themePalette";
 import { rightPanelHostRef } from "../../rightPanelStore";
+import { isThreadPoppedOut } from "../../threadPopoutStore";
 import type { ThreadFindPositionReader, ThreadFindStart } from "./threadFind";
 
 export interface ThreadFindLocalSelection {
@@ -159,8 +161,9 @@ export function closeThreadFindIn(threadKey: string): void {
 
 /**
  * Find belongs to the thread it was opened in: a route showing anything else
- * closes it. Settings and Usage draw over the thread, so they keep it, and a
- * side chat is shown by its parent's route while its pane is open there.
+ * closes it. Settings and Usage draw over the thread, so they keep it, a
+ * side chat is shown by its parent's route while its pane is open there, and a
+ * thread in its own window does not follow the main window's route.
  */
 export function retainThreadFindForRoute(route: {
   readonly modalPage: boolean;
@@ -171,6 +174,7 @@ export function retainThreadFindForRoute(route: {
   if (threadKey === null) return;
   const shownKey = route.threadRef ? scopedThreadKey(route.threadRef) : null;
   const findRef = parseScopedThreadKey(threadKey);
+  if (findRef && isThreadPoppedOut(findRef)) return;
   const hostKey = findRef ? scopedThreadKey(rightPanelHostRef(findRef)) : threadKey;
   if (threadKey !== shownKey && hostKey !== shownKey) closeThreadFind();
 }
@@ -196,22 +200,15 @@ export function findForMessageMatch(
     const range = findSearchTokenRanges(match.snippet, query)[0];
     if (range) return { query: match.snippet.slice(range.start, range.end), ...start };
   }
-  // Apostrophes are straight in the query; straightening keeps offsets.
-  const together = messagePhrase(query)?.exec(match.snippet.replace(/[\u2018\u2019]/g, "'"));
-  if (together) {
-    return {
-      query: match.snippet.slice(together.index, together.index + together[0].length),
-      ...start,
-    };
-  }
+  const together = findMessagePhrase(match.snippet, query);
+  if (together) return { query: match.snippet.slice(together.start, together.end), ...start };
   const word =
     messageSearchTokens(query).long.reduce(
       (longest, token) => (token.length > longest.length ? token : longest),
       "",
     ) || query;
   const ranges = findSearchTokenRanges(match.snippet, word);
-  // A whole word first, as search ranked it: "Café", not "Cafe" in "Cafeteria".
-  const shown =
-    ranges.find((range) => !/[\p{L}\p{N}]/u.test(match.snippet[range.end] ?? "")) ?? ranges[0];
+  // A whole word first, as search ranked it: "Café", not "Cafe" in "Cafeteria" or "decafe".
+  const shown = ranges.find((range) => isMessageWordAt(match.snippet, range)) ?? ranges[0];
   return { query: shown ? match.snippet.slice(shown.start, shown.end) : word, ...start };
 }

@@ -53,6 +53,7 @@ describe("v2 thread shell lists with lifecycle overlays", () => {
       connectionPhaseAtom: () => Atom.make("connected" as const),
       snapshotAtom: withThreadLifecycleOverlays(snapshotAtom, overlays),
       hiddenThreadTagsAtom: () => Atom.make(null),
+      threadGroupsEnabledAtom: () => Atom.make(false),
     });
     const ref = { environmentId, threadId: v2ThreadShell.id };
     const projectList = threads.threadShellsForProjectRefsAtom([

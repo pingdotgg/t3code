@@ -111,7 +111,7 @@ describe("buildThreadActionMenuItems", () => {
   it("lists groups to join and one removal per group already watching", () => {
     const items = buildThreadActionMenuItems({
       ...baseState,
-      groups: {
+      homeGroups: {
         addTo: [{ id: "harness", name: "Harness changes" }],
         removeFrom: [{ id: "automations", name: "Automations" }],
       },
@@ -127,14 +127,14 @@ describe("buildThreadActionMenuItems", () => {
 
   it("has no group entries when no group applies, and disables them without permission", () => {
     expect(
-      buildThreadActionMenuItems({ ...baseState, groups: { addTo: [], removeFrom: [] } }).map(
+      buildThreadActionMenuItems({ ...baseState, homeGroups: { addTo: [], removeFrom: [] } }).map(
         (item) => item.id,
       ),
     ).not.toContain("add-to-group");
     const readOnly = buildThreadActionMenuItems({
       ...baseState,
       canOperate: false,
-      groups: {
+      homeGroups: {
         addTo: [{ id: "harness", name: "Harness" }],
         removeFrom: [{ id: "automations", name: "Automations" }],
       },
@@ -153,7 +153,7 @@ describe("buildThreadActionMenuItems", () => {
   it("gives every group entry an icon the context menu can draw", () => {
     const items = buildThreadActionMenuItems({
       ...baseState,
-      groups: {
+      homeGroups: {
         addTo: [{ id: "harness", name: "Harness" }],
         removeFrom: [{ id: "automations", name: "Automations" }],
       },

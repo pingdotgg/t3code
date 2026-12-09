@@ -42,6 +42,7 @@ describe("withoutArrivedCreations", () => {
           operableEnvironmentIds: new Set(),
           shellStatuses: new Map(),
           retryingMessageIds: {},
+          heldMessageIds: {},
         },
       }).map((task) => task.title);
 

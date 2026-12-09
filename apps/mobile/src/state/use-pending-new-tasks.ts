@@ -17,6 +17,7 @@ import { environmentThreadShells } from "./threads";
 import { newTaskComposerDraftsAtom } from "./use-composer-drafts";
 import { useQueuedMessagesAwaitingThreads } from "./cloud-entities";
 import {
+  editingQueuedMessageIdsAtom,
   retryingQueuedMessageIdsAtom,
   threadOutboxShellStatusesAtom,
   useThreadOutboxMessages,
@@ -46,6 +47,7 @@ const threadOutboxSendGateAtom = Atom.make((get): ThreadOutboxSendGate => {
     ),
     shellStatuses: get(threadOutboxShellStatusesAtom),
     retryingMessageIds: get(retryingQueuedMessageIdsAtom),
+    heldMessageIds: get(editingQueuedMessageIdsAtom),
   };
 }).pipe(Atom.withLabel("mobile:pending-new-tasks:send-gate"));
 

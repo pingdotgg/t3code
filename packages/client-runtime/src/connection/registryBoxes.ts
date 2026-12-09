@@ -1201,6 +1201,7 @@ export const makeRegistryBoxes = Effect.fn("EnvironmentRegistry.makeRegistryBoxe
     methods,
     remove,
     removeRoute,
+    forgetRemovedHostBoxes,
     wantsConnection,
     supervisorOptions,
     driverFor,
