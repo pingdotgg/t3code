@@ -5,7 +5,7 @@ import type {
   ThreadHandoffProjectChoice,
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { CheckIcon, ChevronDownIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, FolderXIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useAddProjectTargets } from "~/hooks/useAddProjectTargets";
@@ -13,6 +13,7 @@ import { useLogicalProjectEnvironments } from "~/hooks/useLogicalProjectEnvironm
 import { useProject, useProjects, useThreadShell } from "~/state/entities";
 import { openAddProjectToMachine } from "../AddProjectToMachineDialog";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
+import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
 import {
   Combobox,
@@ -172,4 +173,19 @@ export function useHandoffProject(
         </Combobox>
       ) : null,
   };
+}
+
+/** Says, before the user confirms, that a move outside Git leaves the thread's files behind. */
+export function ConversationOnlyNote() {
+  return (
+    <Alert variant="warning" size="compact" role="note">
+      <FolderXIcon />
+      <AlertTitle>
+        <T>Only the conversation moves</T>
+      </AlertTitle>
+      <AlertDescription>
+        <T>This thread's folder is not a Git repository, so its files stay on this machine.</T>
+      </AlertDescription>
+    </Alert>
+  );
 }

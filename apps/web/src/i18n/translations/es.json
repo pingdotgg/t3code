@@ -10725,6 +10725,7 @@
   "6984eaf8ef935d1e": "Mover hilo",
   "66e4b3e778f6dc5b": ["Mover a ", ["machine"]],
   "5c22704c8f35eb62": "Continuar en otra máquina",
+  "fe2b2fb52497abdd": "El hilo se mueve con su conversación. Esta copia pasa a ser de solo lectura.",
   "f174b5d3c91658f9": "El hilo se mueve con su conversación y su código, incluidos los commits que no has enviado y los cambios sin confirmar. Esta copia pasa a ser de solo lectura.",
   "619892264737e0aa": "Consultando las máquinas vinculadas…",
   "560be3ec0622a04c": "en curso",
@@ -11554,6 +11555,8 @@
       }
     ]
   ],
+  "f56ef0798575e4fa": "Solo se mueve la conversación",
+  "7c2fbd2f6bce2279": "La carpeta de este hilo no es un repositorio Git, así que sus archivos se quedan en esta máquina.",
   "ef55c7c0c9d77ed5": [
     [
       "count",
@@ -23356,6 +23359,5 @@
   "cdba86ce40c29852": "Transferir",
   "670bde2b69883876": "Solo se mueve la conversación. La carpeta de este hilo no es un repositorio Git, así que sus archivos se quedan en esta máquina.",
   "9e490c422f09536f": "Mover conversación",
-  "db14a08b474a3692": ["Mover conversación a ", ["machine"]],
-  "9e2bf7e9eecb6e62": "Solo se mueve la conversación. La carpeta de este hilo no es un repositorio Git, así que sus archivos se quedan en esta máquina. Esta copia pasa a ser de solo lectura."
+  "db14a08b474a3692": ["Mover conversación a ", ["machine"]]
 }

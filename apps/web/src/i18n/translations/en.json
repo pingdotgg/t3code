@@ -10568,6 +10568,7 @@
   "6984eaf8ef935d1e": "Move thread",
   "66e4b3e778f6dc5b": ["Move to ", ["machine"]],
   "5c22704c8f35eb62": "Continue on another machine",
+  "fe2b2fb52497abdd": "The thread moves with its conversation. This copy becomes read-only.",
   "f174b5d3c91658f9": "The thread moves with its conversation and its code, including commits you have not pushed and uncommitted changes. This copy becomes read-only.",
   "619892264737e0aa": "Asking linked machines…",
   "560be3ec0622a04c": "running",
@@ -11380,6 +11381,8 @@
       }
     ]
   ],
+  "f56ef0798575e4fa": "Only the conversation moves",
+  "7c2fbd2f6bce2279": "This thread's folder is not a Git repository, so its files stay on this machine.",
   "ef55c7c0c9d77ed5": [
     [
       "count",
@@ -23056,6 +23059,5 @@
   "cdba86ce40c29852": "Hand off",
   "670bde2b69883876": "Only the conversation moves. This thread's folder is not a Git repository, so its files stay on this machine.",
   "9e490c422f09536f": "Move conversation",
-  "db14a08b474a3692": ["Move conversation to ", ["machine"]],
-  "9e2bf7e9eecb6e62": "Only the conversation moves. This thread's folder is not a Git repository, so its files stay on this machine. This copy becomes read-only."
+  "db14a08b474a3692": ["Move conversation to ", ["machine"]]
 }

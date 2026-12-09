@@ -32,7 +32,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { LinkAccessPicker } from "../settings/LinkAccessPicker";
-import { useHandoffProject } from "./useHandoffProject";
+import { ConversationOnlyNote, useHandoffProject } from "./useHandoffProject";
 import { WorkLogRow } from "./WorkLog";
 
 const TITLE = msg("Move this thread");
@@ -252,14 +252,7 @@ function PendingHandoffRequest(props: {
         </div>
       ) : null}
       {project.picker}
-      {conversationOnly ? (
-        <p className="text-xs text-muted-foreground">
-          <T>
-            Only the conversation moves. This thread's folder is not a Git repository, so its files
-            stay on this machine.
-          </T>
-        </p>
-      ) : null}
+      {conversationOnly ? <ConversationOnlyNote /> : null}
       {needsProject && project.picker === null && project.clone === undefined ? (
         <p className="text-xs text-muted-foreground">
           {chosen?.reason ?? gt`No project is available on this machine.`}

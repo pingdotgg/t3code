@@ -10860,6 +10860,7 @@
   "6984eaf8ef935d1e": "Thread verschieben",
   "66e4b3e778f6dc5b": ["Nach ", ["machine"], " verschieben"],
   "5c22704c8f35eb62": "Auf einem anderen Rechner fortsetzen",
+  "fe2b2fb52497abdd": "Der Thread zieht mit seiner Unterhaltung um. Diese Kopie wird schreibgeschützt.",
   "f174b5d3c91658f9": "Der Thread zieht mit seiner Unterhaltung und seinem Code um, einschließlich nicht gepushter Commits und nicht committeter Änderungen. Diese Kopie wird schreibgeschützt.",
   "619892264737e0aa": "Verknüpfte Rechner werden gefragt…",
   "560be3ec0622a04c": "läuft",
@@ -11691,6 +11692,8 @@
       }
     ]
   ],
+  "f56ef0798575e4fa": "Nur die Unterhaltung zieht um",
+  "7c2fbd2f6bce2279": "Der Ordner dieses Threads ist kein Git-Repository, daher bleiben seine Dateien auf diesem Rechner.",
   "ef55c7c0c9d77ed5": [
     [
       "count",
@@ -23426,6 +23429,5 @@
   "cdba86ce40c29852": "Übergeben",
   "670bde2b69883876": "Nur die Unterhaltung zieht um. Der Ordner dieses Threads ist kein Git-Repository, daher bleiben seine Dateien auf diesem Rechner.",
   "9e490c422f09536f": "Unterhaltung verschieben",
-  "db14a08b474a3692": ["Unterhaltung nach ", ["machine"], " verschieben"],
-  "9e2bf7e9eecb6e62": "Nur die Unterhaltung zieht um. Der Ordner dieses Threads ist kein Git-Repository, daher bleiben seine Dateien auf diesem Rechner. Diese Kopie wird schreibgeschützt."
+  "db14a08b474a3692": ["Unterhaltung nach ", ["machine"], " verschieben"]
 }

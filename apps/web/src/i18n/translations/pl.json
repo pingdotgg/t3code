@@ -11724,6 +11724,7 @@
   "6984eaf8ef935d1e": "Przenieś wątek",
   "66e4b3e778f6dc5b": ["Przenieś na ", ["machine"]],
   "5c22704c8f35eb62": "Kontynuuj na innym komputerze",
+  "fe2b2fb52497abdd": "Wątek przenosi się razem z rozmową. Ta kopia staje się tylko do odczytu.",
   "f174b5d3c91658f9": "Wątek przenosi się z rozmową i kodem, łącznie z niewypchniętymi commitami i niezatwierdzonymi zmianami. Ta kopia staje się tylko do odczytu.",
   "619892264737e0aa": "Odpytywanie powiązanych komputerów…",
   "560be3ec0622a04c": "w toku",
@@ -12611,6 +12612,8 @@
       }
     ]
   ],
+  "f56ef0798575e4fa": "Przenosi się tylko rozmowa",
+  "7c2fbd2f6bce2279": "Folder tego wątku nie jest repozytorium Git, więc jego pliki zostają na tej maszynie.",
   "ef55c7c0c9d77ed5": [
     [
       "count",
@@ -24998,6 +25001,5 @@
   "cdba86ce40c29852": "Przekaż",
   "670bde2b69883876": "Przenosi się tylko rozmowa. Folder tego wątku nie jest repozytorium Git, więc jego pliki zostają na tej maszynie.",
   "9e490c422f09536f": "Przenieś rozmowę",
-  "db14a08b474a3692": ["Przenieś rozmowę na ", ["machine"]],
-  "9e2bf7e9eecb6e62": "Przenosi się tylko rozmowa. Folder tego wątku nie jest repozytorium Git, więc jego pliki zostają na tej maszynie. Ta kopia staje się tylko do odczytu."
+  "db14a08b474a3692": ["Przenieś rozmowę na ", ["machine"]]
 }

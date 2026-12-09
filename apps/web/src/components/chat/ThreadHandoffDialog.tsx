@@ -27,7 +27,7 @@ import {
 } from "../ui/dialog";
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { Spinner } from "../ui/spinner";
-import { useHandoffProject } from "./useHandoffProject";
+import { ConversationOnlyNote, useHandoffProject } from "./useHandoffProject";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 
 export function ThreadHandoffDialogHost() {
@@ -110,10 +110,7 @@ function ThreadHandoffDialog({
           </DialogTitle>
           <DialogDescription>
             {conversationOnly ? (
-              <T>
-                Only the conversation moves. This thread's folder is not a Git repository, so its
-                files stay on this machine. This copy becomes read-only.
-              </T>
+              <T>The thread moves with its conversation. This copy becomes read-only.</T>
             ) : (
               <T>
                 The thread moves with its conversation and its code, including commits you have not
@@ -174,6 +171,7 @@ function ThreadHandoffDialog({
             </RadioGroup>
           )}
           {project.picker}
+          {conversationOnly ? <ConversationOnlyNote /> : null}
         </DialogPanel>
         <DialogFooter>
           <Button variant="outline" size="sm" onClick={onClose}>

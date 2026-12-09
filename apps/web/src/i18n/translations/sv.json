@@ -10690,6 +10690,7 @@
   "6984eaf8ef935d1e": "Flytta tråd",
   "66e4b3e778f6dc5b": ["Flytta till ", ["machine"]],
   "5c22704c8f35eb62": "Fortsätt på en annan dator",
+  "fe2b2fb52497abdd": "Tråden flyttas med sin konversation. Den här kopian blir skrivskyddad.",
   "f174b5d3c91658f9": "Tråden flyttas med sin konversation och sin kod, inklusive commits som du inte har pushat och ändringar som inte är committade. Den här kopian blir skrivskyddad.",
   "619892264737e0aa": "Frågar länkade datorer…",
   "560be3ec0622a04c": "körs",
@@ -11518,6 +11519,8 @@
       }
     ]
   ],
+  "f56ef0798575e4fa": "Bara konversationen flyttas",
+  "7c2fbd2f6bce2279": "Den här trådens mapp är inte ett Git-repo, så dess filer stannar på den här datorn.",
   "ef55c7c0c9d77ed5": [
     [
       "count",
@@ -23197,6 +23200,5 @@
   "cdba86ce40c29852": "Lämna över",
   "670bde2b69883876": "Bara konversationen flyttas. Den här trådens mapp är inte ett Git-repo, så dess filer stannar på den här datorn.",
   "9e490c422f09536f": "Flytta konversationen",
-  "db14a08b474a3692": ["Flytta konversationen till ", ["machine"]],
-  "9e2bf7e9eecb6e62": "Bara konversationen flyttas. Den här trådens mapp är inte ett Git-repo, så dess filer stannar på den här datorn. Den här kopian blir skrivskyddad."
+  "db14a08b474a3692": ["Flytta konversationen till ", ["machine"]]
 }
