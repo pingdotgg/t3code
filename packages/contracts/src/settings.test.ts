@@ -171,6 +171,18 @@ describe("resolveIdleCompaction", () => {
   });
 });
 
+describe("ServerSettingsPatch legacy fallback", () => {
+  it("keeps a shipped client's singular fallback, including a clear", () => {
+    const fallback = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+    expect(decodeServerSettingsPatch({ fallbackModelSelection: fallback })).toEqual({
+      fallbackModelSelection: fallback,
+    });
+    expect(decodeServerSettingsPatch({ fallbackModelSelection: null })).toEqual({
+      fallbackModelSelection: null,
+    });
+  });
+});
+
 describe("ClientSettings quit confirmation", () => {
   it.each([
     [true, "hold"],
