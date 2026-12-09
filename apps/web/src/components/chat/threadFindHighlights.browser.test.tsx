@@ -39,6 +39,13 @@ describe("collectThreadFindRanges", () => {
       collectThreadFindRanges(container, "first needle").map((match) => match.range.toString()),
     ).toEqual(["first\r\nneedle"]);
   });
+
+  it("finds a search snippet's phrase across the message's repeated spaces", () => {
+    const container = row('<span class="whitespace-pre-wrap">Please deploy  Café today</span>');
+    expect(
+      collectThreadFindRanges(container, "deploy Café").map((match) => match.range.toString()),
+    ).toEqual(["deploy  Café"]);
+  });
 });
 
 it("reads collapsed spaces as shown for file find and highlights the original text", () => {

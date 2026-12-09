@@ -312,6 +312,19 @@ const CONTEXT_MENU_ICON_PATHS: ContextMenuIconRegistry = {
       },
     },
   ],
+  "square-arrow-down-left": [
+    { tag: "rect", attrs: { width: "18", height: "18", x: "3", y: "3", rx: "2" } },
+    { tag: "path", attrs: { d: "m16 8-8 8" } },
+    { tag: "path", attrs: { d: "M16 16H8V8" } },
+  ],
+  "square-arrow-out-up-right": [
+    {
+      tag: "path",
+      attrs: { d: "M21 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h6" },
+    },
+    { tag: "path", attrs: { d: "m21 3-9 9" } },
+    { tag: "path", attrs: { d: "M15 3h6v6" } },
+  ],
   terminal: [
     { tag: "polyline", attrs: { points: "4 17 10 11 4 5" } },
     { tag: "line", attrs: { x1: "12", x2: "20", y1: "19", y2: "19" } },

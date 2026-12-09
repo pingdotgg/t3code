@@ -368,6 +368,56 @@ describe("sidebar drag projection", () => {
     },
   );
 
+  it.each(["active", "settled"] as const)(
+    "keeps bottom-pinned shelves in place when %s ends with a collapsed group",
+    (section) => {
+      const collapsed: SidebarListItem[] = [
+        { kind: "group", key: "heading", section, group: "G" },
+        { kind: "thread", key: "g1", section, group: "G", hidden: true },
+      ];
+      const items = [
+        pinnedHeader,
+        divider,
+        thread("a1", "active"),
+        thread("a2", "active"),
+        ...(section === "active" ? collapsed : []),
+        settledHeader,
+        marker("settled-placeholder"),
+        thread("s1", "settled"),
+        ...(section === "settled" ? collapsed : []),
+      ];
+      const isHidden = (item: SidebarListItem) => item.kind === "thread" && item.hidden === true;
+      const mounted = layout(
+        items.filter((item) => !isHidden(item)),
+        "a1",
+        "a2",
+      );
+      // Collapsed members mount no row, so dnd-kit leaves holes; the shelf sits 200px lower.
+      const rects: typeof mounted.rects = Array(items.length);
+      let next = 0;
+      for (const [index, item] of items.entries()) {
+        if (isHidden(item)) continue;
+        const rect = mounted.rects[next++]!;
+        rects[index] =
+          index >= items.indexOf(settledHeader)
+            ? { ...rect, top: rect.top + 200, bottom: rect.bottom + 200 }
+            : rect;
+      }
+      const strategy = createSidebarSortingStrategy({
+        items,
+        settledOrder: [],
+        settledExpanded: true,
+      });
+      const args = { ...mounted, rects, activeIndex: 2, overIndex: 3 };
+      expect(strategy({ ...args, index: 3 })?.y).toBe(-83);
+      for (const id of [sidebarMarkerId("settled-header"), "s1", "heading"]) {
+        expect(
+          strategy({ ...args, index: items.findIndex((item) => sidebarListItemId(item) === id) }),
+        ).toEqual(stationary);
+      }
+    },
+  );
+
   it("updates the projection when the target or measured geometry changes", () => {
     const strategy = createSidebarSortingStrategy({
       items: pinned,

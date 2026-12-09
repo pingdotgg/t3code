@@ -9,7 +9,7 @@ import type {
 import type { CodeViewHandle, CodeViewProps } from "@pierre/diffs/react";
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { useState, type ReactNode, type Ref } from "react";
+import { useEffect, useState, type ReactNode, type Ref } from "react";
 
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { fnv1a32, resolveFileDiffPath, resolveFileDiffPreviousPath } from "~/lib/diffRendering";
@@ -154,6 +154,7 @@ export function AnnotatableCodeView({
   const gt = useGT();
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
   const removeReviewComment = useComposerDraftStore((store) => store.removeReviewComment);
+  const setReviewComments = useComposerDraftStore((store) => store.setReviewComments);
   const reviewComments = useComposerDraftStore(
     (store) =>
       (composerDraftTarget && store.getComposerDraft(composerDraftTarget)?.reviewComments) ||
@@ -196,6 +197,27 @@ export function AnnotatableCodeView({
       setSelectedLines({ id: draft.fileKey, range: moved.selection });
     }
   }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- queued comments live in the composer draft store; a refreshed diff moves the lines they quote, so their label and excerpt follow
+  useEffect(() => {
+    if (!composerDraftTarget) return;
+    let moved = false;
+    const next = reviewComments.map((comment) => {
+      const file = files.find((candidate) => candidate.filePath === comment.filePath);
+      if (
+        !file ||
+        comment.sectionId !== sectionId ||
+        (comment.fenceLanguage ?? "diff") !== "diff"
+      ) {
+        return comment;
+      }
+      const relocated = relocateDiffReviewComment(file.fileDiff, comment);
+      if (!relocated || relocated.diff === comment.diff) return comment;
+      moved = true;
+      return { ...comment, ...relocated };
+    });
+    if (moved) setReviewComments(composerDraftTarget, next);
+  }, [composerDraftTarget, files, reviewComments, sectionId, setReviewComments]);
+
   const draftEntry = draft ? draftAnnotation(draft.comment) : null;
   const items: CodeViewDiffItem<DiffCommentAnnotationGroup>[] = files.map(
     ({ fileDiff, filePath, fileKey, fileVersion, collapsed }) => {
