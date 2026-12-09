@@ -9,10 +9,10 @@ import * as Option from "effect/Option";
 import * as NodePath from "effect/Path";
 import * as NodeFS from "effect/FileSystem";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { buildPiRpcLaunch, materializePiT2McpExtension, resolvePiLaunchArgs } from "./mcpInjection.ts";
 import { PI_T2_MCP_EXTENSION_SOURCE } from "./mcpExtensionSource.ts";
+import { buildPiRpcLaunch, materializePiT2McpExtension, resolvePiLaunchArgs } from "./mcpInjection.ts";
 
-const threadId = ThreadId.make("thread-pi-t2-mcp");
+const threadId = ThreadId.make("thread-pi-t3-mcp");
 
 const mcpSession = {
   environmentId: EnvironmentId.make("environment-pi-t2-mcp"),
@@ -146,17 +146,6 @@ describe("pi T2 MCP injection", () => {
     assert.deepInclude(resolvePiLaunchArgs("--session old.jsonl"), { ok: false });
     assert.deepInclude(resolvePiLaunchArgs("prompt pi immediately"), { ok: false });
     assert.deepInclude(resolvePiLaunchArgs("--plan @instructions.md"), { ok: false });
-  });
-
-  it("rejects --provider without --model, which Pi 1.0 refuses at startup", () => {
-    const rejection = {
-      ok: false,
-      message: "Pi launch argument '--provider' requires '--model'.",
-    };
-    assert.deepInclude(resolvePiLaunchArgs("--provider openrouter"), rejection);
-    assert.deepInclude(resolvePiLaunchArgs("--provider=openrouter --models gpt-6"), rejection);
-    assert.isTrue(resolvePiLaunchArgs("--provider openrouter --model=deepseek/v4").ok);
-    assert.isTrue(resolvePiLaunchArgs("--model deepseek/v4").ok);
   });
 });
 

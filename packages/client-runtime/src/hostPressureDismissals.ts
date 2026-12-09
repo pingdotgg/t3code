@@ -1,6 +1,6 @@
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { type HostPressure, HostPressureKind, hostPressureWarningKinds } from "@t2code/contracts/resourceTelemetry";
-import { severeHostPressureKinds } from "@t2code/contracts";
+import { hostPressureWarningKinds } from "@t2code/contracts";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 
@@ -72,7 +72,7 @@ export function macOSMemoryMessage(
 export const HostPressureDismissal = Schema.Struct({
   environmentId: Schema.String,
   kind: HostPressureKind,
-  /** The episode's `severeSince`; null from a server that does not send it. */
+  /** The episode's start time; null from a server that does not send it. */
   since: Schema.NullOr(Schema.Number),
   /** When it may show again, in epoch ms; null hides it until the episode ends. */
   until: Schema.NullOr(Schema.Number),
@@ -92,10 +92,12 @@ export interface HostPressureTarget {
 const HOUR_MS = 60 * 60 * 1000;
 
 const episodeOf = (pressure: HostPressure, kind: HostPressureKind) =>
-  pressure.severeSince?.[kind] ?? null;
+  kind === "memory" && pressure.macOSMemory
+    ? pressure.macOSMemory.since
+    : (pressure.severeSince?.[kind] ?? null);
 
 /**
- * Severe kinds not hidden. A timed hide lasts until its time; "until it clears" covers one
+ * Warning kinds not hidden. A timed hide lasts until its time; "until it clears" covers one
  * episode, so the problem returning, or a gap nobody watched, shows it again.
  */
 export function shownHostPressureKinds(
@@ -103,7 +105,7 @@ export function shownHostPressureKinds(
   target: HostPressureTarget,
   now: number,
 ): ReadonlyArray<HostPressureKind> {
-  return severeHostPressureKinds(target.pressure).filter(
+  return hostPressureWarningKinds(target.pressure).filter(
     (kind) =>
       !dismissals.some(
         (dismissal) =>

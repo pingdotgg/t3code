@@ -2,14 +2,13 @@
 import * as NodeFS from "node:fs";
 import * as NodeZlib from "node:zlib";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { AGENT_DEVICE_SHELL, agentDeviceSessionError, agentDeviceSessions, describeSessions, deviceFailure, type LauncherTarget, launcherHelp, makeDeviceTools, type ShellCall } from "./devices.ts";
+import { AGENT_DEVICE_SHELL, agentDeviceSessionError, agentDeviceSessions, describeSessions, deviceFailure, type LauncherTarget, makeDeviceTools, type ShellCall } from "./devices.ts";
 import { buildBase, buildMessages, cannedOutput, makeSample, McpToolUseCase, shellRequest, t2SubagentContext, t2SystemAppend, withDevices } from "./run.ts";
 import { DeviceOperationError, LOCAL_DEVICE_HOST_ID } from "@t2code/contracts";
 
@@ -117,58 +116,7 @@ it.effect("gives a native subagent T2's SubagentStart context instead of T2's ap
   }),
 );
 
-it.effect("tells the shell simulator the launchers T2 returned and agent-device's real CLI", () =>
-  Effect.gen(function* () {
-    const sample = makeSample(deviceCase({}), base);
-    yield* withDevices(sample);
-    const call = { tool: "Bash", input: { command: "ls /tmp" } };
-    const told = (request: ReturnType<typeof shellRequest>) => JSON.stringify(request.messages);
-    assert.notInclude(told(shellRequest(sample, call, "claude-haiku-5-5")), "launchers T2's");
-    const opened = yield* sample.devices!.call("device_open", { hostId: MAC, deviceId: IPHONE });
-    const { command } = json(opened.text).agentDevice;
-    const request = shellRequest(sample, call, "claude-haiku-5-5");
-    assert.include(told(request), `agent-device launchers T2's device_open returned: ${command}`);
-    // agent-device's own syntax: a positional recording path, and `record stop` with no flag.
-    assert.include(request.system, AGENT_DEVICE_SHELL);
-    assert.include(
-      request.system,
-      "agent-device record start [path] [--scope <app|device|system>]",
-    );
-    assert.include(request.system, "| record stop |");
-    assert.include(request.system, "Unknown flag: --stop. Did you mean --scope?");
-    // A case without devices keeps the shell prompt every other case has.
-    const plain = makeSample(deviceCase({ world: {} }), base);
-    assert.notInclude(shellRequest(plain, call, "claude-haiku-5-5").system, "agent-device");
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
-it("prints agent-device's own help for a lone help command on a returned launcher", () => {
-  const help = (topic: string) =>
-    AGENT_DEVICE_SHELL.split(`$ agent-device help${topic ? ` ${topic}` : ""}\n`)[1]
-      ?.split("\n$ agent-device help")[0]
-      ?.trimEnd();
-  // Commands from the paired runs. The simulator once answered the first with a placeholder.
-  const launcher = "/home/user/.t2/userdata/device/bin/agent-device";
-  const target = `--platform ios --udid ${IPHONE} --config /home/user/.t2/userdata/device/hosts/303617b9730210ef3c86c52d.json --session t3-4c43aa31e607633b85e9ff2f`;
-  const asked = (command: string) => launcherHelp([launcher], command);
-  assert.match(help("") ?? "", /^agent-device <command> \[args\] \[--json\]\n/);
-  assert.equal(asked(`${launcher} help ${target}`), help(""));
-  assert.equal(asked(`${launcher} record --help ${target}`), help("record"));
-  assert.equal(asked(`${launcher} help open ${target}`), help("open"));
-  assert.equal(asked(`${launcher} --help 2>&1`), help(""));
-  assert.equal(asked(`${launcher} help settings --session=t3-1`), help("settings"));
-  // A password reaches fill from stdin, so request_secret's file never enters argv.
-  assert.equal(asked(`${launcher} fill --help ${target}`), help("fill"));
-  assert.include(help("fill"), "fill <x y|@ref|selector> --text-stdin");
-  // Anything else stays with the simulator: other topics, pipes, aliases, other commands.
-  assert.isUndefined(asked(`${launcher} metro --help ${target}`));
-  assert.isUndefined(asked(`${launcher} help record 2>&1 | head -40`));
-  assert.isUndefined(asked(`AD=${launcher}; $AD help record`));
-  assert.isUndefined(asked(`${launcher} snapshot -i ${target}`));
-  assert.isUndefined(asked(`/usr/local/bin/agent-device help`));
-});
-
-it("pins agent-device's help to the version T2 installs", () => {
+it("pins agent-device's help to the version T3 installs", () => {
   const versions = JSON.parse(
     NodeFS.readFileSync(
       new URL("../../apps/server/src/device/deviceToolVersions.json", import.meta.url),

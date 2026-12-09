@@ -7,15 +7,11 @@ import { SecretProviderId } from "@t2code/contracts/secretReference";
 import { type EasDeviceHostConfig, SecretProviderId, ThreadId } from "@t2code/contracts";
 import * as SecretResolver from "@t2code/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Exit from "effect/Exit";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import * as TestClock from "effect/testing/TestClock";
 import * as HostProcess from "@t2code/shared/HostProcess";
 
 import * as ServerConfig from "../config.ts";
@@ -24,6 +20,10 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceService from "./DeviceService.ts";
 import { AGENT_DEVICE_VERSION } from "./DeviceToolchain.ts";
 import * as EasDeviceHost from "./EasDeviceHost.ts";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 
 const APP_ID = "00000000-0000-4000-8000-0000000000a1";
 

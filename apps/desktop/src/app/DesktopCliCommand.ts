@@ -586,7 +586,7 @@ export const make = Effect.gen(function* () {
           .writeFileString(pendingPathMarker, `${binDirectory}\n`)
           .pipe(
             Effect.mapError(() =>
-              fail("Could not record t3 on your PATH, so it was left unchanged."),
+              fail("Could not record t2 on your PATH, so it was left unchanged."),
             ),
           );
         // PowerShell can fail after setting PATH (e.g. on the change notification), so the pending

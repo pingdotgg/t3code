@@ -109,6 +109,6 @@ export function ensurePierreIconSprite(
   container.style.height = "0";
   container.style.overflow = "hidden";
   container.style.pointerEvents = "none";
-  container.innerHTML = `${getBuiltInSpriteSheet("complete")}${T3_FILE_ICON_SPRITE}`;
+  container.innerHTML = `${getBuiltInSpriteSheet("complete")}${T2_FILE_ICON_SPRITE}`;
   target.body.append(container);
 }

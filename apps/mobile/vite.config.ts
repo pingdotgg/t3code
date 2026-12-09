@@ -58,6 +58,21 @@ const reactTests = [
   "src/features/devices/device-stream.browser.test.ts",
   "src/features/keyboard/keyboardControllerState.test.tsx",
   "src/widgets/SubscriptionUsageCoordinator.test.tsx",
+  "src/components/ComposerContextSheet.test.tsx",
+  "src/components/ProjectFavicon.test.tsx",
+  "src/features/connection/LinkedEnvironmentsSection.test.tsx",
+  "src/features/connection/useRetryEnvironment.test.tsx",
+  "src/features/files/ThreadFilesRouteScreen.test.tsx",
+  "src/features/files/thread-file-navigator-pane.test.tsx",
+  "src/features/home/home-list-options.test.tsx",
+  "src/features/pull-requests/PullRequestFilterSearchScreen.test.tsx",
+  "src/features/spaces/heavyMedia.service.test.mjs",
+  "src/features/threads/HtmlRenderWebView.test.tsx",
+  "src/features/threads/LinkedThreadSheet.test.tsx",
+  "src/features/threads/NewTaskRouteScreen.test.tsx",
+  "src/features/threads/PendingUserInputCard.test.tsx",
+  "src/features/threads/useSidebarRowThreadKey.test.tsx",
+  "src/features/workflows/WorkflowStepCard.test.tsx",
 ];
 
 const sourceRoot = `${normalizePath(NodeURL.fileURLToPath(new URL("./src", import.meta.url)))}/`;

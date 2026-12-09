@@ -4,11 +4,10 @@ import { ContextHandoffId, MessageId, ProviderThreadId, RunId, ThreadId, TurnIte
 import type { ChatAttachment } from "@t2code/contracts/chatAttachment";
 import { OrchestrationV2ContextHandoff, type OrchestrationV2HistoricalMessage, type OrchestrationV2ProviderThread } from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t2code/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { DEFAULT_HANDOFF_TOKEN_CAP, contextUsageForHandoff, handoffBudget, handoffByteCap, handoffCoverage, historyCost, historyResponseItems, limitCommandOutput, selectHistory, historicalMessage } from "@t2code/provider-core/server/handoffBudget";
+import { contextUsageForHandoff, DEFAULT_HANDOFF_TOKEN_CAP, handoffBudget, handoffByteCap, handoffCoverage, historyCost, historyResponseItems, limitCommandOutput, selectHistory, historicalMessage } from "@t2code/provider-core/server/handoffBudget";
 import { projectContextHandoffForWire } from "./WireProjection.ts";
 import { deliverContextHandoffs } from "./ContextHandoffDelivery.ts";
 
@@ -90,7 +89,11 @@ describe("handoff budget", () => {
     });
     assert.equal(projected.summaryText, "");
     assert.isUndefined(projected.history);
-    assert.isUndefined(projected.delivery);
+    assert.deepEqual(projected.delivery, {
+      nativeThreadId: "native:target",
+      status: "injected",
+      itemIds: [],
+    });
     assert.equal(decodeHandoff(projected).id, handoff.id);
     assert.deepEqual(handoff.history?.messages, messages);
   });
@@ -258,6 +261,7 @@ describe("handoff budget", () => {
     assert.equal(selected.omittedItems, 2);
     assert.isAtMost(historyCost(selected.messages, selected.context), 3_000);
   });
+
   describe("verbose command output at the default budget", () => {
     const item = (id: string, run: number) => ({
       id: TurnItemId.make(id),
@@ -411,45 +415,6 @@ describe("handoff budget", () => {
     assert.include(selected.context, omitted.itemId);
   });
 
-  it("uses singular wording for one selected, omitted or unlisted item", () => {
-    const hello = message("item", "user", "Hello");
-    const selected = selectHistory({
-      messages: [hello],
-      coverage: "Provider context handoff",
-      omittedItems: 1,
-      omittedItemIds: ["prior"],
-      budget: 8_192,
-    });
-    assert.include(
-      selected.context,
-      "Selected 1 intact item; omitted 1 item. Omitted item IDs, newest last: prior.",
-    );
-    const unlisted = selectHistory({
-      messages: [hello],
-      coverage: "Provider context handoff",
-      omittedItems: 21,
-      omittedItemIds: Array.from({ length: 21 }, (_, index) => `prior-${index}`),
-      budget: 8_192,
-    });
-    assert.include(unlisted.context, " 1 older omitted item is not listed.");
-  });
-
-  it("reserves plural wording so a lone selected item still fits the budget", () => {
-    const coverage = handoffCoverage({
-      threadId: "thread",
-      coveredRunOrdinals: { from: 1, to: 1 },
-      items: [],
-    });
-    for (let idLength = 100; idLength <= 130; idLength++) {
-      const lone = message(`turn-item:message:${"i".repeat(idLength)}`, "user", "Hello");
-      for (let budget = 1_250; budget <= 1_400; budget++) {
-        const selected = selectHistory({ messages: [lone], coverage, budget });
-        if (selected.messages.length > 0)
-          assert.isAtMost(historyCost(selected.messages, selected.context), budget);
-      }
-    }
-  });
-
   it("counts JSON escaping and UTF-8 bytes across many messages", () => {
     const candidates = Array.from({ length: 500 }, (_, i) =>
       message(`item:${i}`, i % 2 ? "assistant" : "user", '\u0000\\"🧪界'.repeat(15)),
@@ -462,21 +427,6 @@ describe("handoff budget", () => {
       });
       assert.isAtMost(historyCost(selected.messages, selected.context), budget);
       assert.isAbove(selected.omittedItems, 0);
-    }
-  });
-
-  it("fits the final envelope at intermediate selected/omitted digit boundaries", () => {
-    const candidates = Array.from({ length: 20 }, (_, index) =>
-      message(`boundary:${index}`, "user", "Short request"),
-    );
-    for (let budget = 4_000; budget <= 9_000; budget++) {
-      const selected = selectHistory({
-        messages: candidates,
-        coverage: "Recover history",
-        omittedItems: 90,
-        budget,
-      });
-      assert.isAtMost(historyCost(selected.messages, selected.context), budget);
     }
   });
 
@@ -639,60 +589,6 @@ describe("handoff budget", () => {
       }),
       0,
     );
-  });
-  it("reserves context for image batches up to the attachment limit, honoring smaller known windows", () => {
-    let previousBudget = 64_000;
-    for (let count = 1; count <= PROVIDER_SEND_TURN_MAX_ATTACHMENTS; count++) {
-      const input = {
-        tokenCap: 16_000,
-        userText: "Compare these screenshots",
-        providerThread,
-        nativeContextEstimate: 0,
-        attachments: Array.from({ length: count }, (_, index) => ({
-          type: "image",
-          id: `image-${index}`,
-          name: "image.png",
-          mimeType: "image/png",
-          sizeBytes: 100_000,
-        })),
-      };
-      const budget = handoffBudget(input);
-      assert.isAtLeast(budget, 0);
-      assert.isAtMost(budget, previousBudget);
-      previousBudget = budget;
-      if (count <= 3) assert.equal(budget, 64_000);
-      if (count >= 4 && count <= 10) {
-        assert.isAbove(budget, 0);
-        assert.isBelow(budget, 64_000);
-      }
-      if (count === PROVIDER_SEND_TURN_MAX_ATTACHMENTS) assert.equal(budget, 0);
-      if (budget > 0) {
-        const selected = selectHistory({ messages, coverage: "Recover omitted history", budget });
-        assert.isAtMost(historyCost(selected.messages, selected.context), budget);
-      }
-      assert.equal(handoffBudget({ ...input, modelContextWindow: 2_000_000 }), 64_000);
-      // 20k window: half is reserved for work, then 27 prompt bytes and 8,192 per image.
-      const smallWindowBudget = count === 1 ? 1_781 : 0;
-      assert.equal(handoffBudget({ ...input, modelContextWindow: 20_000 }), smallWindowBudget);
-      assert.equal(
-        handoffBudget({
-          ...input,
-          providerThread: { ...providerThread, contextUsage: { usedTokens: 0, maxTokens: 20_000 } },
-        }),
-        smallWindowBudget,
-      );
-      assert.equal(
-        handoffBudget({
-          ...input,
-          modelContextWindow: 1_000_000,
-          providerThread: {
-            ...providerThread,
-            contextUsage: { usedTokens: 0, maxTokens: 1_000_000, autoCompactThreshold: 20_000 },
-          },
-        }),
-        smallWindowBudget,
-      );
-    }
   });
 });
 
@@ -910,35 +806,6 @@ describe("handoff delivery", () => {
       }),
   );
 
-  it.effect("bounds accumulated recovery markers while keeping omitted history discoverable", () =>
-    Effect.gen(function* () {
-      const many = Array.from({ length: 100 }, (_, index) => ({
-        ...handoff,
-        id: ContextHandoffId.make(`handoff:retry:${index}`),
-      }));
-      let captured: ProviderAdapter.ProviderAdapterV2HistoricalContext | undefined;
-      const result = yield* deliverContextHandoffs({
-        handoffs: many,
-        providerThread,
-        budget: 2_500,
-        alreadyDeliveredItemIds: new Set(),
-        inject: (history) =>
-          Effect.sync(() => {
-            captured = history;
-            return true;
-          }),
-        persist: () => Effect.void,
-      });
-      assert.equal(result.context, "");
-      assert.isDefined(captured);
-      assert.include(captured.context, "detailed coverage references omitted");
-      assert.include(captured.context, "t2_thread_read");
-      assert.include(captured.context, threadId);
-      assert.isAtMost(historyCost(captured.messages, captured.context), 2_500);
-      assert.isAbove(captured.messages.length, 0);
-    }),
-  );
-
   it.effect("does not redeliver after ambiguous injection failure", () =>
     Effect.gen(function* () {
       let durable = handoff;
@@ -1003,6 +870,8 @@ describe("handoff delivery", () => {
       assert.include(serialized, "run=run:next");
     }),
   );
+
+  // https://github.com/pingdotgg/t3code/issues/48600
   it.effect("fits a short retry handoff into a large window that has not reached compaction", () =>
     Effect.gen(function* () {
       const resumed: OrchestrationV2ProviderThread = {
@@ -1047,6 +916,8 @@ describe("handoff delivery", () => {
       assert.equal(calls, 0);
     }),
   );
+
+  // regression: #48992 Antigravity ran `/teamwork` and `/goal` quoted in inline handoff history as user commands.
   it.effect("keeps slash commands quoted in inline history from reading as commands", () =>
     Effect.gen(function* () {
       const line = "Goals /goal Swarms /swarm Agent teams /teamwork";

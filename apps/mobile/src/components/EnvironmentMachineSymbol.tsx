@@ -2,7 +2,8 @@ import { MACHINE_SYMBOLS } from "@t2code/client-runtime/machine-symbols";
 import type { EnvironmentMachineKind } from "@t2code/contracts/environment";
 import { msg, useMessages, type Msg } from "gt-react-native";
 
-import { SymbolView, type AppSymbolName } from "./ui/AppSymbol";
+import { ENVIRONMENT_MACHINE_SYMBOLS } from "./environmentMachineSymbols";
+import { SymbolView } from "./ui/AppSymbol";
 
 export const ENVIRONMENT_MACHINE_SYMBOLS: typeof MACHINE_SYMBOLS &
   Record<EnvironmentMachineKind, AppSymbolName> = MACHINE_SYMBOLS;

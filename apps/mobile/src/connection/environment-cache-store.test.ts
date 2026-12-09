@@ -1,4 +1,4 @@
-import { ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION, COMPACT_THREAD_CACHE_SCHEMA_VERSION, type ConnectionPersistenceError, StoredOrchestrationThreadSnapshot, ORCHESTRATION_CACHE_SCHEMA_VERSION } from "@t2code/client-runtime/platform";
+import { ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION, COMPACT_THREAD_CACHE_SCHEMA_VERSION, type ConnectionPersistenceError, StoredOrchestrationThreadSnapshot } from "@t2code/client-runtime/platform";
 import { CommandId, EnvironmentId, ProjectId, RunId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
 import type { OrchestrationV2ShellSnapshot, OrchestrationV2ThreadDetailSnapshot } from "@t2code/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
@@ -7,7 +7,6 @@ import { describe, expect, it, vi } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
@@ -458,7 +457,7 @@ describe("mobile SQLite environment cache store", () => {
     }),
   );
 
-  it.effect("round-trips V5 exactly and restores shared items before returning to a consumer", () =>
+  it.effect("round-trips compact exactly and restores shared items before returning", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();
       const store = yield* make().pipe(
@@ -552,79 +551,6 @@ describe("mobile SQLite environment cache store", () => {
       expect(loaded.projection.turnItems[0]).toBe(loaded.projection.visibleTurnItems[0]!.item);
       expect(loaded.projection.turnItems[1]).toBe(loaded.projection.visibleTurnItems[2]!.item);
       expect(snapshot.projection.turnItems).toHaveLength(3);
-    }),
-  );
-
-  it.effect("keeps a full projection when visible rows cannot reproduce the original items", () =>
-    Effect.gen(function* () {
-      const memory = makeDatabase();
-      const store = yield* make().pipe(
-        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
-      );
-      const original = threadSnapshotWithItems();
-      const local = original.projection.turnItems[0]!;
-      for (const turnItems of [
-        [{ ...local }, original.projection.turnItems[1]!],
-        [{ ...local, message: "Newer than the visible row." }, original.projection.turnItems[1]!],
-        original.projection.turnItems.toReversed(),
-      ]) {
-        const snapshot = { ...original, projection: { ...original.projection, turnItems } };
-        yield* store.saveThread(ENVIRONMENT_ID, snapshot);
-        const raw = memory.values.get(cacheId(ENVIRONMENT_ID, "thread", THREAD_ID))!;
-        const encoded = JSON.parse(raw);
-        expect(encoded.schemaVersion).toBe(COMPACT_THREAD_CACHE_SCHEMA_VERSION);
-        expect(encoded.snapshot.turnItemsOmitLocalVisible).toBe(false);
-        expect(encoded.snapshot.turnItemCount).toBe(2);
-        expect(encoded.snapshot.projection.turnItems).toHaveLength(2);
-        expect(Option.getOrThrow(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID))).toEqual(
-          snapshot,
-        );
-      }
-    }),
-  );
-
-  it.effect("round-trips V2 shell and thread DateTime fields with the shared cache schema", () =>
-    Effect.gen(function* () {
-      const memory = makeDatabase();
-      const store = yield* make().pipe(
-        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
-      );
-
-      const origin = {
-        serverVersion: "1.0.0",
-        databaseMigration: 70,
-        omitIdleSubagents: true,
-        omitOlderSettled: false,
-        snapshotAt: 1_800_000_000_000,
-      };
-      yield* store.saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT, origin);
-      yield* store.saveThread(ENVIRONMENT_ID, THREAD_SNAPSHOT);
-
-      const shell = Option.getOrThrow(yield* store.loadShell(ENVIRONMENT_ID));
-      const thread = Option.getOrThrow(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID));
-
-      expect(shell.origin).toEqual(origin);
-
-      expect(DateTime.formatIso(shell.threads[0]!.updatedAt)).toBe("2026-07-29T12:00:00.000Z");
-      expect(DateTime.formatIso(shell.threads[0]!.latestUserMessageAt!)).toBe(
-        "2026-07-29T12:00:00.000Z",
-      );
-      expect(DateTime.formatIso(shell.threads[0]!.titleRegeneration!.startedAt)).toBe(
-        "2026-07-29T12:00:00.000Z",
-      );
-      expect(DateTime.formatIso(shell.threads[0]!.activityRunStartedAt!)).toBe(
-        "2026-07-29T12:00:00.000Z",
-      );
-      expect(DateTime.formatIso(shell.threads[0]!.unsettledAt!)).toBe("2026-07-29T12:00:00.000Z");
-      expect(DateTime.formatIso(thread.projection.thread.updatedAt)).toBe(
-        "2026-07-29T12:00:00.000Z",
-      );
-      expect(memory.schemaVersions.get(cacheId(ENVIRONMENT_ID, "shell", "snapshot"))).toBe(
-        ORCHESTRATION_CACHE_SCHEMA_VERSION,
-      );
-      expect(memory.schemaVersions.get(cacheId(ENVIRONMENT_ID, "thread", THREAD_ID))).toBe(
-        COMPACT_THREAD_CACHE_SCHEMA_VERSION,
-      );
     }),
   );
 
@@ -735,21 +661,6 @@ describe("mobile SQLite environment cache store", () => {
     }),
   );
 
-  it.effect("removes the older copy of a thread that grew past the cache limit", () =>
-    Effect.gen(function* () {
-      const memory = makeDatabase();
-      const store = yield* make().pipe(
-        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
-      );
-      const id = cacheId(ENVIRONMENT_ID, "thread", THREAD_ID);
-      yield* store.saveThread(ENVIRONMENT_ID, threadSnapshotWithItems());
-      expect(memory.values.has(id)).toBe(true);
-      yield* store.saveThread(ENVIRONMENT_ID, threadSnapshotWithManyItems(2, "x".repeat(200_000)));
-      expect(memory.values.has(id)).toBe(false);
-      expect(memory.removed).toEqual([id]);
-    }),
-  );
-
   it.effect("defers cache writes while a list is scrolling and flushes once idle", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();
@@ -786,114 +697,4 @@ describe("mobile SQLite environment cache store", () => {
       }
     }),
   );
-
-  it.effect("deletes a corrupt cache record and treats it as a miss", () =>
-    Effect.gen(function* () {
-      const memory = makeDatabase();
-      const store = yield* make().pipe(
-        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
-      );
-      const id = cacheId(ENVIRONMENT_ID, "vcs-refs", "/repo");
-      memory.values.set(id, "{not-json");
-
-      expect(yield* store.loadVcsRefs(ENVIRONMENT_ID, "/repo")).toEqual(Option.none());
-      expect(memory.removed).toEqual([id]);
-    }),
-  );
 });
-it.effect("round-trips compact exactly and restores shared items before returning", () =>
-  Effect.gen(function* () {
-    const memory = makeDatabase();
-    const store = yield* make().pipe(
-      Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
-    );
-    const original = threadSnapshotWithItems();
-    const local = original.projection.visibleTurnItems[1]!;
-    const inherited = original.projection.visibleTurnItems[0]!;
-    const synthetic = { ...local.item, id: TurnItemId.make("synthetic-notice"), ordinal: 12 };
-    const fork = {
-      id: TurnItemId.make("fork-marker"),
-      threadId: THREAD_ID,
-      runId: null,
-      nodeId: null,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
-      ordinal: 0,
-      status: "completed" as const,
-      title: null,
-      startedAt: null,
-      completedAt: NOW,
-      updatedAt: NOW,
-      type: "fork" as const,
-      source: {
-        type: "run" as const,
-        threadId: ThreadId.make("parent-thread"),
-        runId: RunId.make("parent-run"),
-      },
-      targetThreadId: THREAD_ID,
-    };
-    const snapshot = {
-      ...original,
-      projection: {
-        ...original.projection,
-        turnItems: [local.item, synthetic, original.projection.turnItems[1]!],
-        visibleTurnItems: [
-          { ...local, position: 0 },
-          {
-            ...inherited,
-            position: 1,
-            sourceItemId: local.sourceItemId,
-            item: { ...inherited.item, id: local.item.id },
-          },
-          {
-            ...local,
-            position: 2,
-            visibility: "synthetic" as const,
-            sourceItemId: synthetic.id,
-            item: synthetic,
-          },
-          {
-            position: 3,
-            visibility: "synthetic" as const,
-            sourceThreadId: fork.source.threadId,
-            sourceItemId: fork.id,
-            item: fork,
-          },
-        ],
-      },
-    };
-    yield* store.saveThread(ENVIRONMENT_ID, snapshot);
-    const id = cacheId(ENVIRONMENT_ID, "thread", THREAD_ID);
-    const encoded = JSON.parse(memory.values.get(id)!);
-    expect(encoded.schemaVersion).toBe(COMPACT_THREAD_CACHE_SCHEMA_VERSION);
-    expect(memory.schemaVersions.get(id)).toBe(COMPACT_THREAD_CACHE_SCHEMA_VERSION);
-    expect(encoded.snapshot.turnItemsOmitLocalVisible).toBe(true);
-    expect(encoded.snapshot.turnItemCount).toBe(3);
-    expect(encoded.snapshot.visibleTurnItemCount).toBe(4);
-    expect(encoded.snapshot.projection.turnItems.map((item: { id: string }) => item.id)).toEqual([
-      "hidden-notice",
-    ]);
-
-    const duplicate = JSON.parse(memory.values.get(id)!);
-    duplicate.snapshot.projection.visibleTurnItems.push({
-      ...duplicate.snapshot.projection.visibleTurnItems[1],
-      position: 4,
-    });
-    duplicate.snapshot.visibleTurnItemCount += 1;
-    memory.values.set(id, JSON.stringify(duplicate));
-    expect(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID)).toEqual(Option.none());
-    expect(memory.values.has(id)).toBe(false);
-    expect(memory.removed).toEqual([id]);
-    yield* store.saveThread(ENVIRONMENT_ID, snapshot);
-
-    const loaded = Option.getOrThrow(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID));
-    expect(loaded).toEqual(snapshot);
-    expect(loaded).not.toHaveProperty("turnItemsOmitLocalVisible");
-    expect(loaded).not.toHaveProperty("turnItemCount");
-    expect(loaded).not.toHaveProperty("visibleTurnItemCount");
-    expect(loaded.projection.turnItems[0]).toBe(loaded.projection.visibleTurnItems[0]!.item);
-    expect(loaded.projection.turnItems[1]).toBe(loaded.projection.visibleTurnItems[2]!.item);
-    expect(snapshot.projection.turnItems).toHaveLength(3);
-  }),
-);

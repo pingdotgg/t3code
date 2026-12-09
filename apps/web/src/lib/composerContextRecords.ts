@@ -5,7 +5,7 @@ import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import { capitalizeTerm, sourceControlClients } from "@t2code/client-runtime/source-control-clients";
 import { COMPOSER_CONTEXT_ELEMENT_STYLES_MAX_CHARS, COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS, COMPOSER_CONTEXT_PREVIEW_ELEMENTS_MAX, COMPOSER_CONTEXT_PREVIEW_STYLE_CHANGES_MAX, COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS, COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS, COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS, COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS } from "@t2code/contracts";
 import type { ChatFileAttachment, ChatImageAttachment, ComposerContextId, ComposerContextRecord, EnvironmentContextRecord, EnvironmentId, FileContextRecord, ImageContextRecord, KnownComposerContextRecord, MessageId, OrchestrationMessageContext, PreviewAnnotationContextRecord, PreviewAnnotationPayload, ResponseContextRecord, ReviewCommentContextRecord, TerminalContextRecord, ThreadContextRecord, ThreadId } from "@t2code/contracts";
-import { mSource, msg, plural as gtPlural, part, select } from "gt-react";
+import { mFallback, msg, plural as gtPlural, part, select } from "gt-react";
 import { upgradeLegacyContextMessage } from "@t2code/shared/composerContextLegacy";
 import { graphemeCutIndex, trimCutPrefix } from "@t2code/shared/String";
 import { encodeComposerContextFragment } from "@t2code/shared/composerContextClipboard";
@@ -18,8 +18,8 @@ import type { AttachmentUploadState } from "./attachmentUploadState";
 import { clampOptionalShortString, clampPageTitle, clampPageUrl, normalizeElementContextSelection, truncateString } from "./elementContext";
 import { formatTerminalContextLabel, normalizeTerminalContextText, type TerminalContextDraft } from "./terminalContext";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
-import type { MessageResolver } from "~/i18n/messages";
-import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { m, type MessageResolver } from "~/i18n/messages";
+import { voiceMessageDuration } from "@t2code/shared/speech";
 import { changeRequestTermKind } from "~/components/pullRequest/changeRequestTerm";
 
 const PREVIEW_LABEL_MAX_CHARS = 48;
@@ -292,7 +292,7 @@ export function previewAnnotationContextLabel(
     return `${trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "")}…`;
   }
   const fallback = msg("Preview annotation");
-  return annotation.pageTitle?.trim() || (resolve ?? mSource)(fallback);
+  return annotation.pageTitle?.trim() || (resolve ?? mFallback)(fallback);
 }
 
 export function terminalContextReference(context: TerminalContextDraft): ComposerContextReference {
@@ -507,7 +507,7 @@ export function fileContextReference(file: ComposerFileAttachment): ComposerCont
   return {
     kind: "file",
     contextId: toKindScopedComposerContextId("file", file.id),
-    label: voiceMessageDuration(file) === null ? file.name : mSource(msg("Voice")),
+    label: voiceMessageDuration(file) === null ? file.name : m(msg("Voice")),
   };
 }
 

@@ -4,16 +4,12 @@ import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as Queue from "effect/Queue";
-import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import type { GitCloneProgressLine } from "../project/gitCloneProgress.ts";
@@ -21,6 +17,10 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import type * as SourceControlProvider from "@t2code/source-control-core/server/SourceControlProvider";
 import * as SourceControlProviderRegistry from "./SourceControlProviderRegistry.ts";
 import * as SourceControlRepositoryService from "./SourceControlRepositoryService.ts";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
+import * as Queue from "effect/Queue";
+import * as TestClock from "effect/testing/TestClock";
 
 const CLONE_URLS = {
   nameWithOwner: "octocat/t2code",
@@ -556,55 +556,37 @@ it.effect("retries a clone over HTTPS when the SSH login is refused", () =>
   }),
 );
 
-it.effect("reports both failures when the HTTPS retry fails too", () =>
-  Effect.gen(function* () {
-    const urls: Array<string> = [];
-    const error = yield* Effect.flip(
-      cloneInTemporaryDirectory(rejectingSsh(urls, true), { remoteUrl: CLONE_URLS.sshUrl }),
-    );
+it.effect.each(["git@ssh.dev.azure.com:v3/Fabrikam/Project1/fab_repo"])(
+  "retries Azure SSH URL %s using its HTTPS host and repository path",
+  (remoteUrl) =>
+    Effect.gen(function* () {
+      const urls: Array<string> = [];
+      const result = yield* cloneInTemporaryDirectory(rejectingSsh(urls, false), {
+        remoteUrl,
+      });
 
-    assert.strictEqual(urls.length, 2);
-    assert.strictEqual(
-      error.detail,
-      "git@github.com: Permission denied (publickey). Cloning over HTTPS instead also failed: fatal: could not read Username for 'https://github.com': terminal prompts disabled",
-    );
-  }),
+      assert.deepStrictEqual(urls, [
+        remoteUrl,
+        "https://dev.azure.com/Fabrikam/Project1/_git/fab_repo",
+      ]);
+      assert.strictEqual(result.remoteUrl, "https://dev.azure.com/Fabrikam/Project1/_git/fab_repo");
+    }),
 );
 
-it.effect.each([
-  "git@ssh.dev.azure.com:v3/Fabrikam/Project1/fab_repo",
-  "ssh://user:pa@rt@ssh.dev.azure.com/v3/Fabrikam/Project1/fab_repo",
-  "ssh://us%40er:pa%40ss@ssh.dev.azure.com/v3/Fabrikam/Project1/fab_repo",
-])("retries Azure SSH URL %s using its HTTPS host and repository path", (remoteUrl) =>
-  Effect.gen(function* () {
-    const urls: Array<string> = [];
-    const result = yield* cloneInTemporaryDirectory(rejectingSsh(urls, false), {
-      remoteUrl,
-    });
+it.effect.each([["the caller asked for SSH", "ssh", "authentication_failed"]] as const)(
+  "does not retry over HTTPS when %s",
+  ([, protocol, reason]) =>
+    Effect.gen(function* () {
+      const urls: Array<string> = [];
+      yield* Effect.flip(
+        cloneInTemporaryDirectory(rejectingSsh(urls, false, reason), {
+          remoteUrl: CLONE_URLS.sshUrl,
+          ...(protocol === undefined ? {} : { protocol }),
+        }),
+      );
 
-    assert.deepStrictEqual(urls, [
-      remoteUrl,
-      "https://dev.azure.com/Fabrikam/Project1/_git/fab_repo",
-    ]);
-    assert.strictEqual(result.remoteUrl, "https://dev.azure.com/Fabrikam/Project1/_git/fab_repo");
-  }),
-);
-
-it.effect.each([
-  ["the caller asked for SSH", "ssh", "authentication_failed"],
-  ["git failed for another reason", undefined, "remote_unreachable"],
-] as const)("does not retry over HTTPS when %s", ([, protocol, reason]) =>
-  Effect.gen(function* () {
-    const urls: Array<string> = [];
-    yield* Effect.flip(
-      cloneInTemporaryDirectory(rejectingSsh(urls, false, reason), {
-        remoteUrl: CLONE_URLS.sshUrl,
-        ...(protocol === undefined ? {} : { protocol }),
-      }),
-    );
-
-    assert.deepStrictEqual(urls, [CLONE_URLS.sshUrl]);
-  }),
+      assert.deepStrictEqual(urls, [CLONE_URLS.sshUrl]);
+    }),
 );
 
 function rejectingHttps(

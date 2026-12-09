@@ -23,7 +23,10 @@ describe("t2code/max-file-lines", () => {
     filename: grandfathered.maxLines[0]!,
   }).valid("skips a grandfathered file", lines(801));
 
-  const [filename, upstreamLimit] = Object.entries(grandfathered.upstreamMaxLines)[0]!;
+  const [filename, upstreamLimit] = Object.entries(grandfathered.upstreamMaxLines).find(
+    // The fixture lines are TS, so skip the oversized `.cjs` scripts.
+    ([name]) => /\.tsx?$/.test(name),
+  )!;
   const inherited = createOxlintRuleHarness("t2code/max-file-lines", { filename });
   inherited.valid("allows a file at its inherited upstream line count", lines(upstreamLimit));
   inherited.invalid(

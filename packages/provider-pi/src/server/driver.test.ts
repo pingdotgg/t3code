@@ -244,7 +244,7 @@ it.layer(layerTest)("PiDriver maintenance", (it) => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-pi-package-" });
+        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-pi-package-" });
         const releaseDir = path.join(root, "usr", "lib", "pi-coding-agent");
         const releaseBinary = path.join(releaseDir, "pi");
         yield* fileSystem.makeDirectory(path.join(releaseDir, "export-html"), { recursive: true });

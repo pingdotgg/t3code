@@ -1,19 +1,13 @@
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind } from "@t2code/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import {
-  makeManualOnlyProviderMaintenanceCapabilities,
-  makePackageManagedProviderMaintenanceResolver,
-  readWrapperScript,
-  type ProviderMaintenanceCapabilitiesResolver,
-  type ProviderMaintenanceResolutionContext,
-} from "@t3tools/provider-core/server/maintenanceResolver";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { makeManualOnlyProviderMaintenanceCapabilities, makePackageManagedProviderMaintenanceResolver, readWrapperScript, type ProviderMaintenanceCapabilitiesResolver, type ProviderMaintenanceResolutionContext } from "@t2code/provider-core/server/maintenanceResolver";
+import { expandHomePath } from "@t2code/provider-core/server/pathExpansion";
+import * as HostProcess from "@t2code/shared/HostProcess";
 
 import { piHome } from "./usage.ts";
 

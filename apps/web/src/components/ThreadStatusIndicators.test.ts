@@ -77,6 +77,22 @@ describe("shared pull request state", () => {
 });
 
 describe("resolveDisplayedThreadPr", () => {
+  it.each(["open", "merged"] as const)(
+    "only shows an unlinked branch PR while open (state=%s)",
+    (state) => {
+      const branchPr = { ...mergedPr, state };
+      const input = {
+        threadBranch: featureBranch,
+        gitStatus: status({ pr: branchPr, sourceControlProvider: provider }),
+      };
+
+      expect(resolveDisplayedThreadPr(input)).toEqual(state === "open" ? branchPr : null);
+      expect(resolveDisplayedThreadPrProvider(input)).toEqual(
+        state === "open" ? provider : undefined,
+      );
+    },
+  );
+
   const featureBranch = "feature/current";
   const mergedPr = mergedFeaturePr();
   const linkedPullRequest = {
@@ -204,6 +220,7 @@ describe("resolveThreadPullRequestBadgePresentation", () => {
       toneClassName: "text-muted-foreground",
       label: "PR #42, status pending",
       text: 42,
+      more: 0,
     });
   });
 
@@ -256,6 +273,7 @@ describe("resolveThreadPullRequestBadgePresentation", () => {
         toneClassName: expectedToneClassName,
         label: expectedLabel,
         text: fixture.number,
+        more: 0,
       });
     },
   );
@@ -277,6 +295,7 @@ describe("resolveThreadPullRequestBadgePresentation", () => {
         toneClassName: expectedToneClassName,
         label: `Stack of 3 pull requests, ${state}`,
         text: 3,
+        more: 2,
       });
     },
   );
@@ -308,6 +327,7 @@ describe("resolveThreadPullRequestBadgePresentation", () => {
         toneClassName: expectedToneClassName,
         label: `PR #42 - Closed: PR branch, and 2 more linked; overall ${state}`,
         text: "+3",
+        more: 2,
       });
     },
   );

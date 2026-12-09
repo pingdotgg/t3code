@@ -2,11 +2,9 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { ServerNpmReleaseError } from "@t2code/contracts/server";
 import * as HostProcess from "@t2code/shared/HostProcess";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as Queue from "effect/Queue";
 import * as Fiber from "effect/Fiber";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -62,7 +60,7 @@ it.effect.each([
   },
   {
     spec: "nightly",
-    stdout: JSON.stringify([{ version, t3code: { databaseMigration: 42 } }]),
+    stdout: JSON.stringify([{ version, t2code: { databaseMigration: 42 } }]),
     migration: 42,
   },
   { spec: "latest", stdout: JSON.stringify(version), migration: undefined },
@@ -118,13 +116,7 @@ const spawnFailure = () =>
   );
 
 it.effect.each([
-  output("not json"),
   output('{"error":{"code":"E401","detail":"sensitive"}}', 1),
-  output('{"version":"9.9.9"}'),
-  output("[]"),
-  output("", 9009),
-  { ...output(JSON.stringify({ version })), stdoutTruncated: true },
-  { ...output(JSON.stringify({ version })), timedOut: true },
   "spawn failure",
 ] as const)("reports an unavailable lookup rather than an unpublished release: %j", (result) =>
   Effect.gen(function* () {

@@ -1,14 +1,10 @@
 import { RelayAuthInvalidError } from "@t2code/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 
-import {
-  DPOP_CLOCK_HINT,
-  DPOP_RETRY_HINT,
-  DPOP_UNKNOWN_HINT,
-  relayProtectedErrorMessage,
-} from "./errorPresentation.ts";
+import { resolveMarkedText } from "../errors/translatable.ts";
+import { relayProtectedErrorText } from "./errorPresentation.ts";
 
-describe("relayProtectedErrorMessage", () => {
+describe("relayProtectedErrorText", () => {
   it("presents clock skew as one possible cause when the relay omits the reason", () => {
     const error = new RelayAuthInvalidError({
       code: "auth_invalid",
@@ -16,8 +12,8 @@ describe("relayProtectedErrorMessage", () => {
       traceId: "trace-1",
     });
 
-    expect(relayProtectedErrorMessage(error)).toBe(
-      `Relay rejected the DPoP proof. ${DPOP_UNKNOWN_HINT}`,
+    expect(resolveMarkedText(relayProtectedErrorText(error))).toBe(
+      "Relay rejected the DPoP proof. Hint: Try again. If it still fails, clock skew may be the cause; check that automatic date and time is enabled on both devices.",
     );
   });
 
@@ -29,7 +25,9 @@ describe("relayProtectedErrorMessage", () => {
       traceId: "trace-1",
     });
 
-    expect(relayProtectedErrorMessage(error)).toContain(DPOP_CLOCK_HINT);
+    expect(resolveMarkedText(relayProtectedErrorText(error))).toContain(
+      "Hint: Check that automatic date and time is enabled on both devices, then try again.",
+    );
   });
 
   it("does not blame the clock when the relay identifies another proof failure", () => {
@@ -40,8 +38,8 @@ describe("relayProtectedErrorMessage", () => {
       traceId: "trace-1",
     });
 
-    expect(relayProtectedErrorMessage(error)).toBe(
-      `Relay rejected the DPoP proof. ${DPOP_RETRY_HINT}`,
+    expect(resolveMarkedText(relayProtectedErrorText(error))).toBe(
+      "Relay rejected the DPoP proof. Hint: Try again. If the problem continues, copy the trace ID.",
     );
   });
 });

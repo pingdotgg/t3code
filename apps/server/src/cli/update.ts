@@ -11,7 +11,6 @@ import {
   type CliReleaseChannel,
 } from "@t2code/shared/cliRelease";
 import { fromYaml } from "@t2code/shared/schemaYaml";
-import { envWithLegacyFallback } from "@t2code/shared/legacyEnv";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

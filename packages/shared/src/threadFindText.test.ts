@@ -9,6 +9,14 @@ it("skips the footnotes label that only screen readers get", () => {
   ]);
 });
 
+it("searches an alert marker that an insight callout shows as text", () => {
+  const text = "★ Insight ─────\n[!NOTE]\nCache keys include the theme.\n─────";
+  expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual([
+    "[!NOTE]",
+    " Cache keys include the theme.",
+  ]);
+});
+
 it("excludes review attachments rendered as context chips", () => {
   const text = [
     "Before **review**",
@@ -132,6 +140,12 @@ it("searches displayed prose and file-chip labels without hidden paths", () => {
       "/repo",
     ),
   ).toEqual(["page.tsx · repo/a<b &c and page.tsx · repo/d<e &f"]);
+  expect(
+    assistantSegments(
+      '<a href="https://example.com">outer <a> [inner](https://other.com) tail</a> /tmp/demo-app/src/app.ts:42',
+      "/tmp/demo-app",
+    ),
+  ).toEqual(["outer <a> inner tail app.ts · L42"]);
 });
 
 it.each([
@@ -369,4 +383,36 @@ it("keeps inline and prose drive paths as written on a host that cannot open the
   expect(searchableMessageSegments(message, "/work", [], undefined, true)).toEqual([
     "Open app.ts · C:/work · L42, a.md and app.ts · work/src.",
   ]);
+});
+it.each([
+  "- Cache the result\n★ Insight ─────\nThe cache is warm.\n─────",
+  "1. Cache the result\n   ★ Insight ─────\n   The cache is warm.\n   ─────",
+])("hides insight fences that follow a list item: %j", (text) => {
+  expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual([
+    "Cache the result",
+    "The cache is warm.",
+  ]);
+});
+
+it("uses Insight line breaks without splitting ordinary assistant prose", () => {
+  // The header is decoration the renderer consumes; its body still keeps line breaks.
+  expect(assistantSegments("★ Insight ─────\nfirst line\nsecond line")).toEqual([
+    "first line",
+    " second line",
+  ]);
+  expect(assistantSegments("first line\nsecond line")).toEqual(["first line second line"]);
+});
+
+it("indexes skill labels in prose but leaves links and code literal", () => {
+  expect(
+    searchableMessageSegments(
+      {
+        role: "assistant",
+        streaming: false,
+        text: "Use $test-t2-app now.\n\n`$test-t2-app`\n\n[$test-t2-app](https://example.com)",
+      },
+      undefined,
+      [{ name: "test-t2-app", displayName: "T2 App Testing" }],
+    ),
+  ).toEqual(["Use T2 App Testing now.", "$test-t2-app", "$test-t2-app"]);
 });

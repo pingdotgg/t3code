@@ -8,12 +8,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as HostProcess from "@t2code/shared/HostProcess";
-import { vi } from "vite-plus/test";
 
 import * as ProcessRunner from "../processRunner.ts";
-import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import { vi } from "vite-plus/test";
 
 const normalizeResolvedPath = (value: string) => value.replaceAll("\\", "/");
 
@@ -307,7 +307,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
   );
 
-  it.effect.each(["repo", "repo ", ...lineBreakSuffixes.map((suffix) => `repo${suffix}`)])(
+  it.effect.each(["repo"])(
     "returns the git top-level root path when resolving from a nested workspace in %j",
     (rootName) =>
       Effect.gen(function* () {

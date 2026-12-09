@@ -82,9 +82,11 @@ it.effect.each([
       const baseDir = path.join(root, ".t2");
       const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "t2");
       const installed = path.join(root, ".local/bin/t2");
-      for (const file of [exe("1.0.0"), exe("1.1.0")]) {
+      const recordedLauncher = path.join(root, "custom/bin/t2");
+      for (const version of ["1.0.0", "1.1.0"]) {
+        const file = exe(version);
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });
-        yield* fs.writeFileString(file, "");
+        yield* fs.writeFileString(file, `#!/bin/sh\necho '${version}'\n`, { mode: 0o755 });
       }
       yield* fs.makeDirectory(path.dirname(installed), { recursive: true });
       yield* fs.symlink(exe("1.0.0"), installed);
@@ -157,6 +159,9 @@ it.effect.each([
       host.emit({ type: "committed", updateId: committed.id });
       expect(yield* Fiber.join(prepared)).toEqual(committed);
       assert.equal(yield* fs.readFileString(installed), posixLauncherScript(exe("1.1.0")));
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const version = yield* spawner.string(ChildProcess.make(recordedLauncher, ["--version"]));
+      expect(version.trim()).toBe("1.1.0");
 
       // A later start replays the stored outcome; user pins made since then stay put.
       yield* fs.remove(installed);
@@ -338,7 +343,7 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t2-update-" });
-      const baseDir = path.join(root, ".t3");
+      const baseDir = path.join(root, ".t2");
       const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "t2.exe");
       const shim = path.join(root, ".local/bin/t2.cmd");
       for (const file of [exe("1.0.0"), exe("2.0.0")]) {

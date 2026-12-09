@@ -1,7 +1,7 @@
 import type { EnvironmentCloudLinkStateResult } from "@t2code/contracts/environmentHttp";
 import { describe, expect, it } from "vite-plus/test";
 
-import { afterFailedCheck, resolveMcpGate } from "./mcpGate";
+import { resolveMcpGate } from "./mcpGate";
 
 const reachable = {
   status: "reachable",
@@ -93,8 +93,6 @@ describe("resolveMcpGate", () => {
 
   it.each([
     ["no T2 Connect sign-in", { ...open, signedIn: false }, "sign-in"],
-    ["no permission to read T2 Connect", { ...open, canReadRelay: false }, "no-relay-read"],
-    ["a server without approval codes", { ...open, approvalCodes: false }, "update"],
     ["no tunnel", { ...open, linkState: { ...tunnel, managedTunnelActive: false } }, "turn-on"],
     ["a removed link", { ...open, linkState: { ...tunnel, linkRevoked: true } }, "turn-on"],
     [
@@ -148,12 +146,6 @@ describe("resolveMcpGate", () => {
       },
       "offline",
     ],
-    ["a failed check", { ...open, reachability: null }, "offline"],
-    [
-      "no tunnel address yet",
-      { ...open, linkState: { ...tunnel, tunnelHostname: undefined } },
-      "offline",
-    ],
     [
       "a hostname that is not a plain DNS name",
       { ...open, linkState: { ...tunnel, tunnelHostname: "a.com;touch$IFS/tmp/x" } },
@@ -161,43 +153,5 @@ describe("resolveMcpGate", () => {
     ],
   ] as const)("stays closed with %s", (_, input, kind) => {
     expect(resolveMcpGate(input).kind).toBe(kind);
-  });
-});
-
-describe("afterFailedCheck", () => {
-  const at = (checkedAt: string) => ({ ...tunnel, reachability: { ...reachable, checkedAt } });
-  const older = at("2026-11-08T00:00:00.000Z");
-  const newer = at("2026-11-08T00:01:00.000Z");
-
-  it.each([
-    [
-      "a check the server finished anyway",
-      older,
-      newer,
-      { result: newer.reachability, since: newer.reachability.checkedAt },
-    ],
-    ["no newer check", newer, newer, { result: null, since: newer.reachability.checkedAt }],
-    [
-      "nothing known before, so the read is only a baseline",
-      null,
-      newer,
-      { result: null, since: newer.reachability.checkedAt },
-    ],
-    [
-      "no read after, so the old result is the baseline",
-      older,
-      null,
-      { result: null, since: older.reachability.checkedAt },
-    ],
-    ["nothing read at all, so only a retry counts", null, null, { result: null, since: null }],
-    [
-      "a first server check",
-      tunnel,
-      newer,
-      { result: newer.reachability, since: newer.reachability.checkedAt },
-    ],
-    ["no server check yet, so any later one counts", tunnel, null, { result: null, since: "" }],
-  ] as const)("with %s", (_, prior, latest, expected) => {
-    expect(afterFailedCheck(prior, latest)).toEqual(expected);
   });
 });

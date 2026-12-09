@@ -1,11 +1,11 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
-import { fileQuotePreview } from "@t3tools/client-runtime/user-message";
-import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, ASSISTANT_CITATION_MAX_TEXT_LENGTH, type AssistantCitation } from "@t3tools/contracts/assistantCitations";
-import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ReviewCommentContextRecord } from "@t3tools/contracts/composerContext";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { scopedThreadKey } from "@t2code/client-runtime/environment";
+import { requestThreadMessageJump } from "@t2code/client-runtime/thread-message-jump";
+import { fileQuotePreview } from "@t2code/client-runtime/user-message";
+import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, ASSISTANT_CITATION_MAX_TEXT_LENGTH, type AssistantCitation } from "@t2code/contracts/assistantCitations";
+import type { EnvironmentId, MessageId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { ReviewCommentContextRecord } from "@t2code/contracts/composerContext";
+import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import * as Atom from "effect/reactivity/Atom";
 import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, ASSISTANT_CITATION_MAX_TEXT_LENGTH, type AssistantCitation, type EnvironmentId, type MessageId, type ReviewCommentContextRecord, type ThreadId } from "@t2code/contracts";
 import { createAssistantTextSelector, withAssistantCitationComment } from "@t2code/shared/assistantCitations";

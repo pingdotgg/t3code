@@ -3,38 +3,59 @@ import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
 import { resolveProjectSettings } from "@t2code/shared/projectSettings";
 import { describe, expect, it } from "vite-plus/test";
 
-import { settingInheritanceLayers } from "./SettingInheritance";
+import { isEnvironmentSettingCustomized, settingInheritanceLayers } from "./SettingInheritance";
 
 const environmentId = EnvironmentId.make("laptop");
 const projectId = ProjectId.make("project");
 
-describe("worktree cleanup inheritance", () => {
-  it("distinguishes project and environment worktree cleanup policies", () => {
-    const settings = {
-      ...DEFAULT_SERVER_SETTINGS,
-      worktreeCleanup: {
-        mode: "custom" as const,
-        rules: DEFAULT_SERVER_SETTINGS.storageCleanup,
-      },
-      projectSettingsOverrides: {
-        [projectId]: { worktreeCleanup: { mode: "off" as const } },
-      },
-    };
-    const layers = settingInheritanceLayers(
-      {
-        environmentId,
-        label: "Laptop",
-        projectId,
-        ...resolveProjectSettings(settings, projectId),
-      },
-      settings,
-      "worktreeCleanup",
-    );
-    expect(layers.map((layer) => [layer.key, layer.value, layer.effective])).toEqual([
-      ["project", "Off", true],
-      ["environment", "Custom", false],
-      ["built-in", "Not set", false],
-    ]);
+describe("settingInheritanceLayers", () => {
+  it("labels idle compaction modes and resolves the default layer", () => {
+    const cases = [
+      [
+        { ...DEFAULT_SERVER_SETTINGS, idleCompaction: "onReturn" as const },
+        [
+          ["environment", "Inherits", false],
+          ["built-in", "When you return", true],
+        ],
+      ],
+      [
+        { ...DEFAULT_SERVER_SETTINGS, idleCompaction: "beforeCacheExpires" as const },
+        [
+          ["environment", "Before the cache expires (beta)", true],
+          ["built-in", "When you return", false],
+        ],
+      ],
+      [
+        { ...DEFAULT_SERVER_SETTINGS, idleCompaction: "off" as const },
+        [
+          ["environment", "Never", true],
+          ["built-in", "When you return", false],
+        ],
+      ],
+      [
+        { ...DEFAULT_SERVER_SETTINGS, compactIdleThreads: true },
+        [
+          ["environment", "Before the cache expires (beta)", true],
+          ["built-in", "When you return", false],
+        ],
+      ],
+    ] as const;
+
+    for (const [settings, expected] of cases) {
+      const layers = settingInheritanceLayers(
+        {
+          environmentId,
+          label: "Laptop",
+          projectId: null,
+          ...resolveProjectSettings(settings, projectId),
+        },
+        settings,
+        "idleCompaction",
+      );
+      expect(layers.map((layer) => [layer.key, layer.value, layer.effective])).toEqual(expected);
+      expect(isEnvironmentSettingCustomized(settings, "idleCompaction")).toBe(expected[0][2]);
+      expect(isEnvironmentSettingCustomized(settings, "compactIdleThreads")).toBe(expected[0][2]);
+    }
   });
 
   it("shows the pull request templates value, not the writing mode, on the templates row", () => {
@@ -120,7 +141,7 @@ describe("settingInheritanceLayers agent feedback", () => {
         ...resolveProjectSettings(settings, projectId),
       },
       settings,
-      "backgroundActivity",
+      "agentFeedback",
     );
     expect(layers.map((layer) => [layer.key, layer.value, layer.effective])).toEqual([
       ["environment", "Off", true],

@@ -955,6 +955,8 @@ function isT2McpServerName(server: string): boolean {
   return /^t2[-_ ]?code$/i.test(server);
 }
 
+const T2_MCP_COMMAND_CALL = /^\s*(?<program>mcp__[A-Za-z0-9_.-]+)(?<args>(?:\s[\s\S]*)?)$/;
+
 /**
  * glm and Kimi use bare names. Kimi appends streamed JSON arguments. Require a
  * name or JSON opening brace so built-ins titled "<tool>: <description>" cannot
@@ -1088,7 +1090,7 @@ export function extractMcpToolCallIdentity(
       return { server: "t2-code", tool: deviceTool, ...(input === undefined ? {} : { input }) };
     }
   }
-  // Agents may expose MCP tools as shell commands named after the tool (`mcp__t3_code_<tool> args`);
+  // Agents may expose MCP tools as shell commands named after the tool (`mcp__t2_code_<tool> args`);
   // checked before titles so a `__` inside an argument cannot pass for a foreign server name.
   const commandCall = T2_MCP_COMMAND_CALL.exec(toolCall.command ?? "")?.groups;
   if (commandCall?.program !== undefined && !/^\s*(?:--help|-h)\s*$/.test(commandCall.args ?? "")) {
@@ -1311,7 +1313,7 @@ export function unreadToolCallUpdate(
 }
 
 /** Past this many tool calls with an unread notification, every tool call counts as one. */
-export const MAX_UNREAD_TOOL_CALLS = 4096;
+const MAX_UNREAD_TOOL_CALLS = 4096;
 
 /**
  * The tool calls of one provider session that had a notification dropped before it was read,

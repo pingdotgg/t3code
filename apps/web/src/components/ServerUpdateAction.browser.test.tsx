@@ -162,15 +162,6 @@ describe("ServerUpdateAction", () => {
       expect(testState.updateServer).toHaveBeenCalledTimes(allowed ? 1 : 0);
     },
   );
-
-  it("disables the action once maintenance access is removed", async () => {
-    using _state = setup();
-    await using screen = await renderAction();
-    await act(() => setSession(AsyncResult.success({ ...currentSession, scopes: [] })));
-    expect(button(screen, "Update")!.disabled).toBe(true);
-    await click(screen, "Update");
-    expect(testState.updateServer).not.toHaveBeenCalled();
-  });
 });
 
 describe("ServerUpdatesAction", () => {

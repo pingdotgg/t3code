@@ -29,6 +29,7 @@ export function LabsSettingsPanel() {
     <SettingsPageContainer banner={<LabsNotice />}>
       <SettingsSection id="beta" title={gt`Beta`}>
         <BoringSidebarRow />
+        <ThreadGroupsRow />
         <SpacesRow />
         <PageLinksRow />
         <ThreadGroupsRow />
@@ -307,7 +308,7 @@ function WorkflowsRow() {
 
 const NO_GROUPING: Intl.NumberFormatOptions = { useGrouping: false };
 
-export function WorkflowSkippedRunsRow() {
+function WorkflowSkippedRunsRow() {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();

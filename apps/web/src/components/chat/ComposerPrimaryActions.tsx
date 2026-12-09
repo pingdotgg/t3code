@@ -31,7 +31,6 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { ComposerFilledPillContext } from "./ComposerSpeechButton";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import {
   alternateComposerDispatchAction,
@@ -120,6 +119,15 @@ const messageActionPillClassName =
 const preventPointerFocus: PointerEventHandler<HTMLElement> = (event) => {
   event.preventDefault();
 };
+
+/** Floats dictation's status above its control, inside a `relative` parent, so nothing beside it moves. */
+export function ComposerFloatingNotice(props: { children: ReactNode }) {
+  return props.children ? (
+    <span className="absolute end-0 bottom-full z-20 mb-2 w-max max-w-[min(22rem,calc(100vw-2rem))]">
+      {props.children}
+    </span>
+  ) : null;
+}
 
 type StopPhase = "pending" | "timedOut" | "landed" | null;
 

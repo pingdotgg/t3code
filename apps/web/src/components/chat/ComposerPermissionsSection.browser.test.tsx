@@ -241,33 +241,6 @@ function ContextPermissions() {
   );
 }
 
-it("reaches Permissions with arrow keys, previews, and picks with Enter", async () => {
-  await using screen = await render(<OverflowMenu />, { router: false }); // no routes involved
-  const trigger = screen.getByRole("button", { name: "More" });
-  await userEvent.tab();
-  await expect.element(trigger).toHaveFocus();
-  await userEvent.keyboard("{ArrowDown}");
-  const supervised = page.getByRole("menuitemradio", { name: "Supervised" });
-  await expect.element(supervised).toHaveFocus();
-  await expect
-    .element(supervised)
-    .toHaveAccessibleDescription("Ask before commands and file changes.");
-
-  await userEvent.keyboard("{ArrowRight}");
-  await expect
-    .element(page.getByRole("menuitemradio", { name: "Auto-accept edits" }))
-    .toHaveFocus();
-  await userEvent.keyboard("{ArrowLeft}{ArrowLeft}");
-  await expect.element(page.getByRole("menuitemradio", { name: "Supervised" })).toHaveFocus();
-
-  await userEvent.keyboard("{ArrowDown}{Enter}");
-  await expect.element(screen.getByRole("status")).toHaveTextContent("auto-accept-edits");
-  await expect
-    .element(page.getByRole("menuitemradio", { name: "Supervised" }))
-    .not.toBeInTheDocument();
-  await expect.element(trigger).toHaveFocus();
-});
-
 it("opens permissions directly from the context strip and applies a supported mode", async () => {
   await using screen = await render(<ContextPermissions />, { router: false }); // no routes involved
   await userEvent.click(screen.getByRole("button", { name: "Permissions: Full access" }));

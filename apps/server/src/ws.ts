@@ -427,7 +427,7 @@ export const withLateConfigDiscovery = <E, R>(
             // Clients read the environment's label from snapshots, so a rename resends one.
             const next = {
               ...updated,
-              environment: { ...updated.environment, label: event.label },
+              environment: { ...environment, label: event.label },
             };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
           }

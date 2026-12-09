@@ -1,6 +1,6 @@
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -13,12 +13,8 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { makePiAdapter, PI_PROVIDER, PiAdapterDriver, type PiAdapterOptions } from "./adapter.ts";
-import {
-  PI_T2_COMPACTION_POINT_COMMAND,
-  PI_T2_PREPARED_COMPACTION_COMMAND,
-  PI_T2_SERVICE_TIER_COMMAND,
-} from "./mcpExtensionSource.ts";
+import { makePiAdapterV2, PI_PROVIDER, PiAdapterV2Driver, type PiAdapterV2Options } from "./adapter.ts";
+import { PI_T2_COMPACTION_POINT_COMMAND, PI_T2_PREPARED_COMPACTION_COMMAND, PI_T2_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
 import type { PiRpcRecord } from "./rpc.ts";
 
 const decodeJsonLine = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -631,13 +627,13 @@ export const makeSessionTreeFake = Effect.fn("FakePi.makeSessionTreeFake")(funct
   return { fake, sessions, sessionRequests, liveFile: () => liveFile };
 });
 
-export const makeFakePiAdapter = Effect.fn("FakePi.makeAdapter")(function* (
+export const makePiAdapter = Effect.fn("FakePi.makeAdapter")(function* (
   fake: FakePi,
   options: {
     readonly instanceId?: ProviderInstanceId;
     readonly forkFake?: FakePi;
     readonly spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
-    readonly continuationRequests?: PiAdapterOptions["continuationRequests"];
+    readonly continuationRequests?: PiAdapterV2Options["continuationRequests"];
   } = {},
 ) {
   const instanceId = options.instanceId ?? PI_INSTANCE_ID;
@@ -652,7 +648,7 @@ export const makeFakePiAdapter = Effect.fn("FakePi.makeAdapter")(function* (
             : fake.spawner.spawn(command),
         ));
   if (options.continuationRequests !== undefined) {
-    return yield* PiAdapterDriver.create({
+    return yield* PiAdapterV2Driver.create({
       instanceId,
       displayName: undefined,
       enabled: true,
@@ -667,7 +663,7 @@ export const makeFakePiAdapter = Effect.fn("FakePi.makeAdapter")(function* (
       }),
     );
   }
-  return yield* makePiAdapter({ instanceId, settings: config, environment: {} }).pipe(
+  return yield* makePiAdapterV2({ instanceId, settings: config, environment: {} }).pipe(
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
   );
 });

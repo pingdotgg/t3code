@@ -16,7 +16,7 @@ import { createCdpRelayConnection, type CdpRelayConnection } from "./CdpRelay.ts
 import { type DesktopBrowserTabKey, FD_TRANSPORT, keyOf, turnKey, transportOf, hostedKeyOf } from "./DesktopBrowserTabIdentity.ts";
 export type { DesktopBrowserTabKey } from "./DesktopBrowserTabIdentity.ts";
 
-import { trackFrameSession, watchFrameDetach } from "./FrameSessions.ts";
+import { mayWaitOnFrame, trackFrameSession, watchFrameDetach } from "./FrameSessions.ts";
 import { type PointerRoute, routeKeysToFrame, routeMouseToFrame, sendPageCommand } from "./GuestInput.ts";
 
 const encodeEvent = Schema.encodeSync(Schema.fromJsonString(DesktopBrowserEvent));

@@ -187,7 +187,7 @@ const repointWindowsShims = Effect.fn("cloud.service_launcher_client.repoint_win
         if (Option.isNone(contents)) return;
         const current = generatedWindowsShimTarget(contents.value);
         if (current === undefined) return;
-        // The installer may have reached the same T3 home through a junction.
+        // The installer may have reached the same T2 home through a junction.
         if (
           !isVersionExecutable(path, versionsDir, current) &&
           !isVersionExecutable(

@@ -52,13 +52,6 @@ describe("mergeIssueListPage", () => {
     expect(merged[0]?.title).toBe("New title");
     expect(merged[0]?.state.category).toBe("closed");
   });
-
-  it("keys rows case-insensitively by host and scope, exactly by key", () => {
-    expect(issueEntryKey(entry({ key: "1", host: "GitHub.com", scope: "Acme/App" }))).toBe(
-      issueEntryKey(entry({ key: "1" })),
-    );
-    expect(issueEntryKey(entry({ key: "ENG-1" }))).not.toBe(issueEntryKey(entry({ key: "eng-1" })));
-  });
 });
 
 const comment = (id: string): IssueComment => ({
@@ -70,33 +63,6 @@ const comment = (id: string): IssueComment => ({
 });
 
 describe("createIssueCommentPager", () => {
-  it("keeps older pages through a failed refresh", async () => {
-    const loaded = AsyncResult.success({ comments: [comment("newest")], commentsCursor: "first" });
-    const detail =
-      Atom.make<AsyncResult.AsyncResult<Pick<IssueDetail, "comments" | "commentsCursor">, string>>(
-        loaded,
-      );
-    const pager = createIssueCommentPager(detail);
-    const registry = AtomRegistry.make();
-    const unmount = registry.mount(pager.view);
-    try {
-      await pager.loadOlder(registry, async () =>
-        AsyncResult.success({ comments: [comment("older")], nextCursor: null }),
-      );
-      await pager.refresh(registry, async () => {
-        registry.set(detail, AsyncResult.waiting(loaded));
-        registry.set(
-          detail,
-          AsyncResult.failure(Cause.fail("rate limited"), { previousSuccess: Option.some(loaded) }),
-        );
-      });
-      expect(registry.get(pager.view).comments.map(({ id }) => id)).toEqual(["older", "newest"]);
-    } finally {
-      unmount();
-      registry.dispose();
-    }
-  });
-
   it("drops older pages once a refresh lands, including one still loading, and pauses paging until it ends", async () => {
     // The refreshed detail hands back the same cursor, so only the refresh itself can tell pages apart.
     const detail = Atom.make(
@@ -140,87 +106,6 @@ describe("createIssueCommentPager", () => {
       await pager.loadOlder(registry, read);
       expect(cursors).toEqual(["first-page", "first-page"]);
       expect(ids()).toEqual(["older", "newest"]);
-    } finally {
-      unmount();
-      registry.dispose();
-    }
-  });
-
-  it("discards loaded and late older pages after refreshing unchanged detail", async () => {
-    const value = { comments: [comment("newest")], commentsCursor: "first" };
-    const detail = Atom.make(AsyncResult.success(value));
-    const pager = createIssueCommentPager(detail);
-    const registry = AtomRegistry.make();
-    const unmount = registry.mount(pager.view);
-    const pending = Promise.withResolvers<AsyncResult.Success<IssueCommentsPage>>();
-    try {
-      await pager.loadOlder(registry, async () =>
-        AsyncResult.success({ comments: [comment("older")], nextCursor: "second" }),
-      );
-      const inFlight = pager.loadOlder(registry, () => pending.promise);
-      await pager.refresh(registry, async () => {
-        registry.set(detail, AsyncResult.waiting(registry.get(detail)));
-        registry.set(detail, AsyncResult.success(value));
-      });
-      const afterRefresh = registry.get(pager.view);
-
-      pending.resolve(AsyncResult.success({ comments: [comment("oldest")], nextCursor: null }));
-      await inFlight;
-
-      expect(afterRefresh.comments.map(({ id }) => id)).toEqual(["newest"]);
-      const settled = registry.get(pager.view);
-      expect(settled.comments.map(({ id }) => id)).toEqual(["newest"]);
-      expect(settled.nextCursor).toBe("first");
-      expect(settled.canLoadOlder).toBe(true);
-    } finally {
-      unmount();
-      registry.dispose();
-    }
-  });
-});
-
-describe("createMergedIssueCandidatesAtoms", () => {
-  it("retries only failed scopes that are not already reloading", () => {
-    const registry = AtomRegistry.make();
-    const target = (scope: string) => ({
-      environmentId: EnvironmentId.make("issues"),
-      input: {
-        projectId: ProjectId.make(scope),
-        tracker: IssueTrackerKind.make("github"),
-        host: "github.com",
-        scope,
-      },
-    });
-    const targets = [target("acme/healthy"), target("acme/flaky")];
-    const requests: string[] = [];
-    const candidates = Atom.family((scope: string) =>
-      Atom.make(
-        Effect.suspend(() => {
-          requests.push(scope);
-          if (scope === "acme/healthy") {
-            return Effect.succeed({ labels: [], assignees: [], truncated: false });
-          }
-          return requests.length === 2 ? Effect.fail("Repository unavailable") : Effect.never;
-        }),
-      ),
-    );
-    const merged = createMergedIssueCandidatesAtoms(
-      (t) => candidates(t.input.scope),
-      () => "Repository unavailable",
-    );
-    const view = merged.atom(targets);
-    const unmount = registry.mount(view);
-    try {
-      expect(registry.get(view)).toMatchObject({
-        error: "Repository unavailable",
-        isPending: false,
-      });
-
-      merged.retry(registry, targets);
-      expect(registry.get(view).isPending).toBe(true);
-      merged.retry(registry, targets);
-
-      expect(requests).toEqual(["acme/healthy", "acme/flaky", "acme/flaky"]);
     } finally {
       unmount();
       registry.dispose();

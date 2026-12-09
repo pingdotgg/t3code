@@ -523,4 +523,27 @@ describe("CommandPalette open intents", () => {
     await userEvent.keyboard("{Escape}");
     await expect.element(palette).not.toBeInTheDocument();
   });
+
+  it("shows the environment label on scratch threads without a project", async () => {
+    const environmentId = EnvironmentId.make("remote");
+    setup({
+      projects: [],
+      threads: [
+        makeThreadFixture({
+          id: ThreadId.make("scratch-thread"),
+          environmentId,
+          projectId: ProjectId.make("missing-scratch-project"),
+          title: "Scratchpad investigation",
+          branch: null,
+        }),
+      ],
+    });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ query: "Scratchpad" });
+
+    const option = page.getByRole("option", { name: /Scratchpad investigation/ });
+    await expect.element(option).toBeVisible();
+    await expect.element(option.getByText("Remote")).toBeVisible();
+  });
 });

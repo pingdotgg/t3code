@@ -140,7 +140,7 @@ function VoiceMessage(props: {
         onLongPress={props.onLongPress}
         className="h-full justify-center pl-2 pr-4 active:opacity-70"
       >
-        <Text className="font-t3-medium text-sm tabular-nums text-white" numberOfLines={1}>
+        <Text className="font-t2-medium text-sm tabular-nums text-white" numberOfLines={1}>
           {timestamp(progress > 0 && progress < 1 ? (props.currentTime ?? 0) : props.duration)}
         </Text>
       </Pressable>

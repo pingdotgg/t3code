@@ -11,7 +11,6 @@ import { expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../../test/render";
 import { isMacPlatform } from "../../lib/utils";
 import { linkedThreadSurface } from "../../linkedThreadSurface";
-import { serializeTableElementToCsv, serializeTableElementToHtml, serializeTableElementToMarkdown } from "../../markdown-clipboard";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { MarkdownThreadLink } from "./MarkdownThreadLink";
 

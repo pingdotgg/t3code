@@ -24,7 +24,7 @@ import { makeDeviceHubOperations } from "./DeviceHubOperations.ts";
 import { quoteRemoteArg, remoteDeviceEnvironment, remoteDeviceScript } from "./sshDeviceScript.ts";
 
 const UNHEALTHY_PROBE_LIMIT = 3;
-const FORWARDS_HELD = "t3-device-forwards-held";
+const FORWARDS_HELD = "t2-device-forwards-held";
 // A silently lost link delivers no EOF to the host, and sshd keeps a connection whose command has
 // exited until the client closes it. So the host counts 10-second ticks since the last heartbeat
 // line and, after ssh here has given up (ServerAlive*), ends its own sshd connection ($PPID).

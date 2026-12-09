@@ -15,12 +15,7 @@ import * as Latch from "effect/Latch";
 import * as Logger from "effect/Logger";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-
-import {
-  makeEventNdjsonLogStore,
-  type PendingRecord,
-  writeBatchedMessages,
-} from "./EventNdjsonLogger.ts";
+import { makeEventNdjsonLogStore, type PendingRecord, writeBatchedMessages } from "./EventNdjsonLogger.ts";
 
 const encodeUnknownJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 

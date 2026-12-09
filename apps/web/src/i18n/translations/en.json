@@ -8,12 +8,7 @@
   "50b334d6f70f8d11": "Raw audio",
   "58340a699c9ec941": "Side chat",
   "ee478f4526b4ca8f": "Thread",
-  "e059497cb4d3306a": [
-    "Thread on ",
-    [
-      "machine"
-    ]
-  ],
+  "e059497cb4d3306a": ["Thread on ", ["machine"]],
   "921d084f1108785b": "Machine",
   "246f4ced8ab2303e": "Fetch base branch",
   "3086508951da85a5": "Check out files",
@@ -28,80 +23,29 @@
   "ece7c59acc26a52f": "Resolving deltas",
   "72ff7998c0bc5796": "Checking out files",
   "f999afca00c8768e": "Stalled",
-  "7d4423f277dd94ce": [
-    [
-      "organization"
-    ],
-    " manages T2 Code updates."
-  ],
+  "7d4423f277dd94ce": [["organization"], " manages T2 Code updates."],
   "44e33049c77e5e69": [
-    [
-      "organization"
-    ],
+    ["organization"],
     " manages T2 Code updates. Only stable releases can be installed."
   ],
-  "78f24f0bffc911e5": [
-    [
-      "organization"
-    ],
-    " limits threads to Supervised."
-  ],
-  "3d01047596ba4f86": [
-    [
-      "organization"
-    ],
-    " limits threads to Auto-accept edits."
-  ],
-  "82c17aed007413e9": [
-    [
-      "organization"
-    ],
-    " limits threads to Auto."
-  ],
-  "aa7a3de97e94ec43": [
-    [
-      "organization"
-    ],
-    " limits threads to Full access."
-  ],
+  "78f24f0bffc911e5": [["organization"], " limits threads to Supervised."],
+  "3d01047596ba4f86": [["organization"], " limits threads to Auto-accept edits."],
+  "82c17aed007413e9": [["organization"], " limits threads to Auto."],
+  "aa7a3de97e94ec43": [["organization"], " limits threads to Full access."],
   "c1e039b61ec84041": "Your organization's Claude settings turn auto mode off.",
   "d9d985895fec59a3": "Your Claude settings turn auto mode off.",
   "ee9ff58cbf4e181d": "This project's Claude settings turn auto mode off.",
   "4066a6fa46581d96": "Claude's settings turn auto mode off.",
-  "38a44e5419e8155a": [
-    [
-      "organization"
-    ],
-    "'s policy does not allow connecting from other devices."
-  ],
-  "4316d7159c72b316": [
-    [
-      "organization"
-    ],
-    "'s policy does not allow T2 Connect."
-  ],
-  "ce3cd163937e0408": [
-    [
-      "organization"
-    ],
-    "'s policy does not allow webhook tasks."
-  ],
-  "dd55ffa14363ed2b": [
-    [
-      "organization"
-    ],
-    "'s policy does not allow importing browser cookies."
-  ],
+  "38a44e5419e8155a": [["organization"], "'s policy does not allow connecting from other devices."],
+  "4316d7159c72b316": [["organization"], "'s policy does not allow T2 Connect."],
+  "ce3cd163937e0408": [["organization"], "'s policy does not allow webhook tasks."],
+  "dd55ffa14363ed2b": [["organization"], "'s policy does not allow importing browser cookies."],
   "dd955cc248d3f3c2": [
-    [
-      "organization"
-    ],
+    ["organization"],
     "'s policy does not allow opening this machine's local servers on other devices."
   ],
   "dd51c3de69b95eeb": [
-    [
-      "organization"
-    ],
+    ["organization"],
     "'s policy does not allow project worktree layout commands."
   ],
   "5d32a2f2dc3fa825": "Use default",
@@ -151,16 +95,7 @@
   "e8dda92caec01b81": [["count", "plural", { "one": [["speaker"], " · ", ["count"], " character"], "other": [["speaker"], " · ", ["count"], " characters"] }]],
   "aafff7419638bdb2": "You",
   "a0ad371da6de2f3a": "Agent",
-  "0138afc38349e6f1": [
-    "Turn ",
-    [
-      "turn"
-    ],
-    " · ",
-    [
-      "what"
-    ]
-  ],
+  "0138afc38349e6f1": ["Turn ", ["turn"], " · ", ["what"]],
   "002e57c78faf6dad": [
     "Outline of ",
     ["turns", "plural", { "one": [["turns"], " recent turn"], "other": [["turns"], " recent turns"] }],
@@ -174,73 +109,25 @@
   "efae3b7c2acd13c8": "Preview cancelled.",
   "3e707505cd7d6d4c": "Streaming file previews are unavailable in this runtime.",
   "f2fb5b61a63f3149": "Accepted",
-  "883d489d2c10e9c0": [
-    "Accepted for ",
-    [
-      "machine"
-    ]
-  ],
+  "883d489d2c10e9c0": ["Accepted for ", ["machine"]],
   "9438f05ee269d191": "Declined",
   "d507ee6caf81d7fd": "Closed",
-  "cd1f04ec5213bc69": [
-    "closed this as ",
-    [
-      "reason"
-    ]
-  ],
+  "cd1f04ec5213bc69": ["closed this as ", ["reason"]],
   "37e7b53aa3d58048": "closed this",
   "1dde5015333c008e": "reopened this",
-  "5e7879b0689aad4c": [
-    "added the ",
-    [
-      "label"
-    ],
-    " label"
-  ],
+  "5e7879b0689aad4c": ["added the ", ["label"], " label"],
   "9ab86e201b2ca9e1": "added a label",
-  "37c363ef09a08a15": [
-    "removed the ",
-    [
-      "label"
-    ],
-    " label"
-  ],
+  "37c363ef09a08a15": ["removed the ", ["label"], " label"],
   "01fbee32560fd36f": "removed a label",
-  "c014d27805c34e8e": [
-    "assigned ",
-    [
-      "person"
-    ]
-  ],
+  "c014d27805c34e8e": ["assigned ", ["person"]],
   "6e23c5cd99081fc7": "assigned someone",
-  "c07d95e14410bb8b": [
-    "unassigned ",
-    [
-      "person"
-    ]
-  ],
+  "c07d95e14410bb8b": ["unassigned ", ["person"]],
   "007d60ba5506e8a4": "unassigned someone",
-  "ed297ef8e7dfae31": [
-    "renamed this to “",
-    [
-      "title"
-    ],
-    "”"
-  ],
+  "ed297ef8e7dfae31": ["renamed this to “", ["title"], "”"],
   "64629676edaa5096": "renamed this",
-  "701de6101d333379": [
-    "referenced this from ",
-    [
-      "source"
-    ]
-  ],
+  "701de6101d333379": ["referenced this from ", ["source"]],
   "3a5a0fec59ad0d3d": "referenced this",
-  "89925bf629ed0b61": [
-    "moved this to ",
-    [
-      "state"
-    ]
-  ],
+  "89925bf629ed0b61": ["moved this to ", ["state"]],
   "1436d705d1050f37": "changed the state",
   "1076a1951e6b3b7a": "Writing to this tracker needs the source-control write scope.",
   "926484cbb3c88023": "This issue is outside every project's own scope, so it is read-only here.",
@@ -261,35 +148,11 @@
   "778771cda9fabf61": "a machine",
   "3286abe604774ebb": "Waiting for an answer in the original thread",
   "c2214771bde36125": "Linked a machine",
-  "2cf067643b7be5e5": [
-    "Linked ",
-    [
-      "target"
-    ]
-  ],
-  "19b00cde38765136": [
-    "Linked a machine · ",
-    [
-      "access"
-    ]
-  ],
-  "e6555a3c44282e13": [
-    "Linked ",
-    [
-      "target"
-    ],
-    " · ",
-    [
-      "access"
-    ]
-  ],
+  "2cf067643b7be5e5": ["Linked ", ["target"]],
+  "19b00cde38765136": ["Linked a machine · ", ["access"]],
+  "e6555a3c44282e13": ["Linked ", ["target"], " · ", ["access"]],
   "20f581223726cde5": "Could not link: the other environment refused",
-  "d68415f421614d0b": [
-    "Could not link: ",
-    [
-      "failure"
-    ]
-  ],
+  "d68415f421614d0b": ["Could not link: ", ["failure"]],
   "008aed57fa05dfe6": "Request ended",
   "27fa584b3d179633": "Could not answer the request. Try again.",
   "19f516bedbfd712b": ["Could not read this thread through ", ["via"]],
@@ -14779,39 +14642,11 @@
       "v": "v"
     }
   ],
-  "36fe056f9e13d36f": [
-    "Unpin ",
-    [
-      "label"
-    ]
-  ],
-  "b71568956ab7ff02": [
-    "Pin ",
-    [
-      "label"
-    ]
-  ],
-  "4b3c32488aeb6888": [
-    "This device's session on ",
-    [
-      "host"
-    ],
-    " expired"
-  ],
-  "4f999b756625e3c9": [
-    "This device's access to ",
-    [
-      "host"
-    ],
-    " was revoked"
-  ],
-  "2c0262f6931c8c4d": [
-    "T2 Code on ",
-    [
-      "host"
-    ],
-    " did not receive this device's sign-in"
-  ],
+  "36fe056f9e13d36f": ["Unpin ", ["label"]],
+  "b71568956ab7ff02": ["Pin ", ["label"]],
+  "4b3c32488aeb6888": ["This device's session on ", ["host"], " expired"],
+  "4f999b756625e3c9": ["This device's access to ", ["host"], " was revoked"],
+  "2c0262f6931c8c4d": ["T2 Code on ", ["host"], " did not receive this device's sign-in"],
   "96b19540d3b0d48b": "T2 Connect rejected this device's sign-in proof",
   "133b5b6c6db541b9": ["T2 Code on ", ["host"], " rejected this device's sign-in proof"],
   "99764ff16fb386f2": ["This device does not have permission to access ", ["host"]],
@@ -14834,12 +14669,7 @@
   "a00650204a67f954": "Only an address T2 Connect found can be paired directly.",
   "3706b4712aa54731": "Connect to this environment before pairing directly.",
   "19ec7f443ee94399": "Update T2 Code on this environment to pair directly.",
-  "2f27f3ecb9bf8c15": [
-    "The environment could not issue a pairing code: ",
-    [
-      "cause"
-    ]
-  ],
+  "2f27f3ecb9bf8c15": ["The environment could not issue a pairing code: ", ["cause"]],
   "fdf05ae83a79abfe": "This environment is no longer saved.",
   "515cd49a93147b17": "This device could not sign the pairing request.",
   "1ed563e1ec14a8ef": "Pair this address so it keeps working without T2 Connect. The host lists this device under Sharing & access.",
@@ -14878,102 +14708,24 @@
   "3c6389b97a0c96f7": "Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance.",
   "c63e9a5eafa16acb": "usage limits bars direction used remaining quota percent",
   "8df7cab528d61531": "used",
-  "e0baa87d79ec7ed5": [
-    [
-      "label"
-    ],
-    ": ",
-    [
-      "used"
-    ],
-    "% used, ",
-    [
-      "resetsIn"
-    ]
-  ],
-  "ce5c14971ba74aae": [
-    [
-      "label"
-    ],
-    ": ",
-    [
-      "used"
-    ],
-    "% used"
-  ],
+  "e0baa87d79ec7ed5": [["label"], ": ", ["used"], "% used, ", ["resetsIn"]],
+  "ce5c14971ba74aae": [["label"], ": ", ["used"], "% used"],
   "cdf3d054142d3cdc": [
-    [
-      "label"
-    ],
+    ["label"],
     ": ",
-    [
-      "used"
-    ],
+    ["used"],
     "% used, ",
-    [
-      "timeLeft"
-    ],
+    ["timeLeft"],
     "% of the window left, ",
-    [
-      "resetsIn"
-    ]
+    ["resetsIn"]
   ],
-  "10751469b037b920": [
-    [
-      "label"
-    ],
-    ": ",
-    [
-      "used"
-    ],
-    "% used, ",
-    [
-      "timeLeft"
-    ],
-    "% of the window left"
-  ],
-  "1ce8ed8a85af072d": [
-    [
-      "used"
-    ],
-    "% used · ",
-    [
-      "timeLeft"
-    ],
-    "% of the window left"
-  ],
-  "aaece382549a115a": [
-    [
-      "name"
-    ],
-    ": ",
-    [
-      "used"
-    ],
-    "% used"
-  ],
-  "ca834f7ebabb9f37": [
-    [
-      "label"
-    ],
-    ": ",
-    [
-      "used"
-    ],
-    "% used across ",
-    [
-      "accounts"
-    ],
-    " accounts"
-  ],
+  "10751469b037b920": [["label"], ": ", ["used"], "% used, ", ["timeLeft"], "% of the window left"],
+  "1ce8ed8a85af072d": [["used"], "% used · ", ["timeLeft"], "% of the window left"],
+  "aaece382549a115a": [["name"], ": ", ["used"], "% used"],
+  "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% used across ", ["accounts"], " accounts"],
   "39b83a62239554fc": "Reset usage limit bar direction to default",
   "1d28859f957f9a4b": "Used",
-  "4817dcff4ca87b3a": [
-    [
-      "elapsed"
-    ],
-    "% used by now"
-  ],
+  "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
   "80b5e637e4e2b99b": "Comments must be anchored to a line within the diff.",
   "c58b93a7d1fc5b54": "Issue",
   "cfbdf75fdb0c8102": "Custom frontend",
@@ -15082,22 +14834,10 @@
   "6756ae8537340415": "Esc discards the recording",
   "44efb3045fac788d": "Cancel download",
   "f0b5887a12663c84": "Press the microphone to start dictating.",
-  "6a8ce5846e51d3bd": [
-    "Turn off ",
-    [
-      "server"
-    ],
-    " for agents in T2 Code"
-  ],
+  "6a8ce5846e51d3bd": ["Turn off ", ["server"], " for agents in T2 Code"],
   "34866ffe6c166212": "Turn off",
   "f43fa890850a3e27": "Turned off",
-  "2354a8fa6832f30f": [
-    "Turn ",
-    [
-      "server"
-    ],
-    " back on for agents in T2 Code"
-  ],
+  "2354a8fa6832f30f": ["Turn ", ["server"], " back on for agents in T2 Code"],
   "6e033e6754f40bdd": "Turn on",
   "015a485547489ae6": "No messages yet",
   "3a642798c6a63f6d": "Stashed thread mentions belong to another environment",
@@ -15190,9 +14930,7 @@
   "5d91deb6e6c5cb88": "Ready",
   "d659486fcc3a2f0b": [
     "Your first dictation uses ",
-    [
-      "label"
-    ],
+    ["label"],
     ", so audio stays on this computer."
   ],
   "d72471303c3d1414": "Recognition",
@@ -15247,46 +14985,13 @@
   "a045b52b2f442f74": "Commit SHA copied",
   "04e228d8ab05eeb2": "Failed to copy commit SHA",
   "10f133661b6c6ca9": "Copy Link: Right Panel or Thread",
-  "0f383e3376d7de0b": [
-    "Checking access on ",
-    [
-      "target"
-    ],
-    "…"
-  ],
-  "375a5129f8602c27": [
-    [
-      "target"
-    ],
-    " is turned off in this app."
-  ],
+  "0f383e3376d7de0b": ["Checking access on ", ["target"], "…"],
+  "375a5129f8602c27": [["target"], " is turned off in this app."],
   "99cddd640ca89e9f": "Turn it on to link without a pairing code.",
-  "36f90da0385c22bf": [
-    "Connecting to ",
-    [
-      "target"
-    ],
-    "…"
-  ],
-  "a225a064cdcfc41a": [
-    [
-      "target"
-    ],
-    " has not approved this device yet."
-  ],
-  "9a0dec0467a9d35e": [
-    "Could not connect to ",
-    [
-      "target"
-    ],
-    "."
-  ],
-  "308d0f4d21435be5": [
-    [
-      "target"
-    ],
-    " is not online in T2 Code."
-  ],
+  "36f90da0385c22bf": ["Connecting to ", ["target"], "…"],
+  "a225a064cdcfc41a": [["target"], " has not approved this device yet."],
+  "9a0dec0467a9d35e": ["Could not connect to ", ["target"], "."],
+  "308d0f4d21435be5": [["target"], " is not online in T2 Code."],
   "8b02d3cdb4d6ac64": "Start T2 Code there, then reconnect to link without a pairing code.",
   "fa895ba7c209a3e5": ["Your session on ", { "i": 1, "v": "v" }, " cannot create pairing codes."],
   "906ff163a619191c": "Use a pairing code instead",

@@ -107,6 +107,7 @@ it("paints only matches near the viewport plus the active one, in a row with mor
       query="e"
       activeRowId="row"
       activeOccurrence={count - 1}
+      navigationId={0}
       onActiveRange={onActiveRange}
     />,
   );
@@ -150,6 +151,7 @@ it("paints every match near the viewport when cells lay text out in a different 
       query="e"
       activeRowId={null}
       activeOccurrence={0}
+      navigationId={0}
       onActiveRange={() => {}}
     />,
   );
@@ -174,6 +176,7 @@ it("skips a hidden block's matches without measuring each one", async () => {
       query="e"
       activeRowId={null}
       activeOccurrence={0}
+      navigationId={0}
       onActiveRange={() => {}}
     />,
   );

@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { presentThreadShell, scopeProject, type EnvironmentProject, type EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
+import { presentThreadShell, scopeProject, type EnvironmentProject, type EnvironmentThreadShell } from "@t2code/client-runtime/state/shell";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t2code/contracts/environment";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { type ArchivedSnapshotEntry, createArchivedThreadSnapshotsAtomFamily, makeArchivedThreadsEnvironmentKey } from "@t2code/client-runtime/state/threads";
 import type { EnvironmentId, ScopedProjectRef, ScopedThreadRef } from "@t2code/contracts";

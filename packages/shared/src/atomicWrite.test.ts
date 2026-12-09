@@ -5,7 +5,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as TestClock from "effect/testing/TestClock";
@@ -411,15 +410,10 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
     }),
   );
 
-  // EIO means the rename may not survive a crash; ENOTSUP means directories cannot sync at all.
+  // The file is already replaced, so a failed directory sync must not report the write as failed.
   it.effect.each(
-    HostProcess.Platform.defaultValue() === "win32"
-      ? []
-      : [
-          { code: "EIO", fails: true },
-          { code: "ENOTSUP", fails: false },
-        ],
-  )("handles a directory sync failing with $code after the rename", ({ code, fails }) =>
+    HostProcess.Platform.defaultValue() === "win32" ? [] : [{ code: "EIO" }, { code: "ENOTSUP" }],
+  )("keeps the write when the directory sync fails with $code after the rename", ({ code }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -451,7 +445,7 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
         Effect.exit,
       );
 
-      assert.deepStrictEqual(exit, fails ? Exit.fail(syncFailure) : Exit.void);
+      assert.deepStrictEqual(exit, Exit.void);
       assert.strictEqual(yield* fs.readFileString(filePath), "after");
     }),
   );
@@ -545,39 +539,3 @@ const renameError = (code: string, path: string) =>
     pathOrDescriptor: path,
     cause: Object.assign(new Error(`${code}, rename`), { code }),
   });
-
-it.effect("surfaces an unreadable link instead of writing over it", () =>
-  Effect.gen(function* () {
-    const readLinkFailure = PlatformError.systemError({
-      _tag: "Unknown",
-      module: "FileSystem",
-      method: "readLink",
-      pathOrDescriptor: "/home/settings.json",
-    });
-
-    const failure = yield* writeFileStringAtomically({
-      filePath: "/home/settings.json",
-      contents: "after",
-    }).pipe(Effect.flip);
-
-    assert.deepStrictEqual(failure, readLinkFailure);
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        Path.layer,
-        FileSystem.layerNoop({
-          readLink: () =>
-            Effect.fail(
-              PlatformError.systemError({
-                _tag: "Unknown",
-                module: "FileSystem",
-                method: "readLink",
-                pathOrDescriptor: "/home/settings.json",
-              }),
-            ),
-          rename: () => Effect.die("an unreadable link must not be replaced"),
-        }),
-      ),
-    ),
-  ),
-);

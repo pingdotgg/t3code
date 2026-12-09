@@ -39,6 +39,63 @@ const ITEMS: ReadonlyArray<SettingsSearchItem> = [
 ];
 
 describe("searchSettings", () => {
+  it("opens commit and pull request writing targets from project and checkout scopes", () => {
+    for (const id of ["source-control-writing-style", "follow-change-request-templates"]) {
+      const scope = getSettingsSearchTargetScope(id)!.scope;
+      expect(isSettingsSearchScopeAvailable(scope, "project")).toBe(true);
+      expect(isSettingsSearchScopeAvailable(scope, "checkout")).toBe(true);
+    }
+  });
+
+  it("opens Labs search results under All environments", () => {
+    const labsItems = filterAvailableSettingsSearchItems({
+      hasCloudPublicConfig: true,
+      hasEnvironment: true,
+      hasProviderSettingsEnvironment: true,
+      canManageLocalBackend: true,
+      isWslSettingsRowVisible: true,
+      hasThreadAutoSettlement: true,
+      hasPrimaryEnvironment: true,
+      managedTunnelActive: true,
+      hasPeerLinkHost: true,
+      hasFastWorktreeCheckoutEnvironment: true,
+      hasAgentFeedbackEnvironment: true,
+      hasTextGeneratorsEnvironment: true,
+      hasSecretProvidersEnvironment: true,
+      hasMcpGatewayEnvironment: true,
+    }).filter((item) => item.to === "/settings/labs");
+
+    const blockedInAllScope = labsItems
+      .filter(
+        (item) =>
+          !isSettingsSearchScopeAvailable(getSettingsSearchTargetScope(item.id)!.scope, "all"),
+      )
+      .map((item) => item.id);
+
+    // Both are environment-scoped Labs pages, so neither is reachable under All environments.
+    expect(blockedInAllScope).toEqual(["spaces", "page-links", "worktree-fast-checkout"]);
+  });
+
+  it("shows the Tools page in nav and search only when an environment has the Labs MCP gateway on", () => {
+    for (const enabled of [false, true]) {
+      const navPaths = settingsNavGroups(false, enabled).flatMap((group) => group.paths);
+      const searchPaths = searchSettings(
+        "mcp",
+        filterAvailableSettingsSearchItems({
+          hasCloudPublicConfig: false,
+          hasEnvironment: true,
+          hasProviderSettingsEnvironment: true,
+          canManageLocalBackend: false,
+          isWslSettingsRowVisible: false,
+          hasThreadAutoSettlement: false,
+          hasMcpGatewayEnvironment: enabled,
+        }),
+      ).map((item) => item.to);
+      expect(navPaths.includes("/settings/tools")).toBe(enabled);
+      expect(searchPaths.includes("/settings/tools")).toBe(enabled);
+    }
+  });
+
   it("matches titles, sections, and remembered setting details", () => {
     expect(searchSettings("word", ITEMS).map((item) => item.id)).toEqual(["word-wrap"]);
     expect(searchSettings("network", ITEMS).map((item) => item.id)).toEqual(["network-access"]);
@@ -235,8 +292,8 @@ describe("searchSettings", () => {
   });
 
   it("sends commands without a default binding to the section", () => {
-    expect(searchSettings("thread.stop")[0]).toMatchObject({
-      id: "keybinding-thread.stop",
+    expect(searchSettings("spaces.open")[0]).toMatchObject({
+      id: "keybinding-spaces.open",
       targetId: "keybindings",
     });
     expect(searchSettings("sidebar.toggle")[0]?.targetId).toBeUndefined();

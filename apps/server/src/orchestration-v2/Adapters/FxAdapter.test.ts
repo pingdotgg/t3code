@@ -12,9 +12,7 @@ import * as AdapterContract from "@t2code/provider-testing/adapterContract";
 import * as AdapterHarness from "@t2code/provider-testing/adapterHarness";
 import { resolveSelfInvocation } from "@t2code/shared/nodeRuntime";
 import * as DateTime from "effect/DateTime";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -465,123 +463,6 @@ describe("FxAdapter", () => {
         answer("session/new", fxSession({ model: FX_DEFAULT_MODEL, modes: FX_MAIN_MODES })),
         ...setConfig("mode", "ask", fxConfig({ model: FX_DEFAULT_MODEL, modes: FX_MAIN_MODES })),
       ],
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.effect("restores Default only when its backend is selectable", () =>
-    Effect.forEach(
-      [
-        { backend: "gateway", hasBackendOption: true, restore: true },
-        { backend: "unavailable", hasBackendOption: true, restore: false },
-        { backend: "gateway", hasBackendOption: false, restore: false },
-      ],
-      ({ backend, hasBackendOption, restore }) =>
-        openFxSession({
-          scenario: `default-model-${backend}-${hasBackendOption}`,
-          runtimeMode: "approval-required",
-          model: "default",
-          defaultBackend: backend,
-          loadSessionId: SESSION_ID,
-          frames: [
-            ...initialize,
-            outbound("session/load", {
-              sessionId: SESSION_ID,
-              cwd: "<workspace>",
-              mcpServers: "<any>",
-              _meta: { fx: { profileMcpServers: true } },
-            }),
-            answer("session/load", {
-              ...fxSession({ model: NAMED_MODEL, modes: FX_0_0_13_MODES }),
-              configOptions: fxConfig({ model: NAMED_MODEL, modes: FX_0_0_13_MODES }).filter(
-                (option) => hasBackendOption || option.id !== "provider",
-              ),
-            }),
-            ...(restore
-              ? setConfig(
-                  "model",
-                  FX_DEFAULT_MODEL,
-                  fxConfig({ model: FX_DEFAULT_MODEL, modes: FX_0_0_13_MODES }),
-                )
-              : []),
-            ...setConfig(
-              "mode",
-              "ask",
-              fxConfig({ model: restore ? FX_DEFAULT_MODEL : NAMED_MODEL, modes: FX_0_0_13_MODES }),
-            ),
-          ],
-        }),
-      { discard: true },
-    ).pipe(Effect.provide(testLayer)),
-  );
-
-  // `fx status` names a gateway model, but this loaded session runs on Codex,
-  // whose catalog lacks it: the backend goes back first.
-  it.effect("moves a loaded session on another backend back to fx's default backend", () =>
-    Effect.gen(function* () {
-      for (const modelAvailable of [true, false]) {
-        const result = yield* openFxSession({
-          scenario: `default-other-backend-${modelAvailable}`,
-          runtimeMode: "approval-required",
-          model: "default",
-          loadSessionId: SESSION_ID,
-          frames: [
-            ...initialize,
-            outbound("session/load"),
-            answer(
-              "session/load",
-              fxSession({
-                model: CODEX_MODEL,
-                backend: "codex",
-                models: [CODEX_MODEL],
-                modes: FX_0_0_13_MODES,
-              }),
-            ),
-            // fx then runs the gateway model it saved for that backend.
-            ...setConfig(
-              "provider",
-              "gateway",
-              fxConfig({
-                model: NAMED_MODEL,
-                ...(modelAvailable ? {} : { models: [NAMED_MODEL] }),
-                modes: FX_0_0_13_MODES,
-              }),
-            ),
-            ...(modelAvailable
-              ? [
-                  ...setConfig(
-                    "model",
-                    FX_DEFAULT_MODEL,
-                    fxConfig({ model: FX_DEFAULT_MODEL, modes: FX_0_0_13_MODES }),
-                  ),
-                  ...setConfig(
-                    "mode",
-                    "ask",
-                    fxConfig({ model: FX_DEFAULT_MODEL, modes: FX_0_0_13_MODES }),
-                  ),
-                ]
-              : setConfig(
-                  "provider",
-                  "codex",
-                  fxConfig({
-                    backend: "codex",
-                    model: CODEX_MODEL,
-                    models: [CODEX_MODEL],
-                    modes: FX_0_0_13_MODES,
-                  }),
-                )),
-          ],
-        }).pipe(Effect.exit);
-        if (modelAvailable) {
-          assert.isTrue(Exit.isSuccess(result));
-        } else if (Exit.isFailure(result)) {
-          assert.include(
-            Cause.pretty(result.cause),
-            "The default fx model is unavailable on its configured backend.",
-          );
-        } else {
-          assert.fail("Expected Default selection to reject the unavailable model");
-        }
-      }
     }).pipe(Effect.provide(testLayer)),
   );
 

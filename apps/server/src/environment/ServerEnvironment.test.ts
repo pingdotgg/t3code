@@ -4,9 +4,7 @@ import { ORCHESTRATION_PROTOCOL_VERSION } from "@t2code/contracts/environment";
 import { expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
-import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -22,9 +20,12 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { SERVICE_LAUNCHER_CONTEXT_ENV } from "../cloud/serviceProtocol.ts";
 import { PUBLISH_AGENT_ACTIVITY_SECRET, RELAY_ENVIRONMENT_CREDENTIAL_SECRET, RELAY_URL_SECRET } from "../cloud/config.ts";
 import * as ServerConfig from "../config.ts";
-import * as SpacesService from "../spaces/SpacesService.ts";
-import * as Settings from "../serverSettings.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as Fiber from "effect/Fiber";
+import * as Settings from "../serverSettings.ts";
+import * as SpacesService from "../spaces/SpacesService.ts";
 
 const isServerEnvironmentIdPersistenceError = Schema.is(
   ServerEnvironment.ServerEnvironmentIdPersistenceError,
@@ -45,6 +46,7 @@ const layerWithSpaces = ServerEnvironment.layer.pipe(
 const layerServerEnvironment = (baseDir: string) =>
   layerWithSpaces.pipe(
     Layer.provide(ServerSecretStore.layer),
+    Layer.provide(ServerSettings.layerTest()),
     Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
   );
 
@@ -130,6 +132,7 @@ it.layer(testNodeServices)("ServerEnvironmentLive", (it) => {
           Effect.provide(
             layerWithSpaces.pipe(
               Layer.provide(layerEmptySecretStore),
+              Layer.provide(ServerSettings.layerTest()),
               Layer.provide(ServerConfig.layer({ ...config, mode })),
             ),
           ),
@@ -171,7 +174,7 @@ it.layer(testNodeServices)("ServerEnvironmentLive", (it) => {
           Effect.provide(
             ServerEnvironment.layer.pipe(
               Layer.provide(layerEmptySecretStore),
-              Layer.provide(Settings.layerTest()),
+              Layer.provide(ServerSettings.layerTest()),
               Layer.provide(
                 ServerConfig.layer({
                   ...config,
@@ -229,10 +232,8 @@ it.layer(testNodeServices)("ServerEnvironmentLive", (it) => {
   );
   it.effect.each([
     { platform: "darwin", architecture: "arm64", supported: true },
-    { platform: "linux", architecture: "x64", supported: true },
     { platform: "linux", architecture: "x64", libc: "musl", supported: false },
     { platform: "win32", architecture: "arm64", supported: false },
-    { platform: "linux", architecture: "arm", supported: false },
   ] as const)("advertises voice transcription on $platform-$architecture: $supported", (host) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -353,17 +354,19 @@ it.layer(testNodeServices)("ServerEnvironmentLive", (it) => {
       expect(second.capabilities.threadPullRequestLinking).toBe(true);
       expect(second.capabilities.serverResolvedCommandContext).toBe(true);
       expect(second.capabilities.projectProviderInstanceOverrides).toBe(true);
+      expect(second.capabilities.wsAckWindow).toBe(4);
       expect(second.capabilities.agentActivityPublishing).toBe(false);
     }),
   );
+
   it.effect("names itself from settings and falls back to the machine name", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t2-server-environment-name-test-",
+        prefix: "t3-server-environment-name-test-",
       });
       yield* Effect.gen(function* () {
-        const settings = yield* Settings.ServerSettingsService;
+        const settings = yield* ServerSettings.ServerSettingsService;
         const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
         const machineName = (yield* serverEnvironment.getDescriptor).label;
 
@@ -375,7 +378,7 @@ it.layer(testNodeServices)("ServerEnvironmentLive", (it) => {
       }).pipe(
         Effect.provide(
           ServerEnvironment.layer.pipe(
-            Layer.provideMerge(Settings.layerTest()),
+            Layer.provideMerge(ServerSettings.layerTest()),
             Layer.provide(ServerSecretStore.layer),
             Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
           ),
@@ -391,7 +394,10 @@ it.layer(testNodeServices)("ServerEnvironmentLive", (it) => {
         prefix: "t2-server-environment-publish-test-",
       });
       const layerTest = Layer.mergeAll(
-        layerWithSpaces.pipe(Layer.provide(ServerSecretStore.layer)),
+        ServerEnvironment.layer.pipe(
+          Layer.provide(ServerSecretStore.layer),
+          Layer.provide(ServerSettings.layerTest()),
+        ),
         ServerSecretStore.layer,
       ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)));
 

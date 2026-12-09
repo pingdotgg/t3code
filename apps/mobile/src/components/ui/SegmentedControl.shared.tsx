@@ -127,7 +127,7 @@ export function SegmentedControl<Value extends string | number>(
               });
             }}
           >
-            <AppText textRole="footnote" className="font-t3-bold" numberOfLines={1}>
+            <AppText textRole="footnote" className="font-t2-bold" numberOfLines={1}>
               {option.label}
             </AppText>
           </View>

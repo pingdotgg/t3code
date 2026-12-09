@@ -1149,9 +1149,9 @@ export const LINUX_BROWSER_SECRET_EXTRA_RESOURCES = [
 ] as const;
 export const LINUX_REQUIRED_RESOURCE_EXECUTABLES = [
   `resource-monitor/${resourceMonitorExecutableName("linux")}`,
-  "kde-capture/t3-kde-snap-shot",
-  "hyprland-capture/t3-hyprland-snap-shot",
-  "browser-secret/t3-browser-secret",
+  "kde-capture/t2-kde-snap-shot",
+  "hyprland-capture/t2-hyprland-snap-shot",
+  "browser-secret/t2-browser-secret",
 ] as const;
 export const MAC_APPLE_SPEECH_EXTRA_RESOURCES = [
   { from: "apps/desktop/prod-resources/apple-speech", to: "apple-speech" },

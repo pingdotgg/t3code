@@ -309,10 +309,7 @@ export async function startSideChat(
         titleSeed: deriveThreadTitleSeed(
           {
             text: stripAttachmentOnlyBootstrapPrompt(input.prompt),
-            attachments: input.attachments.map((attachment) => ({
-              type: attachment.type,
-              name: attachment.name,
-            })),
+            attachments: input.attachments,
           },
           mNow,
         ),

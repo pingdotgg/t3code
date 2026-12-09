@@ -163,7 +163,7 @@ describe("parseAppLink", () => {
       ),
     ).toEqual({
       kind: "new-chat",
-      promptSearch: "prompt=Fix+the+bug&repo=pingdotgg%2Ft2code&provider=codex&model=gpt-5",
+      promptSearch: "prompt=Fix+the+bug&repo=ashutoshpw%2Ft2code&provider=codex&model=gpt-5",
     });
     expect(parseAppLink("t2code://threads/env-1/thread-1?prompt=Follow+up")).toEqual({
       kind: "thread",
@@ -183,12 +183,12 @@ describe("parseAppLink", () => {
   });
 
   it("ignores parameters in a URL fragment", () => {
-    expect(parseAppLink("https://app.t3.codes/new#prompt=foo")).toEqual({ kind: "new-chat" });
-    expect(parseAppLink("t3nitro://connections/new#pairingUrl=https://evil.example/pair")).toEqual({
+    expect(parseAppLink("https://app.t2.codes/new#prompt=foo")).toEqual({ kind: "new-chat" });
+    expect(parseAppLink("t2nitro://connections/new#pairingUrl=https://evil.example/pair")).toEqual({
       kind: "settings",
       screen: { name: "AddEnvironment" },
     });
-    expect(parseAppLink("t3nitro://pull-requests/env/proj/acme%2Fapp/42#host=evil.com")).toEqual({
+    expect(parseAppLink("t2nitro://pull-requests/env/proj/acme%2Fapp/42#host=evil.com")).toEqual({
       kind: "pull-request",
       environmentId: "env",
       projectId: "proj",

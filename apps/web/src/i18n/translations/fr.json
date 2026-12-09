@@ -12457,6 +12457,7 @@
   "d0a704131bf21945": "outils tools mcp serveur ajouter modifier retirer connexion déconnexion oauth passerelle connecteur jeton révoquer",
   "152ac21fae301582": "importer mcp serveurs claude codex grok cursor kiro antigravity configuration",
   "9218dce2812c9f0d": "autoriser désactiver activer ouvrir piloter aperçu outils sessions remplacement par projet",
+  "44016c3e1849087a": "Import chat history",
   "81aca3de1b2118ca": "appareil hôtes ssh distant mac mini identité clé connexion eas expo cloud simlock pool passerelle simulateurs locaux",
   "13af20be1cca2a7e": "Les agents peuvent utiliser les appareils",
   "6acc981c55b72099": "autoriser simulateur émulateur ios android piloter outils sessions",

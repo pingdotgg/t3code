@@ -59,7 +59,7 @@ export function routeEntry(
   return entryWithRoutes(entry, [route]);
 }
 
-export function targetWithLabel(target: ConnectionTarget, label: string): ConnectionTarget {
+function targetWithLabel(target: ConnectionTarget, label: string): ConnectionTarget {
   switch (target._tag) {
     case "PrimaryConnectionTarget":
       return new PrimaryConnectionTarget({ ...target, label });

@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { MOBILE_DEFAULT_STORED_LAYOUT, resolveSidebarRowLayout, withoutSidebarRowItem } from "@t2code/client-runtime/thread-row-layout";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { DEFAULT_THREAD_SWIPES } from "@t2code/client-runtime/state/thread-list";
 import { useMemo } from "react";
 
 import { mobilePreferencesAtom } from "../../state/preferences";
@@ -22,5 +23,13 @@ export function useThreadRowLayout() {
         "terminals",
       ),
     [stored],
+  );
+}
+
+export function useThreadSwipes() {
+  return useAtomValue(mobilePreferencesAtom, (preferences) =>
+    AsyncResult.isSuccess(preferences)
+      ? (preferences.value.threadSwipes ?? DEFAULT_THREAD_SWIPES)
+      : DEFAULT_THREAD_SWIPES,
   );
 }

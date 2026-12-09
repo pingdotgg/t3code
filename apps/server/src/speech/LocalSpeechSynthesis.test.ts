@@ -1,9 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import { AUDIO_CPP_ESPEAK_DATA, AUDIO_CPP_VERSION, audioCppRuntime } from "@t3tools/audio-cpp";
-import { WORD_TIMING_MODEL_ID } from "@t3tools/contracts/readAloud";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { AUDIO_CPP_ESPEAK_DATA, AUDIO_CPP_VERSION, audioCppRuntime } from "@t2code/audio-cpp";
+import { WORD_TIMING_MODEL_ID } from "@t2code/contracts/readAloud";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -37,7 +37,7 @@ const withService = <A, E>(
     );
     if (options.runtime !== false) {
       yield* fs.makeDirectory(path.join(runtime, "libs"), { recursive: true });
-      yield* fs.writeFileString(path.join(runtime, ".t3-complete"), AUDIO_CPP_VERSION);
+      yield* fs.writeFileString(path.join(runtime, ".t2-complete"), AUDIO_CPP_VERSION);
       yield* fs.writeFileString(path.join(runtime, "libs", "libaudiocpp.0.1.0.dylib"), "");
     }
     return yield* body(yield* LocalSpeechSynthesis.LocalSpeechSynthesis);
@@ -58,7 +58,7 @@ const withService = <A, E>(
             }),
           ),
         ),
-        Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-local-speech-" })),
+        Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t2-local-speech-" })),
         Layer.provide(NodeCrypto.layerSecureRandom),
         Layer.provideMerge(NodeServices.layer),
       ),

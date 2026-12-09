@@ -4,7 +4,7 @@ import { managedCapabilityDenial } from "@t2code/contracts/managedPolicy";
 import { type McpGatewayServerInput, type McpGatewaySignOutInput, type McpGatewayServers, type McpGatewayServersInput, type McpServerIcons as McpServerIconsResult, type McpGatewaySignInCompleteInput, type McpGatewaySignInStartResult, type ProviderMcpSignInCompleteInput, type ProviderMcpSignInCompleteResult, type ProviderMcpSignInStartInput, type ProviderMcpSignInStartResult, ProviderMcpSignInError } from "@t2code/contracts/provider";
 import type { ServerSettings as ServerSettingsValue, ServerSettingsError } from "@t2code/contracts/settings";
 import * as KeyedLock from "@t2code/shared/KeyedLock";
-import { type McpGatewayServerInput, type McpGatewayServers, type McpServerIcons as McpServerIconsResult, type McpGatewaySignInCompleteInput, type McpGatewaySignInStartResult, type McpServerConfig, type McpServerTransport, type McpServerName, type ServerSettings as ServerSettingsValue, mcpServerTransportSummary, mcpServerVariableRecord, ProviderMcpSignInError, type ResolvedMcpServer, type ProviderMcpSignInCompleteInput, type ProviderMcpSignInCompleteResult, type ProviderMcpSignInStartInput, type ProviderMcpSignInStartResult, type ServerSettingsError, type ThreadId } from "@t2code/contracts";
+import { type McpGatewayServerInput, type McpGatewayServers, type McpServerIcons as McpServerIconsResult, type McpGatewaySignInCompleteInput, type McpGatewaySignInStartResult, type McpServerConfig, type McpServerTransport, type McpServerName, type ServerSettings as ServerSettingsValue, mcpServerTransportSummary, mcpServerVariableRecord, ProviderMcpSignInError, type ResolvedMcpServer, type ProviderMcpSignInCompleteInput, type ProviderMcpSignInCompleteResult, type ProviderMcpSignInStartInput, type ProviderMcpSignInStartResult, type ServerSettingsError, type ThreadId, type McpGatewaySignOutInput } from "@t2code/contracts";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Context from "effect/Context";
@@ -21,6 +21,7 @@ import * as McpServerIcons from "../mcp/McpServerIcons.ts";
 import { environmentReferenceNames, expandEnvironmentReferences } from "../mcp/mcpEnvironmentReferences.ts";
 import { gatewayCandidate, gatewayStillAllows } from "../mcp/mcpGatewayPolicy.ts";
 import { readLoginShellVariables } from "../os-jank.ts";
+import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -56,7 +57,7 @@ export class McpSignIn extends Context.Service<
     ) => Effect.Effect<ProviderMcpSignInCompleteResult, ProviderMcpSignInError>;
     /** Forgets T2's sign-in; agents routed to the server are asked to sign in again. */
     readonly gatewaySignOut: (
-      input: McpGatewayServerInput,
+      input: McpGatewaySignOutInput,
     ) => Effect.Effect<void, ProviderMcpSignInError>;
     /**
      * After an agent saves one of the environment's servers: a grant for an address it no longer
@@ -151,7 +152,7 @@ const make = Effect.gen(function* () {
    * Who runs each sign-in, fixed when it starts, so completion can't switch owners. Each start
    * stores a new entry, so a completion clears only its own, never a newer attempt's.
    */
-  const owners = new Map<string, { readonly owner: "t3" | "agent" }>();
+  const owners = new Map<string, { readonly owner: "t2" | "agent" }>();
   const startLocks = yield* KeyedLock.make<string>();
   const ownerKey = (input: ProviderMcpSignInStartInput) =>
     `${input.threadId}\u0000${input.providerThreadId}\u0000${input.server}`;
@@ -308,7 +309,7 @@ const make = Effect.gen(function* () {
       if (target !== undefined) {
         const started = yield* target.oauth.start(target.server).pipe(Effect.result);
         if (started._tag === "Success") {
-          owners.set(key, { owner: "t3" });
+          owners.set(key, { owner: "t2" });
           return { authorizationUrl: started.success.authorizationUrl, signedInAt: null };
         }
         // T2 refused where the server sends its sign-in: nothing else may sign it in either.
@@ -394,7 +395,7 @@ const make = Effect.gen(function* () {
       const forget = () => {
         if (owners.get(key) === attempt) owners.delete(key);
       };
-      if (attempt.owner === "t3") {
+      if (attempt.owner === "t2") {
         // The provider instance and the server must all still route through T2.
         const target = yield* gatewayTarget(input);
         if (target === undefined) {
@@ -405,7 +406,7 @@ const make = Effect.gen(function* () {
           .complete(target.server, input.callbackUrl)
           .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
         forget();
-        yield* restoreNotice(input.server);
+        yield* signedIn(input.server, input);
         yield* connectSignedIn(input);
         return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
       }
@@ -415,7 +416,7 @@ const make = Effect.gen(function* () {
         server: input.server,
         callbackUrl: input.callbackUrl,
       });
-      yield* restoreNotice(input.server);
+      yield* signedIn(input.server, input);
       return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
     },
     (effect, input) =>
@@ -595,7 +596,7 @@ const make = Effect.gen(function* () {
     yield* client
       .complete(server, input.callbackUrl)
       .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
-    yield* restoreNotice(input.server);
+    yield* signedIn(input.server);
     // Live sessions offered the server connect it now, as after a thread's own sign-in. Each is
     // best effort: one that can't still picks the sign-in up when it next opens.
     if (Option.isSome(gateway)) {
@@ -635,42 +636,23 @@ const make = Effect.gen(function* () {
     return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
   });
 
-  // Labs off doesn't block it: every sign-in needs a way out.
-  const gatewaySignOut = Effect.fn("McpSignIn.gatewaySignOut")(function* (
-    input: McpGatewayServerInput,
-  ) {
-    const { servers } = yield* serversFor(input.server);
-    const server = servers.find((candidate) => candidate.name === input.server);
-    if (server === undefined || Option.isNone(oauth)) {
-      return yield* fail(input.server, `${input.server} isn't one of this environment's servers.`);
-    }
-    yield* oauth.value
-      .signOut(server)
-      .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
-    // Open relays end, so each routed agent's next call finds no sign-in and asks for one.
-    if (Option.isSome(gateway)) yield* gateway.value.serverChanged(input.server);
-  });
-
-  /**
-   * Before an agent saves a server at an address it doesn't have yet: a grant T2 holds there is
-   * left over, such as from a removal whose sign-out failed. It goes first, so a failure stops the
-   * save rather than letting the server come back already signed in.
-   */
-  /**
-   * Whether a project's own server of this name sits at this address and can use T2's grant
-   * there. Both sides are compared expanded: `${MCP_URL}` and the address it names are one server.
-   */
-  const projectUses = Effect.fn("McpSignIn.projectUses")(function* (
+  /** Grants are shared by server name and expanded address, even across checkouts. */
+  const otherConfigUses = Effect.fn("McpSignIn.otherConfigUses")(function* (
     current: ServerSettingsValue,
     name: string,
     transport: McpServerTransport,
+    excludedProject: McpGatewaySignOutInput["removingFrom"] = null,
   ) {
-    const projects = Object.values(current.projectSettingsOverrides).flatMap((overrides) => {
+    const others = Object.entries(current.projectSettingsOverrides).flatMap(([id, overrides]) => {
       const own = overrides.mcpServers?.[name]?.transport;
-      return own?.type === "http" ? [{ name, transport: own }] : [];
+      return id !== excludedProject && own?.type === "http" ? [{ name, transport: own }] : [];
     });
-    if (projects.length === 0 || transport.type !== "http") return false;
-    const [target, ...theirs] = yield* expanded([{ name, transport }, ...projects]);
+    const environment = current.mcpServers[name]?.transport;
+    if (excludedProject !== null && environment?.type === "http") {
+      others.push({ name, transport: environment });
+    }
+    if (others.length === 0 || transport.type !== "http") return false;
+    const [target, ...theirs] = yield* expanded([{ name, transport }, ...others]);
     const url = target?.transport.type === "http" ? target.transport.url : undefined;
     // Only one that can use the grant: the same client and registration mode, not just the address.
     for (const server of theirs) {
@@ -751,7 +733,7 @@ const make = Effect.gen(function* () {
     if (Option.isNone(oauth) || after?.type !== "http") return;
     if (before !== undefined && (yield* sameAddress(input.name, before, after))) return;
     // A project's own server there shares the grant, which is then in use, not left over.
-    if (yield* projectUses(input.current, input.name, after)) return;
+    if (yield* otherConfigUses(input.current, input.name, after)) return;
     const [added] = yield* expanded([{ name: input.name, transport: after }]);
     if (added === undefined || !(yield* oauth.value.holdsToken(added))) return;
     yield* oauth.value.signOut(added).pipe(
@@ -778,7 +760,7 @@ const make = Effect.gen(function* () {
     ) {
       const [previous] = yield* expanded([{ name: input.name, transport: before }]);
       // A project's own server at the old address still uses the grant.
-      if (previous !== undefined && !(yield* projectUses(input.current, input.name, before))) {
+      if (previous !== undefined && !(yield* otherConfigUses(input.current, input.name, before))) {
         yield* oauth.value.signOut(previous).pipe(
           Effect.tapError((error) => signOutFailed(input.name, "after-save", error)),
           Effect.mapError((error) =>

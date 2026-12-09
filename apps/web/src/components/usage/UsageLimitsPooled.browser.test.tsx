@@ -4,6 +4,8 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/provid
 import type { ServerProvider } from "@t2code/contracts/server";
 import { expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
+import { type LimitPresentations } from "@t2code/shared/usageLimits";
+import { collectExternalUsageLinks } from "@t2code/shared/usageLimitsCopy";
 
 import "~/index.css";
 import { render } from "../../../test/render";

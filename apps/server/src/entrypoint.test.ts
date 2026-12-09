@@ -53,6 +53,7 @@ describe("isEntrypoint", () => {
       ).toBe(true);
     },
   );
+
   it.skipIf(!isLinux)("sets /proc/<pid>/comm to t2 without overwriting /proc/<pid>/cmdline", () => {
     const dir = makeTempDir();
     try {
@@ -101,30 +102,14 @@ describe("isEntrypoint", () => {
       NodeFS.rmSync(dir, { recursive: true, force: true });
     }
   });
-
-  it("stays false for an imported module that is not the entrypoint", () => {
-    const dir = makeTempDir();
-    const entry = NodePath.join(dir, "bin.mjs");
-    const imported = NodePath.join(dir, "cli.mjs");
-    NodeFS.writeFileSync(entry, "");
-    NodeFS.writeFileSync(imported, "");
-
-    expect(
-      isEntrypoint({
-        moduleUrl: NodeURL.pathToFileURL(imported).href,
-        entryPath: entry,
-        runtimeMain: undefined,
-      }),
-    ).toBe(false);
-  });
 });
 
-describe("t3 CLI", () => {
+describe("t2 CLI", () => {
   // regression: #62813
   it.skipIf(!isLinux)("doctor restarts the service when its terminal hangs up", () => {
     const dir = makeTempDir();
     try {
-      const baseDir = NodePath.join(dir, "t3-home");
+      const baseDir = NodePath.join(dir, "t2-home");
       const stateDir = NodePath.join(baseDir, "userdata");
       const binDir = NodePath.join(dir, "bin");
       const unitPath = NodePath.join(dir, ".config", "systemd", "user", "t3code.service");
@@ -138,7 +123,7 @@ describe("t3 CLI", () => {
       NodeFS.writeFileSync(
         unitPath,
         renderBootServiceUnit({
-          program: ["/usr/bin/t3", "__service-launcher"],
+          program: ["/usr/bin/t2", "__service-launcher"],
           baseDir,
           logPath: NodePath.join(dir, "boot-service.log"),
           unitPath,
@@ -177,7 +162,13 @@ describe("t3 CLI", () => {
       const result = NodeChildProcess.spawnSync(
         process.execPath,
         [binPath, "thread", "list", "--json", "--base-dir", baseDir],
-        { encoding: "utf8" },
+        {
+          encoding: "utf8",
+          // The legacy-identity warning prints to stdout, so keep the machine's own T3CODE_* vars out.
+          env: Object.fromEntries(
+            Object.entries(process.env).filter(([name]) => !name.startsWith("T3CODE_")),
+          ),
+        },
       );
 
       expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(1);

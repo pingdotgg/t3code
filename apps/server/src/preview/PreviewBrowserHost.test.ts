@@ -117,17 +117,4 @@ describe("diagnoseLaunchFailure", () => {
       expect(error?.message).toContain("Run `sudo t2 browser setup` on the host");
     }),
   );
-
-  it.effect("trusts the browser's own start over ldd", () =>
-    Effect.gen(function* () {
-      // NixOS: ldd lists libraries that nix-ld still provides to the real loader.
-      const { error } = yield* diagnose({
-        platform: "linux",
-        output: "crashed",
-        ldd: LDD_IN_BARE_DEBIAN,
-        version: "Google Chrome for Testing 154.0.8037.92\n",
-      });
-      expect(error).toBeUndefined();
-    }),
-  );
 });

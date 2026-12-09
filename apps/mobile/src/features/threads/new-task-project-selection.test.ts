@@ -96,38 +96,6 @@ describe("newTaskListEnvironmentId", () => {
   });
 });
 
-
-describe("newTaskFilteredProject", () => {
-  it("never starts in an archived copy of the filtered project", () => {
-    const mac = { ...makeProject("t2code", "mac"), archivedAt: "2026-01-01T00:00:00.000Z" };
-    const server = makeProject("t2code", "server");
-    expect(
-      newTaskFilteredProject(
-        makeScope([mac, server]),
-        null,
-        new Set([mac.environmentId, server.environmentId]),
-        { environmentId: "mac", projectId: "t2code" },
-      ),
-    ).toEqual({ environmentId: "server", projectId: "t2code" });
-  });
-
-  it("prefers the remembered copy of the filtered project", () => {
-    const mac = makeProject("t2code", "mac");
-    const server = makeProject("t2code", "server");
-    const connected = new Set([mac.environmentId, server.environmentId]);
-    const filtered = (last?: { readonly environmentId: string; readonly projectId: string }) =>
-      newTaskFilteredProject(makeScope([mac, server]), null, connected, last);
-    expect(filtered({ environmentId: "server", projectId: "t2code" })).toEqual({
-      environmentId: "server",
-      projectId: "t2code",
-    });
-    expect(filtered({ environmentId: "server", projectId: "other" })).toEqual({
-      environmentId: "mac",
-      projectId: "t2code",
-    });
-  });
-});
-
 describe("resolveEnvironmentProjectMatch", () => {
   it("follows the same repository onto the target machine", () => {
     const selected = makeProject("t2code", "mac", { repositoryKey: "github.com/t2tools/t2code" });

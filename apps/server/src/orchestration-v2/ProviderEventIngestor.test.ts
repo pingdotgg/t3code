@@ -5,13 +5,9 @@ import { MessageId, NodeId, PlanId, ProjectId, ProviderSessionId, RunId, ThreadI
 import { OrchestrationV2DomainEventJson, type OrchestrationV2ConversationMessage, type OrchestrationV2ExecutionNode, type OrchestrationV2PlanArtifact, type OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
-import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
-import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -21,7 +17,6 @@ import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
-import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 
 const threadId = ThreadId.make("thread:ingest-plan");

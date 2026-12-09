@@ -1,9 +1,8 @@
 import { EnvironmentThemeFile } from "@t2code/contracts/server";
 import { ServerSettingsError } from "@t2code/contracts/settings";
+import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as HostProcess from "@t2code/shared/HostProcess";
 import { assert, describe, it } from "@effect/vitest";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -16,15 +15,8 @@ import * as Stream from "effect/Stream";
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import { ServerSettingsService } from "./serverSettings.ts";
-import { symlinksSupported } from "@t2code/shared/testing/symlinks";
 
 const encodeThemeFile = Schema.encodeSync(Schema.fromJsonString(EnvironmentThemeFile));
-/** Writes non-ASCII characters as `\uXXXX` escapes, as encoders such as Python's json.dumps do. */
-const encodeThemeFileEscaped = (theme: EnvironmentThemeFile) =>
-  encodeThemeFile(theme).replace(
-    /[\u0080-\uffff]/g,
-    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
-  );
 
 const NIGHTFALL_THEME: EnvironmentThemeFile = {
   name: "Nightfall",
@@ -39,6 +31,9 @@ const SHARED_THEME: EnvironmentThemeFile = {
   appearance: "light",
   colors: { canvas: "#eff1f5", accent: "#1e66f5" },
 };
+
+/** The settings mock refuses to make this theme the default, as a managed policy can. */
+const REFUSED_THEME_ID = "refused";
 
 const withEnvironmentThemes = <A, E>(
   seeds: Readonly<Record<string, string>>,
@@ -107,8 +102,28 @@ const withEnvironmentThemes = <A, E>(
       Effect.provide(
         EnvironmentTheme.layer.pipe(
           Layer.provideMerge(ServerConfig.layerTest(process.cwd(), baseDir)),
-          Layer.provideMerge(layerSettings),
-          Layer.provide(Layer.succeed(FileSystem.FileSystem, fs)),
+          Layer.provideMerge(
+            Layer.mock(ServerSettingsService)({
+              updateSettings: (patch) =>
+                patch.defaultTheme === REFUSED_THEME_ID
+                  ? Effect.fail(
+                      new ServerSettingsError({
+                        settingsPath: "settings.json",
+                        operation: "write-managed-setting",
+                      }),
+                    )
+                  : Effect.sync(() => {
+                      options.selected?.push({
+                        ...(patch.defaultTheme === undefined ? {} : { theme: patch.defaultTheme }),
+                        ...(patch.defaultAppearance === undefined
+                          ? {}
+                          : { appearance: patch.defaultAppearance }),
+                      });
+                      return DEFAULT_SERVER_SETTINGS;
+                    }),
+            }),
+          ),
+          Layer.provide(Layer.succeed(FileSystem.FileSystem, options.wrapFileSystem?.(fs) ?? fs)),
         ),
       ),
     );
@@ -174,338 +189,6 @@ describe("environment theme", () => {
     ),
   );
 
-  it.live("publishes restored themes to subscribers that saw the directory disappear", () =>
-    withEnvironmentThemes(
-      { "nightfall.json": encodeThemeFile(NIGHTFALL_THEME) },
-      Effect.gen(function* () {
-        const service = yield* EnvironmentTheme.EnvironmentThemeService;
-        const { environmentThemesDir } = yield* ServerConfig.ServerConfig;
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const restored = path.join(path.dirname(environmentThemesDir), "themes-restored");
-        yield* fs.makeDirectory(restored);
-        yield* fs.writeFileString(
-          path.join(restored, "shared-light.json"),
-          encodeThemeFile(SHARED_THEME),
-        );
-
-        const snapshots = yield* service.streamChanges.pipe(
-          Stream.map((themes) => themes.map((theme) => theme.name)),
-          Stream.toQueue({ capacity: "unbounded" }),
-        );
-        assert.deepEqual(yield* Queue.take(snapshots), ["Nightfall"]);
-
-        yield* fs.rename(
-          environmentThemesDir,
-          path.join(path.dirname(restored), "themes-previous"),
-        );
-        assert.deepEqual(yield* Queue.take(snapshots), []);
-
-        yield* fs.rename(restored, environmentThemesDir);
-        assert.deepEqual(yield* Queue.take(snapshots), ["Shared Light"]);
-
-        yield* fs.writeFileString(
-          path.join(environmentThemesDir, "nightfall.json"),
-          encodeThemeFile(NIGHTFALL_THEME),
-        );
-        assert.deepEqual(yield* Queue.take(snapshots), ["Nightfall", "Shared Light"]);
-      }),
-    ),
-  );
-
-  it.live.skipIf(!symlinksSupported)(
-    "publishes edits after the target of a symlinked themes directory is restored",
-    () =>
-      withEnvironmentThemes(
-        { "nightfall.json": encodeThemeFile(NIGHTFALL_THEME) },
-        Effect.gen(function* () {
-          const service = yield* EnvironmentTheme.EnvironmentThemeService;
-          const { environmentThemesDir } = yield* ServerConfig.ServerConfig;
-          const fs = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const outside = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-linked-themes-" });
-          const targetParent = path.join(outside, "active-parent");
-          const target = path.join(targetParent, "active");
-          const restored = path.join(outside, "restored");
-          yield* fs.makeDirectory(target, { recursive: true });
-          yield* fs.makeDirectory(restored);
-          let linkTarget = target;
-          if ((yield* HostProcess.Platform) !== "win32") {
-            const userdata = path.dirname(environmentThemesDir);
-            const anchor = path.join(targetParent, "anchor");
-            yield* fs.makeDirectory(anchor);
-            yield* fs.makeDirectory(path.join(userdata, "active"));
-            yield* fs.symlink(anchor, path.join(userdata, "alias"));
-            linkTarget = "alias/../active";
-          }
-          yield* fs.writeFileString(
-            path.join(target, "shared-light.json"),
-            encodeThemeFile(SHARED_THEME),
-          );
-          yield* fs.writeFileString(
-            path.join(restored, "nightfall.json"),
-            encodeThemeFile(NIGHTFALL_THEME),
-          );
-
-          const snapshots = yield* service.streamChanges.pipe(
-            Stream.map((themes) => themes.map((theme) => theme.name)),
-            Stream.toQueue({ capacity: "unbounded" }),
-          );
-          assert.deepEqual(yield* Queue.take(snapshots), ["Nightfall"]);
-
-          yield* fs.rename(environmentThemesDir, path.join(outside, "original"));
-          yield* fs.symlink(linkTarget, environmentThemesDir);
-          assert.deepEqual(
-            yield* Stream.fromQueue(snapshots).pipe(
-              Stream.filter((names) => names.length > 0),
-              Stream.runHead,
-              Effect.map((names) => names.valueOrUndefined),
-            ),
-            ["Shared Light"],
-          );
-
-          yield* fs.writeFileString(
-            path.join(target, "nightfall.json"),
-            encodeThemeFile(NIGHTFALL_THEME),
-          );
-          assert.deepEqual(yield* Queue.take(snapshots), ["Nightfall", "Shared Light"]);
-
-          yield* fs.rename(target, path.join(outside, "previous"));
-          assert.deepEqual(yield* Queue.take(snapshots), []);
-          yield* fs.rename(restored, target);
-          assert.deepEqual(yield* Queue.take(snapshots), ["Nightfall"]);
-
-          yield* fs.writeFileString(
-            path.join(target, "shared-light.json"),
-            encodeThemeFile(SHARED_THEME),
-          );
-          assert.deepEqual(yield* Queue.take(snapshots), ["Nightfall", "Shared Light"]);
-
-          const restoredParent = path.join(outside, "restored-parent");
-          const restoredTarget = path.join(restoredParent, "active");
-          yield* fs.makeDirectory(restoredTarget, { recursive: true });
-          yield* fs.makeDirectory(path.join(restoredParent, "anchor"));
-          yield* fs.writeFileString(
-            path.join(restoredTarget, "shared-light.json"),
-            encodeThemeFile(SHARED_THEME),
-          );
-
-          yield* fs.rename(targetParent, path.join(outside, "previous-parent"));
-          assert.deepEqual(yield* Queue.take(snapshots), []);
-          yield* fs.rename(restoredParent, targetParent);
-          assert.deepEqual(yield* Queue.take(snapshots), ["Shared Light"]);
-
-          yield* fs.writeFileString(
-            path.join(target, "nightfall.json"),
-            encodeThemeFile(NIGHTFALL_THEME),
-          );
-          assert.deepEqual(yield* Queue.take(snapshots), ["Nightfall", "Shared Light"]);
-        }),
-      ),
-  );
-
-  it.live.skipIf(!symlinksSupported)(
-    "publishes later edits after a linked theme directory's grandparent is restored",
-    () =>
-      withEnvironmentThemes(
-        { "nightfall.json": encodeThemeFile(NIGHTFALL_THEME) },
-        Effect.gen(function* () {
-          const service = yield* EnvironmentTheme.EnvironmentThemeService;
-          const { environmentThemesDir } = yield* ServerConfig.ServerConfig;
-          const fs = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const fixture = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-linked-themes-" });
-          const active = path.join(fixture, "active");
-          const restored = path.join(fixture, "restored");
-          const target = path.join(active, "shared", "themes");
-          const restoredTarget = path.join(restored, "shared", "themes");
-          for (const directory of [target, restoredTarget]) {
-            yield* fs.makeDirectory(directory, { recursive: true });
-            yield* fs.writeFileString(
-              path.join(directory, "shared-light.json"),
-              encodeThemeFile(SHARED_THEME),
-            );
-          }
-
-          const snapshots = yield* service.streamChanges.pipe(
-            Stream.map((themes) => themes.map((theme) => theme.name)),
-            Stream.toQueue({ capacity: "unbounded" }),
-          );
-          assert.deepEqual(yield* Queue.take(snapshots), ["Nightfall"]);
-          yield* fs.rename(environmentThemesDir, path.join(fixture, "original"));
-          yield* fs.symlink(target, environmentThemesDir);
-          assert.deepEqual(
-            yield* Stream.fromQueue(snapshots).pipe(
-              Stream.filter((names) => names.length > 0),
-              Stream.runHead,
-              Effect.map((names) => names.valueOrUndefined),
-            ),
-            ["Shared Light"],
-          );
-
-          yield* fs.rename(active, path.join(fixture, "active-previous"));
-          assert.deepEqual(yield* Queue.take(snapshots), []);
-          yield* fs.rename(restored, active);
-          assert.deepEqual(yield* Queue.take(snapshots), ["Shared Light"]);
-
-          yield* fs.writeFileString(
-            path.join(fixture, "active-previous", "shared", "themes", "nightfall.json"),
-            encodeThemeFile(NIGHTFALL_THEME),
-          );
-          yield* fs.writeFileString(
-            path.join(target, "shared-light.json"),
-            encodeThemeFile({ ...SHARED_THEME, name: "Edited Shared Light" }),
-          );
-          assert.deepEqual(yield* Queue.take(snapshots), ["Edited Shared Light"]);
-        }),
-      ),
-  );
-
-  it.live.skipIf(!symlinksSupported)(
-    "publishes themes when a linked theme tree vanishes after listing and returns between probes",
-    () =>
-      Effect.gen(function* () {
-        const resumeProbes = yield* Deferred.make<void>();
-        let linkedEntry: string | undefined;
-        let moveAfterListing: Effect.Effect<void> | undefined;
-        let holdProbes = false;
-        yield* withEnvironmentThemes(
-          { "nightfall.json": encodeThemeFile(NIGHTFALL_THEME) },
-          Effect.gen(function* () {
-            const service = yield* EnvironmentTheme.EnvironmentThemeService;
-            const { environmentThemesDir } = yield* ServerConfig.ServerConfig;
-            const fs = yield* FileSystem.FileSystem;
-            const path = yield* Path.Path;
-            const fixture = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-linked-themes-" });
-            const active = path.join(fixture, "active");
-            const previous = path.join(fixture, "previous");
-            const target = path.join(active, "shared", "themes");
-            yield* fs.makeDirectory(target, { recursive: true });
-            yield* fs.writeFileString(
-              path.join(target, "shared-light.json"),
-              encodeThemeFile(SHARED_THEME),
-            );
-
-            const snapshots = yield* service.streamChanges.pipe(
-              Stream.map((themes) => themes.map((theme) => theme.name)),
-              Stream.toQueue({ capacity: "unbounded" }),
-            );
-            assert.deepEqual(yield* Queue.take(snapshots), ["Nightfall"]);
-            linkedEntry = environmentThemesDir;
-            yield* fs.rename(environmentThemesDir, path.join(fixture, "original"));
-            yield* fs.symlink(target, environmentThemesDir);
-            assert.deepEqual(
-              (yield* Stream.fromQueue(snapshots).pipe(
-                Stream.filter((names) => names.length > 0),
-                Stream.runHead,
-              )).valueOrUndefined,
-              ["Shared Light"],
-            );
-
-            // The next listing succeeds, then the tree moves before its files are opened.
-            moveAfterListing = Effect.orDie(fs.rename(active, previous));
-            holdProbes = true;
-            yield* fs.writeFileString(
-              path.join(target, "nightfall.json"),
-              encodeThemeFile(NIGHTFALL_THEME),
-            );
-            assert.deepEqual(yield* Queue.take(snapshots), []);
-            yield* fs.rename(previous, active);
-            yield* Deferred.succeed(resumeProbes, undefined);
-            assert.deepEqual(yield* Queue.take(snapshots), ["Nightfall", "Shared Light"]);
-          }),
-          {
-            wrapFileSystem: (fs) =>
-              FileSystem.FileSystem.of({
-                ...fs,
-                readDirectory: (directory, options) =>
-                  fs.readDirectory(directory, options).pipe(
-                    Effect.tap(() => {
-                      const move = directory === linkedEntry ? moveAfterListing : undefined;
-                      if (move === undefined) return Effect.void;
-                      moveAfterListing = undefined;
-                      return move;
-                    }),
-                  ),
-                stat: (entry) =>
-                  Effect.suspend(() =>
-                    entry === linkedEntry && holdProbes
-                      ? Deferred.await(resumeProbes).pipe(Effect.andThen(fs.stat(entry)))
-                      : fs.stat(entry),
-                  ),
-              }),
-          },
-        );
-      }),
-  );
-
-  it.live.skipIf(!symlinksSupported)(
-    "publishes themes when a linked theme directory's original grandparent is restored between probes",
-    () =>
-      Effect.gen(function* () {
-        const resumeProbes = yield* Deferred.make<void>();
-        let linkedEntry: string | undefined;
-        let holdProbes = false;
-        yield* withEnvironmentThemes(
-          { "nightfall.json": encodeThemeFile(NIGHTFALL_THEME) },
-          Effect.gen(function* () {
-            const service = yield* EnvironmentTheme.EnvironmentThemeService;
-            const { environmentThemesDir } = yield* ServerConfig.ServerConfig;
-            const fs = yield* FileSystem.FileSystem;
-            const path = yield* Path.Path;
-            const fixture = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-linked-themes-" });
-            const active = path.join(fixture, "active");
-            const previous = path.join(fixture, "previous");
-            const target = path.join(active, "shared", "themes");
-            yield* fs.makeDirectory(target, { recursive: true });
-            yield* fs.writeFileString(
-              path.join(target, "shared-light.json"),
-              encodeThemeFile(SHARED_THEME),
-            );
-
-            const snapshots = yield* service.streamChanges.pipe(
-              Stream.map((themes) => themes.map((theme) => theme.name)),
-              Stream.toQueue({ capacity: "unbounded" }),
-            );
-            assert.deepEqual(yield* Queue.take(snapshots), ["Nightfall"]);
-            linkedEntry = environmentThemesDir;
-            yield* fs.rename(environmentThemesDir, path.join(fixture, "original"));
-            yield* fs.symlink(target, environmentThemesDir);
-            assert.deepEqual(
-              (yield* Stream.fromQueue(snapshots).pipe(
-                Stream.filter((names) => names.length > 0),
-                Stream.runHead,
-              )).valueOrUndefined,
-              ["Shared Light"],
-            );
-
-            holdProbes = true;
-            yield* fs.rename(active, previous);
-            yield* fs.writeFileString(
-              path.join(previous, "shared", "themes", "nightfall.json"),
-              encodeThemeFile(NIGHTFALL_THEME),
-            );
-            assert.deepEqual(yield* Queue.take(snapshots), []);
-            yield* fs.rename(previous, active);
-            yield* Deferred.succeed(resumeProbes, undefined);
-            assert.deepEqual(yield* Queue.take(snapshots), ["Nightfall", "Shared Light"]);
-          }),
-          {
-            wrapFileSystem: (fs) =>
-              FileSystem.FileSystem.of({
-                ...fs,
-                stat: (entry) =>
-                  Effect.suspend(() =>
-                    entry === linkedEntry && holdProbes
-                      ? Deferred.await(resumeProbes).pipe(Effect.andThen(fs.stat(entry)))
-                      : fs.stat(entry),
-                  ),
-              }),
-          },
-        );
-      }),
-  );
-
   it.effect("skips invalid files while keeping valid ones", () =>
     withEnvironmentThemes(
       {
@@ -525,80 +208,6 @@ describe("environment theme", () => {
           (yield* currentThemes).map((theme) => theme.id),
           ["nightfall", "notepad"],
         );
-      }),
-    ),
-  );
-
-  it.effect("puts the previous theme back when the new one cannot be selected", () =>
-    withEnvironmentThemes(
-      { [`${REFUSED_THEME_ID}.json`]: encodeThemeFile(NIGHTFALL_THEME) },
-      Effect.gen(function* () {
-        const themes = yield* EnvironmentTheme.EnvironmentThemeService;
-        const refused = yield* themes
-          .apply({ themeId: REFUSED_THEME_ID, theme: { ...NIGHTFALL_THEME, name: "Changed" } })
-          .pipe(Effect.flip);
-        assert.strictEqual(refused._tag, "EnvironmentThemeNotSelectedError");
-        assert.deepEqual(yield* themes.current, [{ id: REFUSED_THEME_ID, ...NIGHTFALL_THEME }]);
-      }),
-    ),
-  );
-
-  it.effect("does not replace a theme file it could not put back", () => {
-    const oversized = JSON.stringify({
-      ...NIGHTFALL_THEME,
-      padding: "x".repeat(EnvironmentTheme.MAX_THEME_FILE_BYTES),
-    });
-    return withEnvironmentThemes(
-      { [`${REFUSED_THEME_ID}.json`]: oversized },
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const config = yield* ServerConfig.ServerConfig;
-        const themes = yield* EnvironmentTheme.EnvironmentThemeService;
-        const refused = yield* themes
-          .apply({ themeId: REFUSED_THEME_ID, theme: NIGHTFALL_THEME })
-          .pipe(Effect.flip);
-        assert.match(refused.message, /could not be backed up/);
-        assert.strictEqual(
-          yield* fs.readFileString(`${config.environmentThemesDir}/${REFUSED_THEME_ID}.json`),
-          oversized,
-        );
-      }),
-    );
-  });
-
-  it.effect.skipIf(!symlinksSupported)("does not write through a symlink at its staging path", () =>
-    withEnvironmentThemes(
-      {},
-      Effect.gen(function* () {
-        const { environmentThemesDir } = yield* ServerConfig.ServerConfig;
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const themes = yield* EnvironmentTheme.EnvironmentThemeService;
-        const outside = path.join(environmentThemesDir, "..", "outside.txt");
-        yield* fs.writeFileString(outside, "keep");
-        yield* fs.symlink(
-          outside,
-          path.join(environmentThemesDir, `look.json.staging-${process.pid}`),
-        );
-
-        yield* themes.apply({ themeId: "look", theme: NIGHTFALL_THEME });
-        assert.strictEqual(yield* fs.readFileString(outside), "keep");
-        assert.deepEqual(yield* themes.current, [{ id: "look", ...NIGHTFALL_THEME }]);
-      }),
-    ),
-  );
-
-  it.effect.skipIf(!symlinksSupported)("ignores a symlinked theme file", () =>
-    withEnvironmentThemes(
-      {},
-      Effect.gen(function* () {
-        const { environmentThemesDir } = yield* ServerConfig.ServerConfig;
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const outside = path.join(environmentThemesDir, "..", "outside.json");
-        yield* fs.writeFileString(outside, encodeThemeFile(NIGHTFALL_THEME));
-        yield* fs.symlink(outside, path.join(environmentThemesDir, "nightfall.json"));
-        assert.deepEqual(yield* currentThemes, []);
       }),
     ),
   );

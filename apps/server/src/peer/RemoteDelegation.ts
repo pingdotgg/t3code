@@ -348,7 +348,7 @@ const make = Effect.gen(function* () {
       const task = taskPrompt(input);
       const title = input.title ?? parent.thread.title;
       const launched = yield* forwarding
-        .call(scope, ProjectToolkit.tools.t3_thread_launch, target.environmentId, {
+        .call(scope, ProjectToolkit.tools.t2_thread_launch, target.environmentId, {
           projectId,
           title,
           modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
@@ -379,7 +379,7 @@ const make = Effect.gen(function* () {
               new OrchestratorMcpFailure({
                 code: "invalid_request",
                 message:
-                  'This linked environment does not yet support isolation "worktree" on delegate_task. Update the peer, omit isolation, or use t3_thread_launch with environmentId and an explicit workspaceStrategy.baseRef.',
+                  'This linked environment does not yet support isolation "worktree" on delegate_task. Update the peer, omit isolation, or use t2_thread_launch with environmentId and an explicit workspaceStrategy.baseRef.',
               }),
           ),
         );

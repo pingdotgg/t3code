@@ -8,13 +8,13 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
+import * as RelayDb from "../db.ts";
+import { relayEnvironmentLinks } from "../persistence/schema.ts";
+import * as EnvironmentLinks from "./EnvironmentLinks.ts";
 import * as DateTime from "effect/DateTime";
 import * as TestClock from "effect/testing/TestClock";
-
-import * as RelayDb from "../db.ts";
 import { makePgliteRelayDb } from "../persistence/pgliteTestDb.ts";
-import { relayEnvironmentLinks, relayManagedEndpointAllocations } from "../persistence/schema.ts";
-import * as EnvironmentLinks from "./EnvironmentLinks.ts";
+import { relayManagedEndpointAllocations } from "../persistence/schema.ts";
 
 describe("EnvironmentLinks", () => {
   it.effect("updates only the active link with matching environment credentials", () => {
@@ -362,6 +362,7 @@ describe("EnvironmentLinks", () => {
       ),
     );
   });
+
   it.effect(
     "prunes links revoked over 30 days ago unless their tunnel teardown is still owed",
     () =>

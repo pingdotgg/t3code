@@ -1595,7 +1595,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
             problem: `No run ${filter.before} to list after.`,
           });
         }
-        // One ordered list, so a page ends where the next begins. As in `t3 workflow list`, a
+        // One ordered list, so a page ends where the next begins. As in `t2 workflow list`, a
         // skipped run no other run invoked is listed only when asked for by status.
         const rows = yield* store.runsWhere({
           status: filter.status,

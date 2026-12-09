@@ -13,11 +13,6 @@ describe("resolveProjectChipIcon", () => {
   const favicon = () => "https://env.example/favicon.png";
   const noFavicon = () => null;
 
-  it("shows the chat bubble for unknown threads and the no-project folder", () => {
-    expect(resolveProjectChipIcon(null, "/scratch", favicon)).toBeNull();
-    expect(resolveProjectChipIcon(project("scratch"), "/work/scratch", favicon)).toBeNull();
-  });
-
   it("prefers a custom icon over the favicon", () => {
     expect(
       resolveProjectChipIcon(

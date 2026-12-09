@@ -1,20 +1,23 @@
 import { useAtomMount, useAtomSubscribe, useAtomValue } from "@effect/atom-react";
-import { type AssetUrlState, assetUrlStateFromResult, createAssetEnvironmentAtoms, createProjectFaviconUrlAtomFamily, type OpenAssetUrl, retainLoadedAssetUrl } from "@t2code/client-runtime/state/assets";
+import { type AssetUrlState, assetUrlStateFromResult, createAssetEnvironmentAtoms, createProjectFaviconUrlAtomFamily, type OpenAssetUrl, retainLoadedAssetUrl, isAssetUrlRefused, retainShownAssetUrl, type ShownAssetUrl } from "@t2code/client-runtime/state/assets";
+import type { EnvironmentConnectionPhase } from "@t2code/client-runtime/connection";
 import { executeAtomQuery } from "@t2code/client-runtime/state/runtime";
 import type { AssetResource } from "@t2code/contracts/assets";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import { useState } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
-import { environmentCatalog } from "./environments.ts";
+import { environmentCatalog, environmentPresentations } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession } from "./server.ts";
 
 export type { AssetUrlState };
 
 const IDLE_RESULT_ATOM = Atom.make(AsyncResult.initial());
+const NO_CONNECTION_PHASE_ATOM = Atom.make<EnvironmentConnectionPhase | undefined>(undefined);
 const NONE_CONNECTION_ATOM = Atom.make(Option.none<{ readonly httpBaseUrl: string }>());
 
 /** Signed URLs for a host's files and message attachments, as apps/mobile mints them. */
@@ -25,11 +28,7 @@ export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({
   runtime: connectionAtomRuntime,
 });
 
-/** A signed URL for `resource` on the environment, with what the server knows of the file. */
-export function useAssetUrlState(
-  environmentId: EnvironmentId | null,
-  resource: AssetResource | null,
-): AssetUrlState {
+function useAssetUrlQuery(environmentId: EnvironmentId | null, resource: AssetResource | null) {
   const result = useAtomValue(
     environmentId !== null && resource !== null
       ? assetEnvironment.createUrl({ environmentId, input: { resource } })

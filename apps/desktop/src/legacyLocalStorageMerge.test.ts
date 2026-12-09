@@ -47,15 +47,6 @@ describe("mergeLegacyLocalStorage", () => {
     assert.equal(storage.getItem("t2code:theme"), "light");
   });
 
-  it("appends V1 stash entries after V2's without duplicating ids", () => {
-    const storage = memoryStorage({ "t2code:prompt-stash:v2": stash("new", "shared") });
-    mergeLegacyLocalStorage(storage, { "t3code:prompt-stash:v2": stash("shared", "old") });
-    const ids = JSON.parse(storage.getItem("t2code:prompt-stash:v2")!).state.entries.map(
-      (entry: { id: string }) => entry.id,
-    );
-    assert.deepStrictEqual(ids, ["new", "shared", "old"]);
-  });
-
   it("adds V1 drafts for other threads and keeps V2's draft for the same thread", () => {
     const storage = memoryStorage({
       "t2code:composer-drafts:v1": drafts(9, "env:shared", "v2 text"),

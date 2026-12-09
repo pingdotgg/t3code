@@ -667,7 +667,7 @@ function UsageRows({
           >
             <ProviderIcon provider={provider === "claude" ? "claudeAgent" : provider} size={20} />
             <View className="min-w-0 flex-1 gap-0.5">
-              <Text className="text-base font-t3-medium text-foreground" numberOfLines={2}>
+              <Text className="text-base font-t2-medium text-foreground" numberOfLines={2}>
                 {name}
               </Text>
               <View className="flex-row items-center gap-1.5">
@@ -683,7 +683,7 @@ function UsageRows({
               </View>
             </View>
             <View className="max-w-[46%] items-end gap-0.5">
-              <Text className="text-base font-t3-medium tabular-nums text-foreground">
+              <Text className="text-base font-t2-medium tabular-nums text-foreground">
                 {cost ? amount : tokens}
               </Text>
               <Text className="text-sm tabular-nums text-foreground-muted">

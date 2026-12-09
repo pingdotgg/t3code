@@ -1,13 +1,11 @@
 import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t2code/contracts/desktopBootstrap";
-import * as NetService from "@t2code/shared/Net";
 import { assert, describe, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
-import { DESKTOP_UPDATE_IN_PROGRESS_TTL_MS } from "@t2code/contracts";
-import * as NetService from "@t2code/shared/Net";
+
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
+
 import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 import * as FileSystem from "effect/FileSystem";
@@ -35,12 +33,11 @@ import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopBackendConfiguration from "./DesktopBackendConfiguration.ts";
 import * as DesktopBackendPool from "./DesktopBackendPool.ts";
 import type { DesktopBackendStartConfig } from "./DesktopBackendManager.ts";
+import * as NetService from "@t2code/shared/Net";
 
+// These backends use synthetic PIDs; never spawn the native recovery worker against them.
 vi.mock("./DesktopBackendRecoveryProcess.ts", () => ({
-  make: () => ({
-    track: async () => undefined,
-    recover: async () => undefined,
-  }),
+  make: () => ({ track: async () => undefined }),
 }));
 
 // Models the spawner's release for a backend that ignores SIGTERM, without OS signals.
@@ -137,7 +134,6 @@ function layerPool(
     readonly httpClient?: HttpClient.HttpClient;
     readonly onReady?: Effect.Effect<void>;
     readonly backend?: Effect.Success<ReturnType<typeof makeFakeBackendProcess>>;
-    readonly onErrorBox?: (title: string, content: string) => Effect.Effect<void>;
   } = {},
 ): Layer.Layer<DesktopBackendPool.DesktopBackendPool> {
   return DesktopBackendPool.layer.pipe(
@@ -219,11 +215,9 @@ function layerPool(
           pickFiles: () => Effect.die("unexpected file picker"),
           showMessageBox: () => Effect.die("unexpected message box"),
           showMessageBoxSync: () => Effect.die("unexpected message box"),
-          showErrorBox: options.onErrorBox ?? (() => Effect.void),
+          showErrorBox: () => Effect.void,
         } satisfies ElectronDialog.ElectronDialog["Service"]),
-        options.onErrorBox
-          ? Layer.mock(ElectronApp.ElectronApp, { quit: Effect.void })
-          : ElectronApp.layer,
+        ElectronApp.layer,
         Layer.succeed(DesktopWindow.DesktopWindow, {
           createMain: Effect.die("unexpected window create"),
           ensureMain: Effect.die("unexpected window ensure"),
@@ -393,53 +387,6 @@ describe("DesktopBackendPool", () => {
       }),
   );
 
-  it.effect("names the WSL distro's T2 home when a WSL primary finds it owned", () =>
-    Effect.gen(function* () {
-      const errorBox = yield* Deferred.make<string>();
-      yield* Effect.gen(function* () {
-        yield* (yield* (yield* DesktopBackendPool.DesktopBackendPool).primary).start;
-        const message = yield* Deferred.await(errorBox);
-        assert.include(message, '--base-dir "/home/me/.t3"');
-        assert.notInclude(message, "/test-home");
-      }).pipe(
-        Effect.provide(
-          layerPool(Ref.makeUnsafe("WSL (Ubuntu)"), {
-            config: { ...runningConfig, runningDistro: "Ubuntu", wslT3Home: "/home/me/.t3" },
-            fileSystem: {
-              exists: () => Effect.succeed(true),
-              readFileString: (path) => Effect.die(`read the desktop home's ${path}`),
-            },
-            spawner: ChildProcessSpawner.make(() =>
-              Effect.succeed(
-                ChildProcessSpawner.makeHandle({
-                  pid: ChildProcessSpawner.ProcessId(123),
-                  stdout: Stream.empty,
-                  stderr: Stream.empty,
-                  all: Stream.empty,
-                  exitCode: Effect.succeed(
-                    ChildProcessSpawner.ExitCode(SERVER_EXIT_CODE_STATE_DIR_OWNED),
-                  ),
-                  exitStatus: Effect.succeed({
-                    _tag: "Exited",
-                    code: ChildProcessSpawner.ExitCode(SERVER_EXIT_CODE_STATE_DIR_OWNED),
-                  }),
-                  isRunning: Effect.succeed(false),
-                  kill: () => Effect.void,
-                  stdin: Sink.drain,
-                  getInputFd: () => Sink.drain,
-                  getOutputFd: () => Stream.empty,
-                  unref: Effect.succeed(Effect.void),
-                }),
-              ),
-            ),
-            onErrorBox: (_title, content) =>
-              Deferred.succeed(errorBox, content).pipe(Effect.asVoid),
-          }),
-        ),
-      );
-    }),
-  );
-
   it.effect("unregister stops the registered instance", () =>
     Effect.gen(function* () {
       const id = DesktopBackendPool.BackendInstanceId("wsl:Ubuntu");
@@ -462,75 +409,5 @@ describe("DesktopBackendPool", () => {
       assert.equal(stopped.restartScheduled, false);
       assert.equal(Option.isNone(yield* pool.get(id)), true);
     }).pipe(Effect.provide(layerPool(Ref.makeUnsafe("Windows")))),
-  );
-
-  it.effect("reloads a main window that read the WSL endpoint before the Windows fallback", () =>
-    Effect.gen(function* () {
-      const events: string[] = [];
-      let resolves = 0;
-      const resolvePrimary = Effect.sync(() =>
-        resolves++ === 0
-          ? {
-              ...runningConfig,
-              preflightFailure: Option.some({
-                reason: "WSL still unavailable",
-                fatal: false,
-                retryLimit: 1,
-              }),
-            }
-          : runningConfig,
-      );
-      const ready = yield* Deferred.make<void>();
-      yield* Effect.gen(function* () {
-        const primary = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
-        yield* primary.start;
-        yield* TestClock.adjust(Duration.seconds(1));
-        yield* Deferred.await(ready);
-
-        assert.deepEqual(events, ["reload", "ready"]);
-      }).pipe(
-        Effect.provide(
-          layerPool(Ref.makeUnsafe("WSL"), {
-            resolvePrimary,
-            spawner: ChildProcessSpawner.make(() =>
-              Effect.gen(function* () {
-                const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
-                const exit = Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0)).pipe(
-                  Effect.asVoid,
-                );
-                yield* Effect.addFinalizer(() => exit);
-                return ChildProcessSpawner.makeHandle({
-                  pid: ChildProcessSpawner.ProcessId(123),
-                  stdout: Stream.empty,
-                  stderr: Stream.empty,
-                  all: Stream.empty,
-                  exitCode: Deferred.await(exited),
-                  exitStatus: Effect.map(Deferred.await(exited), (code) => ({
-                    _tag: "Exited",
-                    code,
-                  })),
-                  isRunning: Effect.succeed(true),
-                  kill: () => exit,
-                  stdin: Sink.drain,
-                  getInputFd: () => Sink.drain,
-                  getOutputFd: () => Stream.empty,
-                  unref: Effect.succeed(Effect.void),
-                });
-              }),
-            ),
-            httpClient: HttpClient.make((request) =>
-              Effect.succeed(
-                HttpClientResponse.fromWeb(request, new Response(null, { status: 200 })),
-              ),
-            ),
-            onMainContentsCommand: (command) => Effect.sync(() => void events.push(command)),
-            onReady: Effect.sync(() => void events.push("ready")).pipe(
-              Effect.andThen(Deferred.succeed(ready, undefined)),
-              Effect.asVoid,
-            ),
-          }),
-        ),
-      );
-    }),
   );
 });

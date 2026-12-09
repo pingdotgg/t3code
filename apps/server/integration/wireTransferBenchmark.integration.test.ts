@@ -83,6 +83,7 @@ import * as IssueTrackerConnections from "../src/issue/IssueTrackerConnections.t
 import * as Keybindings from "../src/keybindings.ts";
 import * as AgentMcpServers from "../src/mcp/AgentMcpServers.ts";
 import * as McpAppRequests from "../src/mcpApps/McpAppRequests.ts";
+import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
 import * as McpSignIn from "../src/mcpApps/McpSignIn.ts";
 import * as OtlpEndpointCheck from "../src/observability/OtlpEndpointCheck.ts";
 import * as CommandOutputHub from "../src/orchestration-v2/CommandOutputHub.ts";
@@ -1285,6 +1286,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(HostResources.HostResources)({ pressure: Stream.never }),
         Layer.mock(McpAppRequests.McpAppRequests)({}),
         Layer.mock(McpSignIn.McpSignIn)({}),
+        McpProviderSessions.layer,
         Layer.mock(ModelManifest.ModelManifest)({}),
         Layer.mock(OtlpEndpointCheck.OtlpEndpointCheck)({}),
         Layer.mock(PairingGrantStore.PairingGrantStore)({}),

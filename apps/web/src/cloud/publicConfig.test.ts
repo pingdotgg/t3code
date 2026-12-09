@@ -60,14 +60,6 @@ describe("hasCloudPublicConfig", () => {
         expect(hasCloudPublicConfig()).toBe(true);
       },
     );
-    it.each(["http://localhost:3772", "https://machine.example.ts.net"])(
-      "disables production auth on private browser origins: %s",
-      (origin) => {
-        vi.stubGlobal("window", { location: new URL(origin) });
-
-        expect(hasCloudPublicConfig()).toBe(false);
-      },
-    );
 
     it.each(["http://localhost:3772", "https://machine.example.ts.net"])(
       "disables production auth on private browser origins: %s",

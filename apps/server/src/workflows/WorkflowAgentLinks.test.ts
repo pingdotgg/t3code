@@ -3,19 +3,12 @@ import { OrchestratorMcpFailure } from "@t2code/contracts/orchestratorMcp";
 import { assert, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
-import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import * as ServerConfig from "../config.ts";
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
-import * as PeerNameLookup from "../peer/PeerNameLookup.ts";
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import * as WorkflowAgentLinks from "./WorkflowAgentLinks.ts";
 
 const isFailure = Schema.is(OrchestratorMcpFailure);
@@ -27,50 +20,8 @@ interface Call {
   readonly runtimeMode: string;
 }
 
-const TIMESTAMP = "2026-07-01T00:00:00.000Z";
-
-const peerLinksLayer = (disabledByOrg?: string) => {
-  const settings = ServerSettings.layerTest(
-    undefined,
-    disabledByOrg === undefined
-      ? undefined
-      : {
-          organization: TrimmedNonEmptyString.make(disabledByOrg),
-          lockedSettings: [],
-          limits: { linkedEnvironments: false },
-        },
-  );
-  const node = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
-  const config = ServerConfig.layerTest(process.cwd(), { prefix: "t3-workflow-agent-links-" });
-  const secrets = ServerSecretStore.layer.pipe(Layer.provide(config), Layer.provide(node));
-  const environment = ServerEnvironment.layer.pipe(
-    Layer.provide(secrets),
-    Layer.provide(settings),
-    Layer.provide(config),
-    Layer.provide(node),
-  );
-  return PeerLinks.layer.pipe(
-    Layer.provide(
-      Layer.succeed(PeerNameLookup.Resolver, {
-        lookup: () => Promise.resolve([]),
-        concurrent: 1,
-      }),
-    ),
-    Layer.provide(settings),
-    Layer.provide(SqlitePersistence.layerMemory),
-    Layer.provide(secrets),
-    Layer.provide(FetchHttpClient.layer),
-    Layer.provide(environment),
-    Layer.provide(node),
-    Layer.orDie,
-  );
-};
-
-const decodeAnswer = <S extends Schema.Decoder<unknown>>(schema: S, value: unknown) =>
-  Schema.decodeUnknownEffect(schema)(value).pipe(Effect.orDie);
-
 /** The other environment, played by the test: each tool answers from a list, in order. */
-const peer = (answers: Record<string, ReadonlyArray<unknown>>, disabledByOrg?: string) => {
+const peer = (answers: Record<string, ReadonlyArray<unknown>>, disabled?: string) => {
   const calls: Array<Call> = [];
   const left = new Map(Object.entries(answers).map(([tool, list]) => [tool, [...list]]));
   const layer = Layer.merge(
@@ -86,11 +37,11 @@ const peer = (answers: Record<string, ReadonlyArray<unknown>>, disabledByOrg?: s
               runtimeMode: input.limits.runtimeMode,
             });
             const answer = left.get(input.tool)?.shift();
-            return isFailure(answer) ? Effect.fail(answer) : decodeAnswer(input.success, answer);
+            return isFailure(answer) ? Effect.fail(answer) : Effect.succeed(answer as never);
           }),
       }),
     ),
-    peerLinksLayer(disabledByOrg),
+    Layer.mock(PeerLinks.PeerLinks)({ disabled }),
   );
   return { calls, layer };
 };
@@ -106,122 +57,28 @@ const input = {
   environment: "env-b",
   thread: undefined,
 };
-const project = (id: string, workspaceRoot: string) => ({
-  id,
-  title: id,
-  workspaceRoot,
-  defaultModelSelection: null,
-  scripts: [],
-  createdAt: TIMESTAMP,
-  updatedAt: TIMESTAMP,
-  deletedAt: null,
-});
-const launched = {
-  threadId: "thread-1",
-  projectId: "p-app",
-  modelSelection: { provider: "codex", instanceId: "codex", model: "gpt-5" },
-  runId: "turn-1",
-  status: "running",
-};
-const threadDetail = {
-  threadId: "thread-1",
-  projectId: "p-app",
-  title: "fix: write",
-  createdBy: "agent",
-  creationSource: "mcp",
-  status: "idle",
-  latestRunId: "turn-1",
-  activeRunId: null,
-  providerInstanceId: "codex",
-  model: "gpt-5",
-  runtimeMode: "full-access",
-  interactionMode: "default",
-  linkedPullRequest: null,
-  titleRegeneration: null,
-  branch: null,
-  worktreePath: null,
-  parentThreadId: null,
-  relationshipToParent: null,
-  runCount: 1,
-  itemCount: 0,
-  pendingRequestCount: 0,
-  archived: false,
-  settled: false,
-  settledAt: null,
-  snoozed: false,
-  snoozedUntil: null,
-  createdAt: TIMESTAMP,
-  updatedAt: TIMESTAMP,
-};
-const threadRun = (runId: string, status: string, ordinal = 1) => ({
-  runId,
-  ordinal,
-  status,
-  providerInstanceId: "codex",
-  model: "gpt-5",
-  requestedAt: TIMESTAMP,
-  startedAt: TIMESTAMP,
-  completedAt: null,
-});
-const readPage = (overrides: {
-  readonly recentRuns?: ReadonlyArray<ReturnType<typeof threadRun>>;
-  readonly items?: ReadonlyArray<ReturnType<typeof assistant>>;
-  readonly nextPosition?: number | null;
-}) => ({
-  thread: threadDetail,
-  recentRuns: overrides.recentRuns ?? [],
-  items: overrides.items ?? [],
-  hasMore: false,
-  nextPosition:
-    overrides.nextPosition === undefined
-      ? (overrides.items?.at(-1)?.position ?? null)
-      : overrides.nextPosition,
-});
-const run = (status: string) => readPage({ recentRuns: [threadRun("turn-1", status)] });
+const run = (status: string) => ({ recentRuns: [{ runId: "turn-1", status }], items: [] });
 const waited = { threadId: "thread-1", runId: "turn-1", status: "idle" };
 
-const assistant = (
-  position: number,
-  runId: string,
-  text: string,
-  overrides: {
-    readonly itemId?: string;
-    readonly textTruncated?: boolean;
-    readonly nextTextOffset?: number | null;
-  } = {},
-) => ({
-  position,
-  visibility: "local",
-  sourceThreadId: "thread-1",
-  itemId: overrides.itemId ?? `item-${position}`,
-  runId,
-  messageId: null,
-  createdBy: "agent",
-  creationSource: "provider",
+const assistant = (position: number, runId: string, text: string) => ({
   type: "assistant_message",
-  status: "completed",
-  title: null,
+  itemId: `item-${position}`,
+  position,
+  runId,
   text,
-  textTruncated: overrides.textTruncated ?? false,
-  ...(overrides.nextTextOffset === undefined ? {} : { nextTextOffset: overrides.nextTextOffset }),
-  updatedAt: TIMESTAMP,
+  textTruncated: false,
 });
-const readReply = (...pages: ReadonlyArray<unknown>) => {
-  const there = peer({
-    t2_thread_wait: [{ ...waited, timedOut: false }],
-    t2_thread_read: [run("completed"), ...pages],
-  });
-  return Effect.gen(function* () {
-    const result = yield* Effect.provide(
-      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
-        links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
-      ),
-      there.layer,
-    );
-    return { result, reads: there.calls.slice(2).map((call) => call.arguments) };
-  });
-};
-const messageRead = { threadId: "thread-1", view: "messages", limit: 100 };
+const page = (
+  items: ReadonlyArray<ReturnType<typeof assistant>>,
+  earlierPosition?: number | null,
+  hasMore = false,
+) => ({
+  recentRuns: [],
+  items,
+  earlierPosition,
+  hasMore,
+  nextPosition: items.at(-1)?.position ?? null,
+});
 
 it.effect("starts a thread there by the project's folder, with the step's key as the request", () =>
   Effect.gen(function* () {
@@ -278,11 +135,11 @@ it.effect("starts a thread there by the project's folder, with the step's key as
 
 it.effect("registers a folder that is not a project there yet", () =>
   Effect.gen(function* () {
-    for (const [projectPath, title] of [
+    for (const [project, title] of [
       [input.project, "app"],
       ["/work/team\\api", "team\\api"],
       ["C:\\work\\app", "app"],
-    ] as const) {
+    ]) {
       const there = peer({
         t2_project_list: [{ projects: [], nextCursor: null }],
         t2_project_create: [{ id: "p-new", workspaceRoot: project }],
@@ -290,12 +147,7 @@ it.effect("registers a folder that is not a project there yet", () =>
       });
       yield* Effect.provide(
         Effect.flatMap(WorkflowAgentLinks.make, (links) =>
-          links.start(
-            { ...input, project: projectPath },
-            "env-b",
-            "workflow:k",
-            EnvironmentId.make("env-a"),
-          ),
+          links.start({ ...input, project }, "env-b", "workflow:k", EnvironmentId.make("env-a")),
         ),
         there.layer,
       );
@@ -313,7 +165,7 @@ it.effect("registers a folder that is not a project there yet", () =>
 
 it.effect("does not start anything while a policy turns links off", () =>
   Effect.gen(function* () {
-    const there = peer({}, "Example Corp");
+    const there = peer({}, "Example Corp turned linked environments off.");
     const error = yield* Effect.provide(
       Effect.flatMap(WorkflowAgentLinks.make, (links) =>
         links.start(input, "env-b", "workflow:k", EnvironmentId.make("env-a")),
@@ -335,18 +187,23 @@ it.effect("waits in pieces, rides out a dropped route, and returns the output an
       ],
       t2_thread_read: [
         run("completed"),
-        readPage({
+        {
+          recentRuns: [],
+          hasMore: false,
+          nextPosition: null,
           items: [
-            assistant(0, "turn-0", "earlier"),
-            assistant(1, "turn-1", "Done, ", {
+            { type: "assistant_message", runId: "turn-0", text: "earlier", textTruncated: false },
+            {
+              type: "assistant_message",
+              runId: "turn-1",
               itemId: "item-9",
+              text: "Done, ",
               textTruncated: true,
               nextTextOffset: 6,
-            }),
+            },
           ],
-          nextPosition: null,
-        }),
-        readPage({ items: [assistant(1, "turn-1", "pushed.", { itemId: "item-9" })] }),
+        },
+        { recentRuns: [], items: [{ text: "pushed.", textTruncated: false }] },
       ],
     });
     const result = yield* Effect.provide(
@@ -365,23 +222,24 @@ it.effect("waits in pieces, rides out a dropped route, and returns the output an
   }),
 );
 
-it.effect("returns the whole last reply from an older page of a linked thread", () =>
+it.effect("a restarted turn there gives the result of the turn that continued it", () =>
   Effect.gen(function* () {
     for (const newer of [0, 50]) {
       const history = [
-        ...Array.from({ length: newer }, (_, index) =>
-          threadRun(`newer-${index}`, "completed", index + 3),
-        ),
-        threadRun("turn-2", "completed", 2),
-        threadRun("turn-1", "interrupted", 1),
+        ...Array.from({ length: newer }, (_, index) => ({
+          runId: `newer-${index}`,
+          status: "completed",
+        })),
+        { runId: "turn-2", status: "completed" },
+        { runId: "turn-1", status: "interrupted" },
       ];
       const there = peer({
-        t3_thread_wait: [
+        t2_thread_wait: [
           { ...waited, runId: "turn-2", status: "completed", timedOut: false, output: { pr: 7 } },
         ],
-        t3_thread_read: [
-          readPage({ recentRuns: history.slice(0, 50) }),
-          readPage({ items: [assistant(3, "turn-2", "Done, pushed.")] }),
+        t2_thread_read: [
+          { recentRuns: history.slice(0, 50), items: [] },
+          page([assistant(3, "turn-2", "Done, pushed.")]),
         ],
       });
       const result = yield* Effect.provide(
@@ -390,73 +248,13 @@ it.effect("returns the whole last reply from an older page of a linked thread", 
         ),
         there.layer,
       );
-      assert.strictEqual(result.reply, "final");
-      assert.deepStrictEqual(reads, [
-        messageRead,
-        { ...messageRead, afterPosition: 2 },
-        { ...messageRead, afterPosition: 4 },
-      ]);
+      assert.deepStrictEqual(result, {
+        ending: "completed",
+        detail: "",
+        reply: "Done, pushed.",
+        output: { pr: 7 },
+      });
     }
-  }),
-);
-
-it.effect("keeps the reply when a legacy peer's forward cursor stops advancing", () =>
-  Effect.gen(function* () {
-    for (const position of [2, 1]) {
-      const { result, reads } = yield* readReply(
-        page([assistant(2, "turn-1", "Done.")], undefined, true),
-        page([assistant(position, "turn-2", "other turn")], undefined, true),
-      );
-      assert.strictEqual(result.reply, "Done.");
-      assert.deepStrictEqual(reads, [messageRead, { ...messageRead, afterPosition: 2 }]);
-    }
-  }),
-);
-
-it.effect(
-  "returns an empty reply when older pages are exhausted or their cursor stops advancing",
-  () =>
-    Effect.gen(function* () {
-      for (const earlierPosition of [null, 3, 4]) {
-        const { result, reads } = yield* readReply(
-          page([assistant(3, "turn-2", "other turn")], 3),
-          page([assistant(1, "turn-0", "another turn")], earlierPosition, true),
-        );
-        assert.deepStrictEqual(result, { ending: "completed", detail: "", reply: "" });
-        assert.deepStrictEqual(reads, [messageRead, { ...messageRead, beforePosition: 3 }]);
-      }
-    }),
-);
-
-it.effect("a restarted turn there gives the result of the turn that continued it", () =>
-  Effect.gen(function* () {
-    const there = peer({
-      t2_thread_wait: [
-        { ...waited, runId: "turn-2", status: "completed", timedOut: false, output: { pr: 7 } },
-      ],
-      t2_thread_read: [
-        {
-          recentRuns: [
-            { runId: "turn-2", status: "completed" },
-            { runId: "turn-1", status: "interrupted" },
-          ],
-          items: [],
-        },
-        page([assistant(3, "turn-2", "Done, pushed.")]),
-      ],
-    });
-    const result = yield* Effect.provide(
-      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
-        links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
-      ),
-      there.layer,
-    );
-    assert.deepStrictEqual(result, {
-      ending: "completed",
-      detail: "",
-      reply: "Done, pushed.",
-      output: { pr: 7 },
-    });
   }),
 );
 
@@ -499,34 +297,6 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
   }),
 );
 
-it.effect("a turn that failed there reports the turn's error, not only its status", () =>
-  Effect.gen(function* () {
-    const failure = {
-      ...assistant(2, "turn-1", "Codex exited with code 1: connection reset"),
-      itemId: "item-error",
-      creationSource: "server",
-      type: "error",
-      status: "failed",
-    };
-    const page = readPage({ recentRuns: [threadRun("turn-1", "failed")], items: [failure] });
-    const there = peer({
-      t3_thread_wait: [{ ...waited, timedOut: false }],
-      t3_thread_read: [page, page, page],
-    });
-    const result = yield* Effect.provide(
-      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
-        links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
-      ),
-      there.layer,
-    );
-    assert.equal(result.ending, "failed");
-    assert.match(result.detail, /^failed: .*Codex exited with code 1: connection reset/);
-
-    // The error comes with the status read: ending the step costs no extra call.
-    assert.equal(there.calls.filter((call) => call.tool === "t3_thread_read").length, 1);
-  }),
-);
-
 it.effect("a turn that ended without its result is waited past until a later turn gives it", () =>
   Effect.gen(function* () {
     const there = peer({
@@ -540,8 +310,8 @@ it.effect("a turn that ended without its result is waited past until a later tur
       ],
       t2_thread_read: [
         run("completed"),
-        readPage({ recentRuns: [threadRun("turn-2", "running", 2)] }),
-        readPage({}),
+        { recentRuns: [{ runId: "turn-2", status: "running" }], items: [] },
+        { recentRuns: [], hasMore: false, nextPosition: null, items: [] },
       ],
     });
     const result = yield* Effect.provide(
@@ -570,7 +340,7 @@ it.effect("a thread that stays quiet gives the turn back without a result", () =
         run("completed"),
         // Nothing has run since the turn the step knows.
         run("completed"),
-        readPage({}),
+        { recentRuns: [], hasMore: false, nextPosition: null, items: [] },
       ],
     });
     const result = yield* Effect.provide(

@@ -26,7 +26,6 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Config from "../config.ts";
 import { macAgentUsage } from "./Model.ts";
 import * as NativeTelemetryClient from "./NativeTelemetryClient.ts";
-import { readWindowsFixedDrivesNative, type WindowsFixedDrive } from "./windowsFixedDrives.ts";
 
 export class HostResources extends Context.Service<
   HostResources,
@@ -38,42 +37,6 @@ export class HostResources extends Context.Service<
     readonly readPressure: Effect.Effect<HostPressure>;
   }
 >()("t2/resourceTelemetry/HostResources") {}
-
-interface HostCpuSample {
-  readonly times: {
-    readonly user: number;
-    readonly nice: number;
-    readonly sys: number;
-    readonly idle: number;
-    readonly irq: number;
-  };
-}
-
-interface HostStatfsSample {
-  readonly blocks: number;
-  readonly bsize: number;
-  readonly bavail: number;
-}
-
-export const HostSystemProbes = Context.Reference<{
-  readonly statfs: (path: string) => Promise<HostStatfsSample>;
-  readonly realpath: (path: string) => Promise<string>;
-  readonly cpus: () => ReadonlyArray<HostCpuSample>;
-  readonly totalmem: () => number;
-  readonly freemem: () => number;
-  readonly loadavg: () => ReadonlyArray<number>;
-  readonly availableParallelism: () => number;
-}>("t3/resourceTelemetry/HostResources/HostSystemProbes", {
-  defaultValue: () => ({
-    statfs: (path) => NodeFSP.statfs(path),
-    realpath: (path) => NodeFSP.realpath(path),
-    cpus: () => NodeOS.cpus(),
-    totalmem: () => NodeOS.totalmem(),
-    freemem: () => NodeOS.freemem(),
-    loadavg: () => NodeOS.loadavg(),
-    availableParallelism: () => NodeOS.availableParallelism(),
-  }),
-});
 
 // Linux CPU list syntax, as in Cpus_allowed_list: "0-3,8,10-11".
 function parseCpuList(list: string): ReadonlySet<number> | null {
@@ -103,8 +66,8 @@ function pinnedCpu(stat: string, allowed: ReadonlySet<number>) {
   return cpu.count > 0 ? cpu : null;
 }
 
-function readCpu(getCpus: () => ReadonlyArray<HostCpuSample>) {
-  const cpus = getCpus();
+function readCpu() {
+  const cpus = NodeOS.cpus();
   const cpu = cpus.reduce(
     (sum, { times }) => ({
       idle: sum.idle + times.idle,
@@ -178,11 +141,7 @@ function darwinAvailableMemory(output: string): number | null {
 }
 
 /** A PSI file's `some` or `full` average over 10 or 60 s, in percent. */
-export function psiAverage(
-  text: string,
-  kind: "some" | "full",
-  window: "avg10" | "avg60",
-): number | null {
+function psiAverage(text: string, kind: "some" | "full", window: "avg10" | "avg60"): number | null {
   const value = new RegExp(`^${kind} .*\\b${window}=(\\d+(?:\\.\\d+)?)`, "m").exec(text)?.[1];
   return value === undefined ? null : Number(value);
 }
@@ -325,33 +284,29 @@ const EPISODE_GAP_MS = 30_000;
 const MAX_UNREAD_PRESSURE_SAMPLES = 6;
 const HEAVIEST_AGENT_COUNT = 3;
 const CPU_SAMPLE_MAX_AGE_MS = 30_000;
-// Below a quarter core is idle noise (keepalives, epoll wakeups), not CPU overload.
-const MIN_REPORTED_CPU_CORES = 0.25;
 
 /** Up to about an eighth coarser, so ordinary growth does not push an update every sample. */
-export function roundCoarsely(bytes: number): number {
+function roundCoarsely(bytes: number): number {
   if (!Number.isFinite(bytes) || bytes <= 0) return 0;
   const step = 2 ** Math.max(20, Math.floor(Math.log2(bytes)) - 3);
   return Math.ceil(bytes / step) * step;
 }
 
-/** Half a core below two cores, whole cores above; below a quarter core reads as 0. */
+/** Half a core below two cores, whole cores above; a busy agent never reads as 0 cores. */
 function roundCores(cores: number): number {
-  if (!Number.isFinite(cores) || cores < MIN_REPORTED_CPU_CORES) return 0;
-  return cores < 2 ? Math.round(cores * 2) / 2 : Math.round(cores);
+  if (!Number.isFinite(cores) || cores <= 0) return 0;
+  return cores < 2 ? Math.max(0.5, Math.round(cores * 2) / 2) : Math.round(cores);
 }
 
 /** Ranked by exact size: rounding first would tie close agents and could drop the largest. */
-export function heaviestAgents(
+function heaviestAgents(
   agents: ReadonlyArray<HostPressureAgent>,
   by: "memory" | "cpu",
 ): ReadonlyArray<HostPressureAgent> {
   const size = (agent: HostPressureAgent) =>
     by === "memory" ? agent.memoryBytes : (agent.cpuCores ?? 0);
-  const included = (agent: HostPressureAgent) =>
-    by === "memory" ? agent.memoryBytes > 0 : (agent.cpuCores ?? 0) >= MIN_REPORTED_CPU_CORES;
   return agents
-    .filter(included)
+    .filter((agent) => size(agent) > 0)
     .toSorted((left, right) => size(right) - size(left))
     .slice(0, HEAVIEST_AGENT_COUNT)
     .map((agent) => ({
@@ -371,7 +326,7 @@ const MAX_IN_FLIGHT_OPTIONAL_PROBES = 1;
 export interface DiscoveredMount {
   readonly mount: string;
   readonly label?: string;
-  readonly isT3Storage: boolean;
+  readonly isT2Storage: boolean;
   readonly isWslDrive?: boolean;
 }
 
@@ -452,12 +407,12 @@ const prefersMountCandidate = (
 
 /**
  * Local storage mounts from Linux `/proc/self/mountinfo`, deduplicated across bind mounts and
- * btrfs subvolumes. Matches `t3Dirs` before deduplicating so a bind mount such as
- * `~/.t3 -> /work/.t3` maps back to `/work`.
+ * btrfs subvolumes. Matches `t2Dirs` before deduplicating so a bind mount such as
+ * `~/.t2 -> /work/.t2` maps back to `/work`.
  */
 export function parseLinuxMounts(
   mountInfo: string,
-  t3Dirs: ReadonlyArray<string>,
+  t2Dirs: ReadonlyArray<string>,
 ): ReadonlyArray<DiscoveredMount> {
   interface RawLinuxMount {
     readonly mount: string;
@@ -499,14 +454,14 @@ export function parseLinuxMounts(
   }
   const visible = [...visibleByMount.values()];
 
-  const t3Keys = new Set<string>();
-  for (const dir of t3Dirs) {
+  const t2Keys = new Set<string>();
+  for (const dir of t2Dirs) {
     let deepest: RawLinuxMount | null = null;
     for (const entry of visible) {
       if (!posixPathContains(entry.mount, dir)) continue;
       if (deepest === null || entry.mount.length > deepest.mount.length) deepest = entry;
     }
-    if (deepest !== null) t3Keys.add(deepest.key);
+    if (deepest !== null) t2Keys.add(deepest.key);
   }
 
   const kept = new Map<string, RawLinuxMount>();
@@ -514,9 +469,9 @@ export function parseLinuxMounts(
     if (!LINUX_STORAGE_FS_TYPES.has(entry.fsType) && !entry.isWslDrive) continue;
     if (/^\/dev\/(?:loop|zram|ram|sr)\d*/.test(entry.source)) continue;
     if (entry.options.includes("ro") && entry.mount !== "/") continue;
-    const isT3 = t3Keys.has(entry.key);
+    const isT2 = t2Keys.has(entry.key);
     if (
-      !isT3 &&
+      !isT2 &&
       !posixPathContains("/run/media", entry.mount) &&
       LINUX_IGNORED_MOUNT_PREFIXES.some((prefix) => posixPathContains(prefix, entry.mount))
     ) {
@@ -530,7 +485,7 @@ export function parseLinuxMounts(
 
   return [...kept.values()].map((entry) => ({
     mount: entry.mount,
-    isT3Storage: t3Keys.has(entry.key),
+    isT2Storage: t2Keys.has(entry.key),
     ...(entry.isWslDrive ? { isWslDrive: true } : {}),
   }));
 }
@@ -549,7 +504,7 @@ const darwinMountDedupKey = (device: string, fsType: string) => {
  */
 export function parseDarwinMounts(
   output: string,
-  t3Dirs: ReadonlyArray<string>,
+  t2Dirs: ReadonlyArray<string>,
 ): ReadonlyArray<DiscoveredMount> {
   interface RawDarwinMount {
     readonly device: string;
@@ -577,14 +532,14 @@ export function parseDarwinMounts(
     });
   }
 
-  const t3Keys = new Set<string>();
-  for (const dir of t3Dirs) {
+  const t2Keys = new Set<string>();
+  for (const dir of t2Dirs) {
     let deepest: RawDarwinMount | null = null;
     for (const entry of parsed) {
       if (!posixPathContains(entry.mount, dir)) continue;
       if (deepest === null || entry.mount.length > deepest.mount.length) deepest = entry;
     }
-    if (deepest !== null) t3Keys.add(deepest.key);
+    if (deepest !== null) t2Keys.add(deepest.key);
   }
 
   const kept = new Map<string, RawDarwinMount>();
@@ -593,8 +548,8 @@ export function parseDarwinMounts(
     if (!entry.flags.has("local")) continue;
     if (entry.flags.has("nobrowse")) continue;
     if (entry.flags.has("read-only") && entry.mount !== "/") continue;
-    const isT3 = t3Keys.has(entry.key);
-    if (entry.mount !== "/" && !entry.mount.startsWith("/Volumes/") && !isT3) continue;
+    const isT2 = t2Keys.has(entry.key);
+    if (entry.mount !== "/" && !entry.mount.startsWith("/Volumes/") && !isT2) continue;
     const existing = kept.get(entry.key);
     if (
       existing === undefined ||
@@ -611,52 +566,39 @@ export function parseDarwinMounts(
     return {
       mount: entry.mount,
       ...(volumeName ? { label: volumeName } : {}),
-      isT3Storage: t3Keys.has(entry.key),
+      isT2Storage: t2Keys.has(entry.key),
     };
   });
 }
 
 const windowsDriveLetter = (path: string) => /^([A-Za-z]):/.exec(path.trim())?.[1]?.toUpperCase();
 
-function buildWindowsMounts(
-  drives: ReadonlyArray<WindowsFixedDrive>,
-  t3Dirs: ReadonlyArray<string>,
+/** Local fixed drives from PowerShell `[System.IO.DriveInfo]::GetDrives()` TSV output. */
+function parseWindowsDrives(
+  output: string,
+  t2Dirs: ReadonlyArray<string>,
 ): ReadonlyArray<DiscoveredMount> {
-  const t3Letters = new Set<string>();
-  for (const dir of t3Dirs) {
+  const t2Letters = new Set<string>();
+  for (const dir of t2Dirs) {
     const letter = windowsDriveLetter(dir);
-    if (letter) t3Letters.add(letter);
+    if (letter) t2Letters.add(letter);
   }
   const kept = new Map<string, DiscoveredMount>();
-  for (const drive of drives) {
-    const rawMount = drive.mount.trim();
-    const rawLabel = drive.label.trim();
+  for (const rawLine of output.split(/\r?\n/)) {
+    if (!rawLine.trim()) continue;
+    const tab = rawLine.indexOf("\t");
+    const rawMount = (tab === -1 ? rawLine : rawLine.slice(0, tab)).trim();
+    const rawLabel = tab === -1 ? "" : rawLine.slice(tab + 1).trim();
     if (!/^[A-Za-z]:\\?$/.test(rawMount)) continue;
     const letter = rawMount[0]!.toUpperCase();
     if (kept.has(letter)) continue;
     kept.set(letter, {
       mount: `${letter}:\\`,
       ...(rawLabel ? { label: rawLabel } : {}),
-      isT3Storage: t3Letters.has(letter),
+      isT2Storage: t2Letters.has(letter),
     });
   }
   return [...kept.values()];
-}
-
-/** Local fixed drives from PowerShell `[System.IO.DriveInfo]::GetDrives()` TSV output. */
-function parseWindowsDrives(
-  output: string,
-  t3Dirs: ReadonlyArray<string>,
-): ReadonlyArray<DiscoveredMount> {
-  const drives: Array<WindowsFixedDrive> = [];
-  for (const rawLine of output.split(/\r?\n/)) {
-    if (!rawLine.trim()) continue;
-    const tab = rawLine.indexOf("\t");
-    const mount = (tab === -1 ? rawLine : rawLine.slice(0, tab)).trim();
-    const label = tab === -1 ? "" : rawLine.slice(tab + 1).trim();
-    drives.push({ mount, label });
-  }
-  return buildWindowsMounts(drives, t3Dirs);
 }
 
 function cgroupNumber(text: string, pattern: RegExp): number | null {
@@ -703,7 +645,6 @@ const make = Effect.fn("makeHostResources")(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const agentScope = yield* AgentScope.AgentScope;
   const nativeTelemetry = yield* NativeTelemetryClient.NativeTelemetryClient;
-  const probes = yield* HostSystemProbes;
   const config = yield* Config.ServerConfig;
   const scope = yield* Scope.Scope;
   const levels = yield* Ref.make(CALM);
@@ -759,8 +700,7 @@ const make = Effect.fn("makeHostResources")(function* () {
           )
         : null;
     const cpu =
-      (allowedCpus ? pinnedCpu(yield* readFile("/proc/stat"), allowedCpus) : null) ??
-      readCpu(probes.cpus);
+      (allowedCpus ? pinnedCpu(yield* readFile("/proc/stat"), allowedCpus) : null) ?? readCpu();
     const ancestors = new Map<string, CpuLimit>();
     if (cgroup !== null && options?.ancestors) {
       const root = yield* cgroupRoot;
@@ -819,8 +759,7 @@ const make = Effect.fn("makeHostResources")(function* () {
       else inFlightPrimaryProbes++;
       // An unreadable volume is reported as unknown, not as an error.
       const entry = {
-        promise: probes
-          .statfs(directory)
+        promise: NodeFSP.statfs(directory)
           .catch(() => null)
           .finally(() => {
             pendingStatfs.delete(directory);
@@ -877,12 +816,12 @@ const make = Effect.fn("makeHostResources")(function* () {
     );
   };
 
-  const t3DiskDirs = [...new Set([config.baseDir, config.worktreesDir])];
+  const t2DiskDirs = [...new Set([config.baseDir, config.worktreesDir])];
 
   // The volume under the most pressure decides, so a severe small volume is not hidden by a larger one.
   const diskSpace = Effect.gen(function* () {
     const previous = (yield* Ref.get(levels)).disk;
-    const volumes = yield* Effect.forEach(t3DiskDirs, (dir) => readDiskSpace(dir), {
+    const volumes = yield* Effect.forEach(t2DiskDirs, (dir) => readDiskSpace(dir), {
       concurrency: MAX_IN_FLIGHT_PRIMARY_PROBES,
     });
     return pickWorstDiskSpace(previous, volumes);
@@ -890,7 +829,7 @@ const make = Effect.fn("makeHostResources")(function* () {
 
   const resolvedStorageDirs = new Map<string, string>();
 
-  // Resolve symlinked storage dirs (e.g. `~/.t3 -> /work/.t3`) once per discovery TTL before matching mounts.
+  // Resolve symlinked storage dirs (e.g. `~/.t2 -> /work/.t2`) once per discovery TTL before matching mounts.
   const resolveStorageDir = (directory: string) =>
     Effect.promise<string | null>(() => {
       if (
@@ -902,8 +841,7 @@ const make = Effect.fn("makeHostResources")(function* () {
       }
       pendingRealPath.add(directory);
       inFlightOptionalProbes++;
-      return probes
-        .realpath(directory)
+      return NodeFSP.realpath(directory)
         .catch(() => null)
         .finally(() => {
           pendingRealPath.delete(directory);
@@ -921,7 +859,7 @@ const make = Effect.fn("makeHostResources")(function* () {
     );
 
   const discoverSubprocessMounts = Effect.fn("HostResources.discoverMounts")(function* () {
-    const resolvedDirs = yield* Effect.forEach(t3DiskDirs, resolveStorageDir, { concurrency: 1 });
+    const resolvedDirs = yield* Effect.forEach(t2DiskDirs, resolveStorageDir, { concurrency: 1 });
     if (platform === "darwin") {
       const output = yield* spawner
         .string(ChildProcess.make("/sbin/mount", [], { stdin: "ignore", stderr: "ignore" }))
@@ -932,10 +870,6 @@ const make = Effect.fn("makeHostResources")(function* () {
       return parseDarwinMounts(output, resolvedDirs);
     }
     if (platform === "win32") {
-      const nativeDrives = yield* readWindowsFixedDrivesNative();
-      if (nativeDrives !== null) {
-        return buildWindowsMounts(nativeDrives, resolvedDirs);
-      }
       const output = yield* spawner
         .string(
           ChildProcess.make(
@@ -974,7 +908,7 @@ const make = Effect.fn("makeHostResources")(function* () {
   const discoverMounts = Effect.gen(function* () {
     if (platform === "linux") {
       // Read Linux mountinfo fresh so unmounted drives disappear immediately instead of probing their parent.
-      const resolvedDirs = yield* Effect.forEach(t3DiskDirs, resolveStorageDir, { concurrency: 1 });
+      const resolvedDirs = yield* Effect.forEach(t2DiskDirs, resolveStorageDir, { concurrency: 1 });
       return parseLinuxMounts(yield* readFile("/proc/self/mountinfo"), resolvedDirs);
     }
     // Await from a scope-owned fiber: the sample deadline would otherwise interrupt the lookup, so a
@@ -985,19 +919,19 @@ const make = Effect.fn("makeHostResources")(function* () {
 
   const sampleDisks = Effect.gen(function* () {
     const previous = (yield* Ref.get(levels)).disk;
-    const primaryStats = yield* Effect.forEach(t3DiskDirs, (dir) => readDiskSpace(dir), {
+    const primaryStats = yield* Effect.forEach(t2DiskDirs, (dir) => readDiskSpace(dir), {
       concurrency: MAX_IN_FLIGHT_PRIMARY_PROBES,
     });
     const disk = pickWorstDiskSpace(previous, primaryStats);
-    const statsByPath = new Map(t3DiskDirs.map((dir, index) => [dir, primaryStats[index] ?? null]));
+    const statsByPath = new Map(t2DiskDirs.map((dir, index) => [dir, primaryStats[index] ?? null]));
     let mounts: ReadonlyArray<DiscoveredMount> = [];
-    // Reserve primary slots strictly for `t3DiskDirs`; run all optional discovery and mount probes
+    // Reserve primary slots strictly for `t2DiskDirs`; run all optional discovery and mount probes
     // (T2-first) under one shared deadline so slow drives never starve pressure checks or the 5 s RPC.
     yield* Effect.gen(function* () {
       const discovered = yield* discoverMounts;
       mounts = [
-        ...discovered.filter((entry) => entry.isT3Storage),
-        ...discovered.filter((entry) => !entry.isT3Storage),
+        ...discovered.filter((entry) => entry.isT2Storage),
+        ...discovered.filter((entry) => !entry.isT2Storage),
       ].slice(0, MAX_REPORTED_DISKS);
       const optionalMounts = mounts
         .filter((entry) => !statsByPath.has(entry.mount))
@@ -1024,13 +958,13 @@ const make = Effect.fn("makeHostResources")(function* () {
         ...(entry.label ? { label: entry.label } : {}),
         freeBytes: stats.free,
         totalBytes: stats.total,
-        ...(entry.isT3Storage ? { isT3Storage: true } : {}),
+        ...(entry.isT2Storage ? { isT2Storage: true } : {}),
         ...(entry.isWslDrive ? { isWslDrive: true } : {}),
       });
     }
     disks.sort((left, right) => {
-      const t3Delta = Number(right.isT3Storage === true) - Number(left.isT3Storage === true);
-      if (t3Delta !== 0) return t3Delta;
+      const t2Delta = Number(right.isT2Storage === true) - Number(left.isT2Storage === true);
+      if (t2Delta !== 0) return t2Delta;
       if (right.totalBytes !== left.totalBytes) return right.totalBytes - left.totalBytes;
       return left.mount.localeCompare(right.mount);
     });
@@ -1136,7 +1070,7 @@ const make = Effect.fn("makeHostResources")(function* () {
     // Windows reports a zero load average, which would read as calm.
     const loadPerCpu =
       cpuSome === null && platform !== "win32"
-        ? probes.loadavg()[0]! / Math.max(1, probes.availableParallelism())
+        ? NodeOS.loadavg()[0]! / Math.max(1, NodeOS.availableParallelism())
         : null;
     const previous = yield* Ref.get(levels);
     // Host PSI also counts tasks a cgroup outside T2 holds back at its own cpu.max, so a level it
@@ -1150,7 +1084,7 @@ const make = Effect.fn("makeHostResources")(function* () {
     let hostCpu =
       loadPerCpu !== null
         ? {
-            ...readCpu(probes.cpus),
+            ...readCpu(),
             quota: null,
             usage: null,
             ancestors: new Map<string, CpuLimit>(),
@@ -1357,9 +1291,9 @@ const make = Effect.fn("makeHostResources")(function* () {
       cpuUtilization = idle === null ? null : Math.min(1, Math.max(0, 1 - idle / capacity));
     }
 
-    let totalMemoryBytes = probes.totalmem();
+    let totalMemoryBytes = NodeOS.totalmem();
     // On Windows libuv returns GlobalMemoryStatusEx.ullAvailPhys, including standby memory.
-    let availableMemoryBytes = probes.freemem();
+    let availableMemoryBytes = NodeOS.freemem();
     if (platform === "linux") {
       const meminfo = yield* readFile("/proc/meminfo");
       const available = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];

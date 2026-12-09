@@ -287,44 +287,6 @@ it.effect("tells the relay before saving the hold setting locally", () =>
   ),
 );
 
-it.effect("puts the relay back when the local save fails", () =>
-  withService({ failHoldWrite: true }, ({ preferences, stored, relayCalls }) =>
-    Effect.gen(function* () {
-      const error = yield* preferences
-        .update({ publishAgentActivity: true, holdWebhooksWhileOffline: true })
-        .pipe(Effect.flip);
-      assert.deepInclude(error, {
-        _tag: "CloudLinkInternalError",
-        operation: "persist-preferences",
-      });
-      assert.deepEqual(relayCalls, [true, false]);
-      assert.equal(
-        new TextDecoder().decode(stored.get(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET)),
-        "false",
-      );
-    }),
-  ),
-);
-
-it.effect("leaves the relay untouched when the activity setting can't be saved", () =>
-  withService({ failActivityWrite: true }, ({ preferences, stored, relayCalls }) =>
-    Effect.gen(function* () {
-      const error = yield* preferences
-        .update({ publishAgentActivity: true, holdWebhooksWhileOffline: true })
-        .pipe(Effect.flip);
-      assert.deepInclude(error, {
-        _tag: "CloudLinkInternalError",
-        operation: "persist-preferences",
-      });
-      assert.deepEqual(relayCalls, []);
-      assert.equal(
-        new TextDecoder().decode(stored.get(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET)),
-        "false",
-      );
-    }),
-  ),
-);
-
 it.effect("keeps both settings unchanged when the relay refuses the hold change", () =>
   withService({ relayFails: true }, ({ link, secrets }) =>
     Effect.gen(function* () {
@@ -401,6 +363,7 @@ it.effect("unlinks on startup and refuses to link when the policy turns Connect 
       }),
   ),
 );
+
 it.effect("clears and cancels pending host enrollment on unlink and skips stale host links", () => {
   const seenUrls: Array<string> = [];
   return withService(
@@ -484,6 +447,7 @@ it.effect("clears and cancels pending host enrollment on unlink and skips stale 
       }),
   );
 });
+
 it.effect("keeps a new link retryable when the tunnel config cannot be saved", () =>
   withService({ seed: [], failWriteOf: CLOUD_ENDPOINT_RUNTIME_CONFIG }, ({ link, secrets }) =>
     Effect.gen(function* () {

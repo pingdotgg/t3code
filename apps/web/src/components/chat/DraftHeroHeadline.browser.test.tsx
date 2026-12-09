@@ -1,16 +1,17 @@
 import { scopeProjectRef } from "@t2code/client-runtime/environment";
 import { ProjectId } from "@t2code/contracts/baseSchemas";
 import { WS_METHODS } from "@t2code/contracts/rpc";
+import { WS_METHODS } from "@t2code/contracts";
 import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 // The draft route loads ChatView lazily; importing it here keeps its first transform out of the test's timeout.
 import "~/components/ChatView";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
-import { ENVIRONMENT_ID, PROJECT_ID, installFakeEnvironment, type FakeDriver } from "../../../test/fakeEnvironment";
+import { ENVIRONMENT_ID, PROJECT_ID, installFakeEnvironment, type FakeDriver, answerRpc } from "../../../test/fakeEnvironment";
 import { openApp } from "../../../test/openApp";
-import { useUiStateStore } from "~/uiStateStore";
 
 // The socket is the only fake layer.
 vi.mock(
@@ -33,10 +34,8 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
 it("starting without a project moves focus to the newly mounted No project trigger", async () => {
   const scratchProjectId = ProjectId.make("project-scratch");
   using _environment = installFakeEnvironment([], {
-    extraProjects: [
-      { id: ProjectId.make("project-alpha"), title: "alpha" },
-      { id: ProjectId.make("project-beta"), title: "beta" },
-    ],
+    extraProjects: [{ id: scratchProjectId, title: "scratch" }],
+    scratchWorkspaceRoot: "/workspace/scratch",
   });
   using _scratchRpc = answerRpc(WS_METHODS.projectsEnsureScratch, () =>
     Effect.succeed({ projectId: scratchProjectId }),
@@ -45,23 +44,22 @@ it("starting without a project moves focus to the newly mounted No project trigg
   const emptyDraft = DraftId.make("draft-scratch-focus-empty");
   useComposerDraftStore
     .getState()
-    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId);
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), emptyDraft);
 
   await using _app = await openApp(`/draft/${emptyDraft}`);
 
-  // The draft's own project leads; the rest keep the sidebar's order.
+  const startScratchButton = page.getByRole("button", { name: "or start without a project" });
+  await expect.element(startScratchButton).toBeVisible();
+  startScratchButton.element().focus();
+  await userEvent.keyboard("{Enter}");
+
+  await expect
+    .element(page.getByRole("heading", { name: "What should we work on?" }))
+    .toBeVisible();
   await vi.waitFor(() => {
-    expect(
-      page
-        .getByRole("option")
-        .elements()
-        .map((option) => option.textContent),
-    ).toEqual([
-      expect.stringMatching(/render$/),
-      expect.stringMatching(/beta$/),
-      expect.stringMatching(/alpha$/),
-      "Add project",
-    ]);
+    const trigger = document.querySelector<HTMLElement>("[data-draft-project-trigger]");
+    expect(trigger?.textContent).toBe("No project");
+    expect(document.activeElement).toBe(trigger);
   });
   await expect.element(page.getByRole("combobox", { name: "No project" })).toHaveFocus();
 });

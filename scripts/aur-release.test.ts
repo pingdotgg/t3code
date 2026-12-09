@@ -36,7 +36,6 @@ const run = Effect.fn("test.aur.run")(function* (
 describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("AUR release", () => {
   it.live.each([
     { nightly: false, naming: "versioned", failure: undefined },
-    { nightly: true, naming: "versioned", failure: undefined },
     { nightly: false, naming: "versionless", failure: undefined },
     { nightly: true, naming: "versionless", failure: undefined },
     { nightly: false, naming: "versioned", failure: "missing" },

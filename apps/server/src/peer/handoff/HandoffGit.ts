@@ -366,7 +366,7 @@ const handoffRef = (handoffId: string, name: string) => `refs/t3code/handoff/${h
  */
 const NO_HOOKS_ARGS = ["-c", "core.hooksPath=/dev/null", "-c", "submodule.recurse=false"];
 
-const SUBMODULE_PROBE_BRANCH = "t3-handoff-init";
+const SUBMODULE_PROBE_BRANCH = "t2-handoff-init";
 
 /** Git 2.55+ event-level switches that shut off hooks even from unseen conditional includes. */
 const HOOK_EVENT_DISABLES: ReadonlyArray<readonly [string, string]> = [
@@ -1305,7 +1305,7 @@ const make = Effect.gen(function* () {
     const taken = yield* snapshotWorkingTree({
       topLevel,
       tip,
-      indexPath: path.join(gitDir, `t3-handoff-index-${indexName}`),
+      indexPath: path.join(gitDir, `t2-handoff-index-${indexName}`),
       message: "Uncommitted work when its thread moved",
       extra: true,
       env: yield* noHooksEnvFor(topLevel),

@@ -1286,7 +1286,7 @@ export function PullRequestScreen() {
               {
                 key: "files",
                 title: m(msg("Files changed")),
-                render: () => <PullRequestFilesScreen inspector={params} />,
+                render: () => <PullRequestFilesScreen inspector={{ params }} />,
               },
             ],
           },

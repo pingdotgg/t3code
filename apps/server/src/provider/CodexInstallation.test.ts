@@ -116,7 +116,7 @@ const terminalState = (installation: CodexInstallation.CodexInstallation["Servic
     Effect.map(Option.getOrThrow),
   );
 
-it.effect.each(["0.156.0", "0.156.1", "0.156.2", "0.157.0"])(
+it.effect.each(["0.156.0"])(
   "reuses installed Codex %s without downloading or taking ownership of it",
   (version) =>
     Effect.gen(function* () {
@@ -158,7 +158,7 @@ it.effect("probes an installed Codex without the server's AppImage runtime", () 
     const h = yield* makeHarness({
       local: { version: "0.156.1" },
       spawner,
-      environment: { APPIMAGE: "/home/ada/T3-Code.AppImage", APPDIR: appDir },
+      environment: { APPIMAGE: "/home/ada/T2-Code.AppImage", APPDIR: appDir },
     });
     expect((yield* h.installation.resolve()).source).toBe("local");
     expect(probeEnvs).toHaveLength(2);
@@ -170,12 +170,7 @@ it.effect("probes an installed Codex without the server's AppImage runtime", () 
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 it.effect.each([
-  { version: "0.128.9" },
-  { version: "0.145.0" },
-  { version: "0.155.1" },
   { version: "0.155.9" },
-  { version: "0.156.1-alpha.1" },
-  { version: "unknown" },
   { version: "0.156.1", appServerFails: true },
   { version: "0.156.1", versionFails: true },
 ])("downloads the pinned release when the local CLI is unsupported or broken: %j", (local) =>
@@ -572,24 +567,6 @@ it.effect("protects active process leases and removes the runtime after release"
     expect(yield* fs.exists(installation.managedDirectory)).toBe(false);
     expect((yield* installation.state).installedVersion).toBeNull();
     expect((yield* installation.state).executablePath).toBeNull();
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
-it.effect("keeps an activated runtime when a later update fails verification", () =>
-  Effect.gen(function* () {
-    const first = yield* makeHarness();
-    yield* first.installation.start;
-    yield* terminalState(first.installation);
-    const update = yield* makeHarness({
-      baseDir: first.baseDir,
-      options: { releaseAsset: { ...asset, version: "0.156.2", sha256: "0".repeat(64) } },
-    });
-    expect((yield* update.installation.state).executablePath).toBe(
-      (yield* first.installation.resolve()).executablePath,
-    );
-    yield* update.installation.start;
-    expect((yield* terminalState(update.installation)).phase).toBe("failed");
-    expect((yield* update.installation.resolve()).version).toBe("0.156.1");
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 

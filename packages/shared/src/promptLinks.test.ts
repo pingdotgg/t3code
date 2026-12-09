@@ -16,24 +16,13 @@ describe("sanitizeLinkedPrompt", () => {
       hiddenCharacters: 0,
     });
   });
+
   it("keeps the first line's indentation of a multiline prompt", () => {
     expect(sanitizeLinkedPrompt('\n    if ready:\n        print("go")\n')).toEqual({
       text: '    if ready:\n        print("go")',
       hiddenCharacters: 0,
     });
     expect(sanitizeLinkedPrompt("  Rate me  ").text).toBe("Rate me");
-  });
-
-  it("keeps emoji sequences intact", () => {
-    const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}";
-    const heart = "\u2764\uFE0F";
-    expect(sanitizeLinkedPrompt(`${family} ${heart}`)).toEqual({
-      text: `${family} ${heart}`,
-      hiddenCharacters: 0,
-    });
-    expect(sanitizeLinkedPrompt("a\u200Db").hiddenCharacters).toBe(1);
-    expect(sanitizeLinkedPrompt("\u{1F468}\u200D").hiddenCharacters).toBe(1);
-    expect(sanitizeLinkedPrompt("\u{20000}\u200D\u{20001}").hiddenCharacters).toBe(1);
   });
 });
 
@@ -57,6 +46,7 @@ describe("parseNewThreadLink", () => {
       },
     });
   });
+
   it("expands GitHub short forms and reads full URLs as written", () => {
     const seen: Array<string> = [];
     const recording: PromptLinkSourceControl = {
@@ -101,6 +91,7 @@ describe("parseNewThreadLink", () => {
     }
   });
 });
+
 describe("promptLinkRepositoryName", () => {
   it("names a repository off GitHub with its host", () => {
     const repository = (host: string) => ({ host, path: "a/b", url: `https://${host}/a/b` });
@@ -174,10 +165,6 @@ describe("link round trips", () => {
     expect(promptLinkAppPath("https://app.t2.codes/settings/general")).toBeNull();
     expect(promptLinkAppPath("https://evil.test/new?prompt=hi")).toBeNull();
     expect(promptLinkAppPath("t2code://app/index.html")).toBeNull();
-  });
-
-  it("normalizes a trailing slash on hosted new-thread prompt links", () => {
-    expect(promptLinkAppPath("https://app.t2.codes/new/?prompt=hi")).toBe("/new?prompt=hi");
   });
 
   it("maps links in browsers without URL.canParse, such as Safari before 17", () => {

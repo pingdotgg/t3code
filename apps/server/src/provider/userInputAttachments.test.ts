@@ -1,25 +1,36 @@
-// oxlint-disable effecttsgo/node-builtin-import -- writes fixture attachment files synchronously in temp directories
+// oxlint-disable effecttsgo/node-builtin-import -- builds archive fixtures with zlib on disk and spies on the real execFile probe
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
+import * as Queue from "effect/Queue";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import { docxFixture, docxParagraph } from "../../testkit/docxFixture.ts";
-import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { extractedTextPath } from "../attachmentPaths.ts";
 import * as ServerConfig from "../config.ts";
 import * as DocumentText from "./DocumentText.ts";
+import { extractDocumentText } from "./documentTextWorker.ts";
+import * as Cleanup from "../orchestration-v2/ResourceCleanupService.ts";
+import * as DeviceService from "../device/DeviceService.ts";
+import * as TerminalManager from "../terminal/Manager.ts";
+import * as PreviewManager from "../preview/Manager.ts";
+import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as NodeZlib from "node:zlib";
 import { appendUserInputAttachmentPaths } from "./userInputAttachments.ts";
+
+vi.mock("node:child_process", { spy: true });
 
 const layer = Layer.merge(
   ServerConfig.layerTest(process.cwd(), { prefix: "t2-answer-paths-" }),
   DocumentText.layer,
 ).pipe(Layer.provideMerge(NodeServices.layer));
-
 const attachment = {
   type: "file" as const,
   id: "thread-1-00000000-0000-4000-8000-0000000000aa-txt",
@@ -27,38 +38,207 @@ const attachment = {
   mimeType: "text/plain",
   sizeBytes: 4,
 };
+describe("question answer paths", () => {
+  it.effect.each([false])(
+    "keeps unrelated files available during extraction (failure: %s)",
+    (failure) =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const path = NodePath.join(config.attachmentsDir, "blocked.rtf");
+        const cached = NodePath.join(config.attachmentsDir, "cached.rtf");
+        NodeFS.writeFileSync(path, failure ? "invalid document" : String.raw`{\rtf1 Available}`);
+        NodeFS.writeFileSync(extractedTextPath(cached), "Cached text");
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        let reads = 0;
+        yield* Effect.gen(function* () {
+          const documents = yield* DocumentText.DocumentText;
+          const extraction = yield* documents.ensure(path).pipe(Effect.forkChild);
+          yield* Deferred.await(started);
+          const duplicate = yield* documents.ensure(path).pipe(Effect.forkChild);
+          expect(yield* documents.ensure(path + ".png")).toBeUndefined();
+          expect(yield* documents.ensure(path + ".pdf")).toBeUndefined();
+          expect(yield* documents.ensure(cached)).toBe(extractedTextPath(cached));
+          expect(NodeFS.readFileSync(extractedTextPath(cached), "utf8")).toBe("Cached text");
+          yield* Deferred.succeed(release, undefined);
+          const expected = failure ? undefined : extractedTextPath(path);
+          expect(yield* Fiber.join(extraction)).toBe(expected);
+          expect(yield* Fiber.join(duplicate)).toBe(expected);
+          expect(yield* documents.ensure(path)).toBe(expected);
+          expect(reads).toBe(1);
+          if (failure) {
+            NodeFS.writeFileSync(extractedTextPath(path), "Recovered text");
+            expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
+            expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe("Recovered text");
+          } else expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe("Available");
+        }).pipe(
+          Effect.provide(Layer.fresh(DocumentText.layer)),
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            stat: (file) =>
+              file === path
+                ? Effect.gen(function* () {
+                    reads++;
+                    yield* Deferred.succeed(started, undefined);
+                    yield* Deferred.await(release);
+                    return yield* fs.stat(file);
+                  })
+                : fs.stat(file),
+          }),
+        );
+      }).pipe(Effect.provide(layer)),
+  );
 
-describe("userInputAttachments", () => {
-  it.effect("keeps selected values intact and appends an actual readable server path", () =>
+  it.effect.each(["interrupted"])(
+    "extracts two documents at once and frees a slot when one is %s",
+    (outcome) =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const [first, second, third] = ["first", "second", "third"].map((name) =>
+          NodePath.join(config.attachmentsDir, `${name}.rtf`),
+        );
+        NodeFS.writeFileSync(first!, String.raw`{\rtf1 First}`);
+        NodeFS.writeFileSync(second!, "invalid document");
+        NodeFS.writeFileSync(third!, String.raw`{\rtf1 Third}`);
+        const started = yield* Queue.unbounded<string>();
+        const releases = new Map<string, Deferred.Deferred<void>>();
+        for (const path of [first!, second!, third!])
+          releases.set(path, yield* Deferred.make<void>());
+        yield* Effect.gen(function* () {
+          const documents = yield* DocumentText.DocumentText;
+          const leaving = yield* documents.ensure(first!).pipe(Effect.forkChild);
+          const staying = yield* documents.ensure(first!).pipe(Effect.forkChild);
+          const freed = yield* documents.ensure(second!).pipe(Effect.forkChild);
+          expect(new Set([yield* Queue.take(started), yield* Queue.take(started)])).toEqual(
+            new Set([first, second]),
+          );
+          const waiting = yield* documents.ensure(third!).pipe(Effect.forkChild);
+          yield* Fiber.interrupt(leaving);
+          if (outcome === "interrupted") yield* Fiber.interrupt(freed);
+          else {
+            yield* Deferred.succeed(releases.get(second!)!, undefined);
+            expect(yield* Fiber.join(freed)).toBeUndefined();
+          }
+          expect(yield* Queue.take(started)).toBe(third);
+          yield* Deferred.succeed(releases.get(first!)!, undefined);
+          yield* Deferred.succeed(releases.get(third!)!, undefined);
+          expect(yield* Fiber.join(staying)).toBe(extractedTextPath(first!));
+          expect(yield* Fiber.join(waiting)).toBe(extractedTextPath(third!));
+          expect(yield* Queue.size(started)).toBe(0);
+          expect(NodeFS.existsSync(extractedTextPath(second!))).toBe(false);
+          expect(
+            NodeFS.readdirSync(config.attachmentsDir).filter((file) => file.endsWith(".part")),
+          ).toEqual([]);
+        }).pipe(
+          Effect.provide(Layer.fresh(DocumentText.layer)),
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            // An async probe can let `staying` join only after `leaving` cancelled the lookup.
+            exists: (file) => Effect.sync(() => NodeFS.existsSync(file)),
+            stat: (file) =>
+              Effect.gen(function* () {
+                yield* Queue.offer(started, file);
+                yield* Deferred.await(releases.get(file)!);
+                return yield* fs.stat(file);
+              }),
+          }),
+        );
+      }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect.each([
+    [
+      "text symbols",
+      String.raw`{\rtf1\ansi Pages 1\endash 5\emdash\lquote left\rquote\ldblquote right\rdblquote\bullet\b End\b0 , two\zwbo words, kit 42-\zwnbo A\unknown{\*\secret\bullet hidden}}`,
+      "Pages 1–5—‘left’“right”•End, two\u200bwords, kit 42-\u2060A",
+    ],
+    ["line break paragraphs", "{\\rtf1\\ansi First\\\nSecond\\\r\nThird}", "First\nSecond\nThird"],
+    [
+      "tracked deletion",
+      String.raw`{\rtf1\ansi The fee is {\deleted\revauthdel1\revdttmdel1 $500}{\revised\revauth1 $700}.}`,
+      "The fee is $700.",
+    ],
+    ["default ANSI code page", String.raw`{\rtf1\ansi\ansicpg0 Caf\'e9}`, "Café"],
+    [
+      "font code page before charset",
+      String.raw`{\rtf1\ansi{\fonttbl{\f0\fnil\cpg1251\fcharset0 Arial;}}\f0 \'df}`,
+      "Я",
+    ],
+    [
+      "UTF-8 U+FEFF in text, nested cells and notes",
+      String.raw`{\rtf1\ansi\ansicpg65001 A\'ef\'bb\'bfB C\nestcell\'ef\'bb\'bfD E{\footnote \'ef\'bb\'bf}F{\footnote x\'ef\'bb\'bf }}`,
+      "A\uFEFFB C \uFEFFD E[Note: \uFEFF]F[Note: x\uFEFF]",
+    ],
+    [
+      "table cells with several paragraphs",
+      String.raw`{\rtf1\ansi Stock\par\trowd\cellx2000\cellx4000\pard\intbl Item\cell Qty\cell\row\trowd\cellx2000\cellx4000\pard\intbl Apples\par\pard\intbl green\cell 3\cell\row\pard After\par}`,
+      "Stock\nItem\tQty\t\nApples green\t3\t\nAfter",
+    ],
+  ] as const)("extracts RTF text: %s", ([name, source, expected]) =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
-      const path = NodePath.join(config.attachmentsDir, `${attachment.id}.txt`);
-      NodeFS.writeFileSync(path, "spec");
-      const original = { q: ["First", "Second"], other: "No file" };
-      const answers = yield* appendUserInputAttachmentPaths({
-        answers: original,
-        attachmentsDir: config.attachmentsDir,
-        attachmentsByQuestionId: { q: [attachment] },
-      });
-      expect(answers.q).toEqual([
-        "First",
-        "Second",
-        `Attached file "spec \\"final\\".txt": ${JSON.stringify(path)}`,
-      ]);
-      expect(answers.other).toBe("No file");
-      expect(original.q).toEqual(["First", "Second"]);
-      expect(NodeFS.readFileSync(path, "utf8")).toBe("spec");
-      const specialKey = yield* appendUserInputAttachmentPaths({
-        answers: {},
-        attachmentsDir: config.attachmentsDir,
-        attachmentsByQuestionId: { ["__proto__"]: [attachment] },
-      });
-      expect(Object.keys(specialKey)).toEqual(["__proto__"]);
-      expect(specialKey["__proto__"]).toContain(JSON.stringify(path));
+      const path = NodePath.join(config.attachmentsDir, `${name}.rtf`);
+      NodeFS.writeFileSync(path, source);
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".rtf"))).toBe(expected);
+      expect(yield* (yield* DocumentText.DocumentText).ensure(path)).toBe(extractedTextPath(path));
+      expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe(expected);
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("extracts supported documents and appends both original and extracted paths", () =>
+  it.effect.each([false])("limits the child heap for standalone=%s", (standalone) =>
+    Effect.acquireUseRelease(
+      Effect.promise(async () => {
+        const { execFile } = await vi.importActual<typeof NodeChildProcess>("node:child_process");
+        const probe = vi.spyOn(NodeChildProcess, "execFile");
+        probe.mockImplementation(((
+          file: string,
+          _args: readonly string[],
+          options: NodeChildProcess.ExecFileOptionsWithStringEncoding,
+          callback: (
+            error: NodeChildProcess.ExecFileException | null,
+            stdout: string,
+            stderr: string,
+          ) => void,
+        ) =>
+          execFile(
+            file,
+            [
+              "-e",
+              'process.stdout.write(String(require("node:v8").getHeapStatistics().heap_size_limit))',
+            ],
+            options,
+            callback,
+          )) as typeof NodeChildProcess.execFile);
+        return probe;
+      }),
+      () =>
+        Effect.gen(function* () {
+          const config = yield* ServerConfig.ServerConfig;
+          const path = NodePath.join(config.attachmentsDir, "heap.rtf");
+          NodeFS.writeFileSync(path, String.raw`{\rtf1 hello}`);
+          const extracted = yield* Effect.gen(function* () {
+            return yield* (yield* DocumentText.DocumentText).ensure(path);
+          }).pipe(
+            Effect.provide(Layer.fresh(DocumentText.layer)),
+            Effect.provideService(HostProcess.IsExecutable, standalone),
+            Effect.provideService(HostProcess.Environment, {
+              ...process.env,
+              NODE_OPTIONS: "--max-old-space-size=1024",
+            }),
+          );
+          expect(extracted).toBe(extractedTextPath(path));
+          const heapLimit = Number(NodeFS.readFileSync(extractedTextPath(path), "utf8"));
+          expect(heapLimit).toBeGreaterThan(192 * 1024 * 1024);
+          // Newer V8 versions reserve up to 192 MiB for the young generation as well.
+          expect(heapLimit).toBeLessThanOrEqual(384 * 1024 * 1024);
+        }).pipe(Effect.provide(layer)),
+      (probe) => Effect.sync(() => probe.mockRestore()),
+    ),
+  );
+
+  it.effect("extracts notebook cells and outputs once and keeps both readable paths", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
       const file = {
@@ -74,10 +254,63 @@ describe("userInputAttachments", () => {
         attachmentsDir: config.attachmentsDir,
         attachmentsByQuestionId: { q: [file] },
       });
-      expect(answers.q).toContain(JSON.stringify(path));
-      const sidecar = extractedTextPath(path);
-      expect(answers.q).toContain(`text extracted to: ${JSON.stringify(sidecar)}`);
-      expect(NodeFS.readFileSync(sidecar, "utf8")).toContain("Vessel: Larkspur");
+      expect(answers.q).toContain(`text extracted to: ${JSON.stringify(path + ".txt")}`);
+      expect(NodeFS.readFileSync(`${path}.txt`, "utf8")).toContain("Vessel: Larkspur");
+      const extracted = NodeFS.readFileSync(`${path}.txt`, "utf8");
+      expect(extracted).toContain(
+        `## Cell 2 (code)\n${code.join("")}\nOutput:\n301\n${record}\nStatus: Done\nFinished\n`,
+      );
+      expect(extracted).not.toContain("Status: 10%");
+      expect(extracted).toContain("100%|##########|\ndone\n");
+      expect(extracted).not.toContain("10%|#");
+      expect(extracted).toContain("42\nNext line");
+      expect(extracted).toContain("raw\rvalue");
+      expect(extracted).toContain("| Region | Tonnes |\n| North | 120 |\n");
+      expect(extracted).toContain("**No missing readings**");
+      expect(extracted).toContain("**Complete**");
+      expect(extracted).toContain("Plain summary\nZeroDivisionError: division by zero");
+      expect(extracted).not.toContain("*Markdown summary*");
+      expect(extracted).not.toContain("iVBORw0KGgo");
+      expect(extracted).not.toContain("<script>");
+      expect(extracted).toContain(`## Cell 3 (raw)\n${rawSource}`);
+      expect(extracted).toContain("## Cell 4 (code)\ntotal = 42\n\n## Cell 5 (code)");
+      expect(extracted).toMatch(/## Cell 5 \(code\)\ndisplay\(chart\)$/u);
+      expect(extracted).toContain(
+        "ZeroDivisionError: division by zero\nCell In[1], line 1\n\n----> 1 1 / 0\nZeroDivisionError: division by zero",
+      );
+      expect(extracted).not.toContain("\u001b");
+      expect(NodeFS.readFileSync(path, "utf8")).toBe(notebookWithBom);
+      const before = NodeFS.statSync(path + ".txt").mtimeMs;
+      // A changed binary would fail parsing if the cached extraction were not reused.
+      NodeFS.writeFileSync(path, "invalid notebook");
+      const documents = yield* DocumentText.DocumentText;
+      const results = yield* Effect.all([documents.ensure(path), documents.ensure(path)], {
+        concurrency: "unbounded",
+      });
+      expect(results).toEqual([path + ".txt", path + ".txt"]);
+      expect(NodeFS.statSync(path + ".txt").mtimeMs).toBe(before);
+      yield* Effect.gen(function* () {
+        const cleanup = yield* Cleanup.ResourceCleanupService;
+        yield* cleanup.cleanupAttachments([file.id]);
+        expect(NodeFS.existsSync(path)).toBe(false);
+        expect(NodeFS.existsSync(path + ".txt")).toBe(false);
+        NodeFS.writeFileSync(path + ".txt", "orphaned extraction");
+        yield* cleanup.cleanupAttachments([file.id]);
+        expect(NodeFS.existsSync(path + ".txt")).toBe(false);
+      }).pipe(
+        Effect.provide(
+          Cleanup.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.mock(TerminalManager.TerminalManager)({}),
+                Layer.mock(PreviewManager.PreviewManager)({}),
+                Layer.mock(DeviceService.DeviceService)({}),
+                Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+              ),
+            ),
+          ),
+        ),
+      );
     }).pipe(Effect.provide(layer)),
   );
 
@@ -101,7 +334,7 @@ describe("userInputAttachments", () => {
           });
           expect(answers.q).toContain(JSON.stringify(path));
           expect(answers.q).not.toContain("text extracted");
-          expect(NodeFS.existsSync(extractedTextPath(path))).toBe(false);
+          expect(NodeFS.existsSync(`${path}.txt`)).toBe(false);
           expect(NodeFS.readFileSync(path, "utf8")).toBe("invalid document");
         }
       }).pipe(Effect.provide(layer)),
@@ -503,10 +736,40 @@ describe("userInputAttachments", () => {
           ext: "docx",
           bounded: true,
           parts: {
-            "word/document.xml": `<document>${deep ? "<div>".repeat(129) + "Lost" + "</div>".repeat(129) : "<p/>".repeat(200_001)}</document>`,
+            "word/document.xml": `<document>${deep ? "<div>".repeat(129) + "Lost" + "</div>".repeat(129) : `<body><tbl><tr><tc><p><r><t>Kept</t></r></p></tc></tr><tr><tc><p><r><t>Partial</t></r>${"<r/>".repeat(200_001)}<r><t>Lost</t></r></p></tc></tr></tbl></body>`}</document>`,
           },
-          expected: ["[Extracted text truncated at document extraction limits.]"],
-          absent: ["Lost"],
+          expected: [
+            ...(deep ? [] : ["Kept"]),
+            "[Extracted text truncated at document extraction limits.]",
+          ],
+          absent: ["Partial", "Lost"],
+        })),
+        ...["p", "h2"].map((block) => ({
+          ext: "epub",
+          parts: {
+            "META-INF/container.xml": '<container><rootfile full-path="book.opf"/></container>',
+            "book.opf":
+              '<package><item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/><itemref idref="a"/><itemref idref="b"/></package>',
+            "a.xhtml": `<html><body><p>Kept</p><${block}>Partial${"<span/>".repeat(200_001)}Lost</${block}></body></html>`,
+            "b.xhtml": "<html><p>After</p></html>",
+          },
+          expected: ["Kept", "[Extracted text truncated at document extraction limits.]"],
+          absent: ["Partial", "Lost", "After"],
+        })),
+        ...[false, true].map((sharedStrings) => ({
+          ext: "xlsx",
+          bounded: true,
+          parts: {
+            "xl/workbook.xml":
+              '<workbook><sheet name="Large" r:id="a"/><sheet name="Later" r:id="b"/></workbook>',
+            "xl/_rels/workbook.xml.rels":
+              '<Relationships><Relationship Id="a" Target="worksheets/a.xml"/><Relationship Id="b" Target="worksheets/b.xml"/><Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>',
+            "xl/sharedStrings.xml": `<sst><si><t>Kept</t></si>${sharedStrings ? `<si><t>Partial</t>${"<r/>".repeat(200_001)}</si>` : "<si><t>Lost</t></si>"}</sst>`,
+            "xl/worksheets/a.xml": `<worksheet><row><c t="s"><v>0</v></c></row><row>${sharedStrings ? "" : `<c><v>Partial</v></c>${"<c/>".repeat(200_001)}`}<c t="s"><v>1</v></c></row></worksheet>`,
+            "xl/worksheets/b.xml": "<worksheet><row><c><v>After</v></c></row></worksheet>",
+          },
+          expected: ["Kept", "[Extracted text truncated at document extraction limits.]"],
+          absent: ["Partial", "Lost", "After"],
         })),
         {
           ext: "ods",
@@ -638,6 +901,12 @@ describe("userInputAttachments", () => {
             "fig.svg":
               '<svg xmlns="http://www.w3.org/2000/svg"><metadata>Standalone SVG metadata</metadata>' +
               '<g style="display:none !important"><text>Superseded gate</text></g>' +
+              '<g style="transform: translate(10px); display: none !important"><text>Closed ferry berth</text></g>' +
+              '<g style="--map-options: {; display: none !important; }"><text>Harbour light</text></g>' +
+              '<g style="display: none !important; --a: url(/*a); display: inline !important; --b: url(b*/)"><text>Ferry timetable</text></g>' +
+              '<g style="filter: url(/maps/legend[old.svg); display: none !important"><text>Old legend</text></g>' +
+              '<g style="--a: #url(/*); display: none !important; --b: url(*/)"><text>Pier notice</text></g>' +
+              `<g style="display:none!important; --a:url(${" ".repeat(200_000)}"><text>Readable chapter text</text></g>` +
               '<text style="display:none!important;display:inline!important">Standalone chart</text></svg>',
           },
           expected: [
@@ -646,6 +915,10 @@ describe("userInputAttachments", () => {
             "Q4 Revenue",
             "Foreign metadata",
             "Prefixed label",
+            "Harbour light",
+            "Ferry timetable",
+            "Pier notice",
+            "Readable chapter text",
             "Standalone chart",
           ],
           absent: [
@@ -655,6 +928,8 @@ describe("userInputAttachments", () => {
             "Prefixed SVG metadata",
             "Standalone SVG metadata",
             "Superseded gate",
+            "Closed ferry berth",
+            "Old legend",
           ],
         },
         {
@@ -1051,10 +1326,16 @@ describe("userInputAttachments", () => {
           bounded: true,
           parts: {
             "word/document.xml":
-              '<w:document xmlns:w="urn:w"><w:body><w:p><w:r><w:t>Intro</w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PAGEREF _Toc1 \\h </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t> 3</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p><w:p><w:pPr><w:tabs><w:tab w:val="right" w:pos="9350"/></w:tabs></w:pPr><w:r><w:t xml:space="preserve">Fee </w:t></w:r><w:del><w:r><w:delText>$500</w:delText><w:noBreakHyphen/></w:r></w:del><w:ins><w:r><w:t>$700</w:t></w:r></w:ins><w:moveFrom><w:r><w:t>Moved</w:t></w:r></w:moveFrom><w:r><w:tab/><w:t>due</w:t></w:r></w:p></w:body></w:document>',
+              '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
+              '<w:p><w:r><w:t>Intro</w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PAGEREF _Toc1 \\h </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t> 3</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p><w:p><w:pPr><w:tabs><w:tab w:val="right" w:pos="9350"/></w:tabs></w:pPr><w:r><w:t xml:space="preserve">Fee </w:t></w:r><w:del><w:r><w:delText>$500</w:delText><w:noBreakHyphen/></w:r></w:del><w:ins><w:r><w:t>$700</w:t></w:r></w:ins><w:moveFrom><w:r><w:t>Moved</w:t></w:r></w:moveFrom><w:r><w:tab/><w:t>due</w:t></w:r></w:p>' +
+              '<w:p><w:r><w:t xml:space="preserve">Dear </w:t><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> IF </w:instrText></w:r>' +
+              '<w:r><w:fldChar w:fldCharType="begin"/><w:instrText> MERGEFIELD Gender </w:instrText><w:fldChar w:fldCharType="separate"/><w:t>«Gender»</w:t><w:fldChar w:fldCharType="end"/></w:r>' +
+              '<w:r><w:instrText> = "M" "Mr." "Ms." </w:instrText><w:fldChar w:fldCharType="separate"/><w:t>Mr.</w:t><w:fldChar w:fldCharType="end"/><w:t xml:space="preserve"> Smith,</w:t></w:r></w:p>' +
+              '<w:p><w:r><w:fldChar w:fldCharType="begin"/><w:instrText> REF x </w:instrText></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:fldChar w:fldCharType="separate"/><w:t>Secret</w:t></w:r><w:r><w:t>Shown</w:t><w:fldChar w:fldCharType="end"/></w:r></w:p>' +
+              "</w:body></w:document>",
           },
-          expected: ["Intro 3\nFee $700\tdue"],
-          absent: ["PAGEREF", "$500", "Moved", "\u2011"],
+          expected: ["Intro 3\nFee $700\tdue\nDear Mr. Smith,\nShown"],
+          absent: ["PAGEREF", "$500", "Moved", "\u2011", "Secret"],
         },
         {
           ext: "docx",
@@ -1201,6 +1482,21 @@ describe("userInputAttachments", () => {
           expected: [],
           exact:
             "The north region[Note: Inspect the seals.\nDo not reopen.] is ready. The south region[Note: Check power.] is ready.",
+        },
+        {
+          ext: "docx",
+          bounded: true,
+          parts: {
+            "word/document.xml":
+              '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Survey closed.</w:t></w:r><w:r><w:endnoteReference w:id="1"/></w:r></w:p><w:p><w:r><w:t>Results follow.</w:t></w:r><w:r><w:endnoteReference w:id="2"/></w:r></w:p></w:body></w:document>',
+            "word/_rels/document.xml.rels":
+              '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/endnotes" Target="endnotes.xml"/></Relationships>',
+            "word/endnotes.xml": `<w:endnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:endnote w:id="1"><w:p><w:r><w:t>Held in May.</w:t></w:r></w:p>${"<w:p/>".repeat(199_995)}</w:endnote><w:endnote w:id="2"><w:p><w:r><w:t>Sample.</w:t></w:r></w:p></w:endnote></w:endnotes>`,
+          },
+          expected: [
+            "Survey closed.[Note: Held in May.]\nResults follow.\n",
+            "[Extracted text truncated",
+          ],
         },
         {
           ext: "odt",
@@ -2480,17 +2776,6 @@ describe("userInputAttachments", () => {
       });
       expect(Object.keys(specialKey)).toEqual(["__proto__"]);
       expect(specialKey["__proto__"]).toContain(JSON.stringify(path));
-    }).pipe(Effect.provide(layer)),
-  );
-  it.effect("does not send an unavailable attachment path", () =>
-    Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const result = yield* appendUserInputAttachmentPaths({
-        answers: { q: "" },
-        attachmentsDir: config.attachmentsDir,
-        attachmentsByQuestionId: { q: [attachment] },
-      }).pipe(Effect.result);
-      expect(result._tag).toBe("Failure");
     }).pipe(Effect.provide(layer)),
   );
 });

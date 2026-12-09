@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 
 import { decodePreferences, DEFAULT_PREFERENCES, encodePreferences, resolveAppearance } from "./preferences.logic.ts";
 

@@ -1,15 +1,17 @@
 import * as HostProcess from "@t2code/shared/HostProcess";
+import * as NodeSqliteClient from "@t2code/shared/nodeSqliteClient";
 import * as Migrator from "effect/sql/Migrator";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
 import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
-import { DATABASE_MIGRATIONS_FINISHED_MESSAGE, DATABASE_MIGRATIONS_STARTED_MESSAGE, formatDatabaseMigrationProgress } from "@t2code/shared/databaseMigrationLog";
-import { hasLegacyForkMigrations, hasPendingForkMigrations, reconcileForkMigrations, runForkMigrations } from "./forkMigrations.ts";
-import { reconcileV2PreviewMigration } from "./reconcileV2PreviewMigration.ts";
+import { DATABASE_MIGRATION_PROGRESS_MESSAGE, DATABASE_MIGRATIONS_FINISHED_MESSAGE, DATABASE_MIGRATIONS_STARTED_MESSAGE } from "@t2code/shared/databaseMigrationLog";
+import { hasLegacyForkMigrations, hasPendingForkMigrations, normalizeLegacyForkRecord, reconcileForkMigrations, runForkMigrations } from "./forkMigrations.ts";
+import { reconciledV2PreviewHistory, reconcileV2PreviewMigration } from "./reconcileV2PreviewMigration.ts";
 
 import Migration0001 from "./Migrations/001_OrchestrationEvents.ts";
 import Migration0002 from "./Migrations/002_OrchestrationCommandReceipts.ts";
@@ -146,225 +148,64 @@ import Migration0132 from "./Migrations/132_DropCommandReceiptSequenceIndex.ts";
 import Migration0133 from "./Migrations/133_StripStoredToolOutputImageBytes.ts";
 import Migration0134 from "./Migrations/134_RefreshLinkLabelSearchText.ts";
 import Migration0135 from "./Migrations/135_ScheduledTaskGateScript.ts";
+import Migration0136 from "./Migrations/136_DropUnusedNodeAndTurnItemIndexes.ts";
+import Migration0137 from "./Migrations/137_EffectClaimIndex.ts";
+
 const migrationEntries = [
-  [1, "OrchestrationEvents", () => import("./Migrations/001_OrchestrationEvents.ts")],
-  [
-    2,
-    "OrchestrationCommandReceipts",
-    () => import("./Migrations/002_OrchestrationCommandReceipts.ts"),
-  ],
-  [3, "CheckpointDiffBlobs", () => import("./Migrations/003_CheckpointDiffBlobs.ts")],
-  [4, "ProviderSessionRuntime", () => import("./Migrations/004_ProviderSessionRuntime.ts")],
-  [5, "Projections", () => import("./Migrations/005_Projections.ts")],
-  [
-    6,
-    "ProjectionThreadSessionRuntimeModeColumns",
-    () => import("./Migrations/006_ProjectionThreadSessionRuntimeModeColumns.ts"),
-  ],
-  [
-    7,
-    "ProjectionThreadMessageAttachments",
-    () => import("./Migrations/007_ProjectionThreadMessageAttachments.ts"),
-  ],
-  [
-    8,
-    "ProjectionThreadActivitySequence",
-    () => import("./Migrations/008_ProjectionThreadActivitySequence.ts"),
-  ],
-  [9, "ProviderSessionRuntimeMode", () => import("./Migrations/009_ProviderSessionRuntimeMode.ts")],
-  [
-    10,
-    "ProjectionThreadsRuntimeMode",
-    () => import("./Migrations/010_ProjectionThreadsRuntimeMode.ts"),
-  ],
-  [
-    11,
-    "OrchestrationThreadCreatedRuntimeMode",
-    () => import("./Migrations/011_OrchestrationThreadCreatedRuntimeMode.ts"),
-  ],
-  [
-    12,
-    "ProjectionThreadsInteractionMode",
-    () => import("./Migrations/012_ProjectionThreadsInteractionMode.ts"),
-  ],
-  [
-    13,
-    "ProjectionThreadProposedPlans",
-    () => import("./Migrations/013_ProjectionThreadProposedPlans.ts"),
-  ],
-  [
-    14,
-    "ProjectionThreadProposedPlanImplementation",
-    () => import("./Migrations/014_ProjectionThreadProposedPlanImplementation.ts"),
-  ],
-  [
-    15,
-    "ProjectionTurnsSourceProposedPlan",
-    () => import("./Migrations/015_ProjectionTurnsSourceProposedPlan.ts"),
-  ],
-  [
-    16,
-    "CanonicalizeModelSelections",
-    () => import("./Migrations/016_CanonicalizeModelSelections.ts"),
-  ],
-  [
-    17,
-    "ProjectionThreadsArchivedAt",
-    () => import("./Migrations/017_ProjectionThreadsArchivedAt.ts"),
-  ],
-  [
-    18,
-    "ProjectionThreadsArchivedAtIndex",
-    () => import("./Migrations/018_ProjectionThreadsArchivedAtIndex.ts"),
-  ],
-  [
-    19,
-    "ProjectionSnapshotLookupIndexes",
-    () => import("./Migrations/019_ProjectionSnapshotLookupIndexes.ts"),
-  ],
-  [20, "AuthAccessManagement", () => import("./Migrations/020_AuthAccessManagement.ts")],
-  [21, "AuthSessionClientMetadata", () => import("./Migrations/021_AuthSessionClientMetadata.ts")],
-  [
-    22,
-    "AuthSessionLastConnectedAt",
-    () => import("./Migrations/022_AuthSessionLastConnectedAt.ts"),
-  ],
-  [
-    23,
-    "ProjectionThreadShellSummary",
-    () => import("./Migrations/023_ProjectionThreadShellSummary.ts"),
-  ],
-  [
-    24,
-    "BackfillProjectionThreadShellSummary",
-    () => import("./Migrations/024_BackfillProjectionThreadShellSummary.ts"),
-  ],
-  [
-    25,
-    "CleanupInvalidProjectionPendingApprovals",
-    () => import("./Migrations/025_CleanupInvalidProjectionPendingApprovals.ts"),
-  ],
-  [
-    26,
-    "CanonicalizeModelSelectionOptions",
-    () => import("./Migrations/026_CanonicalizeModelSelectionOptions.ts"),
-  ],
-  [
-    27,
-    "ProviderSessionRuntimeInstanceId",
-    () => import("./Migrations/027_ProviderSessionRuntimeInstanceId.ts"),
-  ],
-  [
-    28,
-    "ProjectionThreadSessionInstanceId",
-    () => import("./Migrations/028_ProjectionThreadSessionInstanceId.ts"),
-  ],
-  [
-    29,
-    "ProjectionThreadDetailOrderingIndexes",
-    () => import("./Migrations/029_ProjectionThreadDetailOrderingIndexes.ts"),
-  ],
-  [
-    30,
-    "ProjectionThreadShellArchiveIndexes",
-    () => import("./Migrations/030_ProjectionThreadShellArchiveIndexes.ts"),
-  ],
-  [31, "AuthAuthorizationScopes", () => import("./Migrations/031_AuthAuthorizationScopes.ts")],
-  [
-    32,
-    "AuthPairingProofKeyThumbprint",
-    () => import("./Migrations/032_AuthPairingProofKeyThumbprint.ts"),
-  ],
-  [33, "ProjectionThreadsSettled", () => import("./Migrations/033_ProjectionThreadsSettled.ts")],
-  [34, "ProjectionThreadsSnoozed", () => import("./Migrations/034_ProjectionThreadsSnoozed.ts")],
-  [
-    35,
-    "ProjectionThreadTitleRegeneration",
-    () => import("./Migrations/035_ProjectionThreadTitleRegeneration.ts"),
-  ],
-  [36, "ProjectionThreadsPinned", () => import("./Migrations/036_ProjectionThreadsPinned.ts")],
-  [
-    37,
-    "ProjectionTurnsKeysetIndex",
-    () => import("./Migrations/037_ProjectionTurnsKeysetIndex.ts"),
-  ],
-  [
-    38,
-    "ProjectionThreadsPinOrderKey",
-    () => import("./Migrations/038_ProjectionThreadsPinOrderKey.ts"),
-  ],
-  [
-    39,
-    "ProjectionProjectsDefaultThreadEnvMode",
-    () => import("./Migrations/039_ProjectionProjectsDefaultThreadEnvMode.ts"),
-  ],
-  [
-    40,
-    "ProjectionProjectFaviconPath",
-    () => import("./Migrations/040_ProjectionProjectFaviconPath.ts"),
-  ],
-  [
-    41,
-    "AuthSessionClientConnection",
-    () => import("./Migrations/041_AuthSessionClientConnection.ts"),
-  ],
-  [
-    42,
-    "ProjectionThreadLinkedPullRequest",
-    () => import("./Migrations/042_ProjectionThreadLinkedPullRequest.ts"),
-  ],
-  [
-    43,
-    "ProjectionThreadsUnsettledAt",
-    () => import("./Migrations/043_ProjectionThreadsUnsettledAt.ts"),
-  ],
-  [
-    44,
-    "ClearAutomaticProjectModelDefaults",
-    () => import("./Migrations/044_ClearAutomaticProjectModelDefaults.ts"),
-  ],
-  [
-    45,
-    "ProjectionProjectsAutoPull",
-    () => import("./Migrations/045_ProjectionProjectsAutoPull.ts"),
-  ],
-  [
-    46,
-    "RepairAutomaticSettlementTimestamps",
-    () => import("./Migrations/046_RepairAutomaticSettlementTimestamps.ts"),
-  ],
-  [47, "ProjectionProjectIcon", () => import("./Migrations/047_ProjectionProjectIcon.ts")],
-  [
-    48,
-    "ProjectionThreadBranchPullRequest",
-    () => import("./Migrations/048_ProjectionThreadBranchPullRequest.ts"),
-  ],
-  [
-    49,
-    "ProjectionThreadsActiveOrderKey",
-    () => import("./Migrations/049_ProjectionThreadsActiveOrderKey.ts"),
-  ],
-  [
-    50,
-    "ProjectionThreadPullRequests",
-    () => import("./Migrations/050_ProjectionThreadPullRequests.ts"),
-  ],
-  [
-    51,
-    "ProjectionThreadMessageContext",
-    () => import("./Migrations/051_ProjectionThreadMessageContext.ts"),
-  ],
-  [
-    52,
-    "ProjectionThreadTitleState",
-    () => import("./Migrations/052_ProjectionThreadTitleState.ts"),
-  ],
-  [53, "PullRequestFilesViewed", () => import("./Migrations/053_PullRequestFilesViewed.ts")],
-  [
-    54,
-    "ProjectionThreadsAutoSettleDisabledAt",
-    () => import("./Migrations/054_ProjectionThreadsAutoSettleDisabledAt.ts"),
-  ],
+  [1, "OrchestrationEvents", Migration0001],
+  [2, "OrchestrationCommandReceipts", Migration0002],
+  [3, "CheckpointDiffBlobs", Migration0003],
+  [4, "ProviderSessionRuntime", Migration0004],
+  [5, "Projections", Migration0005],
+  [6, "ProjectionThreadSessionRuntimeModeColumns", Migration0006],
+  [7, "ProjectionThreadMessageAttachments", Migration0007],
+  [8, "ProjectionThreadActivitySequence", Migration0008],
+  [9, "ProviderSessionRuntimeMode", Migration0009],
+  [10, "ProjectionThreadsRuntimeMode", Migration0010],
+  [11, "OrchestrationThreadCreatedRuntimeMode", Migration0011],
+  [12, "ProjectionThreadsInteractionMode", Migration0012],
+  [13, "ProjectionThreadProposedPlans", Migration0013],
+  [14, "ProjectionThreadProposedPlanImplementation", Migration0014],
+  [15, "ProjectionTurnsSourceProposedPlan", Migration0015],
+  [16, "CanonicalizeModelSelections", Migration0016],
+  [17, "ProjectionThreadsArchivedAt", Migration0017],
+  [18, "ProjectionThreadsArchivedAtIndex", Migration0018],
+  [19, "ProjectionSnapshotLookupIndexes", Migration0019],
+  [20, "AuthAccessManagement", Migration0020],
+  [21, "AuthSessionClientMetadata", Migration0021],
+  [22, "AuthSessionLastConnectedAt", Migration0022],
+  [23, "ProjectionThreadShellSummary", Migration0023],
+  [24, "BackfillProjectionThreadShellSummary", Migration0024],
+  [25, "CleanupInvalidProjectionPendingApprovals", Migration0025],
+  [26, "CanonicalizeModelSelectionOptions", Migration0026],
+  [27, "ProviderSessionRuntimeInstanceId", Migration0027],
+  [28, "ProjectionThreadSessionInstanceId", Migration0028],
+  [29, "ProjectionThreadDetailOrderingIndexes", Migration0029],
+  [30, "ProjectionThreadShellArchiveIndexes", Migration0030],
+  [31, "AuthAuthorizationScopes", Migration0031],
+  [32, "AuthPairingProofKeyThumbprint", Migration0032],
+  [33, "ProjectionThreadsSettled", Migration0033],
+  [34, "ProjectionThreadsSnoozed", Migration0034],
+  [35, "ProjectionThreadTitleRegeneration", Migration0035],
+  [36, "ProjectionThreadsPinned", Migration0036],
+  [37, "ProjectionTurnsKeysetIndex", Migration0037],
+  [38, "ProjectionThreadsPinOrderKey", Migration0038],
+  [39, "ProjectionProjectsDefaultThreadEnvMode", Migration0039],
+  [40, "ProjectionProjectFaviconPath", Migration0040],
+  [41, "AuthSessionClientConnection", Migration0041],
+  [42, "ProjectionThreadLinkedPullRequest", Migration0042],
+  [43, "ProjectionThreadsUnsettledAt", Migration0043],
+  [44, "ClearAutomaticProjectModelDefaults", Migration0044],
+  [45, "ProjectionProjectsAutoPull", Migration0045],
+  [46, "RepairAutomaticSettlementTimestamps", Migration0046],
+  [47, "ProjectionProjectIcon", Migration0047],
+  [48, "ProjectionThreadBranchPullRequest", Migration0048],
+  [49, "ProjectionThreadsActiveOrderKey", Migration0049],
+  [50, "ProjectionThreadPullRequests", Migration0050],
+  [51, "ProjectionThreadMessageContext", Migration0051],
+  [52, "ProjectionThreadTitleState", Migration0052],
+  [53, "PullRequestFilesViewed", Migration0053],
+  [54, "ProjectionThreadsAutoSettleDisabledAt", Migration0054],
   // Preserve this migration's schema. Future V2 schema changes need new migrations.
   [55, "OrchestrationV2", () => import("./Migrations/055_OrchestrationV2.ts")],
   [
@@ -725,69 +566,89 @@ const makeMigrationLoader = (throughId?: number): Migrator.Loader<never> =>
   );
 
 const FIRST_V2_MIGRATION_ID = 55;
+const manifestNames = new Map<number, string>(migrationManifest);
+export const BUILD_MIGRATION_HEAD = Math.max(...migrationManifest.map(([id]) => id));
+type MigrationRow = { readonly id: number; readonly name: string };
 
-export function skippedV2Migrations(
-  recorded: ReadonlyArray<{ readonly id: number; readonly name: string }>,
-  throughId?: number,
-): string[] {
-  const latestRecordedId = Math.max(0, ...recorded.map((row) => row.id));
-  const recordedNames = new Map(recorded.map((row) => [row.id, row.name]));
-  return migrationManifest.flatMap(([id, name]) => {
-    if (
-      id < FIRST_V2_MIGRATION_ID ||
-      id > latestRecordedId ||
-      (throughId !== undefined && id > throughId)
-    )
-      return [];
-    const recordedName = recordedNames.get(id);
-    return recordedName === name ? [] : [`${id}_${name} (recorded: ${recordedName ?? "nothing"})`];
+// A track switch is safe only when this build knows the recorded V2 history. Older
+// databases can have site-local migrations before V2, so those remain warnings.
+export function checkMigrationHistory(
+  recordedRows: ReadonlyArray<MigrationRow>,
+  throughId = BUILD_MIGRATION_HEAD,
+) {
+  // A fork-numbered ledger validates in this build's numbering; runMigrations repoints the rows
+  // physically once this check passes.
+  const recorded = recordedRows.flatMap((row) => {
+    const normalized = normalizeLegacyForkRecord(row);
+    return normalized === undefined ? [] : [normalized];
   });
+  const unknown = recorded.findLast(
+    ({ id }) => id >= FIRST_V2_MIGRATION_ID && !manifestNames.has(id),
+  );
+  if (unknown) {
+    return {
+      reason: `This T2 Code build does not support database migration ${unknown.id}_${unknown.name}. Its latest migration is ${BUILD_MIGRATION_HEAD}. Start the build that wrote the database or update to a release that includes this migration.`,
+    };
+  }
+
+  // Preview ids move before the migrator skips everything up to the highest recorded id.
+  const history =
+    throughId < FIRST_V2_MIGRATION_ID ? recorded : reconciledV2PreviewHistory(recorded);
+  if (history === null) {
+    return {
+      reason:
+        "Cannot upgrade V2 preview with unexpected later migrations. Start the build that wrote this database.",
+    };
+  }
+  const latest = history.at(-1)?.id ?? 0;
+  const names = new Map(history.map(({ id, name }) => [id, name]));
+  for (const [id, name] of migrationManifest) {
+    if (id < FIRST_V2_MIGRATION_ID || id > latest || id > throughId) continue;
+    const actual = names.get(id);
+    if (actual !== name) {
+      return {
+        reason: `This database's migration history would skip ${id}_${name} (recorded: ${actual ?? "nothing"}). Start the build that wrote it, or report this migration history so an upgrade path can be added.`,
+      };
+    }
+  }
+  return { history, latest, preview: history !== recorded };
 }
 
-// Migrators skip ids up to the highest recorded; reject collisions that would skip V2 schema.
-const assertV2MigrationsCanRun = Effect.fn("assertV2MigrationsCanRun")(function* (
-  throughId?: number,
-) {
+export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId?: number) {
   const sql = yield* SqlClient.SqlClient;
   const tables = yield* sql`
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
   `;
-  if (tables.length === 0) return;
-  const recorded = yield* sql<{
-    readonly migration_id: number;
-    readonly name: string;
-  }>`SELECT migration_id, name FROM effect_sql_migrations`;
-  const skipped = skippedV2Migrations(
-    recorded.map((row) => ({ id: row.migration_id, name: row.name })),
-    throughId,
-  );
-  const latestRecordedId = Math.max(0, ...recorded.map((row) => row.migration_id));
-  if (skipped.length === 0) return;
-  return yield* new Migrator.MigrationError({
-    kind: "BadState",
-    message: `This database's migration history would skip required schema migrations: ${skipped.join(", ")}. The migrator skips every id up to the highest recorded id (${latestRecordedId}), regardless of name. It was probably written by a different build. Start the build that wrote it, or report this migration history so an upgrade path can be added.`,
+  if (tables.length === 0) return { latest: 0, preview: false };
+  const recorded = yield* sql<MigrationRow>`
+    SELECT migration_id AS id, name FROM effect_sql_migrations ORDER BY migration_id
+  `;
+  const result = checkMigrationHistory(recorded, throughId);
+  if (result.reason !== undefined) {
+    return yield* new Migrator.MigrationError({ kind: "BadState", message: result.reason });
+  }
+  const divergent = result.history.flatMap(({ id, name }) => {
+    const expected = manifestNames.get(id);
+    return expected === name ? [] : [`${id}:${name} (this build: ${expected ?? "unknown"})`];
   });
+  if (divergent.length > 0) {
+    yield* Effect.logWarning(
+      "Database migration history diverges from this build; recorded migration ids are skipped, not reconciled by name.",
+    ).pipe(Effect.annotateLogs({ divergent }));
+  }
+  return { latest: result.latest, preview: result.preview };
 });
 
-const latestMigrationId = Math.max(...migrationEntries.map(([id]) => id));
+export const isDatabaseBusy = (cause: unknown) =>
+  SqlError.isSqlError(cause) && cause.reason._tag === "LockTimeoutError";
 
 // Closing a writer can checkpoint a WAL left by a crashed server, even without a single write.
 export const checkDatabaseFile = Effect.fn("checkDatabaseFile")(function* (
   filename: string,
-  options?: {
-    readonly writerWorker?: boolean;
-    readonly sqliteClientLayer?: typeof NodeSqliteClient.layer;
-  },
+  options?: { readonly writerWorker: boolean },
 ) {
-  const clientLayer = options?.sqliteClientLayer ?? NodeSqliteClient.layer;
   yield* checkMigrations().pipe(
-    Effect.provide(
-      clientLayer({
-        ...(options?.writerWorker === undefined ? {} : { writerWorker: options.writerWorker }),
-        filename,
-        readonly: true,
-      }),
-    ),
+    Effect.provide(NodeSqliteClient.layer({ ...options, filename, readonly: true })),
   );
 });
 
@@ -801,28 +662,21 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   toMigrationInclusive,
 }: RunMigrationsOptions = {}) {
   const progress = yield* Effect.serviceOption(DatabaseMigrationProgress.DatabaseMigrationProgress);
+  const { latest: latestRecordedId, preview } = yield* checkMigrations(toMigrationInclusive);
+  const hasPending =
+    preview ||
+    latestRecordedId < (toMigrationInclusive ?? BUILD_MIGRATION_HEAD) ||
+    (yield* hasLegacyForkMigrations()) ||
+    (yield* hasPendingForkMigrations());
   // The desktop waits past its readiness budget until the finished line follows this one.
-  const hasPending = yield* hasPendingMigrations();
   if (hasPending) yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
   const includesV2 =
     toMigrationInclusive === undefined || toMigrationInclusive >= FIRST_V2_MIGRATION_ID;
   // The reconcile takes the write lock; CLI startup must not contend with the server for a no-op.
   const previewMigrations = includesV2 && hasPending ? yield* reconcileV2PreviewMigration() : [];
-  if (includesV2) {
-    if (hasPending && (yield* hasLegacyForkMigrations())) yield* reconcileForkMigrations();
-    yield* assertV2MigrationsCanRun(toMigrationInclusive);
+  if (includesV2 && hasPending && (yield* hasLegacyForkMigrations())) {
+    yield* reconcileForkMigrations();
   }
-  const sql = yield* SqlClient.SqlClient;
-  const ledger = yield* sql`
-    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
-  `;
-  const [latest] =
-    ledger.length === 0
-      ? []
-      : yield* sql<{
-          readonly id: number | null;
-        }>`SELECT MAX(migration_id) AS id FROM effect_sql_migrations`;
-  const latestRecordedId = latest?.id ?? 0;
   const pending = migrationEntries.filter(
     ([id]) =>
       id > latestRecordedId && (toMigrationInclusive === undefined || id <= toMigrationInclusive),
@@ -842,10 +696,12 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
         ...(LONG_MIGRATION_IDS.has(id) || (index === 0 && prefetch) ? { long: true } : {}),
       };
       if (Option.isSome(progress)) {
-        yield* Ref.set(progress.value.current, step);
+        yield* Ref.set(progress.value.current, { current: index + 1, total: pending.length });
       }
       if (latestRecordedId > 0) {
-        yield* Effect.log(formatDatabaseMigrationProgress(step)).pipe(
+        yield* Effect.log(
+          `${DATABASE_MIGRATION_PROGRESS_MESSAGE} (${index + 1} of ${pending.length})`,
+        ).pipe(
           Effect.annotateLogs({
             migration: `${id}_${name}`,
             progress: `${index + 1} of ${pending.length}`,
@@ -870,24 +726,5 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
     ? Effect.logDebug("Database schema is current")
     : Effect.log(DATABASE_MIGRATIONS_FINISHED_MESSAGE).pipe(Effect.annotateLogs({ migrations }));
 
-  const recorded = yield* sql<{
-    readonly migration_id: number;
-    readonly name: string;
-  }>`SELECT migration_id, name FROM effect_sql_migrations`;
-  const manifestNames = new Map<number, string>(migrationEntries.map(([id, name]) => [id, name]));
-  const divergent = recorded.flatMap((row) => {
-    const expected = manifestNames.get(row.migration_id);
-    if (expected === undefined) {
-      return [`${row.migration_id}:${row.name} (unknown to this build)`];
-    }
-    return expected === row.name
-      ? []
-      : [`${row.migration_id}:${row.name} (this build: ${expected})`];
-  });
-  if (divergent.length > 0) {
-    yield* Effect.logWarning(
-      "Database migration history diverges from this build; recorded migration ids are skipped, not reconciled by name.",
-    ).pipe(Effect.annotateLogs({ divergent }));
-  }
   return executedMigrations;
 });

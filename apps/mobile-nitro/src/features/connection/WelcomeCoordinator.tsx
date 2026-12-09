@@ -16,7 +16,7 @@ import type { SettingsRoutes } from "../../routes.ts";
 import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
 import { environmentCatalog } from "../../state/environmentCatalog.ts";
 import { AddEnvironmentScreen } from "../settings/AddEnvironmentScreen.tsx";
-import { accountSheetOpenAtom, openAccount } from "../settings/T3ConnectProfilePage.tsx";
+import { accountSheetOpenAtom, openAccount } from "../settings/T2ConnectProfilePage.tsx";
 import { WelcomeScreen } from "./WelcomeScreen.tsx";
 
 type WelcomeRoutes = { Welcome: undefined; AddEnvironment: SettingsRoutes["AddEnvironment"] };

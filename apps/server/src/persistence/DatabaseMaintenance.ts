@@ -152,7 +152,7 @@ type ReclaimRequest = RepairTarget & {
 
 // Only the server run that accepted the request may act on it. A crash drops the request.
 export const ReclaimOnExit = Context.Reference<Deferred.Deferred<ReclaimRequest> | null>(
-  "t3/persistence/DatabaseMaintenance/ReclaimOnExit",
+  "t2/persistence/DatabaseMaintenance/ReclaimOnExit",
   { defaultValue: () => null },
 );
 

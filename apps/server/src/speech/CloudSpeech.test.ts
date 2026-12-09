@@ -5,7 +5,6 @@ import { SecretProviderId } from "@t2code/contracts/secretReference";
 import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t2code/contracts/speech";
 import * as SecretResolver from "@t2code/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";

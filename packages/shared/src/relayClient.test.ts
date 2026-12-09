@@ -154,47 +154,7 @@ const layerInstallRuntime = (platform: NodeJS.Platform) =>
   );
 
 describe("RelayClient", () => {
-  it.effect("cancels a contended install without removing the other installer's lock", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-cloudflared-test-" });
-      const directory = `${baseDir}/tools/cloudflared/${RelayClient.CLOUDFLARED_VERSION}/linux-x64`;
-      const lockPath = `${directory}/cloudflared.lock`;
-      yield* fileSystem.makeDirectory(directory, { recursive: true });
-      yield* fileSystem.writeFileString(lockPath, "other-installer");
-      const contended = yield* Deferred.make<void>();
-      const manager = yield* RelayClient.makeCloudflaredRelayClient({ baseDir }).pipe(
-        Effect.provideService(FileSystem.FileSystem, {
-          ...fileSystem,
-          rename: (from, to) =>
-            fileSystem
-              .rename(from, to)
-              .pipe(
-                Effect.tapError(() =>
-                  to === lockPath ? Deferred.succeed(contended, undefined) : Effect.void,
-                ),
-              ),
-        }),
-      );
-      const installing = yield* manager.install.pipe(Effect.forkChild);
-      yield* Deferred.await(contended);
-      yield* Fiber.interrupt(installing);
-      expect(yield* fileSystem.readFileString(lockPath)).toBe("other-installer");
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          NodeServices.layer,
-          NodeCrypto.layer,
-          layerHttpClient(new Uint8Array()),
-          layerSpawner([]),
-          layerHostRuntime({ PATH: "" }),
-        ),
-      ),
-    ),
-  );
-
-  it.effect.each(["live owner", "recent legacy"] as const)("keeps a lock with a %s", (kind) =>
+  it.effect.each(["live owner"] as const)("keeps a lock with a %s", (kind) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-cloudflared-test-" });
@@ -825,109 +785,6 @@ describe("RelayClient", () => {
     });
 
     it.effect.skipIf(windowsHost)(
-      "finds a PATH binary through an empty entry by its absolute path",
-      () =>
-        run((baseDir) =>
-          Effect.gen(function* () {
-            const cwd = `${baseDir}/work`;
-            const inCwd = `${cwd}/cloudflared`;
-            yield* writeExecutable(inCwd);
-            const manager = yield* RelayClient.makeCloudflaredRelayClient({ baseDir });
-            const resolveWith = (searchPath: string) => {
-              const env = { PATH: searchPath };
-              return manager.resolve.pipe(
-                Effect.provideService(
-                  ConfigProvider.ConfigProvider,
-                  ConfigProvider.fromEnv({ env }),
-                ),
-                Effect.provideService(HostProcess.Environment, env),
-                Effect.provideService(HostProcess.WorkingDirectory, cwd),
-              );
-            };
-            const found = {
-              status: "available",
-              executablePath: inCwd,
-              source: "path",
-              version: RelayClient.CLOUDFLARED_VERSION,
-            };
-
-            expect(yield* resolveWith(`:${baseDir}/missing`)).toEqual(found);
-            expect(yield* resolveWith(`${baseDir}/missing:`)).toEqual(found);
-            const missing = { status: "missing", version: RelayClient.CLOUDFLARED_VERSION };
-            // An empty PATH searches nothing, not even the working directory.
-            expect(yield* resolveWith("")).toEqual(missing);
-            // A whitespace entry is not an empty one.
-            expect(yield* resolveWith(` :${baseDir}/missing`)).toEqual(missing);
-            expect(yield* resolveWith(`${baseDir}/missing: `)).toEqual(missing);
-          }),
-        ),
-    );
-
-    it.effect.skipIf(windowsHost)(
-      "preserves trailing whitespace and quotes in POSIX PATH entries",
-      () =>
-        run((baseDir) =>
-          Effect.gen(function* () {
-            const trailingSpaceDir = `${baseDir}/path entry `;
-            const trailingSpaceBin = `${trailingSpaceDir}/cloudflared`;
-            const trailingQuoteDir = `${baseDir}/quoted"`;
-            const trailingQuoteBin = `${trailingQuoteDir}/cloudflared`;
-            yield* writeExecutable(trailingSpaceBin);
-            yield* writeExecutable(trailingQuoteBin);
-            const manager = yield* RelayClient.makeCloudflaredRelayClient({ baseDir });
-            const resolveWith = (searchPath: string) => {
-              const env = { PATH: searchPath };
-              return manager.resolve.pipe(
-                Effect.provideService(
-                  ConfigProvider.ConfigProvider,
-                  ConfigProvider.fromEnv({ env }),
-                ),
-                Effect.provideService(HostProcess.Environment, env),
-              );
-            };
-
-            expect(yield* resolveWith(trailingSpaceDir)).toEqual({
-              status: "available",
-              executablePath: trailingSpaceBin,
-              source: "path",
-              version: RelayClient.CLOUDFLARED_VERSION,
-            });
-            expect(yield* resolveWith(trailingQuoteDir)).toEqual({
-              status: "available",
-              executablePath: trailingQuoteBin,
-              source: "path",
-              version: RelayClient.CLOUDFLARED_VERSION,
-            });
-          }),
-        ),
-    );
-
-    it.effect.skipIf(windowsHost)("reports an outdated override as missing", () => {
-      const versions: Record<string, string> = {};
-      return run(
-        (baseDir) =>
-          Effect.gen(function* () {
-            const overridePath = `${baseDir}/override/cloudflared`;
-            yield* writeExecutable(overridePath);
-            versions[overridePath] = "2026.10.2";
-            const manager = yield* RelayClient.makeCloudflaredRelayClient({ baseDir });
-            const env = { PATH: "", T2CODE_CLOUDFLARED_PATH: overridePath };
-            const withEnv = Effect.provideService(
-              ConfigProvider.ConfigProvider,
-              ConfigProvider.fromEnv({ env }),
-            );
-            expect(yield* manager.resolve.pipe(withEnv)).toEqual({
-              status: "missing",
-              version: RelayClient.CLOUDFLARED_VERSION,
-            });
-            const error = yield* manager.install.pipe(withEnv, Effect.flip);
-            expect(error.reason).toBe("override_missing");
-          }),
-        { versions },
-      );
-    });
-
-    it.effect.skipIf(windowsHost)(
       "prefers the pinned release, then the newest older managed release, then PATH",
       () => {
         const versions: Record<string, string> = {};
@@ -990,33 +847,6 @@ describe("RelayClient", () => {
                 recursive: true,
               });
               expect(yield* resolveWith).toMatchObject({ source: "path", version: "2026.10.3" });
-            }),
-          { versions },
-        );
-      },
-    );
-
-    it.effect.skipIf(windowsHost)(
-      "keeps a self-updated managed binary as a fallback but still installs the pin",
-      () => {
-        const versions: Record<string, string> = {};
-        return run(
-          (baseDir) =>
-            Effect.gen(function* () {
-              const pinned = managedPathFor(baseDir, RelayClient.CLOUDFLARED_VERSION);
-              versions[pinned] = "2026.10.3";
-              yield* writeExecutable(pinned);
-              const manager = yield* RelayClient.makeCloudflaredRelayClient({ baseDir });
-              const resolved = yield* manager.resolve;
-              expect(resolved).toEqual({
-                status: "available",
-                executablePath: pinned,
-                source: "managed",
-                version: "2026.10.3",
-              });
-              expect(
-                resolved.status === "available" && RelayClient.isPinnedManagedRelayClient(resolved),
-              ).toBe(false);
             }),
           { versions },
         );

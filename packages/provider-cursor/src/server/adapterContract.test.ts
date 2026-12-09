@@ -1,17 +1,12 @@
 import type { InteractionUpdate } from "@cursor/sdk";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import * as AdapterContract from "@t3tools/provider-testing/adapterContract";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import * as AdapterContract from "@t2code/provider-testing/adapterContract";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 
 import { makeCursorAdapter } from "./adapter.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
-import {
-  CURSOR_PLATFORM_LAYER,
-  cursorRunResult,
-  makeCursorRunner,
-  type FakeCursorRunnerOptions,
-} from "./fakeCursorRunner.ts";
+import { CURSOR_PLATFORM_LAYER, cursorRunResult, makeCursorRunner, type FakeCursorRunnerOptions } from "./fakeCursorRunner.ts";
 
 const makeTestCursorAdapter = Effect.fn("CursorContract.makeAdapter")(function* (
   options: FakeCursorRunnerOptions = {},

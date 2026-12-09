@@ -2,11 +2,11 @@
 import * as NodeFS from "node:fs";
 
 import { catalog } from "@handy-computer/models";
-import { recommendSpeechModels, speechRecommendationPolicy } from "@t2code/shared/speech";
 import { expect, it } from "vite-plus/test";
 
 import manifest from "../package.json" with { type: "json" };
 import { generateSpeechCatalog, renderSpeechCatalog } from "./speech-catalog.ts";
+import { recommendSpeechModels, speechRecommendationPolicy } from "@t2code/shared/speech";
 
 const generate = (models = catalog.models) =>
   generateSpeechCatalog(

@@ -1,12 +1,12 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { resolveProviderMaintenanceCapabilitiesEffect } from "@t3tools/provider-core/server/maintenanceResolver";
+import { resolveProviderMaintenanceCapabilitiesEffect } from "@t2code/provider-core/server/maintenanceResolver";
 import { PiMaintenanceResolver } from "./maintenance.ts";
 
 const noSpawn = ChildProcessSpawner.make(() =>
@@ -19,7 +19,7 @@ const resolveStandalone = Effect.fn(function* (
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-pi-maintenance-" });
+  const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-pi-maintenance-" });
   const releaseBinary = path.join(root, "pi release", "pi");
   yield* fileSystem.makeDirectory(path.join(root, "pi release", "export-html"), {
     recursive: true,

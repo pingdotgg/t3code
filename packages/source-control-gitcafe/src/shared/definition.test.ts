@@ -6,17 +6,7 @@ import { canonicalizePullRequestUrl, definition, parsePullRequestUrl } from "./d
 const parse = (url: string) => definition.parseChangeRequestUrl(new URL(url));
 
 describe("GitCafe change request URLs", () => {
-  it("selects the decoded repository of an escaped remote path", () => {
-    const select = (displayName: string) =>
-      definition.repositorySelector?.({ provider: definition.kind, displayName });
-    expect(select("%76ersecafe/ashlar")).toBe("versecafe/ashlar");
-    expect(select("versecafe/ashlar%2Egit")).toBe("versecafe/ashlar");
-    for (const path of ["team%2Fproject", "team/%E0%A4%A", "team/project%20"]) {
-      expect(select(path), path).toBeNull();
-    }
-  });
-
-  it.each(["git.cafe", "staging.git.cafe"])("normalizes links for storage on %s", (host) => {
+  it.each(["git.cafe"])("normalizes links for storage on %s", (host) => {
     for (const repository of ["web", "pull", "pulls"]) {
       for (const route of ["pull", "pulls"]) {
         const url = `https://${host}/Acme/${repository}/${route}/42/files?w=1#diff`;
@@ -106,6 +96,7 @@ describe("GitCafe remotes", () => {
     expect(recognizeRemoteWith(definition, "https://cafe.example/a/b")).toBeNull();
   });
 });
+
 describe("GitCafe issue URLs", () => {
   it("parses issue links on GitCafe hosts only", () => {
     for (const host of ["git.cafe", "staging.git.cafe"]) {

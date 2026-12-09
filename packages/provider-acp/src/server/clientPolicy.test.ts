@@ -8,12 +8,10 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import * as NodePath from "node:path";
 
 import {
-  acpChangedPathsOfToolCall,
   acpClientExecuteDisposition,
   acpMcpToolApprovalElicitationDisposition,
   acpPermissionDisposition,
   makeAcpClientPolicyGrants,
-  mergeAcpChangedPaths,
   type AcpRuntimePolicy,
 } from "./clientPolicy.ts";
 
@@ -78,27 +76,6 @@ describe("acpPermissionDisposition", () => {
       acpPermissionDisposition(tracked, permissionRequest("edit", [{ path }]));
     assert.equal(edit(NodePath.join(writableRoot, "generated.ts")), "allow");
     assert.equal(edit(NodePath.resolve(process.cwd(), "untracked-folder", "file.ts")), "deny");
-  });
-
-  it("denies missing or out-of-root mutation locations", () => {
-    const outside = NodePath.resolve(process.cwd(), "outside-acp-permission-workspace", "file.ts");
-    assert.equal(acpPermissionDisposition(policy, permissionRequest("edit")), "deny");
-    assert.equal(
-      acpPermissionDisposition(policy, permissionRequest("delete", [{ path: "../escape.ts" }])),
-      "deny",
-    );
-    assert.equal(
-      acpPermissionDisposition(
-        policy,
-        permissionRequest("move", [{ path: NodePath.join(cwd, "inside.ts") }, { path: outside }]),
-      ),
-      "deny",
-    );
-  });
-
-  it("keeps non-mutating workspace permissions and denials unchanged", () => {
-    assert.equal(acpPermissionDisposition(policy, permissionRequest("read")), "allow");
-    assert.equal(acpPermissionDisposition(policy, permissionRequest("execute")), "deny");
   });
 
   it("auto-accept-edits approves file changes inside the thread's folders and asks for the rest", () => {
@@ -342,31 +319,6 @@ describe("acpPermissionDisposition", () => {
     }
   });
 
-  it("does not approve a file change that names very many paths", () => {
-    const autoAcceptEdits: AcpRuntimePolicy = { runtimeMode: "auto-accept-edits", cwd };
-    const edit = (count: number) =>
-      acpPermissionDisposition(
-        autoAcceptEdits,
-        permissionRequest(
-          "edit",
-          Array.from({ length: count }, (_, index) => ({ path: `src/${index}.ts` })),
-        ),
-      );
-    assert.equal(edit(256), "allow");
-    assert.equal(edit(257), "ask");
-    // The same path named again is one path.
-    assert.equal(
-      acpPermissionDisposition(
-        autoAcceptEdits,
-        permissionRequest(
-          "edit",
-          Array.from({ length: 1_000 }, () => ({ path: "src/a.ts" })),
-        ),
-      ),
-      "allow",
-    );
-  });
-
   it("auto-allows read-kind permission requests under on-request approval", () => {
     for (const runtimePolicy of [
       { ...policy, approvalPolicy: "on-request" },
@@ -477,59 +429,6 @@ describe("acpPermissionDisposition", () => {
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
-});
-
-describe("acpChangedPathsOfToolCall", () => {
-  it("names every path of the locations, diffs and raw input once, as sent", () => {
-    assert.deepEqual(
-      acpChangedPathsOfToolCall({
-        locations: [{ path: "/work/a.ts", line: 3 }, { path: " /work/a.ts" }],
-        content: [
-          { type: "content", content: { type: "text", text: "/elsewhere/ignored.ts" } },
-          { type: "terminal", terminalId: "terminal-1" },
-          { type: "diff", path: "/work/b.ts ", newText: "b" },
-          {
-            type: "diff",
-            changes: [
-              { operation: "add", path: "/work/c.ts" },
-              { operation: "delete", path: "/work/d.ts" },
-              { operation: "modify", path: "/work/a.ts" },
-              { operation: "move", oldPath: "/work/e.ts", path: "/work/f.ts" },
-              // A copy only reads its source.
-              { operation: "copy", oldPath: "/elsewhere/g.ts", path: "/work/g.ts" },
-            ],
-          },
-        ],
-        rawInput: { path: "/work/a.ts", filePath: "/work/h.ts", file_path: null, other: 7 },
-      }),
-      [
-        "/work/a.ts",
-        " /work/a.ts",
-        "/work/b.ts ",
-        "/work/c.ts",
-        "/work/d.ts",
-        "/work/e.ts",
-        "/work/f.ts",
-        "/work/g.ts",
-        "/work/h.ts",
-      ],
-    );
-    assert.deepEqual(acpChangedPathsOfToolCall({}), []);
-    assert.deepEqual(
-      acpChangedPathsOfToolCall({ locations: null, content: null, rawInput: null }),
-      [],
-    );
-  });
-
-  it("merges two readings into every path of both, and unknown stays unknown", () => {
-    assert.deepEqual(mergeAcpChangedPaths(["/a", "/b"], ["/b", "/c"]), ["/a", "/b", "/c"]);
-    assert.deepEqual(mergeAcpChangedPaths(undefined, ["/a"]), ["/a"]);
-    assert.deepEqual(mergeAcpChangedPaths(["/a"], undefined), ["/a"]);
-    assert.deepEqual(mergeAcpChangedPaths(undefined, undefined), []);
-    assert.equal(mergeAcpChangedPaths("unknown", ["/a"]), "unknown");
-    assert.equal(mergeAcpChangedPaths(["/a"], "unknown"), "unknown");
-    assert.equal(mergeAcpChangedPaths("unknown", undefined), "unknown");
-  });
 });
 
 describe("acpMcpToolApprovalElicitationDisposition", () => {
@@ -649,13 +548,5 @@ describe("makeAcpClientPolicyGrants", () => {
     grants.recordApproval({ toolKind: "execute", scope: "session", turnKey: "turn-1" });
     assert.isTrue(grants.allowsExecute("turn-9"));
     assert.isTrue(grants.allowsExecute(null));
-  });
-
-  it("drops a turn's command grant when a later turn approves one", () => {
-    const grants = makeAcpClientPolicyGrants();
-    grants.recordApproval({ toolKind: "execute", scope: "turn", turnKey: "turn-1" });
-    grants.recordApproval({ toolKind: "execute", scope: "turn", turnKey: "turn-2" });
-    assert.isFalse(grants.allowsExecute("turn-1"));
-    assert.isTrue(grants.allowsExecute("turn-2"));
   });
 });

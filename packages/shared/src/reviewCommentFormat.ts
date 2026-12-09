@@ -1,19 +1,7 @@
-import {
-  COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
-  COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
-  COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS,
-  type ComposerContextId,
-  type ReviewCommentContextRecord,
-} from "@t3tools/contracts/composerContext";
+import { COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS, COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS, COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS, type ComposerContextId, type ReviewCommentContextRecord } from "@t2code/contracts/composerContext";
 
 import { sanitizeComposerContextLabel } from "./composerContextReferences.ts";
-import {
-  DIFF_EXCERPT_TRUNCATION_MARKER,
-  diffChangeMarker,
-  findDiffExcerptInRows,
-  formatDiffExcerpt,
-  type DiffExcerptLine,
-} from "./diffExcerpt.ts";
+import { DIFF_EXCERPT_TRUNCATION_MARKER, diffChangeMarker, findDiffExcerptInRows, formatDiffExcerpt, type DiffExcerptLine } from "./diffExcerpt.ts";
 
 /** One diff line a review comment can cover. */
 export type ReviewCommentLine = DiffExcerptLine;
@@ -21,7 +9,7 @@ export type ReviewCommentLine = DiffExcerptLine;
 export const FILE_COMMENT_SECTION_TITLE = "File comment";
 const FILE_EXCERPT_SECTION_TITLE = "File excerpt";
 
-// Matches ReviewCommentContextRecord schema limits in @t3tools/contracts.
+// Matches ReviewCommentContextRecord schema limits in @t2code/contracts.
 const REVIEW_COMMENT_SECTION_ID_MAX_CHARS = 255;
 const REVIEW_COMMENT_FENCE_LANGUAGE_MAX_CHARS = 64;
 const DEFAULT_LEGACY_REVIEW_COMMENT_ID = "legacy_review-comment_1" as ComposerContextId;

@@ -343,7 +343,7 @@ parentPort.on("message", (request) => {
 `;
 
 const workerClients = new WeakSet<Client.SqlClient>();
-const AtomicWrite = Context.Reference<boolean>("@t3tools/shared/nodeSqliteClient/AtomicWrite", {
+const AtomicWrite = Context.Reference<boolean>("@t2code/shared/nodeSqliteClient/AtomicWrite", {
   defaultValue: () => false,
 });
 

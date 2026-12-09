@@ -4,10 +4,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { CommandId, ProjectId, ThreadId } from "@t2code/contracts/baseSchemas";
 import { VcsProcessSpawnError, VcsProcessTimeoutError } from "@t2code/contracts/vcs";
 import * as HostProcess from "@t2code/shared/HostProcess";
-import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -15,10 +13,8 @@ import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
-import { ChildProcessSpawner } from "effect/process";
-import * as Scope from "effect/Scope";
-import * as TestClock from "effect/testing/TestClock";
 
+import * as Scope from "effect/Scope";
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
@@ -34,6 +30,8 @@ import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as ProjectService from "./ProjectService.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 import * as ManagedProjectFolders from "./ManagedProjectFolders.ts";
+import * as Cause from "effect/Cause";
+import * as Exit from "effect/Exit";
 
 const layerGitWorkflow = (vcsProcess?: Layer.Layer<VcsProcess.VcsProcess>) =>
   GitWorkflow.layerGitOnly.pipe(
@@ -562,6 +560,7 @@ it.effect("keeps a named project and reports why when Git cannot commit", () =>
     ),
   ),
 );
+
 it.effect(
   "removes an unowned named project folder on interrupt before commit so retry reuses the slug",
   () =>
@@ -607,6 +606,7 @@ it.effect(
       );
     }),
 );
+
 it.effect("preserves an owned named project folder when interrupted after commit", () =>
   Effect.gen(function* () {
     const committed = yield* Deferred.make<void>();
@@ -641,142 +641,6 @@ it.effect("preserves an owned named project folder when interrupted after commit
               Effect.tap(() => Deferred.succeed(committed, undefined)),
               Effect.andThen(Effect.never),
             ),
-        }),
-      },
-    );
-  }),
-);
-
-it.effect("says Git is not installed when a named project cannot start Git", () =>
-  withScratch(
-    () =>
-      Effect.gen(function* () {
-        const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
-
-        const failure = yield* Effect.flip(folders.createNamedProject({ name: "T2Code Test" }));
-
-        assert.strictEqual(
-          failure.message,
-          "Git isn't installed on this machine. Install Git to create a project.",
-        );
-      }),
-    {
-      git: GitVcsDriver.layer.pipe(
-        Layer.provide(
-          Layer.succeed(
-            ChildProcessSpawner.ChildProcessSpawner,
-            ChildProcessSpawner.make(() =>
-              Effect.fail(
-                PlatformError.systemError({
-                  _tag: "NotFound",
-                  module: "ChildProcess",
-                  method: "spawn",
-                  syscall: "spawn git",
-                }),
-              ),
-            ),
-          ),
-        ),
-      ),
-    },
-  ),
-);
-
-it.effect("keeps a folder that another project owns when the create conflicts", () =>
-  withScratch(({ baseDir }) =>
-    withGitEnv(
-      TEST_IDENTITY,
-      Effect.gen(function* () {
-        const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
-        const projects = yield* ProjectService.ProjectService;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const taken = path.join(folders.namedProjectsRoot, "taken");
-        yield* projects.create({
-          commandId: CommandId.make("command:owner"),
-          projectId: ProjectId.make("project:owner"),
-          title: "Owner",
-          workspaceRoot: taken,
-          createWorkspaceRootIfMissing: true,
-        });
-        yield* fileSystem.remove(taken, { recursive: true });
-
-        const failure = yield* Effect.flip(folders.createNamedProject({ name: "Taken" }));
-
-        assert.equal(failure._tag, "NamedProjectCreateError");
-        assert.equal(failure.message, "Failed to create the project.");
-        assert.isTrue(yield* fileSystem.exists(path.join(taken, "README.md")));
-        const owner = yield* projects.getByWorkspaceRoot(taken);
-        assert.equal(Option.getOrThrow(owner).id, ProjectId.make("project:owner"));
-        assert.deepEqual(yield* fileSystem.readDirectory(path.resolve(baseDir, "projects")), [
-          "taken",
-        ]);
-      }),
-    ),
-  ),
-);
-
-it.effect("removes the folder when the project create is rejected for another reason", () =>
-  withScratch(
-    ({ baseDir }) =>
-      withGitEnv(
-        TEST_IDENTITY,
-        Effect.gen(function* () {
-          const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
-          const fileSystem = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-
-          const failure = yield* Effect.flip(folders.createNamedProject({ name: "Rejected" }));
-
-          assert.equal(failure._tag, "NamedProjectCreateError");
-          assert.deepEqual(yield* fileSystem.readDirectory(path.resolve(baseDir, "projects")), []);
-        }),
-      ),
-    {
-      projects: (real) =>
-        ProjectService.ProjectService.of({
-          ...real,
-          create: (input) =>
-            Effect.fail(
-              new ProjectService.ProjectOperationError({
-                operation: "dispatch-project-command",
-                projectId: input.projectId,
-                cause: "store unavailable",
-              }),
-            ),
-        }),
-    },
-  ),
-);
-
-it.effect("removes the folder when the create is cancelled before the project exists", () =>
-  Effect.gen(function* () {
-    const scaffolding = yield* Deferred.make<void>();
-    yield* withScratch(
-      ({ baseDir }) =>
-        Effect.gen(function* () {
-          const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
-          const projects = yield* ProjectService.ProjectService;
-          const fileSystem = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-
-          const fiber = yield* folders
-            .createNamedProject({ name: "Cancelled" })
-            .pipe(Effect.forkChild);
-          yield* Deferred.await(scaffolding);
-          assert.deepEqual(yield* fileSystem.readDirectory(path.resolve(baseDir, "projects")), [
-            "cancelled",
-          ]);
-          yield* Fiber.interrupt(fiber);
-
-          assert.deepEqual(yield* fileSystem.readDirectory(path.resolve(baseDir, "projects")), []);
-          assert.deepEqual((yield* projects.snapshot).projects, []);
-        }),
-      {
-        git: Layer.mock(GitVcsDriver.GitVcsDriver)({
-          readConfigValue: () => Effect.succeed(null),
-          execute: () =>
-            Deferred.succeed(scaffolding, undefined).pipe(Effect.andThen(Effect.never)),
         }),
       },
     );

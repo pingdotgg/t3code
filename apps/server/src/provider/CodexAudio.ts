@@ -1,4 +1,4 @@
-import { hasWavHeader } from "@t3tools/provider-core/server/attachmentPrompt";
+import { hasWavHeader } from "@t2code/provider-core/server/attachmentPrompt";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";

@@ -3,14 +3,13 @@ import { OrchestrationMessageContext, type PreviewAnnotationContextRecord } from
 import type { PreviewAnnotationPayload } from "@t2code/contracts/ipc";
 import { type ComposerContextId, TurnItemId } from "@t2code/contracts";
 import * as Schema from "effect/Schema";
-import { m } from "../i18n/messages";
 import { upgradeLegacyContextMessage } from "@t2code/shared/composerContextLegacy";
 
 import { formatInlineContextReference, removeInlineContextReference } from "./composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 
 import { asKnownContextRecord, buildMessageContext, composerContextImportLookupIds, isPullRequestSummaryContext, isSameComposerContextPayload, previewAnnotationContextLabel, previewAnnotationContextRecord, previewAnnotationFromRecord, previewAnnotationTargetText, pullRequestContextDisplayState, pullRequestContextKindLabel, resolveUserMessageContext, responseContextRecord, reviewCommentContextLabel, selectedMessageContextFragment, reviewCommentContextRecord, terminalContextRecord, terminalContextReference, terminalContextDraftFromRecord, uploadedAttachmentContextRecord } from "./composerContextRecords";
-import { mSource } from "gt-react";
+import { m } from "~/i18n/messages";
 
 const decodeMessageContext = Schema.decodeUnknownSync(OrchestrationMessageContext);
 
@@ -47,6 +46,99 @@ const annotation: PreviewAnnotationPayload = {
 };
 
 describe("composerContextRecords", () => {
+  it("keeps marked regions and drawings that older messages list only in their summary", () => {
+    const targetText = (targetSummary: string) => previewAnnotationTargetText({ targetSummary }, m);
+    expect(targetText("1 selected element, 2 marked regions, 3 drawings.")).toBe(
+      "1 selected element, 2 marked regions, 3 drawings",
+    );
+    expect(targetText("1 marked region, 1 drawing.")).toBe("1 marked region, 1 drawing");
+  });
+
+  it("keeps an annotation with more selected elements and style changes than a record holds", () => {
+    // Each Region drag adds up to 20 elements to the selection, so three drags pass 50.
+    const elements = Array.from({ length: 60 }, (_, index) => ({
+      ...annotation.elements[0]!,
+      id: `el_${index}`,
+    }));
+    const styleChanges = elements.flatMap((target) =>
+      ["font-size", "color", "padding", "margin"].map((property) => ({
+        targetId: target.id,
+        selector: "#pay",
+        property,
+        previousValue: "",
+        value: "1px",
+      })),
+    );
+    const record = previewAnnotationContextRecord({ ...annotation, elements, styleChanges });
+
+    expect(decodeMessageContext({ version: 1, records: [record] }).records).toEqual([record]);
+    expect(record.elementIds).toHaveLength(50);
+    expect(record.elementIds?.[49]).toBe("el_49");
+  });
+
+  it("keeps an annotation whose element metadata exceeds the contract limits", () => {
+    const longSelector = `body > ${"div:nth-child(1) > ".repeat(120)}button`;
+    const longTagName = `custom-${"x".repeat(260)}`;
+    const longFileName = `/repo/${"f".repeat(2_100)}.tsx`;
+    const longStyleValue = "8px ".repeat(2_100);
+    const record = previewAnnotationContextRecord({
+      ...annotation,
+      elements: annotation.elements.map((target) => ({
+        ...target,
+        element: {
+          ...target.element,
+          tagName: longTagName,
+          selector: longSelector,
+          componentName: longSelector,
+          source: {
+            functionName: "Button",
+            fileName: longFileName,
+            lineNumber: -1,
+            columnNumber: 1.5,
+          },
+        },
+      })),
+      styleChanges: annotation.styleChanges.map((change) => ({
+        ...change,
+        selector: longSelector,
+        previousValue: longStyleValue,
+        value: longStyleValue,
+      })),
+    });
+
+    expect(decodeMessageContext({ version: 1, records: [record] }).records).toEqual([record]);
+    expect(record.elements?.[0]).toMatchObject({
+      tagName: `${longTagName.slice(0, 254)}…`,
+      selector: `${longSelector.slice(0, 2_047)}…`,
+      componentName: `${longSelector.slice(0, 2_047)}…`,
+      source: {
+        functionName: "Button",
+        fileName: `${longFileName.slice(0, 2_047)}…`,
+        lineNumber: null,
+        columnNumber: null,
+      },
+    });
+    expect(record.styleChangeDetails?.[0]?.selector).toBe(`${longSelector.slice(0, 2_047)}…`);
+    const clampedStyleValue = `${longStyleValue.slice(0, 7_999)}…`;
+    expect(record.styleChangeDetails?.[0]).toMatchObject({
+      previousValue: clampedStyleValue,
+      value: clampedStyleValue,
+    });
+    expect(record.styleChanges[0]).toBe(`font-size: ${longStyleValue.slice(0, 2_036)}…`);
+  });
+
+  it.each([
+    ["a joined emoji", "\u{1F469}\u200D\u{1F4BB}"],
+    ["combining marks", "e\u0301\u0302"],
+  ])("drops %s that would cross the annotation label limit whole", (_name, cluster) => {
+    const prefix = "a".repeat(45);
+    const record = previewAnnotationContextRecord({
+      ...annotation,
+      comment: `${prefix}${cluster} and make the button bigger`,
+    });
+    expect(record.label).toBe(`${prefix}…`);
+  });
+
   it("copies only ready or persisted server-side attachment IDs", () => {
     const environmentId = EnvironmentId.make("env");
     const image = {
@@ -249,89 +341,6 @@ describe("composerContextRecords", () => {
     expect(restored.elements[0]?.id).toBe("el_1");
   });
   it.each([
-    ["a joined emoji", "\u{1F469}\u200D\u{1F4BB}"],
-    ["combining marks", "e\u0301\u0302"],
-  ])("drops %s that would cross the annotation label limit whole", (_name, cluster) => {
-    const prefix = "a".repeat(45);
-    const record = previewAnnotationContextRecord({
-      ...annotation,
-      comment: `${prefix}${cluster} and make the button bigger`,
-    });
-    expect(record.label).toBe(`${prefix}…`);
-  });
-  it("keeps an annotation whose element metadata exceeds the contract limits", () => {
-    const longSelector = `body > ${"div:nth-child(1) > ".repeat(120)}button`;
-    const longTagName = `custom-${"x".repeat(260)}`;
-    const longFileName = `/repo/${"f".repeat(2_100)}.tsx`;
-    const longStyleValue = "8px ".repeat(2_100);
-    const record = previewAnnotationContextRecord({
-      ...annotation,
-      elements: annotation.elements.map((target) => ({
-        ...target,
-        element: {
-          ...target.element,
-          tagName: longTagName,
-          selector: longSelector,
-          componentName: longSelector,
-          source: {
-            functionName: "Button",
-            fileName: longFileName,
-            lineNumber: -1,
-            columnNumber: 1.5,
-          },
-        },
-      })),
-      styleChanges: annotation.styleChanges.map((change) => ({
-        ...change,
-        selector: longSelector,
-        previousValue: longStyleValue,
-        value: longStyleValue,
-      })),
-    });
-
-    expect(decodeMessageContext({ version: 1, records: [record] }).records).toEqual([record]);
-    expect(record.elements?.[0]).toMatchObject({
-      tagName: `${longTagName.slice(0, 254)}…`,
-      selector: `${longSelector.slice(0, 2_047)}…`,
-      componentName: `${longSelector.slice(0, 2_047)}…`,
-      source: {
-        functionName: "Button",
-        fileName: `${longFileName.slice(0, 2_047)}…`,
-        lineNumber: null,
-        columnNumber: null,
-      },
-    });
-    expect(record.styleChangeDetails?.[0]?.selector).toBe(`${longSelector.slice(0, 2_047)}…`);
-    const clampedStyleValue = `${longStyleValue.slice(0, 7_999)}…`;
-    expect(record.styleChangeDetails?.[0]).toMatchObject({
-      previousValue: clampedStyleValue,
-      value: clampedStyleValue,
-    });
-    expect(record.styleChanges[0]).toBe(`font-size: ${longStyleValue.slice(0, 2_036)}…`);
-  });
-  it("keeps an annotation with more selected elements and style changes than a record holds", () => {
-    // Each Region drag adds up to 20 elements to the selection, so three drags pass 50.
-    const elements = Array.from({ length: 60 }, (_, index) => ({
-      ...annotation.elements[0]!,
-      id: `el_${index}`,
-    }));
-    const styleChanges = elements.flatMap((target) =>
-      ["font-size", "color", "padding", "margin"].map((property) => ({
-        targetId: target.id,
-        selector: "#pay",
-        property,
-        previousValue: "",
-        value: "1px",
-      })),
-    );
-    const record = previewAnnotationContextRecord({ ...annotation, elements, styleChanges });
-
-    expect(decodeMessageContext({ version: 1, records: [record] }).records).toEqual([record]);
-    expect(record.elementIds).toHaveLength(50);
-    expect(record.elementIds?.[49]).toBe("el_49");
-  });
-
-  it.each([
     ["+181", "a.ts L181"],
     ["+181 to +183", "a.ts L181 to L183"],
     ["-63", "a.ts L63 (before)"],
@@ -521,8 +530,7 @@ describe("composerContextRecords", () => {
     ]);
   });
   it("keeps marked regions and drawings that older messages list only in their summary", () => {
-    const targetText = (targetSummary: string) =>
-      previewAnnotationTargetText({ targetSummary }, mSource);
+    const targetText = (targetSummary: string) => previewAnnotationTargetText({ targetSummary }, m);
     expect(targetText("1 selected element, 2 marked regions, 3 drawings.")).toBe(
       "1 selected element, 2 marked regions, 3 drawings",
     );

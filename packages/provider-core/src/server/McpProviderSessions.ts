@@ -49,7 +49,7 @@ interface KeptToolResult {
 }
 
 /** What one of T2's own MCP tools is asking the person behind a thread to approve. */
-export interface T3ApprovalRequest {
+export interface T2ApprovalRequest {
   /** The whole question, as the provider's client hands it on. */
   readonly message: string;
   readonly pushHooks?: ProviderApprovalPushHooks | undefined;
@@ -58,7 +58,7 @@ export interface T3ApprovalRequest {
 }
 
 /** A request T2 is waiting on, and what the person answered once an adapter has shown it. */
-export interface KeptApprovalRequest extends T3ApprovalRequest {
+export interface KeptApprovalRequest extends T2ApprovalRequest {
   readonly id: string;
   readonly approved?: boolean | undefined;
 }
@@ -151,7 +151,7 @@ export class McpProviderSessions extends Context.Service<
     // forgets it: two calls may ask the same thing at once, and one may outlive its session.
     readonly recordApprovalRequest: (
       threadId: ThreadId,
-      request: T3ApprovalRequest,
+      request: T2ApprovalRequest,
     ) => Effect.Effect<string>;
     readonly findApprovalRequest: (
       threadId: ThreadId,

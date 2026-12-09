@@ -8,7 +8,7 @@ import { clampFileAttachmentUploadBytes, fileAttachmentTooLargeMessage } from "@
 import { CommandId, DEFAULT_PROVIDER_INTERACTION_MODE, EnvironmentId, IsoDateTime, MessageId, ModelSelection, OrchestrationMessageContext, ProjectId, ProviderInteractionMode, RuntimeMode, ThreadId, type ModelSelection as ModelSelectionType, type ProjectId as ProjectIdType, type ProviderInteractionMode as ProviderInteractionModeType, type RuntimeMode as RuntimeModeType, type ServerProvider, type ServerProviderModel } from "@t2code/contracts";
 import { shouldRetryThreadOutboxDelivery, type ThreadOutboxDeliveryAction } from "@t2code/client-runtime/state/thread-outbox";
 import * as Schema from "effect/Schema";
-import { normalizeQueuedCodexEffort } from "@t3tools/shared/model";
+import { normalizeQueuedCodexEffort } from "@t2code/shared/model";
 
 export { resolveThreadOutboxDeliveryAction, shouldRetryThreadOutboxDelivery, threadOutboxRetryDelayMs, type ThreadOutboxDeliveryAction } from "@t2code/client-runtime/state/thread-outbox";
 

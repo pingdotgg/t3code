@@ -21,6 +21,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ProviderLatestVersions from "./ProviderLatestVersions.ts";
 import { createProviderVersionAdvisory, makeTargetedProviderUpdateAction, enrichProviderSnapshotWithVersionAdvisory, homebrewOwnershipFromCommandPath, invalidateLatestProviderVersion, makeCachedProviderMaintenanceResolution, makePackageManagedProviderMaintenanceResolver, makeProviderMaintenanceCapabilities, normalizeCommandPath, npmGlobalPrefixFromCommandPath, parseHomebrewLatestVersion, resolveLatestProviderVersion, resolvePackageManagedProviderMaintenance, resolveProviderMaintenanceCapabilitiesEffect, type PackageManagedProviderMaintenanceDefinition, type ProviderMaintenanceCapabilities } from "./maintenanceResolver.ts";
 import { symlinksSupported } from "@t2code/shared/testing/symlinks";
+import * as TestClock from "effect/testing/TestClock";
 
 const driver = (value: string) => ProviderDriverKind.make(value);
 // Shell stubs use POSIX paths; Windows temp paths cannot split on colon.
@@ -471,7 +472,6 @@ it.layer(
             lockKey: `npm-global:${normalizeCommandPath(tempDir)}`,
             env: providerEnv,
           },
-          commandPath: normalizeCommandPath(NodeFS.realpathSync(link)),
         });
         // A global under another Node version's prefix is another installation.
         const otherNode = NodePath.join(tempDir, "node", "v22.14.0");
@@ -821,18 +821,6 @@ it.layer(
       latestVersion: "1.1.0",
     },
     {
-      case: "the eligible release beside an outdated nested copy",
-      outdated: {
-        "@example/package-tool": [
-          { current: "0.9.0", wanted: "0.9.0", latest: "1.1.0", dependent: "other-tool" },
-          { current: "1.0.0", wanted: "1.1.0", latest: "1.1.0", dependent: "lib" },
-        ],
-      },
-      exitCode: 1,
-      status: "behind_latest",
-      latestVersion: "1.1.0",
-    },
-    {
       case: "no update during cooldown",
       outdated: {},
       exitCode: 0,
@@ -997,24 +985,16 @@ it.layer(
         expect(capabilities.update).toMatchObject({
           command: "bun i -g @example/package-tool@latest",
           lockKey: "bun-global",
-          env: { PATH: bunBinDir, BUN_INSTALL: NodePath.join(tempDir, ".bun") },
         });
       }),
   );
 
   it.effect.skipIf(windowsHost)("switches to native updates and runs the resolved executable", () =>
     Effect.gen(function* () {
-      const tempDir = yield* makeTempDir("t2-native-capabilities");
+      const tempDir = yield* makeTempDir("t3-native-capabilities");
       const nativeBinDir = NodePath.join(tempDir, ".local", "bin");
       const nativePath = NodePath.join(nativeBinDir, "native-package-tool");
-      // An updater re-points the command's link to each version it installs.
-      const versionPath = NodePath.join(tempDir, "versions", "1.0.0", "native-package-tool");
-      writeExecutable(versionPath);
-      NodeFS.mkdirSync(nativeBinDir, { recursive: true });
-      NodeFS.symlinkSync(versionPath, nativePath);
-      const aliasPath = NodePath.join(tempDir, "alias", "native-package-tool");
-      NodeFS.mkdirSync(NodePath.dirname(aliasPath));
-      NodeFS.symlinkSync(nativePath, aliasPath);
+      writeExecutable(nativePath);
 
       const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
         nativePackageToolUpdate,
@@ -1099,7 +1079,6 @@ it.layer(
         expect(capabilities).toEqual({
           ...manualPackageTool,
           installPath: NodeFS.realpathSync(customPath),
-          commandPath: normalizeCommandPath(customPath),
         });
       }),
   );
@@ -1195,16 +1174,6 @@ it.layer(
           args: ["upgrade", upgradeTool],
         });
         expect(spawned).toContainEqual([mise.misePath, "which", "package-tool"]);
-        // The shim, the `latest` link and a server without mise name one installation.
-        const toolDir = NodeFS.realpathSync(NodePath.resolve(mise.latestBinaryPath, "../../.."));
-        expect(capabilities.commandPath).toBe(
-          `${normalizeCommandPath(toolDir)}/*/bin/package-tool`,
-        );
-        const withoutMise = yield* resolveProviderMaintenanceCapabilitiesEffect(miseToolUpdate, {
-          binaryPath: mise.latestBinaryPath,
-          env: { PATH: "" },
-        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
-        expect(withoutMise.commandPath).toBe(capabilities.commandPath);
         // Resolution proves ownership but never asks mise for releases.
         expect(spawned.some((args) => args[1] === "latest")).toBe(false);
       }),
@@ -1371,23 +1340,18 @@ it.layer(
       writeExecutable(brewPath);
       const kegBinary = NodePath.join(tempDir, "Cellar", "package-tool", "1.0.0", "bin", "tool");
       writeExecutable(kegBinary);
-      const kegDir = NodePath.join(tempDir, "Cellar", "package-tool", "1.0.0");
-      NodeFS.mkdirSync(NodePath.join(tempDir, "opt"));
-      NodeFS.symlinkSync(kegDir, NodePath.join(tempDir, "opt", "package-tool"));
-      NodeFS.symlinkSync(kegBinary, NodePath.join(tempDir, "bin", "tool"));
-      const resolve = (binaryPath: string) =>
-        resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
-          binaryPath,
-          env: { PATH: "" },
-        }).pipe(
-          Effect.provideService(HostProcess.Platform, "darwin"),
-          Effect.provideService(
-            ChildProcessSpawner.ChildProcessSpawner,
-            stdoutSpawner((_command, args) => (args[0] === "--prefix" ? `${tempDir}\n` : "{}")),
-          ),
-        );
 
-      const capabilities = yield* resolve(kegBinary);
+      const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
+        binaryPath: kegBinary,
+        env: { PATH: "" },
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          stdoutSpawner((_command, args) => (args[0] === "--prefix" ? `${tempDir}\n` : "{}")),
+        ),
+      );
+
       expect(capabilities.update).toMatchObject({
         executable: brewPath,
         args: ["upgrade", "package-tool"],

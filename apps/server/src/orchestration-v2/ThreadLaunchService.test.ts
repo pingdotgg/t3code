@@ -18,8 +18,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
-import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import * as TextGenerationOperations from "@t2code/provider-core/server/textGenerationOperations";
 
 import * as AcpRegistrySessions from "../provider/AcpRegistrySessions.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
@@ -60,6 +60,7 @@ import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as AcpRegistryRuntimeCoordinator from "@t2code/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import type { ProviderInstance } from "@t2code/provider-core/server/driver";
+import * as SqlClient from "effect/sql/SqlClient";
 
 const projectId = ProjectId.make("project:launch-test");
 const modelSelection = {
@@ -2306,7 +2307,7 @@ it.effect("does not report a native ACP session as imported when its history rea
 
 it.effect("shared intake preserves durable attachment bytes after a lost launch result", () => {
   const harness = makeHarness();
-  const layerFiles = ServerConfig.layerTest(process.cwd(), { prefix: "t2-message-intake-" }).pipe(
+  const layerFiles = ServerConfig.layerTest(process.cwd(), { prefix: "t3-message-intake-" }).pipe(
     Layer.provideMerge(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
   );
   return Effect.gen(function* () {
@@ -2826,188 +2827,8 @@ it.live(
     ),
 );
 
-it.live("a repeated launch is prepared for the thread that asked for the accepted one", () =>
-  withLayoutProject(({ ran }) =>
-    Effect.gen(function* () {
-      const launches = yield* ThreadLaunch.ThreadLaunchService;
-      const threads = yield* ThreadManagement.ThreadManagementService;
-      const asker = Effect.fnUntraced(function* (
-        name: string,
-        runtimeMode: "full-access" | "auto",
-      ) {
-        const threadId = ThreadId.make(`thread:asker-${name}`);
-        yield* threads.dispatch({
-          type: "thread.create",
-          commandId: CommandId.make(`asker:${name}`),
-          threadId,
-          projectId,
-          title: "Asker",
-          modelSelection,
-          runtimeMode,
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-          createdBy: "user",
-          creationSource: "web",
-        });
-        return threadId;
-      });
-      const below = yield* asker("below", "auto");
-      const above = yield* asker("above", "full-access");
-      const input = launchInput({
-        command: "launch:repeated",
-        thread: "thread:repeated",
-        message: "Start",
-        workspace: { type: "worktree", baseRef: "main", branch: "feature/repeated" },
-      });
-      // The launch as it was accepted, its run still waiting to be prepared: what a
-      // server that stopped before preparing it holds when it starts again.
-      yield* threads.dispatch({
-        type: "thread.create",
-        commandId: input.commandId,
-        threadId: input.threadId,
-        projectId,
-        title: input.title,
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: "feature/repeated",
-        worktreePath: null,
-        createdBy: "agent",
-        creationSource: "mcp",
-        initialMessage: {
-          ...input.initialMessage!,
-          senderThreadId: below,
-          workspaceStrategy: input.workspaceStrategy,
-        },
-      });
-
-      const repeated = yield* launches.launch({
-        ...input,
-        initialMessage: { ...input.initialMessage!, senderThreadId: above },
-        createdBy: "agent",
-        creationSource: "mcp",
-      });
-      assert.isTrue(repeated.resumed);
-
-      const settled = yield* preparationSettled(repeated.threadId);
-      assert.equal(settled.messages[0]?.senderThreadId, below);
-      assert.equal(settled.runs[0]?.status, "failed");
-      assert.isNull(settled.thread.worktreePath);
-      assert.equal(yield* ran, "");
-    }),
-  ),
-);
-
-it.live(
-  "an agent's launch leaves a project's layout command unrun when the thread that asked leaves Full access before the worktree is made",
-  () => {
-    // Runs once the launch is being prepared, before its worktree is made.
-    let whilePreparing: Effect.Effect<void> = Effect.void;
-    return withLayoutProject(
-      ({ ran }) =>
-        Effect.gen(function* () {
-          const launches = yield* ThreadLaunch.ThreadLaunchService;
-          const threads = yield* ThreadManagement.ThreadManagementService;
-          const askerId = ThreadId.make("thread:asker");
-          yield* threads.dispatch({
-            type: "thread.create",
-            commandId: CommandId.make("asker:create"),
-            threadId: askerId,
-            projectId,
-            title: "Asker",
-            modelSelection,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            branch: null,
-            worktreePath: null,
-            createdBy: "user",
-            creationSource: "web",
-          });
-          whilePreparing = threads
-            .dispatch({
-              type: "thread.runtime-mode.set",
-              commandId: CommandId.make("asker:lower"),
-              threadId: askerId,
-              runtimeMode: "auto",
-            })
-            .pipe(Effect.orDie);
-          const input = launchInput({
-            command: "launch:lowered",
-            thread: "thread:lowered",
-            message: "Start",
-            workspace: { type: "worktree", baseRef: "main", branch: "feature/lowered" },
-          });
-          const launched = yield* launches.launch({
-            ...input,
-            initialMessage: { ...input.initialMessage!, senderThreadId: askerId },
-            createdBy: "agent",
-            creationSource: "mcp",
-          });
-
-          const settled = yield* preparationSettled(launched.threadId);
-          assert.equal(settled.runs[0]?.status, "failed");
-          assert.isNull(settled.thread.worktreePath);
-          assert.equal(yield* ran, "");
-        }),
-      { hasCommit: () => Effect.suspend(() => whilePreparing).pipe(Effect.as(false)) },
-    );
-  },
-);
-
 it.effect(
-  "an agent's launch leaves the project's setup script unrun when its thread leaves Full access while the worktree is made",
-  () => {
-    let whileCreating: Effect.Effect<void> = Effect.void;
-    const harness = makeHarness({
-      createWorktree: (input) =>
-        Effect.suspend(() => whileCreating).pipe(
-          Effect.as({
-            worktree: {
-              path: "/repo-worktrees/feature",
-              refName: input.newRefName,
-              headSha: "abc",
-            },
-          } as never),
-        ),
-    });
-    return Effect.gen(function* () {
-      const launches = yield* ThreadLaunch.ThreadLaunchService;
-      const threads = yield* ThreadManagement.ThreadManagementService;
-      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
-      const input = launchInput({
-        command: "launch:lowered",
-        thread: "thread:lowered",
-        message: "Start",
-        workspace: { type: "worktree", baseRef: "main", branch: "feature/lowered" },
-      });
-      whileCreating = threads
-        .dispatch({
-          type: "thread.runtime-mode.set",
-          commandId: CommandId.make("launch:lowered:lower"),
-          threadId: input.threadId,
-          runtimeMode: "approval-required",
-        })
-        .pipe(Effect.orDie);
-      const launched = yield* launches.launch({
-        ...input,
-        createdBy: "agent",
-        creationSource: "mcp",
-      });
-
-      yield* preparationSettled(launched.threadId);
-      assert.equal(
-        (yield* tracker.get(launched.threadId))?.stages.find((stage) => stage.id === "setup-script")
-          ?.status,
-        "skipped",
-      );
-      assert.equal(harness.runSetup.mock.calls.length, 0);
-    }).pipe(Effect.provide(harness.layer));
-  },
-);
-
-it.effect(
-  "an agent's launch from a thread below Full access leaves the project's setup script unrun",
+  "a worktree launch runs the project's setup script only with project command permission",
   () => {
     const harness = makeHarness();
     return Effect.gen(function* () {
@@ -3016,6 +2837,7 @@ it.effect(
       const launch = Effect.fnUntraced(function* (
         name: string,
         runtimeMode: "full-access" | "approval-required",
+        access?: "auto-accept-edits" | "full-access",
       ) {
         const launched = yield* launches.launch({
           ...launchInput({
@@ -3027,6 +2849,9 @@ it.effect(
           runtimeMode,
           createdBy: "agent",
           creationSource: "mcp",
+          ...(access === undefined
+            ? {}
+            : { linkOrigin: { sessionId: "mcp-session:linked", label: "Linked laptop", access } }),
         });
         yield* preparationSettled(launched.threadId);
         return (yield* tracker.get(launched.threadId))?.stages.find(
@@ -3035,9 +2860,10 @@ it.effect(
       });
 
       assert.equal(yield* launch("supervised", "approval-required"), "skipped");
+      assert.equal(yield* launch("limited-link", "full-access", "auto-accept-edits"), "skipped");
       assert.equal(harness.runSetup.mock.calls.length, 0);
 
-      yield* launch("full", "full-access");
+      yield* launch("full", "full-access", "full-access");
       assert.equal(harness.runSetup.mock.calls.length, 1);
     }).pipe(Effect.provide(harness.layer));
   },

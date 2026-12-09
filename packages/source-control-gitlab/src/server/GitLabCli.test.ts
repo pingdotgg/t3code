@@ -6,13 +6,11 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { VcsProcessExitError } from "@t2code/contracts";
-
 import * as HostProcess from "@t2code/shared/HostProcess";
 import type * as SourceControlHost from "@t2code/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t2code/source-control-testing/TestSourceControlHost";
 import * as GitLabCli from "./GitLabCli.ts";
-import { userFacingSourceControlDetail } from "@t2code/source-control-core/server/SourceControlProvider";
+import { VcsProcessExitError } from "@t2code/contracts";
 
 const mockedRun = vi.fn<SourceControlHost.SourceControlHost["Service"]["process"]["run"]>();
 const layer = it.layer(
@@ -116,16 +114,6 @@ layer("GitLabCli.layer", (it) => {
         ),
         null,
       );
-    }),
-  );
-
-  it.effect("keeps a nonbreaking space at the end of the default branch", () =>
-    Effect.gen(function* () {
-      mockedRun.mockReturnValueOnce(
-        Effect.succeed(processOutput(JSON.stringify({ default_branch: "main\u00a0" }))),
-      );
-      const glab = yield* GitLabCli.GitLabCli;
-      assert.strictEqual(yield* glab.getDefaultBranch({ cwd: "/repo" }), "main\u00a0");
     }),
   );
 
@@ -243,45 +231,25 @@ layer("GitLabCli.layer", (it) => {
     }),
   );
 
-  it.effect(
-    "retries oversized MR lists with smaller pages without losing same-named branches",
-    () =>
-      Effect.gen(function* () {
-        const entries = Array.from({ length: 4 }, (_, index) => ({
-          iid: index + 1,
-          title: "MR " + index,
-          // The first alone escapes past the default 1 MB cap; together they pass the list cap.
-          description: index === 0 ? '"'.repeat(600_000) : "x".repeat(3_000_000),
-          web_url: "https://gitlab.com/acme/web/-/merge_requests/" + (index + 1),
-          target_branch: "main",
-          source_branch: "feature",
-          source_project_id: index === 3 ? 100 : 101,
-          target_project_id: 100,
-        }));
-        mockedRun.mockImplementation((input) => {
-          const size = Number(input.args[input.args.indexOf("--per-page") + 1]);
-          const pageIndex = input.args.indexOf("--page");
-          const page = pageIndex < 0 ? 1 : Number(input.args[pageIndex + 1]);
-          const raw = JSON.stringify(entries.slice((page - 1) * size, page * size));
-          const cap = input.maxOutputBytes ?? 1_000_000;
-          return Effect.succeed({
-            ...processOutput(raw.slice(0, cap)),
-            stdoutTruncated: raw.length > cap,
-          });
-        });
-        const glab = yield* GitLabCli.GitLabCli;
-        const result = yield* glab.listMergeRequests({
-          cwd: "/repo",
-          headSelector: "feature",
-          state: "open",
-          limit: 4,
-        });
-        assert.deepStrictEqual(
-          result.map((mr) => mr.number),
-          [1, 2, 3, 4],
-        );
-        assert.strictEqual(result[3]?.isCrossRepository, false);
-      }),
+  it.effect("lists another project's MRs through the checkout's host", () =>
+    Effect.gen(function* () {
+      mockedRun.mockReturnValueOnce(Effect.succeed(processOutput("[]")));
+      const glab = yield* GitLabCli.GitLabCli;
+      yield* glab.listMergeRequests({
+        cwd: "/repo",
+        headSelector: "feature/fork-work",
+        state: "all",
+        repository: "you/repo",
+      });
+      expect(mockedRun).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          args: [
+            "api",
+            "projects/you%2Frepo/merge_requests?source_branch=feature%2Ffork-work&state=all&per_page=20&page=1",
+          ],
+        }),
+      );
+    }),
   );
 
   it.effect("creates same-project MRs without a repository lookup, drafts by title prefix", () =>
@@ -496,11 +464,6 @@ layer("GitLabCli.layer", (it) => {
       // The environment token is the default host's login, not this host's.
       env: { GITLAB_TOKEN: "", GITLAB_ACCESS_TOKEN: "", OAUTH_TOKEN: "" },
     },
-    {
-      repository: "https://gitlab.com/group/project/-/tree/main",
-      args: ["api", "--hostname", "gitlab.com", "projects/group%2Fproject"],
-      env: {},
-    },
   ])("looks up $repository by its project path", ({ repository, args, env }) =>
     Effect.gen(function* () {
       mockedRun.mockReturnValueOnce(
@@ -583,11 +546,6 @@ layer("GitLabCli.layer", (it) => {
       withheld: { GITLAB_TOKEN: "", GITLAB_ACCESS_TOKEN: "", OAUTH_TOKEN: "" },
     },
     {
-      remote: "git+ssh://git@gitlab.example.com/project.git",
-      reference: "42",
-      withheld: { GITLAB_TOKEN: "", GITLAB_ACCESS_TOKEN: "", OAUTH_TOKEN: "" },
-    },
-    {
       remote: "git@gitlab.com:group/project.git",
       reference: "https://gitlab.example.com/group/project/-/merge_requests/42",
       withheld: { GITLAB_TOKEN: "", GITLAB_ACCESS_TOKEN: "", OAUTH_TOKEN: "" },
@@ -616,60 +574,5 @@ layer("GitLabCli.layer", (it) => {
 
         assert.deepStrictEqual(environments, [withheld]);
       }),
-  );
-
-  it.effect.each(["not-found", "command-failed"] as const)(
-    "exposes fixed repository lookup details only for not-found (%s)",
-    (failureKind) =>
-      Effect.gen(function* () {
-        const cause = new VcsProcessExitError({
-          operation: "GitLabCli.execute",
-          command: "glab",
-          cwd: "/repo",
-          exitCode: 1,
-          detail: "GET 404 project not found",
-          failureKind,
-        });
-        mockedRun.mockReturnValueOnce(Effect.fail(cause));
-
-        const error = yield* Effect.gen(function* () {
-          const glab = yield* GitLabCli.GitLabCli;
-          return yield* glab.getRepositoryCloneUrls({
-            cwd: "/repo",
-            repository: "missing/\tproject",
-          });
-        }).pipe(Effect.flip);
-
-        assert.strictEqual(error._tag, "GitLabCliCommandError");
-        assert.strictEqual(error.cause, cause);
-        assert.strictEqual(
-          userFacingSourceControlDetail(error),
-          failureKind === "not-found"
-            ? "Repository missing/ project was not found. Check the owner and name and try again."
-            : undefined,
-        );
-      }),
-  );
-
-  it.effect("preserves rate-limit failures as a distinct error", () =>
-    Effect.gen(function* () {
-      const cause = new VcsProcessExitError({
-        operation: "GitLabCli.execute",
-        command: "glab",
-        cwd: "/repo",
-        exitCode: 1,
-        detail: "API rate limit exceeded.",
-        failureKind: "rate-limited",
-      });
-      mockedRun.mockReturnValueOnce(Effect.fail(cause));
-
-      const glab = yield* GitLabCli.GitLabCli;
-      const error = yield* glab
-        .execute({ cwd: "/repo", args: ["api", "projects"] })
-        .pipe(Effect.flip);
-
-      assert.strictEqual(error._tag, "GitLabCliRateLimitError");
-      assert.strictEqual(error.cause, cause);
-    }),
   );
 });

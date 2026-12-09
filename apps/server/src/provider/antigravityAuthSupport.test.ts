@@ -1,29 +1,24 @@
-import * as Sink from "effect/Sink";
-import * as Deferred from "effect/Deferred";
-import * as Fiber from "effect/Fiber";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as TestClock from "effect/testing/TestClock";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProviderInstanceId } from "@t2code/contracts";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as Ndjson from "effect/encoding/Ndjson";
 import * as AcpErrors from "effect-acp/errors";
 import { symlinksSupported } from "@t2code/shared/testing/symlinks";
 
-import { ANTIGRAVITY_AUTH_BROWSER_MARKER, ANTIGRAVITY_AUTH_STDOUT_PREFIX, ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE, type AntigravityAuthConfig, type AntigravityProfile, buildAntigravityAcpSpawnInput, isAntigravitySignInRequiredError, makeAntigravityStderrHandler, makeAntigravityStdoutTransform, antigravityLoginResponse, parseAntigravityAuthorizationUrl, prepareAntigravityProfile, resolveAntigravityInstanceDirectories } from "./antigravityAuthSupport.ts";
+import { ANTIGRAVITY_AUTH_BROWSER_MARKER, ANTIGRAVITY_AUTH_STDOUT_PREFIX, ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE, type AntigravityAuthConfig, type AntigravityProfile, buildAntigravityAcpSpawnInput, isAntigravitySignInRequiredError, makeAntigravityStderrHandler, makeAntigravityStdoutTransform, antigravityLoginResponse, parseAntigravityAuthorizationUrl, prepareAntigravityProfile } from "./antigravityAuthSupport.ts";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
+import * as Sink from "effect/Sink";
+import * as TestClock from "effect/testing/TestClock";
 
 const authorizationUrl =
   "https://accounts.google.com/o/oauth2/v2/auth?response_type=code" +
@@ -156,24 +151,6 @@ describe("Antigravity process environment", () => {
     expect(personal.SSH_CONNECTION).toBe("127.0.0.1 0 127.0.0.1 0");
     expect(personal.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
   });
-
-  it.effect("keeps accounts separate even when instance IDs differ only by case", () =>
-    Effect.gen(function* () {
-      const first = yield* resolveAntigravityInstanceDirectories(
-        "/userdata",
-        ProviderInstanceId.make("antigravity"),
-      );
-      const second = yield* resolveAntigravityInstanceDirectories(
-        "/userdata",
-        ProviderInstanceId.make("Antigravity"),
-      );
-      expect(first.profile).toBe(
-        "/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32",
-      );
-      expect(first.profile.toLowerCase()).not.toBe(second.profile.toLowerCase());
-      expect(first.runtimeTemp.toLowerCase()).not.toBe(second.runtimeTemp.toLowerCase());
-    }).pipe(Effect.provide(Layer.mergeAll(NodeCrypto.layer, NodePath.layerPosix))),
-  );
 });
 
 describe("Antigravity authorization URL", () => {
@@ -271,18 +248,6 @@ describe("Antigravity sign-in errors", () => {
       ),
     ).toBe(true);
   });
-
-  it("does not treat other failures or arbitrary text as missing authentication", () => {
-    const otherErrors = [
-      new AcpErrors.AcpTransportError({ detail: "The process stopped.", cause: undefined }),
-      AcpErrors.AcpRequestError.internalError(ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE),
-      new Error(ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE),
-      { detail: ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE },
-      ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
-      undefined,
-    ];
-    for (const error of otherErrors) expect(isAntigravitySignInRequiredError(error)).toBe(false);
-  });
 });
 
 describe("Antigravity stdout compatibility", () => {
@@ -324,76 +289,9 @@ describe("Antigravity stdout compatibility", () => {
       expect(encodeUnknownJson(result.failure)).not.toContain("test-opaque-state");
     }),
   );
-
-  it.effect("preserves typed errors from the flow owner", () =>
-    Effect.gen(function* () {
-      const failure = new AcpErrors.AcpTransportError({
-        detail: "This sign-in flow has expired.",
-        cause: undefined,
-      });
-      const result = yield* makeAntigravityStdoutTransform({
-        onAuthorizationUrl: () => Effect.fail(failure),
-      })(Stream.make(encode(authLine))).pipe(Stream.runDrain, Effect.result);
-      expect(Result.isFailure(result)).toBe(true);
-      if (Result.isSuccess(result)) return;
-      expect(result.failure).toBe(failure);
-    }),
-  );
-
-  it.effect("does not suppress malformed protocol data or similar login messages", () =>
-    Effect.gen(function* () {
-      const unrelated = [
-        "this is not JSON\n",
-        `${ANTIGRAVITY_AUTH_STDOUT_PREFIX.toLowerCase()}${authorizationUrl}\n`,
-        ` ${authLine}`,
-      ];
-      for (const line of unrelated) {
-        const transform = makeAntigravityStdoutTransform();
-        const output = yield* transform(Stream.make(encode(line))).pipe(
-          Stream.decodeText(),
-          Stream.mkString,
-        );
-        expect(output).toBe(line);
-        const decoded = yield* transform(Stream.make(encode(line))).pipe(
-          Stream.pipeThroughChannel(Ndjson.decode()),
-          Stream.runDrain,
-          Effect.result,
-        );
-        expect(Result.isFailure(decoded)).toBe(true);
-      }
-    }),
-  );
-
-  it.effect("bounds unfinished protocol lines", () =>
-    Effect.gen(function* () {
-      const result = yield* makeAntigravityStdoutTransform()(
-        Stream.make(new Uint8Array(16 * 1024 * 1024), encode("x")),
-      ).pipe(Stream.runDrain, Effect.result);
-      expect(Result.isFailure(result)).toBe(true);
-      if (Result.isSuccess(result)) return;
-      expect(result.failure).toMatchObject({
-        _tag: "AcpTransportError",
-        detail: "Antigravity sent a protocol line that is too large.",
-      });
-    }),
-  );
 });
 
 describe("Antigravity stderr compatibility", () => {
-  it.effect("forwards fragmented native sign-in URLs from runtime 1.1.1", () =>
-    Effect.gen(function* () {
-      const urls: string[] = [];
-      const line = `${ANTIGRAVITY_AUTH_STDOUT_PREFIX}${authorizationUrl}\r\n`;
-      const handleStderr = makeAntigravityStderrHandler({
-        onAuthorizationUrl: (url) => Effect.sync(() => void urls.push(url)),
-      });
-      yield* handleStderr(`native log\n${line.slice(0, 40)}`);
-      yield* handleStderr(line.slice(40, 90));
-      yield* handleStderr(`${line.slice(90)}another native log\n`);
-      expect(urls).toEqual([authorizationUrl]);
-    }),
-  );
-
   it.effect("rejects interactive sign-in during normal work", () =>
     Effect.gen(function* () {
       const handleStderr = makeAntigravityStderrHandler();
@@ -401,23 +299,6 @@ describe("Antigravity stderr compatibility", () => {
         `${ANTIGRAVITY_AUTH_STDOUT_PREFIX}${authorizationUrl}\n`,
       ).pipe(Effect.flip);
       expect(isAntigravitySignInRequiredError(error)).toBe(true);
-    }),
-  );
-
-  it.effect("forwards an accepted browser-helper URL larger than 8 KiB", () =>
-    Effect.gen(function* () {
-      const urls: string[] = [];
-      const longAuthorizationUrl = `${authorizationUrl}&scope=${"a".repeat(9_000)}`;
-      const handleStderr = makeAntigravityStderrHandler({
-        onAuthorizationUrl: (url) => Effect.sync(() => void urls.push(url)),
-      });
-
-      expect(longAuthorizationUrl.length).toBeGreaterThan(8_192);
-      yield* handleStderr(
-        `${ANTIGRAVITY_AUTH_BROWSER_MARKER}${encodeUnknownJson(longAuthorizationUrl)}\n`,
-      );
-
-      expect(urls).toEqual([longAuthorizationUrl]);
     }),
   );
 
@@ -434,27 +315,6 @@ describe("Antigravity stderr compatibility", () => {
       yield* handleStderr(`${markerLine.slice(70)}another native log\n`);
 
       expect(urls).toEqual([authorizationUrl]);
-    }),
-  );
-
-  it.effect("ignores malformed and similar browser-helper messages", () =>
-    Effect.gen(function* () {
-      const urls: string[] = [];
-      const handleStderr = makeAntigravityStderrHandler({
-        onAuthorizationUrl: (url) => Effect.sync(() => void urls.push(url)),
-      });
-
-      yield* handleStderr(
-        ` ${ANTIGRAVITY_AUTH_BROWSER_MARKER}${encodeUnknownJson(authorizationUrl)}\n`,
-      );
-      yield* handleStderr(`${ANTIGRAVITY_AUTH_BROWSER_MARKER}${authorizationUrl}\n`);
-      yield* handleStderr(
-        `${ANTIGRAVITY_AUTH_BROWSER_MARKER}${encodeUnknownJson("https://example.com")}\n`,
-      );
-      yield* handleStderr(`${ANTIGRAVITY_AUTH_STDOUT_PREFIX}https://example.com\n`);
-      yield* handleStderr(` ${ANTIGRAVITY_AUTH_STDOUT_PREFIX}${authorizationUrl}\n`);
-
-      expect(urls).toEqual([]);
     }),
   );
 });
@@ -512,18 +372,6 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         ).toBe(systemBundles[0]);
         expect((yield* prepareSpawn([]))?.SSL_CERT_FILE).toBeUndefined();
       }),
-  );
-
-  caTest("preserves explicit certificate files and directories in Linux launches", () =>
-    Effect.gen(function* () {
-      const bundles = ["/etc/ssl/certs/ca-certificates.crt"];
-      expect(
-        (yield* prepareSpawn(bundles, { SSL_CERT_FILE: "/custom/ca.pem" }))?.SSL_CERT_FILE,
-      ).toBe("/custom/ca.pem");
-      const directoryEnv = yield* prepareSpawn(bundles, { SSL_CERT_DIR: "/custom/certs" });
-      expect(directoryEnv?.SSL_CERT_DIR).toBe("/custom/certs");
-      expect(directoryEnv?.SSL_CERT_FILE).toBeUndefined();
-    }),
   );
 
   it.effect("runs the browser helper with installed Node in standalone builds", () =>

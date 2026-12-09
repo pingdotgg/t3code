@@ -34,9 +34,16 @@ import { RpcPermissionGuard } from "../rpc/client.ts";
 import * as Persistence from "../platform/persistence.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
+import { applyServerLifecycleEvent } from "./server.ts";
 import { errorDisplayMessage, errorI18nMessage } from "../errors/translatable.ts";
 import { runAtomCommand } from "./runtime.ts";
 import { applyServerConfigProjection } from "./serverConfigProjection.ts";
+import { UsageDay, type ServerLifecycleLegacyThreadMigrationPayload, type UsageSummary, type UsageSummaryInput } from "@t2code/contracts";
+import { vi } from "vite-plus/test";
+import * as DateTime from "effect/DateTime";
+import { PrimaryConnectionTarget, type SupervisorConnectionState } from "../connection/model.ts";
+import { diagnosticsHistorySinceTimestamp, hydrateUsageSummary, mergeIncrementalDiagnosticsBuckets } from "./server.ts";
+import { bumpMcpGatewayRevision } from "./mcpGatewayRevision.ts";
 
 import { CONFIG, TARGET, session } from "./serverTestFixtures.ts";
 

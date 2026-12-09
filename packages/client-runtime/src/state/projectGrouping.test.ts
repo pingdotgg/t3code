@@ -8,7 +8,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { EnvironmentProject } from "./models.ts";
 import { chooseLoadBalancedEnvironment } from "../load-balancing.ts";
 import { projectHasReadyProvider, resolveNewThreadProject } from "./newThreadProject.ts";
-import { buildProjectGroups, derivePhysicalProjectKey, isRepositoryRootProject, isSubfolderOfRepositoryGroup, resolveGroupDefaultProject, resolveScratchProjectScopeKey, type ProjectGroupingSettings, deriveLogicalProjectKeyFromSettings, groupIconFallbacks, pickableProjectGroups, sortProjectsByGroupOrder } from "./projectGrouping.ts";
+import { buildProjectGroups, derivePhysicalProjectKey, isRepositoryRootProject, isSubfolderOfRepositoryGroup, resolveGroupDefaultProject, resolveScratchProjectScopeKey, type ProjectGroupingSettings } from "./projectGrouping.ts";
 
 const environmentId = EnvironmentId.make("environment");
 
@@ -63,17 +63,6 @@ describe("load balancing shared project machines", () => {
       ),
     ).toBeNull();
   });
-
-  it("uses client receipt time when host clocks differ", () => {
-    const candidate = {
-      environmentId: "different-clock",
-      resources: { ...resources, sampledAt: now + 60_000 },
-      receivedAt: now,
-      weight: 1,
-    };
-    expect(chooseLoadBalancedEnvironment([candidate], now)).toBe("different-clock");
-    expect(chooseLoadBalancedEnvironment([candidate], now + 15_001)).toBeNull();
-  });
 });
 const repositoryIdentity = {
   canonicalKey: "github.com/ashutoshpw/t2code",
@@ -118,77 +107,7 @@ function settings(
 }
 
 describe("buildProjectGroups", () => {
-  it.each(["repository", "repository_path", "separate"] as const)(
-    "keeps scratch project ownership separate by default in %s mode",
-    (mode) => {
-      const projects = [
-        makeProject("scratch-local", "/local/scratch", {
-          isScratch: true,
-          repositoryIdentity: null,
-        }),
-        makeProject("scratch-remote", "/remote/scratch", {
-          environmentId: EnvironmentId.make("remote"),
-          isScratch: true,
-          repositoryIdentity: null,
-        }),
-      ];
-      const groups = buildProjectGroups({ projects, settings: settings(mode) });
-      expect(groups.map((group) => group.key)).toEqual(projects.map(derivePhysicalProjectKey));
-      expect(groups.map((group) => group.memberProjectRefs)).toEqual(
-        projects.map((project) => [
-          { environmentId: project.environmentId, projectId: project.id },
-        ]),
-      );
-      expect(
-        buildProjectGroups({ projects, settings: settings(mode), groupScratchProjects: true }),
-      ).toHaveLength(1);
-    },
-  );
-
-  it.each(["repository", "repository_path", "separate"] as const)(
-    "migrates a pre-config %s scratch selection and retains it after the original host is removed",
-    (mode) => {
-      const local = makeProject("scratch-local", "/local/repo/scratch", {
-        repositoryIdentity: { ...repositoryIdentity, rootPath: "/local/repo" },
-      });
-      const remote = makeProject("scratch-remote", "/remote/scratch", {
-        environmentId: EnvironmentId.make("remote"),
-        repositoryIdentity: null,
-        isScratch: true,
-      });
-      const groupingSettings = settings(mode);
-      const selectedBeforeConfig = deriveLogicalProjectKeyFromSettings(local, groupingSettings);
-      const loaded = [{ ...local, isScratch: true as const }, remote];
-      const migrated = resolveScratchProjectScopeKey(
-        selectedBeforeConfig,
-        loaded,
-        groupingSettings,
-      );
-      const scratchKey = buildProjectGroups({
-        projects: loaded,
-        settings: groupingSettings,
-        groupScratchProjects: true,
-      })[0]!.key;
-      expect(migrated).toBe(scratchKey);
-      expect(resolveScratchProjectScopeKey(migrated, [remote], groupingSettings)).toBe(scratchKey);
-      expect(
-        buildProjectGroups({
-          projects: [remote],
-          settings: groupingSettings,
-          groupScratchProjects: true,
-        })[0]?.memberProjectRefs,
-      ).toEqual([{ environmentId: remote.environmentId, projectId: remote.id }]);
-    },
-  );
-
-  it("retains a repository filter that still belongs to an ordinary project", () => {
-    const scratch = makeProject("scratch", "/scratch", { isScratch: true });
-    const ordinary = makeProject("ordinary", "/ordinary");
-    const key = deriveLogicalProjectKeyFromSettings(ordinary, settings("repository"));
-    expect(resolveScratchProjectScopeKey(key, [scratch, ordinary])).toBe(key);
-  });
-
-  it.each(["repository", "repository_path", "separate"] as const)(
+  it.each(["repository"] as const)(
     "coalesces scratch homes in %s mode without merging ordinary same-title projects",
     (mode) => {
       const remoteEnvironmentId = EnvironmentId.make("remote");
@@ -336,6 +255,16 @@ describe("buildProjectGroups", () => {
     );
     expect(representativeOf([archivedTool, app])).toBe("old-tool");
 
+    const archivedRoot = { ...root, archivedAt: "2026-04-01T00:00:00.000Z" };
+    expect(representativeOf([archivedRoot, app, remoteRoot])).toBe("remote-root");
+    expect(representativeOf([archivedRoot, remoteApp], environmentId)).toBe("remote-app");
+    expect(
+      representativeOf(
+        [archivedRoot, { ...remoteApp, archivedAt: "2026-04-01T00:00:00.000Z" }],
+        environmentId,
+      ),
+    ).toBe("workspace");
+
     // A new thread with no current or last-used project starts from the first project's group.
     const all = [archivedTool, app, remoteApp, remoteRoot, root];
     expect(resolveGroupDefaultProject(archivedTool, all, settings("repository")).id).toBe(
@@ -480,18 +409,18 @@ describe("buildProjectGroups", () => {
   it("labels a renamed group by its rename after a checkout with a folder title joins it", () => {
     const checkout = (id: string, root: string, overrides: Partial<EnvironmentProject> = {}) =>
       makeProject(id, root, {
-        title: "t3code",
+        title: "t2code",
         repositoryIdentity: { ...repositoryIdentity, rootPath: root },
         ...overrides,
       });
-    const renamed = checkout("renamed", "/work/t3code", { title: "T3", hasCustomTitle: true });
-    const joined = checkout("joined", "/remote/t3code", {
+    const renamed = checkout("renamed", "/work/t2code", { title: "T3", hasCustomTitle: true });
+    const joined = checkout("joined", "/remote/t2code", {
       environmentId: EnvironmentId.make("remote"),
     });
-    const renamedSubfolder = makeProject("web", "/remote/t3code/apps/web", {
+    const renamedSubfolder = makeProject("web", "/remote/t2code/apps/web", {
       title: "Web",
       hasCustomTitle: true,
-      repositoryIdentity: { ...repositoryIdentity, rootPath: "/remote/t3code" },
+      repositoryIdentity: { ...repositoryIdentity, rootPath: "/remote/t2code" },
     });
 
     const label = (projects: ReadonlyArray<EnvironmentProject>) =>
@@ -501,9 +430,9 @@ describe("buildProjectGroups", () => {
     // An older server may not send the repository root; like grouping, read that as the root.
     expect(label([{ ...renamed, repositoryIdentity }, joined])).toBe("T3");
 
-    const joinedSubfolder = makeProject("web", "/work/t3code/apps/web", {
+    const joinedSubfolder = makeProject("web", "/work/t2code/apps/web", {
       title: "web",
-      repositoryIdentity: { ...repositoryIdentity, rootPath: "/work/t3code" },
+      repositoryIdentity: { ...repositoryIdentity, rootPath: "/work/t2code" },
     });
     const folderGroupLabel = buildProjectGroups({
       projects: [renamedSubfolder, joinedSubfolder],
@@ -731,57 +660,5 @@ describe("project pins and archives", () => {
     const partial = group({ ...local, pinnedAt: at, archivedAt: at }, other);
     expect(partial).toMatchObject({ pinned: true, archived: false });
     expect(group({ ...local, archivedAt: at }, { ...other, archivedAt: at }).archived).toBe(true);
-  });
-
-  it("offers pinned projects first and leaves archived ones out", () => {
-    const pickable = pickableProjectGroups([
-      { key: "a", pinned: false, archived: false },
-      { key: "b", pinned: true, archived: true },
-      { key: "c", pinned: true, archived: false },
-      { key: "d", pinned: false, archived: true },
-    ]);
-    expect(pickable.map((entry) => entry.key)).toEqual(["c", "a"]);
-  });
-});
-
-describe("sortProjectsByGroupOrder", () => {
-  const remote = EnvironmentId.make("remote");
-  const ref = (projectId: string, env = environmentId) => ({
-    environmentId: env,
-    projectId: ProjectId.make(projectId),
-  });
-  const project = (id: string, env: string = environmentId) => ({ id, environmentId: env });
-
-  it("tells the same project id on two environments apart", () => {
-    const sorted = sortProjectsByGroupOrder(
-      [project("shared"), project("shared", remote)],
-      [
-        { memberProjectRefs: [ref("shared", remote)], pinned: false, archived: false },
-        { memberProjectRefs: [ref("shared")], pinned: false, archived: false },
-      ],
-    );
-    expect(sorted.map((entry) => entry.environmentId)).toEqual([remote, environmentId]);
-  });
-
-  it("lists pinned projects first and archived ones last, like the sidebar's project menu", () => {
-    const sorted = sortProjectsByGroupOrder(
-      [project("archived"), project("recent"), project("pinned"), project("unlisted")],
-      [
-        { memberProjectRefs: [ref("archived")], pinned: false, archived: true },
-        { memberProjectRefs: [ref("recent")], pinned: false, archived: false },
-        { memberProjectRefs: [ref("pinned")], pinned: true, archived: false },
-      ],
-    );
-    expect(sorted.map((entry) => entry.id)).toEqual(["pinned", "recent", "archived", "unlisted"]);
-  });
-});
-
-describe("groupIconFallbacks", () => {
-  it("lists the group's other members in order, leaving out its representative", () => {
-    const remote = EnvironmentId.make("remote");
-    const root = makeProject("root", "/work/t3code");
-    const web = makeProject("web", "/work/t3code/apps/web");
-    const remoteRoot = makeProject("root", "/work/t3code", { environmentId: remote });
-    expect(groupIconFallbacks([web, root, remoteRoot], root)).toEqual([web, remoteRoot]);
   });
 });

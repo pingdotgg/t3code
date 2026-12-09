@@ -166,7 +166,7 @@ export function NotificationsScreen() {
         void showAlert(
           mNow(msg("Couldn't update notifications")),
           mNow(
-            msg`Your choice is saved, but this device could not reach ${{ product: "T3 Connect" }}. It will apply the next time you open the app.`,
+            msg`Your choice is saved, but this device could not reach ${{ product: "T2 Connect" }}. It will apply the next time you open the app.`,
           ),
         );
       }

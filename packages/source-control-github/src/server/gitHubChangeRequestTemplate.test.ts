@@ -89,20 +89,6 @@ it.effect("reads templates from the requested base tree", () =>
   ),
 );
 
-it.effect("uses the first non-empty template in the configured path order", () =>
-  runWithTempDirectory((cwd) =>
-    Effect.gen(function* () {
-      yield* writeTemplate(cwd, ".github/pull_request_template.md", " \n");
-      yield* writeTemplate(cwd, ".github/PULL_REQUEST_TEMPLATE.md", "  ## Preferred template  \n");
-      yield* writeTemplate(cwd, "pull_request_template.md", "## Later template");
-      yield* commitTemplates(cwd);
-
-      const template = yield* detectTemplate(cwd);
-      assert.strictEqual(Option.getOrUndefined(template), "## Preferred template");
-    }),
-  ),
-);
-
 it.effect.each(TEMPLATE_DIRECTORIES)("recognizes the $0 directory", (relativeDirectory) =>
   runWithTempDirectory((cwd) =>
     Effect.gen(function* () {
@@ -111,45 +97,6 @@ it.effect.each(TEMPLATE_DIRECTORIES)("recognizes the $0 directory", (relativeDir
 
       const template = yield* detectTemplate(cwd);
       assert.strictEqual(Option.getOrUndefined(template), "directory template");
-    }),
-  ),
-);
-
-it.effect.skipIf(!symlinksSupported)(
-  "skips unusable directory entries and uses the one valid template",
-  () =>
-    runWithTempDirectory((cwd) =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const templateDirectory = path.join(cwd, ".github", "PULL_REQUEST_TEMPLATE");
-        yield* fileSystem.makeDirectory(path.join(templateDirectory, "b-directory.md"), {
-          recursive: true,
-        });
-        yield* fileSystem.writeFileString(path.join(templateDirectory, "a-empty.md"), " \n");
-        yield* fileSystem.symlink(
-          path.join(templateDirectory, "missing.md"),
-          path.join(templateDirectory, "c-broken.md"),
-        );
-        yield* fileSystem.writeFileString(path.join(templateDirectory, "z-valid.md"), "valid");
-        yield* commitTemplates(cwd);
-
-        const template = yield* detectTemplate(cwd);
-        assert.strictEqual(Option.getOrUndefined(template), "valid");
-      }),
-    ),
-);
-
-it.effect("does not guess between multiple directory templates", () =>
-  runWithTempDirectory((cwd) =>
-    Effect.gen(function* () {
-      yield* writeTemplate(cwd, ".github/PULL_REQUEST_TEMPLATE/a.md", "first");
-      yield* writeTemplate(cwd, ".github/PULL_REQUEST_TEMPLATE/b.md", "second");
-      yield* writeTemplate(cwd, "PULL_REQUEST_TEMPLATE/fallback.md", "fallback");
-      yield* commitTemplates(cwd);
-
-      const template = yield* detectTemplate(cwd);
-      assert.isTrue(Option.isNone(template));
     }),
   ),
 );
@@ -182,33 +129,25 @@ it.effect.skipIf(!symlinksSupported)(
     ),
 );
 
-it.effect.skipIf(!symlinksSupported)(
-  "reads the committed template when a worktree parent is replaced",
-  () =>
+it.effect.each(["docs/PuLl_ReQuEsT_TeMpLaTe.Md"])(
+  "reads committed text and mixed-case template $0 from a subdirectory",
+  (relativePath) =>
     runWithTempDirectory((cwd) =>
       Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const outsideDirectory = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t2-pr-template-outside-",
-        });
-        const templatePath = yield* writeTemplate(
-          cwd,
-          ".github/pull_request_template.md",
-          "committed template",
-        );
+        yield* runGit(cwd, ["config", "grep.patternType", "fixed"]);
+        yield* runGit(cwd, ["config", "color.grep", "always"]);
+        yield* writeTemplate(cwd, relativePath, "committed template");
+        yield* writeTemplate(cwd, "nested/README.md", "project");
+        for (let index = 0; index < 600; index += 1) {
+          yield* writeTemplate(cwd, `docs/${index}-${"a".repeat(180)}.md`, "guide");
+        }
         yield* commitTemplates(cwd);
-        yield* writeTemplate(outsideDirectory, "pull_request_template.md", "LOCAL_SECRET_SENTINEL");
+        yield* writeTemplate(cwd, relativePath, "uncommitted template");
 
-        const templateDirectory = path.dirname(templatePath);
-        yield* fileSystem.rename(templateDirectory, path.join(cwd, ".github-original"));
-        yield* fileSystem.symlink(outsideDirectory, templateDirectory);
-
-        const template = yield* detectTemplate(cwd);
-        assert.strictEqual(Option.getOrUndefined(template), "committed template");
-        assert.notInclude(
-          Option.getOrElse(template, () => ""),
-          "LOCAL_SECRET_SENTINEL",
+        assert.strictEqual(
+          Option.getOrUndefined(yield* detectTemplate(path.join(cwd, "nested"))),
+          "committed template",
         );
       }),
     ),

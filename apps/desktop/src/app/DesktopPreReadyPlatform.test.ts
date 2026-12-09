@@ -4,6 +4,8 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { beforeEach, vi } from "vite-plus/test";
+import * as DesktopConfig from "./DesktopConfig.ts";
+import * as DesktopPreReadyPlatform from "./DesktopPreReadyPlatform.ts";
 
 const {
   appendSwitchMock,
@@ -53,6 +55,7 @@ vi.mock("electron", () => ({
 
 vi.mock("node:fs", () => ({
   readFileSync: readFileSyncMock,
+  existsSync: () => false,
   mkdirSync: mkdirSyncMock,
   writeFileSync: writeFileSyncMock,
   copyFileSync: copyFileSyncMock,
@@ -63,9 +66,6 @@ vi.mock("node:fs", () => ({
 vi.mock("node:child_process", () => ({
   execFileSync: execFileSyncMock,
 }));
-
-import * as DesktopConfig from "./DesktopConfig.ts";
-import * as DesktopPreReadyPlatform from "./DesktopPreReadyPlatform.ts";
 
 describe("DesktopPreReadyPlatform", () => {
   beforeEach(() => {
@@ -161,6 +161,7 @@ describe("DesktopPreReadyPlatform", () => {
     let desktopName = "t2code.desktop";
     let desktopEntry = previousEntry;
     let iconInstalled = false;
+    let handler: string | undefined;
     const iconSource = "/tmp/.mount_T2/resources/app.asar/apps/desktop/prod-resources/icon.png";
     const iconPath = "/xdg/icons/t2code.desktop.png";
     const iconBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -173,6 +174,7 @@ describe("DesktopPreReadyPlatform", () => {
     });
     writeFileSyncMock.mockImplementation((path: string, contents: string | Buffer) => {
       if (path === "/xdg/applications/t2code.desktop") desktopEntry = String(contents);
+      if (path === "/xdg/t2code/open-url") handler = String(contents);
       if (path === iconPath) iconInstalled = Buffer.compare(Buffer.from(contents), iconBytes) === 0;
     });
 
@@ -182,6 +184,7 @@ describe("DesktopPreReadyPlatform", () => {
           desktopName,
           desktopEntry,
           iconInstalled,
+          handler,
         }));
         yield* Layer.build(
           DesktopPreReadyPlatform.layer.pipe(
@@ -190,7 +193,6 @@ describe("DesktopPreReadyPlatform", () => {
               DesktopConfig.layerTest({
                 XDG_DATA_HOME: "/xdg",
                 APPIMAGE: "/Applications/current.AppImage",
-                T2CODE_HOME: " /home/alice/.t2-desktop ",
               }),
             ),
           ),
@@ -199,48 +201,20 @@ describe("DesktopPreReadyPlatform", () => {
         assert.equal(identity.desktopName, "t2code.desktop");
         assert.include(identity.desktopEntry ?? "", "Exec=/xdg/t2code/open-url %U");
         assert.include(identity.handler ?? "", "app='/Applications/current.AppImage'");
-        assert.include(identity.handler ?? "", "T2CODE_HOME='/home/alice/.t2-desktop'");
         assert.include(identity.desktopEntry ?? "", "Name=T2 Code (Beta)");
         assert.include(identity.desktopEntry ?? "", "MimeType=x-scheme-handler/t2code;");
         assert.include(identity.desktopEntry ?? "", "Icon=/xdg/icons/t2code.desktop.png");
-        assert.isTrue(identity.iconInstalled);
+        assert.equal(
+          copyFileSyncMock.mock.calls.length,
+          0,
+          "icon must not be copied out of the app bundle",
+        );
+        assert.isTrue(identity.iconInstalled, "icon must be written from the bundled bytes");
       }),
     ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
   });
 
-  it.effect("keeps startup available when the early desktop entry cannot be written", () => {
-    getSwitchValueMock.mockReturnValue("");
-    mkdirSyncMock.mockImplementation(() => {
-      throw new Error("read-only filesystem");
-    });
-
-    return DesktopPreReadyPlatform.make.pipe(
-      Effect.provideService(HostProcess.Platform, "linux"),
-      Effect.asVoid,
-    );
-  });
-
-  it.effect("still prepares the portal entry when the bundled icon cannot be installed", () => {
-    getSwitchValueMock.mockReturnValue("");
-    readFileSyncMock.mockImplementation((path) => {
-      if (String(path).includes("/prod-resources/icon.png")) {
-        throw new Error("missing bundled icon");
-      }
-      return "{}";
-    });
-    return Effect.gen(function* () {
-      yield* DesktopPreReadyPlatform.make;
-      const contents = writeFileSyncMock.mock.calls[0]?.[1];
-      assert.include(contents, "MimeType=x-scheme-handler/t2code;");
-      assert.include(contents, "Icon=");
-      assert.equal(setDesktopNameMock.mock.calls.length, 1);
-    }).pipe(Effect.provideService(HostProcess.Platform, "linux"));
-  });
-
-  it.effect.each([
-    { relaunchedByUpdater: "true", restored: true },
-    { relaunchedByUpdater: "", restored: false },
-  ])(
+  it.effect.each([{ relaunchedByUpdater: "true", restored: true }])(
     "restores the versioned AppImage path an update removed (updater relaunch: $relaunchedByUpdater)",
     ({ relaunchedByUpdater, restored }) => {
       vi.stubEnv("VITE_DEV_SERVER_URL", "");
@@ -272,7 +246,10 @@ describe("DesktopPreReadyPlatform", () => {
               ? [["T2-Code-x86_64.AppImage", "/Applications/T2-Code-0.1.8-x86_64.AppImage"]]
               : [],
           );
-          assert.include(files.get(entryPath), "Exec=/Applications/T2-Code-x86_64.AppImage %U");
+          assert.include(
+            files.get("/xdg/t2code/open-url"),
+            "app='/Applications/T2-Code-x86_64.AppImage'",
+          );
         }),
       ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
     },

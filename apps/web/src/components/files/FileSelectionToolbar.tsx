@@ -158,7 +158,7 @@ export function FileSelectionToolbar({
 
   const readSelection = useEffectEvent(() => resolveSelection());
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the toolbar DOM node and places it beside the selection before paint
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- measures the toolbar DOM node and places it beside the selection before paint
   useLayoutEffect(() => {
     const toolbar = toolbarRef.current;
     if (!toolbar || !selection) return;
@@ -174,7 +174,7 @@ export function FileSelectionToolbar({
     toolbar.style.top = `${position.y}px`;
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes pointer, scroll, keyboard, and selection events on the file surface DOM
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- observes pointer, scroll, keyboard, and selection events on the file surface DOM
   useEffect(() => {
     if (!container || disabled) return;
     const clear = () => setActiveSelection(null);

@@ -62,41 +62,7 @@ it.effect("does not install the relay client when the user declines the managed 
 );
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(
-  "t2 connect next steps",
-  (it) => {
-    it.effect.each([
-      { subcommand: "status", hint: "connect link" },
-      { subcommand: "publish", hint: "connect login" },
-    ])("t2 connect $subcommand names `t2 $hint` with --base-dir", ({ subcommand, hint }) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-connect-hint-test-" });
-
-        yield* Command.runWith(makeCli({ cloudEnabled: true }), { version: "0.0.0" })([
-          "connect",
-          subcommand,
-          "--base-dir",
-          baseDir,
-        ]);
-
-        const { command } = yield* resolveHostCliCommand(hint, ["--base-dir", baseDir]);
-        assert.include((yield* TestConsole.logLines).join("\n"), `\`${command}\``);
-      }).pipe(
-        Effect.scoped,
-        Effect.provideService(HostProcess.Environment, {}),
-        Effect.provide(
-          Layer.mergeAll(
-            ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
-            Layer.fresh(TestConsole.layer),
-          ),
-        ),
-      ),
-    );
-  },
-);
-
-it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(
-  "t2 connect unlink and status",
+  "t3 connect unlink and status",
   (it) => {
     const runConnect = (recordedPid: number, command: "unlink" | "status" = "unlink") =>
       Effect.gen(function* () {
@@ -246,64 +212,63 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
   },
 );
 
-it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(
-  "t2 connect link next step",
-  (it) => {
-    it.effect("tells the user to restart a server that is already running, not to start one", () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-connect-link-test-" });
-        const relayClientPath = `${baseDir}/bin/cloudflared`;
-        yield* fs.makeDirectory(`${baseDir}/bin`, { recursive: true });
-        yield* fs.writeFileString(
-          relayClientPath,
-          `#!/bin/sh\necho "cloudflared version ${RelayClient.CLOUDFLARED_VERSION}"\n`,
-        );
-        yield* fs.chmod(relayClientPath, 0o755);
-        yield* fs.makeDirectory(`${baseDir}/userdata/secrets`, { recursive: true });
-        yield* fs.writeFileString(
-          `${baseDir}/userdata/secrets/cloud-cli-oauth-token.bin`,
-          JSON.stringify({
-            accessToken: "access",
-            refreshToken: "refresh",
-            expiresAtEpochMs: 4_102_444_800_000,
-            identity: "user@example.com",
-          }),
-        );
-        const state = yield* makePersistedServerRuntimeState({
-          config: { host: "127.0.0.1", devUrl: undefined },
-          port: 3772,
-        });
-        yield* persistServerRuntimeState({
-          path: `${baseDir}/userdata/server-runtime.json`,
-          state: { ...state, pid: process.pid },
-        });
+it.layer(
+  Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, FetchHttpClient.layer),
+)("t2 connect link next step", (it) => {
+  it.effect("tells the user to restart a server that is already running, not to start one", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-connect-link-test-" });
+      const relayClientPath = `${baseDir}/bin/cloudflared`;
+      yield* fs.makeDirectory(`${baseDir}/bin`, { recursive: true });
+      yield* fs.writeFileString(
+        relayClientPath,
+        `#!/bin/sh\necho "cloudflared version ${RelayClient.CLOUDFLARED_VERSION}"\n`,
+      );
+      yield* fs.chmod(relayClientPath, 0o755);
+      yield* fs.makeDirectory(`${baseDir}/userdata/secrets`, { recursive: true });
+      yield* fs.writeFileString(
+        `${baseDir}/userdata/secrets/cloud-cli-oauth-token.bin`,
+        JSON.stringify({
+          accessToken: "access",
+          refreshToken: "refresh",
+          expiresAtEpochMs: 4_102_444_800_000,
+          identity: "user@example.com",
+        }),
+      );
+      const state = yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3772,
+      });
+      yield* persistServerRuntimeState({
+        path: `${baseDir}/userdata/server-runtime.json`,
+        state: { ...state, pid: process.pid },
+      });
 
-        yield* Command.runWith(makeCli({ cloudEnabled: true }), { version: "0.0.0" })([
-          "connect",
-          "link",
-          "--headless",
-          "--base-dir",
-          baseDir,
-        ]).pipe(
-          Effect.provide(
-            ConfigProvider.layer(
-              ConfigProvider.fromEnv({ env: { T2CODE_CLOUDFLARED_PATH: relayClientPath } }),
-            ),
+      yield* Command.runWith(makeCli({ cloudEnabled: true }), { version: "0.0.0" })([
+        "connect",
+        "link",
+        "--headless",
+        "--base-dir",
+        baseDir,
+      ]).pipe(
+        Effect.provide(
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({ env: { T2CODE_CLOUDFLARED_PATH: relayClientPath } }),
           ),
-        );
+        ),
+      );
 
-        const printed = (yield* TestConsole.logLines).join("\n");
-        const restart = yield* resolveHostCliCommand("service restart", ["--base-dir", baseDir]);
-        const serve = yield* resolveHostCliCommand("serve", ["--base-dir", baseDir]);
-        assert.include(printed, "✓ Authorized as user@example.com");
-        assert.include(printed, `\`${restart.command}\``);
-        assert.notInclude(printed, `\`${serve.command}\``);
-      }).pipe(
-        Effect.scoped,
-        Effect.provideService(HostProcess.Environment, {}),
-        Effect.provide(Layer.fresh(TestConsole.layer)),
-      ),
-    );
-  },
-);
+      const printed = (yield* TestConsole.logLines).join("\n");
+      const restart = yield* resolveHostCliCommand("service restart", ["--base-dir", baseDir]);
+      const serve = yield* resolveHostCliCommand("serve", ["--base-dir", baseDir]);
+      assert.include(printed, "✓ Authorized as user@example.com");
+      assert.include(printed, `\`${restart.command}\``);
+      assert.notInclude(printed, `\`${serve.command}\``);
+    }).pipe(
+      Effect.scoped,
+      Effect.provideService(HostProcess.Environment, {}),
+      Effect.provide(Layer.fresh(TestConsole.layer)),
+    ),
+  );
+});

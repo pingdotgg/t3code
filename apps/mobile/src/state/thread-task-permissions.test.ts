@@ -1,12 +1,12 @@
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import { EnvironmentId, MessageId, ProjectId, RunId, RuntimeRequestId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import type { ServerConfig } from "@t3tools/contracts/server";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
+import { EnvironmentId, MessageId, ProjectId, RunId, RuntimeRequestId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationMessageContext } from "@t2code/contracts/composerContext";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
+import type { OrchestrationV2ThreadProjection } from "@t2code/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import type { RuntimeMode } from "@t2code/contracts/providerPolicy";
+import type { ServerConfig } from "@t2code/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
 import { AuthOrchestrationOperateScope, DEFAULT_SERVER_SETTINGS, EnvironmentId, MessageId, ProjectId, ProviderDriverKind, ProviderInstanceId, RunId, RuntimeRequestId, ThreadId, TurnItemId, type ModelSelection, type OrchestrationMessageContext, type OrchestrationV2ThreadProjection, type RuntimeMode, type ServerConfig, type ComposerContextDraft } from "@t2code/contracts";
 import { v2Now, v2Projection } from "../../../../packages/client-runtime/src/state/orchestrationV2TestFixtures";
 import type { DraftComposerImageAttachment } from "../lib/composerImages";
@@ -95,7 +95,7 @@ vi.mock("gt-react-native", async (importOriginal) => {
     ...gt,
     useGT: () => sourceGT,
     useLocale: () => "en",
-    useMessages: () => gt.mSource,
+    useMessages: () => gt.mFallback,
   };
 });
 vi.mock("@t2code/client-runtime/state/context-window", async (importOriginal) => ({
@@ -145,7 +145,6 @@ vi.mock("./preferences", async () => {
   const { Atom, AsyncResult } = await import("effect/reactivity");
   return { mobilePreferencesAtom: Atom.make(AsyncResult.success({})) };
 });
-vi.mock("../components/ui/Dialog", () => ({ alert: state.alert }));
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
 vi.mock("@effect/atom-react", async () => {
   const { appAtomRegistry } = await import("./atom-registry");
@@ -261,13 +260,12 @@ vi.mock("../lib/commandMetadata", () => ({
 vi.mock("../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: vi.fn() }));
 vi.mock("./use-remote-environment-registry", () => ({ setPendingConnectionError: vi.fn() }));
 
-import { Alert } from "react-native";
 import { useThreadComposerState } from "./use-thread-composer-state";
 import { useSelectedThreadRequests } from "./use-selected-thread-requests";
 import { appAtomRegistry } from "./atom-registry";
 import { questionAttachmentDraftKey, questionAttachmentPreparationAtom } from "./question-attachments";
-import { appendComposerDraftText, composerDraftsAtom } from "./use-composer-drafts";
-import { makeThreadRequestsResolvedAnnouncer } from "@t3tools/client-runtime/state/thread-requests";
+import { composerDraftsAtom } from "./use-composer-drafts";
+import { Alert } from "react-native";
 
 const NO_SIDE_CHATS = { startSideChat: async () => false };
 
@@ -1161,7 +1159,7 @@ it.each(["selectors", "records"] as const)(
     expect(state.capture).not.toHaveBeenCalled();
     expect(state.enqueue).not.toHaveBeenCalled();
     expect(approvalGuard).not.toHaveBeenCalled();
-    expect(state.alert).toHaveBeenCalledOnce();
+    expect(Alert.alert).toHaveBeenCalledOnce();
     expect(state.draft).toEqual(draft);
   },
 );

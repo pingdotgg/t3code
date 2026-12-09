@@ -16,7 +16,6 @@ import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
-
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspaceSearchIndex from "./WorkspaceSearchIndex.ts";
 
@@ -1110,11 +1109,16 @@ it.live.each([
     caseSensitive: true,
     expected: ["unicode.txt:151:0-5", "unicode.txt:152:7-12", "unicode.txt:156:1-6"],
   },
-  // Only the ASCII letters fold, as in plain search: `WÖRLD` is not found.
+  // Upstream's whole-word pattern folds Unicode case, so `WÖRLD` on line 153 matches too.
   {
     query: "WÖRLD",
     caseSensitive: false,
-    expected: ["unicode.txt:151:0-5", "unicode.txt:152:0-5,7-12", "unicode.txt:156:1-6"],
+    expected: [
+      "unicode.txt:151:0-5",
+      "unicode.txt:152:0-5,7-12",
+      "unicode.txt:153:0-5",
+      "unicode.txt:156:1-6",
+    ],
   },
   // `²` is a word character here but not for a Rust `\b`, and a byte that is not UTF-8 ends a word.
   { query: "²", caseSensitive: true, expected: ["unicode.txt:155:0-1"] },

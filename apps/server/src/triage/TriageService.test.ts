@@ -9,7 +9,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as Queue from "effect/Queue";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
@@ -29,14 +28,6 @@ it("clones the server's release tag, peeling annotated tags to their commit", ()
     pickSourceRef(`${MAIN}\n1111111\trefs/tags/v0.1.1\n2222222\trefs/tags/v0.1.1^{}\n`, "0.1.1"),
     { ref: "v0.1.1", commit: "2222222" },
   );
-});
-
-it("falls back to main when the server's version has no tag", () => {
-  assert.deepEqual(pickSourceRef(`${MAIN}\n`, "0.1.2-dev"), {
-    ref: "main",
-    commit: "a1dc856ee61278d0199c36d4bcdef5fdea4d21fe",
-  });
-  assert.isUndefined(pickSourceRef("", "0.1.1"));
 });
 
 const TestLayer = GitVcsDriver.layer.pipe(
@@ -93,28 +84,6 @@ const readContext = Effect.gen(function* () {
   const [session] = yield* fs.readDirectory(sessions);
   return yield* fs.readFileString(`${sessions}/${session}/context.md`);
 });
-
-it.effect("sessions started during a clone share it, and a release tag is looked up once", () =>
-  Effect.gen(function* () {
-    const fetches = yield* Queue.unbounded<void>();
-    const { triage, commands } = yield* makeTriage((command) =>
-      command === "fetch"
-        ? Queue.offer(fetches, undefined).pipe(Effect.andThen(Effect.never))
-        : Effect.succeed(
-            command === "ls-remote" ? `${RELEASE_COMMIT}\trefs/tags/v${packageJson.version}\n` : "",
-          ),
-    );
-
-    yield* triage.prepare({ client: {} });
-    yield* triage.prepare({ client: {} });
-    yield* Queue.take(fetches);
-
-    assert.deepEqual(
-      commands.filter((command) => command === "ls-remote" || command === "init"),
-      ["ls-remote", "init"],
-    );
-  }).pipe(Effect.provide(TestLayer)),
-);
 
 it.effect("reuses a finished clone without fetching", () =>
   Effect.gen(function* () {

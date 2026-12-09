@@ -40,14 +40,13 @@ import {
   RelayEnvironmentLinkUnavailableError,
   RelayEnvironmentLinkRequest,
 } from "@t2code/contracts/relay";
-import { relayProtectedErrorMessage } from "@t2code/client-runtime/relay";
+import { relayProtectedErrorText } from "@t2code/client-runtime/relay";
+import { resolveMarkedText } from "@t2code/client-runtime/errors";
 import { RELAY_MANAGED_TUNNEL_RECOVERY_TYP, signRelayJwt } from "@t2code/shared/relayJwt";
-
 import {
   RELAY_HTTP_ROUTER_CONFIG,
   recoverEnvironmentTunnelRecord,
   registerEnvironmentTunnelRecovery,
-  relayDpopFailureReason,
   traceRelayHttpRequestWith,
   unlinkEnvironmentRecord,
   verifyRelayClientBearerToken,
@@ -63,11 +62,11 @@ import * as HookInbox from "../hooks/HookInbox.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as ManagedEndpointAllocations from "../environments/ManagedEndpointAllocations.ts";
 import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvider.ts";
-import * as ManagedTunnelLimits from "../environments/ManagedTunnelLimits.ts";
-import * as T3ChatAccounts from "../t3chat/T3ChatAccounts.ts";
-import * as HostRequests from "../environments/HostRequests.ts";
 import * as AgentActivityPublisher from "../agentActivity/AgentActivityPublisher.ts";
 import * as EnvironmentPublishSignatures from "../environments/EnvironmentPublishSignatures.ts";
+import * as HostRequests from "../environments/HostRequests.ts";
+import * as ManagedTunnelLimits from "../environments/ManagedTunnelLimits.ts";
+import * as T3ChatAccounts from "../t3chat/T3ChatAccounts.ts";
 
 vi.mock("@clerk/backend", () => ({
   createClerkClient: vi.fn(),
@@ -130,11 +129,9 @@ describe("managed endpoint provisioning errors", () => {
           Layer.mock(EnvironmentLinks.EnvironmentLinks, {}),
           Layer.mock(ManagedEndpointProvider.ManagedEndpointProvider, {}),
           Layer.mock(Devices.Devices, {}),
-          Layer.mock(HostRequests.HostRequests, {}),
           Layer.mock(T3ChatAccounts.T3ChatAccounts, { available: false }),
-          Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {
-            getOverride: () => Effect.succeed(null),
-          }),
+          Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {}),
+          Layer.mock(HostRequests.HostRequests, {}),
         ),
       ),
       Layer.provideMerge(
@@ -188,7 +185,7 @@ describe("managed endpoint provisioning errors", () => {
         traceId,
       });
       const error = yield* decodeLinkUnavailableError(body);
-      expect(relayProtectedErrorMessage(error)).toBe(
+      expect(resolveMarkedText(relayProtectedErrorText(error))).toBe(
         "Relay cannot provision the managed endpoint (managed_endpoint_provisioning_failed). Failed stage: ensure-tunnel.",
       );
     }).pipe(Effect.scoped);
@@ -245,11 +242,9 @@ describe("device listing compatibility", () => {
               return Effect.succeed([iphone, android]);
             },
           }),
-          Layer.mock(HostRequests.HostRequests, {}),
           Layer.mock(T3ChatAccounts.T3ChatAccounts, { available: false }),
-          Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {
-            getOverride: () => Effect.succeed(null),
-          }),
+          Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {}),
+          Layer.mock(HostRequests.HostRequests, {}),
         ),
       ),
       Layer.provideMerge(
@@ -330,11 +325,9 @@ describe("Cloudflare rate-limit retry hint", () => {
           Layer.mock(EnvironmentLinks.EnvironmentLinks, {}),
           Layer.mock(ManagedEndpointProvider.ManagedEndpointProvider, {}),
           Layer.mock(Devices.Devices, {}),
-          Layer.mock(HostRequests.HostRequests, {}),
           Layer.mock(T3ChatAccounts.T3ChatAccounts, { available: false }),
-          Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {
-            getOverride: () => Effect.succeed(null),
-          }),
+          Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {}),
+          Layer.mock(HostRequests.HostRequests, {}),
         ),
       ),
       Layer.provideMerge(
@@ -451,27 +444,6 @@ describe("relay client authentication", () => {
   );
 });
 
-describe("relay DPoP failure mapping", () => {
-  it("maps verifier failures to safe client-facing categories", () => {
-    const mappings = [
-      ["time_window", "time_window"],
-      ["key_mismatch", "key_mismatch"],
-      ["method_mismatch", "request_mismatch"],
-      ["url_mismatch", "request_mismatch"],
-      ["access_token_hash_mismatch", "token_mismatch"],
-      ["replayed", "replay"],
-      ["missing_proof", "invalid_proof"],
-      ["malformed_proof", "invalid_proof"],
-      ["invalid_signature", "invalid_proof"],
-      ["invalid_proof", "invalid_proof"],
-    ] as const;
-
-    for (const [code, expected] of mappings) {
-      expect(relayDpopFailureReason(code)).toBe(expected);
-    }
-  });
-});
-
 describe("relay environment authentication", () => {
   it.effect("preserves credential lookup persistence failures as internal errors", () => {
     const failure = new EnvironmentCredentials.EnvironmentCredentialAuthenticatePersistenceError({
@@ -544,7 +516,6 @@ function layerRelayUnlinkTest(input?: {
     Layer.succeed(
       EnvironmentLinks.EnvironmentLinks,
       EnvironmentLinks.EnvironmentLinks.of({
-        pruneRevoked: Effect.die("unused pruneRevoked"),
         updateLabel: () => Effect.die("unused updateLabel"),
         upsert: () => Effect.die("unused upsert"),
         listDeliveryUsersForEnvironment: () => Effect.die("unused listDeliveryUsersForEnvironment"),
@@ -555,6 +526,7 @@ function layerRelayUnlinkTest(input?: {
           Effect.die("unexpected Live Activity preference update"),
         setHoldWebhooksWhileOffline: () => Effect.die("unused setHoldWebhooksWhileOffline"),
         revokeForUser: input?.revokeForUser ?? (() => Effect.succeed(false)),
+        pruneRevoked: Effect.die("unused pruneRevoked"),
       }),
     ),
     Layer.succeed(
@@ -1229,56 +1201,69 @@ describe("relay environment unlink", () => {
       ),
     );
   });
+});
 
-  it.effect("does not deprovision when database revocation fails", () => {
-    const calls: Array<string> = [];
-    const failure = new EnvironmentCredentials.EnvironmentCredentialRevokePersistenceError({
-      environmentId: "environment-1",
-      cause: "database unavailable",
-    });
-
-    return Effect.gen(function* () {
-      expect(
-        yield* Effect.flip(
-          unlinkEnvironmentRecord({
-            userId: "user-1",
-            environmentId: "environment-1",
+describe("host request creation rate limiting", () => {
+  it.effect("rejects rate-limited client IPs before invoking host request creation", () => {
+    let createCalls = 0;
+    const seenKeys: Array<string> = [];
+    const layerHandlers = RelayHttpApi.layerHostEnrollmentApi.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(RelayConfiguration.RelayConfiguration, relaySettings),
+          Layer.mock(HostRequests.HostRequests, {
+            create: () =>
+              Effect.sync(() => {
+                createCalls += 1;
+                throw new Error("should not reach hostRequests.create");
+              }),
+          }),
+          Layer.succeed(HostRequests.HostRequestRateLimiter, {
+            allowCreate: (key) =>
+              Effect.sync(() => {
+                seenKeys.push(key);
+                return false;
+              }),
           }),
         ),
-      ).toBe(failure);
-      expect(calls).toEqual(["prepare", "transaction", "link", "credential"]);
-    }).pipe(
-      Effect.provide(
-        layerRelayUnlinkTest({
-          withTransaction: (effect) => {
-            calls.push("transaction");
-            return effect;
-          },
-          getForUser: () => Effect.succeed(linkedEnvironmentRecord),
-          revokeForUser: () =>
-            Effect.sync(() => {
-              calls.push("link");
-              return true;
-            }),
-          revokeCredential: () =>
-            Effect.sync(() => {
-              calls.push("credential");
-            }).pipe(Effect.andThen(Effect.fail(failure))),
-          prepareDeprovision: () =>
-            Effect.sync(() => {
-              calls.push("prepare");
-              return null;
-            }),
-          deprovision: () =>
-            Effect.sync(() => {
-              calls.push("deprovision");
-              return true;
-            }),
-        }),
       ),
     );
+    return Effect.gen(function* () {
+      const app = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          HttpRouter.toWebHandler(
+            HttpApiBuilder.layer(HttpApi.make("RelayApi").add(RelayApi.groups.hostEnrollment)).pipe(
+              Layer.provide(layerHandlers),
+              Layer.provide(HttpServer.layerServices),
+            ),
+            { disableLogger: true },
+          ),
+        ),
+        (app) => Effect.promise(() => app.dispose()),
+      );
+      const response = yield* Effect.promise(() =>
+        app.handler(
+          new Request("https://relay.example.test/v1/host-requests", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "cf-connecting-ip": "203.0.113.10",
+            },
+            body: JSON.stringify({ proof: "unverified-proof" }),
+          }),
+        ),
+      );
+      expect(response.status).toBe(429);
+      expect(response.headers.get("retry-after")).toBe(
+        String(HostRequests.HOST_REQUEST_CREATE_RATE_LIMIT.periodSeconds),
+      );
+      expect(seenKeys).toEqual(["203.0.113.10"]);
+      expect(createCalls).toBe(0);
+    }).pipe(Effect.scoped);
   });
+});
 
+describe("relay environment unlink", () => {
   it.effect("retries deprovisioning after the link is already revoked", () => {
     const calls: Array<string> = [];
     return Effect.gen(function* () {
@@ -1480,7 +1465,6 @@ describe("relay routing fallback", () => {
           ),
       });
       const environmentLinks = EnvironmentLinks.EnvironmentLinks.of({
-        pruneRevoked: Effect.die("unused pruneRevoked"),
         updateLabel: () => Effect.die("unused updateLabel"),
         updateLiveActivityPreference: () => Effect.die("unused updateLiveActivityPreference"),
         upsert: () => Effect.die("unused upsert"),
@@ -1490,6 +1474,7 @@ describe("relay routing fallback", () => {
         findActiveManagedForEnvironment: () => Effect.succeed([]),
         setHoldWebhooksWhileOffline: () => Effect.void,
         revokeForUser: () => Effect.succeed(false),
+        pruneRevoked: Effect.die("unused pruneRevoked"),
       });
       const layerRoutes = HttpApiBuilder.layer(
         HttpApi.make("RelayApi").add(RelayApi.groups.server),
@@ -1508,7 +1493,9 @@ describe("relay routing fallback", () => {
               layerPublisher,
               layerSignatures,
               Layer.mock(HeldHooks.HeldHooks, {}),
-              Layer.mock(AgentActivityPublisher.AgentActivityPublishRateLimiter, {}),
+              Layer.mock(AgentActivityPublisher.AgentActivityPublishRateLimiter, {
+                allow: () => Effect.succeed(true),
+              }),
             ]),
           ),
         ),

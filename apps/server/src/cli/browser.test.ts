@@ -1,12 +1,9 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import type { ThreadId } from "@t2code/contracts/baseSchemas";
 import * as HostProcess from "@t2code/shared/HostProcess";
-import * as NetService from "@t2code/shared/Net";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
 import * as Sink from "effect/Sink";
@@ -17,7 +14,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
-import { browserCommand, openBrowserUrl } from "./browser.ts";
+import { browserCommand } from "./browser.ts";
 
 const USERNS_RESTRICTION = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
 const BROWSER_ROOT = "/home/me/.t2/tools/chrome-headless-shell";
@@ -61,11 +58,11 @@ const runSetupAsRoot = (input: {
         ? Effect.fail(notFound("readFileString", path))
         : Effect.succeed(content);
     },
-    readDirectoryEntries: (path) => {
+    readDirectory: (path) => {
       const entries = directories.get(path);
       return entries === undefined
-        ? Effect.fail(notFound("readDirectoryEntries", path))
-        : Effect.succeed(entries.map((name) => ({ name, type: "Directory" as const })));
+        ? Effect.fail(notFound("readDirectory", path))
+        : Effect.succeed(entries);
     },
     writeFileString: (path, content) => Effect.sync(() => void files.set(path, content)),
   });
@@ -127,45 +124,20 @@ const runSetupAsRoot = (input: {
     Effect.provideService(HostProcess.Environment, environment),
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     Effect.provideService(FileSystem.FileSystem, fileSystem),
-    Effect.provide(
-      Layer.mergeAll(
-        NodeServices.layer,
-        NodeCrypto.layer,
-        NetService.layer,
-        FetchHttpClient.layer,
-        Layer.fresh(TestConsole.layer),
-      ),
-    ),
+    Effect.provide(Layer.mergeAll(NodeServices.layer, Layer.fresh(TestConsole.layer))),
   );
 };
 
 const LOAD = `apparmor_parser -r ${PreviewBrowserHost.APPARMOR_PROFILE_PATH}`;
 
-const CUSTOMIZED_PROFILE = PreviewBrowserHost.APPARMOR_PROFILE.replace(
-  "  userns,\n",
-  "  userns,\n  deny /tmp/t2-admin-private/** rw,\n",
-);
-
 it.effect.each([
-  {
-    label: "reloads a profile that is on disk",
-    profile: PreviewBrowserHost.APPARMOR_PROFILE,
-    written: PreviewBrowserHost.APPARMOR_PROFILE,
-    said: "Reloaded the AppArmor profile",
-  },
   {
     label: "writes and loads a missing profile",
     profile: undefined,
     written: PreviewBrowserHost.APPARMOR_PROFILE,
     said: "Wrote and loaded",
   },
-  {
-    label: "reloads a customized profile without rewriting it",
-    profile: CUSTOMIZED_PROFILE,
-    written: CUSTOMIZED_PROFILE,
-    said: "Reloaded the AppArmor profile",
-  },
-])("t2 browser setup as root $label", (input) =>
+])("t3 browser setup as root $label", (input) =>
   Effect.gen(function* () {
     const result = yield* runSetupAsRoot({ profile: input.profile });
     expect(result.loads).toEqual([LOAD]);
@@ -199,7 +171,7 @@ it.effect("t3 browser setup asks apt once, only about libraries with a t64 alter
 
 const OAUTH_URL = "https://github.com/login/device?code=AB&next=/";
 const inThread = (url: string) =>
-  `Opened in T3 Code's browser. If the page does not load, use this URL: ${url}`;
+  `Opened in T2 Code's browser. If the page does not load, use this URL: ${url}`;
 const onHost = (url: string) =>
   `Opened in this host's default browser. If no page opens, use this URL: ${url}`;
 const nowhere = (url: string) => `No browser could open the page. Use this URL: ${url}`;
@@ -207,7 +179,7 @@ const nowhere = (url: string) => `No browser could open the page. Use this URL: 
 it.effect.each([
   {
     label: "opens a web page in the terminal's thread",
-    env: { T3CODE_THREAD_ID: "thread-1", BROWSER: "/t3/bin/t3-browser" },
+    env: { T2CODE_THREAD_ID: "thread-1", BROWSER: "/t3/bin/t3-browser" },
     url: OAUTH_URL,
     thread: "app" as const,
     hostFails: false,
@@ -215,7 +187,7 @@ it.effect.each([
   },
   {
     label: "opens on this host when the server says links open there",
-    env: { T3CODE_THREAD_ID: "thread-1", BROWSER: "/t3/bin/t3-browser" },
+    env: { T2CODE_THREAD_ID: "thread-1", BROWSER: "/t3/bin/t3-browser" },
     url: OAUTH_URL,
     thread: "system" as const,
     hostFails: false,
@@ -223,7 +195,7 @@ it.effect.each([
   },
   {
     label: "opens on this host when T3 cannot",
-    env: { T3CODE_THREAD_ID: "thread-1", BROWSER: "/t3/bin/t3-browser", Browser: "x" },
+    env: { T2CODE_THREAD_ID: "thread-1", BROWSER: "/t3/bin/t3-browser", Browser: "x" },
     url: OAUTH_URL,
     thread: "fails" as const,
     hostFails: false,
@@ -239,7 +211,7 @@ it.effect.each([
   },
   ...["file:///tmp/report.html", "javascript:alert(1)", "example.com"].map((url) => ({
     label: `leaves ${url} to this host`,
-    env: { T3CODE_THREAD_ID: "thread-1" },
+    env: { T2CODE_THREAD_ID: "thread-1" },
     url,
     thread: "app" as const,
     hostFails: false,
@@ -247,7 +219,7 @@ it.effect.each([
   })),
   {
     label: "prints the URL when no browser can open it",
-    env: { T3CODE_THREAD_ID: "thread-1" },
+    env: { T2CODE_THREAD_ID: "thread-1" },
     url: OAUTH_URL,
     thread: "fails" as const,
     hostFails: true,

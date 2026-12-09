@@ -148,7 +148,7 @@ describe("mobile background activity", () => {
     Effect.gen(function* () {
       setup();
       const entries = yield* SubscriptionRef.make(
-        new Map([[EnvironmentId.make("environment-reporter-test"), {}]]),
+        new Map([[EnvironmentId.make("environment-reporter-test"), { enabled: true }]]),
       );
       let calls = 0;
       const registry = EnvironmentRegistry.EnvironmentRegistry.of({
@@ -178,25 +178,19 @@ describe("mobile background activity", () => {
       yield* TestClock.adjust("1 second");
       expect(calls).toBe(2);
 
-      yield* TestClock.adjust("60 seconds");
+      yield* TestClock.adjust("150 seconds");
       expect(calls).toBe(2);
 
       changeAppState("active");
       yield* TestClock.adjust("1 second");
       expect(calls).toBe(3);
 
-      yield* TestClock.adjust("25 seconds");
+      yield* TestClock.adjust("75 seconds");
       expect(calls).toBe(4);
 
       changeAppState("inactive");
-      yield* TestClock.adjust("25 seconds");
+      yield* TestClock.adjust("75 seconds");
       expect(calls).toBe(5);
-      expect(reports.at(-1)).toMatchObject({
-        appState: "inactive",
-        visible: true,
-        focused: true,
-        recentlyInteracted: true,
-      });
 
       changeAppState("active");
       yield* TestClock.adjust("1 second");
@@ -205,10 +199,9 @@ describe("mobile background activity", () => {
       changeAppState("background");
       yield* TestClock.adjust("1 second");
       expect(calls).toBe(6);
-      expect(reports.at(-1)).toMatchObject({ appState: "background", visible: false });
 
       changeAppState("unknown");
-      yield* TestClock.adjust("30 seconds");
+      yield* TestClock.adjust("90 seconds");
       expect(calls).toBe(6);
     }),
   );

@@ -1,4 +1,5 @@
 import { ReviewPromptHistory } from "@t2code/client-runtime/app-store";
+import { DEFAULT_THREAD_SWIPES, ThreadSwipePreferences } from "@t2code/client-runtime/state/thread-list";
 import { HostPressureDismissal } from "@t2code/client-runtime/host-pressure-dismissals";
 import { PullRequestListControls, PullRequestSavedView } from "@t2code/client-runtime/pull-request-list";
 import { SavedViewIdentity } from "@t2code/client-runtime/saved-views";
@@ -7,6 +8,7 @@ import { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import { IssueInvolvement, IssueListSort, IssueListState } from "@t2code/contracts/issue";
 import { PullRequestMergeMethod } from "@t2code/contracts/pullRequest";
 import { SidebarProjectGroupingMode, ToolCallVisibility } from "@t2code/contracts/settings";
+import { ProjectId } from "@t2code/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { MOBILE_THEME_IDS, type MobileThemeId } from "@t2code/shared/mobileTheme";
@@ -175,6 +177,13 @@ export function resolveMobileFontId(
 export const FollowUpBehavior = Schema.Literals(["queue", "steer"]);
 export type FollowUpBehavior = typeof FollowUpBehavior.Type;
 
+/** apps/mobile's reviewDefaultSection: the diff a thread without its own pick opens on. */
+export const ReviewDefaultSection = Schema.Literals([
+  "branch-range",
+  "working-tree",
+  "latest-turn",
+]);
+
 /** apps/mobile's composerEnterBehavior: what Return does in the composer with a hardware keyboard. */
 export const ComposerEnterBehavior = Schema.Literals(["send", "newline"]);
 export type ComposerEnterBehavior = typeof ComposerEnterBehavior.Type;
@@ -210,6 +219,8 @@ export const IssueSavedView = Schema.Struct({
   assignee: Schema.NullOr(
     Schema.Struct({ login: Schema.String, name: Schema.NullOr(Schema.String) }),
   ),
+  projectId: Schema.optional(ProjectId),
+  projectEnvironmentId: Schema.optional(EnvironmentId),
 });
 export type IssueSavedView = typeof IssueSavedView.Type;
 
@@ -248,6 +259,7 @@ const Preferences = Schema.Struct({
   /** Android-only: `null` defaults to One UI on Samsung, Material elsewhere. */
   androidNavigationStyle: Schema.NullOr(AndroidNavigationStyle),
   followUpBehavior: FollowUpBehavior,
+  reviewDefaultSection: ReviewDefaultSection,
   composerEnterBehavior: ComposerEnterBehavior,
   projectGroupingMode: SidebarProjectGroupingMode,
   threadListFilters: ThreadListFilters,
@@ -267,6 +279,7 @@ const Preferences = Schema.Struct({
   lastThreadProject: Schema.NullOr(ThreadProjectRef),
   navigationTabOrder: Schema.Array(NavigationTabSchema),
   hiddenNavigationTabs: Schema.Array(NavigationTabSchema),
+  threadSwipes: ThreadSwipePreferences,
   threadRowLayout: ThreadRowLayoutSchema,
   connectionTracesEnabled: Schema.Boolean,
   threadListWorkingShelfExpanded: Schema.Boolean,
@@ -286,10 +299,16 @@ const Preferences = Schema.Struct({
   connectDevicesSeenThrough: Schema.Record(Schema.String, Schema.Number),
   /** apps/mobile's preferred microphone priority list. */
   microphones: Schema.Array(MicrophoneEntrySchema),
+  dictationEnabled: Schema.Boolean,
+  rawAudioEnabled: Schema.NullOr(Schema.Boolean),
   /** Whether iOS Live Activities / Android ongoing agent activity updates are enabled. */
   liveActivitiesEnabled: Schema.Boolean,
+  /** Push only approvals, questions and failures; finished turns stay quiet. */
+  notificationsOnlyWhenNeeded: Schema.Boolean,
   /** Whether haptic ticks play while assistant replies stream in. */
   streamingHapticsEnabled: Schema.Boolean,
+  /** Scale attached images down to 2000px on the longest edge. */
+  resizeImageAttachments: Schema.Boolean,
   /** Fill usage limit bars from 0% to 100% used instead of draining remaining allowance. */
   usageLimitsShowUsed: Schema.Boolean,
 });
@@ -310,6 +329,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   terminalFontSize: null,
   androidNavigationStyle: null,
   followUpBehavior: "steer",
+  reviewDefaultSection: "branch-range",
   composerEnterBehavior: "send",
   projectGroupingMode: "repository",
   threadListFilters: { environmentId: null, projectKey: null },
@@ -322,10 +342,12 @@ export const DEFAULT_PREFERENCES: Preferences = {
   sidebarThreadGroupTint: false,
   workingShelfEnabled: true,
   boringSidebarEnabled: false,
+  labsWarningAccepted: false,
   useLastProjectForNewThreads: true,
   lastThreadProject: null,
   navigationTabOrder: [],
   hiddenNavigationTabs: [],
+  threadSwipes: DEFAULT_THREAD_SWIPES,
   threadRowLayout: {},
   connectionTracesEnabled: true,
   threadListWorkingShelfExpanded: false,
@@ -339,8 +361,12 @@ export const DEFAULT_PREFERENCES: Preferences = {
   reviewPrompt: null,
   connectDevicesSeenThrough: {},
   microphones: [],
+  dictationEnabled: true,
+  rawAudioEnabled: null,
   liveActivitiesEnabled: true,
+  notificationsOnlyWhenNeeded: false,
   streamingHapticsEnabled: false,
+  resizeImageAttachments: true,
   usageLimitsShowUsed: false,
 };
 
@@ -441,6 +467,11 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.followUpBehavior,
       DEFAULT_PREFERENCES.followUpBehavior,
     ),
+    reviewDefaultSection: fieldOr(
+      ReviewDefaultSection,
+      record.reviewDefaultSection,
+      DEFAULT_PREFERENCES.reviewDefaultSection,
+    ),
     composerEnterBehavior: fieldOr(
       ComposerEnterBehavior,
       record.composerEnterBehavior,
@@ -507,6 +538,7 @@ export function decodePreferences(raw: string | undefined): Preferences {
     ),
     navigationTabOrder: decodeNavigationTabs(record.navigationTabOrder),
     hiddenNavigationTabs: decodeNavigationTabs(record.hiddenNavigationTabs),
+    threadSwipes: fieldOr(ThreadSwipePreferences, record.threadSwipes, DEFAULT_THREAD_SWIPES),
     threadRowLayout: decodeThreadRowLayout(record.threadRowLayout),
     threadRowLayoutSetAt: stringOr(
       record.threadRowLayoutSetAt,

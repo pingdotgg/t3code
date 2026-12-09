@@ -19,7 +19,7 @@ import * as DeviceHost from "./DeviceHost.ts";
 import * as SshDeviceHost from "./SshDeviceHost.ts";
 
 // What the tunnel's remote command prints once ssh holds every forwarded port.
-const FORWARDS_HELD = "t3-device-forwards-held\n";
+const FORWARDS_HELD = "t2-device-forwards-held\n";
 
 it.effect("preserves installed status after probes and cleans failed agent activation", () =>
   Effect.gen(function* () {
@@ -176,7 +176,7 @@ it.effect("preserves installed status after probes and cleans failed agent activ
     expect((yield* host.summary).agentDeviceInstalled).toBe(true);
     // Close releases agent sessions through the forwarded daemon.
     const agentReady = yield* host.current;
-    yield* agentReady!.releaseAgentSession!("t3-session", "device");
+    yield* agentReady!.releaseAgentSession!("t2-session", "device");
     expect(releases).toEqual(["Bearer fixture"]);
     yield* host.stopAgent;
     expect(forwards).toBe(1);
@@ -194,7 +194,7 @@ it.effect("preserves installed status after probes and cleans failed agent activ
       expect(args).not.toContain("-N");
       const remote = args.slice(args.indexOf("test.example") + 1);
       expect(remote.slice(0, 3)).toEqual(["exec", "sh", "-c"]);
-      expect(remote[3]).toContain("echo t3-device-forwards-held;");
+      expect(remote[3]).toContain("echo t2-device-forwards-held;");
       // Without heartbeats the host ends its own sshd connection, which a lost link never closes.
       expect(remote[3]).toMatch(/kill \$PPID'$/);
     }

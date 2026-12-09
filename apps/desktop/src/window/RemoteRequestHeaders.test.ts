@@ -1,19 +1,18 @@
 import { assert, describe, it } from "@effect/vitest";
-
 import {
   stripDesktopOriginHeaders,
   type MainWindowRequestHeaderPolicy,
 } from "./RemoteRequestHeaders.ts";
 
 const packagedPolicy: MainWindowRequestHeaderPolicy = {
-  desktopOrigin: "t3code://app",
+  desktopOrigin: "t2code://app",
   mainWebContentsId: 42,
   clerkFrontendApiHostname: "clerk.t2.codes",
   isDevelopment: false,
 };
 
 const devPolicy: MainWindowRequestHeaderPolicy = {
-  desktopOrigin: "t3code-dev://app",
+  desktopOrigin: "t2code-dev://app",
   mainWebContentsId: 42,
   clerkFrontendApiHostname: "clerk.t2.codes",
   devServerOrigin: "http://devbox.internal:5733",
@@ -21,32 +20,30 @@ const devPolicy: MainWindowRequestHeaderPolicy = {
 };
 
 describe("RemoteRequestHeaders", () => {
-  it.each([
-    "https://remote.example.com/.well-known/t2/environment",
-    "http://127.0.0.1:8080/api/auth/bootstrap",
-    "ws://127.0.0.1:8080/ws?ticket=abc",
-    "wss://remote.example.com/ws?ticket=abc",
-  ])("strips Origin and Sec-Fetch-* on outbound main-window %s requests", (url) => {
-    const headers = stripDesktopOriginHeaders(packagedPolicy, {
-      url,
-      webContentsId: 42,
-      frame: { parent: null },
-      requestHeaders: {
-        Origin: "t3code://app",
-        "Sec-Fetch-Site": "cross-site",
-        "Sec-Fetch-Mode": "cors",
-        "Sec-Fetch-Dest": "empty",
-        "sec-fetch-user": "?1",
+  it.each(["https://remote.example.com/.well-known/t3/environment"])(
+    "strips Origin and Sec-Fetch-* on outbound main-window %s requests",
+    (url) => {
+      const headers = stripDesktopOriginHeaders(packagedPolicy, {
+        url,
+        webContentsId: 42,
+        frame: { parent: null },
+        requestHeaders: {
+          Origin: "t2code://app",
+          "Sec-Fetch-Site": "cross-site",
+          "Sec-Fetch-Mode": "cors",
+          "Sec-Fetch-Dest": "empty",
+          "sec-fetch-user": "?1",
+          Authorization: "Bearer secret",
+          DPoP: "proof-jwt",
+        },
+      });
+
+      assert.deepEqual(headers, {
         Authorization: "Bearer secret",
         DPoP: "proof-jwt",
-      },
-    });
-
-    assert.deepEqual(headers, {
-      Authorization: "Bearer secret",
-      DPoP: "proof-jwt",
-    });
-  });
+      });
+    },
+  );
 
   it("strips lowercase origin headers and allows null frames (WebSocket upgrades and workers)", () => {
     const headers = stripDesktopOriginHeaders(packagedPolicy, {
@@ -54,7 +51,7 @@ describe("RemoteRequestHeaders", () => {
       webContentsId: 42,
       frame: null,
       requestHeaders: {
-        origin: "t3code://app",
+        origin: "t2code://app",
         "Sec-Fetch-Site": "cross-site",
         Upgrade: "websocket",
       },
@@ -72,7 +69,7 @@ describe("RemoteRequestHeaders", () => {
         webContentsId: 42,
         frame: { parent: null },
         requestHeaders: {
-          Origin: "t3code://app",
+          Origin: "t2code://app",
           "Sec-Fetch-Site": "cross-site",
         },
       });
@@ -96,7 +93,7 @@ describe("RemoteRequestHeaders", () => {
           webContentsId: 42,
           frame: { parent: null },
           requestHeaders: {
-            Origin: "t3code-dev://app",
+            Origin: "t2code-dev://app",
             "Sec-Fetch-Site": "cross-site",
           },
         }),
@@ -113,7 +110,7 @@ describe("RemoteRequestHeaders", () => {
           webContentsId: 42,
           frame: { parent: null },
           requestHeaders: {
-            Origin: "t3code-dev://app",
+            Origin: "t2code-dev://app",
             "Sec-Fetch-Site": "cross-site",
             "Content-Type": "application/json",
           },
@@ -142,7 +139,7 @@ describe("RemoteRequestHeaders", () => {
         webContentsId: 42,
         frame: { parent: {} },
         requestHeaders: {
-          Origin: "t3code://app",
+          Origin: "t2code://app",
           "Sec-Fetch-Site": "cross-site",
         },
       }),
@@ -154,7 +151,7 @@ describe("RemoteRequestHeaders", () => {
         webContentsId: 99,
         frame: { parent: null },
         requestHeaders: {
-          Origin: "t3code://app",
+          Origin: "t2code://app",
           "Sec-Fetch-Site": "cross-site",
         },
       }),
@@ -166,7 +163,7 @@ describe("RemoteRequestHeaders", () => {
         webContentsId: undefined,
         frame: null,
         requestHeaders: {
-          Origin: "t3code://app",
+          Origin: "t2code://app",
           "Sec-Fetch-Site": "cross-site",
         },
       }),

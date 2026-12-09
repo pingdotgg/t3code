@@ -258,7 +258,7 @@ export function ReviewSelectionActionBar(props: {
       <View className="gap-2.5 rounded-[22px] border border-border bg-card p-3">
         <View className="flex-row items-center gap-2 pl-1">
           <View className="min-w-0 flex-1 flex-row items-center gap-2">
-            <Text className="font-mono text-xs font-t3-bold text-foreground" numberOfLines={1}>
+            <Text className="font-mono text-xs font-t2-bold text-foreground" numberOfLines={1}>
               {action.title}
             </Text>
             {action.subtitle ? (
@@ -297,7 +297,7 @@ export function ReviewSelectionActionBar(props: {
                 tintColorClassName="accent-primary-foreground"
                 type="monochrome"
               />
-              <Text className="text-sm font-t3-bold text-primary-foreground">
+              <Text className="text-sm font-t2-bold text-primary-foreground">
                 {gt({ context: "verb, quotes selected code into the prompt" })`Quote`}
               </Text>
             </Pressable>
@@ -315,7 +315,7 @@ export function ReviewSelectionActionBar(props: {
                 tintColorClassName="accent-foreground"
                 type="monochrome"
               />
-              <Text className="text-sm font-t3-bold text-foreground">
+              <Text className="text-sm font-t2-bold text-foreground">
                 {gt({ context: "verb, adds a comment on selected code" })`Comment`}
               </Text>
             </Pressable>
@@ -594,7 +594,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
   });
   const { collapsedFileIds, toggleExpandedFile, toggleViewedFile, viewedFileIds } = fileVisibility;
   const [quotedToastCount, setQuotedToastCount] = useState(0);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-dismisses the quote confirmation toast after a short delay
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- auto-dismisses the quote confirmation toast after a short delay
   useEffect(() => {
     if (quotedToastCount === 0) return;
     const timer = setTimeout(() => setQuotedToastCount(0), 2200);

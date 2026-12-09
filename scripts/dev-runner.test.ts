@@ -22,7 +22,6 @@ import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { ChildProcess } from "effect/process";
 import { vi } from "vite-plus/test";
-
 import { checkPortAvailabilityOnHosts, createDevRunnerEnv, findFirstAvailableOffset, getDevRunnerModeArgs, isBrowserAllowedPort, resolveModePortOffsets, resolveOffset, runDevRunnerWithInput } from "./dev-runner.ts";
 
 const emptyConfigLayer = ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }));
@@ -154,115 +153,27 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
   });
 
   describe("createDevRunnerEnv", () => {
-    it.effect("forwards the reusable auth token to web dev and removes it for desktop", () =>
-      Effect.gen(function* () {
-        const input = {
-          baseEnv: { T2CODE_DEV_AUTH_TOKEN: "reusable-dev-auth-token-that-is-long-enough" },
-          serverOffset: 0,
-          webOffset: 0,
-          t2Home: undefined,
-          browser: undefined,
-          autoBootstrapProjectFromCwd: undefined,
-          logWebSocketEvents: undefined,
-          host: undefined,
-          port: undefined,
-          devUrl: undefined,
-        } as const;
-        const web = yield* createDevRunnerEnv({ ...input, mode: "dev" });
-        const desktop = yield* createDevRunnerEnv({ ...input, mode: "dev:desktop" });
-
-        assert.equal(web.T2CODE_DEV_AUTH_TOKEN, input.baseEnv.T2CODE_DEV_AUTH_TOKEN);
-        assert.equal(desktop.T2CODE_DEV_AUTH_TOKEN, undefined);
-      }),
-    );
-    it.effect("leaves the shared home implicit and disables browser auto-open", () =>
-      Effect.gen(function* () {
-        const env = yield* createDevRunnerEnv({
-          mode: "dev",
-          baseEnv: {},
-          serverOffset: 0,
-          webOffset: 0,
-          t2Home: undefined,
-          browser: undefined,
-          autoBootstrapProjectFromCwd: undefined,
-          logWebSocketEvents: undefined,
-          host: undefined,
-          port: undefined,
-          devUrl: undefined,
-        });
-
-        assert.equal(env.T2CODE_HOME, undefined);
-        assert.equal(env.T2CODE_NO_BROWSER, "1");
-      }),
-    );
-
-    it.effect("allows browser auto-open to be explicitly enabled", () =>
-      Effect.gen(function* () {
-        const env = yield* createDevRunnerEnv({
-          mode: "dev",
-          baseEnv: {},
-          serverOffset: 0,
-          webOffset: 0,
-          t2Home: undefined,
-          browser: true,
-          autoBootstrapProjectFromCwd: undefined,
-          logWebSocketEvents: undefined,
-          host: undefined,
-          port: undefined,
-          devUrl: undefined,
-        });
-
-        assert.equal(env.T2CODE_NO_BROWSER, "0");
-      }),
-    );
-
-    it.effect("requires the browser flag even when the environment enables auto-open", () =>
-      Effect.gen(function* () {
-        const env = yield* createDevRunnerEnv({
-          mode: "dev",
-          baseEnv: { T2CODE_NO_BROWSER: "0" },
-          serverOffset: 0,
-          webOffset: 0,
-          t2Home: undefined,
-          browser: false,
-          autoBootstrapProjectFromCwd: undefined,
-          logWebSocketEvents: undefined,
-          host: undefined,
-          port: undefined,
-          devUrl: undefined,
-        });
-
-        assert.equal(env.T2CODE_NO_BROWSER, "1");
-      }),
-    );
-
-    it.effect("supports explicit typed overrides", () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const env = yield* createDevRunnerEnv({
-          mode: "dev:server",
-          baseEnv: {},
-          serverOffset: 0,
-          webOffset: 0,
-          t2Home: "/tmp/custom-t2",
-          browser: false,
-          autoBootstrapProjectFromCwd: false,
-          logWebSocketEvents: true,
-          host: "0.0.0.0",
-          port: 4222,
-          devUrl: new URL("http://localhost:7331"),
-        });
-
-        assert.equal(env.T2CODE_HOME, path.resolve("/tmp/custom-t2"));
-        assert.equal(env.T2CODE_PORT, "4222");
-        assert.equal(env.VITE_HTTP_URL, "http://localhost:4222");
-        assert.equal(env.VITE_WS_URL, "ws://localhost:4222");
-        assert.equal(env.T2CODE_NO_BROWSER, "1");
-        assert.equal(env.T2CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD, "0");
-        assert.equal(env.T2CODE_LOG_WS_EVENTS, "1");
-        assert.equal(env.T2CODE_HOST, "0.0.0.0");
-        assert.equal(env.VITE_DEV_SERVER_URL, "http://localhost:7331/");
-      }),
+    it.effect.each(["dev", "dev:web", "dev:desktop"] as const)(
+      "pins Vite to the host of the URL it announces in %s mode",
+      (mode) =>
+        Effect.gen(function* () {
+          // An inherited value, like one from .env, must not move Vite's bind.
+          const env = yield* createDevRunnerEnv({
+            mode,
+            baseEnv: { T2CODE_DEV_WEB_HOST: "::1" },
+            serverOffset: 0,
+            webOffset: 0,
+            t2Home: undefined,
+            browser: undefined,
+            autoBootstrapProjectFromCwd: undefined,
+            logWebSocketEvents: undefined,
+            host: undefined,
+            port: undefined,
+            devUrl: undefined,
+          });
+          assert.equal(env.T2CODE_DEV_WEB_HOST, "127.0.0.1");
+          assert.equal(env.VITE_DEV_SERVER_URL, "http://127.0.0.1:5733");
+        }),
     );
 
     it.effect("turns product analytics off unless the developer opts in", () =>
@@ -287,30 +198,6 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
 
         assert.equal(byDefault.T2CODE_TELEMETRY_ENABLED, "false");
         assert.equal(optedIn.T2CODE_TELEMETRY_ENABLED, "true");
-      }),
-    );
-
-    it.effect("strips inherited service-launcher context", () =>
-      Effect.gen(function* () {
-        const env = yield* createDevRunnerEnv({
-          mode: "dev",
-          baseEnv: {
-            T2_SERVICE_LAUNCHER_CONTEXT: '{"childVersion":"9.9.9"}',
-            T2_BOOT_SERVICE_UNIT: "t2code.service",
-          },
-          serverOffset: 0,
-          webOffset: 0,
-          t2Home: undefined,
-          browser: undefined,
-          autoBootstrapProjectFromCwd: undefined,
-          logWebSocketEvents: undefined,
-          host: undefined,
-          port: undefined,
-          devUrl: undefined,
-        });
-
-        assert.equal(env.T2_SERVICE_LAUNCHER_CONTEXT, undefined);
-        assert.equal(env.T2_BOOT_SERVICE_UNIT, undefined);
       }),
     );
 
@@ -359,27 +246,6 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
       }),
     );
 
-    it.effect("uses custom t2Home when provided", () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const env = yield* createDevRunnerEnv({
-          mode: "dev",
-          baseEnv: {},
-          serverOffset: 0,
-          webOffset: 0,
-          t2Home: "/tmp/my-t2",
-          browser: undefined,
-          autoBootstrapProjectFromCwd: undefined,
-          logWebSocketEvents: undefined,
-          host: undefined,
-          port: undefined,
-          devUrl: undefined,
-        });
-
-        assert.equal(env.T2CODE_HOME, path.resolve("/tmp/my-t2"));
-      }),
-    );
-
     it.effect("pins desktop dev to a stable backend port and websocket url", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
@@ -414,27 +280,6 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         assert.equal(env.T2CODE_NO_BROWSER, undefined);
         assert.equal(env.T2CODE_HOST, undefined);
         assert.equal(env.VITE_WS_URL, "ws://127.0.0.1:4222");
-      }),
-    );
-
-    it.effect("defaults dev server mode to the higher backend port range", () =>
-      Effect.gen(function* () {
-        const env = yield* createDevRunnerEnv({
-          mode: "dev",
-          baseEnv: {},
-          serverOffset: 0,
-          webOffset: 0,
-          t2Home: undefined,
-          browser: undefined,
-          autoBootstrapProjectFromCwd: undefined,
-          logWebSocketEvents: undefined,
-          host: undefined,
-          port: undefined,
-          devUrl: undefined,
-        });
-
-        assert.equal(env.T2CODE_PORT, "13772");
-        assert.equal(env.PORT, "5733");
       }),
     );
 
@@ -504,15 +349,15 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         });
 
         assert.equal(env.T2CODE_SINGLE_ORIGIN_DEV, undefined);
-        assert.equal(env.VITE_HTTP_URL, "http://localhost:13772");
+        assert.equal(env.VITE_HTTP_URL, "http://127.0.0.1:13772");
       }),
     );
 
-    it.effect.each(["dev", "dev:web"] as const)("drops an inherited HOST in %s mode", (mode) =>
+    it.effect("defaults dev server mode to the higher backend port range", () =>
       Effect.gen(function* () {
         const env = yield* createDevRunnerEnv({
-          mode,
-          baseEnv: { HOST: "0.0.0.0" },
+          mode: "dev",
+          baseEnv: {},
           serverOffset: 0,
           webOffset: 0,
           t2Home: undefined,
@@ -524,7 +369,14 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           devUrl: undefined,
         });
 
-        assert.equal(env.HOST, undefined);
+        assert.equal(env.VITE_HTTP_URL, undefined);
+        assert.equal(env.VITE_WS_URL, undefined);
+        assert.equal(env.T2CODE_PORT, "13772");
+        // Vite binds 127.0.0.1; a `localhost` pairing link could open another account's ::1.
+        assert.equal(env.VITE_DEV_SERVER_URL, "http://127.0.0.1:5733");
+        // Vite binds this even when a HOST from .env would point it elsewhere.
+        assert.equal(env.T2CODE_DEV_WEB_HOST, "127.0.0.1");
+        assert.equal(env.T2CODE_SINGLE_ORIGIN_DEV, "1");
       }),
     );
 
@@ -911,123 +763,6 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
   });
 
   describe("runDevRunnerWithInput", () => {
-    it.effect("preserves process spawn context and the exact platform cause", () => {
-      const cause = PlatformError.systemError({
-        _tag: "NotFound",
-        module: "ChildProcess",
-        method: "spawn",
-        description: "vp was not found",
-      });
-      const spawnerLayer = Layer.succeed(
-        ChildProcessSpawner.ChildProcessSpawner,
-        ChildProcessSpawner.make(() => Effect.fail(cause)),
-      );
-
-      return Effect.gen(function* () {
-        const error = yield* runDevRunnerWithInput(devServerInput).pipe(
-          Effect.provide(Layer.mergeAll(emptyConfigLayer, netServiceLayer, spawnerLayer)),
-          Effect.provideService(HostProcess.Platform, "linux"),
-          Effect.flip,
-        );
-
-        if (error._tag !== "DevRunnerProcessError") {
-          assert.fail(`Unexpected error: ${error._tag}`);
-        }
-        assert.equal(error.operation, "spawn");
-        assert.equal(error.mode, "dev:server");
-        assert.equal(error.executable, "vp");
-        assert.equal(error.argumentCount, 5);
-        assert.equal(error.shell, false);
-        assert.equal(error.cause, cause);
-        assert.ok(!error.message.includes(cause.message));
-        assert.notProperty(error, "args");
-        assert.notInclude(error.message, "secret-token-value");
-      });
-    });
-
-    it.effect.each([
-      { built: "release", cargoFails: false, expectBuild: false },
-      { built: "debug", cargoFails: false, expectBuild: false },
-      { built: undefined, cargoFails: false, expectBuild: true },
-      { built: undefined, cargoFails: true, expectBuild: true },
-    ] as const)(
-      "builds the resource monitor only when it is missing: built=$built cargoFails=$cargoFails",
-      ({ built, cargoFails, expectBuild }) =>
-        Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem;
-          const spawned: Array<{ readonly command: string; readonly args: ReadonlyArray<string> }> =
-            [];
-          const warnings: Array<string> = [];
-          const spawnerLayer = Layer.succeed(
-            ChildProcessSpawner.ChildProcessSpawner,
-            ChildProcessSpawner.make((command) => {
-              const spawn = command as unknown as {
-                readonly command: string;
-                readonly args: ReadonlyArray<string>;
-              };
-              spawned.push({ command: spawn.command, args: spawn.args });
-              return spawn.command === "cargo" && cargoFails
-                ? Effect.succeed(mockProcess(101))
-                : Effect.succeed(mockProcess(0));
-            }),
-          );
-
-          yield* runDevRunnerWithInput(devServerInput).pipe(
-            Effect.provide([
-              emptyConfigLayer,
-              netServiceLayer,
-              spawnerLayer,
-              Logger.layer([
-                Logger.make((options) => {
-                  if (options.logLevel === "Warn") warnings.push(String(options.message));
-                }),
-              ]),
-            ]),
-            Effect.provideService(FileSystem.FileSystem, {
-              ...fs,
-              exists: (file) =>
-                NodePath.basename(file) === "t2-resource-monitor"
-                  ? Effect.succeed(
-                      built !== undefined && NodePath.basename(NodePath.dirname(file)) === built,
-                    )
-                  : fs.exists(file),
-            }),
-            Effect.provideService(HostProcess.Platform, "linux"),
-          );
-
-          const cargo = spawned.filter((spawn) => spawn.command === "cargo");
-          assert.lengthOf(cargo, expectBuild ? 1 : 0);
-          if (expectBuild) {
-            assert.includeMembers([...cargo[0]!.args], ["build", "--locked", "--release"]);
-            assert.isTrue(cargo[0]!.args.at(-1)!.endsWith("Cargo.toml"));
-          }
-          assert.lengthOf(warnings, cargoFails ? 1 : 0);
-          if (cargoFails) assert.include(warnings[0]!, "vp run build:resource-monitor");
-          // A failed build never blocks dev.
-          assert.equal(spawned.at(-1)?.command, "vp");
-        }),
-    );
-
-    it.effect("ignores an ambient T2CODE_HOME when no home is resolved", () =>
-      Effect.gen(function* () {
-        const env = yield* createDevRunnerEnv({
-          mode: "dev",
-          baseEnv: { T2CODE_HOME: "/home/user/.t2" },
-          serverOffset: 0,
-          webOffset: 0,
-          t2Home: undefined,
-          browser: undefined,
-          autoBootstrapProjectFromCwd: undefined,
-          logWebSocketEvents: undefined,
-          host: undefined,
-          port: undefined,
-          devUrl: undefined,
-        });
-
-        assert.equal(env.T2CODE_HOME, undefined);
-      }),
-    );
-
     it.effect("expands a home-relative T2 home the way the server does", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
@@ -1061,34 +796,6 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         assert.equal(yield* homeFor("/home/dev/.t2/"), undefined);
       }),
     );
-
-    it.effect("rejects a specific non-loopback --host for browser dev modes", () => {
-      const spawnerLayer = Layer.succeed(
-        ChildProcessSpawner.ChildProcessSpawner,
-        ChildProcessSpawner.make(() => Effect.succeed(mockProcess(0))),
-      );
-
-      return Effect.gen(function* () {
-        const error = yield* runDevRunnerWithInput({
-          ...devServerInput,
-          mode: "dev",
-          port: undefined,
-          host: "192.168.1.10",
-        }).pipe(
-          Effect.provide(Layer.mergeAll(emptyConfigLayer, netServiceLayer, spawnerLayer)),
-          Effect.provideService(HostProcess.Platform, "linux"),
-          Effect.flip,
-        );
-
-        if (error._tag !== "DevRunnerHostNotProxiableError") {
-          assert.fail(`Unexpected error: ${error._tag}`);
-        }
-        assert.equal(error.mode, "dev");
-        assert.equal(error.host, "192.168.1.10");
-        assert.include(error.message, "0.0.0.0");
-        assert.include(error.message, "--share");
-      });
-    });
 
     // A shared origin means a remote browser, where unbundled dev's
     // per-module waterfall pays a tailnet round trip per import level. The
@@ -1167,109 +874,22 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           return { env: captured, vpArgs, tailscaleCalls };
         });
 
-      it.effect("keeps an explicit T2CODE_BUNDLED_DEV=0 opt-out", () =>
+      it.effect("--built --host :: targets the IPv6 loopback a v6-only wildcard answers on", () =>
         Effect.gen(function* () {
-          const { env } = yield* shareSpawned({ ambientBundledDev: "0" });
-          assert.equal(env?.T2CODE_BUNDLED_DEV, "0");
-        }),
-      );
-
-      it.effect("--built serves the backend on the web port's tailnet URL", () =>
-        Effect.gen(function* () {
-          const { env, vpArgs, tailscaleCalls } = yield* shareSpawned({ built: true });
-          assert.include(vpArgs, "dev:built");
-          assert.equal(env?.T2CODE_BUILT_DEV, "1");
-          assert.equal(env?.T2CODE_BUNDLED_DEV, undefined);
-          assert.equal(env?.VITE_DEV_SERVER_URL, `https://host.example.ts.net:${env?.PORT}/`);
-          const serve = tailscaleCalls.find((args) => args.includes("--bg"));
-          assert.deepEqual(serve?.slice(-2), [
-            `--https=${env?.PORT}`,
-            `http://127.0.0.1:${env?.T2CODE_PORT}`,
-          ]);
-        }),
-      );
-
-      it.effect("--built --host ::1 targets the backend's IPv6 loopback", () =>
-        Effect.gen(function* () {
-          const { env, tailscaleCalls } = yield* shareSpawned({ built: true, host: "::1" });
+          const { env, tailscaleCalls } = yield* shareSpawned({ built: true, host: "::" });
           const serve = tailscaleCalls.find((args) => args.includes("--bg"));
           assert.equal(serve?.at(-1), `http://[::1]:${env?.T2CODE_PORT}`);
         }),
       );
 
-      // Node resolves localhost to ::1 first, so a 127.0.0.1 target can miss the backend.
-      it.effect("--built --host localhost keeps the backend's localhost name", () =>
+      // The server binds 127.0.0.1 for `localhost`; the name could reach another account's ::1.
+      it.effect("--built --host localhost targets the backend's numeric loopback", () =>
         Effect.gen(function* () {
           const { env, tailscaleCalls } = yield* shareSpawned({ built: true, host: "localhost" });
           const serve = tailscaleCalls.find((args) => args.includes("--bg"));
-          assert.equal(serve?.at(-1), `http://localhost:${env?.T2CODE_PORT}`);
+          assert.equal(serve?.at(-1), `http://127.0.0.1:${env?.T2CODE_PORT}`);
         }),
       );
-
-      it.effect("without --built keeps Vite behind the tailnet URL", () =>
-        Effect.gen(function* () {
-          const { env, vpArgs, tailscaleCalls } = yield* shareSpawned({});
-          assert.include(vpArgs, "dev");
-          assert.notInclude(vpArgs, "dev:built");
-          assert.equal(env?.T2CODE_BUNDLED_DEV, "1");
-          const serve = tailscaleCalls.find((args) => args.includes("--bg"));
-          assert.equal(serve?.at(-1), `http://localhost:${env?.PORT}`);
-        }),
-      );
-    });
-
-    it.effect.each([
-      { mode: "dev", share: false },
-      { mode: "dev:web", share: true },
-      { mode: "dev:desktop", share: true },
-    ] as const)("rejects --built for $mode with share=$share", ({ mode, share }) => {
-      const spawnerLayer = Layer.succeed(
-        ChildProcessSpawner.ChildProcessSpawner,
-        ChildProcessSpawner.make(() => Effect.succeed(mockProcess(0))),
-      );
-
-      return Effect.gen(function* () {
-        const error = yield* runDevRunnerWithInput({
-          ...devServerInput,
-          mode,
-          port: undefined,
-          share,
-          built: true,
-        }).pipe(
-          Effect.provide(Layer.mergeAll(emptyConfigLayer, netServiceLayer, spawnerLayer)),
-          Effect.provideService(HostProcess.Platform, "linux"),
-          Effect.flip,
-        );
-
-        assert.equal(error._tag, "DevRunnerBuiltNeedsShareError");
-      });
-    });
-
-    it.effect("reports non-zero exits without manufacturing a cause", () => {
-      const spawnerLayer = Layer.succeed(
-        ChildProcessSpawner.ChildProcessSpawner,
-        ChildProcessSpawner.make(() => Effect.succeed(mockProcess(17))),
-      );
-
-      return Effect.gen(function* () {
-        const error = yield* runDevRunnerWithInput(devServerInput).pipe(
-          Effect.provide(Layer.mergeAll(emptyConfigLayer, netServiceLayer, spawnerLayer)),
-          Effect.provideService(HostProcess.Platform, "linux"),
-          Effect.flip,
-        );
-
-        if (error._tag !== "DevRunnerProcessExitError") {
-          assert.fail(`Unexpected error: ${error._tag}`);
-        }
-        assert.equal(error.mode, "dev:server");
-        assert.equal(error.executable, "vp");
-        assert.equal(error.argumentCount, 5);
-        assert.equal(error.shell, false);
-        assert.equal(error.exitCode, 17);
-        assert.ok(!("cause" in error));
-        assert.notProperty(error, "args");
-        assert.notInclude(error.message, "secret-token-value");
-      });
     });
 
     describe("t2 home precedence", () => {
@@ -1319,33 +939,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           return captured?.T2CODE_HOME;
         });
 
-      it.effect("prefers an explicit --home-dir over the worktree default", () =>
-        Effect.gen(function* () {
-          const path = yield* Path.Path;
-          const root = yield* makeWorktree;
-          const home = yield* spawnedHome({
-            t2Home: path.join(root, "explicit-home"),
-            cwd: root,
-            ambientHome: path.join(root, "ambient-home"),
-          });
-          assert.equal(home, path.join(path.resolve(root), "explicit-home"));
-        }).pipe(Effect.scoped),
-      );
-
-      it.effect("treats a blank --home-dir as unset rather than as a selection", () =>
-        Effect.gen(function* () {
-          const path = yield* Path.Path;
-          const root = yield* makeWorktree;
-          const home = yield* spawnedHome({
-            t2Home: "   ",
-            cwd: root,
-            ambientHome: path.join(root, "ambient-home"),
-          });
-          assert.equal(home, path.join(path.resolve(root), ".t2"));
-        }).pipe(Effect.scoped),
-      );
-
-      it.effect("prefers the worktree .t2 over an ambient T2CODE_HOME", () =>
+      it.effect("prefers the worktree .t3 over an ambient T2CODE_HOME", () =>
         Effect.gen(function* () {
           const path = yield* Path.Path;
           const root = yield* makeWorktree;

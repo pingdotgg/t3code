@@ -5,7 +5,6 @@ import * as NodeSqlite from "node:sqlite";
 
 import * as Migrator from "effect/sql/Migrator";
 import { normalizeLegacyForkRecord } from "./forkMigrations.ts";
-import { migrationManifest } from "./Migrations.ts";
 
 import { BUILD_MIGRATION_HEAD } from "./Migrations.ts";
 
@@ -16,7 +15,7 @@ export function missingDatabaseError(databasePath: string) {
     if (NodeFS.lstatSync(databasePath, { throwIfNoEntry: false })?.isSymbolicLink()) {
       return new Migrator.MigrationError({
         kind: "Failed",
-        message: `The database link at ${databasePath} points to a missing file. Quit T3 Code and preserve the -wal and -shm files beside the target. Restore the matching database or repair the link before restarting.`,
+        message: `The database link at ${databasePath} points to a missing file. Quit T2 Code and preserve the -wal and -shm files beside the target. Restore the matching database or repair the link before restarting.`,
       });
     }
     const wal = NodeFS.statSync(`${databasePath}-wal`, { throwIfNoEntry: false });
@@ -27,7 +26,7 @@ export function missingDatabaseError(databasePath: string) {
   return new Migrator.MigrationError({
     // Desktop treats BadState as a version mismatch. Only restoring the file can help here.
     kind: "Failed",
-    message: `The database at ${databasePath} is missing. Its write-ahead log may contain committed changes. Quit T3 Code and preserve the -wal and -shm files. Restore the matching database file or a complete backup before restarting.`,
+    message: `The database at ${databasePath} is missing. Its write-ahead log may contain committed changes. Quit T2 Code and preserve the -wal and -shm files. Restore the matching database file or a complete backup before restarting.`,
   });
 }
 

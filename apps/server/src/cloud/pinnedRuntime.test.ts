@@ -266,7 +266,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pinned-trickle-" });
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-pinned-trickle-" });
       const slice = 128 * 1024;
       const archive = new Uint8Array(32 * slice);
       const total = archive.length;
@@ -330,7 +330,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pinned-lengthless-" });
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t2-pinned-lengthless-" });
       const unit = 256 * 1024;
       const archive = new Uint8Array(32 * unit);
       const checksums = yield* archiveHex(archive).pipe(

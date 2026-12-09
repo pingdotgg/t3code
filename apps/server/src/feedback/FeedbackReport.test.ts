@@ -4,8 +4,10 @@ import type * as Command from "effect/cli/Command";
 import { makeCli } from "../binCli.ts";
 import { resolveFeedbackSubject } from "./FeedbackReport.ts";
 
+// The fork's CLI parses under the `t2code` program name but ships the `t2` bin; command
+// paths (and the subject list) use the `t2` spelling, as in cli/feedback.test.ts.
 const listedPaths = (command: Command.Command.Any, prefix: string): ReadonlyArray<string> => {
-  const path = prefix === "" ? command.name : `${prefix} ${command.name}`;
+  const path = prefix === "" ? "t2" : `${prefix} ${command.name}`;
   return [
     path,
     ...command.subcommands.flatMap((group) =>

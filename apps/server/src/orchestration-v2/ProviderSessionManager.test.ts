@@ -8,7 +8,6 @@ import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import { type OrchestrationV2AppThread, type OrchestrationV2ProviderCapabilities, type OrchestrationV2ProviderSession, type OrchestrationV2ProviderThread, missingWorkspaceMessage } from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { ServerSettingsError, type ServerSettings as ServerSettingsType } from "@t2code/contracts/settings";
-import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -36,8 +35,6 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as McpProviderSession from "@t2code/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@t2code/shared/HostProcess";
-import * as ProjectService from "../project/ProjectService.ts";
-import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -62,7 +59,6 @@ import * as ThreadViewers from "./ThreadViewers.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
-import { makeProviderFailure, makeProviderRetryTurnItem } from "@t2code/provider-core/server/failure";
 
 const layerTestDatabase = SqlitePersistence.layerMemory;
 const layerTestStores = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(
@@ -1912,6 +1908,7 @@ it.effect.each([
         const second = ThreadId.make("thread-provider-session-manager-attach-idle-b");
         const providerSessionId = idAllocator.derive.providerSession({
           providerInstanceId: modelSelection.instanceId,
+          threadId,
         });
         yield* eventSink.write({
           events: [
@@ -2304,6 +2301,7 @@ it.effect(
         yield* eventSink.write({
           events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
         });
+
         yield* eventSink.write({
           events: [
             {
@@ -2481,7 +2479,6 @@ it.effect(
         const threadId = ThreadId.make("thread-provider-session-manager-no-browser");
         const providerSessionId = yield* idAllocator.allocate.providerSession({
           providerInstanceId: modelSelection.instanceId,
-          threadId,
         });
 
         yield* eventSink.write({

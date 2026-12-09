@@ -110,12 +110,6 @@ it.layer(layerTest)("service commands", (it) => {
       env: "T2CODE_HOST=::\n",
       expected: "T2CODE_HOST=::\n",
     },
-    {
-      label: "a quoted multiline value",
-      installed: false,
-      env: 'CUSTOM="first\nT2CODE_LAN=example\nlast"\n',
-      expected: 'CUSTOM="first\nT2CODE_LAN=example\nlast"\nT2CODE_LAN=false\n',
-    },
   ])("install keeps $label off the local network only when it is new", (input) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

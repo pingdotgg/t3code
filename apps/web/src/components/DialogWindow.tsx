@@ -32,7 +32,7 @@ export function DialogWindow(props: {
   const { popout } = pin;
 
   const cancel = useEffectEvent(props.onWindowClosed);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the pop-out store to cancel the dialog when the native window it is drawn in closes
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- subscribes to the pop-out store to cancel the dialog when the native window it is drawn in closes
   useEffect(() => {
     if (!open || popout === undefined) return;
     const cancelIfClosed = () => {

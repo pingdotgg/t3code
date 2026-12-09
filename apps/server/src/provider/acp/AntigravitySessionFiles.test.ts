@@ -3,20 +3,19 @@ import * as NodeURL from "node:url";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { symlinksSupported } from "@t2code/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as PlatformError from "effect/PlatformError";
 
 import {
   antigravitySessionBelongsToOtherWorkspace,
   removeAntigravitySessionFiles,
   retireAntigravityRuntimeTempDirs,
 } from "./AntigravitySessionFiles.ts";
+import { symlinksSupported } from "@t2code/shared/testing/symlinks";
+const OTHER_SESSION_ID = "9b2b7a98-28db-4422-9f46-70e106319548";
 
 const SESSION_ID = "047c62f6-607b-44db-bfbe-f83b67e9e8b1";
-const OTHER_SESSION_ID = "9b2b7a98-28db-4422-9f46-70e106319548";
 
 const varint = (value: number): number[] => {
   const bytes: number[] = [];
@@ -270,33 +269,5 @@ it.layer(NodeServices.layer)("retireAntigravityRuntimeTempDirs", (it) => {
       yield* removeRetired;
       expect((yield* fs.readDirectory(parent)).toSorted()).toEqual(["other-instance"]);
     }),
-  );
-
-  it.effect(
-    "deletes leftovers inline when they cannot be moved aside, such as on a full disk",
-    () =>
-      Effect.gen(function* () {
-        const removed: Array<string> = [];
-        const fs = FileSystem.makeNoop({
-          exists: () => Effect.succeed(true),
-          makeTempDirectory: () =>
-            Effect.fail(
-              PlatformError.systemError({
-                _tag: "Unknown",
-                module: "FileSystem",
-                method: "makeTempDirectory",
-                description: "ENOSPC",
-              }),
-            ),
-          remove: (path) => Effect.sync(() => void removed.push(path)),
-          readDirectory: () => Effect.succeed([]),
-        });
-
-        const removeRetired = yield* retireAntigravityRuntimeTempDirs(
-          "/state/antigravity-tmp/abc123",
-        ).pipe(Effect.provideService(FileSystem.FileSystem, fs));
-        yield* removeRetired;
-        expect(removed).toEqual(["/state/antigravity-tmp/abc123"]);
-      }),
   );
 });

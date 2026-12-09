@@ -1,18 +1,30 @@
-// oxlint-disable effecttsgo/global-timers -- Hands a real file on disk to a real desktop browser; a fake timer holds a profile removal open.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/node-builtin-import -- Hands a real file on disk to a real desktop browser; a fake timer holds a profile removal open and Node servers and paths stand in for the desktop host.
 import * as NodeEvents from "node:events";
-
 import { INCOGNITO_BROWSER_PROFILE_ID } from "@t2code/contracts/browserProfile";
-import type { Browser, BrowserContext, BrowserType } from "playwright-core";
+import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
+import type * as NodeNet from "node:net";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as HostProcess from "@t2code/shared/HostProcess";
+import { it as effectIt } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { chromium, type Browser, type BrowserContext, type BrowserType } from "playwright-core";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { ServerBrowserContexts } from "./ServerBrowserContexts.ts";
+import { presentAsChrome, ServerBrowserContexts } from "./ServerBrowserContexts.ts";
 
-const launches = {
+const launches = vi.hoisted(() => ({
   launch: vi.fn<BrowserType["launch"]>(),
   persistent: vi.fn<BrowserType["launchPersistentContext"]>(),
   mkdir: vi.fn().mockResolvedValue(undefined),
   rm: vi.fn().mockResolvedValue(undefined),
-};
+}));
+const launchChromium = chromium.launch.bind(chromium);
+const launchPersistentChromium = chromium.launchPersistentContext.bind(chromium);
+vi.spyOn(chromium, "launch").mockImplementation(launches.launch);
+vi.spyOn(chromium, "launchPersistentContext").mockImplementation(launches.persistent);
+vi.mock("node:fs/promises", () => ({ mkdir: launches.mkdir, rm: launches.rm }));
 
 const makeContext = () => {
   const events = new NodeEvents.EventEmitter();
@@ -55,14 +67,6 @@ const options = () => ({
   executable: vi.fn(async () => "/test/chromium"),
   env: {},
   chrome: { version: "157.0.8103.78", platform: "linux" as NodeJS.Platform },
-  browserType: {
-    launch: launches.launch,
-    launchPersistentContext: launches.persistent,
-  },
-  fs: {
-    mkdir: launches.mkdir,
-    rm: launches.rm,
-  },
 });
 
 const withLauncher = () => {

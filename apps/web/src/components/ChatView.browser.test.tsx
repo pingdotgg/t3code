@@ -22,12 +22,11 @@ import { environmentThreadDetails } from "~/state/threads";
 import { composerFileNeedsReattach, DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
 import { buildMessageContext } from "~/lib/composerContextRecords";
 import { forgetVoiceRecording, readVoiceRecording, saveVoiceRecording } from "~/lib/voiceRecordingStore";
-import { useRightPanelStore } from "~/rightPanelStore";
 import { addPreparingComposerImages, removePreparingComposerImages } from "~/components/chat/preparingComposerImages";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
 import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
-import { CLAUDE_PROVIDER, CODEX_PROVIDER, ENVIRONMENT_ID, PROJECT_ID, answerRpc, dispatchedCommands, installFakeEnvironment, pushThreadEvent, rejectPendingCommand, threadWithHistory, type FakeDriver } from "../../test/fakeEnvironment";
+import { CLAUDE_PROVIDER, CODEX_PROVIDER, ENVIRONMENT_ID, PROJECT_ID, answerRpc, dispatchedCommands, installFakeEnvironment, pushThreadEvent, rejectPendingCommand, threadWithHistory, type FakeDriver, emitThreadEvent } from "../../test/fakeEnvironment";
 import { openApp } from "../../test/openApp";
 import { act, stubGlobal } from "../../test/render";
 

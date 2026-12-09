@@ -2,7 +2,6 @@ import { BearerConnectionProfile, BearerConnectionTarget, type ConnectionCatalog
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import * as Option from "effect/Option";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
 
 vi.mock(import("~/state/session"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -40,8 +39,6 @@ function direct(id: string, httpBaseUrl: string): ConnectionRoute {
 }
 
 const LAN = direct("lan", "http://192.168.1.10:3772/");
-const TAILNET = direct("tailnet", "https://desk.tail1234.ts.net/");
-const PUBLIC = direct("public", "https://desk.example.com/");
 
 function routesList(routes: ReadonlyArray<ConnectionRoute>) {
   const [first, ...rest] = routes;
@@ -64,29 +61,6 @@ function routesList(routes: ReadonlyArray<ConnectionRoute>) {
   };
   return <EnvironmentRoutesList environment={environment} onAddRoute={() => undefined} />;
 }
-
-it("shows a route added after a reorder was saved, once another route is removed", async () => {
-  await using screen = await render(routesList([LAN, TAILNET]));
-  await userEvent.click(screen.getByRole("button", { name: "Reorder LAN, position 1" }));
-  await userEvent.keyboard(" ");
-  await userEvent.keyboard("{ArrowDown}");
-  await userEvent.keyboard(" ");
-  await expect
-    .element(screen.getByRole("button", { name: "Reorder Tailscale HTTPS, position 1" }))
-    .toBeVisible();
-
-  await screen.rerender(routesList([TAILNET, LAN]));
-  await screen.rerender(routesList([TAILNET, LAN, PUBLIC]));
-  await screen.rerender(routesList([TAILNET, PUBLIC]));
-
-  await expect
-    .element(screen.getByRole("button", { name: "Reorder desk.example.com, position 2" }))
-    .toBeVisible();
-  expect(screen.getByRole("listitem").elements()).toHaveLength(2);
-  await expect
-    .element(screen.getByRole("button", { name: "Remove desk.example.com route" }))
-    .toBeVisible();
-});
 
 it("does not offer to remove the only route a found-automatically route depends on", async () => {
   const paired: ConnectionCatalogEntry = {

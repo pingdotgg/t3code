@@ -1,7 +1,6 @@
 import { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
 import * as Option from "effect/Option";
-
 import { BearerConnectionProfile, type ConnectionCatalogEntry, type ConnectionRoute } from "./catalog.ts";
 import { BearerConnectionTarget, ConnectionTransientError, PrimaryConnectionTarget, RelayConnectionTarget, type SupervisorConnectionState } from "./model.ts";
 import { connectionStatusText, connectionStatusTitle, environmentMcpUrl, localEnvironmentMcpUrl, presentConnectionState } from "./presentation.ts";
@@ -196,23 +195,5 @@ describe("connection presentation", () => {
       "Approve this device on Mac mini. It shows code K7QM-2XFD.",
     );
     expect(connectionStatusTitle(awaitingApproval)).toBe("Waiting for approval");
-  });
-
-  it("preserves an explicitly available environment while offline", () => {
-    expect(
-      presentConnectionState(
-        supervisorState({
-          desired: false,
-          network: "offline",
-          phase: "available",
-          stage: null,
-          attempt: 0,
-        }),
-      ),
-    ).toEqual({
-      phase: "available",
-      error: null,
-      traceId: null,
-    });
   });
 });

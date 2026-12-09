@@ -4,7 +4,7 @@ import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 
 import { m } from "../i18n/messages.ts";
-import { copyText as copyPlatformText, t3Platform } from "../platform/native.ts";
+import { copyText as copyPlatformText, t2Platform } from "../platform/native.ts";
 
 let native: T2UIKit | undefined;
 
@@ -134,14 +134,14 @@ export async function confirmAlert(input: {
 }
 
 export async function showCameraError(title: string): Promise<void> {
-  native ??= new T3UIKit();
+  native ??= new T2UIKit();
   if (Platform.OS === "ios" && native.cameraPermission() === "denied") {
     const open = await confirmAlert({
       title: m(msg("Camera access needed")),
       message: m(msg("Camera access was denied for this app. Open Settings to enable it.")),
       confirmTitle: m(msg("Open Settings")),
     });
-    if (open) t3Platform().openAppSettings();
+    if (open) t2Platform().openAppSettings();
     return;
   }
   alert(title, m(msg("Could not open the camera.")));

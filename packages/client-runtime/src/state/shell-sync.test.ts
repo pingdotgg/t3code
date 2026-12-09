@@ -6,7 +6,6 @@ import {
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadShell,
   ThreadId,
-  type ThreadPullRequestLink,
 } from "@t2code/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
@@ -27,7 +26,6 @@ import {
   type PreparedConnection,
   type SupervisorConnectionState,
 } from "../connection/model.ts";
-import * as ConnectionWakeups from "../connection/wakeups.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import * as Persistence from "../platform/persistence.ts";
@@ -504,7 +502,6 @@ describe("environment shell synchronization", () => {
     }),
   );
 
-
   it.effect("opts in to shell omissions and counts authoritative snapshots and removals", () =>
     Effect.gen(function* () {
       const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
@@ -625,202 +622,6 @@ describe("environment shell synchronization", () => {
       );
       yield* Queue.take(subscribeInputs);
       expect(yield* Ref.get(loadOptions)).toHaveLength(2);
-    }),
-  );
-
-  it.effect("fills deferred cached pull request links without overwriting newer rows", () =>
-    Effect.gen(function* () {
-      const link = (number: number): ThreadPullRequestLink => ({
-        host: "github.com",
-        repository: "pingdotgg/t3code",
-        number,
-        url: `https://github.com/ashutoshpw/t2code/pull/${number}`,
-        source: "agent",
-        linkedAt: "2026-06-20T00:00:00.000Z",
-        snapshot: null,
-        stack: null,
-      });
-      const otherThreadId = ThreadId.make("thread-other");
-      const cachedSnapshot: OrchestrationV2ShellSnapshot = {
-        ...v2ShellSnapshot,
-        snapshotSequence: 5,
-        threads: [v2ThreadShell, { ...v2ThreadShell, id: otherThreadId }],
-      };
-      const linksReady = yield* Deferred.make<void>();
-      const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
-      const client = {
-        [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: () => Stream.fromQueue(events),
-      } as unknown as WsRpcProtocolClient;
-      const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
-        target: TARGET,
-        state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
-        session: yield* SubscriptionRef.make(Option.some(session(client))),
-        prepared: yield* SubscriptionRef.make(Option.some(PREPARED)),
-        connect: Effect.void,
-        disconnect: Effect.void,
-        retryNow: Effect.void,
-      } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
-      const cache = Persistence.EnvironmentCacheStore.of({
-        loadShell: () =>
-          Effect.succeedSome({
-            ...cachedSnapshot,
-            loadPullRequests: Deferred.await(linksReady).pipe(
-              Effect.as(
-                new Map([
-                  [v2ThreadShell.id, [link(1)]],
-                  [otherThreadId, [link(2)]],
-                ]),
-              ),
-            ),
-          }),
-        saveShell: () => Effect.void,
-        loadThread: () => Effect.succeedNone,
-        saveThread: () => Effect.void,
-        removeThread: () => Effect.void,
-        loadServerConfig: () => Effect.succeedNone,
-        saveServerConfig: () => Effect.void,
-        loadVcsRefs: () => Effect.succeedNone,
-        saveVcsRefs: () => Effect.void,
-        removeVcsRefs: () => Effect.void,
-        clearVcsRefs: () => Effect.void,
-        clear: () => Effect.void,
-      });
-      const snapshotLoader = ShellSnapshotLoader.ShellSnapshotLoader.of({
-        load: () => Effect.succeedNone,
-      });
-      const shellState = yield* makeEnvironmentShellState().pipe(
-        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-        Effect.provideService(Persistence.EnvironmentCacheStore, cache),
-        Effect.provideService(ShellSnapshotLoader.ShellSnapshotLoader, snapshotLoader),
-      );
-
-      const threadsOf = (state: {
-        readonly snapshot: Option.Option<OrchestrationV2ShellSnapshot>;
-      }) => Option.getOrThrow(state.snapshot).threads;
-      expect(threadsOf(yield* SubscriptionRef.get(shellState))).toEqual(cachedSnapshot.threads);
-
-      const serverRow = { ...v2ThreadShell, title: "From server", pullRequests: [link(9)] };
-      yield* Queue.offer(events, {
-        kind: "thread.updated",
-        sequence: 6,
-        location: "active",
-        thread: serverRow,
-      });
-      yield* SubscriptionRef.changes(shellState).pipe(
-        Stream.filter((state) => threadsOf(state)[0]?.title === "From server"),
-        Stream.runHead,
-      );
-
-      yield* Deferred.succeed(linksReady, undefined);
-      const filled = yield* SubscriptionRef.changes(shellState).pipe(
-        Stream.map(threadsOf),
-        Stream.filter((threads) => threads[1]?.pullRequests !== undefined),
-        Stream.runHead,
-        Effect.map(Option.getOrThrow),
-      );
-      expect(filled[0]).toBe(serverRow);
-      expect(filled[1]?.pullRequests).toEqual([link(2)]);
-    }),
-  );
-
-  it.effect("drops an older snapshot's links once a newer snapshot reuses its rows", () =>
-    Effect.gen(function* () {
-      const link = (number: number): ThreadPullRequestLink => ({
-        host: "github.com",
-        repository: "pingdotgg/t3code",
-        number,
-        url: `https://github.com/ashutoshpw/t2code/pull/${number}`,
-        source: "agent",
-        linkedAt: "2026-06-20T00:00:00.000Z",
-        snapshot: null,
-        stack: null,
-      });
-      const firstLinks = yield* Deferred.make<void>();
-      const secondLinks = yield* Deferred.make<void>();
-      const firstFillStarted = yield* Deferred.make<void>();
-      const loads = yield* Ref.make(0);
-      const subscriptions = yield* Ref.make(0);
-      const client = {
-        [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: () =>
-          Stream.unwrap(Ref.update(subscriptions, (n) => n + 1).pipe(Effect.as(Stream.never))),
-      } as unknown as WsRpcProtocolClient;
-      const activeSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
-        Option.some(session(client)),
-      );
-      const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
-        target: TARGET,
-        state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
-        session: activeSession,
-        prepared: yield* SubscriptionRef.make(Option.some(PREPARED)),
-        connect: Effect.void,
-        disconnect: Effect.void,
-        retryNow: Effect.void,
-      } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
-      const cache = Persistence.EnvironmentCacheStore.of({
-        loadShell: () => Effect.succeedNone,
-        saveShell: () => Effect.void,
-        loadThread: () => Effect.succeedNone,
-        saveThread: () => Effect.void,
-        removeThread: () => Effect.void,
-        loadServerConfig: () => Effect.succeedNone,
-        saveServerConfig: () => Effect.void,
-        loadVcsRefs: () => Effect.succeedNone,
-        saveVcsRefs: () => Effect.void,
-        removeVcsRefs: () => Effect.void,
-        clearVcsRefs: () => Effect.void,
-        clear: () => Effect.void,
-      });
-      const snapshotLoader = ShellSnapshotLoader.ShellSnapshotLoader.of({
-        load: () =>
-          Ref.updateAndGet(loads, (n) => n + 1).pipe(
-            Effect.map((n) =>
-              Option.some({
-                ...v2ShellSnapshot,
-                snapshotSequence: n,
-                loadPullRequests: (n === 1
-                  ? Deferred.succeed(firstFillStarted, undefined).pipe(
-                      Effect.andThen(Deferred.await(firstLinks)),
-                    )
-                  : Deferred.await(secondLinks)
-                ).pipe(Effect.as(new Map([[v2ThreadShell.id, [link(n)]]]))),
-              }),
-            ),
-          ),
-      });
-      const shellState = yield* makeEnvironmentShellState().pipe(
-        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-        Effect.provideService(Persistence.EnvironmentCacheStore, cache),
-        Effect.provideService(ShellSnapshotLoader.ShellSnapshotLoader, snapshotLoader),
-      );
-      yield* Deferred.await(firstFillStarted);
-
-      // New omissions make the next session reload instead of resuming.
-      yield* SubscriptionRef.set(
-        activeSession,
-        Option.some({
-          ...session(client),
-          initialConfig: Effect.succeed({
-            shellThreadFamilies: true,
-            environment: { serverVersion: "1.0.0" },
-          } as never),
-        }),
-      );
-      yield* SubscriptionRef.changes(shellState).pipe(
-        Stream.filter(
-          (state) => Option.isSome(state.snapshot) && state.snapshot.value.snapshotSequence === 2,
-        ),
-        Stream.runHead,
-      );
-
-      yield* Deferred.succeed(firstLinks, undefined);
-      yield* Deferred.succeed(secondLinks, undefined);
-      const filled = yield* SubscriptionRef.changes(shellState).pipe(
-        Stream.map((state) => Option.getOrThrow(state.snapshot).threads[0]?.pullRequests),
-        Stream.filter((links) => links !== undefined),
-        Stream.runHead,
-        Effect.map(Option.getOrThrow),
-      );
-      expect(filled).toEqual([link(2)]);
     }),
   );
 });

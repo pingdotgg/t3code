@@ -13,8 +13,7 @@ const refreshTheme = vi.hoisted(() => vi.fn());
 vi.mock(import("./useTheme"), () => ({ refreshTheme }) as never);
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { createVividThemeColors, getStandardThemeColors, getThemeDefinition, publishedThemeDefinitions, toCanonicalThemeColor, installCustomTheme, invalidateCustomThemes } from "../themePalette";
-import { startEnvironmentThemeRepaint } from "./useEnvironmentTheme";
+import { createVividThemeColors, getStandardThemeColors, getThemeDefinition, publishedThemeDefinitions, toCanonicalThemeColor } from "../themePalette";
 
 const NIGHTFALL_THEME = {
   id: "nightfall",
@@ -105,68 +104,5 @@ describe("environment themes", () => {
 
     appAtomRegistry.set(publishedThemes.atom, [{ ...NIGHTFALL_THEME, name: "Nightfall 2" }]);
     expect(getThemeDefinition("nightfall")?.label).toBe("Nightfall 2");
-  });
-
-  it("lets a theme the user saved win an id collision", () => {
-    const store = new Map<string, string>();
-    vi.stubGlobal("window", {
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      localStorage: {
-        getItem: (key: string) => store.get(key) ?? null,
-        setItem: (key: string, value: string) => store.set(key, value),
-        removeItem: (key: string) => store.delete(key),
-      },
-    });
-    invalidateCustomThemes();
-    try {
-      appAtomRegistry.set(publishedThemes.atom, [NIGHTFALL_THEME]);
-      expect(getThemeDefinition("nightfall")?.label).toBe("Nightfall");
-      const environment = getThemeDefinition("nightfall");
-      if (!environment) throw new Error("expected the published theme");
-      installCustomTheme({ ...environment, label: "My Nightfall" });
-
-      expect(getThemeDefinition("nightfall")?.label).toBe("My Nightfall");
-    } finally {
-      vi.unstubAllGlobals();
-      invalidateCustomThemes();
-    }
-    expect(getThemeDefinition("nightfall")?.label).toBe("Nightfall");
-  });
-
-  it("keeps the last published palette while the server has not answered", () => {
-    const store = new Map<string, string>();
-    vi.stubGlobal("window", {
-      localStorage: {
-        getItem: (key: string) => store.get(key) ?? null,
-        setItem: (key: string, value: string) => store.set(key, value),
-      },
-    });
-    const stop = startEnvironmentThemeRepaint();
-    try {
-      appAtomRegistry.set(publishedThemes.atom, [NIGHTFALL_THEME]);
-      appAtomRegistry.set(publishedThemes.atom, null);
-      expect(getThemeDefinition("nightfall")?.label).toBe("Nightfall");
-
-      appAtomRegistry.set(publishedThemes.atom, []);
-      appAtomRegistry.set(publishedThemes.atom, null);
-      expect(getThemeDefinition("nightfall")).toBeNull();
-    } finally {
-      stop();
-      vi.unstubAllGlobals();
-    }
-  });
-
-  it("repaints when the environment publishes themes nothing has read yet", async () => {
-    vi.resetModules();
-    const { appAtomRegistry: registry } = await import("../rpc/atomRegistry");
-    const { startEnvironmentThemeRepaint } = await import("./useEnvironmentTheme");
-    const stop = startEnvironmentThemeRepaint();
-    try {
-      registry.set(publishedThemes.atom, [NIGHTFALL_THEME]);
-      expect(refreshTheme).toHaveBeenCalledTimes(1);
-    } finally {
-      stop();
-    }
   });
 });

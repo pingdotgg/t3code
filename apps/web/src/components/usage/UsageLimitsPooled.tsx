@@ -1,58 +1,19 @@
-import {
-  CHATGPT_USAGE_URL,
-  collectHttpQuotaSources,
-  collectLimitAccounts,
-  collectLimitPools,
-  displayLimitWindows,
-  type LimitAccount,
-  type LimitPool,
-  type LimitPoolMember,
-  type LimitPoolWindow,
-  paceRemainingPercent,
-  remainingPercent,
-  usageLimitDisplayPercent,
-  type ResetCreditChoice,
-} from "@t2code/shared/usageLimits";
-import { T, Var, useGT, useMessages, plural, part } from "gt-react";
-import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
-import { normalizeProviderAccentColor } from "@t2code/client-runtime/state/provider-instance-display";
-import { AlertTriangleIcon, ExternalLinkIcon, InfoIcon, TicketIcon } from "lucide-react";
-import {
-  createContext,
-  Fragment,
-  type ReactNode,
-  type RefObject,
-  use,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
-
+import { useAtomValue } from "@effect/atom-react";
+import { CHATGPT_USAGE_URL, collectHttpQuotaSources, collectLimitAccounts, collectLimitPools, remainingPercent, usageLimitDisplayPercent } from "@t2code/shared/usageLimits";
+import { collectExternalUsageLinks, collectLimitNotices, formatResetsIn } from "@t2code/shared/usageLimitsCopy";
+import { T, useGT, useMessages } from "gt-react";
+import { AlertTriangleIcon, ExternalLinkIcon } from "lucide-react";
+import { useNowMinute } from "../../hooks/useNowMinute";
+import { environmentPresentations } from "../../state/presentation";
 import { ensureLocalApi } from "../../localApi";
-import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
-import { cn } from "../../lib/utils";
-import {
-  deriveProviderInstanceEntries,
-  resolveProviderInstanceInitials,
-  sortProviderInstanceEntries,
-} from "../../providerInstances";
-import { formatUpcomingTimestamp } from "../../timestampFormat";
-import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
-import { providerClients } from "../settings/providerDriverMeta";
-import { RedactedSensitiveText } from "../settings/RedactedSensitiveText";
+import { useClientSettings } from "../../hooks/useSettings";
+import { deriveProviderInstanceEntries, resolveProviderInstanceInitials, sortProviderInstanceEntries } from "../../providerInstances";
 import { Button } from "../ui/button";
 import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
-import {
-  collectExternalUsageLinks,
-  collectLimitNotices,
-  cursorUsageWindowDetails,
-  formatDuration,
-  formatResetsIn,
-  resetCreditChoices,
-} from "@t3tools/shared/usageLimitsCopy";
+import { collectExternalUsageLinks, collectLimitNotices, cursorUsageWindowDetails, formatDuration, formatResetsIn, resetCreditChoices } from "@t2code/shared/usageLimitsCopy";
 
 export function accountInitials(email: string): string {
   const [local = "", domain = ""] = email.split("@");
@@ -769,104 +730,30 @@ function ManageUsageButton({ link }: { readonly link: ExternalUsageLink }) {
   );
 }
 
-/** A provider that already has limit bars keeps its external usage note behind an info button. */
-function ExternalUsageInfo({ link }: { readonly link: ExternalUsageLink }) {
-  return (
-    <Popover>
-      <PopoverTrigger
-        openOnHover
-        render={<Button size="icon-micro" variant="ghost-muted" aria-label={link.label} />}
-      >
-        <InfoIcon className="size-3.5" />
-      </PopoverTrigger>
-      <PopoverPopup
-        side="bottom"
-        align="start"
-        width="md"
-        padding="compact"
-        aria-label={link.label}
-      >
-        <div className="flex flex-col items-start gap-1.5 text-xs">
-          <p className="text-foreground">
-            <ExternalUsageMessage link={link} />
-          </p>
-          <p className="break-words text-muted-foreground">{link.accounts.join(", ")}</p>
-          <span className="-ms-2">
-            <ManageUsageButton link={link} />
-          </span>
-        </div>
-      </PopoverPopup>
-    </Popover>
-  );
-}
-
-function PoolSection({
-  pool,
-  now,
-  links,
-}: {
-  readonly pool: LimitPool;
-  readonly now: number;
-  readonly links: readonly ExternalUsageLink[];
-}) {
-  const color = barColor(pool.driver);
-  const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
-  const windows = displayLimitWindows(pool);
-  const m = useMessages();
-  return (
-    <section className="flex flex-col gap-3">
-      <div className="flex items-center gap-1">
-        <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">
-          <ProviderInstanceIcon
-            driverKind={pool.driver}
-            displayName={label}
-            indicatorBackground="var(--background)"
-            className="size-5"
-            iconClassName="size-4 text-foreground/80"
-          />
-          {label}
-        </h2>
-        {links.map((link) => (
-          <ExternalUsageInfo key={`${link.driver}:${link.url}`} link={link} />
-        ))}
-      </div>
-      {windows.map((window) => {
-        const details =
-          pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined;
-        return (
-          <PoolWindowCard
-            key={`${window.kind}:${window.id}`}
-            pool={window}
-            color={color}
-            now={now}
-            label={details?.label}
-            description={details?.description}
-          />
-        );
-      })}
-    </section>
-  );
-}
-
-export function UsageLimitsPooled({
-  presentations,
-  now,
+export function UsageLimitsSection({
+  now: refreshedAt,
+  accessPrompts,
 }: {
   readonly presentations: LimitPresentations;
   readonly now: number;
+  readonly accessPrompts: readonly UsageAccessPrompt[];
 }) {
+  const now = Math.max(refreshedAt, Date.parse(`${useNowMinute()}:00Z`));
+  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const gt = useGT();
   const m = useMessages();
-  const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
-  const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
+
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
   const quotaSources = collectHttpQuotaSources(presentations);
-  const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
-  const unplacedLinks = externalLinks.filter(
-    (link) => !pools.some((pool) => pool.driver === link.driver),
-  );
+  const hasBalances =
+    pools.length > 0 ||
+    quotaSources.some((source) =>
+      source.quotaAccounts?.some((account) => account.windows.length > 0),
+    );
+  const prompts = hasBalances ? [] : accessPrompts;
+  const notices = collectLimitNotices(presentations, m, false, prompts);
   return (
     <div className="flex flex-col gap-8">
       {pools.length === 0 &&
@@ -903,10 +790,10 @@ export function UsageLimitsPooled({
         }
       </Popover>
       {quotaSources.map((source) => (
-        <section key={source.key} className="space-y-3 rounded-xl border p-4">
-          <h2 className="text-sm font-medium">{source.label}</h2>
+        <section key={source.key} className="space-y-2">
+          <h2 className="text-base font-semibold">{source.label}</h2>
           {source.quotaAccounts?.map((account) => (
-            <div key={account.id} className="space-y-1">
+            <div key={account.id} className="space-y-1 border-t border-border/70 py-3">
               <h3 className="text-sm font-medium">{account.label}</h3>
               {account.windows.map((window) => {
                 const remaining = remainingPercent(window);
@@ -930,17 +817,17 @@ export function UsageLimitsPooled({
           ))}
         </section>
       ))}
-      {unplacedLinks.map((link) => (
+      {externalLinks.map((link) => (
         <section
           key={`${link.driver}:${link.url}`}
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4"
+          className="flex flex-wrap items-center justify-between gap-3"
         >
           <div className="flex min-w-0 flex-1 items-center gap-3">
             {link.url === CHATGPT_USAGE_URL ? (
               <OpenAI className="size-5 shrink-0" aria-hidden="true" />
             ) : null}
             <div className="min-w-0 space-y-1">
-              <h2 className="text-sm font-medium">{link.label}</h2>
+              <h2 className="text-base font-semibold">{link.label}</h2>
               <p className="text-xs break-words text-muted-foreground">
                 {link.accounts.join(", ")}
               </p>
@@ -952,6 +839,11 @@ export function UsageLimitsPooled({
           <ManageUsageButton link={link} />
         </section>
       ))}
+      {prompts.length > 0 ? (
+        <UsageAccessQuestion prompts={prompts} />
+      ) : !hasBalances && externalLinks.length === 0 && notices.length === 0 ? (
+        <p className="text-sm text-muted-foreground">{gt`No limits reported.`}</p>
+      ) : null}
       <LimitNotices notices={notices} />
     </div>
   );

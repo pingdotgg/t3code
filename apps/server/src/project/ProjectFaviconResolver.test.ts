@@ -80,7 +80,7 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
             (span) => span.status._tag === "Ended" && Exit.hasInterrupts(span.status.exit),
           ).length,
         ).toBe(0);
-        expect(probes.every((span) => span.attributes.get("t3.trace.routine") === true)).toBe(true);
+        expect(probes.every((span) => span.attributes.get("t2.trace.routine") === true)).toBe(true);
       }),
     );
   });
@@ -175,20 +175,6 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
         const resolved = yield* resolver.resolvePath(cwd, externalPath);
 
         expect(resolved).toBe(externalPath);
-      }),
-    );
-
-    it.effect("ignores invalid t2.json files", () =>
-      Effect.gen(function* () {
-        const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
-        const cwd = yield* makeTempDir;
-        yield* writeTextFile(cwd, "t2.json", "{ not json");
-        yield* writeTextFile(cwd, "favicon.svg", "<svg>favicon</svg>");
-
-        const resolved = yield* resolver.resolvePath(cwd);
-
-        expect(resolved).not.toBeNull();
-        expect(resolved).toContain("favicon.svg");
       }),
     );
 

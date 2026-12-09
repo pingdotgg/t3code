@@ -985,7 +985,7 @@ const shellLauncherTargets = Effect.fn("cloud.pinned_runtime.shell_launcher_targ
       platform === "win32"
         ? yield* fs.readFileString(launcher).pipe(
             Effect.map(windowsShimTarget),
-            // The shim may name the T3 home through a junction; process lists name the real path.
+            // The shim may name the T2 home through a junction; process lists name the real path.
             Effect.flatMap((shimTarget) =>
               shimTarget === undefined
                 ? Effect.undefined

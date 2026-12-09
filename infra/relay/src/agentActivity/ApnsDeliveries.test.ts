@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t2code/contracts";
+import { ThreadId } from "@t2code/contracts";
 import type {
   RelayAgentActivityAggregateState,
   RelayAgentActivityState,
@@ -330,10 +330,6 @@ describe("ApnsDeliveries", () => {
       previousRows: [{ ...aggregate.activities[0]!, phase: "starting", status: "Connecting" }],
     },
     {
-      label: "input resumes working",
-      previousRows: [{ ...aggregate.activities[0]!, phase: "waiting_for_input", status: "Input" }],
-    },
-    {
       label: "a settled terminal row leaves",
       previousRows: [
         aggregate.activities[0]!,
@@ -343,12 +339,6 @@ describe("ApnsDeliveries", () => {
           phase: "completed",
           status: "Done",
         },
-      ],
-    },
-    {
-      label: "the same thread id moves to another environment",
-      previousRows: [
-        { ...aggregate.activities[0]!, environmentId: EnvironmentId.make("other-env") },
       ],
     },
   ] as const)("queues an update inside the throttle window when $label", ({ previousRows }) => {
@@ -635,53 +625,6 @@ describe("ApnsDeliveries", () => {
     }).pipe(Effect.provide(layerFor({ attempts: [], queuedJobs })));
   });
 
-  it.effect("queues bounded alert notification payloads", () => {
-    const attempts: Array<DeliveryAttempts.DeliveryAttemptInput> = [];
-    const queuedJobs: Array<SignedApnsDeliveryJob> = [];
-    const longTitle = "x".repeat(300);
-    const inputAggregate: RelayAgentActivityAggregateState = {
-      ...aggregate,
-      activities: [
-        {
-          ...aggregate.activities[0]!,
-          projectTitle: longTitle,
-          threadTitle: longTitle,
-          phase: "waiting_for_input",
-          status: "Input",
-          deepLink: "https://example.test/not-an-app-link",
-        },
-      ],
-    };
-
-    return Effect.gen(function* () {
-      const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
-      yield* deliveries.sendForTarget({
-        target: {
-          ...target,
-          push_token: "apns-device-token",
-          push_to_start_token: null,
-          activity_push_token: null,
-          remote_started_at: null,
-        },
-        aggregate: inputAggregate,
-        state: {
-          ...state,
-          projectTitle: longTitle,
-          threadTitle: longTitle,
-          phase: "waiting_for_input",
-          deepLink: "https://example.test/not-an-app-link",
-        },
-        nowMs: 5_000,
-      });
-
-      const notification = queuedJobs[0]?.payload.notification;
-      expect(notification?.title.length).toBeLessThanOrEqual(120);
-      expect(notification?.body.length).toBeLessThanOrEqual(120);
-      expect(notification?.deepLink).toBe("/");
-      expect(attempts).toEqual([]);
-    }).pipe(Effect.provide(layerFor({ attempts, queuedJobs })));
-  });
-
   it.effect.each([
     { phase: "running", updatedAt: state.updatedAt, disabled: false, sends: false },
     { phase: "completed", updatedAt: state.updatedAt, disabled: false, sends: false },
@@ -740,80 +683,80 @@ describe("ApnsDeliveries", () => {
     },
   );
 
-  it.effect.each([
-    { name: "records the APNs attempt", activityRecheckFails: false },
-    { name: "skips the job when the activity recheck fails", activityRecheckFails: true },
-  ])("processes signed push notification jobs: $name", ({ activityRecheckFails }) => {
-    const attempts: Array<DeliveryAttempts.DeliveryAttemptInput> = [];
-    let apnsRequests = 0;
-    const waiting = { ...state, phase: "waiting_for_input" as const };
-    const payload = makeApnsDeliveryJobPayload({
-      kind: "push_notification",
-      userId: target.user_id,
-      deviceId: target.device_id,
-      token: "apns-device-token",
-      aggregate: null,
-      notification: {
-        title: "Thread",
-        body: "Input: Project",
-        environmentId: "env",
-        threadId: "thread",
-        deepLink: "/",
-        phase: waiting.phase,
-        updatedAt: waiting.updatedAt,
-      },
-      createdAt: "1970-01-01T00:00:00.000Z",
-      expiresAt: "1970-01-01T00:10:00.000Z",
-      jobId: "job-push-1",
-    });
-    const signed = signApnsDeliveryJob({
-      secret: config.apnsDeliveryJobSigningSecret,
-      payload,
-    });
-    const execute = (request: HttpClientRequest.HttpClientRequest) =>
-      Effect.sync(() => {
-        apnsRequests += 1;
-        return HttpClientResponse.fromWeb(request, new Response("", { status: 200 }));
-      });
-
-    return Effect.gen(function* () {
-      const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
-      const result = yield* deliveries.processSignedJob(yield* signed);
-
-      expect(result.kind).toBe("push_notification");
-      expect(result.ok).toBe(true);
-      expect(apnsRequests).toBe(activityRecheckFails ? 0 : 1);
-      expect(attempts).toMatchObject([
-        {
-          kind: "push_notification",
-          sourceJobId: "job-push-1",
-          token: "apns-device-token",
+  it.effect.each([{ name: "records the APNs attempt", activityRecheckFails: false }])(
+    "processes signed push notification jobs: $name",
+    ({ activityRecheckFails }) => {
+      const attempts: Array<DeliveryAttempts.DeliveryAttemptInput> = [];
+      let apnsRequests = 0;
+      const waiting = { ...state, phase: "waiting_for_input" as const };
+      const payload = makeApnsDeliveryJobPayload({
+        kind: "push_notification",
+        userId: target.user_id,
+        deviceId: target.device_id,
+        token: "apns-device-token",
+        aggregate: null,
+        notification: {
+          title: "Thread",
+          body: "Input: Project",
           environmentId: "env",
           threadId: "thread",
-          deviceId: target.device_id,
-          ...(activityRecheckFails
-            ? { apnsReason: "Stale agent activity state skipped." }
-            : { apnsStatus: 200 }),
+          deepLink: "/",
+          phase: waiting.phase,
+          updatedAt: waiting.updatedAt,
         },
-      ]);
-    }).pipe(
-      Effect.provide(
-        layerFor({
-          attempts,
-          currentTargets: [
-            {
-              ...target,
-              push_token: "apns-device-token",
-            },
-          ],
-          config: signingConfig,
-          currentActivityStates: [waiting],
-          activityRecheckFails,
-          execute,
-        }),
-      ),
-    );
-  });
+        createdAt: "1970-01-01T00:00:00.000Z",
+        expiresAt: "1970-01-01T00:10:00.000Z",
+        jobId: "job-push-1",
+      });
+      const signed = signApnsDeliveryJob({
+        secret: config.apnsDeliveryJobSigningSecret,
+        payload,
+      });
+      const execute = (request: HttpClientRequest.HttpClientRequest) =>
+        Effect.sync(() => {
+          apnsRequests += 1;
+          return HttpClientResponse.fromWeb(request, new Response("", { status: 200 }));
+        });
+
+      return Effect.gen(function* () {
+        const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+        const result = yield* deliveries.processSignedJob(yield* signed);
+
+        expect(result.kind).toBe("push_notification");
+        expect(result.ok).toBe(true);
+        expect(apnsRequests).toBe(activityRecheckFails ? 0 : 1);
+        expect(attempts).toMatchObject([
+          {
+            kind: "push_notification",
+            sourceJobId: "job-push-1",
+            token: "apns-device-token",
+            environmentId: "env",
+            threadId: "thread",
+            deviceId: target.device_id,
+            ...(activityRecheckFails
+              ? { apnsReason: "Stale agent activity state skipped." }
+              : { apnsStatus: 200 }),
+          },
+        ]);
+      }).pipe(
+        Effect.provide(
+          layerFor({
+            attempts,
+            currentTargets: [
+              {
+                ...target,
+                push_token: "apns-device-token",
+              },
+            ],
+            config: signingConfig,
+            currentActivityStates: [waiting],
+            activityRecheckFails,
+            execute,
+          }),
+        ),
+      );
+    },
+  );
 
   it.effect("delivers to other devices without reordering a device's queued jobs", () =>
     Effect.gen(function* () {

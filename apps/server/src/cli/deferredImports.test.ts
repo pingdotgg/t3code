@@ -45,7 +45,7 @@ vi.mock("../claudeHistoryWorker.ts", async () => {
 
 const layerCliRuntime = Layer.mergeAll(NodeServices.layer, NetService.layer, FetchHttpClient.layer);
 const runCli = (args: ReadonlyArray<string>) =>
-  runCliWith(args, { version: "0.0.0" }).pipe(Effect.provide(layerCliRuntime));
+  Command.runWith(cli, { version: "0.0.0" })(args).pipe(Effect.provide(layerCliRuntime));
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("CLI deferred imports", (it) => {
   it.effect("runs commands that do not need them without loading them", () =>

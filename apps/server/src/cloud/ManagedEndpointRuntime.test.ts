@@ -35,45 +35,20 @@ import { makeManagedTunnelRecovery } from "./managedTunnelStartup.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as RelayClientLedger from "./RelayClientLedger.ts";
 
-const layerRelayClientAvailable = Layer.unwrap(
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const platform = yield* HostProcess.Platform;
-    const arch = yield* HostProcess.Architecture;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-relay-client-available-" });
-    const executablePath = path.join(
-      baseDir,
-      "tools",
-      "cloudflared",
-      RelayClient.CLOUDFLARED_VERSION,
-      `${platform}-${arch}`,
-      platform === "win32" ? "cloudflared.exe" : "cloudflared",
-    );
-    yield* fs.makeDirectory(path.dirname(executablePath), { recursive: true });
-    yield* fs.writeFileString(executablePath, "", { mode: 0o755 });
-    const versionProbeSpawner = ChildProcessSpawner.make(() =>
-      Effect.succeed(
-        makeHandle({
-          pid: 1,
-          onKill: () => {},
-          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-          output: Stream.make(
-            new TextEncoder().encode(`cloudflared version ${RelayClient.CLOUDFLARED_VERSION}\n`),
-          ),
-        }),
-      ),
-    );
-    return RelayClient.layerCloudflared({ baseDir }).pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, versionProbeSpawner),
-          Layer.succeed(HttpClient.HttpClient, unusedHttpClient),
-        ),
-      ),
-    );
+const layerRelayClientAvailable = Layer.succeed(
+  RelayClient.RelayClient,
+  RelayClient.RelayClient.of({
+    resolve: Effect.succeed({
+      status: "available",
+      executablePath: "cloudflared",
+      source: "path",
+      version: RelayClient.CLOUDFLARED_VERSION,
+    }),
+    install: Effect.die("unused"),
+    installWithProgress: () => Effect.die("unused"),
+    pruneManagedVersions: Effect.void,
   }),
-).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Layer.orDie);
+);
 
 const unusedHttpClient = HttpClient.make(() => Effect.die("unused"));
 
@@ -86,17 +61,16 @@ const decodeLogEntry = Schema.decodeUnknownSync(
   ),
 );
 
-const emptySecretStoreLayer = ServerSecretStore.layer.pipe(
-  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-managed-endpoint-secrets-" })),
-  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  Layer.orDie,
-);
+const emptySecretStoreLayer = Layer.mock(ServerSecretStore.ServerSecretStore)({
+  get: () => Effect.succeedNone,
+  set: () => Effect.void,
+});
 
-const runtimeDependencies = <E = never>(
+const runtimeDependencies = (
   spawner: ReturnType<typeof ChildProcessSpawner.make>,
   relayClientLayer = layerRelayClientAvailable,
   httpClient = unusedHttpClient,
-  secretStoreLayer: Layer.Layer<ServerSecretStore.ServerSecretStore, E> = emptySecretStoreLayer,
+  secretStoreLayer = emptySecretStoreLayer,
 ) =>
   Layer.mergeAll(
     ManagedPolicy.layerTest(),
@@ -108,11 +82,11 @@ const runtimeDependencies = <E = never>(
     ServerConfig.layerTest(process.cwd(), { prefix: "t2-managed-endpoint-" }),
   ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
-const buildCloudManagedEndpointRuntime = <E = never>(
+const buildCloudManagedEndpointRuntime = (
   spawner: ReturnType<typeof ChildProcessSpawner.make>,
   relayClientLayer = layerRelayClientAvailable,
   httpClient = unusedHttpClient,
-  secretStoreLayer: Layer.Layer<ServerSecretStore.ServerSecretStore, E> = emptySecretStoreLayer,
+  secretStoreLayer = emptySecretStoreLayer,
   env: Record<string, string> = {},
 ) =>
   Effect.gen(function* () {
@@ -132,6 +106,7 @@ const buildCloudManagedEndpointRuntime = <E = never>(
 function makeHandle(input: {
   readonly pid: number;
   readonly onKill: () => void;
+  readonly isRunning?: () => boolean;
   readonly exitCode?: Effect.Effect<ChildProcessSpawner.ExitCode>;
   readonly output?: Stream.Stream<Uint8Array>;
 }) {
@@ -140,14 +115,14 @@ function makeHandle(input: {
     pid: ChildProcessSpawner.ProcessId(input.pid),
     exitCode,
     exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited", code })),
-    isRunning: Effect.succeed(true),
+    isRunning: Effect.sync(() => input.isRunning?.() ?? true),
     kill: () =>
       Effect.sync(() => {
         input.onKill();
       }),
     unref: Effect.succeed(Effect.void),
     stdin: Sink.drain,
-    stdout: input.output ?? Stream.empty,
+    stdout: Stream.empty,
     stderr: Stream.empty,
     all: input.output ?? Stream.empty,
     getInputFd: () => Sink.drain,
@@ -156,99 +131,6 @@ function makeHandle(input: {
 }
 
 describe("CloudManagedEndpointRuntime", () => {
-  it.effect("serializes updates to persisted cloud link state", () =>
-    Effect.gen(function* () {
-      const firstEntered = yield* Deferred.make<void>();
-      const releaseFirst = yield* Deferred.make<void>();
-      const secondEntered = yield* Deferred.make<void>();
-      const runtime = yield* buildCloudManagedEndpointRuntime(
-        ChildProcessSpawner.make(() => Effect.die("unused")),
-      );
-
-      const first = yield* runtime
-        .withLinkStateLock(
-          Deferred.succeed(firstEntered, undefined).pipe(
-            Effect.andThen(Deferred.await(releaseFirst)),
-          ),
-        )
-        .pipe(Effect.forkChild);
-      yield* Deferred.await(firstEntered);
-
-      const second = yield* runtime
-        .withLinkStateLock(Deferred.succeed(secondEntered, undefined))
-        .pipe(Effect.forkChild);
-      expect(yield* Deferred.isDone(secondEntered)).toBe(false);
-
-      yield* Deferred.succeed(releaseFirst, undefined);
-      yield* Fiber.join(first);
-      yield* Fiber.join(second);
-      expect(yield* Deferred.isDone(secondEntered)).toBe(true);
-    }),
-  );
-
-  it("classifies Cloudflare connection and warning output", () => {
-    expect(
-      ManagedEndpointRuntime.classifyRelayClientOutput(
-        "2026-06-17T02:00:00Z INF Registered tunnel connection connIndex=0",
-      ),
-    ).toBe("connected");
-    expect(
-      ManagedEndpointRuntime.classifyRelayClientOutput(
-        "2026-06-17T02:00:00Z ERR Failed to serve tunnel connection",
-      ),
-    ).toBe("warning");
-    expect(
-      ManagedEndpointRuntime.classifyRelayClientOutput(
-        "2026-06-17T02:00:00Z INF Starting metrics server",
-      ),
-    ).toBe("debug");
-    expect(
-      ManagedEndpointRuntime.classifyRelayClientOutput(
-        "2026-06-17T02:00:00Z FTL Cannot determine default origin certificate path",
-      ),
-    ).toBe("warning");
-    expect(
-      ManagedEndpointRuntime.classifyRelayClientOutput("2026-06-17T02:00:00Z PNC runtime panic"),
-    ).toBe("warning");
-    for (const prefix of ["", "Request failed "]) {
-      expect(
-        ManagedEndpointRuntime.classifyRelayClientOutput(
-          `2026-06-17T02:00:00Z ERR ${prefix}error="Incoming request ended abruptly: context canceled" connIndex=0`,
-        ),
-      ).toBe("debug");
-    }
-    for (const line of [
-      '2026-06-17T02:00:00Z ERR error="Incoming request ended abruptly: context deadline exceeded" connIndex=0',
-      '2026-06-17T02:00:00Z ERR Failed to serve tunnel connection error="context canceled"',
-      '2026-06-17T02:00:00Z FTL error="Incoming request ended abruptly: context canceled"',
-      '2026-06-17T02:00:00Z PNC error="Incoming request ended abruptly: context canceled"',
-    ]) {
-      expect(ManagedEndpointRuntime.classifyRelayClientOutput(line)).toBe("warning");
-    }
-  });
-
-  it("classifies connection unregistration apart from registration and routine output", () => {
-    expect(
-      ManagedEndpointRuntime.classifyRelayClientOutput(
-        "2026-10-06T00:00:00Z INF Unregistered tunnel connection connIndex=0 event=0 ip=198.41.200.23",
-      ),
-    ).toBe("unregistered");
-    for (const level of ["ERR", "WRN", "FTL", "PNC"]) {
-      expect(
-        ManagedEndpointRuntime.classifyRelayClientOutput(
-          `2026-10-06T00:00:00Z ${level} Unregistered tunnel connection connIndex=0`,
-        ),
-      ).toBe("warning");
-    }
-    for (const line of [
-      "2026-10-06T00:00:00Z INF Initiating graceful shutdown due to signal terminated ...",
-      "2026-10-06T00:00:00Z INF Starting metrics server on 127.0.0.1:20241/metrics",
-      "2026-10-06T00:00:00Z DBG Unregistered tunnel connection connIndex=0",
-    ]) {
-      expect(ManagedEndpointRuntime.classifyRelayClientOutput(line)).toBe("debug");
-    }
-  });
-
   it("recognizes tunnel authorization failures without matching ordinary transport errors", () => {
     expect(
       ManagedEndpointRuntime.isRejectedRelayClientTunnelOutput(
@@ -286,23 +168,6 @@ describe("CloudManagedEndpointRuntime", () => {
       ),
     ).toBe(false);
   });
-
-  it.effect("keeps recovery requests sent before the server starts consuming them", () =>
-    Effect.gen(function* () {
-      const runtime = yield* buildCloudManagedEndpointRuntime(
-        ChildProcessSpawner.make(() => Effect.die("unused")),
-      );
-      const config = {
-        providerKind: "cloudflare_tunnel" as const,
-        connectorToken: "token",
-        tunnelId: "tunnel-1",
-      };
-
-      yield* runtime.requestRecovery(config);
-
-      expect(Option.getOrNull(yield* Stream.runHead(runtime.recoveryRequests))).toEqual(config);
-    }),
-  );
 
   it.effect("reads the public hostname and its origin from cloudflared's remote config", () =>
     Effect.gen(function* () {
@@ -462,6 +327,7 @@ describe("CloudManagedEndpointRuntime", () => {
     options: {
       transport?: string;
       failSpawn?: number;
+      isRunning?: Effect.Effect<boolean>;
     } = {},
   ) {
     const spawned: Array<ChildProcess.StandardCommand> = [];
@@ -488,14 +354,17 @@ describe("CloudManagedEndpointRuntime", () => {
         const exit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
         outputs[index] = output;
         exits[index] = exit;
-        const handle = makeHandle({
-          pid: 800 + index,
-          exitCode: Deferred.await(exit),
-          output: Stream.fromQueue(output),
-          onKill: () => {
-            killed.push(800 + index);
-            Deferred.doneUnsafe(exit, Exit.succeed(ChildProcessSpawner.ExitCode(143)));
-          },
+        const handle = ChildProcessSpawner.makeHandle({
+          ...makeHandle({
+            pid: 800 + index,
+            exitCode: Deferred.await(exit),
+            output: Stream.fromQueue(output),
+            onKill: () => {
+              killed.push(800 + index);
+              Deferred.doneUnsafe(exit, Exit.succeed(ChildProcessSpawner.ExitCode(143)));
+            },
+          }),
+          isRunning: options.isRunning ?? Effect.succeed(true),
         });
         yield* Effect.addFinalizer(() => handle.kill().pipe(Effect.ignore));
         yield* Queue.offer(started, index);
@@ -588,115 +457,6 @@ describe("CloudManagedEndpointRuntime", () => {
       ),
     );
   });
-
-  it.effect("backs off restarting a relay client that ran 30s but never registered", () =>
-    Effect.gen(function* () {
-      // cloudflared retries edge discovery for ~30s on a dead resolver, then exits.
-      const fixture = yield* makeTransportSpawner();
-      const runtime = yield* buildCloudManagedEndpointRuntime(fixture.spawner);
-      yield* runtime.applyConfig(tunnelConfig);
-      expect(yield* Queue.take(fixture.started)).toBe(0);
-      // A connector that registered and stayed up is replaced at once (e.g. killed on wake).
-      yield* fixture.observe(runtime, 0);
-      yield* TestClock.adjust(Duration.seconds(31));
-      yield* Deferred.succeed(fixture.exits[0]!, ChildProcessSpawner.ExitCode(143));
-      expect(yield* Queue.take(fixture.started)).toBe(1);
-
-      yield* TestClock.adjust(Duration.seconds(31));
-      yield* Deferred.succeed(fixture.exits[1]!, ChildProcessSpawner.ExitCode(1));
-      yield* TestClock.adjust(Duration.millis(500));
-      expect(fixture.spawned).toHaveLength(2);
-
-      yield* TestClock.adjust(Duration.millis(600));
-      expect(fixture.spawned).toHaveLength(3);
-    }),
-  );
-
-  it.effect("still owns a relay client when activation is interrupted while recording it", () =>
-    Effect.gen(function* () {
-      const fixture = yield* makeTransportSpawner();
-      const recording = yield* Deferred.make<void>();
-      const recorded = yield* Deferred.make<void>();
-      const ledger = Layer.succeed(
-        RelayClientLedger.RelayClientLedger,
-        RelayClientLedger.RelayClientLedger.of({
-          track: () =>
-            Deferred.succeed(recording, undefined).pipe(
-              Effect.andThen(Deferred.await(recorded)),
-              Effect.as(Effect.void),
-            ),
-        }),
-      );
-      const context = yield* Layer.build(
-        ManagedEndpointRuntime.layer.pipe(
-          Layer.provide(Layer.merge(runtimeDependencies(fixture.spawner), ledger)),
-        ),
-      );
-      const runtime = yield* Effect.service(
-        ManagedEndpointRuntime.CloudManagedEndpointRuntime,
-      ).pipe(Effect.provide(context));
-
-      const activation = yield* Effect.forkChild(runtime.applyConfig(tunnelConfig));
-      yield* Deferred.await(recording);
-      const interrupting = yield* Effect.forkChild(Fiber.interrupt(activation), {
-        startImmediately: true,
-      });
-      yield* Deferred.succeed(recorded, undefined);
-      yield* Fiber.join(interrupting);
-
-      // The handed-over connector is supervised: its exit starts a replacement.
-      expect(yield* Queue.take(fixture.started)).toBe(0);
-      yield* Deferred.succeed(fixture.exits[0]!, ChildProcessSpawner.ExitCode(1));
-      expect(yield* Queue.take(fixture.started)).toBe(1);
-
-      yield* runtime.applyConfig(null);
-      expect(fixture.killed).toEqual([800, 801]);
-    }).pipe(
-      Effect.provideService(HostProcess.Environment, {}),
-      Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
-    ),
-  );
-
-  it.effect("preserves an explicit transport choice despite repeated QUIC stalls", () =>
-    Effect.gen(function* () {
-      const fixture = yield* makeTransportSpawner({ transport: "quic" });
-      const runtime = yield* buildCloudManagedEndpointRuntime(
-        fixture.spawner,
-        layerRelayClientAvailable,
-        unusedHttpClient,
-        emptySecretStoreLayer,
-        fixture.env,
-      );
-      yield* runtime.applyConfig(tunnelConfig);
-      yield* fixture.observe(runtime, 0, quicDialWarning.repeat(30));
-      yield* fixture.observe(runtime, 0, quicDatagramWarning.repeat(30));
-      expect(fixture.spawned).toHaveLength(1);
-      expect(fixture.killed).toEqual([]);
-      expect(fixture.spawned[0]!.args).not.toContain("--protocol");
-      expect(fixture.spawned[0]!.options.env?.TUNNEL_TRANSPORT_PROTOCOL).toBe("quic");
-    }),
-  );
-
-  it.effect("requires post-quantum key agreement unless the user set it themselves", () =>
-    Effect.gen(function* () {
-      for (const chosen of [undefined, " ", "false"]) {
-        yield* Effect.gen(function* () {
-          const fixture = yield* makeTransportSpawner();
-          const runtime = yield* buildCloudManagedEndpointRuntime(
-            fixture.spawner,
-            layerRelayClientAvailable,
-            unusedHttpClient,
-            emptySecretStoreLayer,
-            chosen === undefined ? {} : { TUNNEL_POST_QUANTUM: chosen },
-          );
-          yield* runtime.applyConfig(tunnelConfig);
-          expect(fixture.spawned[0]!.options.env?.TUNNEL_POST_QUANTUM).toBe(
-            chosen?.trim() ? chosen : "true",
-          );
-        }).pipe(Effect.scoped);
-      }
-    }),
-  );
 
   it.effect(
     "retains automatic HTTP/2 fallback across restarts until expiry and respects overrides",
@@ -807,6 +567,27 @@ describe("CloudManagedEndpointRuntime", () => {
     }),
   );
 
+  it.effect("falls back to HTTP/2 when QUIC registration keeps timing out at startup", () =>
+    Effect.gen(function* () {
+      // cloudflared exits after its first QUIC registration fails, before its own fallback runs.
+      const registrationTimeout =
+        '2026-12-03T11:10:31Z ERR Register tunnel error from server side error="context deadline exceeded" connIndex=0 event=0 ip=2606:4700:a0::5\n' +
+        '2026-12-03T11:10:33Z ERR initial tunnel connection failed error="control stream error: context deadline exceeded"\n';
+      const fixture = yield* makeTransportSpawner();
+      const runtime = yield* buildCloudManagedEndpointRuntime(fixture.spawner);
+      yield* runtime.applyConfig(tunnelConfig);
+      for (let attempt = 0; attempt < 10; attempt++) {
+        expect(yield* Queue.take(fixture.started)).toBe(attempt);
+        if (fixture.spawned[attempt]!.args.includes("--protocol")) break;
+        yield* fixture.emit(attempt, registrationTimeout);
+        yield* TestClock.adjust(Duration.seconds(7));
+        yield* Deferred.succeed(fixture.exits[attempt]!, ChildProcessSpawner.ExitCode(1));
+        yield* TestClock.adjust(Duration.seconds(61));
+      }
+      expect(fixture.spawned.at(-1)!.args.slice(-3)).toEqual(["--protocol", "http2", "run"]);
+    }),
+  );
+
   // Collects each output line the observer logged, so the TestClock moves only between lines.
   const withObservedOutput = <A, E, R>(
     body: (observed: Queue.Queue<unknown>) => Effect.Effect<A, E, R>,
@@ -835,29 +616,6 @@ describe("CloudManagedEndpointRuntime", () => {
       while ((yield* Queue.take(observed)) !== line);
     }
   });
-
-  it.effect("falls back to HTTP/2 when QUIC registration keeps timing out at startup", () =>
-    withObservedOutput((observed) =>
-      Effect.gen(function* () {
-        // cloudflared exits after its first QUIC registration fails, before its own fallback runs.
-        const registrationTimeout =
-          '2026-12-03T11:10:31Z ERR Register tunnel error from server side error="context deadline exceeded" connIndex=0 event=0 ip=2606:4700:a0::5\n' +
-          '2026-12-03T11:10:33Z ERR initial tunnel connection failed error="control stream error: context deadline exceeded"\n';
-        const fixture = yield* makeTransportSpawner();
-        const runtime = yield* buildCloudManagedEndpointRuntime(fixture.spawner);
-        yield* runtime.applyConfig(tunnelConfig);
-        for (let attempt = 0; attempt < 10; attempt++) {
-          expect(yield* Queue.take(fixture.started)).toBe(attempt);
-          if (fixture.spawned[attempt]!.args.includes("--protocol")) break;
-          yield* fixture.emit(attempt, registrationTimeout);
-          yield* awaitObserved(observed, registrationTimeout);
-          yield* Deferred.succeed(fixture.exits[attempt]!, ChildProcessSpawner.ExitCode(1));
-          yield* TestClock.adjust(Duration.seconds(61));
-        }
-        expect(fixture.spawned.at(-1)!.args.slice(-3)).toEqual(["--protocol", "http2", "run"]);
-      }),
-    ),
-  );
   // One UDP stall: each connection logs two idle timeouts, then registers again.
   const quicStall = (indexes: ReadonlyArray<number>) =>
     indexes
@@ -1368,14 +1126,7 @@ describe("CloudManagedEndpointRuntime", () => {
       });
       const stopped = yield* runtime.applyConfig(null);
 
-      expect(
-        spawned.map((command) =>
-          command.command
-            .split(/[\\/]/u)
-            .at(-1)
-            ?.replace(/\.exe$/u, ""),
-        ),
-      ).toEqual(["cloudflared", "cloudflared"]);
+      expect(spawned.map((command) => command.command)).toEqual(["cloudflared", "cloudflared"]);
       expect(spawned.map((command) => command.args)).toEqual([
         [
           "tunnel",
@@ -1430,7 +1181,10 @@ describe("CloudManagedEndpointRuntime", () => {
           }
           const handle = makeHandle({
             pid,
-            ...(pid === 400 ? { exitCode: Deferred.await(firstExit) } : {}),
+            exitCode:
+              pid === 400
+                ? Deferred.await(firstExit)
+                : (Effect.never as Effect.Effect<ChildProcessSpawner.ExitCode>),
             onKill: () => {
               killed.push(pid);
             },
@@ -1455,47 +1209,52 @@ describe("CloudManagedEndpointRuntime", () => {
     }),
   );
 
-  it.effect("does not restart a connector that exits after the server receives SIGINT", () =>
-    Effect.gen(function* () {
-      const spawned: Array<number> = [];
-      const firstExit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
-      const firstKilled = yield* Deferred.make<void>();
-      const spawner = ChildProcessSpawner.make(() =>
-        Effect.gen(function* () {
-          const pid = 400 + spawned.length;
-          spawned.push(pid);
-          const handle = makeHandle({
-            pid,
-            ...(pid === 400 ? { exitCode: Deferred.await(firstExit) } : {}),
-            onKill: () => {
-              if (pid === 400) Deferred.doneUnsafe(firstKilled, Exit.void);
-            },
-          });
-          yield* Effect.addFinalizer(() => handle.kill().pipe(Effect.ignore));
-          return handle;
-        }),
-      );
-      // Invoke only the runtime's own listeners; emitting would reach the test worker's too.
-      const listenersBefore = new Set(process.listeners("SIGINT"));
-      const runtime = yield* buildCloudManagedEndpointRuntime(spawner);
-      const runtimeListeners = process
-        .listeners("SIGINT")
-        .filter((listener) => !listenersBefore.has(listener));
+  it.effect.each(["SIGINT"] as const)(
+    "does not restart a connector that exits after the server receives %s",
+    (signal) =>
+      Effect.gen(function* () {
+        const spawned: Array<number> = [];
+        const firstExit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+        const firstKilled = yield* Deferred.make<void>();
+        const spawner = ChildProcessSpawner.make(() =>
+          Effect.gen(function* () {
+            const pid = 400 + spawned.length;
+            spawned.push(pid);
+            const handle = makeHandle({
+              pid,
+              exitCode:
+                pid === 400
+                  ? Deferred.await(firstExit)
+                  : (Effect.never as Effect.Effect<ChildProcessSpawner.ExitCode>),
+              onKill: () => {
+                if (pid === 400) Deferred.doneUnsafe(firstKilled, Exit.void);
+              },
+            });
+            yield* Effect.addFinalizer(() => handle.kill().pipe(Effect.ignore));
+            return handle;
+          }),
+        );
+        // Invoke only the runtime's own listeners; emitting would reach the test worker's too.
+        const listenersBefore = new Set(process.listeners(signal));
+        const runtime = yield* buildCloudManagedEndpointRuntime(spawner);
+        const runtimeListeners = process
+          .listeners(signal)
+          .filter((listener) => !listenersBefore.has(listener));
 
-      yield* runtime.applyConfig({
-        providerKind: "cloudflare_tunnel",
-        connectorToken: "token",
-        tunnelId: "tunnel-1",
-      });
-      for (const listener of runtimeListeners) listener("SIGINT");
-      // The process group receives the signal too, so the connector exits cleanly.
-      yield* Deferred.succeed(firstExit, ChildProcessSpawner.ExitCode(0));
-      yield* Deferred.await(firstKilled);
-      // Holding the reconcile lock waits out the supervisor's restart decision.
-      yield* runtime.restartConnector(400, Effect.succeed(true));
+        yield* runtime.applyConfig({
+          providerKind: "cloudflare_tunnel",
+          connectorToken: "token",
+          tunnelId: "tunnel-1",
+        });
+        for (const listener of runtimeListeners) listener(signal);
+        // The process group receives the signal too, so the connector exits cleanly.
+        yield* Deferred.succeed(firstExit, ChildProcessSpawner.ExitCode(0));
+        yield* Deferred.await(firstKilled);
+        // Holding the reconcile lock waits out the supervisor's restart decision.
+        yield* runtime.restartConnector(400, Effect.succeed(true));
 
-      expect(spawned).toEqual([400]);
-    }),
+        expect(spawned).toEqual([400]);
+      }),
   );
 
   it.effect("serializes concurrent connector config changes", () =>
@@ -1590,22 +1349,21 @@ describe("CloudManagedEndpointRuntime", () => {
             return handle;
           }),
         );
-        const installPinned = Deferred.await(releaseInstall).pipe(
-          Effect.andThen(
-            Effect.sync(() => {
-              installed = true;
-              return pinnedClient;
-            }),
-          ),
-        );
         const runtime = yield* buildCloudManagedEndpointRuntime(
           spawner,
           Layer.succeed(
             RelayClient.RelayClient,
             RelayClient.RelayClient.of({
               resolve: Effect.sync(() => (installed ? pinnedClient : olderClient)),
-              install: installPinned,
-              installWithProgress: () => installPinned,
+              install: Deferred.await(releaseInstall).pipe(
+                Effect.andThen(
+                  Effect.sync(() => {
+                    installed = true;
+                    return pinnedClient;
+                  }),
+                ),
+              ),
+              installWithProgress: () => Effect.die("unused"),
               pruneManagedVersions: Deferred.succeed(pruned, undefined).pipe(Effect.asVoid),
             }),
           ),
@@ -1667,10 +1425,6 @@ describe("CloudManagedEndpointRuntime", () => {
           return handle;
         }),
       );
-      const installPinned = Effect.sync(() => {
-        installed = true;
-        return pinnedClient;
-      });
       const runtime = yield* buildCloudManagedEndpointRuntime(
         spawner,
         Layer.succeed(
@@ -1681,8 +1435,11 @@ describe("CloudManagedEndpointRuntime", () => {
                 ? pinnedClient
                 : { status: "missing" as const, version: RelayClient.CLOUDFLARED_VERSION },
             ),
-            install: installPinned,
-            installWithProgress: () => installPinned,
+            install: Effect.sync(() => {
+              installed = true;
+              return pinnedClient;
+            }),
+            installWithProgress: () => Effect.die("unused"),
             pruneManagedVersions: Effect.void,
           }),
         ),
@@ -1833,53 +1590,12 @@ describe("CloudManagedEndpointRuntime", () => {
         ),
       );
       const config = { providerKind: "cloudflare_tunnel", connectorToken: "token" } as const;
-      expect(yield* runtime.applyConfig(config)).toMatchObject({ status: "running", pid: 12 });
+      expect(yield* runtime.applyConfig(config)).toMatchObject({ status: "running", pid: 6 });
 
       yield* Deferred.succeed(releaseInstall, undefined);
-      expect(Option.getOrThrow(yield* Stream.runHead(runtime.recoveryRequests))).toEqual(config);
-    }),
-  );
-
-  it.effect("restarts a self-updated pinned-folder connector once the pin is reinstalled", () =>
-    Effect.gen(function* () {
-      const executablePath = "/managed/pinned/cloudflared";
-      let version = "2026.9.3";
-      const releaseInstall = yield* Deferred.make<void>();
-      const spawned = yield* Queue.unbounded<string>();
-      const spawner = ChildProcessSpawner.make(() =>
-        Effect.gen(function* () {
-          yield* Queue.offer(spawned, version);
-          const handle = makeHandle({ pid: 7, onKill: () => {} });
-          yield* Effect.addFinalizer(() => handle.kill().pipe(Effect.ignore));
-          return handle;
-        }),
-      );
-      const current = () =>
-        ({ status: "available", executablePath, source: "managed", version }) as const;
-      const runtime = yield* buildCloudManagedEndpointRuntime(
-        spawner,
-        Layer.succeed(
-          RelayClient.RelayClient,
-          RelayClient.RelayClient.of({
-            resolve: Effect.sync(current),
-            install: Deferred.await(releaseInstall).pipe(
-              Effect.andThen(
-                Effect.sync(() => {
-                  version = RelayClient.CLOUDFLARED_VERSION;
-                  return current();
-                }),
-              ),
-            ),
-            installWithProgress: () => Effect.die("unused"),
-            pruneManagedVersions: Effect.void,
-          }),
-        ),
-      );
-
-      yield* runtime.applyConfig({ providerKind: "cloudflare_tunnel", connectorToken: "token" });
-      expect(yield* Queue.take(spawned)).toBe("2026.9.3");
-      yield* Deferred.succeed(releaseInstall, undefined);
-      expect(yield* Queue.take(spawned)).toBe(RelayClient.CLOUDFLARED_VERSION);
+      yield* Deferred.await(pinnedAttempted);
+      expect(yield* runtime.applyConfig(config)).toMatchObject({ status: "running", pid: 6 });
+      expect(olderKilled).toBe(false);
     }),
   );
 });

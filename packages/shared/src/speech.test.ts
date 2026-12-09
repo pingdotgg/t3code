@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
 import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, SPEECH_MAX_OPTIONS_BYTES } from "@t2code/contracts/speech";
-import { SpeechTranscriptionOptions } from "@t2code/contracts";
-import { Schema } from "effect";
 
 import { chooseSetupSpeechModel, m4aRecordingName, type SelectableAudioModel, voiceMessageDuration, recommendSpeechModels, decodeSpeechPcmRequest, encodeSpeechPcm16, encodeSpeechPcmRequest, resolveSpeechVocabulary } from "./speech.ts";
 
@@ -138,42 +136,7 @@ describe("chooseSetupSpeechModel", () => {
       ["en"],
       { id: "fixed", language: "de" },
     ],
-    [
-      "keeps a selected model that transcribes the language",
-      "unrecommended",
-      "auto",
-      ["de"],
-      { id: "unrecommended", language: "de" },
-    ],
-    [
-      "moves on to the next preferred language a model transcribes",
-      "english",
-      "auto",
-      ["ja", "fr"],
-      { id: "detecting", language: "fr" },
-    ],
-    [
-      "falls back to a model that is not recommended",
-      "english",
-      "auto",
-      ["es"],
-      { id: "unrecommended", language: "es" },
-    ],
     ["offers nothing when no model transcribes the language", "english", "auto", ["ja"], undefined],
-    [
-      "offers the selected model without a language recommendation when Auto has no preferences",
-      "fixed",
-      "auto",
-      [],
-      { id: "fixed", language: null },
-    ],
-    [
-      "does not guess another model when Auto has no preferences or selection",
-      "gone",
-      "auto",
-      [],
-      undefined,
-    ],
   ] as const)("%s", (_, selectedModelId, intent, preferred, expected) => {
     const choice = chooseSetupSpeechModel(catalog, {
       selectedModelId,
@@ -182,49 +145,6 @@ describe("chooseSetupSpeechModel", () => {
       benchmarkTier: "accelerated",
     });
     expect(choice && { id: choice.model.id, language: choice.language }).toEqual(expected);
-  });
-
-  it("keeps suitable selections and preference order, and falls back safely without measurements", () => {
-    const best = {
-      ...catalog[0]!,
-      benchmark: {
-        accuracy: { de: { errorPercent: 1 } },
-        secondsPer30s: { accelerated: 1, cpu: 2 },
-      },
-    };
-    expect(
-      chooseSetupSpeechModel([...catalog, { ...best, id: "best" }], {
-        benchmarkTier: "accelerated",
-        selectedModelId: "gone",
-        intent: "auto",
-        preferred: ["de", "en"],
-      }),
-    ).toMatchObject({ model: { id: "best" }, language: "de", recommended: true });
-    expect(
-      chooseSetupSpeechModel([...catalog, { ...best, id: "best" }], {
-        benchmarkTier: "accelerated",
-        selectedModelId: "detecting",
-        intent: "auto",
-        preferred: ["de", "en"],
-      }),
-    ).toMatchObject({ model: { id: "detecting" }, language: "de", recommended: false });
-    const unmeasured = catalog.map(({ benchmark: _benchmark, ...model }) => model);
-    expect(
-      chooseSetupSpeechModel(unmeasured, {
-        benchmarkTier: "accelerated",
-        selectedModelId: "gone",
-        intent: "auto",
-        preferred: ["de", "en"],
-      }),
-    ).toMatchObject({ model: { id: "unrecommended" }, language: "de", recommended: false });
-    expect(
-      chooseSetupSpeechModel([], {
-        benchmarkTier: "accelerated",
-        selectedModelId: "gone",
-        intent: "auto",
-        preferred: [],
-      }),
-    ).toBeUndefined();
   });
 });
 

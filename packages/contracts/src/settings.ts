@@ -1,4 +1,4 @@
-import { ReadAloudPreference } from "./readAloud.ts";
+import { ReadAloudPreference, ReadAloudSettings } from "./readAloud.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import { AuthOrchestrationOperateScope, AuthAccessWriteScope, AuthSettingsWriteScope, AuthProvidersManageScope, type AuthEnvironmentScope } from "./auth.ts";
 import * as Effect from "effect/Effect";

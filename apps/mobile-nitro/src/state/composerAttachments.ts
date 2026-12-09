@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { decodeUndeclaredUtf8Html } from "@t2code/client-runtime/file-preview";
+import { ConnectionTransientError } from "@t2code/client-runtime/connection";
 import { IMAGE_ATTACHMENT_MAX_EDGE } from "@t2code/client-runtime/image-attachment-size";
 import { ATTACHMENT_UPLOADS_PER_ENVIRONMENT, attachmentUploadError, type AttachmentUploadStatus, createAttachmentUploadRegistry } from "@t2code/client-runtime/state/attachment-uploads";
 import { clampFileAttachmentUploadBytes, createAttachmentEnvironmentAtoms, deletePendingAttachmentUpload, fileAttachmentTooLargeMessage, runAttachmentUploadCycle, verifyPersistedAttachmentUpload } from "@t2code/client-runtime/state/attachments";
@@ -7,15 +8,17 @@ import { resolveAssetUrl } from "@t2code/client-runtime/state/assets";
 import { runAtomCommand } from "@t2code/client-runtime/state/runtime";
 import { nextPastedTextFileName } from "@t2code/client-runtime/text-paste";
 import { filePreviewKind } from "@t2code/shared/filePreview";
-import { m4aRecordingName, type SelectableAudioModel } from "@t2code/shared/speech";
+import { m4aRecordingName, type SelectableAudioModel, encodeSpeechWav, voiceMessageDuration } from "@t2code/shared/speech";
 import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import { type ChatFileAttachment, type ChatImageAttachment, type PastedTextAttachmentSource, PROVIDER_SEND_TURN_MAX_ATTACHMENTS, PROVIDER_SEND_TURN_MAX_FILE_BYTES, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES } from "@t2code/contracts/chatAttachment";
 import type { ServerConfig } from "@t2code/contracts/server";
+import { VoiceTranscriptionError } from "@t2code/client-runtime/voice-input";
 import { T2UIKit, type PickedAttachment } from "app-t2uikit";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
+import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 
@@ -23,11 +26,12 @@ import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
 import { type MessageResolver, m as mNow } from "../i18n/messages.ts";
 import { randomUUID, t2Platform } from "../platform/native.ts";
-import { showAlert } from "../ui/uikit.ts";
+import { showAlert, showCameraError } from "../ui/uikit.ts";
 import { discardAttachmentFiles } from "./attachmentCache.ts";
 import { assetEnvironment } from "./assets.ts";
 import { readComposerDraft, setNewChatTarget } from "./composerDrafts.ts";
 import { environmentPresentations } from "./environments.ts";
+import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession, readEnvironmentScope, serverEnvironment, sessionHasScope } from "./server.ts";
 
@@ -156,6 +160,8 @@ function attachmentReference(
 }
 
 const UPLOAD_STALL_CHECK_MS = 10_000;
+const RETRYABLE_UPLOAD_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
+const isConnectionTransientError = Schema.is(ConnectionTransientError);
 
 /** Streams the cached file to the upload URL natively; aborting the signal cancels it. */
 async function transfer(
@@ -203,7 +209,10 @@ async function transfer(
     signal.removeEventListener("abort", cancel);
   }
   if (status < 200 || status >= 300) {
-    throw new Error(`Upload failed for '${attachment.name}' (${status}).`);
+    const detail = `Upload failed for '${attachment.name}' (${status}).`;
+    throw RETRYABLE_UPLOAD_STATUSES.has(status)
+      ? new ConnectionTransientError({ reason: "remote-unavailable", httpStatus: status, detail })
+      : new Error(detail);
   }
 }
 
@@ -469,7 +478,7 @@ export async function uploadAttachmentsForSend(
       readonly _tag: "Ready";
       readonly references: ReadonlyArray<ChatImageAttachment | ChatFileAttachment>;
     }
-  | { readonly _tag: "Failed"; readonly message: string }
+  | { readonly _tag: "Failed"; readonly message: string; readonly temporary: boolean }
 > {
   if (attachments.length === 0) return { _tag: "Ready", references: [] };
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
@@ -477,6 +486,7 @@ export async function uploadAttachmentsForSend(
   if (unsupported !== undefined) {
     return {
       _tag: "Failed",
+      temporary: false,
       message:
         unsupported.kind === "image"
           ? mNow(msg("This server does not support image uploads."))
@@ -495,7 +505,12 @@ export async function uploadAttachmentsForSend(
     ).pipe(
       Effect.match({
         onSuccess: (references) => ({ _tag: "Ready" as const, references }),
-        onFailure: (error) => ({ _tag: "Failed" as const, message: error.message }),
+        onFailure: (error) => ({
+          _tag: "Failed" as const,
+          message: error.message,
+          // Only a typed transient failure: native file errors carry the filename in their text.
+          temporary: isConnectionTransientError(error.cause),
+        }),
       }),
     ),
     { signal },
@@ -504,13 +519,20 @@ export async function uploadAttachmentsForSend(
 
 let picker: T2UIKit | undefined;
 
+// Native T2UIKit treats non-positive maxImageEdge as 0 on iOS and falls back to 2048 on Android;
+// 1,000,000 preserves original dimensions on both without changing the native bridge.
+const UNBOUNDED_IMAGE_ATTACHMENT_MAX_EDGE = 1_000_000;
+
 function pickerOptions(selectionLimit: number, includeVideos: boolean) {
   return {
     selectionLimit,
     includeVideos,
     maxImageBytes: PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-    maxImageEdge: IMAGE_ATTACHMENT_MAX_EDGE,
+    maxImageEdge: readPreferences().resizeImageAttachments
+      ? IMAGE_ATTACHMENT_MAX_EDGE
+      : UNBOUNDED_IMAGE_ATTACHMENT_MAX_EDGE,
     imageMimeTypes: [...PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES],
+    shutterLabel: mNow(msg("Take Photo")),
   };
 }
 
@@ -717,6 +739,24 @@ async function importPastedImages(
     ...(input.fileURLs.length > remaining ? [mNow(ATTACHMENT_LIMIT_MESSAGE)] : []),
     ...(result.failedNames.length > 0 ? [mNow(msg("Some images could not be read."))] : []),
   ];
+  for (const picked of result.attachments) {
+    const kind = picked.kind === "image" ? "image" : "file";
+    if (kind === "image" && picked.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+      rejected.push(picked);
+      const problem = fileAttachmentTooLargeMessage(
+        picked.name,
+        PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+        mNow,
+      );
+      if (!problems.includes(problem)) problems.push(problem);
+      continue;
+    }
+    accepted.push({ ...picked, kind, id: randomUUID() });
+  }
+  discardAttachmentFiles(rejected.map((picked) => ({ ...picked, id: "", kind: "file" })));
+  if (accepted.length > 0) {
+    setDraft(input.key, input.environmentId, [...readDraftAttachments(input.key), ...accepted]);
+  }
   if (problems.length > 0) void showAlert(title, problems.join("\n\n"));
 }
 
@@ -747,7 +787,10 @@ async function importPastedText(
     void showAlert(title, mNow(ATTACHMENT_LIMIT_MESSAGE));
     return true;
   }
-  const name = nextPastedTextFileName(existing.map((attachment) => attachment.name));
+  const name = nextPastedTextFileName([
+    ...(input.existingAttachmentNames ?? []),
+    ...existing.map((attachment) => attachment.name),
+  ]);
   const sizeBytes = new TextEncoder().encode(input.text).byteLength;
   const limit = clampFileAttachmentUploadBytes(maxUploadBytes);
   if (sizeBytes > limit) {
@@ -892,9 +935,7 @@ async function importPickedAttachments(
       title,
       source === "media"
         ? mNow(msg("Could not open the photo library."))
-        : source === "camera"
-          ? mNow(msg("Could not open the camera."))
-          : mNow(msg("Could not open the file picker.")),
+        : mNow(msg("Could not open the file picker.")),
     );
     return;
   }
@@ -914,9 +955,11 @@ async function importPickedAttachments(
         ? mNow(ATTACHMENT_LIMIT_MESSAGE)
         : kind === "video" && source === "media" && maxUploadBytes === undefined
           ? mNow(msg("Video attachments are unavailable here."))
-          : kind !== "image" && picked.sizeBytes > fileLimit
-            ? fileAttachmentTooLargeMessage(picked.name, fileLimit, mNow)
-            : null;
+          : kind === "image" && picked.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
+            ? fileAttachmentTooLargeMessage(picked.name, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, mNow)
+            : kind !== "image" && picked.sizeBytes > fileLimit
+              ? fileAttachmentTooLargeMessage(picked.name, fileLimit, mNow)
+              : null;
     if (problem === null) {
       accepted.push({ ...picked, kind, id: randomUUID() });
     } else {
@@ -989,13 +1032,15 @@ async function importSharedAttachments(
         ? mNow(ATTACHMENT_LIMIT_MESSAGE)
         : picked.sizeBytes <= 0
           ? mNow(msg`'${{ name: picked.name }}' is empty or could not be read.`)
-          : kind !== "image" && config !== null && maxUploadBytes === undefined
-            ? mNow(
-                msg`'${{ name: picked.name }}' was skipped because this server does not support files.`,
-              )
-            : kind !== "image" && picked.sizeBytes > fileLimit
-              ? fileAttachmentTooLargeMessage(picked.name, fileLimit, mNow)
-              : null;
+          : kind === "image" && picked.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
+            ? fileAttachmentTooLargeMessage(picked.name, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, mNow)
+            : kind !== "image" && config !== null && maxUploadBytes === undefined
+              ? mNow(
+                  msg`'${{ name: picked.name }}' was skipped because this server does not support files.`,
+                )
+              : kind !== "image" && picked.sizeBytes > fileLimit
+                ? fileAttachmentTooLargeMessage(picked.name, fileLimit, mNow)
+                : null;
     if (problem === null) {
       accepted.push({ ...picked, kind, id: randomUUID() });
     } else {

@@ -121,7 +121,7 @@ export function SpacesSidebar() {
           <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">{top}</div>
         )}
       </div>
-      <SidebarChromeFooter />
+      <SidebarChromeFooter isElectron={isElectron} />
     </>
   );
 }

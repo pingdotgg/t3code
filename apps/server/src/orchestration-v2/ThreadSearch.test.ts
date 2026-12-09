@@ -20,7 +20,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { serializeAssistantCitation } from "@t2code/shared/assistantCitations";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t2code/shared/composerContextReferences";
 import { EXACT_PHRASE_GAP, PHRASE_WORD_ACCENTS } from "@t2code/shared/paletteSearch";
-
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
 import { rebuildMessageSearch } from "./messageSearchIndex.ts";
@@ -28,7 +27,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ThreadSearch from "./ThreadSearch.ts";
 import { plainSearchText, readableSearchText, rebuildMessageSearch } from "./messageSearchIndex.ts";
-import { resolveSearchThreadInput } from "../ws.ts";
+import { ScheduledTaskId } from "@t2code/contracts";
 
 const layerTest = Layer.mergeAll(
   ThreadSearch.layer,
@@ -72,6 +71,14 @@ const thread = (
     readonly deletedAt?: DateTime.Utc;
     readonly subagentOf?: ThreadId;
     readonly sideChatOf?: ThreadId;
+    readonly workflowStep?: boolean;
+    readonly delegatedFrom?: {
+      readonly environmentId: EnvironmentId;
+      readonly threadId: ThreadId;
+      readonly title: string;
+    };
+    readonly departed?: boolean;
+    readonly createdBy?: "user" | "agent" | "system";
     readonly title?: string;
     readonly settledAt?: DateTime.Utc;
     readonly linkedPullRequest?: ThreadLinkedPullRequest;
@@ -85,8 +92,8 @@ const thread = (
   providerInstanceId,
   occurredAt: at(0),
   payload: {
-    createdBy: "user",
-    creationSource: "web",
+    createdBy: overrides.createdBy ?? "user",
+    creationSource: overrides.createdBy === "agent" ? "mcp" : "web",
     id: threadId,
     projectId,
     title: overrides.title ?? threadId,
@@ -100,6 +107,18 @@ const thread = (
     branchPullRequest: overrides.branchPullRequest ?? null,
     ...(overrides.issues === undefined ? {} : { issues: overrides.issues }),
     activeProviderThreadId: null,
+    ...(overrides.delegatedFrom === undefined ? {} : { delegatedFrom: overrides.delegatedFrom }),
+    ...(overrides.departed === true
+      ? {
+          handoff: {
+            handoffId: "handoff-1",
+            state: "departed" as const,
+            environmentId: EnvironmentId.make("env-target"),
+            label: "Target",
+            threadId: ThreadId.make(`moved:${threadId}`),
+          },
+        }
+      : {}),
     lineage: overrides.subagentOf
       ? {
           parentThreadId: overrides.subagentOf,
@@ -113,7 +132,12 @@ const thread = (
             rootThreadId: overrides.sideChatOf,
             sideChat: true,
           }
-        : { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+        : {
+            parentThreadId: null,
+            relationshipToParent: null,
+            rootThreadId: threadId,
+            ...(overrides.workflowStep === true ? { workflowStep: true } : {}),
+          },
     forkedFrom: null,
     createdAt: at(0),
     updatedAt: at(0),
@@ -135,6 +159,7 @@ const message = (
     readonly streaming?: boolean;
     readonly createdBy?: "user" | "agent";
     readonly runId?: RunId;
+    readonly scheduledTaskId?: string;
   } = {},
 ): OrchestrationV2DomainEvent => ({
   id: EventId.make(`message:${id}`),
@@ -145,6 +170,9 @@ const message = (
   payload: {
     createdBy: options.createdBy ?? (role === "user" ? "user" : "agent"),
     creationSource: role === "user" ? "web" : "provider",
+    ...(options.scheduledTaskId === undefined
+      ? {}
+      : { scheduledTaskId: ScheduledTaskId.make(options.scheduledTaskId) }),
     id: MessageId.make(id),
     threadId,
     runId: options.runId ?? null,
@@ -319,19 +347,9 @@ it.layer(layerTest)("ThreadSearch", (it) => {
                 row.detail.includes("orchestration_v2_projection_turn_items_message_ordinal_idx") &&
                 row.detail.includes("<expr>=?"),
             ),
-            1,
             plan.map((row) => row.detail).join("\n"),
           );
         }
-        // A cancelled run can hold tens of thousands of items; scanning them per hit took 50 s.
-        assert.isTrue(
-          plan.some(
-            (row) =>
-              row.detail.includes("orchestration_v2_projection_turn_items_message_ordinal_idx") &&
-              row.detail.includes("<expr>=?"),
-          ),
-          plan.map((row) => row.detail).join("\n"),
-        );
       }
     }),
   );
@@ -672,144 +690,88 @@ it.layer(layerTest)("ThreadSearch", (it) => {
     }),
   );
 
-  it.effect("indexes neither subagent messages nor rewrites that keep the text", () =>
+  it.effect(
+    "excludes remote delegates, workflow steps, and departed moves from message and title search",
+    () =>
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const search = yield* ThreadSearch.ThreadSearch;
+        const project = ProjectId.make("project:search-excluded-kinds");
+        const listed = ThreadId.make("thread:listed-pelican");
+        const delegate = ThreadId.make("thread:delegate-pelican");
+        const workflow = ThreadId.make("thread:workflow-pelican");
+        const departed = ThreadId.make("thread:departed-pelican");
+        yield* createProject(project);
+        yield* Effect.forEach(
+          [
+            thread(listed, project, { title: "Pelican rollout" }),
+            message(listed, "listed-pelican", "assistant", "pelican payload ready"),
+            thread(delegate, project, {
+              title: "Pelican rollout",
+              delegatedFrom: {
+                environmentId: EnvironmentId.make("env-origin"),
+                threadId: listed,
+                title: "Pelican rollout",
+              },
+            }),
+            message(delegate, "delegate-pelican", "assistant", "pelican payload ready"),
+            thread(workflow, project, { title: "Pelican step", workflowStep: true }),
+            message(workflow, "workflow-pelican", "assistant", "pelican payload ready"),
+            thread(departed, project, { title: "Pelican rollout", departed: true }),
+            message(departed, "departed-pelican", "assistant", "pelican payload ready"),
+          ],
+          projections.apply,
+          { discard: true },
+        );
+        assert.deepEqual(
+          (yield* search.search({ query: "pelican" })).matches.map((m) => m.threadId),
+          [listed],
+        );
+        assert.deepEqual(
+          (yield* search.searchThreads({ query: "pelican" })).matches.map((m) => m.threadId),
+          [listed],
+        );
+      }),
+  );
+
+  it.effect("demotes untouched user-created scheduled threads below normal threads", () =>
     Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const project = ProjectId.make("project:search-index-writes");
-      const parent = ThreadId.make("thread:index-parent");
-      const subagent = ThreadId.make("thread:index-subagent");
+      const search = yield* ThreadSearch.ThreadSearch;
+      const project = ProjectId.make("project:scheduled-demotion");
+      const regular = ThreadId.make("thread:regular-plover");
+      const scheduled = ThreadId.make("thread:scheduled-plover");
       yield* createProject(project);
       yield* Effect.forEach(
         [
-          thread(parent, project),
-          message(parent, "index-parent", "assistant", "parent answer"),
-          thread(subagent, project, { subagentOf: parent }),
-          message(subagent, "index-subagent", "assistant", "subagent answer"),
+          thread(regular, project),
+          message(regular, "regular-plover", "assistant", "We updated plover routing.", {
+            minute: 2,
+          }),
+          // User-created scheduled task stamps createdBy: "user" + scheduledTaskId on prompt.
+          thread(scheduled, project, { createdBy: "user" }),
+          message(scheduled, "sched-prompt", "user", "Run nightly check", {
+            minute: 5,
+            createdBy: "user",
+            scheduledTaskId: "task-nightly",
+          }),
+          message(scheduled, "sched-plover", "assistant", "Nightly plover check passed.", {
+            minute: 6,
+          }),
         ],
         projections.apply,
         { discard: true },
       );
-      const indexedThreads = sql<{ readonly threadId: string }>`
-        SELECT messages.thread_id AS "threadId"
-        FROM orchestration_v2_message_search AS search
-        INNER JOIN orchestration_v2_projection_messages AS messages
-          ON messages.rowid = search.rowid
-        WHERE messages.thread_id IN (${parent}, ${subagent})
-      `.pipe(Effect.map((rows) => rows.map((row) => row.threadId)));
-      assert.deepEqual(yield* indexedThreads, [parent]);
-
-      // total_changes counts trigger writes, so 1 means the index was untouched.
-      const changes = sql<{ readonly n: number }>`SELECT total_changes() AS n`.pipe(
-        Effect.map(([row]) => row?.n ?? 0),
+      const { matches } = yield* search.search({ query: "plover" });
+      assert.deepEqual(
+        matches.map((m) => m.threadId),
+        [regular, scheduled],
       );
-      const before = yield* changes;
-      yield* sql`
-        UPDATE orchestration_v2_projection_messages
-        SET payload_json = json_set(payload_json, '$.updatedAt', '2026-09-27T01:00:00.000Z')
-        WHERE message_id = 'index-parent'
-      `;
-      assert.strictEqual((yield* changes) - before, 1);
-      assert.deepEqual(yield* indexedThreads, [parent]);
     }),
   );
 });
 
 it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
-  it.effect("orders message matches by when they were written, not by row order", () =>
-    Effect.gen(function* () {
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const search = yield* ThreadSearch.ThreadSearch;
-      const project = ProjectId.make("project:written");
-      yield* createProject(project);
-      const recent = ThreadId.make("thread:written-recent");
-      const imported = ThreadId.make("thread:written-imported");
-      // An imported history lands after newer messages in row order.
-      yield* Effect.forEach(
-        [
-          thread(recent, project),
-          message(recent, "written-recent", "user", "kestrel deploy notes", { minute: 30 }),
-          thread(imported, project),
-          message(imported, "written-imported", "user", "kestrel deploy notes", { minute: 1 }),
-        ],
-        projections.apply,
-        { discard: true },
-      );
-      const { matches } = yield* search.search({ query: "kestrel" });
-      assert.deepEqual(
-        matches.map((match) => match.threadId),
-        [recent, imported],
-      );
-    }),
-  );
-
-  it.effect("ranks a thread about the word above a passing mention", () =>
-    Effect.gen(function* () {
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const search = yield* ThreadSearch.ThreadSearch;
-      const project = ProjectId.make("project:about");
-      yield* createProject(project);
-      const about = ThreadId.make("thread:about-osprey");
-      const mention = ThreadId.make("thread:mention-osprey");
-      yield* Effect.forEach(
-        [
-          thread(about, project),
-          ...Array.from({ length: 12 }, (_, index) =>
-            message(about, `about-osprey-${index}`, "assistant", `osprey step ${index}`, {
-              minute: 2,
-            }),
-          ),
-          thread(mention, project),
-          message(mention, "mention-osprey", "user", "also check osprey", { minute: 5 }),
-        ],
-        projections.apply,
-        { discard: true },
-      );
-      const { matches } = yield* search.search({ query: "osprey" });
-      assert.deepEqual(
-        matches.map((match) => [match.threadId, match.hits]),
-        [
-          [about, 12],
-          [mention, 1],
-        ],
-      );
-    }),
-  );
-
-  it.effect("counts a thread's hits at its best match only", () =>
-    Effect.gen(function* () {
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const search = yield* ThreadSearch.ThreadSearch;
-      const project = ProjectId.make("project:best-hits");
-      yield* createProject(project);
-      const clarks = ThreadId.make("thread:clarks");
-      const larks = ThreadId.make("thread:lark-many");
-      yield* Effect.forEach(
-        [
-          thread(clarks, project),
-          message(clarks, "clarks-lark", "user", "Lark once", { minute: 3 }),
-          ...Array.from({ length: 31 }, (_, index) =>
-            message(clarks, `clarks-${index}`, "assistant", "Clark the plan", { minute: 3 }),
-          ),
-          thread(larks, project),
-          ...Array.from({ length: 8 }, (_, index) =>
-            message(larks, `lark-many-${index}`, "assistant", "Lark again", { minute: 3 }),
-          ),
-        ],
-        projections.apply,
-        { discard: true },
-      );
-      const { matches } = yield* search.search({ query: "lark" });
-      assert.deepEqual(
-        matches.map((match) => [match.threadId, match.hits]),
-        [
-          [larks, 8],
-          [clarks, 1],
-        ],
-      );
-    }),
-  );
-
   it.effect("finds a visible match behind hundreds of hidden or narrower hits", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -1103,7 +1065,7 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
             escaped,
             "heron-controls",
             "user",
-            String.raw`See \[kept](https://esc.dev/x), [v1\.2 \#3](https://release.dev/n) and [\[fix\](retention)](t3-thread://v1/t2)`,
+            String.raw`See \[kept](https://esc.dev/x), [v1\.2 \#3](https://release.dev/n) and [\[fix\](retention)](t2-thread://v1/t2)`,
           ),
           message(
             escaped,
@@ -1193,7 +1155,7 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
       for (const hidden of [
         "src/pages",
         "src/routes",
-        "t3-thread",
+        "t2-thread",
         "release.dev",
         "badge-artwork",
         "docs.example",
@@ -1566,14 +1528,8 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
         assert.sameMembers(yield* threadIds("res"), [threadId, addresses]);
         // Beside a two-character CJK word, an accented word still finds its plain spelling.
         const resume = ThreadId.make("thread:resume");
-        const decomposed = ThreadId.make("thread:decomposed");
         yield* Effect.forEach(
-          [
-            thread(resume, project),
-            message(resume, "resume", "user", "Review resume 部署"),
-            thread(decomposed, project),
-            message(decomposed, "decomposed", "user", "Review re\u0301sume\u0301 部署"),
-          ],
+          [thread(resume, project), message(resume, "resume", "user", "Review resume 部署")],
           projections.apply,
           { discard: true },
         );

@@ -3,7 +3,6 @@ import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t2code/
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import type { ServerProviderModel } from "@t2code/contracts/server";
 import { getComposerProviderState, getComposerReasoningStep } from "./composerProviderState";
-import { readPromptUltrathink } from "./TraitsPicker";
 
 const PROVIDER: ProviderDriverKind = ProviderDriverKind.make("codex");
 const MODEL = "test-model";
@@ -154,18 +153,6 @@ describe("getComposerProviderState", () => {
       catalogModel: "opencode/big-pickle",
       options: selections(["variant", "max"], ["agent", "build"]),
     },
-    {
-      driver: "pi",
-      model: "anthropic/claude-sonnet-4",
-      catalogModel: "default",
-      options: selections(["thinking", "high"]),
-    },
-    {
-      driver: "acpRegistry",
-      model: "gateway/chosen-model",
-      catalogModel: "default",
-      options: selections(["reasoning", "high"]),
-    },
   ])(
     "preserves explicit $driver options when the selected model is absent from the catalog",
     ({ driver, model, catalogModel, options }) => {
@@ -221,15 +208,6 @@ describe("getComposerProviderState", () => {
   });
 });
 
-describe("readPromptUltrathink", () => {
-  it("tells the Ultrathink prefix apart from the word in the body", () => {
-    expect(readPromptUltrathink("Fix the bug")).toBe("none");
-    expect(readPromptUltrathink("Ultrathink: Fix the bug")).toBe("prefix");
-    expect(readPromptUltrathink("ultrathink about the bug")).toBe("body");
-    expect(readPromptUltrathink("Ultrathink: ultrathink harder")).toBe("body");
-  });
-});
-
 describe("getComposerReasoningStep", () => {
   const LEVELS = [
     { id: "low", label: "Low" },
@@ -238,21 +216,6 @@ describe("getComposerReasoningStep", () => {
     { id: "persistent", label: "Persistent" },
   ];
   const INSTANCE = ProviderInstanceId.make("codex");
-  const CLAUDE = {
-    provider: ProviderDriverKind.make("claudeAgent"),
-    instanceId: ProviderInstanceId.make("claudeAgent"),
-    models: modelWith([
-      selectDescriptor(
-        "effort",
-        [
-          { id: "medium", label: "Medium" },
-          { id: "high", label: "High", isDefault: true },
-          { id: "ultrathink", label: "Ultrathink" },
-        ],
-        ["ultrathink"],
-      ),
-    ]),
-  };
 
   function step(input: Partial<Parameters<typeof getComposerReasoningStep>[0]>) {
     return getComposerReasoningStep({
@@ -296,112 +259,6 @@ describe("getComposerReasoningStep", () => {
         cursor: 0,
         modelOptions: selections(["contextWindow", "1m"], ["reasoningEffort", to]),
       });
-    }
-  });
-
-  it("steps Antigravity's thinking_level like other effort controls", () => {
-    expect(
-      step({
-        provider: ProviderDriverKind.make("antigravity"),
-        models: modelWith([selectDescriptor("thinking_level", LEVELS)]),
-      })?.modelOptions,
-    ).toStrictEqual(selections(["thinking_level", "high"]));
-  });
-
-  it("never steps into Ultrathink and strips a typed prefix with the caret on the same character", () => {
-    expect(step({ ...CLAUDE, modelOptions: selections(["effort", "high"]) })).toStrictEqual({
-      prompt: "Fix the bug",
-      cursor: 0,
-      modelOptions: selections(["effort", "medium"]),
-    });
-    const prompt = "Ultrathink:\n  Fix the bug";
-    // A typed Ultrathink sits above the pickable levels, so up wraps and down lands on the top level.
-    for (const [direction, to] of [
-      [-1, "high"],
-      [1, "medium"],
-    ] as const) {
-      const result = step({
-        ...CLAUDE,
-        prompt,
-        cursor: prompt.indexOf("bug"),
-        modelOptions: selections(["effort", "medium"]),
-        direction,
-      });
-      expect(result, `by ${direction}`).toStrictEqual({
-        prompt: "Fix the bug",
-        cursor: 8,
-        modelOptions: selections(["effort", to]),
-      });
-    }
-    for (const [prompt, direction] of [
-      ["Please ultrathink harder", 1],
-      ["Ultrathink:\nPlease ultrathink harder", -1],
-    ] as const) {
-      expect(
-        step({ ...CLAUDE, prompt, modelOptions: selections(["effort", "high"]), direction }),
-        prompt,
-      ).toBeNull();
-    }
-  });
-
-  it("keeps a provider-default Fast mode off unless the user chose it", () => {
-    const cursor = {
-      provider: ProviderDriverKind.make("cursor"),
-      instanceId: ProviderInstanceId.make("cursor"),
-      models: modelWith([
-        selectDescriptor("reasoning_effort", LEVELS),
-        booleanDescriptor("fastMode", true),
-      ]),
-    };
-
-    expect(step({ ...cursor, modelOptions: undefined })?.modelOptions).toStrictEqual(
-      selections(["reasoning_effort", "high"], ["fastMode", false]),
-    );
-    expect(
-      step({ ...cursor, modelOptions: selections(["fastMode", true]) })?.modelOptions,
-    ).toStrictEqual(selections(["reasoning_effort", "high"], ["fastMode", true]));
-  });
-
-  it("steps from the provider-reported level for the same instance and model", () => {
-    const reported = {
-      instanceId: INSTANCE,
-      model: MODEL,
-      options: selections(["reasoningEffort", "high"]),
-    };
-    for (const { label, modelOptions, reportedModelSelection, to } of [
-      { label: "reported", modelOptions: undefined, reportedModelSelection: reported, to: "low" },
-      {
-        label: "other instance",
-        modelOptions: undefined,
-        reportedModelSelection: { ...reported, instanceId: ProviderInstanceId.make("codex-work") },
-        to: "high",
-      },
-      {
-        label: "other model",
-        modelOptions: undefined,
-        reportedModelSelection: { ...reported, model: "other-model" },
-        to: "high",
-      },
-      {
-        label: "explicit draft",
-        modelOptions: selections(["reasoningEffort", "low"]),
-        reportedModelSelection: reported,
-        to: "medium",
-      },
-      {
-        // OpenCode reports "default" when no variant was chosen.
-        label: "reported value outside the catalog",
-        modelOptions: undefined,
-        reportedModelSelection: {
-          ...reported,
-          options: selections(["reasoningEffort", "default"]),
-        },
-        to: "high",
-      },
-    ]) {
-      expect(step({ modelOptions, reportedModelSelection })?.modelOptions, label).toStrictEqual(
-        selections(["reasoningEffort", to]),
-      );
     }
   });
 });

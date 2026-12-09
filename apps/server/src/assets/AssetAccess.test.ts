@@ -2,44 +2,33 @@
 import * as SpacesService from "../spaces/SpacesService.ts";
 import * as Settings from "../serverSettings.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import { EnvironmentId } from "@t2code/contracts";
+import { AssetAccessError, AssetCreateUrlInput, AssetCreateUrlResult, AssetPreviewTypeValidationError, EnvironmentId, SOURCE_CONTROL_MEDIA_ASSET, ThreadId, TurnItemId } from "@t2code/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import { AssetAccessError, AssetCreateUrlInput, AssetCreateUrlResult, AssetPreviewTypeValidationError, SOURCE_CONTROL_MEDIA_ASSET } from "@t2code/contracts/assets";
 import { CommandId, EventId, ProjectId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import * as NodeFSP from "node:fs/promises";
-import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
-import { PROJECT_FAVICON_FALLBACK_MARKER } from "@t2code/shared/projectFavicon";
-import { MCP_APP_MAX_HTML_BYTES } from "@t2code/shared/mcpApp";
-import { describe, expect, it } from "@effect/vitest";
-import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
-import * as Path from "effect/Path";
-import * as PlatformError from "effect/PlatformError";
-import * as Schema from "effect/Schema";
-import * as TestClock from "effect/testing/TestClock";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
-import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";
+import * as AssetSigner from "../assets/AssetSigner.ts";
+import * as WorkspacePreviewRevisions from "../assets/WorkspacePreviewRevisions.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
-import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
-import * as EventSink from "../orchestration-v2/EventSink.ts";
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
-import * as T2ProjectFileLoader from "../project/T2ProjectFileLoader.ts";
-import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { assetFileResponse, layerAssetRoute } from "../http.ts";
+import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
+import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+
+import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+import { layerAssetRoute } from "../http.ts";
 import { ASSET_ROUTE_PREFIX, issueAssetUrl, readMcpAppHtml, resolveAsset } from "./AssetAccess.ts";
-import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
-import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { sourceControlMediaResponse } from "./sourceControlMediaResponse.ts";
+import { describe, expect, it } from "@effect/vitest";
+import { MCP_APP_MAX_HTML_BYTES } from "@t2code/shared/mcpApp";
+import { PROJECT_FAVICON_FALLBACK_MARKER } from "@t2code/shared/projectFavicon";
 import { symlinksSupported } from "@t2code/shared/testing/symlinks";
 import * as FeatureFlags from "@t2code/shared/FeatureFlags";
 import * as SourceControlRateLimit from "@t2code/source-control-core/server/SourceControlRateLimit";
@@ -49,10 +38,37 @@ import { fakeSourceControlDriverInstance } from "@t2code/source-control-testing/
 import * as TestSourceControlHost from "@t2code/source-control-testing/TestSourceControlHost";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HttpClient from "effect/http/HttpClient";
+import * as PlatformError from "effect/PlatformError";
+import { HttpClient, HttpClientRequest, HttpClientResponse, HttpRouter, HttpServerResponse } from "effect/http";
+import { ChildProcessSpawner } from "effect/process";
+import { TestClock } from "effect/testing";
+import { vi } from "vite-plus/test";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
-import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
-import { sourceControlMediaResponse } from "./sourceControlMediaResponse.ts";
+
+import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
+import * as FeatureFlags from "@t2code/shared/FeatureFlags";
 import * as HostProcess from "@t2code/shared/HostProcess";
+import * as SourceControlRateLimit from "@t2code/source-control-core/server/SourceControlRateLimit";
+import * as TestSourceControlHost from "@t2code/source-control-testing/TestSourceControlHost";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+
+import * as GitHubDriver from "@t2code/source-control-github/server/driver";
+import * as TanStackSourceDriver from "@t2code/source-control-tanstack-source/server/driver";
+import * as T2ProjectFileLoader from "../project/T2ProjectFileLoader.ts";
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof NodeFSP>();
+  return { ...actual, open: vi.fn(actual.open), realpath: vi.fn(actual.realpath) };
+});
 
 const decodeCreateUrlInput = Schema.decodeEffect(AssetCreateUrlInput);
 const decodeCreateUrlResult = Schema.decodeEffect(AssetCreateUrlResult);
@@ -130,74 +146,6 @@ const gitHubMediaDriver = (respond: (url: string) => Response) =>
     ]),
   );
 
-const codexInstanceId = ProviderInstanceId.make("codex");
-const stubCodexAdapter = {
-  instanceId: codexInstanceId,
-  driver: ProviderDriverKind.make("codex"),
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
-  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
-  openSession: () => Effect.die("No provider process needed for asset access tests"),
-} satisfies ProviderAdapter.ProviderAdapter["Service"];
-
-const layerOrchestrator = Layer.effectDiscard(
-  Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    yield* orchestrator.dispatch({
-      type: "thread.create",
-      commandId: CommandId.make("asset-access:create-thread"),
-      threadId: screenshotItem.threadId,
-      projectId: ProjectId.make("project:asset-access"),
-      title: "Asset Access",
-      modelSelection: { instanceId: codexInstanceId, model: "gpt-5.1-codex" },
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: null,
-      createdBy: "user",
-      creationSource: "web",
-    });
-    const eventSink = yield* EventSink.EventSinkV2;
-    yield* eventSink.write({
-      events: [
-        {
-          id: EventId.make("event:tool-screenshot"),
-          type: "turn-item.updated",
-          threadId: screenshotItem.threadId,
-          driver: ProviderDriverKind.make("codex"),
-          providerInstanceId: codexInstanceId,
-          occurredAt: screenshotItem.startedAt,
-          payload: screenshotItem,
-        },
-        {
-          id: EventId.make("event:tool-screenshot-oversized"),
-          type: "turn-item.updated",
-          threadId: oversizedScreenshotItem.threadId,
-          driver: ProviderDriverKind.make("codex"),
-          providerInstanceId: codexInstanceId,
-          occurredAt: oversizedScreenshotItem.startedAt,
-          payload: oversizedScreenshotItem,
-        },
-      ],
-    });
-  }),
-).pipe(
-  Layer.provideMerge(
-    ProviderReplayHarness.layerWithRegistry(
-      { name: "asset-access" },
-      ProviderAdapterRegistry.layerFromAdapters([stubCodexAdapter]),
-      { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false },
-    ),
-  ),
-  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-);
-
-const layerNoRepositoryIdentities = Layer.succeed(
-  RepositoryIdentityResolver.RepositoryIdentityResolver,
-  RepositoryIdentityResolver.RepositoryIdentityResolver.of({
-    resolve: () => Effect.succeed(null),
-  }),
-);
-
 const layerTest = Layer.mergeAll(
   Layer.unwrap(
     Effect.gen(function* () {
@@ -213,10 +161,18 @@ const layerTest = Layer.mergeAll(
       }),
     ),
   ),
-  TestClock.layer(),
   NodeHttpPlatform.layer,
   gitHubMediaDriver(() => new Response(null, { status: 404 })),
-  layerNoRepositoryIdentities,
+  Layer.mock(Orchestrator.OrchestratorV2)({
+    getTurnItem: ({ itemId }) =>
+      Effect.succeed(
+        itemId === screenshotItem.id
+          ? screenshotItem
+          : itemId === oversizedScreenshotItem.id
+            ? oversizedScreenshotItem
+            : null,
+      ),
+  }),
   layerConfig,
   WorkspacePaths.layer,
   ProjectFaviconResolver.layer.pipe(
@@ -230,7 +186,7 @@ const layerTest = Layer.mergeAll(
   WorkspacePreviewRevisions.layer,
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
-it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) => {
+describe("AssetAccess", () => {
   describe("readMcpAppHtml", () => {
     it.effect("rejects snapshots one byte past the limit and much larger files", () =>
       Effect.gen(function* () {
@@ -869,10 +825,8 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t2-media-revision-" });
       const filePath = path.join(root, "recording.mp4");
-      const firstTime = DateTime.toDateUtc(DateTime.makeUnsafe(1_000_000));
-      const secondTime = DateTime.toDateUtc(DateTime.makeUnsafe(2_000_000));
       yield* fs.writeFileString(filePath, "original");
-      yield* fs.utimes(filePath, firstTime, firstTime);
+      yield* Effect.promise(() => NodeFSP.utimes(filePath, 1_000, 1_000));
       const input = {
         resource: {
           _tag: "media-file" as const,
@@ -889,13 +843,13 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       expect(renewed.fileRevision).toBe(original.fileRevision);
 
       yield* fs.writeFileString(filePath, "modified");
-      yield* fs.utimes(filePath, secondTime, secondTime);
+      yield* Effect.promise(() => NodeFSP.utimes(filePath, 2_000, 2_000));
       const edited = yield* issueAssetUrl(input);
       expect(edited.fileRevision).not.toBe(original.fileRevision);
 
       const replacement = path.join(root, "replacement.mp4");
       yield* fs.writeFileString(replacement, "modified");
-      yield* fs.utimes(replacement, secondTime, secondTime);
+      yield* Effect.promise(() => NodeFSP.utimes(replacement, 2_000, 2_000));
       yield* fs.rename(replacement, filePath);
       const replaced = yield* issueAssetUrl(input);
       expect(replaced.fileRevision).not.toBe(edited.fileRevision);
@@ -1156,12 +1110,13 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       // Coarse kernel clocks can stamp two quick same-size writes alike, so each edit gets its own mtime.
       let editedAt = 1_000;
       const write = (name: string, text: string) =>
-        Effect.gen(function* () {
-          const target = path.join(pages, name);
-          const timestamp = DateTime.toDateUtc(DateTime.makeUnsafe(++editedAt * 1_000));
-          yield* fileSystem.writeFileString(target, text);
-          yield* fileSystem.utimes(target, timestamp, timestamp);
-        });
+        fileSystem
+          .writeFileString(path.join(pages, name), text)
+          .pipe(
+            Effect.andThen(
+              Effect.promise(() => NodeFSP.utimes(path.join(pages, name), ++editedAt, editedAt)),
+            ),
+          );
       yield* write("a.html", '<link rel="stylesheet" href="a.css"><script src="late.js"></script>');
       yield* write("a.css", "body { color: red; }");
       yield* write("b.html", "<h1>b</h1>");
@@ -1279,7 +1234,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-asset-deep-" });
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t2-asset-deep-" });
       const directory = path.join(root, ...Array.from({ length: 16 }, () => "d".repeat(200)));
       yield* fileSystem.makeDirectory(directory, { recursive: true });
       const filePath = path.join(directory, "diagram.png");
@@ -1606,22 +1561,21 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       BuiltInDrivers.fromInstances([instance]),
     );
     // Clients that predate `repository` get the checkout's.
-    const layerIdentities = Layer.succeed(
-      RepositoryIdentityResolver.RepositoryIdentityResolver,
-      RepositoryIdentityResolver.RepositoryIdentityResolver.of({
-        resolve: () =>
-          Effect.succeed({
-            canonicalKey: "github.com/owner/repo",
-            locator: { source: "git-remote", remoteName: "origin", remoteUrl: "" },
-            provider: media.definition.kind,
-            owner: "owner",
-            name: "repo",
-          }),
-      }),
-    );
+    const layerIdentities = Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
+      resolve: () =>
+        Effect.succeed({
+          canonicalKey: "github.com/owner/repo",
+          locator: { source: "git-remote", remoteName: "origin", remoteUrl: "" },
+          provider: media.definition.kind,
+          owner: "owner",
+          name: "repo",
+        }),
+    });
     return Effect.gen(function* () {
+      const decodeAssetCreateUrlInput = Schema.decodeEffect(AssetCreateUrlInput);
+
       // Every client and server release spells the resource this way on the wire.
-      const { resource } = yield* decodeCreateUrlInput({
+      const { resource } = yield* decodeAssetCreateUrlInput({
         resource: { _tag: "github-media", cwd: "/repo", url },
       });
       const issued = yield* issueAssetUrl({ resource });

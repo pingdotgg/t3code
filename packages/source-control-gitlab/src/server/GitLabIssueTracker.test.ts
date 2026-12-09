@@ -446,35 +446,6 @@ describe("GitLabIssueTracker", () => {
     }),
   );
 
-  it.effect("removes the viewer's own award by id, paging until it is found", () =>
-    Effect.gen(function* () {
-      const calls: string[] = [];
-      const api = yield* tracker((args) => {
-        const path = args[1]!;
-        calls.push(args.includes("DELETE") ? `DELETE ${path}` : path);
-        if (path === "user") return encode({ username: "julius" });
-        if (path.endsWith("page=1")) {
-          return encode([{ id: 1, name: "thumbsup", user: { username: "theo" } }]);
-        }
-        if (path.endsWith("page=2") && path.includes("/notes/7/")) {
-          return encode([{ id: 9, name: "thumbsup", user: { username: "julius" } }]);
-        }
-        return "[]";
-      });
-      const target = { cwd: "/w", host: "gitlab.com", scope: "acme/web", key: "42" };
-      yield* api.setReaction!({ ...target, subjectId: "7", content: "thumbs-up", reacted: false });
-      expect(calls.at(-1)).toBe("DELETE projects/acme%2Fweb/issues/42/notes/7/award_emoji/9");
-      // Nothing to delete is success, with no DELETE sent.
-      calls.length = 0;
-      yield* api.setReaction!({ ...target, content: "thumbs-up", reacted: false });
-      expect(calls).toEqual([
-        "user",
-        "projects/acme%2Fweb/issues/42/award_emoji?per_page=100&page=1",
-        "projects/acme%2Fweb/issues/42/award_emoji?per_page=100&page=2",
-      ]);
-    }),
-  );
-
   it.effect("writes a kept assignee by the id its username resolves to", () =>
     Effect.gen(function* () {
       const calls: string[] = [];
@@ -514,21 +485,6 @@ describe("GitLabIssueTracker", () => {
         ["projects/acme%2Fweb/issues/42", { state_event: "close" }],
         ["projects/acme%2Fweb/issues/42", { state_event: "reopen" }],
       ]);
-    }),
-  );
-
-  it.effect("refuses a key that names no GitLab issue without a request", () =>
-    Effect.gen(function* () {
-      let requests = 0;
-      const api = yield* tracker(() => {
-        requests += 1;
-        return "{}";
-      });
-      const error = yield* Effect.flip(
-        api.getIssue({ cwd: "/w", host: "gitlab.com", scope: "acme/web", key: "ENG-42" }),
-      );
-      expect(error.reason).toBe("not-found");
-      expect(requests).toBe(0);
     }),
   );
 });

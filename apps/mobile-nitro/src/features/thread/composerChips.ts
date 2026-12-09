@@ -1,4 +1,4 @@
-import { collectComposerModelMentions } from "@t2code/client-runtime/composer-model-mentions";
+import { collectComposerModelMentions, type ComposerModelMentionOccurrence } from "@t2code/client-runtime/composer-model-mentions";
 import { pastedSecretReferenceFiles } from "@t2code/client-runtime/secret-request";
 import { formatAttachmentSize } from "@t2code/client-runtime/state/attachments";
 import type { ComposerContextRecord } from "@t2code/contracts/composerContext";
@@ -141,6 +141,8 @@ export interface ComposerChipInputs {
   readonly theme: Theme;
   /** The previous result's inline tokens, so a chip keeps while backspace removes its space. */
   readonly previous: ReadonlyArray<ComposerInlineToken>;
+  /** The previous result's model mentions, kept the same way. */
+  readonly previousModels: ReadonlyArray<ComposerModelMentionOccurrence>;
   readonly resolve?: MessageResolver;
   readonly locale?: string;
 }
@@ -152,6 +154,7 @@ export interface ComposerChipInputs {
 export function composerChips(input: ComposerChipInputs): {
   readonly chips: ReadonlyArray<ComposerChip>;
   readonly inlineTokens: ReadonlyArray<ComposerInlineToken>;
+  readonly models: ReadonlyArray<ComposerModelMentionOccurrence>;
 } {
   const { text, theme } = input;
   // Parsing for formulas costs a Markdown pass; only `$` can open one.
@@ -249,5 +252,5 @@ export function composerChips(input: ComposerChipInputs): {
     ),
     ...secrets.map((secret) => chip(secret, secret.name, PRESENTATIONS.secret)),
   ].sort((left, right) => left.start - right.start);
-  return { chips, inlineTokens };
+  return { chips, inlineTokens, models };
 }

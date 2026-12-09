@@ -8,7 +8,7 @@ import { BearerConnectionProfile } from "./connection/catalog.ts";
 import { BearerConnectionTarget, RelayConnectionTarget } from "./connection/model.ts";
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
 import type { RelayDiscoveredEnvironment } from "./relay/discovery.ts";
-import { ANOTHER_ADDRESS, linkableMachines, linkedEnvironmentName, linkedEnvironmentNames, linkPairing, linkRequestAnswerInput, linkRequestFailureMessage, linkRequestTarget, linkRequestTargetName, staleLinkChoices } from "./linkRequest.ts";
+import { ANOTHER_ADDRESS, linkableMachines, linkedEnvironmentName, linkPairing, linkRequestAnswerInput, linkRequestFailureMessage, linkRequestTarget, linkRequestTargetName, staleLinkChoices } from "./linkRequest.ts";
 
 const item = {
   id: TurnItemId.make("turn-item:link-request:1"),
@@ -204,7 +204,7 @@ describe("linkableMachines", () => {
     ]);
   });
 
-  it("reaches a machine saved only over T3 Connect at its Connect address", () => {
+  it("reaches a machine saved only over T2 Connect at its Connect address", () => {
     const here = presentation("environment-here", "Here", { saved: ["http://localhost:3773"] });
     const box = presentation("environment-box", "Box");
     const [listed] = linkableMachines({
@@ -225,7 +225,7 @@ describe("linkableMachines", () => {
     ).toEqual([]);
   });
 
-  it("offers machines only on T3 Connect after the saved ones, at their Connect address", () => {
+  it("offers machines only on T2 Connect after the saved ones, at their Connect address", () => {
     const here = presentation("environment-here", "Here", { saved: ["http://localhost:3773"] });
     const vps = presentation("environment-vps", "VPS", { saved: ["https://vps.ts.net"] });
     const listed = linkableMachines({
@@ -367,7 +367,7 @@ describe("linkRequestTarget", () => {
     connectOnly: false,
     linked: false,
     saved: null,
-    urls: ["http://10.0.0.2:3773", "https://box.t3connect.example/"],
+    urls: ["http://10.0.0.2:3772", "https://box.t3connect.example/"],
   } as const;
 
   it("takes a machine from an address the agent gave only where this app already reaches it", () => {

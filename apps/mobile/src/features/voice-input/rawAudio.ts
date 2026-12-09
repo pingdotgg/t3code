@@ -1,23 +1,11 @@
-import {
-  clampFileAttachmentUploadBytes,
-  fileAttachmentTooLargeMessage,
-} from "@t3tools/client-runtime/state/attachments";
-import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
-import {
-  encodeSpeechWav,
-  m4aRecordingName,
-  type SelectableAudioModel,
-} from "@t3tools/shared/speech";
-import { translatableMessage } from "@t3tools/client-runtime/errors";
-import { getMessages, msg } from "gt-react-native";
+import { clampFileAttachmentUploadBytes, fileAttachmentTooLargeMessage } from "@t2code/client-runtime/state/attachments";
+import { VoiceTranscriptionError } from "@t2code/client-runtime/voice-input";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t2code/contracts/chatAttachment";
+import { encodeSpeechWav, m4aRecordingName, type SelectableAudioModel } from "@t2code/shared/speech";
+import { msg } from "gt-react-native";
 
-import {
-  isComposerFileValidationError,
-  createComposerFileAttachment,
-  createGeneratedComposerAttachment,
-  removePersistedComposerAttachmentFile,
-} from "../../lib/composerImages";
+import { isComposerFileValidationError, createComposerFileAttachment, createGeneratedComposerAttachment, removePersistedComposerAttachmentFile } from "../../lib/composerImages";
+import { m } from "../../i18n/messages";
 import { startComposerDraftOperation } from "../../state/composerDraftOperations";
 import { appendComposerDraftAttachments } from "../../state/use-composer-drafts";
 import { decodeRecording } from "./voiceDestination";
@@ -31,7 +19,7 @@ export async function attachVoiceRecording(input: {
   readonly durationMillis: number | undefined;
   readonly signal: AbortSignal;
   readonly maxBytes: number;
-  readonly readExistingCount: () => number | null;
+  readonly existingCount: number;
 }) {
   const operation = startComposerDraftOperation(input.draftKey);
   const cancelled = () => input.signal.aborted || operation.signal.aborted;
@@ -58,15 +46,15 @@ export async function attachVoiceRecording(input: {
     const existingCount = input.readExistingCount();
     if (cancelled() || existingCount === null) {
       await removePersistedComposerAttachmentFile(attachment.fileUri);
-      return "cancelled" as const;
+      return;
     }
     const rejected = appendComposerDraftAttachments(input.draftKey, [attachment], {
-      maxAttachments: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - existingCount,
+      maxAttachments: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - input.existingCount,
     });
     if (rejected) {
       throw new VoiceTranscriptionError({
         code: "transcription-failed",
-        ...translatableMessage(
+        message: m(
           msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments per message.`,
         ),
       });

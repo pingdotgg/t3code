@@ -81,7 +81,7 @@ export default function PreviewImageContent(props: {
     if (event.type === "gesturechange") changeZoom(next / gestureScale.current);
     gestureScale.current = next;
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- React wheel listeners are passive and React has no gesture events, so only native listeners can stop a pinch from zooming the page.
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- React wheel listeners are passive and React has no gesture events, so only native listeners can stop a pinch from zooming the page.
   useEffect(() => {
     if (error) return;
     const node = ref.current;

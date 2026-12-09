@@ -1,4 +1,4 @@
-import { changeThreadSwipe, hasDefaultThreadSwipes, DEFAULT_THREAD_SWIPES, THREAD_SWIPE_ACTIONS } from "@t3tools/client-runtime/state/thread-list";
+import { changeThreadSwipe, hasDefaultThreadSwipes, DEFAULT_THREAD_SWIPES, THREAD_SWIPE_ACTIONS } from "@t2code/client-runtime/state/thread-list";
 import { Menu } from "../../components/ui/Menu";
 import { SettingsRow } from "./components/SettingsRow";
 import { useAtomValue } from "@effect/atom-react";

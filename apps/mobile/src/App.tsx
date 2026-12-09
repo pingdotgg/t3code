@@ -244,7 +244,7 @@ function ConnectLaunch() {
   const decided = useRef(false);
   const { colorScheme } = useControlTheme();
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Choose the first route once, even when account restoration outlasts the native splash.
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- Choose the first route once, even when account restoration outlasts the native splash.
   useLayoutEffect(() => {
     if (decided.current || pending) return;
     decided.current = true;

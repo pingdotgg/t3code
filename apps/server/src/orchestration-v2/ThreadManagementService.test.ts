@@ -6,6 +6,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/provid
 import * as IdAllocator from "@t2code/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import { AgentScope } from "@t2code/shared/AgentScope";
+import { EventId, NodeId } from "@t2code/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -16,9 +17,11 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
 
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
+import * as CommandOutputHub from "./CommandOutputHub.ts";
 import { ThreadWorktreeRestore, WorktreeRecreateError } from "../workspace/restoreMissingWorktree.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";

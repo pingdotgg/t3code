@@ -1,13 +1,6 @@
-import type {
-  ProviderSessionId,
-  ProviderThreadId,
-  ProviderTurnId,
-  RunAttemptId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderSessionId, ProviderThreadId, ProviderTurnId, RunAttemptId, RunId, ThreadId } from "@t2code/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@t2code/contracts/orchestrationV2";
+import type * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -21,13 +14,7 @@ import * as Stream from "effect/Stream";
 
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import {
-  invalidatesBackgroundCompaction,
-  shouldPrepareBackgroundCompaction,
-  type BackgroundCompactionSource,
-  type BackgroundCompactionStart,
-  type PreparedBackgroundCompaction,
-} from "./BackgroundCompaction.ts";
+import { invalidatesBackgroundCompaction, shouldPrepareBackgroundCompaction, type BackgroundCompactionSource, type BackgroundCompactionStart, type PreparedBackgroundCompaction } from "./BackgroundCompaction.ts";
 import type { OrchestratorV2Shape } from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -92,7 +79,7 @@ export class BackgroundCompactions extends Context.Service<
       predicate: (source: BackgroundCompactionSource | BackgroundCompactionStart) => boolean,
     ) => Effect.Effect<ReadonlyArray<Entry>>;
   }
->()("t3/orchestration-v2/BackgroundCompactionService/BackgroundCompactions") {}
+>()("t2/orchestration-v2/BackgroundCompactionService/BackgroundCompactions") {}
 
 const sourceOf = (entry: Entry): BackgroundCompactionSource | BackgroundCompactionStart =>
   entry.state === "starting" || entry.state === "preparing" ? entry.source : entry;

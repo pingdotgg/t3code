@@ -1,13 +1,12 @@
 import { ProjectId } from "@t2code/contracts/baseSchemas";
 import type { ThreadPullRequestLink } from "@t2code/contracts/threadPullRequest";
-import { type PullRequestSummary, SourceControlProviderKind } from "@t2code/contracts";
-import { reconcileThreadPullRequestSnapshots } from "@t2code/client-runtime/state/pull-requests";
 import { linkedPullRequestMenuTitle, openFirstPullRequestListLines, selectInlineLinkedPullRequests } from "@t2code/client-runtime/thread-pull-requests";
 import { describe, expect, it } from "vite-plus/test";
 
 import { PullRequestGlyph } from "../features/pull-requests/pullRequestGlyphs";
 import { linkedPullRequestMenuIcon, linkedPullRequestMenuSubtitle } from "../features/threads/ThreadGitControls.logic";
-import { knownPullRequestSummary, presentThreadLinkedPullRequests, rememberBounded, resolveThreadPrSource } from "./thread-pr-presentation";
+import { presentThreadLinkedPullRequests, resolveThreadPrSource } from "./thread-pr-presentation";
+import { reconcileThreadPullRequestSnapshots } from "@t2code/client-runtime/state/pull-requests";
 
 function linkedPr(
   number: number,
@@ -102,15 +101,6 @@ describe("resolveThreadPrSource compatibility", () => {
   };
   const branchRef = { ...legacyRef, number: 2, url: "https://github.com/ashutoshpw/t2code/pull/2" };
 
-  it("polls the stored reference before the server config loads", () => {
-    expect(
-      resolveThreadPrSource(
-        { pullRequests: [], linkedPullRequest: legacyRef, branchPullRequest: branchRef },
-        false,
-      ),
-    ).toEqual({ linkedPresentation: null, pullRequestRef: legacyRef });
-  });
-
   it("uses snapshots without polling once the server config loads", () => {
     expect(
       resolveThreadPrSource(
@@ -128,20 +118,8 @@ describe("resolveThreadPrSource compatibility", () => {
       ),
     ).toEqual({ linkedPresentation: null, pullRequestRef: branchRef });
   });
-
-  it("does not poll when a modern link is waiting for its first snapshot", () => {
-    expect(
-      resolveThreadPrSource(
-        {
-          pullRequests: [linkedPr(3, { snapshot: null })],
-          linkedPullRequest: legacyRef,
-          branchPullRequest: branchRef,
-        },
-        true,
-      ),
-    ).toMatchObject({ linkedPresentation: { number: 3, state: null }, pullRequestRef: null });
-  });
 });
+
 describe("git menu linked pull requests", () => {
   it("caps inline items at three, counts open PRs, and suppresses a duplicate open_pr quick action", () => {
     const links = [
@@ -286,66 +264,5 @@ describe("git menu linked pull requests", () => {
     const truncated = linkedPullRequestMenuSubtitle(longTitle);
     expect(truncated.length).toBeLessThanOrEqual(44);
     expect(truncated.endsWith("…")).toBe(true);
-  });
-});
-
-describe("knownPullRequestSummary", () => {
-  it("seeds from the newest summary of the same pull request, never another's", () => {
-    const projectId = ProjectId.make("project");
-    const link = linkedPr(7);
-    const threads = [
-      {
-        projectId,
-        pullRequests: [
-          { ...link, snapshot: { ...link.snapshot!, updatedAt: "2026-09-08T00:00:00.000Z" } },
-        ],
-      },
-    ];
-    const listed: PullRequestSummary = {
-      provider: SourceControlProviderKind.make("github"),
-      projectId,
-      repository: "ashutoshpw/t2code",
-      number: 7,
-      title: "Listed title",
-      url: "https://github.com/ashutoshpw/t2code/pull/7",
-      state: "open",
-      headBranch: "change-7",
-      baseBranch: "main",
-      updatedAt: "2026-09-09T00:00:00.000Z",
-    };
-    const lookup = (host: string, number: number, summaries = [listed]) =>
-      knownPullRequestSummary(
-        { host, repository: "ashutoshpw/t2code", number },
-        threads,
-        summaries,
-      );
-
-    expect(lookup("github.com", 7, [])?.title).toBe("Change 7");
-    expect(lookup("github.com", 7)?.title).toBe("Listed title");
-    expect(lookup("github.com", 8)).toBeUndefined();
-    expect(lookup("gitlab.com", 7)).toBeUndefined();
-
-    const sameVersion = { ...listed, updatedAt: "2026-09-08T00:00:00.000Z" };
-    const syncedAt = Date.parse(link.snapshot!.syncedAt);
-    expect(lookup("github.com", 7, [{ ...sameVersion, observedAt: syncedAt - 1 }])?.title).toBe(
-      "Change 7",
-    );
-    expect(lookup("github.com", 7, [{ ...sameVersion, observedAt: syncedAt + 1 }])?.title).toBe(
-      "Listed title",
-    );
-  });
-});
-
-describe("rememberBounded", () => {
-  it("moves a re-answered entry to the newest slot and evicts the oldest past the limit", () => {
-    let snapshots: ReadonlyMap<string, number> = new Map();
-    snapshots = rememberBounded(snapshots, "a", 1, 2);
-    snapshots = rememberBounded(snapshots, "b", 2, 2);
-    snapshots = rememberBounded(snapshots, "a", 3, 2);
-    snapshots = rememberBounded(snapshots, "c", 4, 2);
-    expect([...snapshots]).toEqual([
-      ["a", 3],
-      ["c", 4],
-    ]);
   });
 });

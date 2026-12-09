@@ -61,7 +61,7 @@ export function useRetainedContextPayloads(draftTargetKey: string): RetainedCont
     },
     [ephemeralPayloads],
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pins the shown draft in the shared payload cache, which other windows also fill
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- pins the shown draft in the shared payload cache, which other windows also fill
   useEffect(
     () => (draftTargetKey.length > 0 ? markComposerDraftMounted(draftTargetKey) : undefined),
     [draftTargetKey],

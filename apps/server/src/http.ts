@@ -7,7 +7,7 @@ import * as Mime from "effect/http/Mime";
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t2code/contracts/auth";
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t2code/contracts/chatAttachment";
 import { EnvironmentHttpApi } from "@t2code/contracts/environmentHttp";
-import { SPACE_PAGE_SHARE_ROUTE_PREFIX } from "@t2code/contracts";
+import { SPACE_PAGE_SHARE_ROUTE_PREFIX, PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t2code/contracts";
 import { isDevProxiedPath } from "@t2code/shared/devProxy";
 import { injectMcpAppCookieBootstrap, injectMcpAppDocumentBootstrap, injectMcpAppThemeBootstrap, MCP_APP_MAX_HTML_BYTES } from "@t2code/shared/mcpApp";
 import { FILE_PREVIEW_SCROLL_SCRIPT, HTML_RENDER_ESCAPE_SCRIPT, HTML_RENDER_FULLSCREEN_PARAM, HTML_RENDER_SELECTION_PARAM, HTML_RENDER_SELECTION_SCRIPT } from "@t2code/shared/htmlRender";
@@ -341,10 +341,16 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
       { headers },
     );
   }
+  const immutableEtag =
+    asset.immutableDigest === undefined ? undefined : `"${asset.immutableDigest}"`;
+  if (immutableEtag !== undefined) {
+    headers.ETag = immutableEtag;
+    headers["Cache-Control"] = "private, immutable, no-transform";
+  }
   const mediaFile = asset.file;
   const mediaInfo = mediaFile ? yield* statMediaFile(asset.path, mediaFile) : undefined;
   const isMedia = /^(?:audio|video)\//i.test(asset.mimeType ?? headers["Content-Type"] ?? "");
-  if (isMedia) {
+  if (isMedia && immutableEtag === undefined) {
     // Without file identity, validators cannot guarantee byte equality; attachments must also expire with their URL.
     headers["Cache-Control"] = "private, no-store";
   }
@@ -373,7 +379,7 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     }
   }
   let fileInfo: FileSystem.File.Info | undefined;
-  if (!isMedia && !isFilePreview) {
+  if (!isMedia && !isFilePreview && immutableEtag === undefined) {
     if (mediaInfo) {
       headers["Last-Modified"] = mediaInfo.mtime.toUTCString();
       headers.ETag = weakFileEtag(mediaInfo.size, mediaInfo.mtimeMs);
@@ -400,7 +406,12 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
   {
     headers["Accept-Ranges"] = "bytes";
     // If-Range requires a matching validator. A full response is safe when we cannot validate it.
-    if (method === "GET" && rangeHeader && ifRangeHeader === undefined) {
+    if (
+      method === "GET" &&
+      rangeHeader &&
+      (ifRangeHeader === undefined ||
+        (immutableEtag !== undefined && ifRangeHeader.trim() === immutableEtag))
+    ) {
       const fs = yield* FileSystem.FileSystem;
       const info = mediaInfo ?? fileInfo ?? (yield* fs.stat(asset.path));
       const range = assetByteRange(rangeHeader, info.size);
@@ -417,6 +428,12 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
         headers["Content-Range"] = range.contentRange;
       }
     }
+  }
+  if (method === "HEAD" && immutableEtag !== undefined) {
+    const fs = yield* FileSystem.FileSystem;
+    const info = mediaInfo ?? fileInfo ?? (yield* fs.stat(asset.path));
+    headers["Content-Length"] = String(info.size);
+    return HttpServerResponse.empty({ status: 200, headers });
   }
   if (mediaFile && mediaInfo) {
     const size = bytesToRead ?? mediaInfo.size;
@@ -440,6 +457,13 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     headers,
   });
   // The platform file helper replaces caller validators with filesystem metadata.
+  if (immutableEtag !== undefined) {
+    return HttpServerResponse.setHeader(
+      HttpServerResponse.removeHeader(response, "last-modified"),
+      "etag",
+      immutableEtag,
+    );
+  }
   if (isMedia || headers.ETag === undefined) {
     return response.pipe(
       HttpServerResponse.removeHeader("etag"),
@@ -702,11 +726,13 @@ export const layerServerEnvironmentHttpApi = HttpApiBuilder.group(
   "metadata",
   Effect.fnUntraced(function* (handlers) {
     const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
-    const descriptor = Effect.fn("environment.metadata.descriptor")(function* (args) {
-      yield* annotateEnvironmentRequest(args.endpoint.identifier);
-      return yield* serverEnvironment.getDescriptor;
-    }, traceRelayRequest);
-    return handlers.handle("descriptor", descriptor);
+    return handlers.handle(
+      "descriptor",
+      Effect.fn("environment.metadata.descriptor")(function* (args) {
+        yield* annotateEnvironmentRequest(args.endpoint.identifier);
+        return yield* serverEnvironment.getDescriptor;
+      }, traceRelayRequest),
+    );
   }),
 );
 

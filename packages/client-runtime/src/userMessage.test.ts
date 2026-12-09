@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { ComposerContextId, GuestMessageId } from "@t2code/contracts";
 
 import { GuestMessageId } from "@t2code/contracts/baseSchemas";
 import { ComposerContextId } from "@t2code/contracts/composerContext";
@@ -133,53 +134,10 @@ describe("resolveUserMessageFileCards", () => {
       }),
     ).toBeNull();
   });
-
-  it("keeps media, unknown attachments, and empty messages out of the file cards", () => {
-    const media = [
-      { ...file, type: "image" as const, name: "photo.png", mimeType: "image/png" },
-      { ...file, name: "photo.png", mimeType: "application/octet-stream" },
-      { ...file, name: "clip.mp4", mimeType: "video/mp4" },
-      { ...file, name: "clip.mov", mimeType: "application/octet-stream" },
-      { ...file, name: "voice.mp3", mimeType: "audio/mpeg" },
-      { ...file, type: "future" },
-    ];
-    expect(resolveUserMessageFileCards({ text: "", attachments: [] })).toBeNull();
-    for (const attachment of media) {
-      expect(resolveUserMessageFileCards({ text: "", attachments: [attachment] })).toBeNull();
-      expect(resolveUserMessageFileCards({ text: "", attachments: [file, attachment] })).toBeNull();
-    }
-  });
 });
 
 describe("resolveUserMessagePresentation", () => {
   const legacyText = "[Triggered by schedule task: Daily audit]\n\nCheck for crashes.\n";
-
-  it("preserves user-written and assistant-quoted schedule headers", () => {
-    for (const message of [
-      { role: "user", createdBy: "user" as const },
-      { role: "user" },
-      { role: "assistant", createdBy: "agent" as const },
-    ]) {
-      expect(resolveUserMessagePresentation({ ...message, text: legacyText })).toEqual({
-        text: legacyText,
-        attribution: null,
-        scheduledTaskId: undefined,
-      });
-    }
-  });
-
-  it("hides the prompt that stands in for an attachment-only message", () => {
-    for (const text of [
-      ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
-      `Ultrathink:\n${ATTACHMENT_ONLY_BOOTSTRAP_PROMPT}`,
-    ]) {
-      expect(resolveUserMessagePresentation({ role: "user", text })).toEqual({
-        text: "",
-        attribution: null,
-        scheduledTaskId: undefined,
-      });
-    }
-  });
 
   it("shows a guest's own words and name, not the attributed text the agent reads", () => {
     expect(

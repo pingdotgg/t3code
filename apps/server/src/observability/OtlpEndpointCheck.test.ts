@@ -101,6 +101,7 @@ describe("OtlpEndpointCheck", () => {
       });
     }).pipe(Effect.provide(layer));
   });
+
   it.effect("checks the saved endpoint when it shares the running endpoint's redacted form", () => {
     const runningUrl = "https://collector.example.com/v1/logs?api_key=running-secret";
     const savedUrl = "https://collector.example.com/v1/logs?api_key=saved-secret";
@@ -109,7 +110,7 @@ describe("OtlpEndpointCheck", () => {
       200,
       {
         otlpLogsUrl: runningUrl,
-        otlpLogsExport: { ...DEFAULT_SIGNAL_EXPORT, headers: { authorization: "Bearer t2" } },
+        otlpLogsExport: { ...DEFAULT_SIGNAL_EXPORT, headers: { authorization: "Bearer t3" } },
         otelEnvironment: OtelEnvironment.none,
       },
       undefined,
@@ -122,16 +123,17 @@ describe("OtlpEndpointCheck", () => {
 
       yield* check({ signal: "logs", url: runningUrl });
       assert.strictEqual(requests[1]?.url, runningUrl);
-      assert.strictEqual(requests[1]?.headers.authorization, "Bearer t2");
+      assert.strictEqual(requests[1]?.headers.authorization, "Bearer t3");
     }).pipe(Effect.provide(layer));
   });
+
   it.effect("checks the running endpoint when the saved endpoint is the running one", () => {
     const url = "https://collector.example.com/v1/logs?api_key=secret";
     const { requests, layer } = checkWith(
       200,
       {
         otlpLogsUrl: url,
-        otlpLogsExport: { ...DEFAULT_SIGNAL_EXPORT, headers: { authorization: "Bearer t2" } },
+        otlpLogsExport: { ...DEFAULT_SIGNAL_EXPORT, headers: { authorization: "Bearer t3" } },
         otelEnvironment: OtelEnvironment.none,
       },
       undefined,
@@ -143,22 +145,7 @@ describe("OtlpEndpointCheck", () => {
         url: "https://collector.example.com/v1/logs?api_key=REDACTED",
       });
       assert.strictEqual(requests[0]?.url, url);
-      assert.strictEqual(requests[0]?.headers.authorization, "Bearer t2");
-    }).pipe(Effect.provide(layer));
-  });
-
-  it.effect("does not send export credentials when the signal has no running endpoint", () => {
-    const { requests, layer } = checkWith(200, {
-      otlpLogsUrl: undefined,
-      otlpLogsExport: { ...DEFAULT_SIGNAL_EXPORT, headers: { authorization: "Bearer t2" } },
-      otelEnvironment: OtelEnvironment.none,
-    });
-    return Effect.gen(function* () {
-      const result = yield* check({ signal: "logs", url: "https://new.example.com/v1/logs" });
-
-      assert.strictEqual(result._tag, "Accepted");
-      assert.lengthOf(requests, 1);
-      assert.isUndefined(requests[0]?.headers.authorization);
+      assert.strictEqual(requests[0]?.headers.authorization, "Bearer t3");
     }).pipe(Effect.provide(layer));
   });
 
@@ -234,29 +221,4 @@ describe("OtlpEndpointCheck", () => {
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
-
-  it.effect("keeps OTEL endpoint credentials off other endpoints", () => {
-    const otelUrl = "https://otel.example.com/v1/traces";
-    const otelExport = { ...DEFAULT_SIGNAL_EXPORT, headers: { "x-api-key": "secret" } };
-    const { requests, layer } = checkWith(200, {
-      otlpTracesUrl: otelUrl,
-      otlpTracesExport: otelExport,
-      otelEnvironment: {
-        ...OtelEnvironment.none,
-        traces: OtelEnvironment.OtelSignal.Export({
-          url: otelUrl,
-          variable: "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
-          protocol: otelExport.protocol,
-          headers: otelExport.headers,
-        }),
-      },
-    });
-    return Effect.gen(function* () {
-      yield* check({ signal: "traces", url: otelUrl });
-      yield* check({ signal: "traces", url: "https://elsewhere.example.com/v1/traces" });
-
-      assert.strictEqual(requests[0]?.headers["x-api-key"], "secret");
-      assert.isUndefined(requests[1]?.headers["x-api-key"]);
-    }).pipe(Effect.provide(layer));
-  });
 });

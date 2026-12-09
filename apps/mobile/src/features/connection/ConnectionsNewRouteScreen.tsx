@@ -318,7 +318,7 @@ function PairingForm({
             </Text>
           </View>
 
-          {account === "signed-in" ? <T3ConnectSection /> : null}
+          {account === "signed-in" ? <T2ConnectSection /> : null}
           {!signInFirst ? signIn : null}
         </View>
       </ScrollView>
@@ -433,7 +433,7 @@ function PairingScanCard(props: {
   );
 }
 
-function T3ConnectSection() {
+function T2ConnectSection() {
   const { connectedEnvironments, onSetEnvironmentEnabled, onRemoveEnvironmentPress } =
     useRemoteConnections();
   const { connectedCloudEnvironments } = splitEnvironmentSections({

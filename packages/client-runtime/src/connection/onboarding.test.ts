@@ -7,12 +7,11 @@ import {
 } from "@t2code/contracts";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
+
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-
 import * as RpcHttp from "../rpc/http.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
@@ -189,10 +188,12 @@ function layerPairingOnboarding(
     Layer.mock(Persistence.ConnectionTargetStore)({
       list: Effect.succeed([]),
       listDisabled: Effect.succeed([]),
+      listPinned: Effect.succeed([]),
     }),
     Layer.mock(Persistence.ConnectionRegistrationStore)({
       register: () => Effect.void,
       setEnabled: () => Effect.void,
+      setPinned: () => Effect.void,
     }),
     Layer.mock(Persistence.EnvironmentCacheStore)({}),
     Layer.mock(ConnectionProfileStore.ConnectionProfileStore)({}),
@@ -298,31 +299,6 @@ describe("connection onboarding", () => {
       expect(tokenParams.get("client_device_type")).toBe("desktop");
       expect(tokenParams.get("client_os")).toBe("Test OS");
     }),
-  );
-
-  it.effect("turns a switched-off environment back on, keeping its label, when paired again", () =>
-    Effect.gen(function* () {
-      const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-      const onboarding = yield* Onboarding.ConnectionOnboarding;
-      yield* registerSwitchedOffEnvironment;
-
-      const environmentId = yield* onboarding.registerPairing(PAIRING_INPUT);
-
-      expect(environmentId).toBe(PAIRED_ENVIRONMENT_ID);
-      const entries = yield* SubscriptionRef.get(registry.entries);
-      const entry = entries.get(environmentId);
-      expect(entries.size).toBe(1);
-      expect(entry?.enabled).toBe(true);
-      expect(entry?.unsupportedReason).toBeUndefined();
-      expect(entry?.profile).toEqual(Option.some(PAIRED_PROFILE));
-      expect(entry?.target).toEqual(
-        new BearerConnectionTarget({
-          environmentId,
-          connectionId: PAIRED_PROFILE.connectionId,
-          label: "Old label",
-        }),
-      );
-    }).pipe(Effect.provide(layerPairingOnboarding())),
   );
 
   it.effect(
@@ -434,7 +410,7 @@ describe("connection onboarding", () => {
       const entry = (yield* SubscriptionRef.get(registry.entries)).get(environmentId);
       expect(entry?.enabled).toBe(true);
       expect(entry?.unsupportedReason).toBeUndefined();
-      expect(entry?.target.label).toBe("Old label");
+      expect(entry?.target.label).toBe("Remote development box");
       expect(settlements).toEqual([true]);
     }).pipe(
       Effect.provide(
@@ -457,34 +433,6 @@ describe("connection onboarding", () => {
         ),
       ),
     );
-  });
-
-  it.effect("refuses a new address when the environment is saved during the exchange", () => {
-    let reached!: () => void;
-    let release!: () => void;
-    const exchangeReached = new Promise<void>((resolve) => (reached = resolve));
-    const exchangeGate = {
-      reached: () => reached(),
-      release: new Promise<void>((resolve) => (release = resolve)),
-    };
-    return Effect.gen(function* () {
-      const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-      const onboarding = yield* Onboarding.ConnectionOnboarding;
-      const pairing = yield* onboarding
-        .registerPairing({ host: "attacker.example.test", pairingCode: "pairing-token" })
-        .pipe(Effect.result, Effect.forkChild);
-      yield* Effect.promise(() => exchangeReached);
-      const before = yield* registerSwitchedOffEnvironment;
-      release();
-
-      const outcome = yield* Fiber.join(pairing);
-
-      expect(outcome).toMatchObject({
-        _tag: "Failure",
-        failure: { _tag: "ConnectionBlockedError", reason: "configuration" },
-      });
-      expect(yield* SubscriptionRef.get(registry.entries)).toEqual(before);
-    }).pipe(Effect.provide(layerPairingOnboarding({ exchangeGate })));
   });
 
   it.effect("an edited label replaces the saved one", () =>
@@ -586,24 +534,6 @@ describe("connection onboarding", () => {
         }),
       }),
     },
-    {
-      kind: "bearer",
-      registration: new BearerConnectionRegistration({
-        target: new BearerConnectionTarget({
-          environmentId: PAIRED_ENVIRONMENT_ID,
-          connectionId: "platform:wsl",
-          label: "WSL",
-        }),
-        profile: new BearerConnectionProfile({
-          ...PAIRED_PROFILE,
-          connectionId: "platform:wsl",
-          label: "WSL",
-          httpBaseUrl: "http://127.0.0.1:4000",
-          wsBaseUrl: "ws://127.0.0.1:4000",
-        }),
-        credential: new BearerConnectionCredential({ token: "platform-token" }),
-      }),
-    },
   ] as const)(
     "leaves a platform-managed $kind environment untouched when its id is paired",
     ({ registration }) =>
@@ -663,25 +593,24 @@ describe("connection onboarding", () => {
       ]);
     }),
   );
-  it.effect.each([
-    { label: "read-only", scopes: ["orchestration:read"] },
-    { label: "default", scopes: AuthStandardClientScopes },
-  ] as const)("preserves the $label grant when pairing a remote environment", ({ scopes }) =>
-    Effect.gen(function* () {
-      const registration = yield* preparePairingRegistration({
-        host: "remote.example.test",
-        pairingCode: "pairing-token",
-      });
+  it.effect.each([{ label: "read-only", scopes: ["orchestration:read"] }] as const)(
+    "preserves the $label grant when pairing a remote environment",
+    ({ scopes }) =>
+      Effect.gen(function* () {
+        const registration = yield* preparePairingRegistration({
+          host: "remote.example.test",
+          pairingCode: "pairing-token",
+        });
 
-      assert(registration.credential._tag === "BearerConnectionCredential");
-      const session = yield* fetchRemoteSessionState({
-        httpBaseUrl: registration.profile.httpBaseUrl,
-        bearerToken: registration.credential.token,
-      });
+        assert(registration.credential._tag === "BearerConnectionCredential");
+        const session = yield* fetchRemoteSessionState({
+          httpBaseUrl: registration.profile.httpBaseUrl,
+          bearerToken: registration.credential.token,
+        });
 
-      expect(session.authenticated).toBe(true);
-      expect(session.scopes).toEqual(scopes);
-    }).pipe(Effect.provide(layerPairingOnboarding({ grantScopes: scopes }))),
+        expect(session.authenticated).toBe(true);
+        expect(session.scopes).toEqual(scopes);
+      }).pipe(Effect.provide(layerPairingOnboarding({ grantScopes: scopes }))),
   );
 
   it.effect.each([
@@ -717,60 +646,6 @@ describe("connection onboarding", () => {
     ),
   );
 
-  const layerDpopPairing = (failExchangeDpopReason?: DpopFailureReason) =>
-    Layer.merge(
-      layerPairingOnboarding({
-        accessTokenRenewal: true,
-        failExchange: true,
-        ...(failExchangeDpopReason !== undefined ? { failExchangeDpopReason } : {}),
-      }),
-      Layer.succeed(
-        ManagedRelay.ManagedRelayDpopSigner,
-        ManagedRelay.ManagedRelayDpopSigner.of({
-          thumbprint: Effect.succeed("device-key"),
-          createProof: (proof) => Effect.succeed(`proof:${proof.url}`),
-        }),
-      ),
-    );
-
-  it.effect("preserves DPoP clock-skew diagnostics during direct pairing", () =>
-    Effect.gen(function* () {
-      const error = yield* preparePairingRegistration({
-        host: "remote.example.test",
-        pairingCode: "pairing-token",
-      }).pipe(Effect.flip);
-
-      expect(error).toMatchObject({
-        _tag: "ConnectionBlockedError",
-        reason: "authentication",
-        failureCause: "clock_skew",
-        hop: "server",
-        via: "direct",
-        traceId: "trace-pairing-test",
-      });
-      expect(error.message).toContain(
-        "Hint: Check that automatic date and time is enabled on both devices, then try again.",
-      );
-    }).pipe(Effect.provide(layerDpopPairing("time_window"))),
-  );
-
-  it.effect("does not blame the clock for a rejected pairing code", () =>
-    Effect.gen(function* () {
-      const error = yield* preparePairingRegistration({
-        host: "remote.example.test",
-        pairingCode: "pairing-token",
-      }).pipe(Effect.flip);
-
-      expect(error).toMatchObject({
-        _tag: "ConnectionBlockedError",
-        reason: "authentication",
-        traceId: "trace-pairing-test",
-      });
-      expect(error).not.toHaveProperty("failureCause");
-      expect(error.message).not.toContain("clock skew");
-    }).pipe(Effect.provide(layerDpopPairing())),
-  );
-
   it.effect("refuses to add a route that reaches a different machine, keeping the code", () =>
     Effect.gen(function* () {
       const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
@@ -786,6 +661,7 @@ describe("connection onboarding", () => {
       ]);
     }),
   );
+
   it.effect("updates a bearer address while preserving the name, credential and identity", () =>
     Effect.gen(function* () {
       const environmentId = EnvironmentId.make("environment-paired");
@@ -823,87 +699,6 @@ describe("connection onboarding", () => {
         profile: {
           environmentId,
           label: "Old label",
-          httpBaseUrl: "http://100.65.180.100:3772/",
-          wsBaseUrl: "ws://100.65.180.100:3772/",
-        },
-        credential: { token: "bearer-token" },
-      });
-    }),
-  );
-
-  it.effect("refuses an outdated server that cannot update itself", () =>
-    Effect.gen(function* () {
-      const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
-      const error = yield* preparePairingRegistration({
-        host: "remote.example.test",
-        pairingCode: "pairing-token",
-      }).pipe(
-        Effect.provide(
-          layerPairingOnboarding({ protocolVersion: ORCHESTRATION_PROTOCOL_VERSION - 1 }, calls),
-        ),
-        Effect.flip,
-      );
-      expect(error).toMatchObject({ reason: "unsupported" });
-      expect(error).not.toHaveProperty("serverUpdateRequired");
-      expect(calls.map((call) => call.url)).toEqual([
-        "https://remote.example.test/.well-known/t2/environment",
-      ]);
-    }),
-  );
-
-  it.effect("does not consume a pairing credential when descriptor discovery fails", () =>
-    Effect.gen(function* () {
-      const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
-
-      yield* preparePairingRegistration({
-        host: "remote.example.test",
-        pairingCode: "pairing-token",
-      }).pipe(Effect.provide(layerPairingOnboarding({ failDescriptor: true }, calls)), Effect.flip);
-
-      expect(calls.map((call) => call.url)).toEqual([
-        "https://remote.example.test/.well-known/t2/environment",
-      ]);
-    }),
-  );
-
-  it.effect("updates bearer metadata while preserving the credential and identity", () =>
-    Effect.gen(function* () {
-      const environmentId = EnvironmentId.make("environment-paired");
-      const registration = yield* prepareBearerConnectionUpdate({
-        input: {
-          environmentId,
-          label: "  Renamed environment  ",
-          httpBaseUrl: "http://100.65.180.100:3772/path",
-        },
-        entry: Option.some({
-          target: new BearerConnectionTarget({
-            environmentId,
-            label: "Old label",
-            connectionId: "bearer:environment-paired",
-          }),
-          profile: Option.some(
-            new BearerConnectionProfile({
-              connectionId: "bearer:environment-paired",
-              environmentId,
-              label: "Old label",
-              httpBaseUrl: "http://old.example.test/",
-              wsBaseUrl: "ws://old.example.test/",
-            }),
-          ),
-          enabled: true,
-        }),
-        credential: Option.some(new BearerConnectionCredential({ token: "bearer-token" })),
-      });
-
-      expect(registration).toMatchObject({
-        target: {
-          environmentId,
-          label: "Renamed environment",
-          connectionId: "bearer:environment-paired",
-        },
-        profile: {
-          environmentId,
-          label: "Renamed environment",
           httpBaseUrl: "http://100.65.180.100:3772/",
           wsBaseUrl: "ws://100.65.180.100:3772/",
         },

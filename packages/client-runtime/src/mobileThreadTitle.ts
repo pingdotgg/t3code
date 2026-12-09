@@ -1,4 +1,4 @@
-import { graphemeCutIndex } from "@t3tools/shared/String";
+import { graphemeCutIndex } from "@t2code/shared/String";
 
 // With a title menu UIKit moves the whole trailing group into More before it
 // truncates either label. It sizes each label by its first line, but exposes

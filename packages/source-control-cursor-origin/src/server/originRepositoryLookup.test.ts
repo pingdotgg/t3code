@@ -4,7 +4,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SourceControlHost from "@t2code/source-control-core/server/SourceControlHost";
-import * as SourceControlProvider from "@t2code/source-control-core/server/SourceControlProvider";
 
 import * as OriginCli from "./OriginCli.ts";
 import * as OriginSourceControlProvider from "./OriginSourceControlProvider.ts";

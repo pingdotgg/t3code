@@ -1,34 +1,20 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { ProjectId, ProviderSessionId, ProviderThreadId, ThreadId, TurnItemId } from "@t2code/contracts/baseSchemas";
 import type { McpAppRequestError } from "@t2code/contracts/mcpApps";
 import type { OrchestrationV2AppThread } from "@t2code/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import { assert, describe, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Stream from "effect/Stream";
-
-import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { makeProviderSession, makeProviderThread, makeThread, makeTurnItem, providerThreadUpdatedEvent, threadCreatedEvent, turnItemUpdatedEvent } from "../../testkit/PersistenceFixtures.ts";
-import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
-import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
-import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as Option from "effect/Option";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProviderAdapter from "@t2code/provider-core/server/ProviderAdapter";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import * as McpAppModelContext from "./McpAppModelContext.ts";
 import * as McpAppRequests from "./McpAppRequests.ts";
 
-const now = DateTime.makeUnsafe(0);
-const projectId = ProjectId.make("project-app");
-const instanceId = ProviderInstanceId.make("codex");
-const driver = ProviderDriverKind.make("codex");
-const modelSelection = { instanceId, model: "gpt-5.4" };
 const threadId = ThreadId.make("thread-app");
 const itemId = TurnItemId.make("item-app");
 const providerThreadId = ProviderThreadId.make("provider-thread-app");
@@ -96,29 +82,65 @@ const makeAdapter = (
   },
 });
 
-const makeLayer = (options?: { readonly mcpApps?: ProviderAdapter.ProviderAdapterMcpApps }) => {
-  const layerDb = SqlitePersistence.layerMemory;
-  const layerSettings = ServerSettings.layerTest();
-  const layerProjection = ProjectionStore.layer.pipe(
-    Layer.provide(NodeCrypto.layerDigest),
-    Layer.provide(layerDb),
-  );
-  const layerCore = ProviderReplayHarness.layerWithRegistry(
-    { name: "mcp-app-requests" },
-    ProviderAdapterRegistry.layerFromAdapters([makeAdapter(options?.mcpApps)]),
-    { databaseLayer: layerDb, runEffectWorker: false },
-  );
-  const layerThreads = ThreadManagementService.layer.pipe(
-    Layer.provideMerge(layerCore),
+function makeLayer(input: {
+  readonly item: OrchestrationV2TurnItem | null;
+  readonly mcpApps?: ProviderAdapter.ProviderAdapterV2McpApps;
+  readonly live?: boolean;
+}) {
+  return McpAppRequests.layer.pipe(
     Layer.provide(
-      LegacyV1ThreadImporter.layer.pipe(Layer.provide(layerCore), Layer.provide(layerDb)),
+      Layer.mergeAll(
+        Layer.mock(McpAppModelContext.McpAppModelContext)({
+          set: (entry) =>
+            Effect.sync(() => {
+              const key = `${entry.threadId}/${entry.itemId}`;
+              if (entry.text.trim() === "") storedContext.delete(key);
+              else storedContext.set(key, entry.text);
+            }),
+        }),
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          getTurnItem: () => Effect.succeed(input.item),
+        }),
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadRecords: (id: ThreadId) =>
+            Effect.succeed({
+              thread: {
+                lineage:
+                  deepParent(id) !== null
+                    ? {
+                        parentThreadId: deepParent(id),
+                        relationshipToParent: "fork",
+                        rootThreadId: threadId,
+                      }
+                    : id === forkId
+                      ? {
+                          parentThreadId: threadId,
+                          relationshipToParent: "fork",
+                          rootThreadId: threadId,
+                        }
+                      : { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
+              },
+              providerThreads: [
+                { id: providerThreadId, providerSessionId } as OrchestrationV2ProviderThread,
+              ],
+            } as never),
+        }),
+        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+          get: () =>
+            Effect.succeed(
+              input.live === false
+                ? Option.none()
+                : Option.some(
+                    (input.mcpApps === undefined
+                      ? {}
+                      : {
+                          mcpApps: input.mcpApps,
+                        }) as ProviderAdapter.ProviderAdapterV2SessionRuntime,
+                  ),
+            ),
+        }),
+      ),
     ),
-    Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDb))),
-    Layer.provideMerge(layerSettings),
-  );
-  const layerModelContext = McpAppModelContext.layer.pipe(Layer.provide(layerDb));
-  const layerRequests = McpAppRequests.layer.pipe(
-    Layer.provide(Layer.mergeAll(layerCore, layerThreads, layerModelContext)),
   );
   return Layer.mergeAll(layerCore, layerProjection, layerThreads, layerModelContext, layerRequests);
 };
@@ -187,32 +209,27 @@ const reason = <A, R>(effect: Effect.Effect<A, McpAppRequestError, R>) =>
   );
 
 describe("McpAppRequests", () => {
-  const makeMcpApps = () => {
-    const calls: Array<{ server: string; tool: string }> = [];
-    const mcpApps: ProviderAdapter.ProviderAdapterMcpApps = {
-      listTools: () =>
-        Effect.succeed([
-          { name: "refresh", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
-          {
-            name: "model_only",
-            inputSchema: { type: "object" },
-            _meta: { ui: { visibility: ["model"] } },
-          },
-        ]),
-      callTool: (input) =>
-        Effect.sync(() => {
-          calls.push({ server: input.server, tool: input.tool });
-          return { content: [{ type: "text", text: "ok" }] };
-        }),
-      readResource: () => Effect.succeed({ contents: [] }),
-    };
-    return { calls, mcpApps };
+  const calls: Array<{ server: string; tool: string }> = [];
+  const mcpApps: ProviderAdapter.ProviderAdapterV2McpApps = {
+    listTools: () =>
+      Effect.succeed([
+        { name: "refresh", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
+        {
+          name: "model_only",
+          inputSchema: { type: "object" },
+          _meta: { ui: { visibility: ["model"] } },
+        },
+      ]),
+    callTool: (input) =>
+      Effect.sync(() => {
+        calls.push({ server: input.server, tool: input.tool });
+        return { content: [{ type: "text", text: "ok" }] };
+      }),
+    readResource: () => Effect.succeed({ contents: [] }),
   };
 
-  it.effect("calls tools on the app's own server and reports their read-only hint", () => {
-    const { calls, mcpApps } = makeMcpApps();
-    return Effect.gen(function* () {
-      yield* seedAppThread();
+  it.effect("calls tools on the app's own server and reports their read-only hint", () =>
+    Effect.gen(function* () {
       const requests = yield* McpAppRequests.McpAppRequests;
       const result = yield* requests.callTool({
         threadId,
@@ -231,13 +248,11 @@ describe("McpAppRequests", () => {
           annotations: { readOnlyHint: true },
         },
       });
-    }).pipe(Effect.provide(makeLayer({ mcpApps })));
-  });
+    }).pipe(Effect.provide(makeLayer({ item: appItem({ t2McpApp: app }), mcpApps }))),
+  );
 
-  it.effect("refuses tools hidden from apps or missing from the server", () => {
-    const { calls, mcpApps } = makeMcpApps();
-    return Effect.gen(function* () {
-      yield* seedAppThread();
+  it.effect("refuses tools hidden from apps or missing from the server", () =>
+    Effect.gen(function* () {
       const requests = yield* McpAppRequests.McpAppRequests;
       const before = calls.length;
       for (const name of ["model_only", "unknown"]) {
@@ -247,8 +262,8 @@ describe("McpAppRequests", () => {
         );
       }
       assert.equal(calls.length, before);
-    }).pipe(Effect.provide(makeLayer({ mcpApps })));
-  });
+    }).pipe(Effect.provide(makeLayer({ item: appItem({ t2McpApp: app }), mcpApps }))),
+  );
 
   it.effect("reports a provider whose process has stopped as a stopped session", () =>
     Effect.gen(function* () {
@@ -277,21 +292,20 @@ describe("McpAppRequests", () => {
 
   it.effect("keeps each app's latest model context, without a live session", () =>
     Effect.gen(function* () {
-      yield* seedAppThread({ live: false });
       const requests = yield* McpAppRequests.McpAppRequests;
       const own = { threadId, itemId, conversationThreadId: threadId };
       yield* requests.updateModelContext({
         ...own,
         content: [{ type: "text", text: "  indented value  " }],
       });
-      assert.equal(yield* storedTextFor(threadId, itemId), "  indented value  ");
+      assert.equal(storedContext.get(`${threadId}/${itemId}`), "  indented value  ");
       yield* requests.updateModelContext({
         ...own,
         content: [{ type: "text", text: "Filtered to overdue" }],
         structuredContent: { filter: "overdue" },
       });
       assert.equal(
-        yield* storedTextFor(threadId, itemId),
+        storedContext.get(`${threadId}/${itemId}`),
         'Filtered to overdue\n{"filter":"overdue"}',
       );
       assert.equal(
@@ -310,13 +324,12 @@ describe("McpAppRequests", () => {
         "request-failed",
       );
       yield* requests.updateModelContext(own);
-      assert.isUndefined(yield* storedTextFor(threadId, itemId));
-    }).pipe(Effect.provide(makeLayer())),
+      assert.isFalse(storedContext.has(`${threadId}/${itemId}`));
+    }).pipe(Effect.provide(makeLayer({ item: appItem({ t2McpApp: app }), live: false }))),
   );
 
   it.effect("stores a fork's model context under the fork, and refuses unrelated threads", () =>
     Effect.gen(function* () {
-      yield* seedAppThread({ live: false, seedLineage: true });
       const requests = yield* McpAppRequests.McpAppRequests;
       const content = [{ type: "text", text: "Seen from the fork" }];
       yield* requests.updateModelContext({
@@ -325,8 +338,8 @@ describe("McpAppRequests", () => {
         conversationThreadId: forkId,
         content,
       });
-      assert.equal(yield* storedTextFor(forkId, itemId), "Seen from the fork");
-      assert.isUndefined(yield* storedTextFor(threadId, itemId));
+      assert.equal(storedContext.get(`${forkId}/${itemId}`), "Seen from the fork");
+      assert.isFalse(storedContext.has(`${threadId}/${itemId}`));
       assert.equal(
         yield* reason(
           requests.updateModelContext({
@@ -344,7 +357,7 @@ describe("McpAppRequests", () => {
         conversationThreadId: deepForkId(70),
         content,
       });
-      assert.equal(yield* storedTextFor(deepForkId(70), itemId), "Seen from the fork");
-    }).pipe(Effect.provide(makeLayer())),
+      assert.isTrue(storedContext.has(`${deepForkId(70)}/${itemId}`));
+    }).pipe(Effect.provide(makeLayer({ item: appItem({ t2McpApp: app }), live: false }))),
   );
 });

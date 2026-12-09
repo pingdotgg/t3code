@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Injects a real file replacement during the native SQLite transaction.
+// oxlint-disable effecttsgo/node-builtin-import -- Injects a real file replacement during the native SQLite transaction.
 import * as NodeFS from "node:fs";
 import * as NodeSqlite from "node:sqlite";
 
@@ -6,6 +6,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t2code/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -218,9 +219,24 @@ describe("server ownership", () => {
     ] as const)("monitors ownership after %s", (operation) => {
       const messages: unknown[] = [];
       const warnings: unknown[] = [];
-      const logger = Logger.make(({ message, logLevel }) =>
-        (logLevel === "Warn" ? warnings : messages).push(message),
-      );
+      // The ownership monitor stats off the event loop, so it is not driven by the TestClock:
+      // sync on the log it writes rather than on virtual time alone.
+      const ownershipLogged = Deferred.makeUnsafe<void>();
+      const ownershipWarned = Deferred.makeUnsafe<void>();
+      let loggedDone = false;
+      let warnedDone = false;
+      const logger = Logger.make(({ message, logLevel }) => {
+        (logLevel === "Warn" ? warnings : messages).push(message);
+        if (logLevel === "Warn") {
+          if (!warnedDone) {
+            warnedDone = true;
+            Deferred.doneUnsafe(ownershipWarned, Effect.void);
+          }
+        } else if (!loggedDone) {
+          loggedDone = true;
+          Deferred.doneUnsafe(ownershipLogged, Effect.void);
+        }
+      });
       return Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
@@ -257,6 +273,7 @@ describe("server ownership", () => {
           yield* TestClock.adjust("15 seconds").pipe(
             Effect.ensuring(fs.chmod(root, 0o700).pipe(Effect.orDie)),
           );
+          yield* Deferred.await(ownershipWarned);
           assert.deepEqual(warnings, [
             [`Cannot check server ownership lock at ${lockPath} (EACCES).`],
           ]);
@@ -265,6 +282,7 @@ describe("server ownership", () => {
           yield* fs.remove(lockPath);
         }
         yield* TestClock.adjust("5 seconds");
+        if (operation !== "unchanged") yield* Deferred.await(ownershipLogged);
         const expected =
           operation === "unchanged"
             ? []

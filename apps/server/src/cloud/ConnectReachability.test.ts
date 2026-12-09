@@ -515,7 +515,6 @@ describe("ConnectReachability endpoint probe", () => {
   );
 });
 
-
 describe("ConnectReachability tailscale and edge probes", () => {
   const exitNodeStatusJson = JSON.stringify({
     ExitNodeStatus: { Online: true },

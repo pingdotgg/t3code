@@ -7,4 +7,4 @@ export const T2_CODE_BRAND_MARK_SOURCE =
     ? require("../../../../assets/dev/blueprint-web-apple-touch-180.png")
     : appVariant === "preview"
       ? require("../../../../assets/nightly/nightly-web-apple-touch-180.png")
-      : require("../../../../assets/prod/t3-black-web-apple-touch-180.png");
+      : require("../../../../assets/prod/t2-black-web-apple-touch-180.png");

@@ -3,7 +3,7 @@ import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t2code/contracts/chatAttach
 import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage, findProviderHandoffAtRewindBoundary, latestProviderTurnForAttempt, idleCompactionOf, isCompactionCommandMessage, isDelegatedAppThread, isDeliveredProviderTurn, parseGoalCommand, type OrchestrationV2DomainEvent, type OrchestrationV2ContextHandoff, type OrchestrationV2ExecutionNode, type OrchestrationV2ProviderThread, type OrchestrationV2Run, type OrchestrationV2RunAttempt, type OrchestrationV2ThreadProjection, type OrchestrationV2TurnItem } from "@t2code/contracts/orchestrationV2";
 import { classifyCodexManagedError, isCodexRejectedAudioInput } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t2code/shared/model";
-import { resolveT3McpToolId } from "@t2code/shared/t3McpToolPresentation";
+import { resolveT2McpToolId } from "@t2code/shared/t2McpToolPresentation";
 import { projectComposerContextForProvider } from "@t2code/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t2code/shared/assistantCitations";
 import * as Cause from "effect/Cause";
@@ -85,7 +85,7 @@ const NON_COMPLETING_TERMINAL_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["stat
   "rolled_back",
 ]);
 
-export function abandonedProviderTurns(
+function abandonedProviderTurns(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "attempts" | "providerTurns">,
   run: Pick<OrchestrationV2Run, "ordinal">,
   providerThreadId: OrchestrationV2ProviderThread["id"],
@@ -546,7 +546,7 @@ export const layer: Layer.Layer<
                 (candidate.providerTurnId === null ||
                   candidate.providerTurnId === providerTurnId) &&
                 candidate.toolNonExecutionKind !== "declined" &&
-                resolveT3McpToolId(candidate.toolName) === "t3_worktree_handoff" &&
+                resolveT2McpToolId(candidate.toolName) === "t2_worktree_handoff" &&
                 (!Predicate.hasProperty(candidate.input, "branch") ||
                   candidate.input.branch === thread.branch),
             );

@@ -73,6 +73,7 @@ function setup() {
 function menu() {
   return useComposerMenuItems({
     composerTrigger: { kind: "path", query: "word", rangeStart: 0, rangeEnd: 5 },
+    slashCommandAtPromptStart: false,
     environmentId,
     linkedEnvironments: new Map(),
     modelMentions: { instanceEntries: [], modelOptionsByInstance: new Map() },

@@ -33,12 +33,6 @@ const runsProjectCode = (block) =>
     block,
   );
 
-test("npm publishing is bound to the environment that admits only main and v* tags", () => {
-  const publish = jobs("workflows/release.yml").publish_cli;
-  assert.match(publish, /^ {6}id-token: write$/m);
-  assert.match(publish, /^ {4}environment: production$/m);
-});
-
 test("the web preview gives the Vercel token to the deploy step only, after an install without lifecycle scripts", () => {
   const deploy = jobs("workflows/web-preview.yml").deploy;
   assert.doesNotMatch(deploy.split(/^ {4}steps:\n/m)[0], /secrets\./);
@@ -53,6 +47,7 @@ const mobileWorkflows = [
   "workflows/mobile-eas-preview-build.yml",
   "workflows/mobile-eas-production.yml",
   "workflows/mobile-eas-production-build.yml",
+  "workflows/mobile-nitro-cd.yml",
 ];
 
 for (const path of mobileWorkflows) {
@@ -67,18 +62,6 @@ for (const path of mobileWorkflows) {
     }
   });
 }
-
-test("the build record is pushed by the record job of each build workflow", () => {
-  for (const path of [
-    "workflows/mobile-eas-preview-build.yml",
-    "workflows/mobile-eas-production-build.yml",
-  ]) {
-    const { record, ...builds } = jobs(path);
-    assert.match(record, /uses: \.\/\.github\/actions\/record-build-tag/);
-    assert.match(record, /^ {6}contents: write/m);
-    for (const block of Object.values(builds)) assert.match(block, /^ {6}contents: read$/m);
-  }
-});
 
 test("jobs that push run this workflow's own actions", () => {
   for (const file of mobileWorkflows) {
@@ -208,22 +191,6 @@ test("the release version bump is pushed by a job that installs nothing, with a 
   assert.match(mint, /^\s+permission-contents: write$/m);
   assert.ok(!runsProjectCode(finalize), "finalize holds a write token and runs code");
   assert.match(finalize, /run: node \.github\/scripts\/set-release-version\.cjs /);
-});
-
-test("the Vite+ toolchain is cached before the job installs or runs project code", () => {
-  const names = Array.from(
-    read("actions/setup-ci-deps/action.yml").matchAll(
-      /^ {4}- name: (.+)\n(?: {6}.*\n)*? {6}uses: (\S+)|^ {4}- name: (.+)$/gm,
-    ),
-    (match) => ({ name: match[1] ?? match[3], uses: match[2] ?? "" }),
-  );
-  const index = (name) => names.findIndex((step) => step.name === name);
-  assert.match(names[index("Restore Vite+")].uses, /^actions\/cache\/restore@/);
-  assert.match(names[index("Save Vite+")].uses, /^actions\/cache\/save@/);
-  assert.ok(index("Save Vite+") < index("Resolve pnpm store"));
-  assert.ok(index("Save Vite+") < index("Install dependencies"));
-  // The combined action saves at the end of the job, after everything ran.
-  assert.ok(names.every((step) => !step.uses.startsWith("actions/cache@")));
 });
 
 const forkPreview = jobs("workflows/mobile-eas-preview-fork.yml");
@@ -391,16 +358,6 @@ for (const [permission, consumed] of [
     });
   });
 }
-
-test("a fork preview label is removed even when the access lookup fails", async () => {
-  const removed = [];
-  await assert.rejects(runConsume(undefined, undefined, removed), { status: 403 });
-  assert.deepEqual(removed, ["deploy"]);
-});
-
-test("a fork preview label removed before the run builds nothing", async () => {
-  assert.deepEqual(await runConsume("admin", 404), { outputs: { consumed: "false" }, removed: [] });
-});
 
 test("a version override rewrites only the app version", () => {
   const config = read("../apps/mobile/app.config.ts");

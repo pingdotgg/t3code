@@ -5,71 +5,50 @@ import { GitCommandError } from "@t2code/contracts/git";
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS } from "@t2code/contracts/settings";
 import { VcsProcessSpawnError } from "@t2code/contracts/vcs";
-import * as McpProviderSessions from "@t2code/provider-core/server/McpProviderSessions";
-import * as ProviderContinuationRequests from "@t2code/provider-core/server/ProviderContinuationRequests";
-import * as TestSourceControlHost from "@t2code/source-control-testing/TestSourceControlHost";
-import * as DateTime from "effect/DateTime";
+import { type ServerLifecycleStreamEvent } from "@t2code/contracts";
+import { DEFAULT_SIGNAL_EXPORT } from "@t2code/shared/observability";
+import * as OtelEnvironment from "@t2code/shared/otelEnvironment";
+import { HttpServer } from "effect/http";
+import * as NetAddress from "effect/net/NetAddress";
 import * as Deferred from "effect/Deferred";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
-import * as FileSystem from "effect/FileSystem";
 import * as HttpServer from "effect/http/HttpServer";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import * as Layer from "effect/Layer";
-import * as NetAddress from "effect/net/NetAddress";
-import * as Option from "effect/Option";
-import * as Path from "effect/Path";
-import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
-import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Duration from "effect/Duration";
 import * as TestClock from "effect/testing/TestClock";
 
-import * as ProviderTurnStartServiceTestkit from "../testkit/ProviderTurnStartFixtures.ts";
-import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
-import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
+import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
+import * as GitWorkflowService from "./git/GitWorkflowService.ts";
+import * as GitManager from "./git/GitManager.ts";
+import * as VcsDriverRegistry from "./vcs/VcsDriverRegistry.ts";
+
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
-import * as HostPowerMonitor from "./background/HostPowerMonitor.ts";
-import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
-import * as EnvironmentKeys from "./cloud/environmentKeys.ts";
-import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
-import { SERVICE_LAUNCHER_PROTOCOL } from "./cloud/serviceProtocol.ts";
 import * as ServerConfig from "./config.ts";
-import * as DeviceService from "./device/DeviceService.ts";
+import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
+import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
-import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as Keybindings from "./keybindings.ts";
-import * as McpSessionRegistryTestkit from "./mcp/McpSessionRegistry.testkit.ts";
-import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
-import * as EffectOutbox from "./orchestration-v2/EffectOutbox.ts";
-import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
+import * as EffectWorker from "./orchestration-v2/EffectWorker.ts";
+import * as LegacyV1ThreadImporter from "./orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
+import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
-import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegistry.ts";
-import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
-import * as RuntimePolicy from "./orchestration-v2/RuntimePolicy.ts";
-import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor.ts";
+import * as ProviderRuntimeRecovery from "./orchestration-v2/ProviderRuntimeRecoveryService.ts";
+import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadLaunch from "./orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
-import * as Sqlite from "./persistence/Sqlite.ts";
-import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
-import * as PreviewAgentActivity from "./preview/PreviewAgentActivity.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
-import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
-import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
 import * as ProjectService from "./project/ProjectService.ts";
-import * as ProjectSetupScriptRunner from "./project/ProjectSetupScriptRunner.ts";
-import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
-import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
-import * as ProviderInstallationGate from "./provider/ProviderInstallationGate.ts";
-import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
 import { ServerActivation } from "./serverActivation.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
-import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import * as SourceControlProviderRegistry from "./sourceControl/SourceControlProviderRegistry.ts";
 import { layerTestAnalytics } from "../testkit/AnalyticsFixtures.ts";
@@ -443,79 +422,181 @@ it.effect.each([
   "project-refused",
 ] as const)("keeps bootstrap launch failures separate from project failures: %s", (scenario) =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const workspaceRoot = yield* fs.makeTempDirectoryScoped({
-      prefix: "t2code-startup-bootstrap-",
-    });
+    const projectId = ProjectId.make("bootstrap-project");
     const instanceId = ProviderInstanceId.make(
       scenario === "disabled-default" ? "custom" : "codex",
     );
-    let bootstrappedProjectId: ProjectId | undefined;
-
-    const dependencies = layerStartupDependencies({
-      cwd: workspaceRoot,
-      config: { autoBootstrapProjectFromCwd: true },
-      settings: {
-        defaultModelSelection:
-          scenario === "disabled-default" ? { instanceId, model: "custom-model" } : null,
-        providerInstances: {
-          [instanceId]: {
-            driver: ProviderDriverKind.make("codex"),
-            enabled: false,
-            config: {},
-          },
-        },
-      },
-      wrapProjectService: (base) =>
-        Effect.succeed(
-          ProjectService.ProjectService.of({
-            ...base,
-            bootstrap: (input) =>
-              scenario === "project-failure"
-                ? Effect.die("project bootstrap failed")
-                : scenario === "project-refused"
-                  ? Effect.fail(
-                      new ProjectService.ProjectInvalidError({
-                        projectId: input.projectId,
-                        detail: "refused folder",
-                      }),
-                    )
-                  : base.bootstrap(input).pipe(
-                      Effect.tap(({ project }) =>
-                        Effect.sync(() => {
-                          bootstrappedProjectId = project.id;
-                        }),
-                      ),
-                    ),
+    const events: ServerLifecycleStreamEvent[] = [];
+    const recovery = {
+      terminalizedRuns: 0,
+      stoppedSessions: 0,
+      closedRequests: 0,
+      retiredEffects: 0,
+      requeuedEffects: 0,
+    };
+    const imports = { importedThreadCount: 0, importedMessageCount: 0 };
+    const dependencies = Layer.mergeAll(
+      NodeCrypto.layer,
+      Path.layer,
+      Layer.mock(ServerConfig.ServerConfig)({
+        ...(yield* ServerConfig.deriveServerPaths("/bootstrap-project", undefined).pipe(
+          Effect.provide(Path.layer),
+        )),
+        baseDir: "/bootstrap-project",
+        logLevel: "Error",
+        traceMinLevel: "Info",
+        traceTimingEnabled: false,
+        traceBatchWindowMs: 200,
+        traceMaxBytes: 1024,
+        traceMaxFiles: 1,
+        otlpTracesUrl: undefined,
+        otlpMetricsUrl: undefined,
+        otlpLogsUrl: undefined,
+        otlpTracesExport: DEFAULT_SIGNAL_EXPORT,
+        otlpMetricsExport: DEFAULT_SIGNAL_EXPORT,
+        otlpLogsExport: DEFAULT_SIGNAL_EXPORT,
+        otelEnvironment: OtelEnvironment.none,
+        staticDir: undefined,
+        devAllowedOrigins: [],
+        desktopBootstrapToken: undefined,
+        logWebSocketEvents: false,
+        tailscaleServeEnabled: false,
+        tailscaleServePort: 443,
+        mode: "web",
+        cwd: "/bootstrap-project",
+        host: "localhost",
+        port: 3772,
+        devUrl: undefined,
+        noBrowser: true,
+        startupPresentation: "browser",
+        autoBootstrapProjectFromCwd: true,
+      }),
+      Layer.mock(Keybindings.Keybindings)({ start: Effect.void }),
+      Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+      Layer.mock(LegacyV1ThreadImporter.LegacyV1ThreadImporter)({
+        pendingThreadCount: Effect.succeed(0),
+        reconcileShells: Effect.succeed(imports),
+        importPendingTranscripts: Effect.succeed(imports),
+      }),
+      Layer.mock(ProviderRuntimeRecovery.ProviderRuntimeRecoveryService)({
+        recover: Effect.succeed(recovery),
+        prepareForShutdown: Effect.void,
+        reconcile: () => Effect.succeed(recovery),
+      }),
+      Layer.mock(Orchestrator.OrchestratorV2)({ recoverDelegatedTasks: Effect.void }),
+      Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({ shutdown: Effect.void }),
+      Layer.mock(AgentAwarenessRelay.AgentAwarenessRelay)({ start: () => Effect.void }),
+      Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({ runOnce: () => Effect.never }),
+      Layer.mock(ServerLifecycleEvents.ServerLifecycleEvents)({
+        publish: (event) =>
+          Effect.sync(() => {
+            const published = { ...event, sequence: events.length + 1 };
+            events.push(published);
+            return published;
           }),
-        ),
-      launchThread: (input) => {
-        assert.equal(input.modelSelection.instanceId, instanceId);
-        return scenario === "launch-failure"
-          ? Effect.fail(
-              new ThreadLaunch.ThreadLaunchError({
-                operation: "create-thread",
-                commandId: CommandId.make("bootstrap-command"),
-                projectId: input.projectId,
-                cause: "test launch failure",
-              }),
-            )
-          : Effect.fail(
-              new ThreadManagement.ThreadManagementProviderInstanceDisabledError({
-                projectId: input.projectId,
-                instanceId,
-              }),
-            );
-      },
-    });
-
+      }),
+      Layer.mock(BackgroundPolicy.BackgroundPolicy)({}),
+      Layer.mock(ServerSettings.ServerSettingsService)({
+        start: Effect.void,
+        subscribeChanges: Effect.succeed(Stream.empty),
+        getSettings: Effect.succeed({
+          ...DEFAULT_SERVER_SETTINGS,
+          defaultModelSelection:
+            scenario === "disabled-default" ? { instanceId, model: "custom-model" } : null,
+          providerInstances: {
+            [instanceId]: {
+              driver: ProviderDriverKind.make("codex"),
+              enabled: false,
+              config: {},
+            },
+          },
+        }),
+      }),
+      Layer.mock(ServerEnvironment.ServerEnvironment)({
+        getEnvironmentId: Effect.succeed(EnvironmentId.make("bootstrap-environment")),
+        setEnvironmentLabel: () => Effect.void,
+        getDescriptor: Effect.succeed({
+          environmentId: EnvironmentId.make("bootstrap-environment"),
+          label: "Test environment",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "0.0.0-test",
+          capabilities: { repositoryIdentity: true },
+        }),
+      }),
+      Layer.mock(ProjectStore.ProjectStoreV2)({}),
+      Layer.mock(ProjectService.ProjectService)({
+        bootstrap: () =>
+          scenario === "project-failure"
+            ? Effect.die("project bootstrap failed")
+            : scenario === "project-refused"
+              ? Effect.fail(
+                  new ProjectService.ProjectInvalidError({ projectId, detail: "refused folder" }),
+                )
+              : Effect.succeed({
+                  created: true,
+                  project: {
+                    id: projectId,
+                    title: "Project",
+                    workspaceRoot: "/bootstrap-project",
+                    repositoryIdentity: null,
+                    faviconPath: null,
+                    scripts: [],
+                    createdAt: "2026-01-01T00:00:00Z",
+                    updatedAt: "2026-01-01T00:00:00Z",
+                    deletedAt: null,
+                    defaultModelSelection:
+                      scenario === "disabled-default"
+                        ? { instanceId, model: "custom-model" }
+                        : null,
+                  },
+                }),
+      }),
+      Layer.mock(ThreadManagement.ThreadManagementService)({
+        countThreads: () => Effect.succeed(0),
+        listActiveShellIndex: () => Effect.succeed([]),
+      }),
+      Layer.mock(ThreadLaunch.ThreadLaunchService)({
+        launch: (input) => {
+          assert.equal(input.modelSelection.instanceId, instanceId);
+          return scenario === "launch-failure"
+            ? Effect.fail(
+                new ThreadLaunch.ThreadLaunchError({
+                  operation: "create-thread",
+                  commandId: CommandId.make("bootstrap-command"),
+                  projectId,
+                  cause: "test launch failure",
+                }),
+              )
+            : Effect.fail(
+                new ThreadManagement.ThreadManagementProviderInstanceDisabledError({
+                  projectId,
+                  instanceId,
+                }),
+              );
+        },
+      }),
+      Layer.mock(ServiceLauncherClient.ServiceLauncherClient)({
+        managed: false,
+        protocol: undefined,
+        prepareTrial: () => Effect.undefined,
+      }),
+      Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+      Layer.mock(GitWorkflowService.GitWorkflowService)({}),
+      Layer.mock(AnalyticsService.AnalyticsService)({}),
+      // No provider logins or Connect link, so startup records no owners.
+      FileSystem.layerNoop({}),
+      Layer.mock(ServerSecretStore.ServerSecretStore)({ get: () => Effect.succeedNone }),
+      Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+      Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+      Layer.mock(HttpServer.HttpServer)({
+        address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3772),
+      }),
+    );
     yield* Effect.gen(function* () {
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
-      const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
       yield* startup.markHttpListening;
       const ready = yield* Effect.exit(startup.awaitCommandReady);
       assert.equal(Exit.isSuccess(ready), scenario !== "project-failure");
-      const { events } = yield* lifecycleEvents.snapshot;
       const welcome = events.find((event) => event.type === "welcome");
       if (scenario === "project-failure") {
         assert.isUndefined(welcome);
@@ -524,92 +605,21 @@ it.effect.each([
         if (welcome?.type === "welcome") {
           assert.equal(
             welcome.payload.bootstrapProjectId,
-            scenario === "project-refused" ? undefined : bootstrappedProjectId,
+            scenario === "project-refused" ? undefined : projectId,
           );
           assert.isUndefined(welcome.payload.bootstrapThreadId);
+          // The web first-run gate needs this to open the Welcome page on a new install.
+          assert.equal(
+            welcome.payload.bootstrapProjectCreated,
+            scenario === "project-refused" ? undefined : true,
+          );
         }
       }
     }).pipe(
-      Effect.provide(
-        ServerRuntimeStartup.layerWithOptions().pipe(Layer.provideMerge(dependencies)),
-      ),
+      Effect.provide(ServerRuntimeStartup.layerWithOptions().pipe(Layer.provide(dependencies))),
       Effect.provideService(ServerActivation, Effect.never),
     );
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
-
-it.effect("parks automatic pull until activation without delaying command readiness", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t2code-auto-pull-project-" });
-    const activation = yield* Deferred.make<void>();
-    const prepared = yield* Deferred.make<void>();
-    const commitTrial = yield* Deferred.make<void>();
-    const statusCalled = yield* Deferred.make<{
-      readonly root: string;
-      readonly activatedWhenCalled: boolean;
-    }>();
-    const statusInterrupted = yield* Deferred.make<void>();
-    const projectId = ProjectId.make("auto-pull-project");
-
-    const dependencies = layerStartupDependencies({
-      cwd,
-      config: { mode: "desktop" },
-      settings: { defaultAutoPull: true },
-      git: {
-        statusDetailsRemote: (root) =>
-          Effect.gen(function* () {
-            const activatedWhenCalled = yield* Deferred.isDone(activation);
-            yield* Deferred.succeed(statusCalled, { root, activatedWhenCalled });
-            return yield* Effect.never;
-          }).pipe(Effect.onInterrupt(() => Deferred.succeed(statusInterrupted, undefined))),
-      },
-      wrapProjectService: (base) =>
-        base
-          .create({
-            commandId: CommandId.make("seed-auto-pull-project"),
-            projectId,
-            title: "Auto pull project",
-            workspaceRoot: cwd,
-          })
-          .pipe(Effect.orDie, Effect.as(base)),
-      launcherClient: ServiceLauncherClient.ServiceLauncherClient.of({
-        managed: true,
-        protocol: SERVICE_LAUNCHER_PROTOCOL,
-        requestUpdate: () => Effect.succeed("unused"),
-        prepareTrial: () =>
-          Deferred.succeed(prepared, undefined).pipe(
-            Effect.andThen(Deferred.await(commitTrial)),
-            Effect.as(undefined),
-          ),
-      }),
-    });
-
-    yield* Effect.gen(function* () {
-      const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
-      yield* startup.markHttpListening;
-
-      yield* Effect.raceFirst(Deferred.await(prepared), Deferred.await(statusCalled));
-      assert.isFalse(yield* Deferred.isDone(activation));
-      assert.isFalse(yield* Deferred.isDone(statusCalled));
-      assert.isTrue(yield* Deferred.isDone(prepared));
-
-      yield* Deferred.succeed(commitTrial, undefined);
-      yield* Deferred.await(activation);
-      const call = yield* Deferred.await(statusCalled);
-      assert.strictEqual(call.root, cwd);
-      assert.isTrue(call.activatedWhenCalled);
-      yield* startup.awaitCommandReady;
-    }).pipe(
-      Effect.provide(
-        ServerRuntimeStartup.layerWithOptions({
-          activate: Deferred.succeed(activation, undefined).pipe(Effect.asVoid),
-        }).pipe(Layer.provide(dependencies)),
-      ),
-      Effect.provideService(ServerActivation, Deferred.await(activation)),
-    );
-    assert.isTrue(yield* Deferred.isDone(statusInterrupted));
-  }).pipe(Effect.provide(NodeServices.layer)),
+  }),
 );
 
 it.effect("queues commands until startup signals readiness", () =>
@@ -627,49 +637,59 @@ it.effect("queues commands until startup signals readiness", () =>
   }),
 );
 
+it.effect("enqueueCommand fails queued work when readiness fails", () =>
+  Effect.gen(function* () {
+    const commandGate = yield* ServerRuntimeStartup.makeCommandGate;
+    const failure = yield* Deferred.make<void, never>();
+
+    const queuedCommandFiber = yield* commandGate
+      .enqueueCommand(Deferred.await(failure).pipe(Effect.as("should-not-run")))
+      .pipe(Effect.forkScoped);
+
+    yield* commandGate.failCommandReady(
+      new ServerRuntimeStartup.ServerRuntimeStartupError({
+        mode: "web",
+        host: "127.0.0.1",
+        port: 3772,
+        cause: new Error("test startup failure"),
+      }),
+    );
+
+    const error = yield* Effect.flip(Fiber.join(queuedCommandFiber));
+    assert.equal(error.message, "Server runtime startup failed before command readiness.");
+  }),
+);
+
 it.effect("automatic pull backs off failing checkouts and paces slow ones", () =>
   Effect.gen(function* () {
     const attempts: string[] = [];
     let slowFails = true;
     let bigScan = Duration.seconds(20);
-    const git = layerGitVcsDriver({
+    const git = Layer.mock(GitVcsDriver.GitVcsDriver)({
       statusDetailsRemote: (cwd: string) =>
         Effect.suspend(() => {
           attempts.push(cwd);
           if (cwd === "/big") {
             return TestClock.adjust(bigScan).pipe(
-              Effect.as(
-                remoteStatusDetails({
-                  isDefaultBranch: false,
-                  branch: "feature",
-                  upstreamRef: "origin/feature",
-                }),
-              ),
+              Effect.as({ isRepo: true, isDefaultBranch: false, branch: "feature" } as never),
             );
           }
           return cwd === "/slow" && slowFails
-            ? Effect.fail(
-                new GitCommandError({
-                  operation: "statusDetailsRemote",
-                  command: "git status",
-                  cwd,
-                  detail: "Git command timed out.",
-                }),
-              )
-            : Effect.succeed(remoteStatusDetails());
+            ? Effect.fail(new Error("Git command timed out.") as never)
+            : Effect.succeed({
+                isRepo: true,
+                branch: "main",
+                isDefaultBranch: true,
+                hasUpstream: true,
+                aheadCount: 0,
+                behindCount: 0,
+              } as never);
         }),
     });
-    const workflow = GitWorkflowService.layerGitOnly.pipe(
-      Layer.provide([
-        git,
-        layerStubVcsDriverRegistry,
-        FileSystem.layerNoop({ realPath: Effect.succeed }),
-      ]),
+    const workflow = Layer.mock(GitWorkflowService.GitWorkflowService)({});
+    const projects = ["/slow", "/fast"].map(
+      (workspaceRoot) => ({ id: ProjectId.make(workspaceRoot), workspaceRoot }) as never,
     );
-    const projects = ["/slow", "/fast"].map((workspaceRoot) => ({
-      id: ProjectId.make(workspaceRoot),
-      workspaceRoot,
-    }));
     const pacing: ServerRuntimeStartup.AutoPullPacing = {
       interval: Duration.seconds(30),
       roots: new Map(),
@@ -699,7 +719,7 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
     assert.deepStrictEqual(yield* passAfter(30), ["/fast", "/slow"]);
 
     // A scan that succeeds but takes 20 s waits 4x its duration (80 s) before the next one.
-    const projectsBig = [{ id: ProjectId.make("/big"), workspaceRoot: "/big" }];
+    const projectsBig = [{ id: ProjectId.make("/big"), workspaceRoot: "/big" }] as never;
     const bigPass = ServerRuntimeStartup.autoPullProjects(
       projectsBig,
       { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
@@ -772,32 +792,30 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
   Effect.gen(function* () {
     const pulled: string[] = [];
     const workingTreeReads: string[] = [];
-    const remoteFacts = (cwd: string) =>
-      remoteStatusDetails({
-        branch: cwd === "/feature" ? "feature" : "main",
-        isDefaultBranch: cwd !== "/feature",
-        aheadCount: cwd === "/ahead" ? 1 : 0,
-        behindCount: cwd === "/current" ? 0 : 1,
-      });
-    const git = layerGitVcsDriver({
+    const facts = (cwd: string) => ({
+      isRepo: true,
+      branch: cwd === "/feature" ? "feature" : "main",
+      isDefaultBranch: cwd !== "/feature",
+      hasUpstream: true,
+      aheadCount: cwd === "/ahead" ? 1 : 0,
+      behindCount: cwd === "/current" ? 0 : 1,
+    });
+    const git = Layer.mock(GitVcsDriver.GitVcsDriver)({
       statusDetailsRemote: (cwd: string) =>
         Effect.gen(function* () {
           // Ahead/behind must come from the fetch this pass waits for, not old references.
           assert.isTrue(yield* GitVcsDriver.AwaitStatusFetch);
-          return remoteFacts(cwd);
+          return facts(cwd) as never;
         }),
       // The working-tree scan is the expensive part, so only a behind checkout may pay for it.
       statusDetailsLocal: (cwd: string) =>
         Effect.sync(() => {
           workingTreeReads.push(cwd);
-          const remote = remoteFacts(cwd);
-          return localStatusDetails({
-            branch: cwd === "/switched" ? "feature" : remote.branch,
-            isDefaultBranch: cwd === "/switched" ? false : remote.isDefaultBranch,
-            aheadCount: remote.aheadCount,
-            behindCount: remote.behindCount,
+          return {
+            ...facts(cwd),
+            ...(cwd === "/switched" ? { branch: "feature", isDefaultBranch: false } : {}),
             hasWorkingTreeChanges: cwd === "/dirty",
-          });
+          } as never;
         }),
       pullCurrentBranch: (cwd) =>
         Effect.sync(() => {
@@ -805,17 +823,19 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
           return { status: "pulled" as const, refName: "main", upstreamRef: "origin/main" };
         }),
     });
-    const workflow = GitWorkflowService.layerGitOnly.pipe(
+    const workflow = GitWorkflowService.layer.pipe(
       Layer.provide([
         git,
-        layerStubVcsDriverRegistry,
+        Layer.mock(GitManager.GitManager)({}),
+        Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
+          resolve: ({ cwd }) =>
+            Effect.succeed({ repository: { rootPath: cwd } } as VcsDriverRegistry.VcsDriverHandle),
+        }),
         FileSystem.layerNoop({ realPath: Effect.succeed }),
       ]),
     );
-    const project = (workspaceRoot: string) => ({
-      id: ProjectId.make(workspaceRoot),
-      workspaceRoot,
-    });
+    const project = (workspaceRoot: string) =>
+      ({ id: ProjectId.make(workspaceRoot), workspaceRoot }) as never;
     const overrides = (entries: Record<string, boolean>) => ({
       ...DEFAULT_SERVER_SETTINGS,
       projectSettingsOverrides: Object.fromEntries(

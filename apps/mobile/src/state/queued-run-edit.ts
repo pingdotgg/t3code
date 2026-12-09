@@ -1,8 +1,8 @@
-import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
-import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
-import type { ChatAttachment, UploadChatAttachment } from "@t3tools/contracts/chatAttachment";
-import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { withoutVoiceReferences } from "@t2code/client-runtime/user-message";
+import type { MessageId, RunId } from "@t2code/contracts/baseSchemas";
+import type { ChatAttachment, UploadChatAttachment } from "@t2code/contracts/chatAttachment";
+import type { OrchestrationMessageContext } from "@t2code/contracts/composerContext";
+import type { ModelSelection } from "@t2code/contracts/modelSelection";
 import type { ChatAttachment, MessageId, ModelSelection, OrchestrationMessageContext, RunId, UploadChatAttachment } from "@t2code/contracts";
 import * as Equal from "effect/Equal";
 import { useAtomValue } from "@effect/atom-react";

@@ -1,17 +1,22 @@
 // oxlint-disable effecttsgo/global-date -- list rows read the wall clock for labels and snooze menus.
-import { threadGroupRows, groupRowsEqual, type ThreadGroupRow, adjacentGroupMembers, threadGroupIcons, pinnedThreadsByGroup, threadGroupPinTargets } from "./threadGroups.ts";
+import { threadGroupRows, groupRowsEqual, type ThreadGroupRow, adjacentGroupMembers, threadGroupIcons, pinnedThreadsByGroup, threadGroupPinTargets, threadGroupCollapsed, threadGroups, threadHasVisiblePullRequest } from "./threadGroups.ts";
 import type { EnvironmentId, ProjectId } from "@t2code/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t2code/contracts/environment";
 import { type ThreadGroup, sameThreadGroup, isListedThreadLineage, isProviderNativeSubagentThread } from "@t2code/contracts/orchestrationV2";
+import type { ThreadGroup } from "@t2code/contracts";
+import { isListedThreadLineage, isProviderNativeSubagentThread } from "@t2code/contracts";
 import type { SnoozePresetSetting } from "@t2code/contracts/settings";
 import { foldSearchQuery } from "@t2code/shared/paletteSearch";
+import * as Schema from "effect/Schema";
 import { mFallback, msg, type M } from "gt-i18n";
 
 import { formatCompactRelativeElapsed, relativeTimeElapsedMs } from "../relativeTime.ts";
-import { resolveThreadProviderStack, type EnvironmentThreadShell } from "./models.ts";
+import { resolveThreadProviderStack, type EnvironmentThreadShell, threadRuntimeCanArchive } from "./models.ts";
 import { createInboxReturnTracker } from "./threadInbox.ts";
 import { canMarkThreadUnread } from "./threadSelection.ts";
-import { createMemoizedSectionThreadSorters, createMemoizedSettledThreadSorter, deriveThreadListShelves, filterVisibleThreadListThreads, partitionThreadList, resolveThreadListSection, searchThreadList, type ThreadListMessageMatches } from "./threadList.ts";
+import { createMemoizedSectionThreadSorters, createMemoizedSettledThreadSorter, deriveThreadListShelves, filterVisibleThreadListThreads, partitionThreadList, resolveThreadListSection, searchThreadList, type ThreadListMessageMatches, type ThreadListSection } from "./threadList.ts";
+import { threadLimitRecoveryOwnsSnooze } from "./threadExecution.ts";
+import { threadHandoffClosesComposer } from "./peerLinks.ts";
 import { applyPendingThreadOrder, reconcilePendingThreadOrder, type PendingThreadOrder, type ThreadMoveAvailability } from "./threadOrder.ts";
 import type { ThreadListProvider } from "./threadListEnvironments.ts";
 import { filterSearchableThreads, threadSearchMatchKey } from "./threadSearch.ts";
@@ -87,6 +92,45 @@ export function threadTitleActions(thread: EnvironmentThreadShell, now: string) 
   if (snoozed && threadLimitRecoveryOwnsSnooze(thread, Date.parse(now))) return null;
   return {
     pin: thread.pinnedAt == null ? "pinThread" : "unpinThread",
+    primary: snoozed
+      ? "unsnoozeThread"
+      : thread.settledOverride === "settled"
+        ? "unsettleThread"
+        : "settleThread",
+    snooze: !snoozed && canSnooze(thread, { now }),
+  } as const;
+}
+
+export function threadTitleSnoozes(now: Date, presets: readonly SnoozePresetSetting[], resolve: M) {
+  const shown = resolveSnoozePresets(now, { presets }, resolve);
+  return shown.map(({ id, label, whenLabel }) => ({
+    id,
+    title: label,
+    subtitle: whenLabel,
+    pick: () => pickSnoozePreset({ id, shown, now: new Date(), presets, resolve })?.snoozedUntil,
+  }));
+}
+
+export function threadTitleDeadline(thread: EnvironmentThreadShell | null) {
+  if (!thread) return null;
+  const grace = resolveThreadListV2SnoozeGateExpiryMs(thread, {
+    now: thread.latestUserMessageAt ?? "",
+  });
+  return grace === null ? null : grace + 1;
+}
+
+export function threadTitleActions(thread: EnvironmentThreadShell, now: string) {
+  if (
+    thread.archivedAt !== null ||
+    !isListedThreadLineage(thread.lineage) ||
+    isProviderNativeSubagentThread(thread.source) ||
+    threadHandoffClosesComposer(thread.handoff)
+  )
+    return null;
+
+  const snoozed = effectiveSnoozed(thread, { now });
+  if (snoozed && threadLimitRecoveryOwnsSnooze(thread)) return null;
+  return {
     primary: snoozed
       ? "unsnoozeThread"
       : thread.settledOverride === "settled"
@@ -461,9 +505,10 @@ export function resolveProjectFolderDot(
       return "attention";
     if (status === "failed") hasFailed = true;
     else if (status === "ready" && hasUnseenCompletion(thread)) hasUnread = true;
-    else if (status === "working" || status === "preparing") hasWorking = true;
+    else if (status === "working" || status === "preparing" || status === "waiting")
+      hasWorking = true;
   }
-  return hasFailed ? "failed" : hasUnread ? "unread" : hasWorking ? "working" : null;
+  return hasFailed ? "failed" : hasWorking ? "working" : hasUnread ? "unread" : null;
 }
 
 /** Group active threads into boring-mode project folders and slice each folder's preview. */
@@ -757,6 +802,13 @@ export interface ThreadListV2Layout {
   readonly nextSnoozeWakeAt: string | null;
   /** Threads listed only because their messages match the search. */
   readonly contentOnlyThreadKeys: ReadonlySet<string>;
+}
+
+export interface ThreadListV2GroupListItem {
+  readonly type: "v2-group";
+  readonly key: string;
+  readonly heading: ThreadListV2GroupHeading;
+  readonly sharedWakeLabelText: string | undefined;
 }
 
 export interface ThreadListV2ThreadListItem {

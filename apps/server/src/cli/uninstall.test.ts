@@ -1,6 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import -- The test observes a real cleanup-shell spawn failure.
-import * as NodeChildProcess from "node:child_process";
-
+// @effect-diagnostics nodeBuiltinImport:off - The test observes a real cleanup-shell spawn failure.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -13,7 +11,7 @@ import * as TestConsole from "effect/testing/TestConsole";
 import * as Command from "effect/cli/Command";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as NetService from "@t2code/shared/Net";
-import { afterEach, expect, vi } from "vite-plus/test";
+import { afterEach, vi } from "vite-plus/test";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
@@ -49,7 +47,7 @@ it.layer(layerTest)("t3 uninstall command", (it) => {
       otherFromRead: Infinity,
       removed: [],
       output:
-        "A T2 Code service definition was found, but its T2 home could not be determined, so it was not removed. Check /home/me/.config/systemd/user/t3code.service.",
+        "A T2 Code service definition was found, but its T2 home could not be determined, so it was not removed. Check /home/me/.config/systemd/user/t2code.service.",
     },
   ])("$label", (input) =>
     Effect.gen(function* () {
@@ -69,7 +67,7 @@ it.layer(layerTest)("t3 uninstall command", (it) => {
                 ? {}
                 : { installedBaseDir: input.installedBaseDir }),
               ...(++reads >= input.otherFromRead ? { otherBaseDir: "/home/me/.t3" } : {}),
-              unitPath: "/home/me/.config/systemd/user/t3code.service",
+              unitPath: "/home/me/.config/systemd/user/t2code.service",
               logPath: "/home/me/.t3/userdata/logs/boot-service.log",
             })),
             withStopped: (operation) => operation,

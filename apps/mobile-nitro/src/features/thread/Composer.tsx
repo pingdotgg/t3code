@@ -1,8 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { formatComposerModelMention } from "@t2code/client-runtime/composer-model-mentions";
+import { formatComposerModelMention, type ComposerModelMentionOccurrence } from "@t2code/client-runtime/composer-model-mentions";
 import { isProviderSkillUserInvocable, resolveProviderSkillsForCwd } from "@t2code/client-runtime/providerSkills";
 import { type ActiveTurnComposerAction, composerRunsDraftLocally, FORK_UNAVAILABLE } from "@t2code/client-runtime/state/composer-dispatch";
-import type { ThreadPendingApproval } from "@t2code/client-runtime/state/thread-requests";
+import type { ThreadPendingApproval, ThreadPendingUserInput } from "@t2code/client-runtime/state/thread-requests";
 import { isBackgroundWorkRefusal } from "@t2code/client-runtime/state/thread-execution";
 import { parseCodexFeedbackCommand } from "@t2code/client-runtime/state/threads";
 import { pastedTextDisposition, replaceTextSelection, wouldTextPasteExceedLimit, PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES } from "@t2code/client-runtime/text-paste";
@@ -15,7 +15,8 @@ import type { OrchestrationV2PromptSuggestion } from "@t2code/contracts/orchestr
 import { collectAssistantCitations, serializeAssistantCitation, withAssistantCitationComment } from "@t2code/shared/assistantCitations";
 import { collectComposerContextReferences, isInsideMarkdownCode, restoreAttachmentOnlyBootstrapPrompt } from "@t2code/shared/composerContextReferences";
 import { collectComposerInlineTokens, type ComposerInlineToken } from "@t2code/shared/composerInlineTokens";
-import { type ComposerTrigger, detectComposerTrigger, isClearComposerCommand, isForkComposerCommand, parseSideChatCommand, replaceTextRange } from "@t2code/shared/composerTrigger";
+import { type ComposerTrigger, detectComposerTrigger, isClearComposerCommand, isForkComposerCommand, parseSideChatCommand, replaceTextRange, isTriggerAtPromptStart } from "@t2code/shared/composerTrigger";
+import { voiceMessageDuration } from "@t2code/shared/speech";
 import { isUsageLimitsCommand } from "@t2code/shared/usageLimits";
 import { trimMessageText } from "@t2code/shared/model";
 import { msg } from "gt-i18n";
@@ -28,18 +29,20 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View, type ViewRef } from "nitro-ui-renderer";
 
 import { useIsSplitExpanded } from "../../navigation/splitView.ts";
+import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
 
 import { openModelPicker, useModelSummary, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
-import { isModelSelectionUnavailable } from "../modelPicker/modelOptions.ts";
+import { buildModelOptions, findModelOption, isModelSelectionUnavailable } from "../modelPicker/modelOptions.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { armLiveActivityForLocalWork } from "../notifications/pushRegistration.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { addPastedImages, addPastedTextAttachment, attachmentSendBlockReason, type DraftAttachment, pickDraftAttachments, previewDraftAttachments, removeDraftAttachment, restoreDraftAttachments, takeDraftAttachments, uploadAttachmentsForSend, useAttachmentUploadStatuses, useDraftAttachments } from "../../state/composerAttachments.ts";
+import { addPastedImages, addPastedTextAttachment, attachmentSendBlockReason, type DraftAttachment, pickDraftAttachments, previewDraftAttachments, removeDraftAttachment, restoreDraftAttachments, takeDraftAttachments, uploadAttachmentsForSend, useAttachmentUploadStatuses, useDraftAttachments, addVoiceRecording } from "../../state/composerAttachments.ts";
 import { discardAttachmentFiles } from "../../state/attachmentCache.ts";
 import { clearComposerDraft, composerDraftContext, flushComposerDrafts, freshSessionAtom, keepUnsentMessage, queuedEditDraftKey, readComposerDraft, restoreComposerDraft, sentOverSuggestionAtom, setComposerDraftText, setFreshSessionPending, setKeepFullHistory, setSentOverSuggestion, useComposerDraftsReady } from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { preferencesAtom } from "../../state/preferences.ts";
+import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
+import { getNativeVoice } from "../../state/voice.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { declineForSend } from "../../state/threadRequests.ts";
@@ -74,6 +77,7 @@ import { resolveComposerSendPresentation } from "./sendPresentation.ts";
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
 import { useBarLineBeside } from "../../ui/bottomInsets.ts";
+import { PendingUserInputCard, StopOverlay } from "./RequestCards.tsx";
 
 // apps/mobile's composer: a 44 pt row in a pill (48 pt on phone, 62 pt / r31 on iPad split).
 const BUTTON = 44;
@@ -528,6 +532,7 @@ export function Composer(props: {
   /** An existing thread's run: Stop, Resume, the send-mode menu and approvals a send declines. */
   readonly run?: {
     readonly controls: ThreadRunControls;
+    readonly userInput: ThreadPendingUserInput | null;
     /** Approvals a send declines first (none while a question is open). */
     readonly approvals: ReadonlyArray<ThreadPendingApproval>;
     readonly onStop: () => void;
@@ -630,6 +635,7 @@ export function Composer(props: {
   );
   const locale = useFormattingLocale();
   const inlineTokens = useRef<ReadonlyArray<ComposerInlineToken>>([]);
+  const modelTokens = useRef<ReadonlyArray<ComposerModelMentionOccurrence>>([]);
   const chipsFor = (text: string) => {
     const result = composerChips({
       text,
@@ -638,10 +644,12 @@ export function Composer(props: {
       modelLabels,
       theme,
       previous: inlineTokens.current,
+      previousModels: modelTokens.current,
       resolve: m,
       locale,
     });
     inlineTokens.current = result.inlineTokens;
+    modelTokens.current = result.models;
     return result.chips;
   };
   const chipInputsKey = `${[...skillLabels].join()}\u0000${[...modelLabels].join()}`;
@@ -873,6 +881,7 @@ export function Composer(props: {
     dictationEnabled && maxAudioBytes !== undefined && audioModel?.supportsAudioInput === true;
   const canEdit = !uploading && !savingEdit && !handingOff;
   const dictation = useDictation({
+    disabled: !editable,
     ownerKey: composerKey,
     recordingHandler:
       acceptsAudio && rawAudioEnabled
@@ -1026,7 +1035,6 @@ export function Composer(props: {
   const coversDraft = !dictation.draftHadText && (recording || transcribing);
   const levelFloats = dictation.draftHadText && (recording || phase === "transcribing");
   const dictationBusy = phase === "preparing" || transcribing;
-  const keptAttachments = queuedEdit?.existingAttachments ?? [];
   const attachmentBlock = attachmentSendBlockReason(
     environmentId,
     [...keptAttachments.map(({ id }) => ({ id })), ...attachments],
@@ -1047,7 +1055,10 @@ export function Composer(props: {
   const canSend = hasContent && sendOpen && !dictating;
   // Dictation's send finishes the recording; the draft's content is checked once the transcript lands.
   const canSendDictation =
-    sendOpen && (phase === "recording" || transcribing) && !dictation.sendQueued;
+    sendOpen &&
+    !dictation.rawAudio &&
+    (phase === "recording" || transcribing) &&
+    !dictation.sendQueued;
   const controls = props.run?.controls;
   const redirectsApproval = (props.run?.approvals.length ?? 0) > 0;
   // Local commands never queue or steer.
@@ -1071,7 +1082,8 @@ export function Composer(props: {
     m,
   );
   const empty = !hasContent;
-  const showStop = empty && controls?.interruptibleRunId != null && queuedEdit === null;
+  const onStop = props.run?.controls.interruptibleRunId != null ? props.run.onStop : null;
+  const showStop = empty && onStop !== null && queuedEdit === null && !dictating;
   const showResume =
     empty && !showStop && !workspaceBlocked && queuedEdit === null && controls?.canResume === true;
   const compaction = useCompactBeforeSend(props.threadRef, composerKey, {
@@ -1435,14 +1447,13 @@ export function Composer(props: {
       ? m(msg("Send feedback to decline this request"))
       : m(msg("Send a message to decline and redirect the agent"))
     : (props.placeholder ?? m(msg("Ask anything")));
-  const message = dictation.state.error ?? error ?? attachmentBlock;
+  const message = error ?? attachmentBlock;
   const compatibility = local.provider?.compatibilityAdvisory;
   const advisory =
     compatibility?.message &&
     (compatibility.status === "unsupported" || compatibility.status === "broken")
       ? { message: compatibility.message, broken: compatibility.status === "broken" }
       : null;
-  const editable = !uploading && !savingEdit && !handingOff;
   const offeredPromptSuggestion =
     draft.length === 0 &&
     editable &&
@@ -1673,7 +1684,6 @@ export function Composer(props: {
       {/* The expanded row spells out the model, as apps/mobile's expanded toolbar does. */}
       <ModelChip threadRef={props.threadRef} compact={!expanded} />
       {expanded ? <View layout={{ flex: 1 }} /> : null}
-      {/* apps/mobile hides dictation where no transcriber is available. */}
       {dictation.isAvailable || dictating ? (
         <RoundButton
           icon={phase === "recording" ? "stop.fill" : "mic"}
@@ -1687,7 +1697,7 @@ export function Composer(props: {
           onPress={phase === "recording" ? dictation.stop : () => void startVoiceInput()}
           filled={false}
           large={usesLargeControls}
-          enabled={!dictation.sendQueued && !handingOff}
+          enabled={!dictation.sendQueued && (recording || editable)}
           busy={dictationBusy}
         />
       ) : null}
@@ -1708,6 +1718,7 @@ export function Composer(props: {
           filled
           large={usesLargeControls}
           tone="danger"
+          menu={canOperate ? <StopOverlay onStop={onStop} /> : null}
         />
       ) : showResume ? (
         <RoundButton
@@ -1761,6 +1772,16 @@ export function Composer(props: {
       />
       {levelFloats ? <DictationLevelPill levels={dictation.levels} /> : null}
       {props.accessory}
+      {props.run?.userInput ? (
+        <PendingUserInputCard
+          key={props.run.userInput.requestId}
+          threadRef={props.threadRef}
+          request={props.run.userInput}
+          canOperate={canOperate}
+          onStop={onStop}
+          composerShowsStop={showStop}
+        />
+      ) : null}
       {queuedEdit === null ? null : (
         <View
           layout={{
@@ -1784,6 +1805,7 @@ export function Composer(props: {
           <Pressable
             onPress={() => {
               if (savingEdit) return;
+              dictation.cancel();
               endQueuedRunEdit(props.threadRef);
             }}
             layout={{ height: 36, justifyContent: "center", paddingLeft: 8, paddingRight: 8 }}
@@ -1837,7 +1859,14 @@ export function Composer(props: {
         />
       )}
       <ComposerFeedback composerKey={composerKey} />
-      {message === null ? null : (
+      {dictation.state.error !== null ? (
+        <ComposerNotice
+          icon="exclamationmark.circle"
+          text={dictation.state.error}
+          tone="danger"
+          onDismiss={dictation.cancel}
+        />
+      ) : message === null ? null : (
         <Text
           fontSize={13}
           color={theme.danger}
@@ -1848,8 +1877,7 @@ export function Composer(props: {
         </Text>
       )}
       <ComposerSurface radius={pillRadius}>
-        {/* One-line drafts carry their attachments in the bar, like apps/mobile. */}
-        {(expanded && attachments.length > 0) || keptAttachments.length > 0 ? (
+        {showAttachmentStrip ? (
           <View layout={{ paddingLeft: 14, paddingRight: 14, paddingTop: 12, paddingBottom: 2 }}>
             <AttachmentStrip
               environmentId={environmentId}
@@ -2005,7 +2033,7 @@ export function Composer(props: {
             </View>
             {expanded ? null : (
               <>
-                {attachments.length > 0 && keptAttachments.length === 0 ? (
+                {attachments.length > 0 && !showAttachmentStrip ? (
                   <CompactAttachments
                     attachments={attachments}
                     environmentId={environmentId}

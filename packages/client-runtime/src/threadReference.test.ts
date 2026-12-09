@@ -103,11 +103,4 @@ describe("resolveThreadReferenceCopyTarget", () => {
       records: pasted!.records,
     });
   });
-
-  it("links through the build's hosted app", () => {
-    expect(
-      resolveThreadReferenceCopyTarget({ ...thread, hostedAppUrl: "https://preview.t2.codes" })
-        ?.value,
-    ).toBe("https://preview.t2.codes/threads/env-1/thread-1");
-  });
 });

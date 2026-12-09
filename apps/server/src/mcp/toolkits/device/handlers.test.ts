@@ -1,7 +1,6 @@
 import type { DeviceHostSummary } from "@t2code/contracts/device";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "@effect/vitest";
-
 import { agentDeviceQuickStart, pngDimensions, resolveHostId } from "./handlers.ts";
 
 const device = {
@@ -62,6 +61,8 @@ describe("device tool helpers", () => {
       device,
       ["--session", "thread-1", "--config", "/tmp/host.json"],
       "/tmp/t2 tools/agent-device",
+      undefined,
+      "linux",
     );
     expect(text).toContain(
       "'/tmp/t2 tools/agent-device' snapshot -i --session thread-1 --config /tmp/host.json",
@@ -72,15 +73,15 @@ describe("device tool helpers", () => {
 
   it("shows a bound launcher's commands without flags and keeps device actions off simctl and ssh", () => {
     const command = "/state/device/targets/t3-a/agent-device";
-    const text = agentDeviceQuickStart(device, [], command);
+    const text = agentDeviceQuickStart(device, [], command, undefined, "linux");
     const examples = text.split("\n").filter((line) => line.trimStart().startsWith(command));
     expect(examples).toContain(`  ${command} snapshot -i  # accessibility tree with @eN refs`);
     expect(examples).toContain(`  ${command} press "@e3" --settle`);
     expect(examples).toContain(`  ${command} fill "@e5" "text" --settle`);
     expect(examples.find((line) => line.includes(" screenshot "))).toContain("--pixel-density <n>");
-    expect(agentDeviceQuickStart({ ...device, platform: "android" }, [], command)).not.toContain(
-      "--pixel-density",
-    );
+    expect(
+      agentDeviceQuickStart({ ...device, platform: "android" }, [], command, undefined, "linux"),
+    ).not.toContain("--pixel-density");
     expect(examples.join("\n")).not.toMatch(/--(?:platform|udid|serial|config|session)\b/);
     expect(text).not.toContain("remain available");
     expect(text).toContain("Do not use simctl, idb, adb or ssh for those actions.");
@@ -89,7 +90,7 @@ describe("device tool helpers", () => {
 
   it("opens the app before snapshots, CLI screenshots or input, looks with device_screenshot, and records the device screen", () => {
     const command = "/state/device/targets/t3-a/agent-device";
-    const text = agentDeviceQuickStart(device, [], command);
+    const text = agentDeviceQuickStart(device, [], command, undefined, "linux");
     // device_open starts no agent-device session, and an iOS snapshot needs one with an app.
     expect(text).toContain(
       "Run open <bundle-or-package-id> (apps lists them) before snapshots, CLI screenshots or input; it starts the session they need. Use device_screenshot just to look.",

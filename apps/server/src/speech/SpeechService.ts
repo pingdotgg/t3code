@@ -1,6 +1,7 @@
 import { SPEECH_STREAM_MAX_CHUNK_BYTES, type EnvironmentSpeechModel, type EnvironmentSpeechModelDownload, type EnvironmentSpeechStatus, type SpeechAcceleration, type SpeechAudioEncoding, type SpeechModelUnloadTimeout, type SpeechTranscriptionOptions } from "@t2code/contracts/speech";
 import { makeVoiceDecoder } from "@t2code/shared/m4a";
 import * as HostProcess from "@t2code/shared/HostProcess";
+import { speechPcm16ToFloat32 } from "@t2code/shared/speech";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

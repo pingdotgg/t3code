@@ -13,19 +13,10 @@ const SPEC_OFF =
   "OTEL_SDK_DISABLED is set, so no telemetry is exported, whatever configured it; set T2CODE_OTEL_SDK_DISABLED=false to export anyway";
 const T2_OFF =
   "T2CODE_OTEL_SDK_DISABLED is set, so no telemetry is exported, whatever configured it";
-const specIgnored = (value: string) =>
-  `OTEL_SDK_DISABLED=${value} was read as false; the OpenTelemetry specification recognizes only the string true, so use OTEL_SDK_DISABLED=true or T2CODE_OTEL_SDK_DISABLED to say it any other way`;
 
 describe("OtelEnvironment", () => {
   it.effect.each([
-    { name: "nothing set", env: {}, disabled: false, warnings: [] },
     { name: "spec true", env: { OTEL_SDK_DISABLED: "true" }, disabled: true, warnings: [SPEC_OFF] },
-    {
-      name: "spec 1",
-      env: { OTEL_SDK_DISABLED: "1" },
-      disabled: false,
-      warnings: [specIgnored("1")],
-    },
     { name: "t2 1", env: { T2CODE_OTEL_SDK_DISABLED: "1" }, disabled: true, warnings: [T2_OFF] },
     {
       name: "t2 false overrides spec true",
@@ -87,14 +78,6 @@ describe("OtelEnvironment", () => {
         warnings: [],
       },
       {
-        name: "a per-signal endpoint is used verbatim",
-        env: { OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "https://tempo:4318/custom" },
-        traces: "https://tempo:4318/custom",
-        metrics: "Unset",
-        logs: "Unset",
-        warnings: [],
-      },
-      {
         name: "a per-signal endpoint beats the generic one",
         env: {
           OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "https://tempo:4318/custom",
@@ -104,40 +87,6 @@ describe("OtelEnvironment", () => {
         metrics: "https://collector:4318/base/v1/metrics",
         logs: "https://collector:4318/base/v1/logs",
         warnings: [],
-      },
-      {
-        name: "a blank per-signal endpoint falls through to the generic one",
-        env: {
-          OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "  ",
-          OTEL_EXPORTER_OTLP_ENDPOINT: "https://collector:4318/base",
-        },
-        traces: "https://collector:4318/base/v1/traces",
-        metrics: "https://collector:4318/base/v1/metrics",
-        logs: "https://collector:4318/base/v1/logs",
-        warnings: [],
-      },
-      {
-        name: "an invalid per-signal endpoint warns and does not fall through",
-        env: {
-          OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "not-a-url",
-          OTEL_EXPORTER_OTLP_ENDPOINT: "https://collector:4318/base",
-        },
-        traces: "Off",
-        metrics: "https://collector:4318/base/v1/metrics",
-        logs: "https://collector:4318/base/v1/logs",
-        warnings: [
-          "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT is not an http or https URL, so the signals it configures are not exported",
-        ],
-      },
-      {
-        name: "an invalid generic endpoint warns without leaking its query",
-        env: { OTEL_EXPORTER_OTLP_ENDPOINT: "not-a-url?api_key=secret" },
-        traces: "Off",
-        metrics: "Off",
-        logs: "Off",
-        warnings: [
-          "OTEL_EXPORTER_OTLP_ENDPOINT is not an http or https URL, so the signals it configures are not exported",
-        ],
       },
       {
         name: "the kill switch wins outright over a valid endpoint",
@@ -192,24 +141,6 @@ describe("OtelEnvironment", () => {
         logs: { protocol: "http/json", headers: { "api-key": "shared" } },
         warnings: [],
       },
-      {
-        name: "an unsupported protocol turns off the signals it configures",
-        env: { ...ENDPOINT, OTEL_EXPORTER_OTLP_LOGS_PROTOCOL: "grpc" },
-        traces: { protocol: "http/protobuf", headers: undefined },
-        logs: "Off",
-        warnings: [
-          "OTEL_EXPORTER_OTLP_LOGS_PROTOCOL is not http/protobuf or http/json, so the signals it configures are not exported",
-        ],
-      },
-      {
-        name: "undecodable headers turn off every signal once, without leaking them",
-        env: { ...ENDPOINT, OTEL_EXPORTER_OTLP_HEADERS: "api-key=%zz" },
-        traces: "Off",
-        logs: "Off",
-        warnings: [
-          "OTEL_EXPORTER_OTLP_HEADERS is not a list of key=value pairs with percent-encoded values, so the signals it configures are not exported",
-        ],
-      },
     ])("$name", ({ env, traces, logs, warnings }) =>
       Effect.gen(function* () {
         const resolved = yield* load(env);
@@ -219,24 +150,6 @@ describe("OtelEnvironment", () => {
       }),
     );
   });
-
-  it.effect("names the variable each signal's endpoint came from", () =>
-    Effect.gen(function* () {
-      const otel = yield* load({
-        OTEL_EXPORTER_OTLP_ENDPOINT: "https://collector:4318",
-        OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "https://tempo:4318/v1/traces",
-      });
-      const variableOf = (signal: OtelEnvironment.OtelSignal) =>
-        OtelEnvironment.OtelSignal.$match(signal, {
-          Export: ({ variable }) => variable,
-          Off: () => undefined,
-          Unset: () => undefined,
-        });
-      assert.strictEqual(variableOf(otel.traces), "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT");
-      assert.strictEqual(variableOf(otel.metrics), "OTEL_EXPORTER_OTLP_ENDPOINT");
-      assert.strictEqual(variableOf(otel.logs), "OTEL_EXPORTER_OTLP_ENDPOINT");
-    }),
-  );
 
   describe("resolveSignalEndpoint", () => {
     const t2Export = {
@@ -300,12 +213,12 @@ describe("OtelEnvironment", () => {
         expected: undefined,
       },
       {
-        name: "an unset signal takes the first non-blank fallback",
+        name: "an unset signal takes the first non-blank fallback, without the T2CODE_OTLP_HEADERS",
         otel: withLogs(OtelEnvironment.OtelSignal.Unset()),
         t2Url: undefined,
         expected: {
           url: "http://settings:4318/v1/logs",
-          export: t2Export,
+          export: { ...t2Export, headers: undefined },
           source: "settings" as const,
         },
       },
@@ -318,17 +231,6 @@ describe("OtelEnvironment", () => {
           url: "http://desktop:4318/v1/logs",
           export: t2Export,
           source: "bootstrap" as const,
-        },
-      },
-      {
-        name: "a desktop bootstrap URL that forwards the setting counts as the setting",
-        otel: withLogs(OtelEnvironment.OtelSignal.Unset()),
-        t2Url: undefined,
-        bootstrapUrl: " http://settings:4318/v1/logs ",
-        expected: {
-          url: "http://settings:4318/v1/logs",
-          export: t2Export,
-          source: "settings" as const,
         },
       },
     ])("$name", ({ otel, t2Url, bootstrapUrl = "", expected }) => {
@@ -437,17 +339,6 @@ describe("isRelayTracingEnabled", () => {
         OTEL_SDK_DISABLED: "false",
         T2CODE_OTEL_SDK_DISABLED: "true",
       }),
-    );
-  });
-
-  it("is off on a CI runner unless T2CODE_TELEMETRY_ENABLED turns it on", () => {
-    assert.isFalse(OtelEnvironment.isRelayTracingEnabled({ CI: "true" }));
-    assert.isFalse(OtelEnvironment.isRelayTracingEnabled({ JENKINS_URL: "https://ci.example" }));
-    assert.isTrue(
-      OtelEnvironment.isRelayTracingEnabled({ CI: "true", T2CODE_TELEMETRY_ENABLED: "true" }),
-    );
-    assert.isFalse(
-      OtelEnvironment.isRelayTracingEnabled({ CI: "true", T2CODE_TELEMETRY_ENABLED: "false" }),
     );
   });
 

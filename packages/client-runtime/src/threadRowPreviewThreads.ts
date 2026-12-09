@@ -59,7 +59,7 @@ const TITLES = [
 ] as const;
 
 const BRANCHES = [
-  "t2/mobile-workflows",
+  "@t2code/cli/mobile-workflows",
   "fix/deploy-check",
   "feature/settings-rename",
   "perf/build-cache",

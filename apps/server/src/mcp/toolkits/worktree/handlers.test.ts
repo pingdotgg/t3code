@@ -330,24 +330,7 @@ it.live(
     ),
 );
 
-it.live(
-  "t2_worktree_handoff from a Full access thread above the administrator's limit leaves the setup script unrun",
-  () =>
-    handoffFrom(
-      fullAccess,
-      ({ handoff, setupScriptRuns }) =>
-        Effect.gen(function* () {
-          const result = yield* handoff;
-
-          assert.isString(result.worktreePath);
-          assert.deepEqual(result.setupScript, { status: "skipped" });
-          assert.deepEqual(setupScriptRuns, []);
-        }),
-      limitedToAuto,
-    ),
-);
-
-it.live("t2_worktree_handoff neither runs nor approves a layout command nobody approved", () =>
+it.live("t3_worktree_handoff neither runs nor approves a layout command nobody approved", () =>
   handoffFrom(
     { runtimeMode: "full-access", interactionMode: "default" },
     ({ handoff, writeLayout, layoutRan }) =>

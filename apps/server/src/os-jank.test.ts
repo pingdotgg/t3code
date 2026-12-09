@@ -152,7 +152,7 @@ it.effect("fills a missing SHELL from the account shell but keeps an explicit on
         Effect.provideService(PosixShellProbe, (file) => {
           probedShells.push(file);
           return Effect.succeed(
-            "__T3CODE_ENV_PATH_START__\n/opt/tools/bin\n__T3CODE_ENV_PATH_END__\n",
+            "__T2CODE_ENV_PATH_START__\n/opt/tools/bin\n__T2CODE_ENV_PATH_END__\n",
           );
         }),
         Effect.provide(NodeServices.layer),

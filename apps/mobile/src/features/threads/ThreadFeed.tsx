@@ -53,7 +53,7 @@ import { KeyboardController } from "react-native-keyboard-controller";
 import { useViewabilityAmount, type LegendListRef } from "@legendapp/list/react-native";
 import { scopeThreadRef } from "@t2code/client-runtime/environment";
 import type { HandoffEndpoints } from "@t2code/client-runtime/handoff";
-import { IDLE_COMPACTING_LABELS, fileQuotePreview, resolveUserMessageDelivery, resolveUserMessageFileCards, resolveUserMessagePresentation, withoutVoiceReferences } from "@t2code/client-runtime/user-message";
+import { IDLE_COMPACTING_LABELS, fileQuotePreview, resolveUserMessageDelivery, resolveUserMessageFileCards, resolveUserMessagePresentation, withoutVoiceReferences, splitUserMessageFileQuotes } from "@t2code/client-runtime/user-message";
 import { canForkProjectedAssistantItem } from "@t2code/client-runtime/state/thread-workflows";
 import type { WorkflowOpening } from "@t2code/client-runtime/state/subagentRuntime";
 import type { ToolCallVisibility } from "@t2code/contracts/settings";
@@ -1821,7 +1821,7 @@ function RunFoldWorking(props: {
     <Text
       key={props.rowSizing.textSizeKey}
       numberOfLines={1}
-      className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
+      className="shrink font-t2-medium text-sm tabular-nums text-foreground-muted"
     >
       {gt`Working for ${{
         duration: seconds > 0 ? formatDuration(seconds * 1_000, messages) : gt`${{ seconds: 0 }}s`,
@@ -2219,7 +2219,7 @@ function renderFeedEntry(
             onPress={props.onOpenAgents}
             className="min-h-[44px] max-w-[52%] flex-row items-center gap-1 pl-2 active:opacity-70"
           >
-            <Text numberOfLines={1} className="shrink font-t3-medium text-sm text-foreground-muted">
+            <Text numberOfLines={1} className="shrink font-t2-medium text-sm text-foreground-muted">
               {agentsLabel}
             </Text>
             <SymbolView name="chevron.right" size={12} tintColor={iconSubtleColor} />
@@ -3177,7 +3177,7 @@ function UserMessageContent(props: UserMessageContentProps) {
               (text || index > 0) && "mt-2.5",
             )}
           >
-            <Text className="text-xs font-t3-medium text-user-bubble-foreground" numberOfLines={1}>
+            <Text className="text-xs font-t2-medium text-user-bubble-foreground" numberOfLines={1}>
               {label}
             </Text>
             <FileQuotePreview record={record} />
@@ -4386,22 +4386,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const reflowScrollPendingRef = useRef(false);
   const reflowSettleFrameRef = useRef<number | null>(null);
   const headerSizeRef = useRef(usesNativeAutomaticInsets ? 0 : topContentInset);
-  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- subscribes to the list's end state to report it to the parent
-  useLayoutEffect(() => {
-    const state = listRef.current?.getState();
-    if (!state) return;
-    handleMetricsChange();
-    const stops = [
-      state.listen("isAtEnd", handleMetricsChange),
-      state.listen("isFollowingEnd", handleMetricsChange),
-      state.listen("totalSize", handleMetricsChange),
-      state.listen("footerSize", handleMetricsChange),
-      state.listen("headerSize", handleMetricsChange),
-    ];
-    return () => {
-      for (const stop of stops) stop();
-    };
-  }, [listRef, handleMetricsChange]);
   // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- clears the landing fallback timer when the feed unmounts
   useEffect(
     () => () => {

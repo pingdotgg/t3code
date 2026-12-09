@@ -110,14 +110,14 @@ it.effect("list includes delegated threads across pages and still leaves out sub
       baseDir,
     ]).pipe(
       provideToolSession((tool, args) => {
-        if (tool === "t3_project_list")
+        if (tool === "t2_project_list")
           return Effect.succeed({
             structuredContent: {
               projects: [{ id: projectId, title: "Project", workspaceRoot: baseDir }],
               nextCursor: null,
             },
           });
-        if (tool === "t3_thread_list") {
+        if (tool === "t2_thread_list") {
           const all = args.includeSubagents ? [root, subagent, delegated] : [root];
           const cursor = Number(args.cursor);
           return Effect.succeed({
@@ -213,14 +213,14 @@ it.effect("list --json lists every pull request linked to a thread, not the 5-en
       baseDir,
     ]).pipe(
       provideToolSession((tool) => {
-        if (tool === "t3_project_list")
+        if (tool === "t2_project_list")
           return Effect.succeed({
             structuredContent: {
               projects: [{ id: projectId, title: "Project", workspaceRoot: baseDir }],
               nextCursor: null,
             },
           });
-        if (tool === "t3_thread_list")
+        if (tool === "t2_thread_list")
           return Effect.succeed({
             structuredContent: {
               projectId,
@@ -307,14 +307,14 @@ it.effect("list shows that a thread is waiting for an answer, not only that it i
       baseDir,
     ]).pipe(
       provideToolSession((tool) => {
-        if (tool === "t3_project_list")
+        if (tool === "t2_project_list")
           return Effect.succeed({
             structuredContent: {
               projects: [{ id: projectId, title: "Project", workspaceRoot: baseDir }],
               nextCursor: null,
             },
           });
-        if (tool === "t3_thread_list")
+        if (tool === "t2_thread_list")
           return Effect.succeed({
             structuredContent: {
               projectId,
@@ -372,7 +372,7 @@ it.effect("send answers the question a thread waits on instead of queuing behind
           },
         });
       }
-      if (tool !== "t3_pending_request") return Effect.die(`unexpected ${tool} call`);
+      if (tool !== "t2_pending_request") return Effect.die(`unexpected ${tool} call`);
       const action = (args as { readonly action: string }).action;
       return Effect.succeed({
         structuredContent:
@@ -530,9 +530,9 @@ it.effect("list resolves external tracked folders without overriding registered 
         ...(project === undefined ? [] : ["--project", project]),
       ]).pipe(
         provideToolSession((tool, args) => {
-          if (tool === "t3_project_list")
+          if (tool === "t2_project_list")
             return Effect.succeed({ structuredContent: { projects, nextCursor: null } });
-          if (tool === "t3_thread_list") {
+          if (tool === "t2_thread_list") {
             calls.push(args.projectId);
             return Effect.succeed({
               structuredContent: {

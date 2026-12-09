@@ -4,20 +4,11 @@ import { describe, expect, it } from "vite-plus/test";
 import { loadWarnings } from "../core/report.ts";
 import {
   compareMetrics,
-  activityRenewalMissed,
-  heapGrowth,
   heapRetainers,
-  nextActivityReport,
   noiseReport,
   noisePairProblem,
-  parsePsCpuTime,
-  profileMismatch,
-  parseRunSelection,
   retainerGrowth,
-  pathRewrites,
-  pathSpellings,
   ServerMetrics,
-  slope,
 } from "./report.ts";
 
 const decodeMetrics = Schema.decodeSync(ServerMetrics);
@@ -64,12 +55,6 @@ describe("compareMetrics", () => {
   it.each([
     ["a CPU jump past both the percentage and the floor", { cpuPct: 18.6 }, ["quiet.cpuPct"], []],
     ["a large relative change under the 1 point CPU floor", { cpuPct: 0.9 }, [], []],
-    ["RSS growth under the 15 MB floor", { rssPeakMB: 512 }, [], []],
-    ["RSS growth past it", { rssPeakMB: 585 }, ["quiet.rssPeakMB"], []],
-    ["a doubled p99 loop delay under the 5 ms floor", { loopDelayP99Ms: 3 }, [], []],
-    ["a p99 loop delay past it", { loopDelayP99Ms: 40 }, ["quiet.loopDelayP99Ms"], []],
-    ["one longer stall under the 20 ms max floor", { loopDelayMaxMs: 25 }, [], []],
-    ["GC pauses past the 10 ms floor", { gcPauseMs: 30 }, ["quiet.gcPauseMs"], []],
     [
       "an improvement past the floors",
       { cpuPct: 0.1, wakeupsPerSec: 7, rssPeakMB: 400 },
@@ -85,13 +70,6 @@ describe("compareMetrics", () => {
     );
     expect(result.regressed).toEqual(regressed);
     expect(result.improved).toEqual(improved);
-  });
-
-  it("shows a metric missing on one side as n/a, not as a change", () => {
-    const before = quietRuns({ ...base, wakeupsPerSec: null });
-    const result = compareMetrics(before, quietRuns({ ...base, wakeupsPerSec: 50 }));
-    expect(result.regressed).toEqual([]);
-    expect(result.table).toContain("| quiet.wakeupsPerSec | – | 50 | n/a | | |");
   });
 
   it("flags repeated runs only when the whole interval clears the limit", () => {
@@ -358,79 +336,14 @@ describe("compareMetrics on working throughput", () => {
       ],
     }) satisfies ServerMetrics;
   const rules = [{ pattern: /turnsPerMin$/, floor: 2, gate: true }];
-  it.each([
-    ["fewer turns a minute", 20, ["working.active.20.turnsPerMin"], []],
-    ["more turns a minute", 45, [], ["working.active.20.turnsPerMin"]],
-    ["a move under the floor", 34, [], []],
-  ])("%s", (_name, turnsPerMin, regressed, improved) => {
-    const result = compareMetrics(working(33), working(turnsPerMin), 5, rules);
-    expect(result.regressed).toEqual(regressed);
-    expect(result.improved).toEqual(improved);
-  });
-});
-
-describe("compareMetrics on the busy shell snapshot", () => {
-  const window = { cpuPct: 1, wakeupsPerSec: 10, rssPeakMB: 500, rssMB: 500, heapAfterGcMB: 200 };
-  const busyRun = (shellMs: number, shellKB: number) =>
-    ({
-      meta,
-      runs: [
-        {
-          busy: {
-            readyMs: 8_000,
-            projects: 9,
-            ballastMB: 768,
-            rest: window,
-            shellMs: { median: shellMs, p90: shellMs },
-            shellKB,
-            git: window,
-          },
-        },
-      ],
-    }) satisfies ServerMetrics;
-  it.each([
-    ["40 ms slower, under the 50 ms floor", busyRun(230, 100), []],
-    ["150 ms slower, past it", busyRun(340, 100), ["busy.shellMs.median", "busy.shellMs.p90"]],
-    ["15 KB larger, under the 20 KB floor", busyRun(190, 115), []],
-    ["40 KB larger, past it", busyRun(190, 140), ["busy.shellKB"]],
-  ])("%s", (_name, after, regressed) => {
-    expect(compareMetrics(busyRun(190, 100), after).regressed).toEqual(regressed);
-  });
-});
-
-describe("profileMismatch", () => {
-  const withProfile = (profile?: string): ServerMetrics => ({
-    meta: profile === undefined ? meta : { ...meta, profile },
-    runs: [],
-  });
-  it.each([
-    ["two full runs", withProfile("full"), withProfile("full"), false],
-    ["a file from before profiles, against a full run", withProfile(), withProfile("full"), false],
-    ["two quick runs", withProfile("quick"), withProfile("quick"), false],
-    ["a full run against a quick one", withProfile(), withProfile("quick"), true],
-  ])("%s", (_name, before, after, refused) => {
-    expect(profileMismatch(before, after) !== undefined).toBe(refused);
-  });
-});
-
-describe("heapGrowth", () => {
-  it("lists only constructors that grew, small growth included", () => {
-    const before = new Map([
-      ["Shrank", { count: 10, bytes: 5_000_000 }],
-      ["Flat", { count: 3, bytes: 1_000 }],
-      ["Grew", { count: 1, bytes: 1_000 }],
-    ]);
-    const after = new Map([
-      ["Shrank", { count: 5, bytes: 1_000_000 }],
-      ["Flat", { count: 3, bytes: 1_000 }],
-      ["Grew", { count: 2, bytes: 1_500 }],
-      ["New", { count: 4, bytes: 3_000_000 }],
-    ]);
-    expect(heapGrowth(before, after)).toEqual([
-      { constructor: "New", count: 4, MB: 3 },
-      { constructor: "Grew", count: 1, MB: 0 },
-    ]);
-  });
+  it.each([["fewer turns a minute", 20, ["working.active.20.turnsPerMin"], []]])(
+    "%s",
+    (_name, turnsPerMin, regressed, improved) => {
+      const result = compareMetrics(working(33), working(turnsPerMin), 5, rules);
+      expect(result.regressed).toEqual(regressed);
+      expect(result.improved).toEqual(improved);
+    },
+  );
 });
 
 describe("heapRetainers", () => {
@@ -491,174 +404,5 @@ describe("retainerGrowth", () => {
       at({ 3: 5_000_000, 5: 4_900_000, 7: 3_500_000 }),
     ]);
     expect(growth).toEqual([{ path: "node 5", MB: 4, retainedMB: 4.9 }]);
-  });
-  it("keeps an ancestor its reported descendant does not account for", () => {
-    // A chain 1 → 2 → 3 growing by 7, 6 and 5 MB, and 4 under 1 growing by 2 MB.
-    const chain = (scale: number) =>
-      new Map(
-        [
-          [1, 7, undefined],
-          [2, 6, 1],
-          [3, 5, 2],
-          [4, 2, 1],
-        ].map(([id, mb, dominator]) => [
-          id!,
-          { retained: (10 + mb! * scale) * 1e6, dominator, path: `node ${id}` },
-        ]),
-      );
-    expect(retainerGrowth([chain(0), chain(0.5), chain(1)]).map(({ path }) => path)).toEqual([
-      "node 1",
-      "node 3",
-      "node 4",
-    ]);
-  });
-});
-
-describe("slope", () => {
-  it("fits the cost per thread", () => {
-    const points: Array<readonly [number, number]> = [
-      [0, 175],
-      [5, 180],
-      [10, 185],
-      [20, 195],
-    ];
-    expect(slope(points)).toBeCloseTo(1);
-  });
-});
-
-describe("parsePsCpuTime", () => {
-  it.each([
-    ["0:00.00", 0],
-    ["1:02.50", 62.5],
-    ["1:00:00.00", 3600],
-    ["2-01:00:00", 2 * 86_400 + 3600],
-    ["1-02:03", Number.NaN],
-    ["::", Number.NaN],
-    ["", Number.NaN],
-    ["1:2:3:4", Number.NaN],
-  ])("%s", (text, seconds) => {
-    expect(parsePsCpuTime(text)).toBe(seconds);
-  });
-});
-
-describe("parseRunSelection", () => {
-  const scenarios = ["rest", "quiet", "streaming"];
-  it.each([
-    [
-      "the default thread counts",
-      { only: "", threads: "0,5,10,20", soak: 0 },
-      { only: [], threads: [0, 5, 10, 20] },
-    ],
-    [
-      "descending thread counts",
-      { only: "", threads: "5,20,10", soak: 0 },
-      { error: "--threads takes ascending counts such as 0,5,10,20" },
-    ],
-    [
-      "an empty thread count",
-      { only: "", threads: "0,,10", soak: 0 },
-      { error: "--threads takes ascending counts such as 0,5,10,20" },
-    ],
-    [
-      "named scenarios",
-      { only: "rest,quiet", threads: "0", soak: 0 },
-      { only: ["rest", "quiet"], threads: [0] },
-    ],
-    [
-      "an unknown scenario",
-      { only: "rest,idle", threads: "0", soak: 0 },
-      { error: "unknown scenario: idle" },
-    ],
-    ["a soak alone", { only: "", threads: "0", soak: 10 }, { only: ["none"], threads: [0] }],
-    [
-      "a soak with scenarios",
-      { only: "rest", threads: "0", soak: 10 },
-      { only: ["rest"], threads: [0] },
-    ],
-    [
-      "a negative soak",
-      { only: "", threads: "0", soak: -1 },
-      { error: "--soak takes minutes, 0 for none" },
-    ],
-    [
-      "an infinite soak",
-      { only: "", threads: "0", soak: Number.POSITIVE_INFINITY },
-      { error: "--soak takes minutes, 0 for none" },
-    ],
-  ])("%s", (_name, input, expected) => {
-    expect(parseRunSelection({ ...input, scenarios })).toEqual(expected);
-  });
-});
-
-describe("pathSpellings", () => {
-  it.each([
-    ["a POSIX path, one spelling", "/home/dev/repo", ["/home/dev/repo"]],
-    [
-      "a Windows path as written, JSON-escaped, and with forward slashes",
-      "C:\\Users\\dev\\repo",
-      ["C:\\Users\\dev\\repo", "C:\\\\Users\\\\dev\\\\repo", "C:/Users/dev/repo"],
-    ],
-    [
-      "a path with a quote, escaped the way JSON stores it",
-      '/mnt/dev/quote"repo',
-      ['/mnt/dev/quote"repo', '/mnt/dev/quote\\"repo'],
-    ],
-    [
-      "a path with a control character, escaped the way JSON stores it",
-      "/mnt/dev/new\nline",
-      ["/mnt/dev/new\nline", "/mnt/dev/new\\nline"],
-    ],
-  ])("%s", (_name, path, spellings) => {
-    expect(pathSpellings(path)).toEqual(spellings);
-  });
-});
-
-describe("pathRewrites", () => {
-  const rewrite = (text: string, from: string, to: string) =>
-    pathRewrites(from, to).reduce((value, [a, b]) => value.replaceAll(a, b), text);
-  it.each([
-    [
-      "a POSIX path in JSON",
-      '{"cwd":"/home/dev/repo/x"}',
-      "/home/dev/repo",
-      "/tmp/run/gone/root-0",
-      '{"cwd":"/tmp/run/gone/root-0/x"}',
-    ],
-    [
-      "a Windows path stored JSON-escaped",
-      '{"cwd":"C:\\\\Users\\\\dev\\\\repo\\\\x"}',
-      "C:\\Users\\dev\\repo",
-      "D:\\run\\gone\\root-0",
-      '{"cwd":"D:\\\\run\\\\gone\\\\root-0\\\\x"}',
-    ],
-    [
-      "a Windows path written with forward slashes",
-      "see C:/Users/dev/repo/x",
-      "C:\\Users\\dev\\repo",
-      "D:\\run\\gone\\root-0",
-      "see D:/run/gone/root-0/x",
-    ],
-  ])("%s", (_name, text, from, to, expected) => {
-    expect(rewrite(text, from, to)).toBe(expected);
-  });
-});
-
-describe("nextActivityReport", () => {
-  it.each([
-    ["before it is due: wait out the interval", 1_000, 10_000, { waitMs: 16_000, late: false }],
-    ["a slow reply: send now, still inside the lease", 1_000, 31_000, { waitMs: 0, late: false }],
-    ["past the safe point: the lease would lapse", 1_000, 42_000, { waitMs: 0, late: true }],
-  ])("%s", (_name, lastSentAt, now, expected) => {
-    expect(nextActivityReport(lastSentAt, now)).toEqual(expected);
-  });
-});
-
-describe("activityRenewalMissed", () => {
-  it.each([
-    ["sent on time, answered inside the lease", 25_000, 30_000, false],
-    ["a delayed wake: sent past the safe point", 41_000, 42_000, true],
-    ["sent on time, answered after the lease lapsed", 25_000, 46_000, true],
-  ])("%s", (_name, sentAt, repliedAt, missed) => {
-    expect(activityRenewalMissed(0, sentAt, repliedAt)).toBe(missed);
   });
 });

@@ -14,7 +14,6 @@ import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { afterEach, describe, expect } from "vite-plus/test";
-
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { DESKTOP_APP_ACTIVATION_REQUEST_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
@@ -103,6 +102,7 @@ describe("desktop app control server", () => {
         });
         const server = await startDesktopAppControlServer({
           ...target,
+          platform,
           userId,
           handle: () => new Promise(() => undefined),
           cancel: resolveCanceled,
@@ -157,7 +157,7 @@ describe("desktop app control server", () => {
       yield* Effect.promise(async () => {
         const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t2-app-reclaim-test-"));
         const target = makeTarget(NodePath.join(root, "userdata"), platform, userId);
-        const server = await startOkServer(target, userId);
+        const server = await startOkServer(target, userId, platform);
 
         await NodeFSP.unlink(target.address);
         await server.reclaim();

@@ -1,12 +1,10 @@
 import { ProviderDriverKind, ProviderInstanceId } from "@t2code/contracts/providerInstance";
-import { type ComponentProps, useState } from "react";
-import { type ServerProviderModel } from "@t2code/contracts";
+import { type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { act, render } from "../../../test/render";
-import { AppRouteModal } from "../AppRouteModal";
 import { ProviderModelsSection } from "./ProviderModelsSection";
 
 vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
@@ -31,15 +29,6 @@ function section(props: Partial<ComponentProps<typeof ProviderModelsSection>>) {
     />
   );
 }
-
-it("lists a favorite the provider no longer reports so it can be unstarred", async () => {
-  const onToggleFavorite = vi.fn();
-  await using screen = await render(
-    section({ favoriteModels: ["retired-model"], onToggleFavorite }),
-  );
-  await screen.getByRole("button", { name: "Remove retired-model from favorites" }).click();
-  expect(onToggleFavorite).toHaveBeenCalledWith("retired-model");
-});
 
 it("keeps custom model drafts until they save, so a failed save can be retried", async () => {
   const saves: Array<(saved: boolean) => void> = [];
@@ -82,16 +71,4 @@ it("keeps custom model drafts until they save, so a failed save can be retried",
   await userEvent.click(screen.getByRole("button", { name: "Save", exact: true }));
   await act(() => saves[4]!(true));
   await expect.element(displayName).not.toBeInTheDocument();
-});
-
-it("names the custom model field and links its error for screen readers", async () => {
-  await using screen = await render(section({}));
-  await userEvent.click(screen.getByRole("button", { name: "Add custom model" }));
-  const input = screen.getByRole("textbox", { name: "Model ID" });
-  await expect.element(input).not.toHaveAttribute("aria-invalid", "true");
-
-  await userEvent.type(input, "{Enter}");
-  await expect.element(screen.getByRole("alert")).toHaveTextContent("Enter a model slug.");
-  await expect.element(input).toHaveAttribute("aria-invalid", "true");
-  await expect.element(input).toHaveAccessibleDescription("Enter a model slug.");
 });

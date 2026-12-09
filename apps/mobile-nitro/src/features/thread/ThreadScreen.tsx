@@ -1,10 +1,12 @@
 import { hasPendingMergeBack } from "@t2code/client-runtime/state/thread-workflows";
+import { resolveThreadRequest } from "@t2code/client-runtime/state/thread-status";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { resolveThreadWorkingStartedAt, type ThreadStructure, threadRuntimeCanArchive } from "@t2code/client-runtime/state/models";
 import { threadCanChangeProject, threadHandoffClosesComposer } from "@t2code/client-runtime/state/peerLinks";
 import { errorDisplayMessage } from "@t2code/client-runtime/errors";
 import { scopedThreadKey } from "@t2code/client-runtime/environment";
 import { finishThreadMessageJump, pendingThreadMessageJump, subscribeThreadMessageJump, threadMessageJumpStep } from "@t2code/client-runtime/thread-message-jump";
+import { iosThreadMenuTitle } from "@t2code/client-runtime/mobile-thread-title";
 import { resolveProjectDisplayTitle } from "@t2code/client-runtime/state/project-grouping";
 import { scratchProjectDefaultLabel } from "@t2code/client-runtime/state/scratch-project-title";
 import { executeAtomQuery, isAtomCommandInterrupted, runAtomCommand, squashAtomCommandFailure } from "@t2code/client-runtime/state/runtime";
@@ -20,6 +22,8 @@ import type { ScopedThreadRef } from "@t2code/contracts/environment";
 import type { ThreadGuestMessage } from "@t2code/contracts/guestShare";
 import { isProviderNativeSubagentThread } from "@t2code/contracts/orchestrationV2";
 import { formatModelSlugName } from "@t2code/shared/model";
+import { voiceMessageDuration } from "@t2code/shared/speech";
+import { backgroundWorkNeedsUserAction } from "@t2code/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -51,6 +55,7 @@ import { environmentPresentations } from "../../state/environments.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
 import { appearanceTypographyAtom } from "../../ui/fonts.ts";
+import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
@@ -75,10 +80,13 @@ import { Composer, insertComposerCitation } from "./Composer.tsx";
 import { useThreadContentInsets, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { GitOverviewScreen } from "./git/GitOverviewScreen.tsx";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
+import { useThreadTitleMenu } from "./useThreadTitleMenu.ts";
 import { LinkedThreadScreen } from "./LinkedThreadScreen.tsx";
+import { threadLinkStep } from "./messageLinks.ts";
+import { QueuedPill } from "./QueueSheet.tsx";
 import { ProviderSubagentBar } from "./ProviderSubagentBar.tsx";
-import { PendingApprovalCard, PendingUserInputCard } from "./RequestCards.tsx";
-import { ThreadAgentsScreen, ThreadInlineWorkflowCards, ThreadStatusPills, useThreadHasSubagents } from "./ThreadAgentsScreen.tsx";
+import { PendingApprovalCard } from "./RequestCards.tsx";
+import { ThreadAgentsScreen, ThreadInlineWorkflowCards, useThreadHasSubagents } from "./ThreadAgentsScreen.tsx";
 import { ThreadInspectorPreviewContext, type ThreadInspectorPreviewTarget } from "./threadInspectorContext.ts";
 import { BackgroundWorkLine } from "./ThreadBackgroundWorkScreen.tsx";
 import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar.tsx";
@@ -91,7 +99,7 @@ import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet.tsx";
 import { useCanMoveThreadWorkspace, useMissingWorkspace } from "./useThreadWorkspace.ts";
 import { createRunFoldExpansionController, INITIAL_RUN_FOLD_EXPANSION_STATE, isRunFoldLoadFailed } from "./runFoldExpansion.ts";
 import { threadStreamHaptics } from "./threadStreamHaptics.ts";
-import { LoadEarlier, PendingGuestMessageRow, type TimelineActions, TimelineContext, TimelineEntry, type TimelineRow } from "./Timeline.tsx";
+import { automationRowId, isAutomationMessage, LoadEarlier, PendingGuestMessageRow, type TimelineActions, TimelineContext, TimelineEntry, type TimelineRow } from "./Timeline.tsx";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard.tsx";
 import { syncWorktreeSetupDetails, useWorktreeSetup, WorktreePreparingHeader, WorktreeSetupCard, type WorktreeSetupCardProps, worktreeSetupHandedOff } from "./WorktreeSetupCard.tsx";
 import { resolveWorktreeSetupAnchorIndex } from "./worktreeSetupState.ts";
@@ -101,6 +109,7 @@ import { resolveWorktreeSetupAnchorIndex } from "./worktreeSetupState.ts";
 // every native view (markdown text views included) on the main thread.
 const ENTRY_CELL_TYPES = [
   "user-message",
+  "automation-message",
   "assistant-message",
   "run-fold",
   "thinking",
@@ -123,7 +132,8 @@ interface JumpAnchor {
 function entryCellType(entry: TimelineRow["entry"]): EntryCellType {
   switch (entry.type) {
     case "message":
-      return entry.message.role === "user" ? "user-message" : "assistant-message";
+      if (entry.message.role !== "user") return "assistant-message";
+      return isAutomationMessage(entry.message) ? "automation-message" : "user-message";
     case "run-fold":
     case "thinking":
     case "work-toggle":
@@ -226,7 +236,11 @@ function pendingMessageEntry(
       text:
         pending.text.trim().length > 0
           ? pending.text
-          : pending.attachments.map((attachment) => attachment.name).join(", "),
+          : pending.attachments
+              .map((attachment) =>
+                voiceMessageDuration(attachment) === null ? attachment.name : mNow(msg("Audio")),
+              )
+              .join(", "),
       attachments: [],
       runId: null,
       streaming: false,
@@ -242,7 +256,12 @@ function expandedIdsForEntry(
   entry: ThreadFeedEntry,
   expandedRows: ReadonlySet<string>,
 ): ReadonlyArray<string> {
-  if (entry.type !== "activity-group" || expandedRows.size === 0) return NO_EXPANDED_ROWS;
+  if (expandedRows.size === 0) return NO_EXPANDED_ROWS;
+  if (entry.type === "message") {
+    const rowId = automationRowId(entry.message.id);
+    return expandedRows.has(rowId) ? [rowId] : NO_EXPANDED_ROWS;
+  }
+  if (entry.type !== "activity-group") return NO_EXPANDED_ROWS;
   let matchingIds: Array<string> | undefined;
   if (expandedRows.has(entry.id)) matchingIds = [entry.id];
   for (const activity of entry.activities) {
@@ -306,6 +325,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const theme = useTheme();
   const bottomInset = useBottomInset();
   const contentSides = useThreadContentInsets();
+  const posture = useIOSChromePosture();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const routeParams = useRoute().params as DetailRoutes["Thread"];
   const inspectorPreview = props?.inspectorPreview;
@@ -627,6 +647,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   // apps/mobile reaches these from its command palette and the thread row; Nitro has no palette.
   const threadMenuItems = [
+    ...activityMenuItems,
     ...(hasDevin && editorCwd !== null
       ? [
           {
@@ -963,15 +984,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             systemImage: "arrow.up.left.and.arrow.down.right",
           },
         ]),
-    ...(hasSubagents && inspectorPreview === undefined
-      ? [
-          {
-            id: "agents",
-            title: m(msg("Agents")),
-            systemImage: "person.2",
-          },
-        ]
-      : []),
     ...(hostPressure === null
       ? []
       : [
@@ -1877,6 +1889,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   }, [
     activeWorkStartedAt,
     embedWidth,
+    environmentId,
     expandedGroups,
     expandedRows,
     expandedRuns,
@@ -1885,6 +1898,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     foldExpansion,
     guestShare?.guestName,
     hasMoreHistory,
+    childThreadInputs,
+    hasSubagents,
     historyError,
     historyLoading,
     items,
@@ -1961,6 +1976,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         if (groupId !== undefined) setExpandedGroups((current) => toggled(current, groupId));
       },
       toggleGroup: (groupId) => setExpandedGroups((current) => toggled(current, groupId)),
+      openAgents,
       toggleFold: (runId, deferredWorkItemIds) => foldExpansion.toggle(runId, deferredWorkItemIds),
       loadEarlier: () =>
         void runAtomCommand(appAtomRegistry, threadEnvironment.loadEarlierHistory, {
@@ -2005,6 +2021,25 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     pendingEntry === null &&
     !historyLoading &&
     !hasMoreHistory;
+
+  const title = shell?.title ?? params.title;
+  // A running git action shows here, like apps/mobile's progress toast.
+  const subtitle =
+    gitMenu.busy ??
+    (syncingMessages
+      ? m(msg("Syncing messages…"))
+      : environmentLabel !== undefined
+        ? `${projectTitle} · ${environmentLabel}`
+        : projectTitle);
+  const header =
+    titleMenu && Platform.OS === "ios" && !posture.startsWith("duo")
+      ? iosThreadMenuTitle(
+          title,
+          subtitle,
+          contentSides.contentWidth,
+          headerActions.length + 1 + Number(terminalMenuItems.length > 0),
+        )
+      : { title, subtitle };
 
   return (
     <TimelineContext.Provider value={actions}>

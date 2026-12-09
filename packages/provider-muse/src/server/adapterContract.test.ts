@@ -1,17 +1,11 @@
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import * as AdapterContract from "@t3tools/provider-testing/adapterContract";
+import { ProviderInstanceId } from "@t2code/contracts/providerInstance";
+import * as AdapterContract from "@t2code/provider-testing/adapterContract";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 
 import { makeMuseAdapter } from "./adapter.ts";
-import {
-  ENABLED_MUSE_SETTINGS,
-  MUSE_DRIVER,
-  MUSE_PLATFORM_LAYER,
-  makeFakeMuse,
-  type FakeMuseOptions,
-} from "./fakeMuseHost.ts";
+import { ENABLED_MUSE_SETTINGS, MUSE_DRIVER, MUSE_PLATFORM_LAYER, makeFakeMuse, type FakeMuseOptions } from "./fakeMuseHost.ts";
 
 const makeTestMuseAdapter = Effect.fn("MuseContract.makeAdapter")(function* (
   options: FakeMuseOptions = {},

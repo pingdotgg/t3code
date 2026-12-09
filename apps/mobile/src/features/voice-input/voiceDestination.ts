@@ -1,13 +1,13 @@
-import { translatableMessage } from "@t3tools/client-runtime/errors";
 import { msg } from "gt-react-native";
 
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { VoiceTranscriptionDestination } from "@t3tools/contracts/settings";
-import { type CloudSpeechModelId, type CloudSpeechProvider, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts/speech";
+import { AuthOrchestrationOperateScope } from "@t2code/contracts/auth";
+import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
+import type { VoiceTranscriptionDestination } from "@t2code/contracts/settings";
+import { type CloudSpeechModelId, type CloudSpeechProvider, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t2code/contracts/speech";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import type * as HttpClient from "effect/http/HttpClient";
-import { voiceM4aMode } from "@t3tools/shared/speech";
+import { voiceM4aMode } from "@t2code/shared/speech";
+import { m } from "../../i18n/messages";
 import { AuthOrchestrationOperateScope, type CloudSpeechModelId, type CloudSpeechProvider, type EnvironmentId, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, type VoiceTranscriptionDestination } from "@t2code/contracts";
 import { getEnvironmentSpeechModels, getCloudSpeechKeys, getCloudSpeechModels, requireCloudSpeechKey, transcribeCloudPcm, getEnvironmentSpeechStatus, prewarmEnvironmentSpeech, transcribeEnvironmentPcm, VoiceTranscriptionError } from "@t2code/client-runtime/voice-input";
 import type { PreparedConnection } from "@t2code/client-runtime/connection";
@@ -90,7 +90,7 @@ export function decodeRecording(uri: string) {
   if (!native?.decodeRecording)
     throw new VoiceTranscriptionError({
       code: "unavailable",
-      ...translatableMessage(msg("Update T3 Code to transcribe on an environment.")),
+      message: m(msg("Update T2 Code to transcribe on an environment.")),
     });
   return native.decodeRecording(uri);
 }
@@ -129,7 +129,7 @@ export function runSpeech<A, E>(
             if (signal?.aborted || !canSend())
               throw new VoiceTranscriptionError({
                 code: "cancelled",
-                ...translatableMessage(msg("Your transcription choice changed.")),
+                message: m(msg("Your transcription choice changed.")),
               });
             return expoFetch(url, { ...options, redirect: "error" });
           }),
@@ -180,7 +180,7 @@ function environmentTranscriber(
       if (status.state === "missing-model")
         throw new VoiceTranscriptionError({
           code: "unavailable",
-          ...translatableMessage(
+          message: m(
             msg(
               "Install a transcription model for this environment in Settings → Voice, then try again.",
             ),

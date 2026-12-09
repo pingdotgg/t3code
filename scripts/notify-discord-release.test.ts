@@ -104,6 +104,25 @@ it("keeps stable announcements short even when a long changelog is provided", ()
   );
 });
 
+it("links contributor profiles and escapes brackets in change titles and bot handles", () => {
+  const releaseNotes =
+    "* Fix [web] links by @octo-user in https://github.com/ashutoshpw/t2code/pull/12\n* Bump dependencies by @dependabot[bot] in https://github.com/ashutoshpw/t2code/pull/13";
+  const payloads = buildDiscordReleaseAnnouncement({ ...nightlyAnnouncement, releaseNotes });
+  assert.equal(
+    payloadDescription(payloads),
+    `${intro}\n\n* [Fix \\[web\\] links](https://github.com/ashutoshpw/t2code/pull/12) by [@octo-user](https://github.com/octo-user)\n* [Bump dependencies](https://github.com/ashutoshpw/t2code/pull/13) by [@dependabot\\[bot\\]](https://github.com/apps/dependabot)`,
+  );
+});
+
+it("preserves custom notes and links outside generated GitHub pull request entries", () => {
+  const releaseNotes =
+    "## Migration\n* Written by @someone in the docs\n* Commit https://github.com/ashutoshpw/t2code/commit/abc123\n[Guide](https://example.com/guide)";
+  assert.equal(
+    payloadDescription(buildDiscordReleaseAnnouncement({ ...nightlyAnnouncement, releaseNotes })),
+    `${intro}\n\n${releaseNotes}`,
+  );
+});
+
 it("links the Full Changelog label instead of displaying the comparison URL", () => {
   const url = "https://github.com/ashutoshpw/t2code/compare/previous...next";
   const releaseNotes = `**Full Changelog**: ${url}\nFull Changelog: ${url}`;

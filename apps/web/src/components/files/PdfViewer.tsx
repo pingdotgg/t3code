@@ -380,63 +380,57 @@ export default function PdfViewer(props: {
         void task?.destroy();
       }, 30_000);
     let timeout = allowLargeFile ? undefined : startTimeout();
-    const load = async () => {
-      if (props.rangeBytes !== undefined) {
-        task = openPdfUrl(src, props.rangeBytes);
-      } else {
-        const bytes = await readBoundedDocument(
-          src,
-          controller.signal,
-          allowLargeFile ? Infinity : 50 * 1024 * 1024,
-          { cache: revision > 0 ? "reload" : "default" },
-        );
+    const limit = allowLargeFile ? Infinity : 50 * 1024 * 1024;
+    const openDocument = () =>
+      props.rangeBytes === undefined
+        ? readBoundedDocument(src, controller.signal, limit, {
+            cache: revision > 0 ? "reload" : "default",
+          }).then(openPdf)
+        : Promise.resolve(openPdfUrl(src, props.rangeBytes));
+    void openDocument()
+      .then(async (opened) => {
         controller.signal.throwIfAborted();
         setRetrying(false);
         if (timeout === undefined) timeout = startTimeout();
-        task = openPdf(bytes);
-      }
-      task.onPassword = (updatePassword: (password: string) => void, reason: number) => {
-        if (controller.signal.aborted) return;
-        clearTimeout(timeout);
-        submitPassword.current = (password) => {
-          submitPassword.current = null;
-          timeout = startTimeout();
-          updatePassword(password);
+        task = opened;
+        task.onPassword = (updatePassword: (password: string) => void, reason: number) => {
+          if (controller.signal.aborted) return;
+          clearTimeout(timeout);
+          submitPassword.current = (password) => {
+            submitPassword.current = null;
+            timeout = startTimeout();
+            updatePassword(password);
+          };
+          setIncorrectPassword(reason === PasswordResponses.INCORRECT_PASSWORD);
         };
-        setIncorrectPassword(reason === PasswordResponses.INCORRECT_PASSWORD);
-      };
-      const document = await task.promise;
-      if (document.numPages > MAX_PAGES)
-        throw new Error(
-          m(msg("Preview limited to 2,000 pages. Save this PDF to read it in full.")),
+        const document = await task.promise;
+        if (document.numPages > MAX_PAGES)
+          throw new Error(
+            m(msg("Preview limited to 2,000 pages. Save this PDF to read it in full.")),
+          );
+        const first = (await document.getPage(1)).getViewport({ scale: 1 });
+        const measuredPages =
+          props.rangeBytes === undefined ? Math.min(initialPage + 1, document.numPages) : 0;
+        const sizes = await Promise.all(
+          Array.from({ length: measuredPages }, async (_, index) => {
+            const size = (await document.getPage(index + 1)).getViewport({ scale: 1 });
+            return size.height / size.width;
+          }),
         );
-      const first = (await document.getPage(1)).getViewport({ scale: 1 });
-      const sizes =
-        props.rangeBytes === undefined
-          ? await Promise.all(
-              Array.from(
-                { length: Math.min(initialPage + 1, document.numPages) },
-                async (_, index) => {
-                  const size = (await document.getPage(index + 1)).getViewport({ scale: 1 });
-                  return size.height / size.width;
-                },
+        if (controller.signal.aborted) return;
+        setPageWidth(first.width);
+        setRatios(
+          savedPosition?.ratios.length === document.numPages
+            ? savedPosition.ratios
+            : Array.from(
+                { length: document.numPages },
+                (_, index) => sizes[index] ?? first.height / first.width,
               ),
-            )
-          : [];
-      if (controller.signal.aborted) return;
-      setPageWidth(first.width);
-      setRatios(
-        savedPosition?.ratios.length === document.numPages
-          ? savedPosition.ratios
-          : Array.from(
-              { length: document.numPages },
-              (_, index) => sizes[index] ?? first.height / first.width,
-            ),
-      );
-      setPdf(document);
-    };
-    void load()
+        );
+        setPdf(document);
+      })
       .catch((cause: unknown) => {
+        void task?.destroy();
         if (!disposed && !controller.signal.aborted) {
           setDownloadTooLarge(previewDownloadFailure(cause));
           setError(
@@ -454,6 +448,7 @@ export default function PdfViewer(props: {
     };
   }, [src, props.rangeBytes, revision, initialPage, savedPosition, allowLargeFile]);
   const retry = () => {
+    if (props.onRetry !== undefined) return props.onRetry();
     closeFind();
     setError(null);
     setDownloadTooLarge(null);
@@ -608,7 +603,7 @@ export default function PdfViewer(props: {
     gestureScale.current = next;
     zoomBy(factor, gesture.clientX ?? 0, gesture.clientY ?? 0, event.timeStamp);
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- React wheel listeners are passive and React has no gesture events, so only native listeners can stop a pinch from zooming the page.
+  // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- React wheel listeners are passive and React has no gesture events, so only native listeners can stop a pinch from zooming the page.
   useEffect(() => {
     const node = scroll.current;
     if (!node) return;
@@ -898,7 +893,9 @@ export default function PdfViewer(props: {
             !ready && "flex flex-col",
           )}
           onScroll={(event) => {
-            setScrolled({ top: event.currentTarget.scrollTop, width, pdf });
+            const top = event.currentTarget.scrollTop;
+            setScrolled({ top, width, pdf });
+            props.onPageChange?.(currentPdfPage(offsets, ratios.length, top));
             saveView(event.currentTarget);
           }}
           onKeyDown={ready ? selectRenderedContentOnSelectAll : undefined}

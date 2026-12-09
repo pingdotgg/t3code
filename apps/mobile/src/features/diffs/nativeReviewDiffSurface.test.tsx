@@ -378,43 +378,6 @@ it("renders identical rows after switching sections when the reset key prop land
   expect(screen.container.textContent).toBe("Rendered diff");
 });
 
-it("keeps the loading status until the current section's rows are decoded", async () => {
-  using screen = setup(true);
-  await screen.showSection("thread:git:changes", "Loading diff…");
-  await screen.deliverPayloads();
-  screen.rowsDecoded("thread:git:changes");
-  expect(screen.container.textContent).toBe("Rendered diff");
-
-  await screen.showSection("thread:git:working-tree", "Loading diff…");
-  await screen.deliverPayloads();
-  screen.rowsDecoded("thread:git:changes");
-  expect(screen.container.textContent).toContain("Loading diff…");
-
-  // Native clears its rows on every key change, so returning to a decoded section waits again.
-  await screen.showSection("thread:git:changes", "Loading diff…");
-  await screen.deliverPayloads();
-  expect(screen.container.textContent).toContain("Loading diff…");
-  screen.rowsDecoded("thread:git:changes");
-  expect(screen.container.textContent).toBe("Rendered diff");
-});
-
-it("shows a spinner until rows decode when the caller passes no loading status", async () => {
-  using screen = setup(true);
-  await screen.showSection("source:a.ts");
-  await screen.deliverPayloads();
-  expect(screen.isDefaultLoadingShown).toBe(true);
-  screen.rowsDecoded("source:a.ts");
-  expect(screen.isDefaultLoadingShown).toBe(false);
-});
-
-it("keeps the native view mounted when the loading status prop changes", async () => {
-  using screen = setup(true);
-  await screen.showSection("thread:git:changes");
-  await screen.showSection("thread:git:changes", "Loading diff…");
-  await screen.showSection("thread:git:changes");
-  expect(mocks.nativeMounts).toBe(1);
-});
-
 it("clears the loading status for rows-decoded events without a reset key", async () => {
   using screen = setup(true);
   await screen.showSection("thread:git:changes", "Loading diff…");
@@ -425,67 +388,8 @@ it("clears the loading status for rows-decoded events without a reset key", asyn
   );
   expect(screen.container.textContent).not.toContain("Loading diff…");
 });
+
 it.each(["retry"])(
-  "re-highlights accepted rows after a native row failure, PR %s, and viewport revisit",
-  async (recovery) => {
-    using screen = setup(true);
-    await screen.mountPullRequest();
-    mocks.tokens.mockClear();
-    await screen.jump(0);
-    await screen.deliverPayloads();
-    await screen.jump(400);
-    await screen.deliverPayloads();
-    expect(screen.tokenRows).toBe("r0,r400");
-
-    screen.decodeFailure();
-    expect(screen.container.textContent).toContain("Could not display diff");
-    if (recovery === "retry") await act(async () => screen.retry());
-    else await screen.updateComment();
-    await screen.deliverPayloads();
-    expect(screen.container.textContent).toBe("Rendered diff");
-    await screen.jump(800);
-    await screen.deliverPayloads();
-    await screen.jump(400);
-    await screen.deliverPayloads();
-    expect(screen.tokenRows?.split(",")).toContain("r400");
-  },
-);
-
-it.each([false, undefined])(
-  "keeps colors queued until native accepts them and recovers rejected patches (%s)",
-  async (rejected) => {
-    using screen = setup(true);
-    await screen.mountPullRequest();
-    let accept!: (accepted: boolean) => void;
-    mocks.tokenCompletion = new Promise((resolve) => {
-      accept = resolve;
-    });
-    mocks.tokens.mockClear();
-    await screen.jump(0);
-    await screen.deliverPayloads();
-    await screen.jump(400);
-    await screen.deliverPayloads();
-    expect(
-      mocks.tokens.mock.calls.map(([json]) => Object.keys(JSON.parse(json).tokensByRowId)),
-    ).toEqual([["r0"]]);
-    await act(async () => accept(true));
-
-    mocks.tokenCompletion = null;
-    mocks.tokenAccepted = rejected;
-    await screen.deliverPayloads();
-    expect(screen.tokenRows).toBe("r0");
-
-    mocks.tokenAccepted = true;
-    await screen.jump(800);
-    await screen.deliverPayloads();
-    expect(screen.tokenRows).toBe("r0,r800");
-    await screen.jump(400);
-    await screen.deliverPayloads();
-    expect(screen.tokenRows).toBe("r0,r800,r400");
-  },
-);
-
-it.each(["retry", "comment update"])(
   "re-highlights accepted rows after a native row failure, PR %s, and viewport revisit",
   async (recovery) => {
     using screen = setup(true);

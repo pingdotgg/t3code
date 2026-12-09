@@ -11,7 +11,6 @@ import { OrchestrationMessageContext } from "@t2code/contracts/composerContext";
 import { ModelSelection } from "@t2code/contracts/modelSelection";
 import { ProviderInteractionMode, RuntimeMode } from "@t2code/contracts/providerPolicy";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t2code/shared/composerContextReferences";
-import { buildTemporaryWorktreeBranchName } from "@t2code/shared/git";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -30,7 +29,7 @@ import { alert } from "../ui/uikit.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession, sessionHasScope } from "./server.ts";
 import { workspaceConnections } from "./threadList.ts";
-import { environmentThreadShells, threadEnvironment, undeliveredThreadKeysAtom } from "./threads.ts";
+import { environmentThreadShells, releaseSavedModelPick, threadEnvironment, undeliveredThreadKeysAtom } from "./threads.ts";
 import { gitEnvironment } from "./vcs.ts";
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
 
@@ -251,8 +250,8 @@ const inFlight = new Set<MessageId>();
  */
 type DeliveredChat = Pick<
   QueuedNewChat,
-  "environmentId" | "threadId" | "messageId" | "text" | "createdAt"
-> & { readonly attachments: ReadonlyArray<{ readonly name: string }> };
+  "environmentId" | "threadId" | "messageId" | "text" | "createdAt" | "attachments"
+>;
 const deliveredChatsAtom = Atom.make<ReadonlyArray<DeliveredChat>>([]).pipe(
   Atom.keepAlive,
   Atom.withLabel("nitro:thread-outbox:delivered"),
@@ -322,11 +321,6 @@ function fail(chat: QueuedNewChat, message: string) {
   return settleChats((current) => current.messageId === chat.messageId, message);
 }
 
-const randomHex = (byteLength: number) =>
-  Array.from(new Uint8Array(t2Platform().randomBytes(byteLength)), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
-
 /**
  * One `startTurn` whose bootstrap creates the thread and, for a new worktree, prepares it first,
  * as apps/mobile's outbox delivers a new task. A thread the server already has was delivered.
@@ -345,8 +339,8 @@ async function deliver(chat: QueuedNewChat) {
     const uploaded = await uploadAttachmentsForSend(chat.environmentId, chat.attachments, signal);
     if (signal.aborted) return;
     if (uploaded._tag === "Failed") {
-      if (readEnvironmentReady(chat.environmentId)) await fail(chat, uploaded.message);
-      else scheduleRetry(chat);
+      if (uploaded.temporary || !readEnvironmentReady(chat.environmentId)) scheduleRetry(chat);
+      else await fail(chat, uploaded.message);
       return;
     }
     const workspace = await pullRequestWorkspace(chat, signal);
@@ -388,7 +382,6 @@ async function deliver(chat: QueuedNewChat) {
                   prepareWorktree: {
                     projectCwd: chat.projectCwd,
                     baseBranch: chat.branch ?? "HEAD",
-                    branch: buildTemporaryWorktreeBranchName(randomHex),
                     ...(chat.startFromOrigin ? { startFromOrigin: true } : {}),
                     ...(chat.repositories === undefined
                       ? {}

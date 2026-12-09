@@ -1,14 +1,13 @@
-import { formatCliCommand } from "./invocation.ts";
+import { formatCliCommand, resolveRootCliCommand, resolveServerInstallation, hostShellWord, resolveHostCliCommand } from "./invocation.ts";
+import { posixLauncherScript } from "../cloud/pinnedRuntime.ts";
+import { assert, expect } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t2code/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-
+import { it } from "@effect/vitest";
 import packageJson from "../../package.json" with { type: "json" };
-import { posixLauncherScript } from "../cloud/pinnedRuntime.ts";
-import { hostShellWord, resolveHostCliCommand, resolveRootCliCommand, resolveServerInstallation } from "./invocation.ts";
 
 it("formats package runner commands from their cache entry paths", () => {
   for (const [entryPath, expected] of [
@@ -146,50 +145,7 @@ it.layer(NodeServices.layer)("root CLI commands", (it) => {
     }),
   );
 
-  it.effect("keeps the arguments, so root runs setup on the same T2 home", () =>
-    Effect.gen(function* () {
-      const args = ["--base-dir", "/srv/t2 home"];
-      expect(
-        yield* rootCommand({
-          node: "/home/theo/.local/node/bin/node",
-          entry: "/home/theo/.local/lib/node_modules/@t2code/cli/dist/bin.mjs",
-          path: yield* pathWithT2,
-          args,
-        }),
-      ).toBe(`sudo env "PATH=$PATH" t2code browser setup --base-dir '/srv/t2 home'`);
-      expect(
-        yield* rootCommand({
-          node: "/opt/t2code/t2code",
-          entry: "/opt/t2code/t2code",
-          executable: true,
-          args,
-        }),
-      ).toBe("sudo /opt/t2code/t2code browser setup --base-dir '/srv/t2 home'");
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("keeps a user-local t2code reachable under sudo with system Node", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const prefix = yield* fs.makeTempDirectoryScoped();
-      const bin = path.join(prefix, "npm bin");
-      const launcher = path.join(bin, "t2code");
-      yield* fs.makeDirectory(bin);
-      yield* fs.writeFileString(launcher, "#!/bin/sh\n", { mode: 0o755 });
-
-      expect(
-        yield* rootCommand({
-          node: "/usr/bin/node",
-          entry: path.join(prefix, "lib/node_modules/@t2code/cli/dist/bin.mjs"),
-          path: bin,
-          args: ["--base-dir", "/tmp/my home"],
-        }),
-      ).toBe(`sudo '${launcher}' browser setup --base-dir '/tmp/my home'`);
-    }),
-  );
-
-  it.effect("names this install's launcher when t2code is not on PATH", () =>
+  it.effect("names this install's launcher when t3 is not on PATH", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;

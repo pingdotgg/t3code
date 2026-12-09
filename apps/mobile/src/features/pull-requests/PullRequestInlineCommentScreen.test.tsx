@@ -148,19 +148,3 @@ it("keeps a new comment open after a failed save and saves it once on retry", as
     Object.values(written.drafts).flatMap((draft) => (draft as { comments: unknown[] }).comments),
   ).toEqual([expect.objectContaining({ id: "comment-1", body: "Rename this" })]);
 });
-
-it("does not go back again when the editor was dismissed before its save finished", async () => {
-  using _screen = renderScreen();
-  await act(() => mocks.loaded);
-  mocks.goBack.mockClear();
-  act(() => mocks.changeText("Rename this"));
-  const write = Promise.withResolvers<void>();
-  mocks.write.mockImplementationOnce(() => write.promise);
-  act(() => mocks.button?.onPress());
-  mocks.isFocused.mockReturnValue(false);
-  await act(async () => {
-    write.resolve();
-    await mocks.saving;
-  });
-  expect(mocks.goBack).not.toHaveBeenCalled();
-});

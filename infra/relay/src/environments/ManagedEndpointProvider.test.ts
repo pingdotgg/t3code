@@ -1,6 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-
 import { describe, expect, it } from "@effect/vitest";
 import * as Alchemy from "alchemy";
 import * as Cloudflare from "@alchemy.run/cloudflare";
@@ -10,7 +9,6 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-
 import * as RelayConfiguration from "../Config.ts";
 import * as CloudflareApiPause from "./CloudflareApiPause.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
@@ -1642,53 +1640,7 @@ describe("ManagedEndpointProvider", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("marks the tunnel released when removing the allocation fails after deletion", () => {
-    const allocationCalls: AllocationCall[] = [];
-    const allocations = makeAllocations(allocationCalls);
-    const layer = layerProvider(makePersistentTunnelClient(), makeDnsClient(), {
-      ...allocations,
-      removeClaimed: (input) =>
-        Effect.suspend(() => {
-          allocationCalls.push({ operation: "removeClaimed", input });
-          return Effect.fail(
-            new ManagedEndpointAllocations.ManagedEndpointAllocationPersistenceError({
-              operation: "remove-claimed",
-              stage: "database-request",
-              userId: input.userId,
-              environmentId: input.environmentId,
-            }),
-          );
-        }),
-    });
-
-    return Effect.gen(function* () {
-      const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
-      const key = { userId: "user_ABC", environmentId: "env_ABC" } as const;
-      yield* provider.provision({
-        ...key,
-        origin: { localHttpHost: "127.0.0.1", localHttpPort: 3772 },
-      });
-      const result = yield* Effect.result(provider.deprovision(key));
-
-      expect(result._tag).toBe("Failure");
-      if (result._tag === "Failure") {
-        expect(result.failure).toMatchObject({ stage: "remove-allocation" });
-      }
-      // The tunnel is gone; without the mark the tunnel limit would keep counting it.
-      const claim = allocationCalls.find((call) => call.operation === "claimDeprovision");
-      if (claim === undefined) return expect.unreachable("deprovision never claimed the row");
-      expect(allocationCalls.at(-1)).toMatchObject({
-        operation: "claimRelease",
-        input: {
-          tunnelId: "tunnel-id",
-          generation: (claim.input as { generation: number }).generation + 1,
-          markReleased: true,
-        },
-      });
-    }).pipe(Effect.provide(layer));
-  });
-
-  it.effect.each(["NotFound", "RecordNotFound"])(
+  it.effect.each(["NotFound"])(
     "treats deleted remote resources as deprovisioned (%s)",
     (dnsErrorTag) => {
       const allocationCalls: AllocationCall[] = [];

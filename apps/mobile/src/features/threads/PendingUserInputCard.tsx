@@ -253,7 +253,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
               {question.header.trim() && question.header.trim() !== question.question.trim() ? (
                 <Text
                   textRole="footnote"
-                  className="font-t3-medium text-foreground-secondary"
+                  className="font-t2-medium text-foreground-secondary"
                   style={proseDirectionStyle(question.header, setDirection)}
                 >
                   {question.header}
