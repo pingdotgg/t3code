@@ -707,6 +707,60 @@ effectIt.effect.each(["linux", "darwin"] as const)(
   },
 );
 
+// https://github.com/pingdotgg/t3code/issues/51779
+effectIt.effect("does not list loopback ports of stdio MCP servers the agent CLI runs", () => {
+  // colab-mcp under agy, as the report's `ps`: one copy spawned directly, one through `uv`. Both
+  // stay in the agent CLI's process group, inherit its thread id, and open a loopback socket
+  // as soon as the MCP server initializes.
+  const missing = FileSystem.makeNoop({});
+  const procFiles: Record<string, string> = {
+    "/proc/4300/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`,
+    "/proc/4300/stat": `4300 (agy) S ${process.pid} 4300 4300 0`,
+    "/proc/4400/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`,
+    "/proc/4400/stat": "4400 (uv) S 4300 4300 4300 0",
+    "/proc/4500/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`,
+    "/proc/4500/stat": "4500 (python3) S 4300 4300 4300 0",
+    "/proc/4600/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`,
+    "/proc/4600/stat": "4600 (python) S 4400 4300 4300 0",
+  };
+  const layer = layerScanner.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        FileSystem.layerNoop({
+          readFileString: (path) => {
+            const content = procFiles[path];
+            return content === undefined ? missing.readFileString(path) : Effect.succeed(content);
+          },
+        }),
+        Layer.succeed(ProcessRunner.ProcessRunner, {
+          run: (input) =>
+            Effect.succeed(
+              processOutput(
+                input.command === "lsof"
+                  ? "p4500\ncpython3\nn[::1]:52749\nn127.0.0.1:52750\n" +
+                      "p4600\ncpython\nn[::1]:52756\nn127.0.0.1:52757\n"
+                  : `4300 ${process.pid} 4300\n4400 4300 4300\n4500 4300 4300\n4600 4400 4300\n`,
+              ),
+            ),
+        }),
+        Layer.succeed(HostProcess.Platform, "linux"),
+        FetchHttpClient.layer.pipe(
+          Layer.provide(
+            Layer.succeed(FetchHttpClient.Fetch, () =>
+              Promise.reject(new Error("not an HTTP server")),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  return Effect.gen(function* () {
+    const scanner = yield* PortScanner.PortDiscovery;
+    expect(yield* scanner.scan()).toEqual([]);
+  }).pipe(Effect.provide(layer));
+});
+
 effectIt.effect("stops only a job's own process group", () =>
   Effect.sync(() => {
     const serverPid = 100;
