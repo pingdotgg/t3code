@@ -18,8 +18,11 @@ import {
 import {
   ANTIGRAVITY_RUNTIME_SLOTS_DIR,
   clearAntigravityRuntimeSlotAuthFiles,
+  createAntigravitySlotPathNormalizer,
   prepareAntigravityRuntimeSlot,
   removeAntigravityRuntimeSlot,
+  resolveCanonicalAntigravitySlotPath,
+  resolveCanonicalAntigravitySlotPathUnderProvidersRoot,
   retireAntigravityRuntimeSlots,
 } from "./AntigravitySessionSlots.ts";
 
@@ -390,5 +393,131 @@ it.layer(NodeServices.layer)("Antigravity runtime slots", (it) => {
           "mcp",
         );
       }).pipe(Effect.provideService(HostProcess.Platform, "win32")),
+  );
+
+  it.effect(
+    "canonicalizes runtime-slot paths across chunks, URIs, and platforms while leaving private entries untouched",
+    () =>
+      Effect.sync(() => {
+        const slotId = "11111111-1111-4111-8111-111111111111";
+        const normalizer = createAntigravitySlotPathNormalizer([
+          "/Users/Alice Smith/profile",
+          "/Users/alice@corp/profile",
+          "/Users/用户/profile",
+          "C:\\Users\\Alice Smith\\profile",
+        ]);
+
+        expect(
+          normalizer.rewriteText(
+            [
+              `![a](/Users/Alice Smith/profile/runtime-slots/${slotId}/brain/conv/shot.png)`,
+              `**/Users/Alice Smith/profile/runtime-slots/${slotId}/brain/conv/shot.png**`,
+              `file:///Users/Alice%20Smith/profile/runtime-slots/${slotId}/brain/conv/shot.png`,
+              `file:///Users/alice@corp/profile/runtime-slots/${slotId}/brain/conv/shot.png`,
+              `file:///Users/%E7%94%A8%E6%88%B7/profile/runtime-slots/${slotId}/brain/conv/shot.png`,
+              `C:\\Users\\Alice Smith\\profile\\runtime-slots\\${slotId}\\brain\\conv\\shot.png`,
+              `file:///C:/Users/Alice Smith/profile/runtime-slots/${slotId}/brain/conv/shot.png`,
+              `file:///c:/Users/Alice%20Smith/profile/runtime-slots/${slotId}/brain/conv/shot.png`,
+              `/Users/Alice Smith/profile/runtime-slots/${slotId}/conversation_summaries.db`,
+              `/Users/Alice Smith/profile/runtime-slots/${slotId}/TMP/scratch.png`,
+              `{/Users/Alice Smith/profile/runtime-slots/${slotId}/tmp}`,
+              `/Users/Alice Smith/profile/runtime-slots/${slotId}/../secret.png`,
+              `/other/Users/Alice Smith/profile/runtime-slots/${slotId}/brain/conv/shot.png`,
+            ].join("\n"),
+          ),
+        ).toBe(
+          [
+            "![a](/Users/Alice Smith/profile/antigravity-acp/brain/conv/shot.png)",
+            "**/Users/Alice Smith/profile/antigravity-acp/brain/conv/shot.png**",
+            "file:///Users/Alice%20Smith/profile/antigravity-acp/brain/conv/shot.png",
+            "file:///Users/alice@corp/profile/antigravity-acp/brain/conv/shot.png",
+            "file:///Users/%E7%94%A8%E6%88%B7/profile/antigravity-acp/brain/conv/shot.png",
+            "C:\\Users\\Alice Smith\\profile\\antigravity-acp\\brain\\conv\\shot.png",
+            "file:///C:/Users/Alice Smith/profile/antigravity-acp/brain/conv/shot.png",
+            "file:///c:/Users/Alice%20Smith/profile/antigravity-acp/brain/conv/shot.png",
+            `/Users/Alice Smith/profile/runtime-slots/${slotId}/conversation_summaries.db`,
+            `/Users/Alice Smith/profile/runtime-slots/${slotId}/TMP/scratch.png`,
+            `{/Users/Alice Smith/profile/runtime-slots/${slotId}/tmp}`,
+            `/Users/Alice Smith/profile/runtime-slots/${slotId}/../secret.png`,
+            `/other/Users/Alice Smith/profile/runtime-slots/${slotId}/brain/conv/shot.png`,
+          ].join("\n"),
+        );
+
+        // Streamed text chunks split mid-slot path, mid-private entry, and across flush boundaries.
+        const rewriter = normalizer.createSessionUpdateRewriter();
+        const chunks = [
+          "Saved ![img](/Users/Alice Smith/profile/runtime-slo",
+          `ts/${slotId}/br`,
+          "ain/conv/shot.png) and ",
+          `/Users/Alice Smith/profile/runtime-slots/${slotId}/t`,
+          "mp/keep.txt plus ",
+          `/Users/Alice Smith/profile/runtime-slots/${slotId}/tmp.`,
+          "png end.",
+        ];
+        const emitText = (updates: ReadonlyArray<ReturnType<typeof rewriter.transform>[number]>) =>
+          updates
+            .map((entry) =>
+              entry.update.sessionUpdate === "agent_message_chunk" &&
+              entry.update.content.type === "text"
+                ? entry.update.content.text
+                : "",
+            )
+            .join("");
+        const emitted = emitText([
+          ...chunks.flatMap((text) =>
+            rewriter.transform({
+              sessionId: SESSION_ID,
+              update: {
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text },
+              },
+            }),
+          ),
+          ...[rewriter.flush()].filter((entry) => entry !== undefined),
+        ]);
+        expect(emitted).toBe(
+          `Saved ![img](/Users/Alice Smith/profile/antigravity-acp/brain/conv/shot.png) and /Users/Alice Smith/profile/runtime-slots/${slotId}/tmp/keep.txt plus /Users/Alice Smith/profile/antigravity-acp/tmp.png end.`,
+        );
+        // A new turn starting at offset 0 after flush() still has a clean start boundary.
+        const afterFlush = emitText([
+          ...rewriter.transform({
+            sessionId: SESSION_ID,
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: {
+                type: "text",
+                text: `/Users/Alice Smith/profile/runtime-slots/${slotId}/brain/conv/next.png`,
+              },
+            },
+          }),
+          ...[rewriter.flush()].filter((entry) => entry !== undefined),
+        ]);
+        expect(afterFlush).toBe("/Users/Alice Smith/profile/antigravity-acp/brain/conv/next.png");
+
+        expect(
+          resolveCanonicalAntigravitySlotPath(
+            `/Users/Alice Smith/profile/runtime-slots/${slotId}/brain/conv/transcript.jsonl`,
+            ["/Users/Alice Smith/profile"],
+          ),
+        ).toBe("/Users/Alice Smith/profile/antigravity-acp/brain/conv/transcript.jsonl");
+        expect(
+          resolveCanonicalAntigravitySlotPath(
+            `/Users/Alice Smith/profile/runtime-slots/${slotId}/brain/../secret`,
+            ["/Users/Alice Smith/profile"],
+          ),
+        ).toBeUndefined();
+        expect(
+          resolveCanonicalAntigravitySlotPathUnderProvidersRoot(
+            `/state/providers/antigravity/p1/runtime-slots/${slotId}/brain/conv/shot.png`,
+            ["/state/providers/antigravity"],
+          ),
+        ).toBe("/state/providers/antigravity/p1/antigravity-acp/brain/conv/shot.png");
+        expect(
+          resolveCanonicalAntigravitySlotPathUnderProvidersRoot(
+            `/state/providers/antigravity/p1/runtime-slots/${slotId}/TMP/shot.png`,
+            ["/state/providers/antigravity"],
+          ),
+        ).toBeUndefined();
+      }),
   );
 });

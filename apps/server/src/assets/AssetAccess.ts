@@ -59,6 +59,10 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
+import {
+  ANTIGRAVITY_RUNTIME_SLOTS_DIR,
+  resolveCanonicalAntigravitySlotPathUnderProvidersRoot,
+} from "../provider/acp/AntigravitySessionSlots.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { toHostDrivePath } from "../workspace/hostDrivePath.ts";
 import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
@@ -430,6 +434,27 @@ const readImageDimensionsFromHeader = (filePath: string) =>
     Effect.orElseSucceed((): ImageDimensions | null => null),
   );
 
+const resolveRetiredAntigravitySlotMediaFile = Effect.fn(
+  "AssetAccess.resolveRetiredAntigravitySlotMediaFile",
+)(function* (requestedPath: string) {
+  if (!requestedPath.includes(ANTIGRAVITY_RUNTIME_SLOTS_DIR)) return null;
+  const config = yield* ServerConfig.ServerConfig;
+  const path = yield* Path.Path;
+  const providersDir = path.resolve(config.stateDir, "providers", "antigravity");
+  const realProvidersDir = Option.getOrUndefined(
+    yield* ProjectFaviconResolver.optionOnNotFound(canonicalPath(providersDir)),
+  );
+  const providersRoots =
+    realProvidersDir !== undefined && realProvidersDir !== providersDir
+      ? [realProvidersDir, providersDir]
+      : [providersDir];
+  const fallbackPath = resolveCanonicalAntigravitySlotPathUnderProvidersRoot(
+    requestedPath,
+    providersRoots,
+  );
+  return fallbackPath === undefined ? null : yield* resolveCanonicalFile(fallbackPath);
+});
+
 const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMediaFileAsset")(
   function* (input: {
     readonly requestedPath: string;
@@ -454,11 +479,20 @@ const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMe
         checkedPath: input.requestedPath,
       });
     }
-    const canonicalFile = yield* resolveCanonicalFile(requestedPath).pipe(
+    const directCanonicalFile = yield* resolveCanonicalFile(requestedPath).pipe(
       Effect.mapError(
         (cause) => new AssetWorkspaceAssetInspectionError({ resource: input.resource, cause }),
       ),
     );
+    const canonicalFile =
+      directCanonicalFile !== null || input.expectedCanonicalPath !== undefined
+        ? directCanonicalFile
+        : yield* resolveRetiredAntigravitySlotMediaFile(requestedPath).pipe(
+            Effect.mapError(
+              (cause) =>
+                new AssetWorkspaceAssetInspectionError({ resource: input.resource, cause }),
+            ),
+          );
     // The workspace caller pins its containment-checked path; never follow a
     // replacement symlink to a different file during this second resolution.
     if (
