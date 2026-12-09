@@ -21,7 +21,7 @@ import {
   HttpClientResponse,
 } from "effect/http";
 
-import { codexPlanLabel } from "../provider/CodexProvider.ts";
+import { codexPlanLabel } from "../provider/codexPlanLabel.ts";
 import { codexRateLimitsToLimits } from "../provider/codexUsageLimits.ts";
 import { claudeUsageResponseToLimits } from "../provider/claudeUsageLimits.ts";
 import {

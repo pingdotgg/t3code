@@ -27,6 +27,10 @@
       "types": "./src/server/OpenCodeServerLedger.ts",
       "import": "./src/server/OpenCodeServerLedger.ts"
     },
+    "./server/usage": {
+      "types": "./src/server/usage.ts",
+      "import": "./src/server/usage.ts"
+    },
     "./server/v2/adapter": {
       "types": "./src/server/v2/adapter.ts",
       "import": "./src/server/v2/adapter.ts"

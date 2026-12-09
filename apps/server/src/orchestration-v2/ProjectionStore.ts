@@ -1656,6 +1656,8 @@ const decodeProviderSessionPayload = Schema.decodeUnknownEffect(
 const decodeProviderThreadPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2ProviderThreadJsonSchema),
 );
+export const canonicalizeProviderThreadPayload = (storedJson: string) =>
+  decodeProviderThreadPayload(storedJson).pipe(Effect.flatMap(encodeProviderThreadPayload));
 const decodeProviderTurnPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2ProviderTurnJsonSchema),
 );

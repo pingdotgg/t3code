@@ -601,10 +601,35 @@ export function isSubagentTranscriptEvent(event: OrchestrationV2StoredEvent["eve
   }
 }
 
-/** Focused subagents receive these updates through their thread subscription. */
+const MAX_SEEN_STREAMING_ITEM_IDS = 1_024;
+
+function shouldPublishStreamingItem(
+  seenStreamingItemSeqs: Map<string, number>,
+  itemId: string,
+  sequence: number,
+): boolean {
+  const firstSeq = seenStreamingItemSeqs.get(itemId);
+  if (firstSeq !== undefined) {
+    // Allow replay/live overlap at or before the initial sighting so it is never dropped.
+    if (sequence <= firstSeq) {
+      seenStreamingItemSeqs.set(itemId, sequence);
+      return true;
+    }
+    return false;
+  }
+  if (seenStreamingItemSeqs.size >= MAX_SEEN_STREAMING_ITEM_IDS) {
+    const oldest = seenStreamingItemSeqs.keys().next().value;
+    if (oldest !== undefined) seenStreamingItemSeqs.delete(oldest);
+  }
+  seenStreamingItemSeqs.set(itemId, sequence);
+  return true;
+}
+
+/** Focused threads and subagents receive streaming transcript updates through their thread subscription. */
 export function shouldPublishShellApplicationEvent(
   stored: ApplicationStoredEvent,
   subagentThreadIds: Set<string>,
+  seenStreamingItemSeqs?: Map<string, number>,
 ): boolean {
   if ("aggregateKind" in stored) return true;
   const { event } = stored;
@@ -618,7 +643,31 @@ export function shouldPublishShellApplicationEvent(
     // Replay and the live tail overlap; keep known IDs so late events stay filtered.
     return true;
   }
-  return !(subagentThreadIds.has(event.threadId) && isSubagentTranscriptEvent(event));
+  if (subagentThreadIds.has(event.threadId) && isSubagentTranscriptEvent(event)) {
+    return false;
+  }
+  if (seenStreamingItemSeqs === undefined) {
+    return true;
+  }
+  if (event.type === "node.updated") {
+    return false;
+  }
+  if (event.type === "turn-item.updated") {
+    if (turnItemCanChangeUserWait(event.payload)) {
+      return true;
+    }
+    if ("streaming" in event.payload) {
+      if (event.payload.streaming === true) {
+        return shouldPublishStreamingItem(seenStreamingItemSeqs, event.payload.id, stored.sequence);
+      }
+      seenStreamingItemSeqs.delete(event.payload.id);
+    }
+    return true;
+  }
+  if (event.type === "message.updated") {
+    return !(event.payload.role !== "user" && event.payload.streaming === true);
+  }
+  return true;
 }
 
 /** Shell updates refetch an aggregate; drop transcript bodies before retaining an event. */
@@ -841,7 +890,6 @@ export function shellStreamItemsFromResumeSnapshot(input: {
 }
 
 const sameThreadShell = Schema.toEquivalence(ThreadShellSchema);
-
 const UNCHANGED_THREAD_SHELL_RESEND_MS = 5_000;
 const MAX_SHELL_PATCH_FIELDS = 12;
 const MAX_TRACKED_SHELL_THREADS = 2_048;
@@ -1043,10 +1091,7 @@ export function skipUnchangedThreadShells<E, R>(
   stream: Stream.Stream<OrchestrationV2ShellStreamItem, E, R>,
 ): Stream.Stream<OrchestrationV2ShellStreamItem, E, R> {
   return Stream.suspend(() => {
-    const lastSent = new Map<
-      OrchestrationV2ThreadShell["id"],
-      { readonly thread: OrchestrationV2ThreadShell; readonly sentAt: number }
-    >();
+    const lastSent = new Map<OrchestrationV2ThreadShell["id"], TrackedShellEntry>();
     return stream.pipe(
       Stream.filterEffect((item) =>
         Effect.map(Clock.currentTimeMillis, (now) => {
@@ -1072,7 +1117,7 @@ export function skipUnchangedThreadShells<E, R>(
           ) {
             return false;
           }
-          lastSent.set(item.thread.id, { thread: item.thread, sentAt: now });
+          rememberSentThread(lastSent, item.thread, now);
           return true;
         }),
       ),

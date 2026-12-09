@@ -19,6 +19,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -314,6 +315,14 @@ export const make = Effect.gen(function* () {
     return result;
   }, refreshLock.withPermits(1));
 
+  const sourcesWake = yield* Queue.sliding<void>(1);
+  const hasEnabledSources = settingsService.getSettings.pipe(
+    Effect.map((settings) =>
+      Object.values(settings.usageLimitSources).some((source) => source.enabled),
+    ),
+    Effect.orElseSucceed(() => false),
+  );
+
   const emptyWatchedSettings = {
     usageLimitSources: {} as ServerSettings["usageLimitSources"],
   };
@@ -329,7 +338,11 @@ export const make = Effect.gen(function* () {
   ).pipe(
     Stream.changesWith((previous, next) => samePlainValue(previous, next)),
     Stream.drop(1),
-    Stream.runForEach(() => refresh),
+    Stream.runForEach(() =>
+      Effect.sync(() => {
+        Queue.offerUnsafe(sourcesWake, undefined);
+      }).pipe(Effect.andThen(refresh)),
+    ),
     Effect.forkScoped,
   );
 
@@ -339,18 +352,26 @@ export const make = Effect.gen(function* () {
     ),
     Effect.orElseSucceed(() => DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL),
   );
+  // Park indefinitely when no usage limit sources are enabled (0 wakeups/s).
   yield* Effect.forever(
-    interval.pipe(
-      Effect.flatMap((wait) => Effect.sleep(Duration.isPositive(wait) ? wait : "60 seconds")),
-      Effect.andThen(interval),
-      Effect.flatMap((current) =>
-        Duration.isPositive(current)
-          ? backgroundPolicy.shouldRunScopeWork({ type: "provider-status" })
-          : Effect.succeed(false),
-      ),
-      Effect.flatMap((shouldRun) => (shouldRun ? refresh : Effect.void)),
-      Effect.ignoreCause({ log: true }),
-    ),
+    Effect.gen(function* () {
+      if (!(yield* hasEnabledSources)) {
+        yield* Queue.take(sourcesWake);
+        return;
+      }
+      const wait = yield* interval;
+      yield* Queue.take(sourcesWake).pipe(
+        Effect.timeoutOption(Duration.isPositive(wait) ? wait : "60 seconds"),
+      );
+      if (!(yield* hasEnabledSources)) return;
+      const current = yield* interval;
+      const shouldRun = Duration.isPositive(current)
+        ? yield* backgroundPolicy.shouldRunScopeWork({ type: "provider-status" })
+        : false;
+      if (shouldRun) {
+        yield* refresh;
+      }
+    }).pipe(Effect.ignoreCause({ log: true })),
   ).pipe(Effect.forkScoped);
 
   yield* refresh.pipe(Effect.forkScoped);

@@ -42,6 +42,7 @@ interface PendingActionState {
 interface ComposerPrimaryActionsProps {
   /** Footer controls (dictation) that always sit right before the primary button. */
   children?: ReactNode;
+  stopScopeKey?: string;
   compact: boolean;
   canOperateThread: boolean;
   pendingAction: PendingActionState | null;
@@ -110,14 +111,20 @@ const preventPointerFocus: PointerEventHandler<HTMLElement> = (event) => {
 type StopPhase = "pending" | "timedOut" | "landed" | null;
 
 function useStopPhase(input: {
+  stopScopeKey?: string | undefined;
   runId: string | null;
   canInterrupt: boolean;
   canOperateThread: boolean;
 }) {
-  const { runId, canInterrupt, canOperateThread } = input;
+  const { stopScopeKey, runId, canInterrupt, canOperateThread } = input;
   const [stopPhase, setStopPhase] = useState<StopPhase>(null);
+  const [stopScope, setStopScope] = useState(stopScopeKey);
   const [stopRunId, setStopRunId] = useState(runId);
-  if (runId !== null && stopRunId !== runId) {
+  if (stopScopeKey !== stopScope) {
+    setStopScope(stopScopeKey);
+    setStopRunId(runId);
+    setStopPhase(null);
+  } else if (runId !== null && stopRunId !== runId) {
     setStopRunId(runId);
     setStopPhase(null);
   } else if (canOperateThread) {
@@ -192,6 +199,7 @@ function StopGenerationButton({
 /** The collapsed mobile composer's Stop, shown in place of `children` while a turn can be stopped. */
 export function CollapsedComposerStopAction({
   children,
+  stopScopeKey,
   canOperateThread,
   canInterrupt,
   runId,
@@ -200,6 +208,7 @@ export function CollapsedComposerStopAction({
   onInterrupt,
 }: {
   children: ReactNode;
+  stopScopeKey?: string;
   canOperateThread: boolean;
   canInterrupt: boolean;
   runId: string | null;
@@ -207,7 +216,12 @@ export function CollapsedComposerStopAction({
   isEditingQueuedMessage: boolean;
   onInterrupt: () => void;
 }) {
-  const [stopPhase, setStopPhase] = useStopPhase({ runId, canInterrupt, canOperateThread });
+  const [stopPhase, setStopPhase] = useStopPhase({
+    stopScopeKey,
+    runId,
+    canInterrupt,
+    canOperateThread,
+  });
   if (
     !(canInterrupt || stopPhase === "pending" || stopPhase === "timedOut") ||
     hasSendableContent ||
@@ -235,6 +249,7 @@ export function CollapsedComposerStopAction({
 
 export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   children,
+  stopScopeKey,
   compact,
   canOperateThread,
   pendingAction,
@@ -266,7 +281,12 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const gt = useGT();
   const m = useMessages();
   const formattingLocale = useFormattingLocale();
-  const [stopPhase, setStopPhase] = useStopPhase({ runId, canInterrupt, canOperateThread });
+  const [stopPhase, setStopPhase] = useStopPhase({
+    stopScopeKey,
+    runId,
+    canInterrupt,
+    canOperateThread,
+  });
   const pointerFocusProps = preserveComposerFocusOnPointerDown
     ? { onPointerDown: preventPointerFocus }
     : undefined;

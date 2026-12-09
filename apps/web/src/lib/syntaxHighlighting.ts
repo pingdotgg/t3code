@@ -7,6 +7,7 @@ import {
 } from "@pierre/diffs";
 
 import { DIFF_THEME_NAMES } from "./diffRendering";
+import "./readableSyntaxTheme";
 
 /**
  * Highlights' hand-written WASM lexers tokenize large files 10-40x faster than
@@ -15,11 +16,31 @@ import { DIFF_THEME_NAMES } from "./diffRendering";
  */
 export const PREFERRED_HIGHLIGHTER: HighlighterTypes = "highlights";
 
+const MAX_HIGHLIGHTER_PROMISE_CACHE = 64;
 const highlighterPromiseCache = new Map<string, Promise<DiffsHighlighter>>();
 
-export function getSyntaxHighlighterPromise(language: string): Promise<DiffsHighlighter> {
+export function readSyntaxHighlighterGeneration(): number {
+  return 0;
+}
+
+function trimHighlighterPromiseCache(limit: number): void {
+  while (highlighterPromiseCache.size > limit) {
+    const oldest = highlighterPromiseCache.keys().next().value;
+    if (oldest === undefined) break;
+    highlighterPromiseCache.delete(oldest);
+  }
+}
+
+export function getSyntaxHighlighterPromise(
+  language: string,
+  _generation?: number,
+): Promise<DiffsHighlighter> {
   const cached = highlighterPromiseCache.get(language);
-  if (cached) return cached;
+  if (cached) {
+    highlighterPromiseCache.delete(language);
+    highlighterPromiseCache.set(language, cached);
+    return cached;
+  }
 
   const promise = getSharedHighlighter({
     // Both palettes, so switching appearance never needs a new highlighter.
@@ -34,5 +55,6 @@ export function getSyntaxHighlighterPromise(language: string): Promise<DiffsHigh
     return getSyntaxHighlighterPromise("text");
   });
   highlighterPromiseCache.set(language, promise);
+  trimHighlighterPromiseCache(MAX_HIGHLIGHTER_PROMISE_CACHE);
   return promise;
 }

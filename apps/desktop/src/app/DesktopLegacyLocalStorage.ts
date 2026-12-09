@@ -15,6 +15,7 @@ export class DesktopLegacyLocalStorage extends Context.Service<
   DesktopLegacyLocalStorage,
   {
     readonly load: (userDataPath: string) => Effect.Effect<void>;
+    readonly hasItems: Effect.Effect<boolean>;
     readonly take: Effect.Effect<Option.Option<Readonly<Record<string, string>>>>;
     readonly complete: Effect.Effect<void>;
   }
@@ -97,6 +98,7 @@ const make = Effect.gen(function* () {
 
   return DesktopLegacyLocalStorage.of({
     load,
+    hasItems: Ref.get(items).pipe(Effect.map(Option.isSome)),
     take: Ref.getAndSet(items, Option.none()),
     complete: writeMarker,
   });

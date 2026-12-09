@@ -100,57 +100,60 @@ const makeSweep = Effect.gen(function* () {
     ),
   );
   yield* forkParked(Stream.runForEach(settings.streamChanges, () => due.invalidate));
-  return Effect.fn("UsageLimitRecoveryWorker.sweep", { attributes: routineSpan })(function* () {
-    const now = yield* DateTime.now;
-    const nowMs = DateTime.toEpochMillis(now);
-    if (yield* due.isIdle(nowMs)) return;
-    const readVersion = yield* due.version;
-    const preferences = yield* settings.getSettings;
-    const candidates = yield* projections.getLimitRecoveryCandidates({
-      now,
-      autoResume: preferences.autoResumeLimitedThreads,
-      snooze: preferences.snoozeLimitedThreads,
-    });
-    let acted = false;
-    for (const thread of candidates) {
-      const command = limitRecoveryCommand(
-        thread,
-        preferences.autoResumeLimitedThreads,
-        nowMs,
-        preferences.snoozeLimitedThreads,
-      );
-      if (command === null) continue;
-      acted = true;
-      yield* Effect.gen(function* () {
-        if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
-          yield* orchestrator.autoArmLimitRecovery({
-            commandId: command.commandId,
-            threadId: command.threadId,
-            limitRecovery: command.limitRecovery,
-          });
-        } else {
-          yield* threads.dispatch(command);
-        }
-      }).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("orchestration-v2.limit-recovery.dispatch-failed", {
-            threadId: thread.id,
-            cause,
-          }),
-        ),
-      );
-    }
-    // A sweep that acted, or failed to, re-checks on the next tick.
-    if (acted) return;
-    const wakeAt = yield* projections.getLimitRecoveryWakeAt(now);
-    yield* due.record(readVersion, wakeAt ?? Infinity, nowMs);
-  });
+  const sweep = Effect.fn("UsageLimitRecoveryWorker.sweep", { attributes: routineSpan })(
+    function* () {
+      const now = yield* DateTime.now;
+      const nowMs = DateTime.toEpochMillis(now);
+      if (yield* due.isIdle(nowMs)) return;
+      const readVersion = yield* due.version;
+      const preferences = yield* settings.getSettings;
+      const candidates = yield* projections.getLimitRecoveryCandidates({
+        now,
+        autoResume: preferences.autoResumeLimitedThreads,
+        snooze: preferences.snoozeLimitedThreads,
+      });
+      let acted = false;
+      for (const thread of candidates) {
+        const command = limitRecoveryCommand(
+          thread,
+          preferences.autoResumeLimitedThreads,
+          nowMs,
+          preferences.snoozeLimitedThreads,
+        );
+        if (command === null) continue;
+        acted = true;
+        yield* Effect.gen(function* () {
+          if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
+            yield* orchestrator.autoArmLimitRecovery({
+              commandId: command.commandId,
+              threadId: command.threadId,
+              limitRecovery: command.limitRecovery,
+            });
+          } else {
+            yield* threads.dispatch(command);
+          }
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("orchestration-v2.limit-recovery.dispatch-failed", {
+              threadId: thread.id,
+              cause,
+            }),
+          ),
+        );
+      }
+      // A sweep that acted, or failed to, re-checks on the next tick.
+      if (acted) return;
+      const wakeAt = yield* projections.getLimitRecoveryWakeAt(now);
+      yield* due.record(readVersion, wakeAt ?? Infinity, nowMs);
+    },
+  );
+  return { sweep, due };
 });
 
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
-    const sweep = yield* makeSweep;
+    const { sweep, due } = yield* makeSweep;
     const scheduler = yield* Scheduler.Scheduler;
-    yield* scheduler.register("usage-limit-recovery", sweep());
+    yield* scheduler.register("usage-limit-recovery", sweep(), due);
   }),
 );

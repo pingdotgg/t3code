@@ -46,19 +46,20 @@ const resolveResourcePath = Effect.fn("desktop.assets.resolveResourcePath")(func
   const fileSystem = yield* FileSystem.FileSystem;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const candidates = environment.resolveResourcePathCandidates(fileName);
-  for (const candidate of candidates) {
-    const exists = yield* fileSystem
-      .exists(candidate)
-      .pipe(
-        Effect.mapError(
-          (cause) => new DesktopAssetProbeError({ fileName, candidatePath: candidate, cause }),
+  const checks = yield* Effect.forEach(
+    candidates,
+    (candidate) =>
+      fileSystem
+        .exists(candidate)
+        .pipe(
+          Effect.mapError(
+            (cause) => new DesktopAssetProbeError({ fileName, candidatePath: candidate, cause }),
+          ),
         ),
-      );
-    if (exists) {
-      return Option.some(candidate);
-    }
-  }
-  return Option.none<string>();
+    { concurrency: "unbounded" },
+  );
+  const matchedIndex = checks.findIndex(Boolean);
+  return matchedIndex >= 0 ? Option.some(candidates[matchedIndex]!) : Option.none<string>();
 });
 
 const sourceTreeIconFileNames = {
@@ -121,17 +122,32 @@ const resolveIconPath = Effect.fn("desktop.assets.resolveIconPath")(function* (
 
 /** @public */
 export const make = Effect.gen(function* () {
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const context = yield* Effect.context<
     FileSystem.FileSystem | DesktopEnvironment.DesktopEnvironment
   >();
-  const [ico, icns, png] = yield* Effect.all(
-    [resolveIconPath("ico"), resolveIconPath("icns"), resolveIconPath("png")] as const,
-    { concurrency: "unbounded" },
+  // Defer icon filesystem probes until the first caller requests them so layer construction stays off the pre-ready path.
+  // Linux only consumes PNG window icons; skip unnecessary .ico and .icns filesystem probes there.
+  const iconPaths = yield* Effect.cached(
+    Effect.all(
+      [
+        environment.platform === "linux"
+          ? Effect.succeed(Option.none<string>())
+          : resolveIconPath("ico"),
+        environment.platform === "linux"
+          ? Effect.succeed(Option.none<string>())
+          : resolveIconPath("icns"),
+        resolveIconPath("png"),
+      ] as const,
+      { concurrency: "unbounded" },
+    ).pipe(
+      Effect.map(([ico, icns, png]): DesktopIconPaths => ({ ico, icns, png })),
+      Effect.provide(context),
+    ),
   );
-  const iconPaths = { ico, icns, png } satisfies DesktopIconPaths;
 
   return DesktopAssets.of({
-    iconPaths: Effect.succeed(iconPaths),
+    iconPaths: iconPaths.pipe(Effect.orDie),
     resolveResourcePath: Effect.fn("desktop.assets.resolveResourcePath.scoped")(
       function* (fileName) {
         return yield* resolveResourcePath(fileName).pipe(Effect.provide(context));

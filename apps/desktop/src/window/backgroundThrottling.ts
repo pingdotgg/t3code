@@ -8,7 +8,7 @@ const holds = new WeakMap<Electron.WebContents, Set<string>>();
  */
 export function holdBackgroundThrottlingOff(
   contents: Electron.WebContents,
-  reason: "frame-capture" | "thread-popouts",
+  reason: "frame-capture" | "thread-popouts" | "initial-reveal",
   held: boolean,
 ): void {
   const reasons = holds.get(contents) ?? new Set<string>();

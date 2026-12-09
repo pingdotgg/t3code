@@ -10,8 +10,10 @@ import {
   createIncrementalHighlightedDocument,
   highlightCodeToHast,
 } from "../../lib/incrementalHighlighting";
-import { LRUCache } from "../../lib/lruCache";
-import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
+import {
+  getSyntaxHighlighterPromise,
+  readSyntaxHighlighterGeneration,
+} from "../../lib/syntaxHighlighting";
 import { cn } from "../../lib/utils";
 import {
   hasSpecificPierreIconForFileName,
@@ -28,13 +30,98 @@ import {
 import { reportMarkdownActionFailure } from "./markdownActionFailure";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 
-const MAX_HIGHLIGHT_CACHE_ENTRIES = 500;
-const MAX_HIGHLIGHT_CACHE_MEMORY_BYTES = 50 * 1024 * 1024;
+const MAX_HIGHLIGHT_CACHE_ENTRIES = 240;
+const MAX_HIGHLIGHT_CACHE_MEMORY_BYTES = 16 * 1024 * 1024;
 
-const highlightedCodeCache = new LRUCache<string>(
-  MAX_HIGHLIGHT_CACHE_ENTRIES,
-  MAX_HIGHLIGHT_CACHE_MEMORY_BYTES,
-);
+interface HighlightedCodeCacheEntry {
+  readonly value: string;
+  readonly approximateSize: number;
+}
+
+const highlightedCodeCacheEntries = new Map<string, HighlightedCodeCacheEntry>();
+let highlightedCodeCacheBytes = 0;
+
+function trimHighlightedCodeCache(maxEntries: number, maxMemoryBytes: number): void {
+  while (
+    (highlightedCodeCacheEntries.size > maxEntries || highlightedCodeCacheBytes > maxMemoryBytes) &&
+    highlightedCodeCacheEntries.size > 0
+  ) {
+    const oldestKey = highlightedCodeCacheEntries.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldestEntry = highlightedCodeCacheEntries.get(oldestKey);
+    if (oldestEntry !== undefined) {
+      highlightedCodeCacheBytes -= oldestEntry.approximateSize;
+    }
+    highlightedCodeCacheEntries.delete(oldestKey);
+  }
+}
+
+const highlightedCodeCache = {
+  get(key: string): string | null {
+    const entry = highlightedCodeCacheEntries.get(key);
+    if (entry === undefined) return null;
+    highlightedCodeCacheEntries.delete(key);
+    highlightedCodeCacheEntries.set(key, entry);
+    return entry.value;
+  },
+  set(key: string, value: string, approximateSize: number): void {
+    if (approximateSize > MAX_HIGHLIGHT_CACHE_MEMORY_BYTES) return;
+    const existing = highlightedCodeCacheEntries.get(key);
+    if (existing !== undefined) {
+      highlightedCodeCacheBytes -= existing.approximateSize;
+      highlightedCodeCacheEntries.delete(key);
+    }
+    trimHighlightedCodeCache(
+      MAX_HIGHLIGHT_CACHE_ENTRIES - 1,
+      Math.max(0, MAX_HIGHLIGHT_CACHE_MEMORY_BYTES - approximateSize),
+    );
+    highlightedCodeCacheEntries.set(key, { value, approximateSize });
+    highlightedCodeCacheBytes += approximateSize;
+  },
+};
+
+type IncrementalHighlighter = ReturnType<typeof createIncrementalHighlightedDocument>;
+
+interface IncrementalHighlightSlot {
+  readonly highlighter: unknown;
+  readonly key: string;
+  readonly highlight: IncrementalHighlighter;
+}
+
+const incrementalHighlightSlots = new WeakMap<object, IncrementalHighlightSlot>();
+
+function disposeIncrementalSlot(slot: object): void {
+  const existing = incrementalHighlightSlots.get(slot);
+  if (existing === undefined) return;
+  existing.highlight.dispose();
+  incrementalHighlightSlots.delete(slot);
+}
+
+function getOrCreateIncrementalHighlight(
+  slot: object,
+  highlighter: Parameters<typeof createIncrementalHighlightedDocument>[0],
+  language: string,
+  themeName: DiffThemeName,
+): IncrementalHighlighter {
+  const key = `${language}\0${themeName}`;
+  const existing = incrementalHighlightSlots.get(slot);
+  if (existing !== undefined && existing.highlighter === highlighter && existing.key === key) {
+    return existing.highlight;
+  }
+  if (existing !== undefined) {
+    existing.highlight.dispose();
+  }
+  const highlight = createIncrementalHighlightedDocument(highlighter, language, themeName);
+  const nextSlot: IncrementalHighlightSlot = { highlighter, key, highlight };
+  incrementalHighlightSlots.set(slot, nextSlot);
+  return highlight;
+}
+
+function hasActiveTextSelection(): boolean {
+  if (typeof window === "undefined" || typeof window.getSelection !== "function") return false;
+  const selection = window.getSelection();
+  return selection !== null && !selection.isCollapsed;
+}
 
 const THREAD_FIND_IGNORE_PROPS = {
   "data-thread-find-ignore": "",
@@ -286,10 +373,10 @@ export function SuspenseShikiCodeBlock({
   if (isStreaming && !hasStreamed) setHasStreamed(true);
   const language = extractFenceLanguage(className);
   const cacheKey = createHighlightCacheKey(code, language, themeName);
-  // Once lines are mounted individually, keep that renderer when streaming
-  // finishes so switching to cached HTML cannot clear an existing selection.
-  const cachedHighlightedHtml =
-    !isStreaming && !hasStreamed ? highlightedCodeCache.get(cacheKey) : null;
+  // Keep line-by-line nodes across completion only if the reader actively has a text selection
+  // that switching to cached HTML could clear; otherwise freeze into static HTML immediately.
+  const preserveLines = isStreaming || (hasStreamed && hasActiveTextSelection());
+  const cachedHighlightedHtml = !preserveLines ? highlightedCodeCache.get(cacheKey) : null;
 
   if (cachedHighlightedHtml != null) {
     return (
@@ -307,7 +394,7 @@ export function SuspenseShikiCodeBlock({
       themeName={themeName}
       cacheKey={cacheKey}
       isStreaming={isStreaming}
-      preserveLines={isStreaming || hasStreamed}
+      preserveLines={preserveLines}
     />
   );
 }
@@ -329,12 +416,20 @@ function UncachedShikiCodeBlock({
   isStreaming,
   preserveLines,
 }: UncachedShikiCodeBlockProps) {
-  const highlighter = use(getSyntaxHighlighterPromise(language));
+  const highlighterGeneration = readSyntaxHighlighterGeneration();
+  const highlighter = use(getSyntaxHighlighterPromise(language, highlighterGeneration));
+  const [slot] = useState(() => ({}));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes the incremental Shiki tokenizer once the fence closes
+  useEffect(() => {
+    if (!preserveLines) {
+      disposeIncrementalSlot(slot);
+    }
+  }, [preserveLines, slot]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes the incremental Shiki tokenizer on unmount
+  useEffect(() => () => disposeIncrementalSlot(slot), [slot]);
   const incrementalHighlight = preserveLines
-    ? createIncrementalHighlightedDocument(highlighter, language, themeName)
+    ? getOrCreateIncrementalHighlight(slot, highlighter, language, themeName)
     : null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes the incremental Shiki highlighter when it is replaced or the block unmounts
-  useEffect(() => () => incrementalHighlight?.dispose(), [incrementalHighlight]);
   const highlighted = (() => {
     const result = (() => {
       try {

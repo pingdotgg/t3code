@@ -16,6 +16,7 @@ import {
 import {
   type ClientSettingsPatch,
   type ClientSettings,
+  ClientSettingsSchema,
   DEFAULT_CLIENT_SETTINGS,
   type EnvironmentIdentificationMode,
   type UnifiedSettings,
@@ -32,7 +33,10 @@ import {
   supportsSharedSettingsSync,
 } from "@t3tools/client-runtime/state/shared-settings";
 import { ensureLocalApi } from "~/localApi";
-import { subscribeBrowserClientSettingsWrites } from "~/clientPersistenceStorage";
+import {
+  readBrowserClientSettings,
+  subscribeBrowserClientSettingsWrites,
+} from "~/clientPersistenceStorage";
 import {
   getThemeDefinition,
   getThemePreviewSidebarArtwork,
@@ -47,6 +51,7 @@ import {
 import * as Equal from "effect/Equal";
 import * as Struct from "effect/Struct";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { toastManager } from "~/components/ui/toast";
 import { isHostedStaticApp } from "~/hostedPairing";
@@ -67,19 +72,87 @@ import { environmentIdsKey } from "~/state/environmentAtomList";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 
 const CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE = "[CLIENT_SETTINGS]";
+const BOOT_CLIENT_SETTINGS_STORAGE_KEY = "t3code:boot-client-settings-v1";
+const decodeBootClientSettingsJson = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.NullOr(ClientSettingsSchema)),
+);
+
+function normalizeClientSettings(settings: ClientSettings): ClientSettings {
+  return { ...DEFAULT_CLIENT_SETTINGS, ...settings };
+}
+
+function getBootClientSettingsStorage(): Storage | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const storage = window.sessionStorage;
+    return typeof storage?.getItem === "function" &&
+      typeof storage?.setItem === "function" &&
+      typeof storage?.removeItem === "function"
+      ? storage
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function syncBootClientSettingsCache(settings: ClientSettings | null): void {
+  const storage = getBootClientSettingsStorage();
+  if (storage === null) return;
+  try {
+    if (settings === null) {
+      storage.removeItem(BOOT_CLIENT_SETTINGS_STORAGE_KEY);
+    } else if (window.desktopBridge !== undefined) {
+      storage.setItem(BOOT_CLIENT_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    }
+  } catch {
+    // Storage may be unavailable or full in restricted contexts.
+  }
+}
+
+function readInitialClientSettingsSync(): ClientSettings | null {
+  if (typeof window === "undefined") return null;
+  if (window.desktopBridge !== undefined) {
+    const storage = getBootClientSettingsStorage();
+    if (storage === null) return null;
+    try {
+      const raw = storage.getItem(BOOT_CLIENT_SETTINGS_STORAGE_KEY);
+      if (raw === null) return null;
+      const decoded = decodeBootClientSettingsJson(raw);
+      if (Option.isNone(decoded)) return null;
+      return decoded.value === null
+        ? DEFAULT_CLIENT_SETTINGS
+        : normalizeClientSettings(decoded.value);
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const persisted = readBrowserClientSettings();
+    return persisted === null ? null : normalizeClientSettings(persisted);
+  } catch {
+    return null;
+  }
+}
 
 type UnifiedSettingsPatch = ServerSettingsPatch & ClientSettingsPatch;
 
 const clientSettingsListeners = new Set<() => void>();
 const clientSettingsHydrationListeners = new Set<() => void>();
 type ClientSettingsHydrationStatus = "pending" | "ready" | "failed" | "retrying";
-let clientSettingsSnapshot = DEFAULT_CLIENT_SETTINGS;
-let clientSettingsHydrationStatus: ClientSettingsHydrationStatus = "pending";
+const initialClientSettings = readInitialClientSettingsSync();
+let clientSettingsSnapshot = initialClientSettings ?? DEFAULT_CLIENT_SETTINGS;
+let clientSettingsHydrationStatus: ClientSettingsHydrationStatus =
+  initialClientSettings !== null ? "ready" : "pending";
 let clientSettingsHydrationPromise: Promise<void> | null = null;
 let clientSettingsHydrationGeneration = 0;
 let clientSettingsPersistenceQueue: Promise<void> = Promise.resolve();
 let deferredClientSettingsPatchCount = 0;
-let unsubscribeOtherTabClientSettings: (() => void) | null = null;
+let unsubscribeOtherTabClientSettings: (() => void) | null =
+  initialClientSettings !== null &&
+  typeof window !== "undefined" &&
+  window.desktopBridge === undefined
+    ? subscribeBrowserClientSettingsWrites(refreshClientSettingsFromOtherTab)
+    : null;
 
 function emitClientSettingsChange() {
   for (const listener of clientSettingsListeners) {
@@ -99,6 +172,7 @@ function getClientSettingsSnapshot(): ClientSettings {
 
 function replaceClientSettingsSnapshot(settings: ClientSettings): void {
   clientSettingsSnapshot = settings;
+  syncBootClientSettingsCache(settings);
   emitClientSettingsChange();
 }
 
@@ -155,7 +229,7 @@ async function hydrateClientSettings(): Promise<void> {
         return;
       }
       if (persistedSettings) {
-        replaceClientSettingsSnapshot({ ...DEFAULT_CLIENT_SETTINGS, ...persistedSettings });
+        replaceClientSettingsSnapshot(normalizeClientSettings(persistedSettings));
       }
       unsubscribeOtherTabClientSettings ??= subscribeBrowserClientSettingsWrites(
         refreshClientSettingsFromOtherTab,
@@ -187,7 +261,7 @@ function refreshClientSettingsFromOtherTab(): void {
   void enqueueClientSettingsPersistence(async () => {
     const persistedSettings = await ensureLocalApi().persistence.getClientSettings();
     if (persistedSettings) {
-      replaceClientSettingsSnapshot({ ...DEFAULT_CLIENT_SETTINGS, ...persistedSettings });
+      replaceClientSettingsSnapshot(normalizeClientSettings(persistedSettings));
     }
   }).catch((error) => {
     console.error(`${CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE} refresh failed`, {
@@ -817,6 +891,7 @@ export function __resetClientSettingsPersistenceForTests(): void {
   unsubscribeOtherTabClientSettings = null;
   clientSettingsListeners.clear();
   clientSettingsHydrationListeners.clear();
+  syncBootClientSettingsCache(null);
 }
 
 export function __setClientSettingsForTests(settings: ClientSettings): void {
@@ -824,4 +899,5 @@ export function __setClientSettingsForTests(settings: ClientSettings): void {
   clientSettingsSnapshot = settings;
   clientSettingsHydrationStatus = "ready";
   clientSettingsHydrationPromise = null;
+  syncBootClientSettingsCache(settings);
 }

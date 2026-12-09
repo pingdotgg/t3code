@@ -108,11 +108,9 @@ describe("DesktopPreReadyPlatform", () => {
       Effect.gen(function* () {
         const portalIdentity = Promise.resolve().then(() => ({
           desktopName,
-          desktopEntry,
-          iconInstalled,
-          handler,
+          preReadyWrites: writeFileSyncMock.mock.calls.length,
         }));
-        yield* Layer.build(
+        const context = yield* Layer.build(
           DesktopPreReadyPlatform.layer.pipe(
             Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
             Layer.provide(
@@ -125,20 +123,23 @@ describe("DesktopPreReadyPlatform", () => {
         );
         const identity = yield* Effect.promise(() => portalIdentity);
         assert.equal(identity.desktopName, "com.t3tools.T3Code.desktop");
-        assert.include(identity.desktopEntry ?? "", "Exec=/xdg/com.t3tools.T3Code/open-url %U");
-        assert.include(identity.handler ?? "", "app='/Applications/current.AppImage'");
-        assert.include(identity.desktopEntry ?? "", "Name=T3 Code (Beta)");
-        assert.include(identity.desktopEntry ?? "", "MimeType=x-scheme-handler/t3code;");
-        assert.include(
-          identity.desktopEntry ?? "",
-          "Icon=/xdg/icons/com.t3tools.T3Code.desktop.png",
+        assert.equal(identity.preReadyWrites, 0, "desktop entry writes must defer past pre-ready");
+        const options = yield* Effect.provide(
+          DesktopPreReadyPlatform.DesktopPreReadyElectronOptions,
+          context,
         );
+        yield* options.syncLinuxDesktopEntry ?? Effect.void;
+        assert.include(desktopEntry ?? "", "Exec=/xdg/com.t3tools.T3Code/open-url %U");
+        assert.include(handler ?? "", "app='/Applications/current.AppImage'");
+        assert.include(desktopEntry ?? "", "Name=T3 Code (Beta)");
+        assert.include(desktopEntry ?? "", "MimeType=x-scheme-handler/t3code;");
+        assert.include(desktopEntry ?? "", "Icon=/xdg/icons/com.t3tools.T3Code.desktop.png");
         assert.equal(
           copyFileSyncMock.mock.calls.length,
           0,
           "icon must not be copied out of the app bundle",
         );
-        assert.isTrue(identity.iconInstalled, "icon must be written from the bundled bytes");
+        assert.isTrue(iconInstalled, "icon must be written from the bundled bytes");
       }),
     ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
   });
@@ -157,7 +158,7 @@ describe("DesktopPreReadyPlatform", () => {
 
       return Effect.scoped(
         Effect.gen(function* () {
-          yield* Layer.build(
+          const context = yield* Layer.build(
             DesktopPreReadyPlatform.layer.pipe(
               Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
               Layer.provide(
@@ -169,6 +170,11 @@ describe("DesktopPreReadyPlatform", () => {
               ),
             ),
           );
+          const options = yield* Effect.provide(
+            DesktopPreReadyPlatform.DesktopPreReadyElectronOptions,
+            context,
+          );
+          yield* options.syncLinuxDesktopEntry ?? Effect.void;
           assert.deepEqual(
             symlinkSyncMock.mock.calls,
             restored

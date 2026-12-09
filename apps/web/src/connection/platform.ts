@@ -59,6 +59,11 @@ import { randomUUID } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { acknowledgeRpcRequest, trackRpcRequestSent } from "../rpc/requestLatencyState";
 import {
+  readBootPrimaryEnvironmentId,
+  readBootPrimaryEnvironmentLabel,
+  syncBootPrimaryEnvironmentMetadata,
+} from "../state/bootPrimaryShellSeed";
+import {
   desktopLocalConnectionId,
   readDesktopSecondaryBootstrapsResult,
   type DesktopSecondaryBootstrapsRead,
@@ -574,7 +579,16 @@ const loadSecondaryConnectionRegistration = Effect.fn(
 });
 
 // The bridge has no topology event. Cache registrations until bearer credentials near expiry.
-const PLATFORM_POLL_INTERVAL = "3 seconds";
+const PLATFORM_POLL_INTERVAL_MS = 3_000;
+const PRIMARY_DISCOVERY_RETRY_DELAYS_MS = [
+  50,
+  100,
+  200,
+  400,
+  1_000,
+  PLATFORM_POLL_INTERVAL_MS,
+] as const;
+const PLATFORM_MAX_SLEEP_MS = 24 * 60 * 60 * 1_000;
 const SECONDARY_BEARER_REFRESH_SKEW_MS = 5_000;
 
 function secondaryBearerExpiresAtEpochMs(
@@ -598,6 +612,7 @@ function secondaryBearerRefreshAtEpochMs(
 interface CachedPlatformRegistration {
   readonly signature: string;
   readonly registration: PlatformConnectionRegistration;
+  readonly provisional?: boolean;
   readonly expiresAtEpochMs?: number;
   readonly refreshAtEpochMs?: number;
   readonly bootstrapToken?: string;
@@ -626,8 +641,37 @@ function readPrimaryEnvironmentTargetResult(
 function primaryRegistrationToRetainAfterTopologyRead(
   previous: ReadonlyMap<string, CachedPlatformRegistration>,
   topologyRead: PrimaryEnvironmentTargetRead,
+  localEnvironmentDisabled: boolean,
 ): CachedPlatformRegistration | undefined {
-  return topologyRead._tag === "Failure" ? previous.get(PRIMARY_LOCAL_ENVIRONMENT_ID) : undefined;
+  if (topologyRead._tag === "Failure") {
+    return previous.get(PRIMARY_LOCAL_ENVIRONMENT_ID);
+  }
+  if (topologyRead.target === null && !localEnvironmentDisabled) {
+    return previous.get(PRIMARY_LOCAL_ENVIRONMENT_ID);
+  }
+  return undefined;
+}
+
+function makeProvisionalDesktopPrimaryRegistration(
+  resolved: PrimaryEnvironmentTarget,
+  signature: string,
+): CachedPlatformRegistration | undefined {
+  const environmentId = readBootPrimaryEnvironmentId();
+  if (environmentId === null) {
+    return undefined;
+  }
+  return {
+    signature,
+    provisional: true,
+    registration: new PrimaryConnectionRegistration({
+      target: new PrimaryConnectionTarget({
+        environmentId,
+        label: readBootPrimaryEnvironmentLabel() ?? m(msg("Local environment")),
+        httpBaseUrl: resolved.target.httpBaseUrl,
+        wsBaseUrl: resolved.target.wsBaseUrl,
+      }),
+    }),
+  };
 }
 
 export function canReuseCachedPlatformRegistration(
@@ -636,6 +680,7 @@ export function canReuseCachedPlatformRegistration(
   nowEpochMs: number,
 ): boolean {
   return (
+    cached.provisional !== true &&
     cached.signature === signature &&
     (cached.refreshAtEpochMs === undefined || nowEpochMs < cached.refreshAtEpochMs)
   );
@@ -716,17 +761,23 @@ const layerPlatformConnectionSource = Layer.effect(
     }
     const cacheRef = yield* Ref.make(new Map<string, CachedPlatformRegistration>());
     const rejectedRef = yield* Ref.make(new Map<string, RejectedSecondaryBootstrap>());
+    let primaryRetryAttempt = 0;
+    let desktopPrimaryBearerState: "unavailable" | "pending" | "settled" = "unavailable";
 
     const buildPlatformRegistrations = Effect.gen(function* () {
       const previous = yield* Ref.get(cacheRef);
       const nowEpochMs = yield* Clock.currentTimeMillis;
       const next = new Map<string, CachedPlatformRegistration>();
       const registrations: Array<PlatformConnectionRegistration> = [];
+      const localEnvironmentDisabled = isLocalEnvironmentDisabled();
+      const isDesktopHost = typeof window !== "undefined" && window.desktopBridge !== undefined;
+      let waitingForDesktopPrimaryBearer = false;
 
       const primaryTopologyRead = readPrimaryEnvironmentTargetResult();
       const retainedPrimary = primaryRegistrationToRetainAfterTopologyRead(
         previous,
         primaryTopologyRead,
+        localEnvironmentDisabled,
       );
       if (retainedPrimary !== undefined) {
         next.set(PRIMARY_LOCAL_ENVIRONMENT_ID, retainedPrimary);
@@ -747,6 +798,24 @@ const layerPlatformConnectionSource = Layer.effect(
         ) {
           next.set(PRIMARY_LOCAL_ENVIRONMENT_ID, cached);
           registrations.push(cached.registration);
+        } else if (
+          primaryTarget.source === "desktop-managed" &&
+          desktopPrimaryBearerState === "pending"
+        ) {
+          waitingForDesktopPrimaryBearer = true;
+          // Emit the cached desktop identity immediately so IndexedDB hydrates before the
+          // local backend boots; the primary broker suspends on bearer IPC with zero ECONNREFUSED.
+          const provisional =
+            cached?.provisional === true && cached.signature === signature
+              ? cached
+              : makeProvisionalDesktopPrimaryRegistration(primaryTarget, signature);
+          if (provisional !== undefined) {
+            next.set(PRIMARY_LOCAL_ENVIRONMENT_ID, provisional);
+            registrations.push(provisional.registration);
+          } else if (cached !== undefined) {
+            next.set(PRIMARY_LOCAL_ENVIRONMENT_ID, cached);
+            registrations.push(cached.registration);
+          }
         } else {
           const built = yield* loadPrimaryConnectionRegistration(primaryTarget).pipe(
             Effect.tapError((error) =>
@@ -755,9 +824,18 @@ const layerPlatformConnectionSource = Layer.effect(
             Effect.option,
           );
           if (Option.isSome(built)) {
+            if (primaryTarget.source === "desktop-managed") {
+              syncBootPrimaryEnvironmentMetadata(
+                built.value.target.environmentId,
+                built.value.target.label,
+              );
+            }
             const cacheEntry = { signature, registration: built.value };
             next.set(PRIMARY_LOCAL_ENVIRONMENT_ID, cacheEntry);
             registrations.push(built.value);
+          } else if (cached !== undefined && cached.provisional === true) {
+            next.set(PRIMARY_LOCAL_ENVIRONMENT_ID, cached);
+            registrations.push(cached.registration);
           }
         }
       }
@@ -772,6 +850,7 @@ const layerPlatformConnectionSource = Layer.effect(
         registrations.push(cached.registration);
       }
 
+      const retainedAfterRefreshFailure = new Set<string>();
       if (topologyRead._tag === "Failure") {
         yield* Effect.logWarning("Could not read the desktop-local backend topology.", {
           cause: topologyRead.cause,
@@ -805,6 +884,7 @@ const layerPlatformConnectionSource = Layer.effect(
                 nowEpochMs,
               )
             ) {
+              retainedAfterRefreshFailure.add(bootstrap.id);
               next.set(bootstrap.id, cached);
               registrations.push(cached.registration);
             }
@@ -854,6 +934,7 @@ const layerPlatformConnectionSource = Layer.effect(
               nowEpochMs,
             )
           ) {
+            retainedAfterRefreshFailure.add(bootstrap.id);
             next.set(bootstrap.id, cached);
             registrations.push(cached.registration);
           }
@@ -862,12 +943,128 @@ const layerPlatformConnectionSource = Layer.effect(
       }
 
       yield* Ref.set(cacheRef, next);
-      return registrations as ReadonlyArray<PlatformConnectionRegistration>;
+      let nextPollDelayMs = Infinity;
+      const nextPrimary = next.get(PRIMARY_LOCAL_ENVIRONMENT_ID);
+      const primaryMissing =
+        primaryTopologyRead._tag === "Failure" ||
+        (primaryTopologyRead.target === null && isDesktopHost && !localEnvironmentDisabled) ||
+        (!waitingForDesktopPrimaryBearer &&
+          primaryTopologyRead.target !== null &&
+          (nextPrimary === undefined || nextPrimary.provisional === true));
+      if (primaryMissing) {
+        const delayMs =
+          PRIMARY_DISCOVERY_RETRY_DELAYS_MS[
+            Math.min(primaryRetryAttempt, PRIMARY_DISCOVERY_RETRY_DELAYS_MS.length - 1)
+          ] ?? PLATFORM_POLL_INTERVAL_MS;
+        primaryRetryAttempt = Math.min(
+          primaryRetryAttempt + 1,
+          PRIMARY_DISCOVERY_RETRY_DELAYS_MS.length - 1,
+        );
+        nextPollDelayMs = delayMs;
+      } else {
+        primaryRetryAttempt = 0;
+      }
+
+      if (topologyRead._tag === "Failure") {
+        nextPollDelayMs = Math.min(nextPollDelayMs, PLATFORM_POLL_INTERVAL_MS);
+      } else {
+        const currentRejected = yield* Ref.get(rejectedRef);
+        for (const bootstrap of topologyRead.bootstraps) {
+          if (!next.has(bootstrap.id) && !currentRejected.has(bootstrap.id)) {
+            nextPollDelayMs = Math.min(nextPollDelayMs, PLATFORM_POLL_INTERVAL_MS);
+          }
+        }
+        const scheduleNowEpochMs = yield* Clock.currentTimeMillis;
+        for (const [id, entry] of next.entries()) {
+          if (entry.refreshAtEpochMs !== undefined) {
+            const minDelayMs = retainedAfterRefreshFailure.has(id) ? PLATFORM_POLL_INTERVAL_MS : 0;
+            nextPollDelayMs = Math.min(
+              nextPollDelayMs,
+              Math.max(minDelayMs, entry.refreshAtEpochMs - scheduleNowEpochMs),
+            );
+          }
+        }
+        for (const rejectedEntry of currentRejected.values()) {
+          nextPollDelayMs = Math.min(
+            nextPollDelayMs,
+            Math.max(0, rejectedEntry.retryAtEpochMs - scheduleNowEpochMs),
+          );
+        }
+      }
+      return {
+        registrations: registrations as ReadonlyArray<PlatformConnectionRegistration>,
+        nextPollDelayMs,
+      };
     }).pipe(Effect.provide(FetchHttpClient.layer));
 
+    // Only arm a timer when retries or secondary bearer refreshes are pending;
+    // when idle with a cached primary and no secondaries, wake on focus/visibility/online (0 wakeups/s).
     return PlatformConnectionSource.PlatformConnectionSource.of({
-      registrations: Stream.tick(PLATFORM_POLL_INTERVAL).pipe(
-        Stream.mapEffect(() => buildPlatformRegistrations),
+      registrations: Stream.unwrap(
+        Effect.gen(function* () {
+          const updates = yield* Queue.sliding<ReadonlyArray<PlatformConnectionRegistration>>(1);
+          const wake = yield* Queue.sliding<void>(1);
+          let active = true;
+          const triggerWake = () => {
+            Queue.offerUnsafe(wake, undefined);
+          };
+          const onVisibilityChange = () => {
+            if (document.visibilityState === "visible") {
+              triggerWake();
+            }
+          };
+          yield* Effect.acquireRelease(
+            Effect.sync(() => {
+              if (typeof window !== "undefined") {
+                window.addEventListener("focus", triggerWake);
+                window.addEventListener("online", triggerWake);
+                window.addEventListener("t3:desktop-topology-changed", triggerWake);
+                // The desktop bearer IPC resolves as soon as the local backend is ready; wake
+                // discovery right away instead of waiting for the next backoff step.
+                if (typeof window.desktopBridge?.getLocalEnvironmentBearerToken === "function") {
+                  desktopPrimaryBearerState = "pending";
+                  const onBearerSettled = () => {
+                    if (!active) return;
+                    desktopPrimaryBearerState = "settled";
+                    primaryRetryAttempt = 0;
+                    triggerWake();
+                  };
+                  void readDesktopPrimaryBearerToken().then(onBearerSettled, onBearerSettled);
+                } else {
+                  desktopPrimaryBearerState = "unavailable";
+                }
+              }
+              if (typeof document !== "undefined") {
+                document.addEventListener("visibilitychange", onVisibilityChange);
+              }
+            }),
+            () =>
+              Effect.sync(() => {
+                active = false;
+                if (typeof window !== "undefined") {
+                  window.removeEventListener("focus", triggerWake);
+                  window.removeEventListener("online", triggerWake);
+                  window.removeEventListener("t3:desktop-topology-changed", triggerWake);
+                }
+                if (typeof document !== "undefined") {
+                  document.removeEventListener("visibilitychange", onVisibilityChange);
+                }
+              }),
+          );
+          yield* Effect.gen(function* () {
+            for (;;) {
+              const { registrations, nextPollDelayMs } = yield* buildPlatformRegistrations;
+              yield* Queue.offer(updates, registrations);
+              if (!Number.isFinite(nextPollDelayMs)) {
+                yield* Queue.take(wake);
+              } else {
+                const waitMs = Math.ceil(Math.min(nextPollDelayMs, PLATFORM_MAX_SLEEP_MS));
+                yield* Queue.take(wake).pipe(Effect.timeoutOption(waitMs));
+              }
+            }
+          }).pipe(Effect.forkScoped);
+          return Stream.fromQueue(updates);
+        }),
       ),
     });
   }),

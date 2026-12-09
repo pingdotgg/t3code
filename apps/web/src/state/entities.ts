@@ -277,6 +277,28 @@ export function useAssistantMessageText(
   );
 }
 
+/** Synchronously reads one assistant message's live text, or null when absent. */
+export function readAssistantMessageText(
+  ref: ScopedThreadRef | null,
+  itemId: string | undefined,
+): string | null {
+  if (ref === null || itemId === undefined) return null;
+  return appAtomRegistry.get(environmentThreadDetails.assistantMessageTextAtom(ref, itemId));
+}
+
+/** Subscribes directly to one assistant message's live text without re-rendering on every raw delta. */
+export function subscribeAssistantMessageText(
+  ref: ScopedThreadRef,
+  itemId: string,
+  listener: (text: string | null) => void,
+): () => void {
+  return appAtomRegistry.subscribe(
+    environmentThreadDetails.assistantMessageTextAtom(ref, itemId),
+    listener,
+    { immediate: true },
+  );
+}
+
 /** Visible turn items without their streamed text; see ThreadStructure. */
 export function useQuietThreadVisibleTurnItems(
   ref: ScopedThreadRef | null,

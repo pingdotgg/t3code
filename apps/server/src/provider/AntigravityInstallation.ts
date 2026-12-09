@@ -8,14 +8,12 @@ import {
   ProviderDriverKind,
   TrimmedNonEmptyString,
   type ProviderInstallState,
-  type ServerProviderCompatibilityAdvisory,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
 import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
-import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -41,6 +39,7 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import { lock } from "proper-lockfile";
 
 import * as ServerConfig from "../config.ts";
+import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   ANTIGRAVITY_CLI_MANIFEST_BASE,
@@ -58,6 +57,19 @@ import {
   localBinaryFingerprint,
   makeLocalBinaryProbeCache,
 } from "./localBinaryProbe.ts";
+import {
+  type AntigravityExecutable,
+  AntigravityInstallation,
+  AntigravityInstallationError,
+  type AntigravityInstallationService,
+} from "./AntigravityInstallationTag.ts";
+
+export {
+  type AntigravityExecutable,
+  AntigravityInstallation,
+  AntigravityInstallationError,
+  type AntigravityInstallationService,
+};
 
 const DRIVER = ProviderDriverKind.make("antigravity");
 const DOWNLOAD_TIMEOUT = "45 minutes";
@@ -85,86 +97,28 @@ const encodeInstalledRelease = Schema.encodeEffect(Schema.fromJsonString(Install
 const decodeInstalledRelease = Schema.decodeEffect(Schema.fromJsonString(InstalledRelease));
 const decodeInstallVersion = Schema.decodeUnknownOption(TrimmedNonEmptyString);
 
-export class AntigravityInstallationError extends Schema.TaggedError<AntigravityInstallationError>()(
-  "AntigravityInstallationError",
-  {
-    operation: Schema.String,
-    detail: Schema.String,
-    cause: Schema.optional(Schema.Defect()),
-  },
-) {
-  override get message() {
-    return this.detail;
-  }
-}
 const isInstallationError = Schema.is(AntigravityInstallationError);
 const isAcpProcessExitedError = Schema.is(EffectAcpErrors.AcpProcessExitedError);
 
-export interface AntigravityExecutable {
-  readonly executablePath: string;
-  readonly source: "override" | "managed" | "path";
-  readonly version: string | null;
-  readonly managedVersionDirectory: string | null;
-}
-
-interface AntigravityInstallationService {
-  readonly managedDirectory: string;
-  readonly supported: boolean;
-  readonly resolve: (
-    binaryPath?: string,
-    environment?: NodeJS.ProcessEnv,
-  ) => Effect.Effect<AntigravityExecutable, AntigravityInstallationError>;
-  /** Hold the lease until the spawned process has exited. */
-  readonly acquire: (
-    binaryPath?: string,
-    environment?: NodeJS.ProcessEnv,
-  ) => Effect.Effect<AntigravityExecutable, AntigravityInstallationError, Scope.Scope>;
-  readonly compatibility: (
-    version: string,
-  ) => Effect.Effect<ServerProviderCompatibilityAdvisory | undefined>;
-  /** The `agy` on PATH when this release can run it, else null. Never uses the managed runtime. */
-  readonly resolveCompatiblePath: (
-    environment?: NodeJS.ProcessEnv,
-  ) => Effect.Effect<AntigravityExecutable | null, AntigravityInstallationError>;
-  readonly start: Effect.Effect<ProviderInstallState, AntigravityInstallationError>;
-  readonly cancel: (
-    operationId: string,
-  ) => Effect.Effect<ProviderInstallState, AntigravityInstallationError>;
-  readonly state: Effect.Effect<ProviderInstallState>;
-  readonly changes: Stream.Stream<ProviderInstallState>;
-  readonly latestVersion: Effect.Effect<string | null>;
-  readonly latestVersionChanges: Stream.Stream<string | null>;
-  readonly checkForUpdate: Effect.Effect<void>;
-  /** Re-fetches Google's raw CLI channel version, even if withdrawn, for update-runner checks. */
-  readonly fetchChannelVersion: Effect.Effect<string | null>;
-  readonly invalidateUpdateCheck: Effect.Effect<void>;
-  readonly remove: (
-    protectedBinaryPaths?: ReadonlyArray<string>,
-  ) => Effect.Effect<void, AntigravityInstallationError>;
-}
-
-export class AntigravityInstallation extends Context.Service<
+export const layerLive = Layer.effect(
   AntigravityInstallation,
-  AntigravityInstallationService
->()("t3/provider/AntigravityInstallation") {
-  static readonly layer = Layer.effect(
-    AntigravityInstallation,
-    Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const settings = yield* ServerSettings.ServerSettingsService;
-      return yield* makeAntigravityInstallation({
-        baseDir: config.baseDir,
-        updateChecksEnabled: settings.getSettings.pipe(
-          Effect.map((value) => value.enableProviderUpdateChecks),
-          Effect.orElseSucceed(() => false),
-        ),
-      });
-    }),
-  );
-}
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    return yield* makeAntigravityInstallation({
+      baseDir: config.baseDir,
+      deferStartup: true,
+      updateChecksEnabled: settings.getSettings.pipe(
+        Effect.map((value) => value.enableProviderUpdateChecks),
+        Effect.orElseSucceed(() => false),
+      ),
+    });
+  }),
+);
 
 export interface AntigravityInstallationOptions {
   readonly baseDir: string;
+  readonly deferStartup?: boolean;
   readonly releaseAsset?: AntigravityCliReleaseAsset | null;
   readonly updateChecksEnabled?: Effect.Effect<boolean>;
   readonly validate?: (
@@ -278,6 +232,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   const refreshLock = yield* Semaphore.make(1);
   const leases = new Map<string, number>();
   let running: { readonly operationId: string; readonly fiber: Fiber.Fiber<void> } | undefined;
+  let mutationGeneration = 0;
   const state = yield* SubscriptionRef.make<ProviderInstallState>({
     driver: DRIVER,
     operationId: null,
@@ -1616,6 +1571,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
               ? "Downloading Google's official Antigravity runtime."
               : "Checking the installed runtime.",
         };
+        mutationGeneration += 1;
         yield* SubscriptionRef.set(state, next);
         const work = (
           reuse === undefined
@@ -1752,11 +1708,14 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                     yield* unlockDirectoryTree(versionsDirectory);
                   }
                 }
+                mutationGeneration += 1;
                 yield* fs
                   .remove(managedDirectory, { recursive: true, force: true })
                   .pipe(retryWhileWindowsHoldsHandles);
               }),
             );
+          } else {
+            mutationGeneration += 1;
           }
           yield* SubscriptionRef.update(
             state,
@@ -1785,75 +1744,96 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     ),
   );
 
-  yield* Effect.gen(function* () {
-    const canRemove = (yield* fs.exists(managedDirectory)) || (yield* isSymlink(managedDirectory));
-    yield* SubscriptionRef.update(state, (current) => ({ ...current, canRemove }));
-    if (!(yield* fs.exists(activePath))) return;
-    yield* gate.withPermit(
-      withManagedLock(
-        "activate",
-        Effect.gen(function* () {
-          if (!(yield* fs.exists(activePath))) {
-            const exists =
-              (yield* fs.exists(managedDirectory)) || (yield* isSymlink(managedDirectory));
-            yield* SubscriptionRef.update(state, (current) => ({
-              ...current,
-              canRemove: exists,
-            }));
-            return;
-          }
-          yield* ensureRealManagedRoot("activate");
-          const active = yield* readRecord(activePath, ActiveRelease);
-          const inspected = yield* inspectRelease(active.releaseId);
-          if (inspected._tag === "repairable") {
-            // A pre-CLI runtime cannot start, but its version lets the update flow offer a replacement.
-            if ("legacyVersion" in inspected && inspected.legacyVersion !== undefined) {
-              const installedVersion = inspected.legacyVersion;
-              yield* SubscriptionRef.update(state, (current) => ({ ...current, installedVersion }));
+  const scheduledDiscoveryGeneration = mutationGeneration;
+  const runStartupDiscovery = Effect.gen(function* () {
+    const isStale = () => scheduledDiscoveryGeneration !== mutationGeneration;
+    yield* Effect.gen(function* () {
+      if (isStale() || isRunning(yield* SubscriptionRef.get(state))) return;
+      const canRemove =
+        (yield* fs.exists(managedDirectory)) || (yield* isSymlink(managedDirectory));
+      if (isStale()) return;
+      yield* SubscriptionRef.update(state, (current) =>
+        isStale() || isRunning(current) ? current : { ...current, canRemove },
+      );
+      if (isStale() || isRunning(yield* SubscriptionRef.get(state))) return;
+      if (!(yield* fs.exists(activePath))) return;
+      yield* gate.withPermit(
+        withManagedLock(
+          "activate",
+          Effect.gen(function* () {
+            if (isStale() || isRunning(yield* SubscriptionRef.get(state))) return;
+            if (!(yield* fs.exists(activePath))) {
+              const exists =
+                (yield* fs.exists(managedDirectory)) || (yield* isSymlink(managedDirectory));
+              if (isStale()) return;
+              yield* SubscriptionRef.update(state, (current) =>
+                isStale() || isRunning(current) ? current : { ...current, canRemove: exists },
+              );
+              return;
             }
-            return yield* inspected.error;
-          }
-          const installed = inspected.executable;
-          if (installed.managedVersionDirectory !== null) {
-            yield* lockReleaseDirectory(
-              installed.managedVersionDirectory,
-              installed.executablePath,
-              false,
+            yield* ensureRealManagedRoot("activate");
+            const active = yield* readRecord(activePath, ActiveRelease);
+            const inspected = yield* inspectRelease(active.releaseId);
+            if (isStale() || isRunning(yield* SubscriptionRef.get(state))) return;
+            if (inspected._tag === "repairable") {
+              // A pre-CLI runtime cannot start, but its version lets the update flow offer a replacement.
+              if ("legacyVersion" in inspected && inspected.legacyVersion !== undefined) {
+                const installedVersion = inspected.legacyVersion;
+                yield* SubscriptionRef.update(state, (current) =>
+                  isStale() || isRunning(current) ? current : { ...current, installedVersion },
+                );
+              }
+              return yield* inspected.error;
+            }
+            const installed = inspected.executable;
+            if (installed.managedVersionDirectory !== null) {
+              yield* lockReleaseDirectory(
+                installed.managedVersionDirectory,
+                installed.executablePath,
+                false,
+              );
+            }
+            if (isStale() || isRunning(yield* SubscriptionRef.get(state))) return;
+            yield* SubscriptionRef.update(state, (current) =>
+              isStale() || isRunning(current)
+                ? current
+                : ({
+                    ...current,
+                    source: "managed",
+                    installedVersion: installed.version,
+                    executablePath: installed.executablePath,
+                  } satisfies ProviderInstallState),
             );
-          }
-          yield* SubscriptionRef.update(
-            state,
-            (current) =>
-              ({
-                ...current,
-                source: "managed",
-                installedVersion: installed.version,
-                executablePath: installed.executablePath,
-              }) satisfies ProviderInstallState,
-          );
-        }),
+          }),
+        ),
+      );
+    }).pipe(
+      Effect.catch((cause) =>
+        isLockContentionError(cause) || isStale()
+          ? Effect.void
+          : SubscriptionRef.update(state, (current) =>
+              isStale() || isRunning(current)
+                ? current
+                : ({
+                    ...current,
+                    phase: "failed",
+                    message: isInstallationError(cause)
+                      ? cause.detail
+                      : "The managed Antigravity runtime is incomplete. Remove it and reinstall.",
+                  } satisfies ProviderInstallState),
+            ),
       ),
     );
-  }).pipe(
-    Effect.catch((cause) =>
-      isLockContentionError(cause)
-        ? Effect.void
-        : SubscriptionRef.update(
-            state,
-            (current) =>
-              ({
-                ...current,
-                phase: "failed",
-                message: isInstallationError(cause)
-                  ? cause.detail
-                  : "The managed Antigravity runtime is incomplete. Remove it and reinstall.",
-              }) satisfies ProviderInstallState,
-          ),
-    ),
-  );
 
-  // A startup install prunes when it activates; pruning now could delete the release it is verifying.
-  if (!isRunning(yield* SubscriptionRef.get(state))) yield* pruneInactiveReleases;
+    // A startup install prunes when it activates; pruning now could delete the release it is verifying.
+    if (!isStale() && !isRunning(yield* SubscriptionRef.get(state))) yield* pruneInactiveReleases;
+  });
+
+  if (options.deferStartup) {
+    yield* forkParked(runStartupDiscovery);
+  } else {
+    yield* runStartupDiscovery;
+  }
 
   const fetchChannelVersion = refreshRelease(true).pipe(
     Effect.map((result) => result.channelVersion),

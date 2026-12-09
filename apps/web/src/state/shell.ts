@@ -13,7 +13,7 @@ import {
   type EnvironmentCatalogState,
   enabledEnvironmentIds,
 } from "@t3tools/client-runtime/state/connections";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, OrchestrationV2ShellSnapshot } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -22,10 +22,27 @@ import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { isHostedStaticApp } from "../hostedPairing";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
+import {
+  readBootPrimaryEnvironmentId,
+  readBootPrimaryEnvironmentLabel,
+  readBootPrimaryShellSeed,
+} from "./bootPrimaryShellSeed";
+
+export { readBootPrimaryEnvironmentId, readBootPrimaryEnvironmentLabel };
 
 export const shellEnvironment = createShellEnvironmentAtoms(connectionAtomRuntime);
 export const environmentShell = createEnvironmentShellAtoms(connectionAtomRuntime);
-export const environmentSnapshotAtom = createEnvironmentSnapshotAtom(environmentShell.stateAtom);
+const baseEnvironmentSnapshotAtom = createEnvironmentSnapshotAtom(environmentShell.stateAtom);
+export const environmentSnapshotAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): OrchestrationV2ShellSnapshot | null => {
+    const live = get(baseEnvironmentSnapshotAtom(environmentId));
+    if (live !== null) return live;
+    const seed = readBootPrimaryShellSeed();
+    if (seed === null || seed.snapshot === null || seed.environmentId !== environmentId)
+      return null;
+    return get(environmentShell.statusAtom(environmentId)) === "live" ? null : seed.snapshot;
+  }).pipe(Atom.withLabel(`web-environment-snapshot:${environmentId}`)),
+);
 
 const NO_SHELL_STATUS_ATOM = Atom.make<EnvironmentShellStatus | null>(null).pipe(
   Atom.withLabel("web-environment-shell-status:none"),

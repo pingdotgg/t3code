@@ -246,10 +246,32 @@ const composerPersistStorage: PersistStorage<ComposerPersistState> = {
   removeItem: (name) => composerDebouncedStorage.removeItem(name),
 };
 
+const preUnloadComposerFlushListeners = new Set<() => void>();
+
+export function flushComposerDraftPersistence(): void {
+  composerDebouncedStorage.flush();
+}
+
+export function registerPreUnloadComposerFlush(listener: () => void): () => void {
+  preUnloadComposerFlushListeners.add(listener);
+  return () => {
+    preUnloadComposerFlushListeners.delete(listener);
+  };
+}
+
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-  window.addEventListener("beforeunload", () => {
+  const flushPersistedDrafts = () => {
+    for (const listener of preUnloadComposerFlushListeners) {
+      try {
+        listener();
+      } catch {
+        // Ignore individual listener failures so remaining drafts still flush.
+      }
+    }
     composerDebouncedStorage.flush();
-  });
+  };
+  window.addEventListener("beforeunload", flushPersistedDrafts);
+  window.addEventListener("pagehide", flushPersistedDrafts);
 }
 
 export const PersistedComposerImageAttachment = Schema.Struct({
@@ -486,14 +508,13 @@ export interface ComposerThreadDraftState {
   interactionMode: ProviderInteractionMode | null;
 }
 
-export function composerDraftHasUserContent(
+export function composerDraftHasNonPromptContent(
   draft: ComposerThreadDraftState | null | undefined,
 ): boolean {
   if (!draft) {
     return false;
   }
   return (
-    draft.prompt.trim().length > 0 ||
     draft.images.length > 0 ||
     draft.files.length > 0 ||
     draft.persistedAttachments.length > 0 ||
@@ -504,6 +525,15 @@ export function composerDraftHasUserContent(
     draft.environmentContexts.length > 0 ||
     draft.replyTo !== null
   );
+}
+
+export function composerDraftHasUserContent(
+  draft: ComposerThreadDraftState | null | undefined,
+): boolean {
+  if (!draft) {
+    return false;
+  }
+  return draft.prompt.trim().length > 0 || composerDraftHasNonPromptContent(draft);
 }
 
 export interface DraftSessionState {

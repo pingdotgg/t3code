@@ -32,6 +32,7 @@ import * as DesktopBackendConfiguration from "../../backend/DesktopBackendConfig
 import * as DesktopBackendManager from "../../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../../backend/DesktopBackendPool.ts";
 import * as DesktopLocalEnvironmentAuth from "../../backend/DesktopLocalEnvironmentAuth.ts";
+import * as DesktopServerExposure from "../../backend/DesktopServerExposure.ts";
 import * as DesktopCustomFrontend from "../../app/DesktopCustomFrontend.ts";
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
@@ -114,6 +115,15 @@ export const getAppBranding = DesktopIpc.makeSyncIpcMethod({
   }),
 });
 
+export const takePreloadBoot = DesktopIpc.makeSyncIpcMethod({
+  channel: IpcChannels.TAKE_PRELOAD_BOOT_CHANNEL,
+  result: Schema.Unknown,
+  handler: Effect.fn("desktop.ipc.window.takePreloadBoot")(function* () {
+    const desktopWindow = yield* DesktopWindow.DesktopWindow;
+    return yield* desktopWindow.takePreloadBoot ?? Effect.succeed(null);
+  }),
+});
+
 /**
  * Relay traces leave the machine, so a policy with `telemetry: false`, or one that cannot be read,
  * stops them. Read once here: a sync IPC handler cannot wait on the filesystem. Until the login
@@ -186,6 +196,7 @@ export const getLocalEnvironmentBootstraps = DesktopIpc.makeSyncIpcMethod({
   handler: Effect.fn("desktop.ipc.window.getLocalEnvironmentBootstraps")(function* () {
     const pool = yield* DesktopBackendPool.DesktopBackendPool;
     const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+    const serverExposure = yield* Effect.serviceOption(DesktopServerExposure.DesktopServerExposure);
     const instances = yield* pool.list;
     const bootstraps: DesktopEnvironmentBootstrap[] = [];
     for (const instance of instances) {
@@ -193,6 +204,21 @@ export const getLocalEnvironmentBootstraps = DesktopIpc.makeSyncIpcMethod({
       const config = yield* instance.currentConfig;
       const snapshot = yield* instance.snapshot;
       if (Option.isNone(config) || Option.isSome(config.value.preflightFailure)) {
+        // When the main window opens concurrently with local backend startup, expose the
+        // resolved local endpoint as soon as server exposure has its port (without a ready token).
+        if (isPrimary && Option.isNone(config) && Option.isSome(serverExposure)) {
+          const backendConfig = yield* serverExposure.value.backendConfig;
+          if (backendConfig.port > 0) {
+            bootstraps.push({
+              id: instance.id,
+              label: yield* instance.label,
+              runningDistro: null,
+              httpBaseUrl: backendConfig.httpBaseUrl.href,
+              wsBaseUrl: toWebSocketBaseUrl(backendConfig.httpBaseUrl),
+            });
+            continue;
+          }
+        }
         const fatalPreflight =
           Option.isSome(config) &&
           Option.isSome(config.value.preflightFailure) &&
@@ -392,7 +418,12 @@ export const setTheme = DesktopIpc.makeIpcMethod({
   result: Schema.Void,
   handler: Effect.fn("desktop.ipc.window.setTheme")(function* (theme) {
     const electronTheme = yield* ElectronTheme.ElectronTheme;
+    const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
     yield* electronTheme.setSource(theme);
+    yield* appSettings.setTheme(theme).pipe(
+      Effect.asVoid,
+      Effect.catch((error) => Effect.logWarning("Could not persist desktop theme.", error)),
+    );
   }),
 });
 
@@ -565,16 +596,13 @@ export const revealWindow = DesktopIpc.makeIpcMethod({
   payload: Schema.Undefined,
   result: Schema.Void,
   handler: Effect.fn("desktop.ipc.window.revealWindow")(function* (_input, event) {
-    const electronWindow = yield* ElectronWindow.ElectronWindow;
-    const window = yield* electronWindow.main;
-    if (
-      event === undefined ||
-      Option.isNone(window) ||
-      window.value.webContents.id !== event.sender.id
-    ) {
+    if (event === undefined) {
       return;
     }
-    yield* electronWindow.reveal(window.value);
+    const desktopWindow = yield* DesktopWindow.DesktopWindow;
+    if (desktopWindow.revealFromRenderer !== undefined) {
+      yield* desktopWindow.revealFromRenderer(event.sender.id);
+    }
   }),
 });
 

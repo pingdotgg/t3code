@@ -40,6 +40,21 @@ export function deriveTimelineMinimapItems(
   return items;
 }
 
+const minimapRowIndicesCache = new WeakMap<
+  ReadonlyArray<TimelineMinimapItem>,
+  ReadonlyArray<number>
+>();
+
+export function deriveTimelineMinimapRowIndices(
+  items: ReadonlyArray<TimelineMinimapItem>,
+): ReadonlyArray<number> {
+  const cached = minimapRowIndicesCache.get(items);
+  if (cached !== undefined) return cached;
+  const indices = items.map((item) => item.rowIndex);
+  minimapRowIndicesCache.set(items, indices);
+  return indices;
+}
+
 function resolveFinalAssistantTextForTurn(
   rows: ReadonlyArray<MessagesTimelineRow>,
   userRowIndex: number,

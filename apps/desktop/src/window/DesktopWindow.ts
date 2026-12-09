@@ -1,6 +1,8 @@
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -13,23 +15,36 @@ import * as Electron from "electron";
 import { msg } from "gt-i18n";
 
 import {
+  ClientSettingsSchema,
+  type ClientSettings,
   type DatabaseMigrationProgress,
+  type DesktopEnvironmentBootstrap,
   type DesktopSnapShotEvent,
   DEFAULT_CLIENT_SETTINGS,
+  PRIMARY_LOCAL_ENVIRONMENT_ID,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
 
 import * as DesktopAssets from "../app/DesktopAssets.ts";
+import {
+  hasSavedConnectionCatalogFilesAsync,
+  readBootPrimaryShellSeedJsonAsync,
+} from "../app/DesktopBootPrimaryShellSeed.ts";
 import * as DesktopClerk from "../app/DesktopClerk.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as DesktopLegacyLocalStorage from "../app/DesktopLegacyLocalStorage.ts";
 import * as DesktopPrimaryPaste from "../app/DesktopPrimaryPaste.ts";
 import { makeComponentLogger } from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
+import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
 import { getDesktopOrigin, getDesktopUrl } from "../electron/ElectronProtocol.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import {
+  LOCAL_ENVIRONMENT_TOPOLOGY_CHANGED_CHANNEL,
   MENU_ACTION_CHANNEL,
   QUIT_SHORTCUT_CHANNEL,
   SNAP_SHOT_EVENT_CHANNEL,
@@ -56,6 +71,15 @@ import { resolveSpellCheckerLanguages } from "./SpellCheckerLanguages.ts";
 import { holdBackgroundThrottlingOff } from "./backgroundThrottling.ts";
 
 const WINDOWS_TITLEBAR_HEIGHT = 40;
+const MAX_PRELOAD_CLIENT_SETTINGS_BYTES = 4_096;
+const encodeClientSettingsJson = Schema.encodeEffect(Schema.fromJsonString(ClientSettingsSchema));
+let preloadBootSequence = 0;
+
+function toWebSocketBaseUrl(httpBaseUrl: URL): string {
+  const url = new URL(httpBaseUrl.href);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  return url.href;
+}
 
 class ContextMenuImageCopyError extends Schema.TaggedError<ContextMenuImageCopyError>()(
   "ContextMenuImageCopyError",
@@ -99,6 +123,11 @@ const TITLEBAR_COLOR = "#01000000"; // #00000000 does not work correctly on Linu
 const TITLEBAR_LIGHT_SYMBOL_COLOR = "#1f2937";
 const TITLEBAR_DARK_SYMBOL_COLOR = "#f8fafc";
 const MAIN_WINDOW_BOUNDS_PERSIST_DEBOUNCE_MS = 500;
+const MAIN_WINDOW_BOUNDS_BOOT_PERSIST_DEBOUNCE_MS = 2_000;
+const MAIN_WINDOW_BOUNDS_BOOT_GRACE_WINDOW_MS = 2_500;
+const MAIN_WINDOW_REVEAL_FALLBACK_PROD_MS = 1_500;
+const MAIN_WINDOW_REVEAL_FALLBACK_DEV_MS = 4_000;
+const MAIN_WINDOW_REVEAL_FALLBACK_MIGRATION_MS = 400;
 const DEVELOPMENT_LOAD_RETRY_DELAYS_MS = [100, 250, 500, 1_000, 2_000] as const;
 const RENDERER_RECOVERY_RELOAD_DELAY_MS = 500;
 const RENDERER_RECOVERY_MAX_ATTEMPTS = 3;
@@ -137,6 +166,8 @@ export class DesktopWindow extends Context.Service<
     readonly createMain: Effect.Effect<Electron.BrowserWindow, DesktopWindowError>;
     readonly ensureMain: Effect.Effect<Electron.BrowserWindow, DesktopWindowError>;
     readonly revealOrCreateMain: Effect.Effect<Electron.BrowserWindow, DesktopWindowError>;
+    readonly revealFromRenderer?: (webContentsId: number) => Effect.Effect<void>;
+    readonly takePreloadBoot?: Effect.Effect<unknown>;
     readonly activate: Effect.Effect<void, DesktopWindowError>;
     readonly createMainIfBackendReady: Effect.Effect<void, DesktopWindowError>;
     readonly showConnectingSplash: Effect.Effect<void>;
@@ -158,6 +189,7 @@ export class DesktopWindow extends Context.Service<
     readonly revealThreadPopout: (name: string) => Effect.Effect<void>;
     readonly runMainContentsCommand: (command: MainWindowContentsCommand) => Effect.Effect<void>;
     readonly syncAppearance: Effect.Effect<void>;
+    readonly notifyLocalEnvironmentTopologyChanged?: Effect.Effect<void>;
   }
 >()("@t3tools/desktop/window/DesktopWindow") {}
 
@@ -381,20 +413,85 @@ function syncWindowAppearance(
   });
 }
 
-type RevealSubscription = (listener: () => void) => void;
+type MainWindowRevealState =
+  | {
+      readonly _tag: "Pending";
+      readonly windowPainted: boolean;
+      readonly rendererUiReady: boolean;
+      readonly fallbackArmed: boolean;
+    }
+  | {
+      readonly _tag: "Revealed";
+      readonly reason: "gates-ready" | "fallback-timeout" | "load-failure" | "render-process-gone";
+    }
+  | { readonly _tag: "Closed" };
 
-function bindFirstRevealTrigger(
-  subscribers: readonly RevealSubscription[],
-  reveal: () => void,
-): void {
-  let revealed = false;
-  const fire = () => {
-    if (revealed) return;
-    revealed = true;
-    reveal();
-  };
-  for (const subscribe of subscribers) {
-    subscribe(fire);
+type MainWindowRevealEvent =
+  | { readonly _tag: "NavigationStarted" }
+  | { readonly _tag: "WindowPainted" }
+  | { readonly _tag: "DocumentLoaded" }
+  | { readonly _tag: "RendererUiReady" }
+  | { readonly _tag: "FallbackTimeout" }
+  | { readonly _tag: "NonRetryableLoadFailure" }
+  | { readonly _tag: "RenderProcessGone" }
+  | { readonly _tag: "WindowClosed" };
+
+type MainWindowRevealAction = "none" | "arm-fallback" | "reveal" | "close";
+
+function transitionMainWindowReveal(
+  state: MainWindowRevealState,
+  event: MainWindowRevealEvent,
+  platform: NodeJS.Platform,
+): {
+  readonly state: MainWindowRevealState;
+  readonly action: MainWindowRevealAction;
+} {
+  if (state._tag !== "Pending") {
+    return { state, action: "none" };
+  }
+  switch (event._tag) {
+    case "WindowClosed":
+      return { state: { _tag: "Closed" }, action: "close" };
+    case "FallbackTimeout":
+      return { state: { _tag: "Revealed", reason: "fallback-timeout" }, action: "reveal" };
+    case "NonRetryableLoadFailure":
+      return { state: { _tag: "Revealed", reason: "load-failure" }, action: "reveal" };
+    case "RenderProcessGone":
+      return { state: { _tag: "Revealed", reason: "render-process-gone" }, action: "reveal" };
+    case "NavigationStarted": {
+      if (state.fallbackArmed) {
+        return { state, action: "none" };
+      }
+      return {
+        state: {
+          ...state,
+          fallbackArmed: true,
+        },
+        action: "arm-fallback",
+      };
+    }
+    case "WindowPainted":
+    case "DocumentLoaded":
+    case "RendererUiReady": {
+      const windowPainted =
+        state.windowPainted ||
+        event._tag === "WindowPainted" ||
+        (event._tag === "DocumentLoaded" && platform === "linux");
+      const rendererUiReady = state.rendererUiReady || event._tag === "RendererUiReady";
+      if (rendererUiReady && (windowPainted || platform === "linux")) {
+        return { state: { _tag: "Revealed", reason: "gates-ready" }, action: "reveal" };
+      }
+      const shouldArmFallback = !state.fallbackArmed;
+      return {
+        state: {
+          _tag: "Pending",
+          windowPainted,
+          rendererUiReady,
+          fallbackArmed: true,
+        },
+        action: shouldArmFallback ? "arm-fallback" : "none",
+      };
+    }
   }
 }
 
@@ -410,6 +507,11 @@ export const make = Effect.gen(function* () {
   const previewManager = yield* PreviewManager.PreviewManager;
   const previewPasskeys = yield* PreviewPasskeys.PreviewPasskeys;
   const primaryPaste = yield* DesktopPrimaryPaste.DesktopPrimaryPaste;
+  const legacyLocalStorage = yield* Effect.serviceOption(
+    DesktopLegacyLocalStorage.DesktopLegacyLocalStorage,
+  );
+  const serverExposure = yield* Effect.serviceOption(DesktopServerExposure.DesktopServerExposure);
+  const hostEnvironment = yield* Effect.serviceOption(HostProcess.Environment);
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const clientSettings = yield* DesktopClientSettings.DesktopClientSettings;
   const electronApp = yield* ElectronApp.ElectronApp;
@@ -423,8 +525,11 @@ export const make = Effect.gen(function* () {
   const runPromise = Effect.runPromiseWith(context);
   const mainWindowMutex = yield* Semaphore.make(1);
   const pendingMainReveals = new WeakMap<Electron.BrowserWindow, Effect.Effect<void>>();
+  let pendingPreloadBoot: unknown = null;
   const revealMain = Effect.fn("desktop.window.revealMain")((window: Electron.BrowserWindow) =>
-    Effect.suspend(() => pendingMainReveals.get(window) ?? electronWindow.reveal(window)),
+    Effect.suspend(() =>
+      pendingMainReveals.has(window) ? Effect.void : electronWindow.reveal(window),
+    ),
   );
   let flushMainWindowBounds: Effect.Effect<void> = Effect.void;
   let remoteRequestHeaderOwner: Electron.BrowserWindow | null = null;
@@ -473,10 +578,7 @@ export const make = Effect.gen(function* () {
     DesktopWindowError
   > {
     if (yield* Ref.get(desktopState.quitting)) return Option.none();
-    yield* previewManager.getBrowserSession();
     const applicationUrl = getDesktopUrl(environment.isDevelopment);
-    const iconPaths = yield* assets.iconPaths;
-    const iconOption = getIconOption(iconPaths, environment.platform);
     const shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
     const persistedSettings = yield* desktopSettings.get;
     const persistedBounds = persistedSettings.mainWindowBounds;
@@ -484,7 +586,7 @@ export const make = Effect.gen(function* () {
       try {
         return {
           _tag: "Success" as const,
-          bounds: Electron.screen.getAllDisplays().map((display) => display.bounds),
+          displays: Electron.screen.getAllDisplays().map((display) => display.bounds),
         };
       } catch (cause) {
         return { _tag: "Failure" as const, cause };
@@ -492,16 +594,122 @@ export const make = Effect.gen(function* () {
     });
     const displayBounds =
       displayBoundsResult._tag === "Success"
-        ? displayBoundsResult.bounds
+        ? displayBoundsResult.displays
         : yield* logWindowWarning("failed to read connected displays; using defaults", {
             cause: displayBoundsResult.cause,
-          }).pipe(Effect.as<readonly Electron.Rectangle[]>([]));
+          }).pipe(Effect.as<readonly DisplayBounds[]>([]));
     const initialBounds = resolveInitialMainWindowBounds(persistedBounds, displayBounds);
     const restoredPersistedBounds = persistedBounds !== null && initialBounds === persistedBounds;
     if (persistedBounds !== null && initialBounds === DesktopAppSettings.DEFAULT_MAIN_WINDOW_SIZE) {
       yield* logWindowWarning("saved main window bounds could not be restored; using defaults");
     }
     if (yield* Ref.get(desktopState.quitting)) return Option.none();
+    const readOptional = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<Option.Option<A>> =>
+      effect.pipe(
+        Effect.exit,
+        Effect.map((exit) => (Exit.isSuccess(exit) ? Option.some(exit.value) : Option.none())),
+      );
+    const shouldReadBootSeed =
+      !environment.isDevelopment && persistedSettings.localEnvironmentEnabled;
+    const [
+      iconPathsOption,
+      systemLocaleOption,
+      preferredSystemLanguagesOption,
+      legacyStorageOption,
+      clientSettingsReadOption,
+      bootPrimaryShellSeedJsonOption,
+      hasSavedConnectionCatalog,
+    ] = yield* Effect.all(
+      [
+        environment.platform === "darwin" ? Effect.succeedNone : readOptional(assets.iconPaths),
+        readOptional(electronApp.systemLocale),
+        readOptional(electronApp.preferredSystemLanguages),
+        Option.isSome(legacyLocalStorage) && legacyLocalStorage.value.hasItems !== undefined
+          ? readOptional(legacyLocalStorage.value.hasItems)
+          : Effect.succeedNone,
+        shouldReadBootSeed ? readOptional(clientSettings.get) : Effect.succeedNone,
+        shouldReadBootSeed
+          ? Effect.promise(() => readBootPrimaryShellSeedJsonAsync(environment.stateDir)).pipe(
+              Effect.map(Option.fromUndefinedOr),
+            )
+          : Effect.succeedNone,
+        shouldReadBootSeed
+          ? Effect.promise(() => hasSavedConnectionCatalogFilesAsync(environment.stateDir))
+          : Effect.succeed(true),
+      ],
+      { concurrency: "unbounded" },
+    );
+    const iconOption = Option.match(iconPathsOption, {
+      onNone: () => ({}),
+      onSome: (iconPaths) => getIconOption(iconPaths, environment.platform),
+    });
+    const preferredSystemLanguages = Option.getOrUndefined(preferredSystemLanguagesOption);
+    let hasInitialClientSettings = false;
+    let initialClientSettings: ClientSettings | null = null;
+    if (Option.isSome(clientSettingsReadOption)) {
+      if (Option.isNone(clientSettingsReadOption.value)) {
+        hasInitialClientSettings = true;
+        initialClientSettings = null;
+      } else {
+        const encodedSettings = yield* encodeClientSettingsJson(
+          clientSettingsReadOption.value.value,
+        ).pipe(Effect.option);
+        if (
+          Option.isSome(encodedSettings) &&
+          Buffer.byteLength(encodedSettings.value, "utf8") <= MAX_PRELOAD_CLIENT_SETTINGS_BYTES
+        ) {
+          hasInitialClientSettings = true;
+          initialClientSettings = clientSettingsReadOption.value.value;
+        }
+      }
+    }
+    let localEnvironmentBootstraps: readonly DesktopEnvironmentBootstrap[] | undefined;
+    if (
+      persistedSettings.localEnvironmentEnabled &&
+      !persistedSettings.wslBackendEnabled &&
+      !persistedSettings.wslOnly &&
+      Option.isSome(serverExposure)
+    ) {
+      const backendConfig = yield* serverExposure.value.backendConfig;
+      if (backendConfig.port > 0) {
+        localEnvironmentBootstraps = [
+          {
+            id: PRIMARY_LOCAL_ENVIRONMENT_ID,
+            label: environment.platform === "win32" ? "Windows" : "Local environment",
+            runningDistro: null,
+            httpBaseUrl: backendConfig.httpBaseUrl.href,
+            wsBaseUrl: toWebSocketBaseUrl(backendConfig.httpBaseUrl),
+          },
+        ];
+      }
+    }
+    const relayTelemetryEnabled =
+      Option.isSome(hostEnvironment) && !isRelayTracingEnabled(hostEnvironment.value)
+        ? false
+        : undefined;
+    const bootId = `${yield* Clock.currentTimeMillis}-${++preloadBootSequence}`;
+    const preloadBootPayload = {
+      bootId,
+      branding: environment.branding,
+      primaryPasteEnabled: primaryPaste.enabled,
+      localEnvironmentEnabled: persistedSettings.localEnvironmentEnabled,
+      windowFullscreen: false,
+      ...(relayTelemetryEnabled !== undefined ? { relayTelemetryEnabled } : {}),
+      ...(localEnvironmentBootstraps !== undefined ? { localEnvironmentBootstraps } : {}),
+      ...(shouldReadBootSeed && !hasSavedConnectionCatalog
+        ? { initialConnectionCatalogNull: true }
+        : {}),
+      ...(hasInitialClientSettings ? { initialClientSettings } : {}),
+      ...(Option.isSome(legacyStorageOption)
+        ? { hasLegacyLocalStorage: legacyStorageOption.value }
+        : {}),
+      ...(Option.isSome(systemLocaleOption) ? { systemLocale: systemLocaleOption.value } : {}),
+      ...(preferredSystemLanguages !== undefined ? { preferredSystemLanguages } : {}),
+      ...(Option.isSome(bootPrimaryShellSeedJsonOption)
+        ? { bootPrimaryShellSeedJson: bootPrimaryShellSeedJsonOption.value }
+        : {}),
+    };
+    pendingPreloadBoot = preloadBootPayload;
     const window = yield* electronWindow.create({
       ...initialBounds,
       minWidth: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.width,
@@ -515,7 +723,7 @@ export const make = Effect.gen(function* () {
       ...getWindowTitleBarOptions(shouldUseDarkColors, environment.platform),
       webPreferences: {
         preload: environment.preloadPath,
-        // Hidden-renderer throttling stalls first paint; re-enable it after the first reveal.
+        // Hidden-renderer throttling stalls first paint; released after first reveal via holdBackgroundThrottlingOff.
         backgroundThrottling: false,
         contextIsolation: true,
         nodeIntegration: false,
@@ -527,22 +735,355 @@ export const make = Effect.gen(function* () {
       },
     });
     if (yield* Ref.get(desktopState.quitting)) {
+      pendingPreloadBoot = null;
       yield* electronWindow.destroyAll;
       return Option.none();
     }
+    holdBackgroundThrottlingOff(window.webContents, "initial-reveal", true);
 
-    pendingMainReveals.set(window, Effect.void);
+    // Active custom frontends (local dir or dev server) may not emit the built-in reveal IPC; reveal on ready-to-show.
+    const isCustomFrontendActive =
+      desktopState.customFrontendActive !== undefined
+        ? yield* Ref.get(desktopState.customFrontendActive)
+        : false;
+    let revealState: MainWindowRevealState = {
+      _tag: "Pending",
+      windowPainted: false,
+      rendererUiReady: isCustomFrontendActive,
+      fallbackArmed: false,
+    };
+    let revealFallbackFiber: Fiber.Fiber<void, never> | undefined;
+    const clearRevealFallback = Effect.gen(function* () {
+      if (revealFallbackFiber === undefined) {
+        return;
+      }
+      const fiber = revealFallbackFiber;
+      revealFallbackFiber = undefined;
+      yield* Fiber.interrupt(fiber);
+    });
+    const performFirstReveal = Effect.gen(function* () {
+      yield* clearRevealFallback;
+      pendingMainReveals.delete(window);
+      if (window.isDestroyed() || (yield* Ref.get(desktopState.quitting))) {
+        return;
+      }
+      holdBackgroundThrottlingOff(window.webContents, "initial-reveal", false);
+      if (environment.platform === "darwin") {
+        syncMacosWindowButtons(window);
+      }
+      if (persistedSettings.mainWindowMaximized) {
+        window.maximize();
+      }
+      yield* electronWindow.reveal(window);
+      yield* dismissConnectingSplash;
+    });
+    const runRevealTimeout = Effect.gen(function* () {
+      revealFallbackFiber = undefined;
+      const transition = transitionMainWindowReveal(
+        revealState,
+        { _tag: "FallbackTimeout" },
+        environment.platform,
+      );
+      revealState = transition.state;
+      if (transition.action === "reveal") {
+        yield* performFirstReveal;
+      }
+    });
+    const dispatchRevealEvent = Effect.fnUntraced(function* (event: MainWindowRevealEvent) {
+      const transition = transitionMainWindowReveal(revealState, event, environment.platform);
+      revealState = transition.state;
+      if (transition.action === "close") {
+        yield* clearRevealFallback;
+        pendingMainReveals.delete(window);
+        return;
+      }
+      if (transition.action === "arm-fallback") {
+        const migrationProgress = yield* Ref.get(desktopState.databaseMigrationProgress);
+        const delayMs =
+          migrationProgress !== null
+            ? MAIN_WINDOW_REVEAL_FALLBACK_MIGRATION_MS
+            : environment.isDevelopment
+              ? MAIN_WINDOW_REVEAL_FALLBACK_DEV_MS
+              : MAIN_WINDOW_REVEAL_FALLBACK_PROD_MS;
+        if (revealState._tag === "Pending") {
+          revealFallbackFiber = yield* Effect.forkDetach(
+            Effect.sleep(delayMs).pipe(Effect.andThen(runRevealTimeout)),
+          );
+        }
+        return;
+      }
+      if (transition.action === "reveal") {
+        yield* performFirstReveal;
+      }
+    });
+    pendingMainReveals.set(window, dispatchRevealEvent({ _tag: "RendererUiReady" }));
+    window.once("ready-to-show", () => {
+      void runPromise(dispatchRevealEvent({ _tag: "WindowPainted" }));
+    });
+
+    let developmentLoadRetryIndex = 0;
+    let developmentLoadRetryFiber: Fiber.Fiber<void, never> | undefined;
+    let rendererRecoveryTimestamps: number[] = [];
+    const clearDevelopmentLoadRetry = () => {
+      if (developmentLoadRetryFiber === undefined) {
+        return;
+      }
+      const retryFiber = developmentLoadRetryFiber;
+      developmentLoadRetryFiber = undefined;
+      runFork(Fiber.interrupt(retryFiber));
+    };
+    const loadApplication = () => {
+      if (window.isDestroyed()) {
+        return;
+      }
+      void window.loadURL(applicationUrl).catch(() => undefined);
+    };
+    const scheduleDevelopmentLoadRetry = () => {
+      if (developmentLoadRetryFiber !== undefined || window.isDestroyed()) {
+        return undefined;
+      }
+
+      const retryIndex = Math.min(
+        developmentLoadRetryIndex,
+        DEVELOPMENT_LOAD_RETRY_DELAYS_MS.length - 1,
+      );
+      const retryInMs = DEVELOPMENT_LOAD_RETRY_DELAYS_MS[retryIndex] ?? 2_000;
+      developmentLoadRetryIndex += 1;
+      developmentLoadRetryFiber = runFork(
+        Effect.sleep(retryInMs).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              developmentLoadRetryFiber = undefined;
+              if (!window.isDestroyed()) {
+                loadApplication();
+              }
+            }),
+          ),
+        ),
+      );
+      return retryInMs;
+    };
+
+    window.webContents.on("did-finish-load", () => {
+      if (
+        environment.isDevelopment &&
+        !isSameOriginRendererNavigation({
+          applicationUrl,
+          navigationUrl: window.webContents.getURL(),
+        })
+      ) {
+        return;
+      }
+      clearDevelopmentLoadRetry();
+      developmentLoadRetryIndex = 0;
+      if (environment.platform === "darwin") syncMacosWindowButtons(window);
+      void runPromise(dispatchRevealEvent({ _tag: "DocumentLoaded" }));
+    });
+    window.webContents.on(
+      "did-fail-load",
+      (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+        if (!isMainFrame) {
+          return;
+        }
+        const isRetryableDevLoad =
+          environment.isDevelopment &&
+          isRetryableDevelopmentRendererLoadFailure({
+            applicationUrl,
+            errorCode,
+            isMainFrame,
+            validatedUrl: validatedURL,
+          });
+        const retryInMs = isRetryableDevLoad ? scheduleDevelopmentLoadRetry() : undefined;
+        if (!isRetryableDevLoad && errorCode !== -3) {
+          void runPromise(dispatchRevealEvent({ _tag: "NonRetryableLoadFailure" }));
+        }
+        void runPromise(
+          logWindowWarning("main window failed to load", {
+            errorCode,
+            errorDescription,
+            url: validatedURL,
+            ...(retryInMs === undefined ? {} : { retryInMs }),
+          }),
+        );
+      },
+    );
+    // A pop-out is empty once the page that draws it reloads, crashes or closes.
+    const closeThreadPopouts = () => {
+      for (const popout of threadPopouts.values()) popout.destroy();
+    };
+    window.webContents.on("render-process-gone", (_event, details) => {
+      closeThreadPopouts();
+      void runPromise(dispatchRevealEvent({ _tag: "RenderProcessGone" }));
+      const recoverable =
+        details.reason === "crashed" ||
+        details.reason === "oom" ||
+        details.reason === "killed" ||
+        details.reason === "abnormal-exit";
+
+      runFork(
+        Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis;
+          rendererRecoveryTimestamps = rendererRecoveryTimestamps.filter(
+            (timestamp) => now - timestamp < RENDERER_RECOVERY_WINDOW_MS,
+          );
+          const shouldRecover = recoverable && !window.isDestroyed();
+          // Past the budget, wait for the oldest attempt to leave the window instead of
+          // giving up, so a crash loop backs off but never leaves the window blank.
+          const oldestAttempt =
+            rendererRecoveryTimestamps.length >= RENDERER_RECOVERY_MAX_ATTEMPTS
+              ? rendererRecoveryTimestamps[
+                  rendererRecoveryTimestamps.length - RENDERER_RECOVERY_MAX_ATTEMPTS
+                ]
+              : undefined;
+          const reloadInMs =
+            oldestAttempt === undefined
+              ? RENDERER_RECOVERY_RELOAD_DELAY_MS
+              : Math.max(
+                  RENDERER_RECOVERY_RELOAD_DELAY_MS,
+                  oldestAttempt + RENDERER_RECOVERY_WINDOW_MS - now,
+                );
+          yield* logWindowWarning("main window render process gone", {
+            reason: details.reason,
+            exitCode: details.exitCode,
+            recovering: shouldRecover,
+            ...(shouldRecover ? { reloadInMs } : {}),
+          });
+          if (!shouldRecover) {
+            return;
+          }
+          rendererRecoveryTimestamps.push(now + reloadInMs);
+          yield* Effect.sleep(reloadInMs);
+          if (!window.isDestroyed()) {
+            loadApplication();
+          }
+        }),
+      );
+    });
+
+    // Attach navigation, popup, permission, webview sandbox, and remote header policies
+    // synchronously before starting document load so no early request or navigation can race them.
+    window.webContents.on("will-attach-webview", (event, webPreferences, params) => {
+      if (
+        typeof params.partition !== "string" ||
+        !previewManager.isBrowserPartition(params.partition)
+      ) {
+        event.preventDefault();
+        return;
+      }
+      // The guest always runs the app's own preload, whatever the element asked for.
+      webPreferences.preload = environment.previewPickPreloadPath;
+      webPreferences.sandbox = true;
+      webPreferences.nodeIntegration = false;
+      webPreferences.nodeIntegrationInSubFrames = false;
+      webPreferences.contextIsolation = true;
+      webPreferences.disableHtmlFullscreenWindowResize = true;
+      // Default mode keys zoom by host across the partition and resets it to app zoom on every
+      // cross-document commit; isolated keeps each tab's zoom on its own frame across navigations.
+      webPreferences.zoomMode = "isolated";
+      if (previewPasskeys.bridgeEnabled) {
+        webPreferences.additionalArguments = [
+          ...(webPreferences.additionalArguments ?? []),
+          PASSKEY_BRIDGE_ARGUMENT,
+        ];
+      }
+      if (!primaryPaste.enabled) {
+        webPreferences.additionalArguments = [
+          ...(webPreferences.additionalArguments ?? []),
+          PRIMARY_PASTE_DISABLED_ARGUMENT,
+        ];
+      }
+    });
+
+    // Popups from every frame in this window arrive here without a caller, so only web links
+    // pass. The app opens editors and other applications over IPC.
+    const openWebLink = ({ url }: { readonly url: string }) => {
+      if (Option.isSome(ElectronShell.parseWebExternalUrl(url))) {
+        void runPromise(electronShell.openExternal(url));
+      }
+      return { action: "deny" } as const;
+    };
+    window.webContents.setWindowOpenHandler((details) => {
+      if (details.url !== "about:blank" || !allowedThreadPopoutNames.delete(details.frameName)) {
+        return openWebLink(details);
+      }
+      return {
+        action: "allow",
+        overrideBrowserWindowOptions: {
+          width: 820,
+          height: 740,
+          minWidth: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.width,
+          minHeight: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.height,
+          autoHideMenuBar: true,
+          backgroundColor: window.getBackgroundColor(),
+          ...iconOption,
+        },
+      };
+    });
+    // Chromium asks this before handing a navigation to an OS protocol handler, and grants it
+    // when nothing answers. External links are opened through ElectronShell only.
+    window.webContents.session.setPermissionRequestHandler((_contents, permission, callback) =>
+      callback(permission !== "openExternal"),
+    );
+    // macOS's native checker follows the system languages; elsewhere Chromium keeps en-US.
+    if (environment.platform !== "darwin") {
+      const session = window.webContents.session;
+      const spellCheckerLanguages = resolveSpellCheckerLanguages(
+        session.getSpellCheckerLanguages(),
+        preferredSystemLanguages ?? (yield* electronApp.preferredSystemLanguages),
+        session.availableSpellCheckerLanguages,
+      );
+      if (spellCheckerLanguages) session.setSpellCheckerLanguages(spellCheckerLanguages);
+    }
+    window.webContents.on("will-navigate", (event, url) => {
+      if (
+        isSameOriginRendererNavigation({
+          applicationUrl,
+          navigationUrl: url,
+        })
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+      if (Option.isSome(ElectronShell.parseSafeExternalUrl(url))) {
+        void runPromise(electronShell.openExternal(url));
+      }
+    });
+
+    remoteRequestHeaderOwner = window;
+    const detachRemoteRequestHeaders = installMainWindowRemoteRequestHeaderPolicy(
+      window.webContents.session,
+      {
+        desktopOrigin: getDesktopOrigin(environment.isDevelopment),
+        mainWebContentsId: window.webContents.id,
+        clerkFrontendApiHostname: DesktopClerk.desktopClerkFrontendApiHostname,
+        devServerOrigin: Option.getOrUndefined(
+          Option.map(environment.devServerUrl, (url) => url.origin),
+        ),
+        isDevelopment: environment.isDevelopment,
+      },
+    );
+
     yield* rendererHistory.register(window.webContents, { surface: "main" });
     if (environment.platform === "darwin") {
       window.setAutoHideCursor(false);
     }
     let boundsPersistFiber: Fiber.Fiber<void, never> | undefined;
     let pendingBoundsPersistFiber: Fiber.Fiber<void, never> | undefined;
+    // Defer initial WM resize/move writes past packaged startup so settings disk I/O never competes with boot.
+    const bootBoundsGraceUntilMs = environment.isPackaged
+      ? (yield* Clock.currentTimeMillis) + MAIN_WINDOW_BOUNDS_BOOT_GRACE_WINDOW_MS
+      : 0;
     let boundsPersistenceEnabled = persistedBounds === null || restoredPersistedBounds;
+    let restoredMaximizedNormalBounds: DesktopAppSettings.DesktopWindowBounds | null =
+      restoredPersistedBounds && persistedSettings.mainWindowMaximized ? persistedBounds : null;
     let lastPersistableState: {
       readonly bounds: DesktopAppSettings.DesktopWindowBounds;
       readonly isMaximized: boolean;
-    } | null = null;
+    } | null =
+      restoredMaximizedNormalBounds !== null
+        ? { bounds: restoredMaximizedNormalBounds, isMaximized: true }
+        : null;
     const readPersistableState = () => {
       if (window.isDestroyed()) {
         return null;
@@ -552,15 +1093,27 @@ export const make = Effect.gen(function* () {
       if (window.isMinimized()) {
         return lastPersistableState;
       }
+      const currentBounds = window.getBounds();
       const isMaximized = window.isMaximized();
+      if (!isMaximized && !window.isFullScreen()) {
+        restoredMaximizedNormalBounds = null;
+      }
       const bounds =
         window.isFullScreen() || isMaximized
-          ? normalBoundsOnWindowDisplay(
-              window.getNormalBounds(),
-              window.getBounds(),
-              readDisplayBoundsOrEmpty(),
-            )
-          : window.getBounds();
+          ? (() => {
+              const rawNormalBounds = window.getNormalBounds();
+              const normalBounds =
+                restoredMaximizedNormalBounds !== null &&
+                windowBoundsEqual(rawNormalBounds, currentBounds)
+                  ? restoredMaximizedNormalBounds
+                  : rawNormalBounds;
+              return normalBoundsOnWindowDisplay(
+                normalBounds,
+                currentBounds,
+                readDisplayBoundsOrEmpty(),
+              );
+            })()
+          : currentBounds;
       const persistableBounds = DesktopAppSettings.normalizeMainWindowBounds({
         x: Math.round(bounds.x),
         y: Math.round(bounds.y),
@@ -613,7 +1166,20 @@ export const make = Effect.gen(function* () {
         runFork(Fiber.interrupt(fiber));
       }
       boundsPersistFiber = runFork(
-        Effect.sleep(MAIN_WINDOW_BOUNDS_PERSIST_DEBOUNCE_MS).pipe(
+        Clock.currentTimeMillis.pipe(
+          Effect.flatMap((nowMs) => {
+            const delayMs =
+              bootBoundsGraceUntilMs > 0
+                ? Math.max(
+                    MAIN_WINDOW_BOUNDS_PERSIST_DEBOUNCE_MS,
+                    Math.min(
+                      MAIN_WINDOW_BOUNDS_BOOT_PERSIST_DEBOUNCE_MS,
+                      bootBoundsGraceUntilMs - nowMs,
+                    ),
+                  )
+                : MAIN_WINDOW_BOUNDS_PERSIST_DEBOUNCE_MS;
+            return Effect.sleep(delayMs);
+          }),
           Effect.andThen(
             Effect.sync(() => {
               boundsPersistFiber = undefined;
@@ -643,40 +1209,15 @@ export const make = Effect.gen(function* () {
 
     yield* previewManager.setMainWindow(window);
     if (yield* Ref.get(desktopState.quitting)) {
+      yield* clearRevealFallback;
+      pendingMainReveals.delete(window);
+      if (remoteRequestHeaderOwner === window) {
+        remoteRequestHeaderOwner = null;
+        detachRemoteRequestHeaders();
+      }
       yield* electronWindow.destroyAll;
       return Option.none();
     }
-    window.webContents.on("will-attach-webview", (event, webPreferences, params) => {
-      if (
-        typeof params.partition !== "string" ||
-        !previewManager.isBrowserPartition(params.partition)
-      ) {
-        event.preventDefault();
-        return;
-      }
-      // The guest always runs the app's own preload, whatever the element asked for.
-      webPreferences.preload = environment.previewPickPreloadPath;
-      webPreferences.sandbox = true;
-      webPreferences.nodeIntegration = false;
-      webPreferences.nodeIntegrationInSubFrames = false;
-      webPreferences.contextIsolation = true;
-      webPreferences.disableHtmlFullscreenWindowResize = true;
-      // Default mode keys zoom by host across the partition and resets it to app zoom on every
-      // cross-document commit; isolated keeps each tab's zoom on its own frame across navigations.
-      webPreferences.zoomMode = "isolated";
-      if (previewPasskeys.bridgeEnabled) {
-        webPreferences.additionalArguments = [
-          ...(webPreferences.additionalArguments ?? []),
-          PASSKEY_BRIDGE_ARGUMENT,
-        ];
-      }
-      if (!primaryPaste.enabled) {
-        webPreferences.additionalArguments = [
-          ...(webPreferences.additionalArguments ?? []),
-          PRIMARY_PASTE_DISABLED_ARGUMENT,
-        ];
-      }
-    });
 
     const contextMenuContents = new WeakSet<Electron.WebContents>();
     const installContextMenu = (
@@ -803,62 +1344,6 @@ export const make = Effect.gen(function* () {
       void runPromise(previewManager.prepareWebview(contents));
     });
 
-    // Popups from every frame in this window arrive here without a caller, so only web links
-    // pass. The app opens editors and other applications over IPC.
-    const openWebLink = ({ url }: { readonly url: string }) => {
-      if (Option.isSome(ElectronShell.parseWebExternalUrl(url))) {
-        void runPromise(electronShell.openExternal(url));
-      }
-      return { action: "deny" } as const;
-    };
-    window.webContents.setWindowOpenHandler((details) => {
-      if (details.url !== "about:blank" || !allowedThreadPopoutNames.delete(details.frameName)) {
-        return openWebLink(details);
-      }
-      return {
-        action: "allow",
-        overrideBrowserWindowOptions: {
-          width: 820,
-          height: 740,
-          minWidth: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.width,
-          minHeight: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.height,
-          autoHideMenuBar: true,
-          backgroundColor: window.getBackgroundColor(),
-          ...iconOption,
-        },
-      };
-    });
-    // Chromium asks this before handing a navigation to an OS protocol handler, and grants it
-    // when nothing answers. External links are opened through ElectronShell only.
-    window.webContents.session.setPermissionRequestHandler((_contents, permission, callback) =>
-      callback(permission !== "openExternal"),
-    );
-    // macOS's native checker follows the system languages; elsewhere Chromium keeps en-US.
-    if (environment.platform !== "darwin") {
-      const session = window.webContents.session;
-      const spellCheckerLanguages = resolveSpellCheckerLanguages(
-        session.getSpellCheckerLanguages(),
-        yield* electronApp.preferredSystemLanguages,
-        session.availableSpellCheckerLanguages,
-      );
-      if (spellCheckerLanguages) session.setSpellCheckerLanguages(spellCheckerLanguages);
-    }
-    window.webContents.on("will-navigate", (event, url) => {
-      if (
-        isSameOriginRendererNavigation({
-          applicationUrl,
-          navigationUrl: url,
-        })
-      ) {
-        return;
-      }
-
-      event.preventDefault();
-      if (Option.isSome(ElectronShell.parseSafeExternalUrl(url))) {
-        void runPromise(electronShell.openExternal(url));
-      }
-    });
-
     const quitShortcutHandler = makeQuitShortcutHandler({
       platform: environment.platform,
       getMode: () =>
@@ -905,10 +1390,6 @@ export const make = Effect.gen(function* () {
         }
       });
     });
-    // A pop-out is empty once the page that draws it reloads, crashes or closes.
-    const closeThreadPopouts = () => {
-      for (const popout of threadPopouts.values()) popout.destroy();
-    };
     // A committed load replaces the page. A link that `will-navigate` cancels does not.
     window.webContents.on("did-navigate", closeThreadPopouts);
     const altMenuTap =
@@ -984,7 +1465,10 @@ export const make = Effect.gen(function* () {
     window.on("resize", scheduleBoundsPersist);
     window.on("move", scheduleBoundsPersist);
     window.on("maximize", scheduleBoundsPersist);
-    window.on("unmaximize", scheduleBoundsPersist);
+    window.on("unmaximize", () => {
+      restoredMaximizedNormalBounds = null;
+      scheduleBoundsPersist();
+    });
     window.on("close", () => {
       runFork(flushBoundsPersist);
     });
@@ -1005,186 +1489,14 @@ export const make = Effect.gen(function* () {
       });
     }
 
-    let developmentLoadRetryIndex = 0;
-    let developmentLoadRetryFiber: Fiber.Fiber<void, never> | undefined;
-    let rendererRecoveryTimestamps: number[] = [];
-    const clearDevelopmentLoadRetry = () => {
-      if (developmentLoadRetryFiber === undefined) {
-        return;
-      }
-      const retryFiber = developmentLoadRetryFiber;
-      developmentLoadRetryFiber = undefined;
-      runFork(Fiber.interrupt(retryFiber));
-    };
-    const loadApplication = () => {
-      if (window.isDestroyed()) {
-        return;
-      }
-      void window.loadURL(applicationUrl).catch(() => undefined);
-    };
-    const scheduleDevelopmentLoadRetry = () => {
-      if (developmentLoadRetryFiber !== undefined || window.isDestroyed()) {
-        return undefined;
-      }
-
-      const retryIndex = Math.min(
-        developmentLoadRetryIndex,
-        DEVELOPMENT_LOAD_RETRY_DELAYS_MS.length - 1,
-      );
-      const retryInMs = DEVELOPMENT_LOAD_RETRY_DELAYS_MS[retryIndex] ?? 2_000;
-      developmentLoadRetryIndex += 1;
-      developmentLoadRetryFiber = runFork(
-        Effect.sleep(retryInMs).pipe(
-          Effect.andThen(
-            Effect.sync(() => {
-              developmentLoadRetryFiber = undefined;
-              if (!window.isDestroyed()) {
-                loadApplication();
-              }
-            }),
-          ),
-        ),
-      );
-      return retryInMs;
-    };
-
-    window.webContents.on("did-finish-load", () => {
-      if (
-        environment.isDevelopment &&
-        !isSameOriginRendererNavigation({
-          applicationUrl,
-          navigationUrl: window.webContents.getURL(),
-        })
-      ) {
-        return;
-      }
-      clearDevelopmentLoadRetry();
-      developmentLoadRetryIndex = 0;
-      if (environment.platform === "darwin") syncMacosWindowButtons(window);
-    });
-    window.webContents.on(
-      "did-fail-load",
-      (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
-        if (!isMainFrame) {
-          return;
-        }
-        const retryInMs =
-          environment.isDevelopment &&
-          isRetryableDevelopmentRendererLoadFailure({
-            applicationUrl,
-            errorCode,
-            isMainFrame,
-            validatedUrl: validatedURL,
-          })
-            ? scheduleDevelopmentLoadRetry()
-            : undefined;
-        void runPromise(
-          logWindowWarning("main window failed to load", {
-            errorCode,
-            errorDescription,
-            url: validatedURL,
-            ...(retryInMs === undefined ? {} : { retryInMs }),
-          }),
-        );
-      },
-    );
-    window.webContents.on("render-process-gone", (_event, details) => {
-      closeThreadPopouts();
-      const recoverable =
-        details.reason === "crashed" ||
-        details.reason === "oom" ||
-        details.reason === "killed" ||
-        details.reason === "abnormal-exit";
-
-      runFork(
-        Effect.gen(function* () {
-          const now = yield* Clock.currentTimeMillis;
-          rendererRecoveryTimestamps = rendererRecoveryTimestamps.filter(
-            (timestamp) => now - timestamp < RENDERER_RECOVERY_WINDOW_MS,
-          );
-          const shouldRecover = recoverable && !window.isDestroyed();
-          // Past the budget, wait for the oldest attempt to leave the window instead of
-          // giving up, so a crash loop backs off but never leaves the window blank.
-          const oldestAttempt =
-            rendererRecoveryTimestamps.length >= RENDERER_RECOVERY_MAX_ATTEMPTS
-              ? rendererRecoveryTimestamps[
-                  rendererRecoveryTimestamps.length - RENDERER_RECOVERY_MAX_ATTEMPTS
-                ]
-              : undefined;
-          const reloadInMs =
-            oldestAttempt === undefined
-              ? RENDERER_RECOVERY_RELOAD_DELAY_MS
-              : Math.max(
-                  RENDERER_RECOVERY_RELOAD_DELAY_MS,
-                  oldestAttempt + RENDERER_RECOVERY_WINDOW_MS - now,
-                );
-          yield* logWindowWarning("main window render process gone", {
-            reason: details.reason,
-            exitCode: details.exitCode,
-            recovering: shouldRecover,
-            ...(shouldRecover ? { reloadInMs } : {}),
-          });
-          if (!shouldRecover) {
-            return;
-          }
-          rendererRecoveryTimestamps.push(now + reloadInMs);
-          yield* Effect.sleep(reloadInMs);
-          if (!window.isDestroyed()) {
-            loadApplication();
-          }
-        }),
-      );
-    });
-
-    const revealSubscribers: RevealSubscription[] = [(fire) => window.once("ready-to-show", fire)];
-    if (environment.platform === "linux") {
-      revealSubscribers.push((fire) => window.webContents.once("did-finish-load", fire));
-    }
-    let rendererReady = false;
-    let firstRevealComplete = false;
-    const revealWhenReady = Effect.gen(function* () {
-      if (
-        !rendererReady ||
-        firstRevealComplete ||
-        window.isDestroyed() ||
-        (yield* Ref.get(desktopState.quitting))
-      )
-        return;
-      firstRevealComplete = true;
-      pendingMainReveals.delete(window);
-      window.webContents.setBackgroundThrottling(true);
-      if (persistedSettings.mainWindowMaximized) window.maximize();
-      yield* electronWindow.reveal(window);
-      yield* dismissConnectingSplash;
-    });
-    pendingMainReveals.set(window, revealWhenReady);
-    bindFirstRevealTrigger(revealSubscribers, () => {
-      rendererReady = true;
-      void runPromise(revealWhenReady);
-    });
-
-    // Desktop IPC only answers the main window, so register it before its renderer can call in.
-    yield* electronWindow.setMain(window);
-    remoteRequestHeaderOwner = window;
-    const detachRemoteRequestHeaders = installMainWindowRemoteRequestHeaderPolicy(
-      window.webContents.session,
-      {
-        desktopOrigin: getDesktopOrigin(environment.isDevelopment),
-        mainWebContentsId: window.webContents.id,
-        clerkFrontendApiHostname: DesktopClerk.desktopClerkFrontendApiHostname,
-        devServerOrigin: Option.getOrUndefined(
-          Option.map(environment.devServerUrl, (url) => url.origin),
-        ),
-        isDevelopment: environment.isDevelopment,
-      },
-    );
-    loadApplication();
     if (environment.isDevelopment) {
       window.webContents.openDevTools({ mode: "detach" });
     }
 
     window.on("closed", () => {
+      pendingPreloadBoot = null;
       closeThreadPopouts();
+      void runPromise(dispatchRevealEvent({ _tag: "WindowClosed" }));
       if (!backendHasStarted) mainClosedDuringStartup = true;
       clearDevelopmentLoadRetry();
       clearBoundsPersist();
@@ -1195,10 +1507,25 @@ export const make = Effect.gen(function* () {
       void runPromise(electronWindow.clearMain(Option.some(window)));
     });
 
+    // Register main window and start loading after all window/popout/webview/closed listeners are attached.
+    yield* electronWindow.setMain(window);
+    yield* dispatchRevealEvent({ _tag: "NavigationStarted" });
+    loadApplication();
+
     return Option.some(window);
   });
 
+  const awaitRendererSurfaceReady = Effect.gen(function* () {
+    if (desktopState.rendererSurfaceReady === undefined) return;
+    const ready = yield* Ref.get(desktopState.rendererSurfaceReady);
+    if (ready !== null) {
+      yield* Deferred.await(ready);
+    }
+  });
+
   const createMain = Effect.gen(function* () {
+    yield* awaitRendererSurfaceReady;
+    if (yield* Ref.get(desktopState.quitting)) return Option.none<Electron.BrowserWindow>();
     const window = yield* createWindow();
     if (Option.isSome(window)) {
       mainClosedDuringStartup = false;
@@ -1208,13 +1535,18 @@ export const make = Effect.gen(function* () {
   }).pipe(Effect.withSpan("desktop.window.createMain"));
 
   const ensureMain = Effect.gen(function* () {
-    if (yield* Ref.get(desktopState.quitting)) return Option.none<Electron.BrowserWindow>();
-    const existingWindow = yield* electronWindow.main;
-    if (Option.isSome(existingWindow)) {
-      return existingWindow;
-    }
-    return yield* createMain;
-  }).pipe(mainWindowMutex.withPermits(1), Effect.withSpan("desktop.window.ensureMain"));
+    yield* awaitRendererSurfaceReady;
+    return yield* mainWindowMutex.withPermits(1)(
+      Effect.gen(function* () {
+        if (yield* Ref.get(desktopState.quitting)) return Option.none<Electron.BrowserWindow>();
+        const existingWindow = yield* electronWindow.main;
+        if (Option.isSome(existingWindow)) {
+          return existingWindow;
+        }
+        return yield* createMain;
+      }),
+    );
+  }).pipe(Effect.withSpan("desktop.window.ensureMain"));
 
   const requireWindow = (window: Option.Option<Electron.BrowserWindow>) =>
     Option.match(window, {
@@ -1339,6 +1671,33 @@ export const make = Effect.gen(function* () {
     createMain: createMain.pipe(Effect.flatMap(requireWindow)),
     ensureMain: ensureMain.pipe(Effect.flatMap(requireWindow)),
     revealOrCreateMain,
+    notifyLocalEnvironmentTopologyChanged: dispatchRendererEvent(
+      LOCAL_ENVIRONMENT_TOPOLOGY_CHANGED_CHANNEL,
+      undefined,
+      { reveal: false },
+    ).pipe(Effect.ignoreCause),
+    revealFromRenderer: Effect.fn("desktop.window.revealFromRenderer")(function* (webContentsId) {
+      if (yield* Ref.get(desktopState.quitting)) return;
+      const window = yield* electronWindow.main;
+      if (
+        Option.isNone(window) ||
+        window.value.isDestroyed() ||
+        window.value.webContents.id !== webContentsId
+      ) {
+        return;
+      }
+      const pending = pendingMainReveals.get(window.value);
+      if (pending !== undefined) {
+        yield* pending;
+      } else {
+        yield* electronWindow.reveal(window.value);
+      }
+    }),
+    takePreloadBoot: Effect.sync(() => {
+      const payload = pendingPreloadBoot;
+      pendingPreloadBoot = null;
+      return payload;
+    }),
     prepareCaptureReveal: Effect.gen(function* () {
       const existingWindow = yield* currentMainWindow;
       if (Option.isSome(existingWindow) && !pendingMainReveals.has(existingWindow.value)) {

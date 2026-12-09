@@ -20,9 +20,9 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import * as CodexInstallation from "./CodexInstallation.ts";
+import * as CodexInstallation from "./CodexInstallationTag.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as AntigravityInstallation from "./AntigravityInstallation.ts";
+import * as AntigravityInstallation from "./AntigravityInstallationTag.ts";
 import { deriveProviderInstanceConfigMap } from "./ProviderInstanceRegistryHydration.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
@@ -71,6 +71,7 @@ interface InstallRoute {
   readonly cancel: (operationId: string) => Effect.Effect<ProviderInstallState, InstallationError>;
   readonly changes: Stream.Stream<ProviderInstallState>;
   readonly checkForUpdate: Effect.Effect<void>;
+  readonly state: Effect.Effect<ProviderInstallState> | undefined;
   readonly remove:
     | ((
         protectedPaths: ReadonlyArray<string>,
@@ -118,6 +119,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
     cancel: installation.cancel,
     changes: installation.changes,
     checkForUpdate: installation.checkForUpdate,
+    state: installation.state,
     remove: (protectedPaths) =>
       installation.remove(protectedPaths).pipe(Effect.andThen(installation.state)),
   });
@@ -127,6 +129,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
     cancel: (operationId) => vendorInstallation.cancel(driver, operationId),
     changes: vendorInstallation.changes(driver),
     checkForUpdate: Effect.void,
+    state: undefined,
     remove: undefined,
   });
 
@@ -338,6 +341,9 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   const subscribe = (input: ProviderSetupInput) =>
     Stream.unwrap(
       requireRoute(input.instanceId, "observe-install").pipe(
+        Effect.tap(({ route }) =>
+          route.state === undefined ? Effect.void : Effect.ignore(route.state),
+        ),
         Effect.tap(({ route }) =>
           settings.getSettings.pipe(
             Effect.flatMap((current) =>

@@ -45,6 +45,20 @@ interface TimelineAnchor {
   readonly messageId: MessageId | null;
 }
 
+export interface TimelineLiveFollowSubscription {
+  readonly subscribe: (listener: () => void) => () => void;
+  readonly getLiveFollow: () => boolean;
+}
+
+export interface TimelineScrollToBottomSubscription {
+  readonly subscribe: (listener: () => void) => () => void;
+  readonly getShow: () => boolean;
+}
+
+const NOOP_FOLLOW_SUBSCRIBE = () => () => {};
+const RETURN_FALSE = () => false;
+const RETURN_TRUE = () => true;
+
 /** One visit to a thread; a switch starts a new one from the remembered position. */
 interface TimelineFollowVisit {
   readonly threadKey: string | null;
@@ -101,17 +115,34 @@ function createTimelineFollowStore() {
     visit: null,
     follow: FOLLOWING,
   };
+  let pillSnapshot: { readonly visit: TimelineFollowVisit | null; readonly show: boolean } = {
+    visit: null,
+    show: false,
+  };
   const listeners = new Set<() => void>();
+  const pillListeners = new Set<() => void>();
   // Page keys read the overlay at keypress time; it changes no rendered state.
   let composerOverlay: HTMLElement | null = null;
   const read = (visit: TimelineFollowVisit) =>
     snapshot.visit === visit ? snapshot.follow : initialTimelineFollow(visit.followEnd);
+  const readPill = (visit: TimelineFollowVisit) =>
+    pillSnapshot.visit === visit ? pillSnapshot.show : !visit.followEnd;
   return {
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    subscribePill: (listener: () => void) => {
+      pillListeners.add(listener);
+      return () => pillListeners.delete(listener);
+    },
     read,
+    readPill,
+    setPill: (visit: TimelineFollowVisit, show: boolean) => {
+      if (pillSnapshot.visit === visit && pillSnapshot.show === show) return;
+      pillSnapshot = { visit, show };
+      for (const listener of pillListeners) listener();
+    },
     /** Ref callback for the composer overlay. */
     attachComposerOverlay: (element: HTMLElement | null) => {
       composerOverlay = element;
@@ -125,6 +156,25 @@ function createTimelineFollowStore() {
         for (const listener of listeners) listener();
       }
       return { before, after };
+    },
+  };
+}
+
+function createVisitSubscriptions(
+  followStore: ReturnType<typeof createTimelineFollowStore>,
+  visit: TimelineFollowVisit,
+): {
+  readonly followSubscription: TimelineLiveFollowSubscription;
+  readonly scrollToBottomSubscription: TimelineScrollToBottomSubscription;
+} {
+  return {
+    followSubscription: {
+      subscribe: followStore.subscribe,
+      getLiveFollow: () => followStore.read(visit).mode === "following",
+    },
+    scrollToBottomSubscription: {
+      subscribe: followStore.subscribePill,
+      getShow: () => followStore.readPill(visit),
     },
   };
 }
@@ -154,6 +204,10 @@ interface TimelineFollowInput {
   readonly timelineEntries: ReadonlyArray<TimelineEntry>;
   readonly timelineAnchorMessageId: MessageId | null;
   readonly setTimelineAnchor: Dispatch<SetStateAction<TimelineAnchor>>;
+  /** When false, callers subscribe via `followSubscription` instead of re-rendering their own tree. */
+  readonly subscribeFollow?: boolean;
+  /** When false, callers subscribe via `scrollToBottomSubscription` instead of re-rendering their own tree. */
+  readonly subscribeShowScrollToBottom?: boolean;
 }
 
 /**
@@ -177,40 +231,49 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     timelineAnchorMessageId,
     setTimelineAnchor,
   } = input;
-  const [visitState, setVisit] = useState<TimelineFollowVisit>(() => ({
-    threadKey: activeThreadKey,
-    followEnd: readTimelinePosition(routeThreadKey)?.atEnd !== false,
-  }));
-  let visit = visitState;
-  if (visit.threadKey !== activeThreadKey) {
-    visit = {
+  const [followStore] = useState(createTimelineFollowStore);
+  const [visitState, setVisitState] = useState(() => {
+    const initialVisit: TimelineFollowVisit = {
       threadKey: activeThreadKey,
       followEnd: readTimelinePosition(routeThreadKey)?.atEnd !== false,
     };
-    setVisit(visit);
+    return {
+      visit: initialVisit,
+      ...createVisitSubscriptions(followStore, initialVisit),
+    };
+  });
+  let currentVisitState = visitState;
+  if (visitState.visit.threadKey !== activeThreadKey) {
+    const nextVisit: TimelineFollowVisit = {
+      threadKey: activeThreadKey,
+      followEnd: readTimelinePosition(routeThreadKey)?.atEnd !== false,
+    };
+    currentVisitState = {
+      visit: nextVisit,
+      ...createVisitSubscriptions(followStore, nextVisit),
+    };
+    setVisitState(currentVisitState);
   }
-  // Keyed by visit, so a pill decision from the previous thread (a pending
-  // debounce) never shows here.
-  const [pill, setPill] = useState<{ readonly visit: TimelineFollowVisit; readonly show: boolean }>(
-    () => ({ visit, show: !visit.followEnd }),
+  const { visit, followSubscription, scrollToBottomSubscription } = currentVisitState;
+  const setShowScrollToBottom = (show: boolean) => followStore.setPill(visit, show);
+  const subscribeShowScrollToBottom = input.subscribeShowScrollToBottom ?? true;
+  const showScrollToBottom = useSyncExternalStore(
+    subscribeShowScrollToBottom ? scrollToBottomSubscription.subscribe : NOOP_FOLLOW_SUBSCRIBE,
+    subscribeShowScrollToBottom ? scrollToBottomSubscription.getShow : RETURN_FALSE,
   );
-  const showScrollToBottom = pill.visit === visit ? pill.show : !visit.followEnd;
-  // Called on every streamed chunk while following; an unchanged pill must
-  // bail out instead of re-rendering ChatView.
-  const setShowScrollToBottom = (show: boolean) =>
-    setPill((current) =>
-      current.visit === visit && current.show === show ? current : { visit, show },
-    );
-  const [followStore] = useState(createTimelineFollowStore);
   // Only the mode is rendered; the whole state would re-render ChatView on every atEnd flip while scrolling.
+  // An active turn anchor still needs follow updates to release anchored end space once tool activity starts.
+  const subscribeFollow = (input.subscribeFollow ?? true) || timelineAnchorMessageId !== null;
   const timelineLiveFollowEnabled = useSyncExternalStore(
-    followStore.subscribe,
-    () => followStore.read(visit).mode === "following",
+    subscribeFollow ? followSubscription.subscribe : NOOP_FOLLOW_SUBSCRIBE,
+    subscribeFollow ? followSubscription.getLiveFollow : RETURN_TRUE,
   );
   const readFollow = () => followStore.read(visit);
   // Async settles outlive their render; this reads the visit shown now.
   const readCurrentFollow = useStableCallback(readFollow);
   const readCurrentVisit = useStableCallback(() => visit);
+  const isFollowingEnd = useStableCallback(() => followStore.read(visit).mode === "following");
+  const isShowingScrollToBottom = useStableCallback(() => followStore.readPill(visit));
   const isTimelineAtLogicalEnd = () => {
     const current = readFollow();
     return (
@@ -224,8 +287,9 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     if (visitScrollRef.current?.visit !== visit) {
       visitScrollRef.current = createVisitScrollState(visit, (shownVisit) => {
         // A debounce that outlived its visit must not overwrite the current one's pill.
-        if (visitScrollRef.current?.visit === shownVisit)
-          setPill({ visit: shownVisit, show: true });
+        if (visitScrollRef.current?.visit === shownVisit) {
+          followStore.setPill(shownVisit, true);
+        }
       });
     }
     return visitScrollRef.current;
@@ -257,7 +321,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     observedRun.threadKey === activeThreadKey &&
     activeActivityRun !== null &&
     observedRun.runId !== activeActivityRun.runId
-      ? serverProjection?.visibleTurnItems.find(
+      ? serverProjection?.visibleTurnItems.findLast(
           (row) => row.item.type === "user_message" && row.item.runId === activeActivityRun.runId,
         )
       : undefined;
@@ -272,8 +336,10 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   if (!sameRunObservation(runObservation.observation, observedRun)) {
     setObservedRun(runObservation.observation);
     const startedRunAnchor = runObservation.anchorMessageId;
-    if (startedRunAnchor !== null && !anchorPending && timelineLiveFollowEnabled) {
-      setShowScrollToBottom(false);
+    if (startedRunAnchor !== null && !anchorPending && readFollow().mode === "following") {
+      if (followStore.readPill(visit)) {
+        queueMicrotask(() => followStore.setPill(visit, false));
+      }
       setTimelineAnchor({ threadKey: activeThreadKey, messageId: startedRunAnchor });
     }
   }
@@ -354,7 +420,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
    * Attached by the timeline's list ref callback, so follow hears the
    * viewport's navigation exactly as long as the scroll node exists.
    */
-  const attachTimelineViewport = (viewport: TimelineViewport) => {
+  const attachTimelineViewport = useStableCallback((viewport: TimelineViewport) => {
     viewportRef.current = viewport;
     const unsubscribe = viewport.subscribe(handleNavigationStable);
     const controller = createPageScrollController({
@@ -372,7 +438,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
       scroll?.releaseAnchorScrollHold?.();
       if (scroll) scroll.releaseAnchorScrollHold = null;
     };
-  };
+  });
 
   const onTimelineAnchorReady = (messageId: MessageId, anchorIndex: number) => {
     setLaidOutAnchor(messageId);
@@ -494,10 +560,12 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   // timelineEntries leave out reasoning rows (their text is not in the
   // structure), and reasoning counts as tool activity, like any work row.
   const runningTurnHasReasoning =
+    timelineAnchorMessageId !== null &&
+    timelineLiveFollowEnabled &&
     activeRunningTurnId !== null &&
-    serverProjection?.visibleTurnItems.some(
+    serverProjection?.visibleTurnItems.findLast(
       (row) => row.item.type === "reasoning" && row.item.runId === activeRunningTurnId,
-    ) === true;
+    ) !== undefined;
   // Z: the release scrolls, and that scroll must follow the commit that drops
   // the anchored end space; the trigger is streamed thread data. A
   // totalSize listener cannot replace it: the anchored end space can already
@@ -536,6 +604,10 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   return {
     showScrollToBottom,
     timelineLiveFollowEnabled,
+    followSubscription,
+    scrollToBottomSubscription,
+    isFollowingEnd,
+    isShowingScrollToBottom,
     onComposerPageScrollKeyDownStable,
     onComposerPageScrollKeyUpStable,
     onComposerPageScrollReleaseStable,

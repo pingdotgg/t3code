@@ -19,6 +19,12 @@ function createHandoffRunsProjector() {
   let signature = "";
   let value: ReadonlyArray<HandoffTimelineRun> = EMPTY_TIMELINE_RUNS;
   return (runs: ReadonlyArray<HandoffTimelineRun>): ReadonlyArray<HandoffTimelineRun> => {
+    if (runs.length === 0) {
+      source = runs;
+      signature = "";
+      value = EMPTY_TIMELINE_RUNS;
+      return EMPTY_TIMELINE_RUNS;
+    }
     if (source === runs) return value;
     const nextSignature = handoffRunsSignature(runs);
     if (nextSignature !== signature) {

@@ -14,7 +14,11 @@ import {
 } from "@t3tools/client-runtime/state/thread-execution";
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { turnChanges } from "@t3tools/client-runtime/state/thread-repositories";
-import { COMPACT_COMMAND_PATTERN } from "@t3tools/client-runtime/state/context-window";
+import {
+  COMPACT_COMMAND_PATTERN,
+  deriveLatestContextWindowSnapshot,
+} from "@t3tools/client-runtime/state/context-window";
+import { turnItemIsWorkspacePreparation } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   latestUnheldRun,
@@ -742,15 +746,33 @@ export async function prepareRevertedMessageAttachments(input: {
   );
 }
 
+const timelineEphemeralPreviewUrlsCache = new WeakMap<
+  ReadonlyArray<Pick<TimelineEntry, "kind"> & { message?: ChatMessage }>,
+  boolean
+>();
+
 export function timelineHasEphemeralPreviewUrls(
   entries: ReadonlyArray<Pick<TimelineEntry, "kind"> & { message?: ChatMessage }>,
 ): boolean {
-  return entries.some(
-    (entry) =>
-      entry.kind === "message" &&
-      entry.message !== undefined &&
-      collectUserMessageBlobPreviewUrls(entry.message).length > 0,
-  );
+  const cached = timelineEphemeralPreviewUrlsCache.get(entries);
+  if (cached !== undefined) return cached;
+  let hasBlob = false;
+  for (const entry of entries) {
+    if (entry.kind !== "message" || entry.message === undefined) continue;
+    const message = entry.message;
+    if (message.role !== "user" || !message.attachments || message.attachments.length === 0) {
+      continue;
+    }
+    for (const attachment of message.attachments) {
+      if (isImageAttachment(attachment) && attachment.previewUrl?.startsWith("blob:")) {
+        hasBlob = true;
+        break;
+      }
+    }
+    if (hasBlob) break;
+  }
+  timelineEphemeralPreviewUrlsCache.set(entries, hasBlob);
+  return hasBlob;
 }
 
 export function collectUserMessageBlobPreviewUrls(message: ChatMessage): string[] {
@@ -917,28 +939,177 @@ export function isBranchMismatchDismissedForSession(key: string | null): boolean
   return key !== null && sessionDismissedBranchMismatchKeys.has(key);
 }
 
-// Remember non-Git checkouts to avoid flashing the branch strip before delayed Git status arrives.
-const sessionCheckoutIsRepo = new Map<string, boolean>();
+const VCS_CHECKOUT_HINT_STORAGE_KEY = "t3code:vcs-checkout-hint-v1";
+const MAX_VCS_CHECKOUT_HINTS = 64;
 
-function checkoutIsRepoKey(environmentId: EnvironmentId, cwd: string): string {
+interface CheckoutHint {
+  readonly isRepo: boolean;
+  readonly refName: string | null;
+}
+
+// Persist recent checkout repo/branch hints so Frame 0 renders the branch strip before live VCS status arrives.
+let sessionCheckoutHints = new Map<string, CheckoutHint>();
+let syncedCheckoutHintsRaw: string | null | undefined;
+// Track live observations from the current session separately so persisted non-repo hints never override send decisions.
+const inSessionCheckoutIsRepo = new Map<string, boolean>();
+
+function checkoutHintKey(environmentId: EnvironmentId, cwd: string): string {
   return JSON.stringify([environmentId, cwd]);
+}
+
+function getCheckoutHintStorage(): Storage | null {
+  try {
+    if (typeof localStorage === "undefined") {
+      return null;
+    }
+    return typeof localStorage.getItem === "function" && typeof localStorage.setItem === "function"
+      ? localStorage
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeCheckoutHint(hint: CheckoutHint): CheckoutHint {
+  return {
+    isRepo: hint.isRepo,
+    refName: hint.isRepo && hint.refName !== null && hint.refName.length > 0 ? hint.refName : null,
+  };
+}
+
+function parseCheckoutHints(raw: string | null): Map<string, CheckoutHint> {
+  const hints = new Map<string, CheckoutHint>();
+  if (raw === null) {
+    return hints;
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      return hints;
+    }
+    for (const entry of parsed) {
+      if (!Array.isArray(entry) || entry.length !== 2) {
+        continue;
+      }
+      const [key, value]: readonly unknown[] = entry;
+      if (
+        typeof key === "string" &&
+        value !== null &&
+        typeof value === "object" &&
+        "isRepo" in value &&
+        "refName" in value &&
+        typeof value.isRepo === "boolean" &&
+        (value.refName === null || typeof value.refName === "string")
+      ) {
+        hints.set(key, normalizeCheckoutHint({ isRepo: value.isRepo, refName: value.refName }));
+      }
+    }
+  } catch {
+    return hints;
+  }
+  while (hints.size > MAX_VCS_CHECKOUT_HINTS) {
+    const oldestKey = hints.keys().next().value;
+    if (oldestKey === undefined) break;
+    hints.delete(oldestKey);
+  }
+  return hints;
+}
+
+function readCheckoutHints(): Map<string, CheckoutHint> {
+  const storage = getCheckoutHintStorage();
+  if (!storage) {
+    return sessionCheckoutHints;
+  }
+  let raw: string | null;
+  try {
+    raw = storage.getItem(VCS_CHECKOUT_HINT_STORAGE_KEY);
+  } catch {
+    return sessionCheckoutHints;
+  }
+  if (raw === syncedCheckoutHintsRaw) {
+    return sessionCheckoutHints;
+  }
+  sessionCheckoutHints = parseCheckoutHints(raw);
+  syncedCheckoutHintsRaw = raw;
+  return sessionCheckoutHints;
+}
+
+function isLatestCheckoutHint(
+  hints: Map<string, CheckoutHint>,
+  key: string,
+  next: CheckoutHint,
+): boolean {
+  const existing = hints.get(key);
+  if (!existing || existing.isRepo !== next.isRepo || existing.refName !== next.refName) {
+    return false;
+  }
+  let lastKey: string | undefined;
+  for (const entryKey of hints.keys()) {
+    lastKey = entryKey;
+  }
+  return lastKey === key;
+}
+
+function writeCheckoutHint(key: string, hint: CheckoutHint): void {
+  const next = normalizeCheckoutHint(hint);
+  const hints = readCheckoutHints();
+  if (isLatestCheckoutHint(hints, key, next)) {
+    return;
+  }
+  hints.delete(key);
+  hints.set(key, next);
+  while (hints.size > MAX_VCS_CHECKOUT_HINTS) {
+    const oldestKey = hints.keys().next().value;
+    if (oldestKey === undefined) break;
+    hints.delete(oldestKey);
+  }
+  const storage = getCheckoutHintStorage();
+  if (!storage) {
+    return;
+  }
+  try {
+    const serialized = JSON.stringify([...hints.entries()]);
+    storage.setItem(VCS_CHECKOUT_HINT_STORAGE_KEY, serialized);
+    syncedCheckoutHintsRaw = serialized;
+  } catch {
+    // Keep the in-memory cache when localStorage writes fail.
+  }
 }
 
 export function rememberCheckoutIsRepo(
   environmentId: EnvironmentId,
   cwd: string,
   isRepo: boolean,
+  refName?: string | null | undefined,
 ): void {
-  sessionCheckoutIsRepo.set(checkoutIsRepoKey(environmentId, cwd), isRepo);
+  const key = checkoutHintKey(environmentId, cwd);
+  inSessionCheckoutIsRepo.delete(key);
+  inSessionCheckoutIsRepo.set(key, isRepo);
+  while (inSessionCheckoutIsRepo.size > MAX_VCS_CHECKOUT_HINTS) {
+    const oldestKey = inSessionCheckoutIsRepo.keys().next().value;
+    if (oldestKey === undefined) break;
+    inSessionCheckoutIsRepo.delete(oldestKey);
+  }
+  const existing = readCheckoutHints().get(key);
+  const nextRefName = isRepo
+    ? refName !== undefined
+      ? refName
+      : (existing?.refName ?? null)
+    : null;
+  writeCheckoutHint(key, { isRepo, refName: nextRefName });
 }
 
 export function recallCheckoutIsRepo(
   environmentId: EnvironmentId,
   cwd: string | null,
+  options?: { readonly sessionOnly?: boolean },
 ): boolean | undefined {
-  return cwd === null
-    ? undefined
-    : sessionCheckoutIsRepo.get(checkoutIsRepoKey(environmentId, cwd));
+  if (cwd === null) return undefined;
+  const key = checkoutHintKey(environmentId, cwd);
+  if (options?.sessionOnly) {
+    return inSessionCheckoutIsRepo.get(key);
+  }
+  return inSessionCheckoutIsRepo.get(key) ?? readCheckoutHints().get(key)?.isRepo;
 }
 
 // Imported history lacks a session until its first prompt; resolve its instance before locking the driver.
@@ -1127,16 +1298,254 @@ export function createLocalDispatchSnapshot(
   };
 }
 
-/** Projection messages can precede visible turn items by one event; evict optimistic rows only when
- * visible. */
-export function deriveCommittedServerUserMessageIds(
+export interface ServerVisibleTurnItemsSummary {
+  readonly committedUserMessageIds: ReadonlySet<MessageId>;
+  readonly latestUserItem:
+    | Extract<ThreadStructureRow["item"], { type: "user_message" }>
+    | undefined;
+  readonly hasCompactableUserMessage: boolean;
+  readonly hasStreamedRows: boolean;
+  readonly hasVisibleTimelineEntry: boolean;
+  readonly compactionSettledRunIds: ReadonlySet<RunId>;
+  readonly compactionRunningRunIds: ReadonlySet<RunId>;
+  readonly userMessages: ReadonlyArray<ChatMessage>;
+  readonly userMessageEntries: ReadonlyArray<{
+    readonly message: ChatMessage;
+    readonly ordinal: number;
+  }>;
+}
+
+const serverVisibleTurnItemsSummaryCache = new WeakMap<
+  ReadonlyArray<ThreadStructureRow>,
+  ServerVisibleTurnItemsSummary
+>();
+
+/** Single WeakMap-memoized pass over visibleTurnItems for all ChatView metadata scans. */
+export function summarizeServerVisibleTurnItems(
   visibleTurnItems: ReadonlyArray<ThreadStructureRow>,
-): ReadonlySet<ChatMessage["id"]> {
-  return new Set(
-    visibleTurnItems.flatMap((row) =>
-      row.item.type === "user_message" ? [row.item.messageId] : [],
-    ),
-  );
+): ServerVisibleTurnItemsSummary {
+  const cached = serverVisibleTurnItemsSummaryCache.get(visibleTurnItems);
+  if (cached !== undefined) return cached;
+
+  const committedUserMessageIds = new Set<MessageId>();
+  const compactionSettledRunIds = new Set<RunId>();
+  const compactionRunningRunIds = new Set<RunId>();
+  const foldedAnswerRunIdByMessageId = new Map<string, RunId | null>();
+  const userMessageCandidates: Array<{
+    readonly message: ChatMessage;
+    readonly ordinal: number;
+    readonly runId: RunId | null;
+  }> = [];
+  let latestUserItem: Extract<ThreadStructureRow["item"], { type: "user_message" }> | undefined;
+  let hasCompactableUserMessage = false;
+  let hasStreamedRows = false;
+  let hasNonUserVisibleEntry = false;
+
+  for (const row of visibleTurnItems) {
+    const { item } = row;
+    if (item.type === "assistant_message" || item.type === "reasoning") {
+      hasStreamedRows = true;
+      hasNonUserVisibleEntry = true;
+      continue;
+    }
+    if (item.type === "checkpoint") continue;
+    if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
+    if (item.type === "compaction") {
+      hasNonUserVisibleEntry = true;
+      if (item.runId !== null) {
+        if (item.status === "running") {
+          compactionRunningRunIds.add(item.runId);
+        } else if (
+          item.status === "completed" ||
+          item.status === "failed" ||
+          item.status === "interrupted" ||
+          item.status === "cancelled"
+        ) {
+          compactionSettledRunIds.add(item.runId);
+        }
+      }
+      continue;
+    }
+    if (item.type === "user_input_request") {
+      hasNonUserVisibleEntry = true;
+      if (item.questionAnswer) {
+        foldedAnswerRunIdByMessageId.set(
+          `async-answer:${item.questionAnswer.requestId}`,
+          item.runId,
+        );
+      }
+      continue;
+    }
+    if (item.type !== "user_message") {
+      hasNonUserVisibleEntry = true;
+      continue;
+    }
+
+    committedUserMessageIds.add(item.messageId);
+    latestUserItem = item;
+    if (
+      !hasCompactableUserMessage &&
+      (item.text.trim().toLowerCase() !== "/compact" || item.attachments.length > 0)
+    ) {
+      hasCompactableUserMessage = true;
+    }
+    if (item.inputIntent === "queued_turn" && item.status === "pending") continue;
+    const message: ChatMessage = {
+      id: item.messageId,
+      role: "user",
+      text: item.text,
+      ...(item.context ? { context: item.context } : {}),
+      ...(item.attachments.length > 0 ? { attachments: item.attachments } : {}),
+      runId: item.runId,
+      streaming: false,
+      createdBy: item.createdBy,
+      creationSource: item.creationSource,
+      ...(item.senderThreadId !== undefined ? { senderThreadId: item.senderThreadId } : {}),
+      ...(item.linkedSender !== undefined ? { linkedSender: item.linkedSender } : {}),
+      ...(item.idleCompaction !== undefined ? { idleCompaction: item.idleCompaction } : {}),
+      ...(item.scheduledTaskId !== undefined ? { scheduledTaskId: item.scheduledTaskId } : {}),
+      createdAt: DateTime.formatIso(item.startedAt ?? item.updatedAt),
+      updatedAt: DateTime.formatIso(item.updatedAt),
+      inputIntent: item.inputIntent,
+    };
+    userMessageCandidates.push({ message, ordinal: item.ordinal, runId: item.runId });
+  }
+
+  const userMessageEntries =
+    foldedAnswerRunIdByMessageId.size === 0
+      ? userMessageCandidates
+      : userMessageCandidates.filter(
+          (candidate) => foldedAnswerRunIdByMessageId.get(candidate.message.id) !== candidate.runId,
+        );
+  const userMessages = userMessageEntries.map((entry) => entry.message);
+  const summary: ServerVisibleTurnItemsSummary = {
+    committedUserMessageIds,
+    latestUserItem,
+    hasCompactableUserMessage,
+    hasStreamedRows,
+    hasVisibleTimelineEntry: hasNonUserVisibleEntry || userMessageEntries.length > 0,
+    compactionSettledRunIds,
+    compactionRunningRunIds,
+    userMessages,
+    userMessageEntries,
+  };
+  serverVisibleTurnItemsSummaryCache.set(visibleTurnItems, summary);
+  return summary;
+}
+
+const latestProjectionUserMessageIdCache = new WeakMap<
+  ThreadStructure["messages"],
+  MessageId | null
+>();
+
+export function deriveLatestProjectionUserMessageId(
+  messages: ThreadStructure["messages"] | undefined,
+): MessageId | null {
+  if (messages === undefined || messages.length === 0) return null;
+  if (latestProjectionUserMessageIdCache.has(messages)) {
+    return latestProjectionUserMessageIdCache.get(messages) ?? null;
+  }
+  let latest: MessageId | null = null;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message?.role === "user") {
+      latest = message.id;
+      break;
+    }
+  }
+  latestProjectionUserMessageIdCache.set(messages, latest);
+  return latest;
+}
+
+const acknowledgedUserMessageIdsCache = new WeakMap<
+  ReadonlySet<MessageId>,
+  WeakMap<ThreadStructure["messages"], ReadonlySet<MessageId>>
+>();
+
+export function deriveAcknowledgedUserMessageIds(
+  committedIds: ReadonlySet<MessageId>,
+  messages: ThreadStructure["messages"] | undefined,
+): ReadonlySet<MessageId> {
+  if (messages === undefined || messages.length === 0) return committedIds;
+  let byMessages = acknowledgedUserMessageIdsCache.get(committedIds);
+  const cached = byMessages?.get(messages);
+  if (cached !== undefined) return cached;
+  let ids: Set<MessageId> | null = null;
+  for (const message of messages) {
+    if (message.role === "user" && !committedIds.has(message.id)) {
+      ids ??= new Set(committedIds);
+      ids.add(message.id);
+    }
+  }
+  const result: ReadonlySet<MessageId> = ids ?? committedIds;
+  if (byMessages === undefined) {
+    byMessages = new WeakMap();
+    acknowledgedUserMessageIdsCache.set(committedIds, byMessages);
+  }
+  byMessages.set(messages, result);
+  return result;
+}
+
+const latestContextWindowSnapshotCache = new WeakMap<
+  ReadonlyArray<ThreadStructureRow>,
+  {
+    readonly liveTokenUsage: Parameters<typeof deriveLatestContextWindowSnapshot>[1];
+    readonly providerThread: Parameters<typeof deriveLatestContextWindowSnapshot>[2];
+    readonly value: ReturnType<typeof deriveLatestContextWindowSnapshot>;
+  }
+>();
+
+export function deriveMemoizedLatestContextWindowSnapshot(
+  visibleTurnItems: ReadonlyArray<ThreadStructureRow>,
+  liveTokenUsage: Parameters<typeof deriveLatestContextWindowSnapshot>[1],
+  providerThread: Parameters<typeof deriveLatestContextWindowSnapshot>[2],
+): ReturnType<typeof deriveLatestContextWindowSnapshot> {
+  const cached = latestContextWindowSnapshotCache.get(visibleTurnItems);
+  if (
+    cached !== undefined &&
+    cached.liveTokenUsage === liveTokenUsage &&
+    cached.providerThread === providerThread
+  ) {
+    return cached.value;
+  }
+  const value = deriveLatestContextWindowSnapshot(visibleTurnItems, liveTokenUsage, providerThread);
+  latestContextWindowSnapshotCache.set(visibleTurnItems, {
+    liveTokenUsage,
+    providerThread,
+    value,
+  });
+  return value;
+}
+
+const stabilizedComposerRunsBySource = new WeakMap<
+  ThreadStructure["runs"],
+  ThreadStructure["runs"]
+>();
+const stabilizedComposerRunsBySig = new Map<string, ThreadStructure["runs"]>();
+const MAX_STABILIZED_COMPOSER_RUNS = 3;
+
+export function stabilizeComposerRuns(runs: ThreadStructure["runs"]): ThreadStructure["runs"] {
+  if (runs.length === 0) return runs;
+  const cached = stabilizedComposerRunsBySource.get(runs);
+  if (cached !== undefined) return cached;
+  let signature = "";
+  for (const run of runs) {
+    signature += `${run.id}\u0001${run.status}\u0001${run.ordinal}\u0001${run.startedAt === null ? "0" : "1"}\u0001${run.completedAt === null ? "" : DateTime.formatIso(run.completedAt)}\u0000`;
+  }
+  const existing = stabilizedComposerRunsBySig.get(signature);
+  if (existing !== undefined) {
+    stabilizedComposerRunsBySig.delete(signature);
+    stabilizedComposerRunsBySig.set(signature, existing);
+    stabilizedComposerRunsBySource.set(runs, existing);
+    return existing;
+  }
+  stabilizedComposerRunsBySig.set(signature, runs);
+  if (stabilizedComposerRunsBySig.size > MAX_STABILIZED_COMPOSER_RUNS) {
+    const oldest = stabilizedComposerRunsBySig.keys().next().value;
+    if (oldest !== undefined) stabilizedComposerRunsBySig.delete(oldest);
+  }
+  stabilizedComposerRunsBySource.set(runs, runs);
+  return runs;
 }
 
 /**
@@ -1149,11 +1558,7 @@ export function hasCompactableConversation(input: {
   readonly latestUserMessageAt: string | null;
 }): boolean {
   return (
-    input.visibleTurnItems.some(
-      ({ item }) =>
-        item.type === "user_message" &&
-        (item.text.trim().toLowerCase() !== "/compact" || item.attachments.length > 0),
-    ) ||
+    summarizeServerVisibleTurnItems(input.visibleTurnItems).hasCompactableUserMessage ||
     (input.hasMoreHistory && input.latestUserMessageAt !== null)
   );
 }

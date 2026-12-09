@@ -91,6 +91,9 @@ export class DesktopShellEnvironment extends Context.Service<
   {
     // Desktop owns discovery, including on cache misses; the backend receives updates over fd4.
     readonly installIntoProcess: Effect.Effect<boolean>;
+    /** Holds the background login-shell probe until desktop startup releases it. */
+    readonly deferStartupRefresh?: Effect.Effect<void>;
+    readonly releaseStartupRefresh?: Effect.Effect<void>;
     readonly awaitDiscovery: Effect.Effect<boolean>;
     /** Whether the user's own login shell, not a fallback, gave the PATH a new terminal gets. */
     readonly awaitUserShellDiscovery: Effect.Effect<boolean>;
@@ -887,6 +890,23 @@ export const make = Effect.gen(function* () {
     ),
     Effect.onExit(() => Deferred.succeed(settledDiscovery, undefined)),
   );
+  const refreshGate = yield* Ref.make<Option.Option<Deferred.Deferred<void>>>(Option.none());
+  const deferStartupRefresh = Effect.gen(function* () {
+    const existing = yield* Ref.get(refreshGate);
+    if (Option.isSome(existing)) return;
+    const created = yield* Deferred.make<void>();
+    yield* Ref.update(refreshGate, (current) =>
+      Option.isSome(current) ? current : Option.some(created),
+    );
+  });
+  const releaseStartupRefresh = Ref.get(refreshGate).pipe(
+    Effect.flatMap(
+      Option.match({
+        onNone: () => Effect.void,
+        onSome: (gate) => Deferred.succeed(gate, undefined).pipe(Effect.asVoid),
+      }),
+    ),
+  );
   const installIntoProcess = yield* Effect.cached(
     Effect.gen(function* () {
       const cache = yield* fileSystem
@@ -923,7 +943,11 @@ export const make = Effect.gen(function* () {
         }
         yield* publish(restored);
       }
-      yield* Effect.forkIn(refresh, scope);
+      const gate = yield* Ref.get(refreshGate);
+      yield* Effect.forkIn(
+        Option.isSome(gate) ? Deferred.await(gate.value).pipe(Effect.andThen(refresh)) : refresh,
+        scope,
+      );
       return true;
     }).pipe(Effect.withSpan("desktop.shellEnvironment.installIntoProcess")),
   );
@@ -939,6 +963,8 @@ export const make = Effect.gen(function* () {
   );
   return DesktopShellEnvironment.of({
     installIntoProcess,
+    deferStartupRefresh,
+    releaseStartupRefresh,
     awaitDiscovery: installIntoProcess.pipe(
       Effect.andThen(Deferred.await(discovered)),
       Effect.map(({ prepared }) => prepared),

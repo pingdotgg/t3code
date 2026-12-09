@@ -27,6 +27,8 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as ServerConfig from "./config.ts";
@@ -498,34 +500,37 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
   );
 
   const startup = Effect.gen(function* () {
-    yield* Effect.logDebug("startup phase: starting keybindings runtime");
-    yield* runStartupPhase(
-      "keybindings.start",
-      keybindings.start.pipe(
-        Effect.catch((error) =>
-          Effect.logWarning("failed to start keybindings runtime", {
-            path: error.configPath,
-            detail: error.detail,
-            cause: error.cause,
-          }),
+    yield* Effect.logDebug("startup phase: starting keybindings and server settings runtimes");
+    yield* Effect.all(
+      [
+        runStartupPhase(
+          "keybindings.start",
+          keybindings.start.pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("failed to start keybindings runtime", {
+                path: error.configPath,
+                detail: error.detail,
+                cause: error.cause,
+              }),
+            ),
+          ),
         ),
-      ),
-    );
-
-    yield* Effect.logDebug("startup phase: starting server settings runtime");
-    yield* runStartupPhase(
-      "settings.start",
-      serverSettings.start.pipe(
-        Effect.catch((error) =>
-          Effect.logWarning("failed to start server settings runtime", {
-            path: error.settingsPath,
-            operation: error.operation,
-            providerInstanceId: error.providerInstanceId,
-            environmentVariable: error.environmentVariable,
-            cause: error.cause,
-          }),
+        runStartupPhase(
+          "settings.start",
+          serverSettings.start.pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("failed to start server settings runtime", {
+                path: error.settingsPath,
+                operation: error.operation,
+                providerInstanceId: error.providerInstanceId,
+                environmentVariable: error.environmentVariable,
+                cause: error.cause,
+              }),
+            ),
+          ),
         ),
-      ),
+      ],
+      { concurrency: "unbounded", discard: true },
     );
 
     const welcomeBase = yield* resolveWelcomeBase;
@@ -581,22 +586,66 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
     const projectStore = yield* ProjectStore.ProjectStoreV2;
     const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
     const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
+    const hasAnyAutoPullEnabled = (settings: typeof DEFAULT_SERVER_SETTINGS): boolean =>
+      settings.defaultAutoPull ||
+      Object.values(settings.projectSettingsOverrides ?? {}).some(
+        (override) => override.defaultAutoPull === true,
+      );
     const autoPullEnabledProjects = Effect.gen(function* () {
-      const projects = yield* projectStore.listShells();
       const settings = yield* serverSettings.getSettings;
+      if (!hasAnyAutoPullEnabled(settings)) return;
+      const projects = yield* projectStore.listShells();
       yield* autoPullProjects(projects, settings);
     }).pipe(
       Effect.catch((cause) =>
         Effect.logWarning("Failed to load projects for automatic pull", { cause }),
       ),
     );
-    // Status subscriptions only poll roots someone views, so unviewed roots are pulled here.
-    const autoPullOnFetchInterval = Effect.gen(function* () {
-      const interval = yield* automaticFetchInterval;
-      yield* Effect.sleep(
-        Duration.isZero(interval) ? DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL : interval,
+    const autoPullSettingsWake = yield* Queue.sliding<void>(1);
+    const settingsChangesEffect = serverSettings.subscribeChanges as
+      | Effect.Effect<Stream.Stream<unknown>, never, Scope.Scope>
+      | undefined;
+    if (settingsChangesEffect !== undefined) {
+      yield* forkParked(
+        Effect.scoped(
+          settingsChangesEffect.pipe(
+            Effect.flatMap(
+              Stream.runForEach(() =>
+                Queue.offer(autoPullSettingsWake, undefined).pipe(Effect.asVoid),
+              ),
+            ),
+            Effect.ignoreCause,
+          ),
+        ),
       );
-      if (!Duration.isZero(interval) && (yield* backgroundPolicy.shouldRunHostWork)) {
+    }
+    // Status subscriptions only poll roots someone views, so unviewed roots are pulled here.
+    // Park at 0 wakeups/s and 0 SQLite queries when auto-pull is disabled across all projects.
+    const autoPullOnFetchInterval = Effect.gen(function* () {
+      const [settings, interval] = yield* Effect.all([
+        serverSettings.getSettings.pipe(
+          Effect.tapError((cause) =>
+            Effect.logWarning("Failed to read settings for automatic pull", { cause }),
+          ),
+          Effect.orElseSucceed(() => undefined),
+        ),
+        automaticFetchInterval,
+      ]);
+      if (
+        settings !== undefined &&
+        (Duration.isZero(interval) || !hasAnyAutoPullEnabled(settings)) &&
+        settingsChangesEffect !== undefined
+      ) {
+        yield* Queue.take(autoPullSettingsWake);
+        return;
+      }
+      // @effect-diagnostics-next-line raceFirstWithSleepToTimeout:off - wakes the fetch interval early when settings change.
+      yield* Effect.raceFirst(
+        Effect.sleep(Duration.isZero(interval) ? DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL : interval),
+        Queue.take(autoPullSettingsWake),
+      );
+      const nextInterval = yield* automaticFetchInterval;
+      if (!Duration.isZero(nextInterval) && (yield* backgroundPolicy.shouldRunHostWork)) {
         yield* autoPullEnabledProjects;
       }
     }).pipe(Effect.forever);

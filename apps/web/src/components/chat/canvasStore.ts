@@ -109,6 +109,18 @@ export type ChatCanvasStore = ReturnType<typeof createChatCanvasStore>;
 export const selectCanvasMeasurements = (state: ChatCanvasStoreState, rightPanelOpen: boolean) =>
   state.measurementsByRightPanel[rightPanelOpen ? "open" : "closed"] ?? state.measurements;
 
+export const selectDetailsCardMeasurement = (
+  state: ChatCanvasStoreState,
+  threadRef: ScopedThreadRef | null,
+  expectedWidth?: number,
+): DetailsCardMeasurement | null => {
+  if (threadRef === null || state.detailsCardMeasurement === null) return null;
+  if (expectedWidth !== undefined && state.detailsCardMeasurement.width !== expectedWidth) {
+    return null;
+  }
+  return state.detailsCardMeasurement;
+};
+
 export function resolveChatCanvasModel({
   measurements,
   detailsCardMeasurement,

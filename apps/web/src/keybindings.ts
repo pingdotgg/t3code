@@ -143,39 +143,70 @@ export function shortcutForContext(
   return resolveShortcutForComposerModifier(binding, Boolean(context.composerRequiresModifier));
 }
 
-export function effectiveShortcutsForCommand(
-  keybindings: ResolvedKeybindingsConfig,
-  command: KeybindingCommand,
-  options?: ShortcutMatchOptions,
-): KeybindingShortcut[] {
-  // Only bindings for the same key at or after the command's first rule can claim or shadow it.
-  let singleKey: string | null = null;
-  let boundKeys: Set<string> | null = null;
-  let firstCommandIndex = -1;
-  for (let index = 0; index < keybindings.length; index += 1) {
-    const binding = keybindings[index];
-    if (!binding || binding.command !== command) continue;
-    if (firstCommandIndex === -1) firstCommandIndex = index;
-    const key = binding.shortcut.key;
-    if (singleKey === null) {
-      singleKey = key;
-    } else if (singleKey !== key) {
-      boundKeys ??= new Set([singleKey]);
-      boundKeys.add(key);
+interface EffectiveShortcutsCacheEntry {
+  readonly byCommand: ReadonlyMap<KeybindingCommand, readonly KeybindingShortcut[]>;
+  readonly labelsByCommand: Map<KeybindingCommand, string | null>;
+}
+
+const MAX_EFFECTIVE_SHORTCUTS_CACHE_ENTRIES = 64;
+const effectiveShortcutsCache = new WeakMap<
+  ResolvedKeybindingsConfig,
+  Map<string, EffectiveShortcutsCacheEntry>
+>();
+
+function defaultContextCacheKey(platform: string): string {
+  const isMac = isMacPlatform(platform);
+  if (isElectron) {
+    return isMac ? `${platform}\0isDesktop\0isMac` : `${platform}\0isDesktop`;
+  }
+  return isMac ? `${platform}\0isMac\0isWeb` : `${platform}\0isWeb`;
+}
+
+function effectiveShortcutsCacheKey(
+  platform: string,
+  options: ShortcutMatchOptions | undefined,
+): { readonly key: string; readonly context: ShortcutMatchContext | null } {
+  if (options?.context === undefined) {
+    return { key: defaultContextCacheKey(platform), context: null };
+  }
+  const context = resolveContext(options);
+  const truthyKeys: string[] = [];
+  for (const key of Object.keys(context)) {
+    if (context[key]) {
+      truthyKeys.push(key);
     }
   }
-  if (singleKey === null) return [];
+  truthyKeys.sort();
+  return {
+    key: truthyKeys.length === 0 ? platform : `${platform}\0${truthyKeys.join("\0")}`,
+    context,
+  };
+}
 
-  const platform = resolvePlatform(options);
-  const context = resolveContext(options);
+function resolveEffectiveShortcutsEntry(
+  keybindings: ResolvedKeybindingsConfig,
+  platform: string,
+  options: ShortcutMatchOptions | undefined,
+): EffectiveShortcutsCacheEntry {
+  let configCache = effectiveShortcutsCache.get(keybindings);
+  if (configCache === undefined) {
+    configCache = new Map();
+    effectiveShortcutsCache.set(keybindings, configCache);
+  }
+
+  const { key, context: resolvedContext } = effectiveShortcutsCacheKey(platform, options);
+  const cached = configCache.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const context = resolvedContext ?? resolveContext(options);
   const claimedShortcuts = new Set<string>();
-  const effective: KeybindingShortcut[] = [];
+  const byCommand = new Map<KeybindingCommand, KeybindingShortcut[]>();
 
-  for (let index = keybindings.length - 1; index >= firstCommandIndex; index -= 1) {
+  for (let index = keybindings.length - 1; index >= 0; index -= 1) {
     const binding = keybindings[index];
     if (!binding) continue;
-    const key = binding.shortcut.key;
-    if (boundKeys === null ? key !== singleKey : !boundKeys.has(key)) continue;
     if (!matchesWhenClause(binding.whenAst, context)) continue;
 
     const shortcut = shortcutForContext(binding, context);
@@ -185,12 +216,38 @@ export function effectiveShortcutsForCommand(
     }
 
     claimedShortcuts.add(conflictKey);
-    if (binding.command === command) {
-      effective.push(shortcut);
+    const existing = byCommand.get(binding.command);
+    if (existing !== undefined) {
+      existing.push(shortcut);
+    } else {
+      byCommand.set(binding.command, [shortcut]);
     }
   }
 
-  return effective;
+  const entry: EffectiveShortcutsCacheEntry = {
+    byCommand,
+    labelsByCommand: new Map(),
+  };
+  if (configCache.size >= MAX_EFFECTIVE_SHORTCUTS_CACHE_ENTRIES) {
+    const oldestKey = configCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      configCache.delete(oldestKey);
+    }
+  }
+  configCache.set(key, entry);
+  return entry;
+}
+
+export function effectiveShortcutsForCommand(
+  keybindings: ResolvedKeybindingsConfig,
+  command: KeybindingCommand,
+  options?: ShortcutMatchOptions,
+): KeybindingShortcut[] {
+  const platform = resolvePlatform(options);
+  const shortcuts = resolveEffectiveShortcutsEntry(keybindings, platform, options).byCommand.get(
+    command,
+  );
+  return shortcuts ? [...shortcuts] : [];
 }
 
 function findEffectiveShortcutForCommand(
@@ -198,7 +255,11 @@ function findEffectiveShortcutForCommand(
   command: KeybindingCommand,
   options?: ShortcutMatchOptions,
 ): KeybindingShortcut | null {
-  return effectiveShortcutsForCommand(keybindings, command, options)[0] ?? null;
+  const platform = resolvePlatform(options);
+  return (
+    resolveEffectiveShortcutsEntry(keybindings, platform, options).byCommand.get(command)?.[0] ??
+    null
+  );
 }
 
 function matchesCommandShortcut(
@@ -384,8 +445,15 @@ export function shortcutLabelForCommand(
       ? ({ platform: options } satisfies ResolvedShortcutLabelOptions)
       : options;
   const platform = resolvePlatform(resolvedOptions);
-  const shortcut = findEffectiveShortcutForCommand(keybindings, command, resolvedOptions);
-  return shortcut ? formatShortcutLabel(shortcut, platform) : null;
+  const entry = resolveEffectiveShortcutsEntry(keybindings, platform, resolvedOptions);
+  const cachedLabel = entry.labelsByCommand.get(command);
+  if (cachedLabel !== undefined) {
+    return cachedLabel;
+  }
+  const shortcut = entry.byCommand.get(command)?.[0] ?? null;
+  const label = shortcut ? formatShortcutLabel(shortcut, platform) : null;
+  entry.labelsByCommand.set(command, label);
+  return label;
 }
 
 export function threadJumpCommandForIndex(index: number): ThreadJumpKeybindingCommand | null {

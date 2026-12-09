@@ -1179,7 +1179,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
           Effect.ensuring(Scope.close(runScope, Exit.void).pipe(Effect.ignore)),
         );
 
-        const fiber = yield* Effect.forkIn(program, parentScope);
+        const fiber = yield* Effect.forkIn(program, parentScope, { startImmediately: true });
         yield* updateActiveRun(runId, (run) => ({
           ...run,
           fiber: Option.some(fiber),

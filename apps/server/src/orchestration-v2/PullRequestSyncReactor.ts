@@ -29,8 +29,8 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
-import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -549,7 +549,19 @@ export const make = Effect.gen(function* () {
     <E>(cause: Cause.Cause<E>): Effect.Effect<void, E> =>
       Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) : Effect.logWarning(message, fields);
 
+  // Tracks whether the most recent successful full sweep confirmed any linked PRs
+  // so idle workspaces park at 0 wakeups/s without parking after a failed read.
+  let hasTrackedPullRequests: boolean | undefined = undefined;
+  const periodicSweepWake = yield* Queue.sliding<void>(1);
+  const wakePeriodicSweep = () => {
+    hasTrackedPullRequests = undefined;
+    Queue.offerUnsafe(periodicSweepWake, undefined);
+  };
+
   const sweep = Effect.fn("PullRequestSyncReactor.sweep")(function* (scope: "all" | "requested") {
+    if (scope === "all") {
+      hasTrackedPullRequests = undefined;
+    }
     const threads = yield* projections.getThreadsWithPullRequests();
     const now = yield* DateTime.now;
     const nowMs = DateTime.toEpochMillis(now);
@@ -565,6 +577,7 @@ export const make = Effect.gen(function* () {
         groups.set(key, entries);
       }
     }
+    hasTrackedPullRequests = groups.size > 0;
 
     // A host-level refresh reaches every project, each retaining its own pending retry.
     for (const [key, entries] of groups) {
@@ -987,12 +1000,13 @@ export const make = Effect.gen(function* () {
       Stream.runForEach(events, (event) => {
         switch (event.type) {
           case "thread.pull-request-link-updated":
+            wakePeriodicSweep();
             return requestUnsyncedLinks(event.threadId, [event.payload]);
-          case "thread.pull-request-synced":
-            return requestUnsyncedLinks(
-              event.threadId,
-              visibleThreadPullRequests(event.payload.pullRequests ?? []),
-            );
+          case "thread.pull-request-synced": {
+            const visibleLinks = visibleThreadPullRequests(event.payload.pullRequests ?? []);
+            if (visibleLinks.length > 0) wakePeriodicSweep();
+            return requestUnsyncedLinks(event.threadId, visibleLinks);
+          }
           // An agent can merge or close its pull request from a shell with its host's CLI, which
           // sends no merge notification. Read the thread's unmerged links fresh once that command
           // ends, while the agent usually still replies, so settlement can land before the run
@@ -1030,15 +1044,24 @@ export const make = Effect.gen(function* () {
     );
     yield* forkParked(
       Effect.gen(function* () {
-        yield* worker.enqueue("all");
-        yield* worker.drain;
-      }).pipe(Effect.repeat(Schedule.spaced("1 minute")), Effect.asVoid),
+        while (true) {
+          yield* worker.enqueue("all");
+          yield* worker.drain;
+          if (hasTrackedPullRequests === false) {
+            yield* Queue.take(periodicSweepWake);
+            continue;
+          }
+          // @effect-diagnostics-next-line raceFirstWithSleepToTimeout:off - wakes the 1m sweep early when a PR is linked.
+          yield* Effect.raceFirst(Effect.sleep("1 minute"), Queue.take(periodicSweepWake));
+        }
+      }),
     );
   });
 
   const requestSync: PullRequestSyncReactor["Service"]["requestSync"] = (key) =>
     Effect.suspend(() => {
       pendingRequests.add(threadPullRequestKeyOf(key));
+      wakePeriodicSweep();
       if (requestedSweepQueued) return Effect.void;
       requestedSweepQueued = true;
       return worker.enqueue("requested");

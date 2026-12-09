@@ -284,6 +284,7 @@ function layerTest(input: {
       }),
     setServerExposureMode: () => Effect.die("unexpected server exposure update"),
     setTailscaleServe: () => Effect.die("unexpected Tailscale Serve update"),
+    setTheme: () => Effect.die("unexpected theme change"),
     setUpdateChannel: () => Effect.die("unexpected update channel change"),
     setWslBackendEnabled: () => Effect.die("unexpected WSL backend toggle"),
     setWslDistro: () => Effect.die("unexpected WSL distro change"),
@@ -500,8 +501,13 @@ describe("DesktopWindow", () => {
             assert.equal(reveal.mock.calls.length, 0);
           }
           fake.windowListeners.get("ready-to-show")?.();
+          yield* Effect.promise(() => Promise.resolve());
+          assert.equal(reveal.mock.calls.length, 0);
+          yield* windows.revealFromRenderer?.(fake.window.webContents.id) ?? Effect.void;
           yield* Effect.promise(() => painted.promise);
           assert.equal(reveal.mock.calls.length, 1);
+          assert.equal(fake.setWindowButtonPosition.mock.calls.length, 1);
+          assert.deepEqual(fake.setBackgroundThrottling.mock.calls, [[false], [true]]);
           yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
           assert.equal(yield* Ref.get(createCount), 1);
           assert.equal(reveal.mock.calls.length, 1);
@@ -988,6 +994,8 @@ describe("DesktopWindow", () => {
         const desktopWindow = yield* DesktopWindow.DesktopWindow;
         yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
         fakeWindow.windowListeners.get("ready-to-show")?.();
+        yield* Effect.promise(() => Promise.resolve());
+        yield* desktopWindow.revealFromRenderer?.(fakeWindow.window.webContents.id) ?? Effect.void;
         yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
         operations.length = 0;
         foreground = "Discord";
