@@ -807,13 +807,18 @@ export const layerAssetRoute = HttpRouter.add(
     // Media streams for as long as it plays, so it stops when the session does.
     const body = served.body;
     if (body._tag !== "Stream") return served;
-    return HttpServerResponse.setBody(
-      served,
-      HttpBody.stream(
-        Stream.interruptWhen(body.stream, serverAuth.awaitAssetSessionEnd(boundSessionId)),
-        body.contentType,
-        body.contentLength,
+    // `setBody` rewrites the type and length from the body, which for media carries neither:
+    // both are plain headers there. The response's own headers go back on.
+    return HttpServerResponse.setHeaders(
+      HttpServerResponse.setBody(
+        served,
+        HttpBody.stream(
+          Stream.interruptWhen(body.stream, serverAuth.awaitAssetSessionEnd(boundSessionId)),
+          body.contentType,
+          body.contentLength,
+        ),
       ),
+      served.headers,
     );
   }),
   SIGNED_URL_ROUTE_OPTIONS,

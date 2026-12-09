@@ -2067,9 +2067,10 @@ describe("AssetAccess", () => {
               (buffer) => buffer.byteLength,
               () => 0,
             );
-            return [media.status, bytes] as const;
+            return [media.status, bytes, media.headers.get("content-length")] as const;
           });
-        expect(yield* received(clip.live.relativeUrl)).toEqual([200, 7 * 4_096]);
+        // The length a player seeks by is still announced.
+        expect(yield* received(clip.live.relativeUrl)).toEqual([200, 7 * 4_096, "28672"]);
         expect((yield* received(clip.ended.relativeUrl))[1]).toBeLessThan(7 * 4_096);
       }),
     ),

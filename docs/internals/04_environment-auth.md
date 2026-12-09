@@ -63,8 +63,13 @@ person; this server decides whether they may use this machine.
   segments and signs the padded text, which Effect's `jose` (and most parsers) reject. The
   signature check itself still goes through Effect's `Signature` service.
 - **Settings are fingerprinted per person.** Provider, origin, subject and scopes are hashed into
-  each session. Startup revokes any session whose fingerprint no longer matches, so a changed or
-  removed assignment, another provider, or no trust at all never leaves a session behind.
+  each session. Server startup revokes any session whose fingerprint no longer matches, so a
+  changed or removed assignment, another provider, or no trust at all never leaves a session
+  behind. Only the server does: a `t3` command builds auth from its own shell, which may not
+  carry the server's proxy settings, so building auth there revokes nothing.
+- **Proxy tokens carry their own claims version.** A build from before proxy sign-in would check
+  such a token against the session row alone. It refuses the version instead, so a downgrade
+  ends proxy sessions rather than serving them without the gateway's check.
 - **Required mode is one gate, plus the ways around it.** `EnvironmentAuth` refuses every session
   without a proxy binding. The rest is closed where it is issued: pairing links, bootstrap
   exchange, CLI tokens, outside-agent sign-in, T3 Connect (`allowsConnect`), webhook tasks

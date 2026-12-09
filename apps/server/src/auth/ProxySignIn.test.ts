@@ -47,7 +47,18 @@ const layerAuth = (gateway: Gateway, policy: ManagedPolicyDocument | undefined) 
 
 /** Builds auth again over the same database and secrets, as a restart under `policy` would. */
 const restart = (gateway: Gateway, policy: ManagedPolicyDocument | undefined) =>
-  EnvironmentAuth.make.pipe(
+  rebuild(EnvironmentAuth.makeServing, gateway, policy);
+
+/** As `restart`, for a `t3` command run beside the server from a shell with `policy`. */
+const runCommand = (gateway: Gateway, policy: ManagedPolicyDocument | undefined) =>
+  rebuild(EnvironmentAuth.make, gateway, policy);
+
+const rebuild = <E, R>(
+  build: Effect.Effect<Auth, E, R>,
+  gateway: Gateway,
+  policy: ManagedPolicyDocument | undefined,
+) =>
+  build.pipe(
     Effect.provide(
       // Fresh, or the layer built for the first policy would answer for every later one.
       Layer.fresh(ProxyIdentity.layer).pipe(
@@ -210,6 +221,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("proxy sign-in", 
       assert.strictEqual(alice.expires_in, 300);
       assert.strictEqual(alice.scope, AuthStandardClientScopes.join(" "));
       assert.strictEqual(alice.resumeUntil.epochMilliseconds, now + 12 * 60 * 60 * 1_000);
+      // A version of its own, which a build from before proxy sign-in refuses outright.
+      assert.strictEqual(
+        JSON.parse(Buffer.from(alice.access_token.split(".")[0]!, "base64url").toString()).v,
+        3,
+      );
 
       const bob = yield* signIn(auth, gateway, makeDpopKey(), "bob");
       assert.strictEqual(bob.scope, "orchestration:read");
@@ -658,8 +674,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("proxy sign-in", 
         rows.map((session) => session.sessionId).toSorted(),
       );
 
-      // Unchanged settings keep both across a restart.
+      // Unchanged settings keep both across a restart. So does a `t3` command, even from a
+      // shell that carries none of the server's proxy settings.
       yield* restart(gateway, policy);
+      yield* runCommand(gateway, undefined);
       assert.deepStrictEqual(yield* live, [alice.sessionId, bob.sessionId].toSorted());
 
       // Bob's scopes change, so his session was issued under settings that no longer exist.

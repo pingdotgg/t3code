@@ -463,7 +463,10 @@ export class SessionStore extends Context.Service<
        * gateway's assertion, and the session can be resumed for a fixed window from now.
        */
       readonly proxy?: ProxyPrincipal;
-    }) => Effect.Effect<IssuedSession, SessionCredentialInternalError>;
+    }) => Effect.Effect<
+      IssuedSession,
+      SessionCredentialInternalError | ProxyAssertionRequiredError
+    >;
     /**
      * Trades a renewable token, even an expired one, for a fresh token on the same session.
      * A proxy session renews only for the person `identifyProxy` finds on the request, and only
@@ -504,6 +507,8 @@ export class SessionStore extends Context.Service<
         readonly ttl?: Duration.Duration;
         readonly audience?: AuthWebSocketTicketUse;
         readonly proofKeyThumbprint?: string;
+        /** Whether the session is a proxy session. */
+        readonly proxy?: boolean;
       },
     ) => Effect.Effect<
       {
@@ -604,8 +609,14 @@ const toProxySignIn = (proxy: AuthSessions.AuthSessionProxyBinding | null) =>
         },
       };
 
+// A proxy session's token and tickets carry a version of their own. A build from before proxy
+// sign-in knows no such version and refuses them, where the versions it does know would let it
+// accept them without the gateway's check after a downgrade.
+const PROXY_SESSION_CLAIMS_VERSION = 3;
+const PROXY_TICKET_CLAIMS_VERSION = 2;
+
 const SessionClaims = Schema.Struct({
-  v: Schema.Literals([1, 2]),
+  v: Schema.Literals([1, 2, PROXY_SESSION_CLAIMS_VERSION]),
   kind: Schema.Literal("session"),
   sid: AuthSessionId,
   sub: Schema.String,
@@ -625,7 +636,7 @@ const SessionClaims = Schema.Struct({
 type SessionClaims = typeof SessionClaims.Type;
 
 const WebSocketClaims = Schema.Struct({
-  v: Schema.Literal(1),
+  v: Schema.Literals([1, PROXY_TICKET_CLAIMS_VERSION]),
   kind: Schema.Literal("websocket"),
   sid: AuthSessionId,
   aud: Schema.optionalKey(AuthWebSocketTicketUse),
@@ -850,6 +861,10 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError((cause) => new SessionCredentialIssueError({ cause }))),
       );
       const issuedAt = yield* DateTime.now;
+      // Checked at the instant the lease is measured from, so none is ever stored already over.
+      if (input?.proxy && DateTime.isLessThanOrEqualTo(input.proxy.expiresAt, issuedAt)) {
+        return yield* new ProxyAssertionRequiredError({ reason: "expired" });
+      }
       const resumeUntil = DateTime.add(issuedAt, {
         milliseconds: Duration.toMillis(PROXY_RESUME_WINDOW),
       });
@@ -872,7 +887,7 @@ const make = Effect.gen(function* () {
           }
         : null;
       const claims: SessionClaims = {
-        v: 1,
+        v: input?.proxy ? PROXY_SESSION_CLAIMS_VERSION : 1,
         kind: "session",
         sid: sessionId,
         sub: input?.subject ?? "browser",
@@ -1263,7 +1278,7 @@ const make = Effect.gen(function* () {
       milliseconds: Duration.toMillis(input?.ttl ?? DEFAULT_WEBSOCKET_TOKEN_TTL),
     });
     const claims: WebSocketClaims = {
-      v: 1,
+      v: input?.proxy === true ? PROXY_TICKET_CLAIMS_VERSION : 1,
       kind: "websocket",
       sid: sessionId,
       ...(input?.audience ? { aud: input.audience } : {}),

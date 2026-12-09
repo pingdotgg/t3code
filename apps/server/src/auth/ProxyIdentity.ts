@@ -372,9 +372,11 @@ const makeKeyCache = Effect.fnUntraced(function* (provider: Provider) {
         duration: KEY_FETCH_TIMEOUT,
         orElse: () => Effect.fail(new ProxyVerifierUnavailableError({})),
       }),
+      // Both waits below run from when the endpoint answered or gave up, so a slow fetch
+      // does not use them up.
       Effect.tapError(() =>
-        Effect.sync(() => {
-          unavailableUntil = now + Duration.toMillis(FAILED_FETCH_BACKOFF);
+        Effect.map(Clock.currentTimeMillis, (failedAt) => {
+          unavailableUntil = failedAt + Duration.toMillis(FAILED_FETCH_BACKOFF);
         }),
       ),
     );
@@ -393,7 +395,8 @@ const makeKeyCache = Effect.fnUntraced(function* (provider: Provider) {
     // The endpoint answered and has no such key: a forged id, or one it has withdrawn. Forget
     // any stale copy, so the next request for it waits out the interval like any unknown id.
     keys.delete(kid);
-    unknownKeyRefreshAt = now + Duration.toMillis(UNKNOWN_KEY_REFRESH_INTERVAL);
+    unknownKeyRefreshAt =
+      (yield* Clock.currentTimeMillis) + Duration.toMillis(UNKNOWN_KEY_REFRESH_INTERVAL);
     return yield* new ProxyIdentityDeniedError({ reason: "unknown_key" });
   });
 
