@@ -395,6 +395,127 @@ it.effect.each([
     }
   }).pipe(Effect.provide(layerIntakeTest)),
 );
+
+it.effect.each([
+  { name: "compacts on the account it leaves", usedTokens: 150_000, compacts: true },
+  { name: "sends as is with a small context", usedTokens: 20_000, compacts: false },
+])("a send placement moves off an idle thread's account $name", ({ usedTokens, compacts }) =>
+  Effect.gen(function* () {
+    const instanceId = ProviderInstanceId.make("claudeAgent");
+    const provider: ServerProvider = {
+      instanceId,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-09-13T00:00:00.000Z",
+      models: ["claude-alex/claude-opus-5-5", "claude-david/claude-opus-5-5"].map((slug) => ({
+        slug,
+        name: slug,
+        isCustom: false,
+        capabilities: null,
+      })),
+      slashCommands: [{ name: "compact" }],
+      skills: [],
+    };
+    const alex = { instanceId, model: "claude-alex/claude-opus-5-5" };
+    const david = { instanceId, model: "claude-david/claude-opus-5-5" };
+    const threadId = ThreadId.make("thread-switch");
+    const providerThreadId = "provider-thread-switch";
+    const latestRun = {
+      id: RunId.make("run-latest"),
+      ordinal: 2,
+      status: "completed",
+      providerThreadId,
+      userMessageId: MessageId.make("message-latest"),
+      startedAt: "2026-09-13T00:00:00.000Z",
+      completedAt: "2026-09-13T00:05:00.000Z",
+    };
+    const captured: OrchestrationV2ServerCommand[] = [];
+    yield* dispatchCommand({
+      type: "message.dispatch",
+      commandId: CommandId.make("send-after-idle"),
+      threadId,
+      messageId: MessageId.make("message-after-idle"),
+      modelSelection: alex,
+      text: "next",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            dispatch: (command) =>
+              command.commandId.endsWith(":placement-switch-compact")
+                ? Effect.sync(() => {
+                    captured.push(command);
+                    return {} as never;
+                  })
+                : layerFailingDispatchHandler(captured)(command),
+            hasReceipt: () => Effect.succeed(false),
+            getThreadShell: () =>
+              Effect.succeed({ latestRunCompletedAt: latestRun.completedAt } as never),
+            getThreadRecords: () =>
+              Effect.succeed({
+                thread: {
+                  id: threadId,
+                  projectId: ProjectId.make("project-switch"),
+                  modelSelection: alex,
+                  activeProviderThreadId: providerThreadId,
+                  tags: ["placement:coding"],
+                },
+                runs: [latestRun],
+                providerTurns: [{ providerThreadId, tokenUsage: { usedTokens } }],
+              } as never),
+            getMessagesById: () =>
+              Effect.succeed(
+                new Map([
+                  [
+                    latestRun.userMessageId,
+                    { id: latestRun.userMessageId, role: "user", text: "work", attachments: [] },
+                  ],
+                ]) as never,
+              ),
+          }),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({
+            getProviders: Effect.succeed([provider]),
+          }),
+          ServerSettings.layerTest({
+            placementProfiles: {
+              coding: {
+                label: "Coding",
+                entries: [
+                  // Alex takes no new work, so the send moves to David.
+                  { selection: alex, enabled: false },
+                  { selection: david, enabled: true },
+                ],
+              },
+            },
+          }),
+        ),
+      ),
+      Effect.result,
+    );
+    const sends = captured.filter((command) => command.type === "message.dispatch");
+    const message = sends.find((command) => command.messageId === "message-after-idle");
+    expect(message).toMatchObject({ modelSelection: david });
+    if (compacts) {
+      expect(sends[0]).toMatchObject({
+        text: "/compact",
+        modelSelection: alex,
+        dispatchMode: { type: "start_immediately" },
+      });
+      expect(message).toMatchObject({ dispatchMode: { type: "queue_after_active" } });
+    } else {
+      expect(sends).toHaveLength(1);
+      expect(message).toMatchObject({ dispatchMode: { type: "start_immediately" } });
+    }
+  }).pipe(Effect.provide(layerIntakeTest)),
+);
 it.effect("a queued /logout edit without provider management must keep an attachment", () =>
   Effect.gen(function* () {
     const threadId = ThreadId.make("thread-sign-out-edit");
