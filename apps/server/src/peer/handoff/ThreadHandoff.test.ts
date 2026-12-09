@@ -803,6 +803,15 @@ it.live("a thread outside git does not arrive without its files", () =>
       yield* linkTo(a.links, b, "full-access");
       yield* seedThread(a, laptopFolder);
 
+      // The picker offers no destination it would refuse once accepted.
+      expect(yield* a.handoff.options(threadId)).toEqual([
+        {
+          environmentId: box.environmentId,
+          label: "Box",
+          projectId: null,
+          reason: "This thread's folder is not a Git repository with a commit, so it cannot move.",
+        },
+      ]);
       const started = yield* Effect.result(
         a.handoff.start({
           threadId,

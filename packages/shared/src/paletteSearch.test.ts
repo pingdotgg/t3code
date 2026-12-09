@@ -421,6 +421,42 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     expect(search("resume layout", thread(`Fix ${nfdResume} layout`))?.quality).toBe(1.25);
     expect(search("my cafe", thread("My cafe\u0301"))?.quality).toBe(1.5);
     expect(search("pi docs", thread("Add API docs", { projectTitle: "pi" }))?.quality).toBe(0.875);
+    expect(search("resumetools", thread(`${nfdResume} Tools`))).toMatchObject({
+      quality: 0.6,
+      ranges: [
+        { start: 0, end: 8 },
+        { start: 9, end: 14 },
+      ],
+    });
+    expect(search("cafes", thread("Cafe\u0301's"))).toMatchObject({
+      quality: 0.6,
+      ranges: [
+        { start: 0, end: 5 },
+        { start: 6, end: 7 },
+      ],
+    });
+    expect(search("cafetools", thread("Cafe\u0301 Tools"))).toMatchObject({
+      quality: 0.6,
+      ranges: [
+        { start: 0, end: 5 },
+        { start: 6, end: 11 },
+      ],
+    });
+    expect(search("lecole", thread("L'e\u0301cole"))).toMatchObject({
+      quality: 0.6,
+      ranges: [
+        { start: 0, end: 1 },
+        { start: 2, end: 8 },
+      ],
+    });
+    expect(search("etap", thread("Fix e\u0301t app"))).toBeNull();
+    const typo = (query: string, title: string) =>
+      scoreThreadSearch(foldSearchQuery(query), thread(title), NOW, { typos: true });
+    expect(typo("resuem", nfdResume)).toMatchObject({
+      quality: 0.45,
+      ranges: [{ start: 0, end: 8 }],
+    });
+    expect(typo("edietur", "e\u0301diteur")?.ranges).toEqual([{ start: 0, end: 8 }]);
   });
 });
 
