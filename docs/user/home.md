@@ -28,9 +28,9 @@ To create a group, open **Settings → Home → New group**, or choose **New gro
 in the command palette. Give it a name, say what it owns, and pick a model. The
 group starts at once and gets its own row in the sidebar.
 
-- To hand a thread to a group, right-click the thread and choose **Add to
+- To hand a thread to a group, right-click the thread and choose **Hand to Home
   group**. The group then hears when that thread finishes, fails or asks
-  something. **Remove from group** stops that.
+  something. **Remove from Home group** stops that.
 - A group can reach every machine and project, like Home. It works on the
   threads it started or was given, and leaves other threads alone unless you ask.
 - Turning a group off stops it and drops the threads it was watching. Turn it on

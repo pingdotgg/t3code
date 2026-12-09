@@ -117,11 +117,12 @@ describe("buildThreadActionMenuItems", () => {
       },
     });
     const add = items.find((item) => item.id === "add-to-group");
+    expect(add?.label).toBe("Hand to Home group");
     expect(add?.children?.map((child) => [child.id, child.label])).toEqual([
       ["add-to-group:harness", "Harness changes"],
     ]);
     expect(items.find((item) => item.id === "remove-from-group:automations")?.label).toBe(
-      "Remove from Automations",
+      "Remove from Home group Automations",
     );
   });
 

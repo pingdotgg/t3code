@@ -380,7 +380,7 @@ export function buildThreadActionMenuItems(
       ? [
           {
             id: "add-to-group" as const,
-            label: resolve(msg("Add to group")),
+            label: resolve(msg("Hand to Home group")),
             icon: "folder-plus",
             children: state.homeGroups.addTo.map((group) => ({
               id: `add-to-group:${group.id}` as const,
@@ -391,7 +391,7 @@ export function buildThreadActionMenuItems(
       : []),
     ...(state.homeGroups?.removeFrom ?? []).map((group) => ({
       id: `remove-from-group:${group.id}` as const,
-      label: resolve(msg`Remove from ${{ group: group.name }}`),
+      label: resolve(msg`Remove from Home group ${{ group: group.name }}`),
       icon: "folder-minus",
     })),
     ...(state.projectFilter

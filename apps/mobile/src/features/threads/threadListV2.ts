@@ -376,7 +376,8 @@ export function getThreadListV2OrderedSection(input: {
         snoozed,
         settled,
         pinned: thread.pinnedAt != null,
-        automation: input.excludeAutomations === true && isWorkingAutomation(thread),
+        automation:
+          input.excludeAutomations === true && !thread.group && isWorkingAutomation(thread),
       }) === input.section
     );
   });
@@ -643,7 +644,7 @@ export function buildThreadListV2ListItems(input: {
       (item.pinned
         ? input.pinReorderEnvironmentIds?.has(item.thread.environmentId) === true
         : input.workingShelfEnabled !== true &&
-          !isWorkingAutomation(item.thread) &&
+          !(isWorkingAutomation(item.thread) && !item.thread.group) &&
           input.activeReorderEnvironmentIds?.has(item.thread.environmentId) === true);
     return {
       type: "v2-thread",
