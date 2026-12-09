@@ -21,7 +21,7 @@ import type { SecretRequestItem } from "../secretRequest.ts";
 import {
   createQuestionHistoryProjector,
   createChildThreadApprovalsAtom,
-  createChildThreadSecretRequestsAtom,
+  createChildThreadUserOnlyCardsAtom,
   type PendingThreadRequests,
   derivePendingThreadRequests,
   approvalTextParts,
@@ -514,9 +514,9 @@ it("loads secret cards only from children waiting on one, for the parent to answ
   ]);
   const cards = Atom.family((_key: string) => Atom.make<ReadonlyArray<SecretRequestItem>>([card]));
   const readCards = vi.fn((ref: ScopedThreadRef) => cards(threadKey(ref)));
-  const secretsAtom = createChildThreadSecretRequestsAtom({
+  const secretsAtom = createChildThreadUserOnlyCardsAtom({
     childThreadInputsAtom: () => children,
-    pendingSecretRequestsAtom: readCards,
+    pendingUserOnlyCardsAtom: readCards,
   });
   const registry = AtomRegistry.make();
   const unmount = registry.mount(secretsAtom(parent));

@@ -3414,6 +3414,7 @@
   "cfa7bb72203c70a8": "Add attachment",
   "a1aa5adb2216d8b8": ["Approval from ", ["title"]],
   "63834f264cece188": ["Secret request from ", ["title"]],
+  "01eae46254ff5d73": ["Link request from ", ["title"]],
   "fe3bfcfb45f5b2b3": "Choose how to send this message",
   "58340a699c9ec941": "Side chat",
   "84f4cf2931251360": "Send feedback to decline this request",
@@ -12091,6 +12092,13 @@
   ],
   "bcd31c8cbebad726": [
     "Secret request from ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "db8cc98dff911201": [
+    "Link request from ",
     {
       "i": 1,
       "v": "v"

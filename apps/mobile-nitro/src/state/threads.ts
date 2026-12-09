@@ -10,7 +10,7 @@ import {
 } from "@t3tools/client-runtime/state/shell";
 import {
   createChildThreadApprovalsAtom,
-  createChildThreadSecretRequestsAtom,
+  createChildThreadUserOnlyCardsAtom,
 } from "@t3tools/client-runtime/state/thread-requests";
 import {
   createEnvironmentThreadDetailAtoms,
@@ -169,9 +169,9 @@ export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,
   pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
 });
-export const childThreadSecretRequestsAtom = createChildThreadSecretRequestsAtom({
+export const childThreadUserOnlyCardsAtom = createChildThreadUserOnlyCardsAtom({
   childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,
-  pendingSecretRequestsAtom: environmentThreadDetails.pendingSecretRequestsAtom,
+  pendingUserOnlyCardsAtom: environmentThreadDetails.pendingUserOnlyCardsAtom,
 });
 
 const NO_PROJECT = Atom.make<EnvironmentProject | null>(null);

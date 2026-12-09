@@ -1,6 +1,6 @@
 import type {
   ChildThreadApproval,
-  ChildThreadSecretRequest,
+  ChildThreadUserOnlyCard,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { EnvironmentId, RuntimeRequestId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -13,7 +13,7 @@ import { render } from "../../../test/render";
 const state = vi.hoisted(() => ({
   respond: vi.fn(),
   approvalsAtom: null as unknown,
-  secretRequestsAtom: null as unknown,
+  userOnlyCardsAtom: null as unknown,
 }));
 
 vi.mock("../../state/session", async (importOriginal) => ({
@@ -23,7 +23,7 @@ vi.mock("../../state/session", async (importOriginal) => ({
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => state.respond }));
 vi.mock("../../state/threads", () => ({
   childThreadApprovalsAtom: () => state.approvalsAtom,
-  childThreadSecretRequestsAtom: () => state.secretRequestsAtom,
+  childThreadUserOnlyCardsAtom: () => state.userOnlyCardsAtom,
   threadEnvironment: { respondToApproval: {} },
 }));
 
@@ -51,7 +51,7 @@ function setup() {
       },
     },
   ]);
-  state.secretRequestsAtom = Atom.make<ReadonlyArray<ChildThreadSecretRequest>>([]);
+  state.userOnlyCardsAtom = Atom.make<ReadonlyArray<ChildThreadUserOnlyCard>>([]);
   return thread;
 }
 
@@ -71,7 +71,7 @@ it("answers a child's secret card from the parent, for the child's thread", asyn
   state.approvalsAtom = Atom.make<ReadonlyArray<ChildThreadApproval>>([]);
   const now = DateTime.makeUnsafe("2026-11-01T00:00:00.000Z");
   const id = TurnItemId.make("secret");
-  state.secretRequestsAtom = Atom.make<ReadonlyArray<ChildThreadSecretRequest>>([
+  state.userOnlyCardsAtom = Atom.make<ReadonlyArray<ChildThreadUserOnlyCard>>([
     {
       thread,
       title: "Compile task",
@@ -113,4 +113,39 @@ it("answers a child's secret card from the parent, for the child's thread", asyn
       },
     }),
   );
+});
+
+it("shows a child's link card in the parent under the child's name", async () => {
+  const thread = setup();
+  state.approvalsAtom = Atom.make<ReadonlyArray<ChildThreadApproval>>([]);
+  const now = DateTime.makeUnsafe("2026-11-01T00:00:00.000Z");
+  state.userOnlyCardsAtom = Atom.make<ReadonlyArray<ChildThreadUserOnlyCard>>([
+    {
+      thread,
+      title: "Compile task",
+      item: {
+        id: TurnItemId.make("link"),
+        threadId: thread.threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "waiting",
+        title: null,
+        startedAt: now,
+        completedAt: null,
+        updatedAt: now,
+        type: "link_request",
+        reason: "Needed to run the tests there",
+        linkStatus: "pending",
+      },
+    },
+  ]);
+  await using screen = await render(<ChildThreadApprovals threadRef={thread} />);
+  const region = screen.getByRole("region", { name: "Link request from Compile task" });
+  await expect.element(region).toBeVisible();
+  await expect.element(region.getByText("Link a machine to this environment")).toBeVisible();
 });

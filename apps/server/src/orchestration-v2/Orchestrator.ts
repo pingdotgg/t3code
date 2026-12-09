@@ -2659,11 +2659,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // An unknown task gives no evidence the question is obsolete.
     if (task === undefined) return false;
     const childThreadId = task.childThreadId;
-    if (
-      childThreadId === null ||
-      ["completed", "failed", "cancelled", "interrupted"].includes(task.status)
-    )
-      return true;
+    if (childThreadId === null) return true;
+    // A notice about a secret or link card is keyed by the card's turn item and lasts as long
+    // as the card asks; a link card can outlive its task's run.
+    const prefix = `message:delegated-task-question:${threadId}:`;
+    if (messageId.startsWith(prefix)) {
+      const card = yield* projectionStore
+        .getTurnItem({
+          threadId: childThreadId,
+          itemId: TurnItemId.make(messageId.slice(prefix.length)),
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: childThreadId, cause }),
+          ),
+        );
+      if (card?.type === "secret_request") return card.secretStatus !== "pending";
+      if (card?.type === "link_request") return card.linkStatus !== "pending";
+    }
+    if (["completed", "failed", "cancelled", "interrupted"].includes(task.status)) return true;
     const child = yield* projectionStore
       .getThreadRecords(childThreadId, ["runtimeRequests"])
       .pipe(
@@ -2671,29 +2685,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (cause) => new OrchestratorProjectionError({ threadId: childThreadId, cause }),
         ),
       );
-    if (
-      child.runtimeRequests.some(
-        (request) =>
-          request.kind === "user_input" &&
-          request.status === "pending" &&
-          messageId === `message:delegated-task-question:${threadId}:${request.id}`,
-      )
-    )
-      return false;
-    // A notice that the task waits on a secret card is keyed by the card's turn item.
-    const prefix = `message:delegated-task-question:${threadId}:`;
-    if (!messageId.startsWith(prefix)) return true;
-    const card = yield* projectionStore
-      .getTurnItem({
-        threadId: childThreadId,
-        itemId: TurnItemId.make(messageId.slice(prefix.length)),
-      })
-      .pipe(
-        Effect.mapError(
-          (cause) => new OrchestratorProjectionError({ threadId: childThreadId, cause }),
-        ),
-      );
-    return card?.type !== "secret_request" || card.secretStatus !== "pending";
+    return !child.runtimeRequests.some(
+      (request) =>
+        request.kind === "user_input" &&
+        request.status === "pending" &&
+        messageId === `message:delegated-task-question:${threadId}:${request.id}`,
+    );
   });
 
   const cancelStaleQuestionWakes = Effect.fn("Orchestrator.cancelStaleQuestionWakes")(function* (

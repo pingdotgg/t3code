@@ -76,17 +76,22 @@ const make = Effect.gen(function* () {
   });
 
   // The notice names no value: the card holds none, and only the user can answer it.
-  const noticeSecretRequest = Effect.fnUntraced(function* (
+  const noticeUserOnlyCard = Effect.fnUntraced(function* (
     task: OrchestrationV2Subagent,
+    card: "secret_request" | "link_request",
     requestId: RuntimeRequestId,
   ) {
     if (task.childThreadId === null) return;
     const label = reportLabel(task.title?.trim() || task.prompt);
+    const asked =
+      card === "secret_request"
+        ? `is waiting for the user to answer a secret request and cannot continue until they do`
+        : `asked the user to link another environment and is waiting on them to answer`;
     yield* dispatchWake(
       { ...task, childThreadId: task.childThreadId },
       requestId,
-      `Delegated task ${task.id} is waiting for the user to answer a secret request and cannot continue until they do. Only the user can answer it, from its card in this thread or in thread ${task.childThreadId}; do not try to answer it or ask the user for the value in chat. If the user needs to know, tell them the task is waiting on them.`,
-      `Delegated task${label === undefined ? "" : ` "${label}"`} is waiting for a secret`,
+      `Delegated task ${task.id} ${asked}. Only the user can answer it, from its card in this thread or in thread ${task.childThreadId}; do not try to answer it for them or ask the user for a secret in chat. If the user needs to know, tell them the task is waiting on them.`,
+      `Delegated task${label === undefined ? "" : ` "${label}"`} is waiting for ${card === "secret_request" ? "a secret" : "an environment link"}`,
     );
   });
 
@@ -230,19 +235,23 @@ const make = Effect.gen(function* () {
         return;
       }
       if (event.type === "turn-item.updated") {
-        if (event.payload.type !== "secret_request" || event.payload.threadId !== event.threadId) {
+        const card = event.payload;
+        if (
+          (card.type !== "secret_request" && card.type !== "link_request") ||
+          card.threadId !== event.threadId
+        ) {
           return;
         }
         const child = yield* projections.getThread(event.threadId);
         const parentThreadId = child.lineage.parentThreadId;
         if (parentThreadId === null) return;
-        const requestId = RuntimeRequestId.make(event.payload.id);
-        if (event.payload.secretStatus !== "pending") {
+        const requestId = RuntimeRequestId.make(card.id);
+        if ((card.type === "secret_request" ? card.secretStatus : card.linkStatus) !== "pending") {
           yield* cancelQueuedWakes(parentThreadId, [requestId]);
           return;
         }
         const found = yield* delegatedTaskOf(event, parentThreadId);
-        if (found !== undefined) yield* noticeSecretRequest(found.task, requestId);
+        if (found !== undefined) yield* noticeUserOnlyCard(found.task, card.type, requestId);
         return;
       }
       if (event.type !== "runtime-request.updated" || event.payload.kind !== "user_input") {
@@ -296,7 +305,7 @@ const make = Effect.gen(function* () {
       case "runtime-request.updated":
         return (
           event.type === "turn-item.updated"
-            ? event.payload.type === "secret_request"
+            ? event.payload.type === "secret_request" || event.payload.type === "link_request"
             : event.payload.kind === "user_input"
         )
           ? projections

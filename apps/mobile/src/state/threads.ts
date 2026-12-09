@@ -1,6 +1,6 @@
 import {
   createChildThreadApprovalsAtom,
-  createChildThreadSecretRequestsAtom,
+  createChildThreadUserOnlyCardsAtom,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
@@ -135,9 +135,9 @@ export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,
   pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
 });
-export const childThreadSecretRequestsAtom = createChildThreadSecretRequestsAtom({
+export const childThreadUserOnlyCardsAtom = createChildThreadUserOnlyCardsAtom({
   childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,
-  pendingSecretRequestsAtom: environmentThreadDetails.pendingSecretRequestsAtom,
+  pendingUserOnlyCardsAtom: environmentThreadDetails.pendingUserOnlyCardsAtom,
 });
 
 // Long enough for the opened screen to subscribe; its subscription keeps the thread after this.

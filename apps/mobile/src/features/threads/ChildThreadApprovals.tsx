@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
 import type {
   ChildThreadApproval,
-  ChildThreadSecretRequest,
+  ChildThreadUserOnlyCard,
 } from "@t3tools/client-runtime/state/thread-requests";
 import {
   isAtomCommandInterrupted,
@@ -16,11 +16,12 @@ import Animated, { useAnimatedStyle, type DerivedValue } from "react-native-rean
 import { AppText } from "../../components/ui/AppText";
 import {
   childThreadApprovalsAtom,
-  childThreadSecretRequestsAtom,
+  childThreadUserOnlyCardsAtom,
   threadEnvironment,
 } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PendingApprovalCard } from "./PendingApprovalCard";
+import { PendingLinkRequest } from "./LinkRequestCard";
 import { PendingSecretRequestForm } from "./SecretRequestCard";
 
 function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
@@ -71,15 +72,26 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
   );
 }
 
-function ChildSecretRequest({ entry }: { entry: ChildThreadSecretRequest }) {
+function ChildUserOnlyCard({ entry }: { entry: ChildThreadUserOnlyCard }) {
+  const { item } = entry;
   return (
     <View className="mx-3.5 my-2 gap-2">
       <AppText className="font-t3-bold text-sm text-foreground">
-        <T>
-          Secret request from <Var>{entry.title}</Var>
-        </T>
+        {item.type === "link_request" ? (
+          <T>
+            Link request from <Var>{entry.title}</Var>
+          </T>
+        ) : (
+          <T>
+            Secret request from <Var>{entry.title}</Var>
+          </T>
+        )}
       </AppText>
-      <PendingSecretRequestForm environmentId={entry.thread.environmentId} item={entry.item} />
+      {item.type === "link_request" ? (
+        <PendingLinkRequest environmentId={entry.thread.environmentId} item={item} />
+      ) : (
+        <PendingSecretRequestForm environmentId={entry.thread.environmentId} item={item} />
+      )}
     </View>
   );
 }
@@ -92,9 +104,9 @@ export function ChildThreadApprovals({
   maxHeight: DerivedValue<number>;
 }) {
   const approvals = useAtomValue(childThreadApprovalsAtom(threadRef));
-  const secretRequests = useAtomValue(childThreadSecretRequestsAtom(threadRef));
+  const userOnlyCards = useAtomValue(childThreadUserOnlyCardsAtom(threadRef));
   const heightStyle = useAnimatedStyle(() => ({ maxHeight: Math.min(320, maxHeight.value / 2) }));
-  if (approvals.length === 0 && secretRequests.length === 0) return null;
+  if (approvals.length === 0 && userOnlyCards.length === 0) return null;
   return (
     <Animated.View style={heightStyle} className="overflow-hidden">
       <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled style={{ flexShrink: 1 }}>
@@ -108,8 +120,8 @@ export function ChildThreadApprovals({
             entry={entry}
           />
         ))}
-        {secretRequests.map((entry) => (
-          <ChildSecretRequest
+        {userOnlyCards.map((entry) => (
+          <ChildUserOnlyCard
             key={JSON.stringify([entry.thread.environmentId, entry.thread.threadId, entry.item.id])}
             entry={entry}
           />

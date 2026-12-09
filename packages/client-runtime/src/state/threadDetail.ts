@@ -41,7 +41,7 @@ import {
   type PendingThreadRequests,
 } from "./threadRequests.ts";
 import { arrayElementsEqual, parseThreadKey, threadKey } from "./entities.ts";
-import type { SecretRequestItem } from "../secretRequest.ts";
+import type { UserOnlyCardItem } from "./threadRequests.ts";
 import { getProjectionArrayReplacementIndex } from "./orchestrationV2Projection.ts";
 
 const EMPTY_VISIBLE_TURN_ITEMS: OrchestrationV2ThreadProjection["visibleTurnItems"] = Object.freeze(
@@ -623,23 +623,27 @@ export function createEnvironmentThreadDetailAtoms<E>(
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-pending-requests:${key}`));
   });
 
-  // Cards this thread asked itself; a fork's inherited cards are answered where they were asked.
-  const pendingSecretRequestsAtomFamily = Atom.family((key: string) => {
+  // Secret and link cards only the user can answer. Cards this thread asked itself: a fork's
+  // inherited cards are answered where they were asked.
+  const pendingUserOnlyCardsAtomFamily = Atom.family((key: string) => {
     const { threadId } = parseThreadKey(key);
-    let value: ReadonlyArray<SecretRequestItem> = [];
+    let value: ReadonlyArray<UserOnlyCardItem> = [];
     return Atom.make((get) => {
       const next = (
         Option.getOrNull(get(threadStateValueAtomFamily(key)).data)?.turnItems ?? []
       ).filter(
-        (item): item is SecretRequestItem =>
-          item.type === "secret_request" &&
+        (item): item is UserOnlyCardItem =>
           item.threadId === threadId &&
           item.status === "waiting" &&
-          item.secretStatus === "pending",
+          ((item.type === "secret_request" && item.secretStatus === "pending") ||
+            (item.type === "link_request" && item.linkStatus === "pending")),
       );
       if (!arrayElementsEqual(value, next)) value = next;
       return value;
-    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-pending-secrets:${key}`));
+    }).pipe(
+      Atom.setIdleTTL(0),
+      Atom.withLabel(`environment-thread-pending-user-only-cards:${key}`),
+    );
   });
 
   const statusAtomFamily = Atom.family((key: string) =>
@@ -683,8 +687,8 @@ export function createEnvironmentThreadDetailAtoms<E>(
     updatedAtAtom: (ref: ScopedThreadRef) => updatedAtAtomFamily(threadKey(ref)),
     lastVisitedAtAtom: (ref: ScopedThreadRef) => lastVisitedAtAtomFamily(threadKey(ref)),
     pendingRequestsAtom: (ref: ScopedThreadRef) => pendingRequestsAtomFamily(threadKey(ref)),
-    pendingSecretRequestsAtom: (ref: ScopedThreadRef) =>
-      pendingSecretRequestsAtomFamily(threadKey(ref)),
+    pendingUserOnlyCardsAtom: (ref: ScopedThreadRef) =>
+      pendingUserOnlyCardsAtomFamily(threadKey(ref)),
     queueWorkflowAtom: (ref: ScopedThreadRef) => queueWorkflowAtomFamily(threadKey(ref)),
     queuedCountAtom: (ref: ScopedThreadRef) => queuedCountAtomFamily(threadKey(ref)),
     runStopAtom: (ref: ScopedThreadRef) => runStopAtomFamily(threadKey(ref)),
