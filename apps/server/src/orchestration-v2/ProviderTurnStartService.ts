@@ -1466,6 +1466,7 @@ export const layer: Layer.Layer<
           text: providerMessage.text,
           records: providerMessage.context?.records ?? [],
         }),
+        projection.thread.lineage,
       );
       const slashCommand = isSlashCommandMessage(providerMessage);
       const goalDriver =
