@@ -1,4 +1,4 @@
-# Handover: Copilot fork, 2026-12-08
+# Handover: Copilot fork, 2026-12-09
 
 Read [FORK.md](FORK.md) first. It explains the fork, the branches and the recurring jobs. This file
 holds only what is in flight: the state at handover, the open work, and what the owner has decided.
@@ -19,6 +19,68 @@ Refresh these with `node scripts/fork-check.ts status`.
 Stable is the only working branch. The owner had the nightly branch (`5b1a02d133`),
 `copilot/cli-compat-update` (`ef104c4510`) and a leftover cloud branch (`48c60e039b`) deleted on
 2026-12-07; nothing on them was missing from stable.
+
+### Pull request 2, open
+
+`claude/confident-knuth-6iu0sv` into the working branch, on `Swiftpaws/t3code`. The owner asked for
+it and merges it; nothing else is waiting on it. Its description lists every check. It holds:
+
+- **Cost note on Long context.** `2x above 272K` under the Long option when Copilot's price list
+  has a higher long-context rate; nothing when the rates are equal (`longContextCost` in
+  `copilotSdkEvents.ts`).
+- **Threads load the user's Copilot config.** `enableConfigDiscovery` is on for thread sessions
+  (`sessionConfig` in `copilotSdkRuntime.ts`): personal skills, Copilot-home hooks, custom agents,
+  GitHub's built-in MCP server and a trusted project's `.mcp.json`. Copilot extensions stay off,
+  because T3 Code cannot show or approve them and eight of them doubled the wait for a reply.
+- **Skills in the composer.** The provider lists a project's skills without opening a session
+  (`checkGitHubCopilotSkills` in `status.ts`), and a message starting with a picked skill is sent
+  as Copilot's `/name` (`copilotSkillCommandText`).
+- **Bare background requests.** Titles, commit messages, branch names and pull request text run
+  with hooks, skills, MCP servers and memory off; a title also skips the instruction files
+  (`generateCopilotText` in `copilotSdkClient.ts`).
+- Copilot's own `/model` is not listed, so the `/` menu has one.
+
+Tested on the owner's Windows machine, signed in, CLI 1.0.120, in a dev server from the branch:
+round 1 at `56ec625726`, round 2 at `b7c18c6535`. All items passed. The numbers worth keeping:
+
+| Measure                             | Before | After |
+| ----------------------------------- | ------ | ----- |
+| Skills a thread sees                | 0      | 102   |
+| Extensions started per thread       | 8      | 0     |
+| First token, extensions on then off | 20.7s  | 9.6s  |
+| Title, with 15 personal MCP servers | 7.5s   | 5.5s  |
+
+Before any of it the first token took 9.2s. The first request with on-demand MCP on stayed at
+22.7k tokens.
+
+Not seen: the `/model` change in a running app (unit test only), and anything on a phone. The
+owner does not care about mobile for this work.
+
+What a newcomer would get wrong:
+
+- The `$` menu hides a skill named like a Copilot command, because Copilot runs the command.
+  The command names come from the CLI, except five a client only sees inside a session; those
+  are `SESSION_ONLY_COMMANDS` in `status.ts`. Recheck that list at an SDK bump.
+- Only a name the composer offered as a skill is turned into `/name`. `$session is undefined`
+  must stay a plain message; a test covers it.
+- A failed skill read fails the scan on purpose, so the previous list stays. Returning an empty
+  list would be cached for five minutes.
+- A new skill shows up after at most five minutes, or at once with Refresh in Settings > Providers.
+- Skills also appear in the `/` menu as `/skill:<name>`. That is the shared composer, not ours.
+
+Left as they are:
+
+- **No folder trust step.** A project's hooks, skills and agents run where the Copilot CLI would
+  first ask, and a `preToolUse` hook that returns `allow` skips the approval prompt. VS Code only
+  runs a repository's hooks in a folder Copilot trusts. The owner does not care.
+- **A picked skill sent while a turn runs** (steering) reaches the model as `$name …`. The model
+  still used the skill when tested. A `/command` sent then is queued and runs after the turn.
+- `/allow-all`, `/permissions` and `/autopilot` typed in the composer change Copilot's own
+  approvals behind T3 Code's access mode. It was so before this pull request.
+- The owner's Hindsight hook runs at chat start. In a project it is not enabled for, it cost
+  0.1s. Its cost in an enabled project was not measured.
+
+None of this has been offered to sensslen.
 
 ### The rebuild of 2026-12-08
 
@@ -50,9 +112,6 @@ Not seen yet, by anyone:
 - **An installed build of this branch.** The last build the owner installed was the old branch
   with the shipped runtime. See "Windows check for the next build".
 - The on-demand switch in Settings. It needs that build.
-- The Default / Long context choice with a real model. `auto` has no long-context tier, so only
-  unit tests cover it. SDK 2.0.10's typings still have `maxPromptTokens` and no `contextMax`, so
-  `copilotContextTiers` (`copilotSdkEvents.ts`) should keep its sizes.
 
 ### Read-only commands still ask for approval
 
@@ -104,17 +163,17 @@ from the old branch; `live` rechecks all rows but auto-accept edits.
 
 ### Declined or parked
 
-- **Bare title sessions.** Thread titles come from the provider chosen under Settings > Text
-  generation, which is not necessarily Copilot. Stripping MCP servers and instructions from
-  Copilot's title session only matters if the owner sets that to a Copilot model. Not built.
 - **Other VS Code behaviours** (always deferring MCP tools, a built-in tool allow-list, defaulting
-  to the long context): reviewed and skipped. No problem seen that they would fix.
+  to the long context, running a repository's hooks only in a trusted folder): reviewed and
+  skipped. No problem seen that they would fix.
+- **Keeping one Copilot CLI running for skill reads.** A read starts its own CLI and took 0.7s.
 
 ## What the owner has decided
 
 - Use the installed Copilot CLI, as sensslen does. Do not ship Copilot's runtime in the app.
 - On-demand MCP tool loading stays on by default.
 - No pull request to any repository unless asked. Work lands by pushing to the working branch.
+- No folder trust step, and no work on the mobile apps for the Copilot provider.
 - Explanations brief and to the point.
 
 ## Working in a cloud session
@@ -127,6 +186,13 @@ from the old branch; `live` rechecks all rows but auto-accept edits.
   `git fetch https://github.com/sensslen/t3code refs/pull/<n>/head`.
 - There is no Windows machine and no Copilot sign-in, so `fork-check.ts live` cannot run there.
   `fork-check.ts dry` can.
+- The runtime `dry` fetches still opens sessions without a sign-in, runs hooks, starts MCP
+  servers and answers the discover calls. Only a model reply needs the sign-in. So what a session
+  loads can be checked in the cloud: point `COPILOT_HOME` at a scratch folder and start the
+  runtime through `makeCopilotSdkClient`. Keep the script inside `packages/provider-copilot`
+  while it runs, or its imports do not resolve.
+- `vp run check:changed` on its own compares against `main` and runs out of time. Use
+  `fork-check.ts verify`, which compares against the release tag.
 
 ## Windows check for the next build
 

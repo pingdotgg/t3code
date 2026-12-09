@@ -54,6 +54,11 @@ the provider adds over upstream, diff that commit. Almost all of it is `packages
   user's own MCP servers and only T3's `t3-code` server is pinned. sensslen's provider preloads
   everything, which put about 310k tokens into every request for the owner (about 108k in the
   Copilot app) and overflowed the default window. The matching error now says how to fix it.
+- **The user's Copilot config loads in threads**: personal skills, Copilot-home hooks and custom
+  agents. sensslen's provider leaves the SDK's config discovery off. Copilot extensions stay off.
+- **Skills in the composer's `$` menu**, and a picked skill runs as Copilot's own command.
+- **A cost note on the Long context option** when Copilot charges more past the default window.
+- **Background requests** (titles, commit messages) start no hooks, skills or MCP servers.
 - Tests for the above, and additions to `docs/user/providers-copilot.md`.
 
 sensslen's own branch now covers what we used to carry besides: read-only shell commands skipping
@@ -153,7 +158,8 @@ do not run repo-wide checks, review whole commits, or re-test upstream's own cha
 Pull request 2 offered our commits back; sensslen closed it unmerged on 2026-12-07 and merged their
 own pull request 3, which covers the same ground their way. They merged pull requests 4 (free
 thread titles) and 5 (context window choice) on 2026-12-08, so both now arrive with their branch.
-Nothing is open there. On-demand MCP loading has not been offered to them.
+Nothing is open there. On-demand MCP loading and the changes listed after it above have not been
+offered to them.
 
 To offer a change, push a branch that is sensslen's code plus our commits for that one change and
 hand the owner the link. A change sensslen asks for goes on that branch first and is then
