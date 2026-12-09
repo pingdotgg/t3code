@@ -233,7 +233,7 @@ const FENCE = /^ {0,3}((?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(?:(`{3,})(?=[^`]*$)|(~{
 const CLOSING_FENCE = /^( *)(`{3,}|~{3,})[ \t]*$/;
 const BLOCK_PREFIX = /^(?: {4,}|\t|[ \t]{0,3}(?:>|[-*+] |\d+[.)] |#{1,6}(?: |$)|\|))/;
 const LINK_REF_DEF = /^ {0,3}\[([^\]]+)\]:[ \t]*(?:<([^>\n]+)>|(\S+))/;
-const HTML_IMG_TAG = /<img\b([^>]*?)\/?>/gi;
+const HTML_IMG_OPEN = /<img\b/iy;
 const HTML_ATTR = /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
 
 /** `indent` is the content column of the list item a fence opened in. */
@@ -306,6 +306,30 @@ function decodeHtmlAttr(value: string): string {
       }
     },
   );
+}
+
+/**
+ * The `<img>` tag starting at `start`, through the `>` that closes it. A quoted attribute value
+ * may hold `>`, and a quote only opens a value right after `=`: `alt=it's` is one bare value.
+ */
+function htmlImgTagAt(text: string, start: number): string | null {
+  HTML_IMG_OPEN.lastIndex = start;
+  if (!HTML_IMG_OPEN.test(text)) return null;
+  let quote: string | null = null;
+  let afterEquals = false;
+  for (let index = HTML_IMG_OPEN.lastIndex; index < text.length; index += 1) {
+    const ch = text[index]!;
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+    } else if (ch === ">") {
+      return text.slice(start, index + 1);
+    } else if ((ch === '"' || ch === "'") && afterEquals) {
+      quote = ch;
+    } else if (ch !== " " && ch !== "\t") {
+      afterEquals = ch === "=";
+    }
+  }
+  return null;
 }
 
 function parseHtmlImgTag(tag: string): MarkdownImage | null {
@@ -564,17 +588,14 @@ function findLineImages(
         continue;
       }
     }
-    if (ch === "<" && /^<img\b/i.test(line.slice(pos))) {
-      HTML_IMG_TAG.lastIndex = pos;
-      const match = HTML_IMG_TAG.exec(line);
-      if (match !== null && match.index === pos) {
-        const parsed = parseHtmlImgTag(match[0]);
-        if (parsed !== null) {
-          tokens.push({ start: pos, end: pos + match[0].length, image: parsed });
-        }
-        pos += match[0].length;
-        continue;
+    const tag = ch === "<" ? htmlImgTagAt(line, pos) : null;
+    if (tag !== null) {
+      const parsed = parseHtmlImgTag(tag);
+      if (parsed !== null) {
+        tokens.push({ start: pos, end: pos + tag.length, image: parsed });
       }
+      pos += tag.length;
+      continue;
     }
     pos += 1;
   }
@@ -771,22 +792,19 @@ export function rewriteInlineMarkdownImageUrls(
           continue;
         }
       }
-      if (ch === "<" && /^<img\b/i.test(line.slice(pos))) {
-        HTML_IMG_TAG.lastIndex = pos;
-        const match = HTML_IMG_TAG.exec(line);
-        if (match !== null && match.index === pos) {
-          const parsed = parseHtmlImgTag(match[0]);
-          const replacement = parsed ? replacements.get(parsed.url) : undefined;
-          if (parsed !== null && replacement !== undefined) {
-            changed = true;
-            const escapedAlt = parsed.alt.replace(/[\\[\]]/g, "\\$&");
-            out += line.slice(cursor, pos);
-            out += `![${escapedAlt}](<${replacement}>)`;
-            cursor = pos + match[0].length;
-          }
-          pos += match[0].length;
-          continue;
+      const tag = ch === "<" ? htmlImgTagAt(line, pos) : null;
+      if (tag !== null) {
+        const parsed = parseHtmlImgTag(tag);
+        const replacement = parsed ? replacements.get(parsed.url) : undefined;
+        if (parsed !== null && replacement !== undefined) {
+          changed = true;
+          const escapedAlt = parsed.alt.replace(/[\\[\]]/g, "\\$&");
+          out += line.slice(cursor, pos);
+          out += `![${escapedAlt}](<${replacement}>)`;
+          cursor = pos + tag.length;
         }
+        pos += tag.length;
+        continue;
       }
       pos += 1;
     }
