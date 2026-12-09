@@ -10,12 +10,15 @@ import {
   scoreQueryMatch,
 } from "@t3tools/shared/searchRanking";
 
-export function scoreProviderSkill(skill: ServerProviderSkill, query: string): number | null {
-  const normalizedName = skill.name.toLowerCase();
-  const normalizedLabel = formatProviderSkillDisplayName(skill).toLowerCase();
-  const normalizedShortDescription = skill.shortDescription?.toLowerCase() ?? "";
-  const normalizedDescription = skill.description?.toLowerCase() ?? "";
-  const normalizedScope = skill.scope?.toLowerCase() ?? "";
+const searchText = (value: string | undefined) => value?.toLowerCase().normalize("NFC") ?? "";
+
+export function scoreProviderSkill(skill: ServerProviderSkill, rawQuery: string): number | null {
+  const query = searchText(rawQuery);
+  const normalizedName = searchText(skill.name);
+  const normalizedLabel = searchText(formatProviderSkillDisplayName(skill));
+  const normalizedShortDescription = searchText(skill.shortDescription);
+  const normalizedDescription = searchText(skill.description);
+  const normalizedScope = searchText(skill.scope);
 
   const scores = [
     scoreQueryMatch({
