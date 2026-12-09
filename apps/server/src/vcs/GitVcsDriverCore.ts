@@ -9503,7 +9503,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             }).pipe(Effect.as(true)),
           ),
         );
-        if (!removed) {
+        if (!removed && input.force === true) {
+          // A forced removal also takes files a still-running process wrote after git finished.
+          yield* fileSystem.remove(target, { recursive: true }).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning(
+                "GitVcsDriver.removeWorktree: could not delete the leftover folder",
+                {
+                  path: target,
+                  error,
+                },
+              ),
+            ),
+          );
+        } else if (!removed) {
           yield* Effect.logWarning(
             "GitVcsDriver.removeWorktree: kept files written after git removed the worktree",
             { path: target },

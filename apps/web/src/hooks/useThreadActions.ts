@@ -34,6 +34,7 @@ import { orchestrationEnvironment } from "../state/orchestration";
 import { projectEnvironment } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
 import { vcsEnvironment } from "../state/vcs";
+import { terminalEnvironment } from "../state/terminal";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { refreshArchivedThreadsForEnvironment } from "../lib/archivedThreadsState";
 import { releaseComposerDraftUploads } from "../lib/composerDraftUploads";
@@ -354,6 +355,9 @@ export function useThreadActions() {
   });
   const stopThreadSession = useOrchestrationCommand(threadEnvironment.stopSession);
   const removeWorktree = useAtomCommand(vcsEnvironment.removeWorktree, {
+    reportFailure: false,
+  });
+  const closeThreadTerminals = useAtomCommand(terminalEnvironment.close, {
     reportFailure: false,
   });
   const loadSessionState = useAtomQueryRunner(environmentSession.sessionStateAtom, {
@@ -729,6 +733,11 @@ export function useThreadActions() {
     if (stillOrphaned === null) {
       return deleteResult;
     }
+    // A dev server left running in the thread's terminal keeps writing into the folder.
+    await closeThreadTerminals({
+      environmentId: threadRef.environmentId,
+      input: { threadId: threadRef.threadId, deleteHistory: true },
+    });
 
     const removeResult = readEnvironmentScope(threadRef.environmentId, AuthSourceControlWriteScope)
       ? await removeWorktree({

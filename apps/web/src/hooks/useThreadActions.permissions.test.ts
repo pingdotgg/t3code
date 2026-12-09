@@ -139,6 +139,7 @@ vi.mock("../state/threads", () => ({
 vi.mock("../state/vcs", () => ({
   vcsEnvironment: { removeWorktree: "removeWorktree", refreshStatus: "refreshStatus" },
 }));
+vi.mock("../state/terminal", () => ({ terminalEnvironment: { close: "closeTerminals" } }));
 vi.mock("../state/entities", () => ({
   readEnvironmentServerConfigLoaded: () => true,
   readThreadShell: (ref: ScopedThreadRef) =>
@@ -448,6 +449,7 @@ describe("thread action permissions", () => {
       expect(state.requests.map((request) => request.action)).toEqual([
         "stopSession",
         "delete",
+        "closeTerminals",
         "removeWorktree",
         "refreshStatus",
       ]);
