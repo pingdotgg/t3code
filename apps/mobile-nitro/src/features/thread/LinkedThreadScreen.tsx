@@ -108,6 +108,7 @@ function FailureCard(props: {
 
 export type LinkedThreadInspectorProps = DetailRoutes["LinkedThread"] & {
   readonly onMaximize: () => void;
+  readonly onBackToAgents?: () => void;
 };
 
 /**
@@ -168,13 +169,25 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
           }}
           actions={{
             items: [
+              ...(inspector.onBackToAgents === undefined
+                ? []
+                : [
+                    {
+                      id: "back-to-agents",
+                      title: m(msg("Agents")),
+                      systemImage: "chevron.left",
+                    },
+                  ]),
               {
                 id: "maximize",
                 title: m(msg("Expand")),
                 systemImage: "arrow.up.left.and.arrow.down.right",
               },
             ],
-            onSelect: () => inspector.onMaximize(),
+            onSelect: (id) => {
+              if (id === "back-to-agents") inspector.onBackToAgents?.();
+              else inspector.onMaximize();
+            },
           }}
         />
       )}
