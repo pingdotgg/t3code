@@ -45,6 +45,11 @@ for f in devid.key devid.pem slop3-desktop.provisionprofile "AuthKey_$ASC_KEY_ID
   [ -f "$SECRETS/$f" ] || die "missing $SECRETS/$f"
 done
 docker info >/dev/null 2>&1 || die "Docker is not running"
+if [ $DRY_RUN = 0 ]; then
+  # Fail now, not after the builds, if the upload keys cannot reach the bucket.
+  (. "$SECRETS/r2env.sh" && aws s3 ls "$R2_BUCKET_PREFIX/latest-mac.yml" --endpoint-url "$R2_ENDPOINT" >/dev/null) \
+    || die "the R2 keys in $SECRETS/r2env.sh cannot read the release bucket"
+fi
 
 # --- Source -------------------------------------------------------------------------------
 if [ ! -e "$WORKTREE/.git" ]; then
