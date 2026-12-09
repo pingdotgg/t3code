@@ -22,6 +22,7 @@ import {
 } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { recordServerClock, toServerClock } from "../clock.ts";
 import { resolveMediaSource } from "../mediaSource.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import {
@@ -189,7 +190,7 @@ describe("desktop-local media fallback", () => {
   const threadId = ThreadId.make("remote-thread");
 
   // The remote is missing every file; the desktop has one at every absolute path.
-  const makeFallback = Effect.fn("TestAssetUrl.makeFallback")(function* () {
+  const makeFallback = Effect.fn("TestAssetUrl.makeFallback")(function* (expiresAt: number) {
     const calls: Array<EnvironmentId> = [];
     const supervisor = (environmentId: EnvironmentId) =>
       Effect.gen(function* () {
@@ -200,7 +201,7 @@ describe("desktop-local media fallback", () => {
                 calls.push(environmentId);
                 return environmentId === remote
                   ? Effect.fail(new AssetWorkspaceAssetNotFoundError({ resource }))
-                  : Effect.succeed({ relativeUrl: "/api/assets/t/local.png", expiresAt: 4e12 });
+                  : Effect.succeed({ relativeUrl: "/api/assets/t/local.png", expiresAt });
               }),
           },
         } as unknown as RpcSession.RpcSession;
@@ -262,7 +263,11 @@ describe("desktop-local media fallback", () => {
         atoms.createUrl({ environmentId: remote, input: { resource: media.resource } }),
       ).pipe(
         Effect.result,
-        Effect.map((result) => ({ loaded: result._tag === "Success", calls: [...calls] })),
+        Effect.map((result) => ({
+          loaded: result._tag === "Success",
+          calls: [...calls],
+          ...(result._tag === "Success" ? { expiresAt: result.success.expiresAt } : {}),
+        })),
       );
     };
     return { load };
@@ -270,13 +275,28 @@ describe("desktop-local media fallback", () => {
 
   it.effect("keeps a relative Markdown image on the thread's environment", () =>
     Effect.gen(function* () {
-      const { load } = yield* makeFallback();
+      const clientNow = 100_000_000;
+      const { load } = yield* makeFallback(clientNow);
       expect(yield* load("docs/report.png")).toEqual({ loaded: false, calls: [remote] });
       // The same resolved path written absolute still falls back, and shares no cached result.
-      expect(yield* load("/tmp/repo/docs/report.png")).toEqual({
-        loaded: true,
-        calls: [remote, local],
-      });
+      recordServerClock(remote, { serverTimeMs: 7_200_000, requestedAtMs: 0, receivedAtMs: 0 });
+      recordServerClock(local, { serverTimeMs: -3_600_000, requestedAtMs: 0, receivedAtMs: 0 });
+      try {
+        const fallback = yield* load("/tmp/repo/docs/report.png");
+        expect(fallback).toEqual({
+          loaded: true,
+          calls: [remote, local],
+          expiresAt: clientNow + 10_800_000,
+        });
+        expect((fallback.expiresAt ?? 0) - toServerClock(remote, clientNow)).toBe(3_600_000);
+      } finally {
+        for (const environmentId of [remote, local])
+          recordServerClock(environmentId, {
+            serverTimeMs: undefined,
+            requestedAtMs: 0,
+            receivedAtMs: 0,
+          });
+      }
     }),
   );
 });

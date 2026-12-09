@@ -641,7 +641,7 @@ private constructor(
     private data class TableHeader(val text: String, val markers: List<TableMarker>, val checked: Boolean?, val checkbox: Int?) {
       val content: Int get() = markers.lastOrNull()?.content ?: 0
     }
-    private fun tableHeader(line: String): TableHeader? {
+    private fun tableHeader(line: String, allowWidePadding: Boolean = false): TableHeader? {
       var offset = 0
       var column = 0
       val markers = ArrayList<TableMarker>()
@@ -653,7 +653,7 @@ private constructor(
         for (at in marker.groups[1]!!.range.last + 1 until padding.range.first) column++
         val beforePadding = column
         for (at in padding.range) column += if (line[at] == '\t') 4 - column % 4 else 1
-        if (column - beforePadding > 4) return null
+        if (!allowWidePadding && column - beforePadding > 4) return null
         offset = marker.range.last + 1
         markers.add(TableMarker(markerColumn, column, marker.groups[3]?.value))
       }
@@ -1079,7 +1079,10 @@ private constructor(
         }
         listIndents.add(ListItemIndent(marker, content, margin))
       }
-      fun listOwner(at: Int, active: Boolean) = if (active) listIndents.lastOrNull { indentation(lines[at]) >= it.content } else null
+      fun listOwner(at: Int, active: Boolean) = if (active) {
+        val indent = indentation(lines[at])
+        listIndents.lastOrNull { indent >= it.content }
+      } else null
       fun isIndentedCode(at: Int, active: Boolean) = indentation(lines[at]) >= (listOwner(at, active)?.content ?: 0) + 4
       fun tableAt(at: Int, active: Boolean) = !isIndentedCode(at, active) && startsTable(lines, at, listOwner(at, active)?.content ?: 0)
       var i = 0
@@ -1510,7 +1513,12 @@ private constructor(
     private fun withoutUnfinishedTableRow(markdown: String): String {
       var end = markdown.length
       if (end == 0 || markdown.indexOf('|') < 0) return markdown
-      val lastStart = markdown.lastIndexOf('\n', end - 1) + 1
+      fun lineStart(before: Int): Int {
+        var at = before
+        while (at >= 0 && markdown[at] != '\r' && markdown[at] != '\n') at--
+        return at + 1
+      }
+      val lastStart = lineStart(end - 1)
       if (isTableRow(markdown, lastStart, end)) {
         var rowEnd = end
         while (rowEnd > lastStart && markdown[rowEnd - 1].isWhitespace()) rowEnd--
@@ -1519,10 +1527,11 @@ private constructor(
       var textEnd = end
       while (textEnd > 0 && markdown[textEnd - 1].isWhitespace()) textEnd--
       if (textEnd > 0) {
-        val rowStart = markdown.lastIndexOf('\n', textEnd - 1) + 1
+        val rowStart = lineStart(textEnd - 1)
         if (isTableRow(markdown, rowStart, textEnd)) {
-          val previousEnd = rowStart - 1
-          val previousStart = markdown.lastIndexOf('\n', previousEnd - 1) + 1
+          var previousEnd = rowStart - 1
+          if (previousEnd > 0 && markdown[previousEnd] == '\n' && markdown[previousEnd - 1] == '\r') previousEnd--
+          val previousStart = lineStart(previousEnd - 1)
           val previousIsRow = previousEnd > 0 && (
             isTableRow(markdown, previousStart, previousEnd) ||
               TABLE_SEP_RE.matches(markdown.substring(previousStart, previousEnd).trim().trimStart('>', ' ')) ||
@@ -1541,7 +1550,7 @@ private constructor(
       val source = markdown.split("\r\n", "\r", "\n")
       val line = source.getOrNull(sourceLine) ?: return null
       val prefix = TASK_QUOTE_PREFIX_RE.find(line)!!.value.length
-      val header = tableHeader(line.substring(prefix)) ?: return null
+      val header = tableHeader(line.substring(prefix), allowWidePadding = true) ?: return null
       val box = header.checkbox ?: return null
       if (header.checked != checked || header.text.trim() != text) return null
       var offset = 0

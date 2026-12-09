@@ -475,11 +475,16 @@ private class TableGridView(context: Context) : View(context) {
       clearPress()
       linkChooser?.dismiss()
       val focused = accessibility.keyboardFocusedVirtualViewId
+      val previous = field
+      val focusedCell = focused - virtualIdBase
+      val restoreFocus = focused != ExploreByTouchHelper.INVALID_ID && previous != null && value != null &&
+        focusedCell in 0 until previous.rowHeights.size * previous.columnWidths.size && sameCells(previous, value)
       if (focused != ExploreByTouchHelper.INVALID_ID) accessibility.clearKeyboardFocusForVirtualView(focused)
       setOnCreateContextMenuListener(null)
       virtualIdBase += field?.let { it.rowHeights.size * it.columnWidths.size } ?: 0
       field = value
       accessibility.invalidateRoot()
+      if (restoreFocus) accessibility.requestKeyboardFocusForVirtualView(virtualIdBase + focusedCell)
     }
   private var linkChooser: PopupMenu? = null
   var tableStyle: MarkdownStyle? = null
@@ -607,6 +612,11 @@ private class TableGridView(context: Context) : View(context) {
     val columns = shown.columnWidths.size
     val cellId = id - virtualIdBase
     if (columns == 0 || cellId !in 0 until shown.rowHeights.size * columns) return emptyList()
+    return cellActions(shown, cellId)
+  }
+
+  private fun cellActions(shown: TableGrid, cellId: Int): List<CellAction> {
+    val columns = shown.columnWidths.size
     val text = shown.cells[cellId / columns][cellId % columns]?.text as? Spanned ?: return emptyList()
     return text.getSpans(0, text.length, Any::class.java)
       .sortedBy { text.getSpanStart(it) }
@@ -620,6 +630,18 @@ private class TableGridView(context: Context) : View(context) {
         val label = if (span is MarkdownImageSpan) span.alt else cellText(text.subSequence(text.getSpanStart(span), text.getSpanEnd(span)))
         CellAction(label.ifBlank { target.url }, target)
       }
+  }
+
+  private fun sameCells(previous: TableGrid, next: TableGrid): Boolean {
+    val columns = previous.columnWidths.size
+    if (columns != next.columnWidths.size || previous.rowHeights.size != next.rowHeights.size) return false
+    for (row in previous.rowHeights.indices) {
+      for (column in 0 until columns) {
+        if (cellText(previous.cells[row][column]?.text ?: "") != cellText(next.cells[row][column]?.text ?: "") ||
+          cellActions(previous, row * columns + column) != cellActions(next, row * columns + column)) return false
+      }
+    }
+    return true
   }
 
   private fun showCellActions(actions: List<CellAction>): Boolean {

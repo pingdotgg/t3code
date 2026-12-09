@@ -786,16 +786,33 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
     lines.push(line);
   }
   flush();
-  if (parts.length === 1) return parts;
+  if (parts.length === 1 || retainedTables.length === 0) return parts;
   const fragments = retainedTables.map((index) =>
     parts[index]?.kind === "markdown" ? parts[index].text : "",
   );
   const references = markdownReferenceDefinitionsForFragments(markdown, fragments);
+  const nativeDefinitions = markdownReferenceDefinitionUrls(markdown, false);
+  const hiddenImageUrls = new Map(
+    [...definitions]
+      .filter(([label, url]) => nativeDefinitions.get(label) !== url)
+      .map(([, url]) => [url, url]),
+  );
   for (const [index, partIndex] of retainedTables.entries()) {
     const part = parts[partIndex];
-    if (part?.kind !== "markdown" || references[index]!.length === 0) continue;
-    const [bom, text] = splitLeadingBom(part.text);
-    parts[partIndex] = { ...part, text: `${bom}${references[index]!.join("\n")}\n\n${text}` };
+    if (part?.kind !== "markdown") continue;
+    const [bom, text] = splitLeadingBom(
+      rewriteImageUrls(
+        part.text,
+        hiddenImageUrls,
+        false,
+        undefined,
+        undefined,
+        undefined,
+        definitions,
+      ),
+    );
+    const prefix = references[index]!.length === 0 ? "" : `${references[index]!.join("\n")}\n\n`;
+    parts[partIndex] = { ...part, text: `${bom}${prefix}${text}` };
   }
   return parts;
 });
@@ -865,6 +882,7 @@ function rewriteImageUrls(
   onRewrittenImage?: (href: string, renderedUrl: string, markdownUrl: string) => void,
   onRewrittenVideo?: (url: string, image: MarkdownImage, markdownUrl: string) => string,
   onRewrittenFile?: (href: string) => string,
+  referenceDefinitions?: ReadonlyMap<string, string>,
 ): string {
   const hasHtmlImage = /<img(?=[\s/>])/i.test(markdown);
   if (
@@ -874,9 +892,9 @@ function rewriteImageUrls(
     return markdown;
   }
   const rawLines = markdown.split(/\r\n|[\r\n]/);
-  const definitions = markdown.includes("]:")
-    ? collectReferenceDefinitions(markdown)
-    : new Map<string, string>();
+  const definitions =
+    referenceDefinitions ??
+    (markdown.includes("]:") ? collectReferenceDefinitions(markdown) : new Map<string, string>());
   let changed = false;
   const skipCode = codeSkipper(markdown);
   let linkLabels: ReadonlyArray<readonly [number, number]> | undefined;
@@ -966,7 +984,7 @@ function rewriteImageUrls(
           const replacement = imageDestination(
             replacements.get(parsed.image.url) ??
               (normalizeForNative &&
-              (parsed.destStart < 0 || nativeUrl !== parsed.image.url || /[()]/.test(nativeUrl))
+              (parsed.destStart < 0 || nativeUrl !== parsed.image.url || /[()|]/.test(nativeUrl))
                 ? nativeUrl.replaceAll("\\", "\\\\")
                 : undefined),
           );

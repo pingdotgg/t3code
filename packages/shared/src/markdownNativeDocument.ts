@@ -183,11 +183,20 @@ function htmlTags(content: string): RegExpExecArray[] {
 }
 
 function attribute(tag: string, name: string): string | null {
-  const attributes = /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g;
-  for (const match of tag.matchAll(attributes)) {
-    if (match[1]?.toLowerCase() === name) {
-      return decodeHtmlEntities(match[2] ?? match[3] ?? match[4] ?? "");
+  const attributes = /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/y;
+  let cursor = /^<\/?[\w:-]+/.exec(tag)?.[0].length ?? 0;
+  while (cursor < tag.length) {
+    while (cursor < tag.length && /\s/.test(tag[cursor]!)) cursor += 1;
+    if (cursor >= tag.length || tag[cursor] === ">") break;
+    attributes.lastIndex = cursor;
+    const match = attributes.exec(tag);
+    if (!match) {
+      while (cursor < tag.length && !/[\s>]/.test(tag[cursor]!)) cursor += 1;
+      continue;
     }
+    cursor = attributes.lastIndex;
+    if (match[1]?.toLowerCase() === name)
+      return decodeHtmlEntities(match[2] ?? match[3] ?? match[4] ?? "");
   }
   return null;
 }
@@ -693,22 +702,24 @@ export function markdownWithHtml(markdown: string): string {
 }
 
 /** Parsed reference identities and destinations, with the first definition winning. */
-export function markdownReferenceDefinitionUrls(markdown: string): ReadonlyMap<string, string> {
+export function markdownReferenceDefinitionUrls(
+  markdown: string,
+  flattenHtml = true,
+): ReadonlyMap<string, string> {
   const definitions = new Map<string, string>();
   const visit = (node: MarkdownNode) => {
     if (node.type === "definition" && !definitions.has(node.identifier))
       definitions.set(node.identifier, node.url);
     if ("children" in node) node.children.forEach(visit);
   };
-  visit(parse(normalizedMarkdown(markdown)));
+  visit(parse(flattenHtml ? normalizedMarkdown(markdown) : markdown));
   return definitions;
 }
 
 /** Reference definitions as authored, one line each, so a Windows destination keeps its backslashes. */
-export function markdownReferenceDefinitions(markdown: string): string[] {
+export function markdownReferenceDefinitions(markdown: string, flattenHtml = true): string[] {
   if (!markdown.includes("]:")) return [];
-  // Flattened as the renderer does it: a raw HTML block hides the definitions inside it.
-  const flattened = markdownWithHtml(markdown);
+  const flattened = flattenHtml ? markdownWithHtml(markdown) : markdown;
   const [, source] = splitLeadingBom(flattened);
   const definitions: string[] = [];
   const visit = (node: MarkdownNode, quotes: number) => {
@@ -732,7 +743,7 @@ export function markdownReferenceDefinitionsForFragments(
   fragments: ReadonlyArray<string>,
 ): ReadonlyArray<ReadonlyArray<string>> {
   if (fragments.length === 0) return [];
-  const definitions = markdownReferenceDefinitions(markdown);
+  const definitions = markdownReferenceDefinitions(markdown, false);
   if (definitions.length === 0) return fragments.map(() => []);
   const prefix = `${definitions.join("\n")}\n\n`;
   const firstDefinitions = new Map<string, { definition: string; order: number }>();
@@ -886,7 +897,8 @@ function transformNativeMarkdown(
             [];
           const firstCell = source.slice(start.offset, lineStart + prefix.length + header.length);
           const headerNeedsPipe =
-            firstCell.includes("|") && /^(?:\d+[.)](?:[ \t]|$)|[-+*][ \t]*$)/.test(firstCell);
+            firstCell.includes("|") &&
+            (/^(?:\d+[.)](?:[ \t]|$)|[-+*][ \t]*$)/.test(firstCell) || /^`{3,}/.test(firstCell));
           if (previous?.type === "paragraph" && previous.position?.end.line === start.line - 1) {
             // Replace only the container prefix, leaving cell edits disjoint from the table break.
             edits.push({
