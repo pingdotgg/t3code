@@ -17,6 +17,7 @@ import {
   normalizeAntigravitySessionUpdate,
   normalizeAntigravityToolCall,
   sanitizeAntigravityToolPayload,
+  makeAntigravityLeakedSystemMessages,
   makeAntigravityReadRepair,
 } from "./AntigravityProtocol.ts";
 import {
@@ -1129,4 +1130,62 @@ describe("Antigravity served reads", () => {
     );
     expect(foreignCall.data.rawInput).toEqual({ message: "Hello", toolSummary: "Send greeting" });
   });
+});
+
+describe("Antigravity leaked system messages", () => {
+  const reply = [
+    "Waiting for `verify` (~3 min).",
+    "user",
+    "The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.",
+    "",
+    "<SYSTEM_MESSAGE>",
+    "[Message] timestamp=2026-12-09T05:28:18Z sender=session-1/task-11872 priority=MESSAGE_PRIORITY_HIGH content=Check verify.",
+    "</SYSTEM_MESSAGE>",
+    "",
+    "Network issue, please try again.",
+  ].join("\n");
+
+  it.each([reply.length, 1, 7])(
+    "moves the span out of the reply into a notice when streamed in %i-character chunks",
+    (size) => {
+      const leaks = makeAntigravityLeakedSystemMessages();
+      const out: Array<EffectAcpSchema.SessionNotification> = [];
+      for (let index = 0; index < reply.length; index += size) {
+        out.push(
+          ...leaks({
+            sessionId: "session-1",
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              messageId: "message-1",
+              content: { type: "text", text: reply.slice(index, index + size) },
+            },
+          }),
+        );
+      }
+      out.push(
+        ...leaks({
+          sessionId: "session-1",
+          update: { sessionUpdate: "current_mode_update", currentModeId: "default" },
+        }),
+      );
+      const updates = out.map((notification) => notification.update);
+      const text = updates
+        .flatMap((update) =>
+          update.sessionUpdate === "agent_message_chunk" && update.content.type === "text"
+            ? [update.content.text]
+            : [],
+        )
+        .join("");
+      expect(text).toBe("Waiting for `verify` (~3 min).\n\nNetwork issue, please try again.");
+      expect(updates.filter((update) => update.sessionUpdate === "notice")).toEqual([
+        {
+          sessionUpdate: "notice",
+          severity: "info",
+          title: "Antigravity system message from task-11872",
+          description: "Check verify.",
+        },
+      ]);
+      expect(updates.at(-1)?.sessionUpdate).toBe("current_mode_update");
+    },
+  );
 });
