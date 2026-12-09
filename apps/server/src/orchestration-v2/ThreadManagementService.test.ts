@@ -759,6 +759,74 @@ it.effect("a run's delegated work excludes an earlier run's tasks, not a later r
   }),
 );
 
+it.effect(
+  "a run that handles a delegated completion stays the result after a monitor update starts it",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread:delegated-wait");
+      const projectId = ProjectId.make("project:delegated-wait");
+      const parent = RunId.make("parent");
+      const monitor = RunId.make("monitor");
+      const run = (id: RunId, ordinal: number, status: OrchestrationV2Run["status"]) => ({
+        id,
+        ordinal,
+        status,
+        userMessageId: MessageId.make(`start:${id}`),
+        startedAt: DateTime.makeUnsafe(ordinal * 1_000),
+        completedAt: DateTime.makeUnsafe(ordinal * 1_000 + 500),
+      });
+      const runs = [run(parent, 1, "completed"), run(monitor, 2, "completed")];
+      const startMessage = {
+        id: MessageId.make("start:monitor"),
+        runId: monitor,
+        role: "user",
+        notification: { source: { kind: "monitor" }, outcome: "updated" },
+      };
+      const completionSteer = {
+        id: MessageId.make("completion-steer"),
+        runId: monitor,
+        role: "user",
+        delegatedCompletion: { parentRunId: parent, generation: 1, taskIds: [] },
+      };
+      const service = yield* ThreadManagementService.ThreadManagementService.pipe(
+        Effect.provide(
+          ThreadManagementService.layer.pipe(
+            Layer.provide(
+              Layer.mock(Orchestrator.OrchestratorV2)({
+                getThreadEventSequence: () => Effect.succeed(0),
+                restartContinuationPending: () => Effect.succeed(false),
+                delegatedTaskResultPending: () => Effect.succeed(false),
+                getThreadRecords: (_threadId, _fields, filter) =>
+                  Effect.succeed({
+                    thread: { id: threadId, projectId, deletedAt: null },
+                    runs,
+                    messages: filter?.messageRunIds
+                      ? [startMessage, completionSteer]
+                      : filter?.monitorNotificationsOnly
+                        ? [startMessage]
+                        : [],
+                    subagents: [],
+                    providerThreads: [],
+                  } as unknown as OrchestrationV2ThreadProjection),
+              }),
+            ),
+            Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+            Layer.provide(ServerSettings.layerTest()),
+            Layer.provide(layerReceiptsTest),
+          ),
+        ),
+      );
+      const result = yield* service.waitForThread({
+        projectId,
+        threadId,
+        runId: parent,
+        timeoutMs: 1_000,
+        untilDelegatedWorkSettled: true,
+      });
+      expect(result).toMatchObject({ timedOut: false, resultRun: { id: monitor } });
+    }),
+);
+
 it.effect("a run's delegated work follows its task results into later runs, not a send's", () =>
   Effect.gen(function* () {
     const projectId = ProjectId.make("project:thread-management:wait-attributed");
