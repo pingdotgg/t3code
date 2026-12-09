@@ -662,7 +662,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const displayMediaHandlerSessions = new WeakSet<Session>();
   let frameCaptureWindowOpen = true;
   let currentMainWindow: BrowserWindow | undefined;
-  /** Guests a toolbar action is leaving, until the navigation starts or the page blocks it. */
+  /** Guests this window's toolbar, shortcut or mouse buttons are leaving, until the navigation starts or the page blocks it. */
   const leavingGuests = new Set<number>();
   let mainWindowCleanupFiber: Fiber.Fiber<void, never> | undefined;
   const tabLifecycleLocks = new Map<
@@ -1629,11 +1629,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       if (phase !== "up") return;
       runFork(
         attempt({ operation: "mouseNavigate", tabId, webContentsId: wc.id }, () => {
-          if (button === "back") {
-            if (wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
-          } else if (wc.navigationHistory.canGoForward()) {
-            wc.navigationHistory.goForward();
-          }
+          const history = wc.navigationHistory;
+          if (!(button === "back" ? history.canGoBack() : history.canGoForward())) return;
+          leavingGuests.add(wc.id);
+          if (button === "back") history.goBack();
+          else history.goForward();
         }).pipe(Effect.ignore),
       );
     };
@@ -1716,9 +1716,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         runFork(
           leaveBusyPage(wc).pipe(
             Effect.andThen(
-              attempt({ operation: "shortcut.refresh", tabId, webContentsId: wc.id }, () =>
-                wc.reload(),
-              ),
+              attempt({ operation: "shortcut.refresh", tabId, webContentsId: wc.id }, () => {
+                leavingGuests.add(wc.id);
+                wc.reload();
+              }),
             ),
             Effect.ignore,
           ),

@@ -1202,6 +1202,19 @@ describe("PreviewManager", () => {
           unloadEvent,
         );
         expect(showMessageBoxSync).not.toHaveBeenCalled();
+
+        // The refresh shortcut typed into the page reloads on its own path and asks too.
+        const reloaded = Promise.withResolvers<void>();
+        preview.reload.mockImplementationOnce(() => reloaded.resolve());
+        (preview.listeners.get("before-input-event") as (event: never, input: never) => void)(
+          { preventDefault: vi.fn() } as never,
+          { type: "keyDown", key: "r", code: "KeyR", meta: true, control: false } as never,
+        );
+        yield* Effect.promise(() => reloaded.promise);
+        (preview.listeners.get("will-prevent-unload") as (event: typeof unloadEvent) => void)(
+          unloadEvent,
+        );
+        expect(showMessageBoxSync).toHaveBeenCalledTimes(1);
       }),
     ),
   );
