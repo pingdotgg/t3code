@@ -4658,11 +4658,67 @@ function claudePendingBackgroundTasksFromRoster(
   );
 }
 
+type ClaudeCommandToolCall = {
+  readonly command: string | undefined;
+  readonly description: string | undefined;
+};
+
+function isClaudeCommandBackgroundTool(toolName: string): boolean {
+  return (
+    classifyClaudeNativeTool(toolName).itemType === "command_execution" || toolName === "Monitor"
+  );
+}
+
+// Claude Code puts the raw command in `description` when a Bash/Monitor call omits `description`.
+function classifyClaudeBackgroundTaskDescription(input: {
+  readonly description: string | undefined;
+  readonly taskType: string | null;
+  readonly toolUseId: string | undefined;
+  readonly trackedFallbackCommand: string | undefined;
+  readonly commandToolCalls: ReadonlyMap<string, ClaudeCommandToolCall>;
+}): { readonly description: string | undefined; readonly fallbackCommand: string | undefined } {
+  const trimmed = input.description?.trim();
+  if (trimmed === undefined || trimmed.length === 0) {
+    return { description: undefined, fallbackCommand: input.trackedFallbackCommand };
+  }
+  if (input.taskType !== "local_bash") {
+    return { description: input.description, fallbackCommand: undefined };
+  }
+  if (input.toolUseId !== undefined) {
+    const call = input.commandToolCalls.get(input.toolUseId);
+    if (call !== undefined) {
+      return call.description === undefined && call.command === trimmed
+        ? { description: undefined, fallbackCommand: trimmed }
+        : { description: input.description, fallbackCommand: undefined };
+    }
+    return input.trackedFallbackCommand === trimmed
+      ? { description: undefined, fallbackCommand: trimmed }
+      : { description: input.description, fallbackCommand: undefined };
+  }
+  if (input.trackedFallbackCommand === trimmed) {
+    return { description: undefined, fallbackCommand: trimmed };
+  }
+  let matchesUndescribed = false;
+  let matchesDescribed = false;
+  for (const call of input.commandToolCalls.values()) {
+    if (call.description === undefined && call.command === trimmed) matchesUndescribed = true;
+    if (call.description === trimmed) matchesDescribed = true;
+  }
+  return matchesUndescribed && !matchesDescribed
+    ? { description: undefined, fallbackCommand: trimmed }
+    : { description: input.description, fallbackCommand: undefined };
+}
+
 function parseClaudeBackgroundTaskEntry(
   entry: unknown,
   monitorTasks: ReadonlyMap<string, unknown>,
   toolUseIds: ReadonlyMap<string, string>,
-): OrchestrationV2PendingBackgroundTask | null {
+  undescribedTasks: ReadonlyMap<string, string> | undefined,
+  commandToolCalls: ReadonlyMap<string, ClaudeCommandToolCall>,
+): {
+  readonly task: OrchestrationV2PendingBackgroundTask;
+  readonly fallbackCommand: string | undefined;
+} | null {
   if (entry === null || typeof entry !== "object") {
     return null;
   }
@@ -4675,15 +4731,26 @@ function parseClaudeBackgroundTaskEntry(
   if (!isClaudeOpaqueBackgroundTaskType(taskType)) {
     return null;
   }
-  const description = Reflect.get(entry, "description");
-  return claudePendingBackgroundTask({
-    taskId,
+  const rawDescription = Reflect.get(entry, "description");
+  const toolUseId = toolUseIds.get(taskId);
+  const { description, fallbackCommand } = classifyClaudeBackgroundTaskDescription({
+    description: typeof rawDescription === "string" ? rawDescription : undefined,
     taskType,
-    startedByMonitor: monitorTasks.has(taskId),
-    description: typeof description === "string" ? description : undefined,
-    parentTaskId: Reflect.get(entry, "parent_task_id"),
-    toolUseId: toolUseIds.get(taskId),
+    toolUseId,
+    trackedFallbackCommand: undescribedTasks?.get(taskId),
+    commandToolCalls,
   });
+  return {
+    task: claudePendingBackgroundTask({
+      taskId,
+      taskType,
+      startedByMonitor: monitorTasks.has(taskId),
+      description,
+      parentTaskId: Reflect.get(entry, "parent_task_id"),
+      toolUseId,
+    }),
+    fallbackCommand,
+  };
 }
 
 function fileNameFromClaudeTool(toolName: string, input: ClaudeNativeToolInput): string {
@@ -6089,6 +6156,8 @@ interface ClaudeLiveQueryContext {
   readonly taskOutputRoot: string | undefined;
   // Root messages this process streamed; what it holds beyond the history it resumed.
   readonly emittedMessageUuids: Set<string>;
+  // Recent Bash/Monitor tool_use inputs in this CLI process, for detecting raw-command fallbacks.
+  readonly commandToolCalls: Map<string, ClaudeCommandToolCall>;
   transcriptPath: string | undefined;
 }
 
@@ -7145,6 +7214,45 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         );
         // Roster entries carry only Claude's task id; the timeline item is keyed by the tool call.
         const toolUseIdsByTaskId = yield* Ref.make(new Map<string, string>());
+        const undescribedBackgroundTasksByNativeThread = new Map<string, Map<string, string>>();
+        const setUndescribedBackgroundTask = (
+          nativeThreadId: string,
+          taskId: string,
+          fallbackCommand: string | undefined,
+        ) => {
+          const existing = undescribedBackgroundTasksByNativeThread.get(nativeThreadId);
+          if (fallbackCommand === undefined) {
+            if (existing === undefined) return;
+            existing.delete(taskId);
+            if (existing.size === 0) {
+              undescribedBackgroundTasksByNativeThread.delete(nativeThreadId);
+            }
+            return;
+          }
+          const map = existing ?? new Map<string, string>();
+          map.set(taskId, fallbackCommand);
+          if (existing === undefined) {
+            undescribedBackgroundTasksByNativeThread.set(nativeThreadId, map);
+          }
+        };
+        const trackClaudeCommandToolCalls = (
+          liveQuery: ClaudeLiveQueryContext,
+          message: SDKMessage,
+        ) => {
+          for (const toolUse of claudeToolUseBlocksFromAssistantMessage(message)) {
+            if (!isClaudeCommandBackgroundTool(toolUse.name)) continue;
+            const toolInput = claudeNativeToolInputFromUnknown(toolUse.input);
+            const command = firstStringInputField(toolInput, ["command"]);
+            const description = firstStringInputField(toolInput, ["description"]);
+            if (command === undefined && description === undefined) continue;
+            liveQuery.commandToolCalls.delete(toolUse.id);
+            liveQuery.commandToolCalls.set(toolUse.id, { command, description });
+          }
+          for (const oldest of liveQuery.commandToolCalls.keys()) {
+            if (liveQuery.commandToolCalls.size <= 64) break;
+            liveQuery.commandToolCalls.delete(oldest);
+          }
+        };
         const claudeMonitors = yield* Ref.make<{
           readonly calls: ReadonlySet<string>;
           readonly tasks: ReadonlyMap<
@@ -7415,6 +7523,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           moveMapKey(appliedSessionTitles, fromId, toId);
           moveMapKey(settledTurnByNativeThread, fromId, toId);
           moveMapKey(scheduledWakeupsByNativeThread, fromId, toId);
+          moveMapKey(undescribedBackgroundTasksByNativeThread, fromId, toId);
           moveMapKey(modelLedgers, fromId, toId);
           if (sessionCronNativeThreads.delete(fromId)) sessionCronNativeThreads.add(toId);
           if (possibleEarlyWakeNativeThreads.delete(fromId)) {
@@ -8094,24 +8203,37 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             nativeThreadId: string,
             tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
           ) {
-            yield* Ref.update(pendingBackgroundTasksByNativeThread, (current) => {
+            const undescribedForThread =
+              undescribedBackgroundTasksByNativeThread.get(nativeThreadId);
+            const merged = yield* Ref.modify(pendingBackgroundTasksByNativeThread, (current) => {
               const updated = new Map(current);
+              const nextMerged: OrchestrationV2PendingBackgroundTask[] = [];
               if (tasks.length === 0) {
                 updated.delete(nativeThreadId);
               } else {
-                updated.set(
-                  nativeThreadId,
-                  new Map(
-                    tasks.map((task) => {
-                      const previous = current.get(nativeThreadId)?.get(task.taskId);
-                      return [task.taskId, { ...previous, ...task }] as const;
-                    }),
-                  ),
-                );
+                const next = new Map<string, OrchestrationV2PendingBackgroundTask>();
+                for (const task of tasks) {
+                  const previous = current.get(nativeThreadId)?.get(task.taskId);
+                  let combined: OrchestrationV2PendingBackgroundTask;
+                  if (previous === undefined) {
+                    combined = task;
+                  } else if (
+                    undescribedForThread?.has(task.taskId) &&
+                    task.description === undefined
+                  ) {
+                    const { description: _description, ...rest } = previous;
+                    combined = { ...rest, ...task };
+                  } else {
+                    combined = { ...previous, ...task };
+                  }
+                  next.set(task.taskId, combined);
+                  nextMerged.push(combined);
+                }
+                updated.set(nativeThreadId, next);
               }
-              return updated;
+              return [nextMerged, updated] as const;
             });
-            yield* rememberOpaqueTasks(tasks);
+            yield* rememberOpaqueTasks(merged);
             if (tasks.length > 0) {
               yield* markWakeEligibleOpaqueBackgroundTasks(
                 nativeThreadId,
@@ -8119,6 +8241,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               );
             }
             const listed = new Set(tasks.map((task) => task.taskId));
+            if (undescribedForThread !== undefined) {
+              for (const taskId of undescribedForThread.keys()) {
+                if (!listed.has(taskId)) undescribedForThread.delete(taskId);
+              }
+              if (undescribedForThread.size === 0) {
+                undescribedBackgroundTasksByNativeThread.delete(nativeThreadId);
+              }
+            }
             const keepListed = (current: Map<string, Set<string>>) => {
               const marked = current.get(nativeThreadId);
               if (marked === undefined) return current;
@@ -8193,6 +8323,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   nativeThreadId,
                   taskId,
                 ),
+                Effect.sync(() => setUndescribedBackgroundTask(nativeThreadId, taskId, undefined)),
               ]),
             ),
           );
@@ -8208,6 +8339,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               updated.delete(nativeThreadId);
               return updated;
             });
+            undescribedBackgroundTasksByNativeThread.delete(nativeThreadId);
             yield* clearNativeThreadTaskIdSet(awaitedBackgroundTasksByNativeThread, nativeThreadId);
             yield* clearNativeThreadTaskIdSet(
               userActionBackgroundTasksByNativeThread,
@@ -12012,6 +12144,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           readonly nativeThreadId: string;
           readonly message: SDKMessage;
           readonly activeContext: ActiveClaudeTurnContext | null;
+          readonly commandToolCalls: Map<string, ClaudeCommandToolCall>;
         }) {
           const message = input.message;
           let rosterChanged = false;
@@ -12046,13 +12179,27 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 toolUseIds.set(taskId, task.nativeItemId);
               }
             }
+            const undescribedTasks = undescribedBackgroundTasksByNativeThread.get(
+              input.nativeThreadId,
+            );
             for (const entry of roster) {
-              const task = parseClaudeBackgroundTaskEntry(entry, monitorTasks, toolUseIds);
-              if (task !== null) {
+              const parsed = parseClaudeBackgroundTaskEntry(
+                entry,
+                monitorTasks,
+                toolUseIds,
+                undescribedTasks,
+                input.commandToolCalls,
+              );
+              if (parsed !== null) {
+                setUndescribedBackgroundTask(
+                  input.nativeThreadId,
+                  parsed.task.taskId,
+                  parsed.fallbackCommand,
+                );
                 // A foreground command Claude moved to the background first appears here.
                 nextTasks.push({
-                  ...backgroundTaskLaunch(input.activeContext, task.nativeItemId),
-                  ...task,
+                  ...backgroundTaskLaunch(input.activeContext, parsed.task.nativeItemId),
+                  ...parsed.task,
                 });
               }
             }
@@ -12077,18 +12224,29 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if (message.is_backgrounded === false) {
               return false;
             }
+            const taskType = claudeTaskTypeFromSdkMessage(message);
+            const { description, fallbackCommand } = classifyClaudeBackgroundTaskDescription({
+              description:
+                typeof message.description === "string" ? message.description : undefined,
+              taskType,
+              toolUseId,
+              trackedFallbackCommand: undescribedBackgroundTasksByNativeThread
+                .get(input.nativeThreadId)
+                ?.get(message.task_id),
+              commandToolCalls: input.commandToolCalls,
+            });
+            setUndescribedBackgroundTask(input.nativeThreadId, message.task_id, fallbackCommand);
             yield* upsertPendingBackgroundTask(input.nativeThreadId, {
               ...backgroundTaskLaunch(input.activeContext, message.tool_use_id),
               ...claudePendingBackgroundTask({
                 taskId: message.task_id,
-                taskType: claudeTaskTypeFromSdkMessage(message),
+                taskType,
                 startedByMonitor: yield* isClaudeMonitorTask({
                   nativeThreadId: input.nativeThreadId,
                   taskId: message.task_id,
                   toolUseId: message.tool_use_id,
                 }),
-                description:
-                  typeof message.description === "string" ? message.description : undefined,
+                description,
                 parentTaskId: Reflect.get(message, "parent_task_id"),
                 toolUseId,
               }),
@@ -12096,12 +12254,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             rosterChanged = true;
           } else if (message.type === "system" && message.subtype === "task_notification") {
             yield* endClaudeMonitorTasks((taskId) => taskId === message.task_id);
-            yield* Ref.update(toolUseIdsByTaskId, (current) => {
-              if (!current.has(message.task_id)) return current;
-              const updated = new Map(current);
-              updated.delete(message.task_id);
-              return updated;
-            });
+            const endedToolUseId =
+              (yield* Ref.modify(toolUseIdsByTaskId, (current) => {
+                const toolUseId = current.get(message.task_id);
+                if (toolUseId === undefined) return [undefined, current] as const;
+                const updated = new Map(current);
+                updated.delete(message.task_id);
+                return [toolUseId, updated] as const;
+              })) ?? message.tool_use_id?.trim();
+            if (endedToolUseId !== undefined && endedToolUseId.length > 0) {
+              input.commandToolCalls.delete(endedToolUseId);
+            }
             const turn = input.activeContext;
             const notifiedTask =
               turn !== null &&
@@ -12248,6 +12411,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
           // Track before routing: idle-wake Monitors report tasks before replaying their tool calls.
           yield* trackClaudeMonitorCalls(message);
+          trackClaudeCommandToolCalls(liveQuery, message);
           yield* trackClaudeScheduledWakeup(liveQuery.nativeThreadId, message);
           // Update before routing because the idle wake gate reads this.
           if (
@@ -12366,6 +12530,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 nativeThreadId: liveQuery.nativeThreadId,
                 message,
                 activeContext: null,
+                commandToolCalls: liveQuery.commandToolCalls,
               });
               const registered = (yield* Ref.get(sessionSubagentsByTaskId)).get(message.task_id);
               const settled = settledTurnByNativeThread.get(liveQuery.nativeThreadId);
@@ -12403,6 +12568,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 nativeThreadId: liveQuery.nativeThreadId,
                 message,
                 activeContext: null,
+                commandToolCalls: liveQuery.commandToolCalls,
               });
               yield* bufferWakeMessage({
                 nativeThreadId: liveQuery.nativeThreadId,
@@ -13110,6 +13276,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               nativeThreadId: liveQuery.nativeThreadId,
               message,
               activeContext: context,
+              commandToolCalls: liveQuery.commandToolCalls,
             });
             return;
           }
@@ -13158,6 +13325,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 nativeThreadId: liveQuery.nativeThreadId,
                 message,
                 activeContext: context,
+                commandToolCalls: liveQuery.commandToolCalls,
               });
             } else {
               const launch =
@@ -13375,6 +13543,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               nativeThreadId: liveQuery.nativeThreadId,
               message,
               activeContext: context,
+              commandToolCalls: liveQuery.commandToolCalls,
             });
             if (
               !wasBackgroundTask &&
@@ -15287,6 +15456,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               hostPlatform,
             ),
             emittedMessageUuids: new Set(),
+            commandToolCalls: new Map(),
             transcriptPath: undefined,
           };
           // One step, so the replaced process cannot exit between the install and the handoff.

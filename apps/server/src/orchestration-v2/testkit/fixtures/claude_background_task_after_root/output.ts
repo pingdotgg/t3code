@@ -6,6 +6,7 @@ import {
   assertBaseProjection,
   assertSemanticProjectionIntegrity,
   assertUserMessagesInclude,
+  backgroundNotifications,
   projectionFor,
 } from "../shared.ts";
 import { CLAUDE_BACKGROUND_TASK_AFTER_ROOT_PROMPT } from "./input.ts";
@@ -87,6 +88,24 @@ export function assertClaudeBackgroundTaskAfterRootOutput(
   assert.equal(projection.providerThreads[0]?.status, "idle");
   assert.deepEqual(projection.providerThreads[0]?.pendingBackgroundTasks ?? [], []);
   assert.lengthOf(projection.subagents, 0);
+
+  const rosterTasks = result.domainEvents
+    .flatMap((event) =>
+      event.type === "provider-thread.updated" ? (event.payload.pendingBackgroundTasks ?? []) : [],
+    )
+    .filter((task) => task.taskId === BACKGROUND_TASK_ID);
+  assert.isAtLeast(rosterTasks.length, 1);
+  for (const task of rosterTasks) {
+    assert.isUndefined(task.description);
+    assert.equal(task.command, "sleep 25 && echo L2_BG_DONE");
+  }
+  assert.deepEqual(backgroundNotifications(projection), [
+    {
+      summary: "Command finished",
+      outcome: "completed",
+      source: { kind: "command" },
+    },
+  ]);
 
   const assistantTexts = projection.turnItems.flatMap((item) =>
     item.type === "assistant_message" ? [item.text] : [],

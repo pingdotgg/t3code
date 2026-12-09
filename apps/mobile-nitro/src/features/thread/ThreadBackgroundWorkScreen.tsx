@@ -10,6 +10,7 @@ import {
   type PendingBackgroundWorkItem,
   presentPendingBackgroundWork,
 } from "@t3tools/client-runtime/state/thread-execution";
+import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { useEffect, useState } from "react";
@@ -19,7 +20,12 @@ import { Text, View } from "nitro-ui-renderer";
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { environmentThreadShells, threadEnvironment } from "../../state/threads.ts";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadEnvironment,
+} from "../../state/threads.ts";
+import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
@@ -50,11 +56,18 @@ function usePendingBackgroundWork(threadRef: ScopedThreadRef, resolve: MessageRe
 
 function BackgroundWorkRow(props: {
   readonly item: PendingBackgroundWorkItem;
+  readonly command: string | undefined;
+  readonly described: boolean;
   readonly onOpen: (item: PendingBackgroundWorkItem) => void;
 }) {
   const theme = useTheme();
+  const typography = useAppearanceTypography();
   const m = useMessages();
-  const { item } = props;
+  const { item, command, described } = props;
+  const kindLabel = m(KIND_LABELS[item.kind]);
+  const title = !described && command !== undefined ? kindLabel : item.label;
+  const showKindSubtitle = described || command === undefined;
+  const showCommand = command !== undefined && command !== title;
   const row = (
     <View
       layout={{
@@ -68,11 +81,24 @@ function BackgroundWorkRow(props: {
       <Icon name={KIND_ICONS[item.kind]} size={15} color={theme.muted} />
       <View layout={{ flex: 1, gap: 2 }}>
         <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
-          {item.label}
+          {title}
         </Text>
-        <Text fontSize={12} color={theme.muted}>
-          {m(KIND_LABELS[item.kind])}
-        </Text>
+        {showKindSubtitle ? (
+          <Text fontSize={12} color={theme.muted}>
+            {kindLabel}
+          </Text>
+        ) : null}
+        {showCommand ? (
+          <Text
+            fontSize={12}
+            lineHeight={17}
+            color={theme.muted}
+            numberOfLines={0}
+            {...(typography.monoFont === undefined ? {} : { font: typography.monoFont })}
+          >
+            {command}
+          </Text>
+        ) : null}
       </View>
       {item.childThreadId === undefined ? null : (
         <Icon name="chevron.right" size={12} color={theme.iconSubtle} />
@@ -101,7 +127,9 @@ export function ThreadBackgroundWorkScreen() {
     environmentId: params.environmentId,
     threadId: params.threadId,
   }));
-  const { presentation } = usePendingBackgroundWork(threadRef, m);
+  const { tasks, presentation } = usePendingBackgroundWork(threadRef, m);
+  const detail = useAtomValue(environmentThreadDetails.threadAtom(threadRef));
+  const turnItems = detail?.projection.turnItems ?? [];
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <ScrollPage paddingHorizontal={20} paddingBottom={24}>
@@ -116,21 +144,47 @@ export function ThreadBackgroundWorkScreen() {
             {m(msg("Nothing running in the background."))}
           </Text>
         ) : (
-          presentation.items.map((item) => (
-            <BackgroundWorkRow
-              key={item.taskId}
-              item={item}
-              onOpen={(opened) => {
-                if (opened.childThreadId === undefined) return;
-                navigation.replace("Thread", {
-                  environmentId: threadRef.environmentId,
-                  threadId: opened.childThreadId,
-                  title: opened.label,
-                  subtitle: "",
-                });
-              }}
-            />
-          ))
+          presentation.items.map((item) => {
+            const pending = tasks.find((candidate) => candidate.taskId === item.taskId);
+            const itemKey = pending?.nativeItemId ?? item.taskId;
+            let turnItemCommand: string | undefined;
+            if (pending?.command === undefined) {
+              for (let index = turnItems.length - 1; index >= 0; index -= 1) {
+                const candidate = turnItems[index];
+                if (candidate === undefined) continue;
+                const matched =
+                  pending?.itemId === undefined
+                    ? (candidate.nativeItemRef?.nativeId || candidate.id) === itemKey
+                    : candidate.id === pending.itemId;
+                if (matched) {
+                  if (candidate.type === "command_execution") {
+                    turnItemCommand = candidate.input;
+                  }
+                  break;
+                }
+              }
+            }
+            const rawCommand = pending?.command ?? turnItemCommand;
+            const command = rawCommand?.trim() ? commandDisplayText(rawCommand) : undefined;
+            const described = Boolean(pending?.description?.trim());
+            return (
+              <BackgroundWorkRow
+                key={item.taskId}
+                item={item}
+                command={command}
+                described={described}
+                onOpen={(opened) => {
+                  if (opened.childThreadId === undefined) return;
+                  navigation.replace("Thread", {
+                    environmentId: threadRef.environmentId,
+                    threadId: opened.childThreadId,
+                    title: opened.label,
+                    subtitle: "",
+                  });
+                }}
+              />
+            );
+          })
         )}
       </ScrollPage>
     </View>
