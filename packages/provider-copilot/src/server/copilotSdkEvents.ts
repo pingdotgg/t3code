@@ -102,8 +102,8 @@ const longContextCost = (prices: ModelBillingTokenPrices | undefined): string | 
   const output = priceRatio(prices?.longContext?.outputPrice, prices?.outputPrice);
   if (input === undefined || output === undefined) return undefined;
   if (input <= 1 && output <= 1) return undefined;
-  // The long rate applies only to requests larger than the default window.
   const rate = input === output ? `${input}x` : `${input}x in, ${output}x out`;
+  // GitHub's pricing table applies the long rate only to requests larger than the default window.
   const window = prices?.maxPromptTokens;
   return window === undefined ? `${rate} past Default` : `${rate} above ${formatTokens(window)}`;
 };

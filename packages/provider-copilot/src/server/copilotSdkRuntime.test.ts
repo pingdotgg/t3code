@@ -526,7 +526,12 @@ it.effect("offers the long context window only where a model has one, keeping it
           name: "A",
           supportedReasoningEfforts: ["medium", "high"],
           billing: {
-            tokenPrices: { maxPromptTokens: 168_000, longContext: { maxPromptTokens: 936_000 } },
+            tokenPrices: {
+              inputPrice: 2,
+              outputPrice: 10,
+              maxPromptTokens: 168_000,
+              longContext: { inputPrice: 4, outputPrice: 20, maxPromptTokens: 936_000 },
+            },
           },
         } as Model,
         { id: "model-b", name: "B" } as Model,
@@ -539,7 +544,7 @@ it.effect("offers the long context window only where a model has one, keeping it
     assert.strictEqual(option?.currentValue, "default");
     assert.deepEqual(option?.type === "select" ? option.options : [], [
       { value: "default", name: "Default (168K)" },
-      { value: "long_context", name: "Long (936K)" },
+      { value: "long_context", name: "Long (936K)", description: "2x above 168K" },
     ]);
 
     yield* runtime.setConfigOption("context_tier", "default");

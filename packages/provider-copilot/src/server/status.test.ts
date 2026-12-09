@@ -90,6 +90,15 @@ it("says what the long context window costs only when it costs more than Default
       longContext: { inputPrice: 2, outputPrice: 10 },
     }),
   );
+  assert.strictEqual(
+    longOption({
+      inputPrice: 2,
+      outputPrice: 10,
+      maxPromptTokens: 272_000,
+      longContext: { inputPrice: 4, outputPrice: 10 },
+    }),
+    "2x in, 1x out above 272K",
+  );
   assert.isUndefined(longOption({ inputPrice: 2, longContext: { inputPrice: 4 } }));
   assert.isUndefined(longOption({ longContext: { maxPromptTokens: 1_000_000 } }));
 });
