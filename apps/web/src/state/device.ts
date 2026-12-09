@@ -14,7 +14,6 @@ import {
 import * as Effect from "effect/Effect";
 import { useMessages } from "gt-react";
 import * as Option from "effect/Option";
-import * as Schedule from "effect/Schedule";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -136,12 +135,26 @@ const readDeviceDetail = (get: Atom.AtomContext, key: DeviceDetailKey) =>
     .pipe(
       Effect.matchCause({
         onSuccess: (detail) => get.set(deviceDetailAtom(key), { detail, error: null }),
-        // A failed reread keeps the settings the host last confirmed.
         onFailure: (cause) =>
           get.set(deviceDetailAtom(key), {
-            detail: get.registry.get(deviceDetailAtom(key)).detail,
+            detail: null,
             error: formatEnvironmentQueryError(cause),
           }),
+      }),
+    );
+
+// Updates only the detail: an action's error stays shown, and a failed reread keeps the last settings.
+const rereadDeviceDetail = (get: Atom.AtomContext, key: DeviceDetailKey) =>
+  deviceEnvironment.detail
+    .run(get.registry, {
+      environmentId: key.environmentId,
+      input: { hostId: key.hostId, deviceId: key.deviceId },
+    })
+    .pipe(
+      Effect.matchCause({
+        onSuccess: (detail) =>
+          get.set(deviceDetailAtom(key), { ...get.registry.get(deviceDetailAtom(key)), detail }),
+        onFailure: () => {},
       }),
     );
 
@@ -162,7 +175,9 @@ const DEVICE_DETAIL_POLL_MS = 3_000;
 export const deviceDetailPollAtom = Atom.family((key: DeviceDetailKey) =>
   Atom.make((get) =>
     readDeviceDetail(get, key).pipe(
-      Effect.repeat(Schedule.spaced(DEVICE_DETAIL_POLL_MS)),
+      Effect.andThen(
+        rereadDeviceDetail(get, key).pipe(Effect.delay(DEVICE_DETAIL_POLL_MS), Effect.forever),
+      ),
       Effect.asVoid,
     ),
   ).pipe(Atom.withLabel(`device-detail-poll:${key.hostId}:${key.deviceId}`)),

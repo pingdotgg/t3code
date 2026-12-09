@@ -163,7 +163,7 @@ it("serializes rapid actions and retains confirmed settings while pending or aft
   expect(controls.disabled).toBe(false);
 });
 
-it("rereads an Android device while following its foreground app, keeping settings on failure", async () => {
+it("rereads an Android device while following its foreground app, keeping action errors and settings", async () => {
   setup();
   const android: DeviceSummary = { ...device, platform: "android" };
   const withApp = (id: string): Result => {
@@ -183,11 +183,16 @@ it("rereads an Android device while following its foreground app, keeping settin
   );
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(controls.foregroundApp?.id).toBe("com.first");
+  action.mockResolvedValueOnce({ _tag: "Failure", cause: offline });
+  await act(async () => {
+    expect(await controls.act({ type: "setAppearance", value: "dark" })).toBe(false);
+  });
   read.mockResolvedValueOnce(withApp("com.second"));
   await act(() => vi.advanceTimersByTimeAsync(3_000));
   expect(controls.foregroundApp?.id).toBe("com.second");
-  read.mockResolvedValueOnce({ _tag: "Failure", cause: offline });
-  await act(() => vi.advanceTimersByTimeAsync(3_000));
   expect(controls.error).toBe("Device offline");
+  read.mockResolvedValueOnce({ _tag: "Failure", cause: Cause.fail(new Error("Read failed")) });
+  await act(() => vi.advanceTimersByTimeAsync(3_000));
   expect(controls.foregroundApp?.id).toBe("com.second");
+  expect(controls.error).toBe("Device offline");
 });
