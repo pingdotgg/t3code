@@ -39,15 +39,16 @@ export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBod
   const readAsMarkdown = (cell: BodySegment) =>
     cell.kind !== "markdown" ||
     /\n[ \t]*\r?\n[ \t]*$/u.test(body.slice(0, cell.sourceOffset + leading));
-  const inReadingOrder = segments.flatMap((segment) =>
+  const inReadingOrder = (segment: BodySegment): ReadonlyArray<BodySegment> =>
     segment.kind === "table"
-      ? segment.rows.flat().flatMap((cell) => cell.segments.filter(readAsMarkdown))
-      : [segment],
-  );
+      ? segment.rows
+          .flat()
+          .flatMap((cell) => cell.segments.filter(readAsMarkdown).flatMap(inReadingOrder))
+      : [segment];
   const cited: string[] = [];
   const withStubs = new Map<BodySegment, PullRequestBodySegment>();
   let added = 0;
-  for (const segment of inReadingOrder) {
+  for (const segment of segments.flatMap(inReadingOrder)) {
     const bomLength =
       segment.kind === "markdown" && segment.sourceOffset === 0 && segment.text.startsWith("\uFEFF")
         ? 1
