@@ -223,6 +223,7 @@ import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import {
   CHECKOUT_REFUSAL,
+  QUEUE_PAUSED_REFUSAL,
   userFacingDispatchErrorMessage,
 } from "./orchestration-v2/UserFacingErrors.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
@@ -2727,6 +2728,12 @@ export const layerWsRpc = (
                   Effect.mapError((cause) => {
                     if (cause._tag === "EnvironmentAuthorizationError") return cause;
                     const detail = userFacingDispatchErrorMessage(cause);
+                    const refusal =
+                      cause._tag === "OrchestratorCommandPreviouslyRejectedError"
+                        ? cause.detail
+                        : cause._tag === "OrchestratorCommandRejectedError"
+                          ? cause.cause
+                          : undefined;
                     return new OrchestrationV2DispatchCommandError({
                       commandId: command.commandId,
                       commandType: command.type,
@@ -2734,12 +2741,11 @@ export const layerWsRpc = (
                       cause._tag === "OrchestratorCommandRejectedError"
                         ? { rejected: true as const }
                         : {}),
-                      ...((cause._tag === "OrchestratorCommandPreviouslyRejectedError" &&
-                        cause.detail === CHECKOUT_REFUSAL) ||
-                      (cause._tag === "OrchestratorCommandRejectedError" &&
-                        cause.cause === CHECKOUT_REFUSAL)
+                      ...(refusal === CHECKOUT_REFUSAL
                         ? { reason: "checkout" as const }
-                        : {}),
+                        : refusal === QUEUE_PAUSED_REFUSAL
+                          ? { reason: "queue_paused" as const }
+                          : {}),
                       message: detail ?? "Failed to dispatch orchestration V2 command",
                       ...(detail === undefined ? {} : { detail }),
                       cause,
@@ -3605,7 +3611,8 @@ export const layerWsRpc = (
         [WS_METHODS.peerLinksNames]: (_input) =>
           peerLinks.names.pipe(Effect.map((links) => ({ links }))),
         [WS_METHODS.peerLinksLink]: (input) => peerLinks.link(input),
-        [WS_METHODS.peerLinksUnlink]: ({ environmentId }) => peerLinks.unlink(environmentId),
+        [WS_METHODS.peerLinksUnlink]: ({ environmentId, expectedGrantId }) =>
+          peerLinks.unlink(environmentId, expectedGrantId),
         [WS_METHODS.peerLinksSubscribeThread]: (input) => peerThreadRelay.subscribe(input),
         [WS_METHODS.peerLinksThreadHistoryPage]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(

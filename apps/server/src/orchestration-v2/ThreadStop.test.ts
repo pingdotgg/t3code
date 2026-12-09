@@ -62,6 +62,7 @@ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { pendingStoppedDelegatedTasks } from "./RestartBackgroundNote.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
+import { QUEUE_PAUSED_REFUSAL } from "./UserFacingErrors.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -153,6 +154,27 @@ const send = (threadId: ThreadId, text: string, type: "start_immediately" | "que
       creationSource: "web",
     });
   });
+
+const offlineReply = (threadId: ThreadId) =>
+  ({
+    type: "message.dispatch",
+    commandId: CommandId.make(`offline:${threadId}`),
+    threadId,
+    messageId: MessageId.make(`offline:${threadId}`),
+    text: "Send when connected",
+    attachments: [],
+    dispatchMode: { type: "queue_after_active" },
+    createdBy: "user",
+    creationSource: "mobile",
+    expectedThread: {
+      projectId: ProjectId.make("project:thread-stop"),
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+    },
+  }) as const;
 
 const delegate = (parentThreadId: ThreadId, task: string) =>
   Effect.gen(function* () {
@@ -877,6 +899,16 @@ it.effect("a message the user sends after Stop releases the held queue; an agent
       payload: { ...scheduled, status: "completed", completedAt: now },
     });
 
+    // The last run finished normally, but a reconnect must not release earlier work.
+    const reply = offlineReply(threadId);
+    const refusal = yield* orchestrator.dispatch(reply).pipe(Effect.flip);
+    assert.ok(refusal._tag === "OrchestratorCommandRejectedError");
+    assert.equal(refusal.cause, QUEUE_PAUSED_REFUSAL);
+    const replay = yield* orchestrator.dispatch(reply).pipe(Effect.flip);
+    assert.ok(replay._tag === "OrchestratorCommandPreviouslyRejectedError");
+    assert.equal(replay.detail, QUEUE_PAUSED_REFUSAL);
+    assert.equal((yield* threadState(threadId)).runs[1], "queued:held");
+
     // The user is back: the held message follows their run, and a wake that
     // queues behind it is not held by the old Stop.
     yield* send(threadId, "back", "start_immediately");
@@ -1035,6 +1067,12 @@ it.effect.each([false, true])(
         assert.equal(result?.latestRunStopRequested, stopped);
       }
 
+      if (stopped) {
+        // Stop also protects an idle thread without a held message.
+        const refusal = yield* orchestrator.dispatch(offlineReply(threadId)).pipe(Effect.flip);
+        assert.ok(refusal._tag === "OrchestratorCommandRejectedError");
+        assert.equal(refusal.cause, QUEUE_PAUSED_REFUSAL);
+      }
       yield* send(threadId, "next", "start_immediately");
       assert.isFalse((yield* projections.getThreadShell(threadId))?.latestRunStopRequested);
     }).pipe(Effect.provide(layerTest)),

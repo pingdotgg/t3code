@@ -94,7 +94,13 @@ final class ServerSettingsViewController: SettingsList {
         if environment.permissions.contains("access:read") {
             links.append(Row(String(localized: "Devices and access"), symbol: "person.badge.key", accessory: .disclosure) { [weak self] in
                 guard let self else { return }
-                navigationController?.pushViewController(DeviceAccessViewController(rpc: rpc, environment: environment), animated: true)
+                let access = DeviceAccessViewController(rpc: rpc, environment: environment) { [weak self] in
+                    guard let self else { return false }
+                    // Access-only sessions cannot subscribe to server config.
+                    return config == .null || (config["environment"]["capabilities"]["peerLinks"] == true &&
+                        config["settings"]["linkedEnvironmentsEnabled"] == true)
+                }
+                navigationController?.pushViewController(access, animated: true)
             })
         }
         if environment.permissions.contains("diagnostics:read") {

@@ -1,3 +1,6 @@
+"%@ (on settle)" = "%@ (при разборе треда)";
+"%@ (setup)" = "%@ (при настройке)";
+"%@ (setup, on settle)" = "%@ (при настройке и разборе треда)";
 "%@ (shared)" = "%@ (общий)";
 "%@ cores" = "Ядра: %@";
 "%@ left for T3 Code data and worktrees." = "Осталось %@ для данных и рабочих деревьев T3 Code.";
@@ -66,7 +69,6 @@
 "Reading aloud" = "Чтение вслух";
 "Reconnect to change permissions or Plan mode." = "Подключитесь снова, чтобы изменить разрешения или режим планирования.";
 "Remove some references before sending." = "Удалите часть ссылок перед отправкой.";
-"Restore the thread’s permissions and Plan mode before resuming." = "Перед возобновлением восстановите разрешения и режим планирования беседы.";
 "Resume and continue queue" = "Возобновить и продолжить очередь";
 "Resume reading" = "Продолжить чтение";
 "Skip code blocks" = "Пропускать блоки кода";
@@ -103,6 +105,7 @@
 "A view with this name already exists." = "Представление с таким названием уже существует.";
 "About" = "О приложении";
 "Access" = "Доступ";
+"Access changed. Check the list again." = "Права доступа изменились. Проверьте список ещё раз.";
 "Access for agents on %@" = "Права агентов на компьютере %@";
 "Accessibility" = "Доступность";
 "Account" = "Аккаунт";
@@ -144,6 +147,7 @@
 "Agents" = "Агенты";
 "Agents can interact with the browser on this environment." = "Агенты могут управлять браузером в этом окружении.";
 "Agents can work in checked folders. Unchecking a folder keeps its files. Repositories inside the project are included automatically." = "Агенты могут работать в отмеченных папках. Если снять отметку, файлы останутся на месте. Репозитории внутри проекта добавляются автоматически.";
+"Agents on %@ will lose access to %@. If it answers, its session will end too." = "Агенты на компьютере %1$@ потеряют доступ к компьютеру %2$@. Если он ответит, сеанс на нём тоже завершится.";
 "Agents · %lld" = "Агенты · %lld";
 "Agents · %lld/%lld working" = "Агенты · работают %lld/%lld";
 "All" = "Все";
@@ -210,6 +214,7 @@
 "Assignee" = "Исполнитель";
 "Assignees" = "Исполнители";
 "Ask anything" = "Спросите что угодно";
+"Assistant quote" = "Цитата из ответа ассистента";
 "Attach" = "Прикрепить";
 "Attach up to 100 files per message." = "К сообщению можно прикрепить до 100 файлов.";
 "Attachment" = "Вложение";
@@ -261,6 +266,7 @@
 "Cancelled" = "Отменён";
 "Category" = "Категория";
 "Change account" = "Сменить аккаунт";
+"Change project folder" = "Изменить папку проекта";
 "Change what %@ shares with the agent?" = "Изменить данные, которыми сервер %@ делится с агентом?";
 "Changed files" = "Изменённые файлы";
 "Changed files (%lld)" = "Изменённые файлы (%lld)";
@@ -271,6 +277,7 @@
 "Changing checkout…" = "Смена рабочей копии…";
 "Chat input" = "Ввод в чате";
 "ChatGPT usage limit reached" = "Достигнут лимит использования ChatGPT";
+"Check again" = "Проверить снова";
 "Check device tool versions" = "Проверить версии инструментов устройства";
 "Check for provider updates" = "Проверять обновления провайдеров";
 "Check remaining usage and upcoming resets." = "Проверьте остаток лимита и время его обновления.";
@@ -296,7 +303,6 @@
 "Choose a line in the same block of changes." = "Выберите строку в том же блоке изменений.";
 "Choose a model" = "Выберите модель";
 "Choose a new file in an existing workspace folder. If the server cannot create it, use Copy plan or Share." = "Укажите новое имя файла в существующей папке рабочей области. Если сервер не сможет создать файл, выберите «Копировать план» или «Поделиться».";
-"Choose a new name in this folder. The original file and your draft will stay unchanged." = "Выберите новое имя в этой папке. Исходный файл и черновик останутся без изменений.";
 "Choose a project" = "Выберите проект";
 "Choose a project or thread" = "Выберите проект или тред";
 "Choose a response in the approval request before sending." = "Перед отправкой выберите ответ в запросе на одобрение.";
@@ -304,6 +310,7 @@
 "Choose files" = "Выбрать файлы";
 "Choose files for this page?" = "Выбрать файлы для этой страницы?";
 "Choose files totaling less than 100 MB." = "Выберите файлы общим размером менее 100 МБ.";
+"Choose folder" = "Выбрать папку";
 "Choose machine" = "Выбрать компьютер";
 "Choose up to 20 files." = "Выберите до 20 файлов.";
 "Choose up to four shortcuts. Drag to reorder." = "Выберите до четырёх команд. Перетаскивайте их, чтобы изменить порядок.";
@@ -374,9 +381,11 @@
 "Continue" = "Продолжить";
 "Continue cloning on the host." = "Продолжите клонирование на хосте.";
 "Continue conversation" = "Продолжить разговор";
+"Continue on another machine" = "Продолжить на другом компьютере";
 "Continue threads after updates" = "Продолжать треды после обновлений";
 "Continue with %@" = "Продолжить через %@";
 "Continue with email" = "Продолжить по почте";
+"Continue without project" = "Продолжить без проекта";
 "Contract" = "Контракт";
 "Control" = "Control";
 "Convert to draft" = "Перевести в черновик";
@@ -388,8 +397,11 @@
 "Copy address" = "Копировать адрес";
 "Copy All" = "Копировать всё";
 "Copy as Markdown" = "Копировать как Markdown";
+"Copy quote" = "Копировать цитату";
 "Could not answer the request. Check the thread and try again." = "Не удалось ответить на запрос. Проверьте тред и повторите попытку.";
+"Could not confirm the change. Refresh and check access." = "Не удалось подтвердить изменение. Обновите список и проверьте права доступа.";
 "Could not get a pairing code. Enter a code from that machine." = "Не удалось получить код сопряжения. Введите код с того компьютера.";
+"Could not load linked machines." = "Не удалось загрузить список привязанных компьютеров.";
 "Could not load linked machines. Close this request and try again." = "Не удалось загрузить список привязанных компьютеров. Закройте этот запрос и повторите попытку.";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "На другом компьютере создайте привязку в разделе «Общий доступ» и вставьте её код сюда.";
 "Delete thread…" = "Удалить ветку…";
@@ -601,6 +613,7 @@
 "Error" = "Ошибка";
 "Every %@" = "Каждые %@";
 "Every filter must match. Use paths such as body.action or headers.x-event." = "Должны совпасть все фильтры. Используйте пути вроде body.action или headers.x-event.";
+"Every thread that uses this project folder will use the new folder. Files stay in place." = "Все треды, использующие эту папку проекта, перейдут на новую папку. Файлы останутся на месте.";
 "Everyone" = "Все пользователи";
 "Excerpt unavailable" = "Фрагмент кода недоступен";
 "Existing guest links will work again. Anyone with a link can read its shared thread." = "Существующие гостевые ссылки снова заработают. Любой, у кого есть ссылка, сможет прочитать соответствующий тред.";
@@ -612,6 +625,7 @@
 "Expand" = "Развернуть";
 "Expanded" = "Развёрнуты";
 "Expected" = "Ожидалось";
+"Expired" = "Срок действия истёк";
 "Expires %@" = "Истекает %@";
 "Export" = "Экспортировать";
 "Export cancelled" = "Экспорт отменён";
@@ -676,6 +690,7 @@
 "Git actions" = "Действия Git";
 "Git URL or owner/repository" = "URL Git или владелец/репозиторий";
 "Go back and reconnect before saving." = "Вернитесь и подключитесь заново перед сохранением.";
+"Go to message" = "Перейти к сообщению";
 "Go to thread %lld" = "Перейти к треду %lld";
 "Goal blocked" = "Цель заблокирована";
 "Goal complete" = "Цель достигнута";
@@ -721,6 +736,7 @@
 "Include projects" = "Включить проекты";
 "Include server resources" = "Включить сведения о ресурсах сервера";
 "Included automatically" = "Добавлено автоматически";
+"Incoming agent sessions on %@" = "Входящие сеансы агентов на компьютере %@";
 "Indent" = "Увеличить отступ";
 "Initialize Git here?" = "Инициализировать Git здесь?";
 "Initialize Git repository" = "Инициализировать репозиторий Git";
@@ -767,6 +783,7 @@
 "Larger" = "Крупнее";
 "Last activity" = "Последняя активность";
 "Last message" = "Последнее сообщение";
+"Last request failed" = "Последний запрос завершился ошибкой";
 "Last run" = "Последний запуск";
 "Leave the message blank to generate it with your configured model." = "Оставьте поле пустым, чтобы настроенная модель создала сообщение.";
 "Left" = "Влево";
@@ -779,8 +796,10 @@
 "Link a machine" = "Привязать компьютер";
 "Link current thread" = "Привязать текущий тред";
 "Link from %@?" = "Создать привязку с компьютера %@?";
+"Link removed from %@. The session on %@ may still be active." = "Привязка удалена на компьютере %1$@. Сеанс на компьютере %2$@ может быть ещё активен.";
 "Link request closed" = "Запрос на привязку закрыт";
 "Linked" = "Привязан";
+"Linked from %@" = "Привязки с компьютера %@";
 "Linked thread · Read only" = "Связанный тред · Только чтение";
 "Link…" = "Привязать…";
 "Live Activities" = "Эфир активности";
@@ -871,6 +890,8 @@
 "Move thread" = "Переместить тред";
 "Move to %@" = "Перенести на %@";
 "Move to another line" = "Переместить на другую строку";
+"Move to draft or retry after work resumes." = "Переместите сообщение в черновик или повторите попытку после возобновления работы.";
+"Move to project…" = "Переместить в проект…";
 "Moving this thread to %@." = "Перенос треда на %@.";
 "Moving thread" = "Перенос треда";
 "Names" = "Имена";
@@ -927,6 +948,7 @@
 "No groups" = "Без группировки";
 "No limit" = "Без ограничений";
 "No lines" = "Нет строк";
+"No linked machines" = "Нет привязанных компьютеров";
 "No linked machines. Link one on desktop or web." = "У этой машины нет привязанных машин. Привяжите машину в Настройках на компьютере или в веб-версии.";
 "No linked servers" = "Нет привязанных серверов";
 "No longer available" = "Больше недоступно";
@@ -941,6 +963,8 @@
 "No permission to read usage limits." = "Нет прав на просмотр лимитов использования.";
 "No preview available" = "Предпросмотр недоступен";
 "No project" = "Без проекта";
+"No project scripts" = "Нет скриптов проекта";
+"No project · New empty folder" = "Без проекта · Новая пустая папка";
 "No projects found on %@." = "На %@ нет проектов.";
 "No projects yet" = "Проектов пока нет";
 "No providers available." = "Нет доступных провайдеров";
@@ -967,6 +991,7 @@
 "Not responding to Stop" = "Нет ответа на запрос остановки";
 "Not saved offline" = "Не сохранено для работы офлайн";
 "Not sent · Checkout changed" = "Не отправлено · Рабочая копия изменилась";
+"Not sent · Queue paused" = "Не отправлено · Очередь приостановлена";
 "Not sent · Review message" = "Не отправлено · Проверить сообщение";
 "Not sent · Review thread" = "Не отправлено · Проверить тред";
 "Not sent. Review the draft." = "Не отправлено. Проверьте черновик.";
@@ -989,6 +1014,7 @@
 "Only people with access to this environment can open the thread link." = "Ссылку на тред могут открыть только пользователи с доступом к окружению.";
 "Only the first results are shown. Refine your search to see more." = "Есть ещё результаты поиска. Уточните запрос, чтобы увидеть их.";
 "Open %@" = "Открыть %@";
+"Open quote" = "Открыть цитату";
 "Open T3 to refresh" = "Откройте T3 для обновления";
 "Open" = "Открыть";
 "Open a writable draft first." = "Сначала откройте доступный для записи черновик.";
@@ -1045,6 +1071,7 @@
 "Pause" = "Приостановить";
 "Pause live output" = "Приостановить обновление вывода";
 "Paused" = "Приостановлен";
+"Paused · %lld queued" = "Пауза · В очереди (%lld)";
 "Permissions" = "Разрешения";
 "Photos" = "Фото";
 "Pin" = "Закрепить";
@@ -1097,8 +1124,10 @@
 "Queued message" = "Сообщение в очереди";
 "Quote" = "Цитировать";
 "Raw token cost" = "Расчётная стоимость токенов";
+"Reachable" = "Доступен";
 "Reactions" = "Реакции";
 "Read a resource from %@?" = "Прочитать ресурс с сервера %@?";
+"Read and run threads" = "Чтение и запуск тредов";
 "Read only" = "Только чтение";
 "Read projects and threads without making changes." = "Просматривать проекты и треды без внесения изменений.";
 "Reading repository…" = "Чтение репозитория…";
@@ -1137,6 +1166,8 @@
 "Reload stream" = "Перезагрузить трансляцию";
 "Reload the stream to reconnect device controls." = "Перезагрузите трансляцию, чтобы снова управлять устройством.";
 "Reload without cache" = "Обновить без кеша";
+"Remove link" = "Удалить привязку";
+"Remove link to %@?" = "Удалить привязку к компьютеру %@?";
 "Remove unused worktrees before the disk fills up and agents fail." = "Удалите ненужные рабочие деревья, пока диск не заполнился и агенты не перестали работать.";
 "Remove" = "Удалить";
 "Remove %@" = "Удалить %@";
@@ -1451,6 +1482,7 @@
 "Stack" = "Стек";
 "Stalled" = "Нет прогресса";
 "Standard" = "Стандартная";
+"Start a new terminal for this script." = "Откройте новый терминал для этого скрипта.";
 "Start a new worktree from" = "Основа нового рабочего дерева";
 "Start a thread" = "Начать тред";
 "Start a thread on the first run" = "Создать тред при первом запуске";
@@ -1526,6 +1558,7 @@
 "Text and code also follow the system text size." = "Размер текста и кода также зависит от системного размера текста.";
 "Text size" = "Размер текста";
 "That name is taken. Choose a different name." = "Это имя уже занято. Выберите другое.";
+"That result is no longer available. Choose another." = "Этот результат больше недоступен. Выберите другой.";
 "The agent can no longer receive this response. Restart the run to continue." = "Агент больше не может принять этот ответ. Перезапустите выполнение, чтобы продолжить.";
 "The agent requires approval for this action even with full access." = "Агент требует подтверждения этого действия даже при полном доступе.";
 "The app can save previews again as you use it." = "При дальнейшем использовании приложение может снова сохранить превью.";
@@ -1538,6 +1571,8 @@
 "The chat changed. Select the message again." = "Тред изменился. Выберите сообщение, чтобы откатиться снова.";
 "The connection changed. Check the thread and try again." = "Подключение изменилось. Проверьте тред и попробуйте ещё раз.";
 "The conversation and code will move. This copy will become read-only." = "Чат и код будут перенесены. Эта копия станет доступна только для чтения.";
+"The conversation stays with the thread. Files stay in their current folder." = "Переписка останется в треде. Файлы останутся в текущей папке.";
+"The copy stays in this folder and can appear in Changes." = "Копия останется в этой папке и может появиться в разделе «Изменения».";
 "The destination gets this conversation, unpushed commits, and uncommitted changes. This copy becomes read-only." = "Тред переносится вместе с перепиской и кодом, включая неотправленные коммиты и незакоммиченные изменения. Эта копия станет доступной только для чтения.";
 "The device lease ended." = "Срок аренды устройства истёк.";
 "The device stream stopped." = "Трансляция с устройства остановлена.";
@@ -1547,6 +1582,7 @@
 "The host no longer has progress for this clone. Check the project folder." = "На хосте больше нет данных о ходе клонирования. Проверьте папку проекта.";
 "The message left the queue. Your edits and new attachments are in the draft." = "Сообщение вышло из очереди. Правки и новые вложения сохранены в черновике.";
 "The model or its settings changed. Check the model before sending." = "Модель или её настройки изменились. Проверьте модель перед отправкой.";
+"The original and your draft stay unchanged." = "Оригинал и ваш черновик останутся без изменений.";
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "Исходное место назначения недоступно. Скопируйте сообщение или откройте вложение, чтобы сохранить его.";
 "The original is protected. Open Save Options in the filename menu." = "Оригинал защищён. Откройте «Параметры сохранения» в меню имени файла.";
 "The page closed its file picker. Choose the files again." = "Страница закрыла окно выбора файлов. Выберите файлы снова.";
@@ -1556,6 +1592,7 @@
 "The provider did not report a reset time. Retry when your limit resets." = "Достигнут лимит использования. Провайдер не сообщил время сброса. Повторите вручную, когда лимит станет доступен.";
 "The provider has no child work to show." = "У провайдера нет подзадач для показа.";
 "The provider returned no usable clone URL." = "Провайдер не вернул подходящий URL для клонирования.";
+"The queued message changed. Your edits and new attachments are in the draft." = "Сообщение в очереди изменилось. Ваши правки и новые вложения сохранены в черновике.";
 "The request expired or another device already handled it." = "Запрос истёк или был обработан на другом устройстве.";
 "The request failed." = "Не удалось выполнить запрос.";
 "The request was declined or failed." = "Запрос отклонён или завершился ошибкой.";
@@ -1624,6 +1661,7 @@
 "This ends all sessions and erases %@." = "Все сеансы завершатся, а все данные на устройстве %@ будут удалены.";
 "This ends all sessions for %@." = "Все сеансы устройства %@ завершатся.";
 "This ends all sessions for this device, including this connection if it belongs to the device." = "Все сеансы этого устройства завершатся, включая текущее подключение, если оно относится к этому устройству.";
+"This ends the agent’s session on %@." = "Сеанс агента на компьютере %@ завершится.";
 "This ends the current guest’s access. The new link lets one person read this thread for 24 hours." = "Текущий гость потеряет доступ. По новой ссылке один человек сможет читать тред 24 часа.";
 "This ends the session. For a T3 Connect device, it also revokes the device and ends its other sessions." = "Сеанс завершится. Для устройства T3 Connect также будет отозван доступ и завершены остальные сеансы.";
 "This file is already open for editing." = "Этот файл уже открыт для редактирования.";
@@ -1636,17 +1674,20 @@
 "This link will stop working." = "Эта ссылка перестанет работать.";
 "This machine cannot accept one of the files. Deselect it or choose another machine." = "Этот компьютер не может принять один из файлов. Снимите с него отметку или выберите другой компьютер.";
 "This machine is already saved. In Settings, hold its name and choose Add route." = "Эта машина уже сохранена. В настройках нажмите и удерживайте её название, затем выберите «Добавить маршрут».";
+"This message is no longer available." = "Это сообщение больше недоступно.";
 "This permanently deletes the thread, its side chats, scheduled tasks and terminal history." = "Ветка, её боковые чаты, запланированные задачи и история терминала будут удалены навсегда.";
 "This project cannot create a worktree. Choose a workspace before sending." = "В этом проекте нельзя создать рабочее дерево. Перед отправкой выберите рабочую область.";
 "This project only" = "Только этот проект";
 "This prompt is longer than 8,000 characters." = "В запросе больше 8 000 символов.";
 "This provider is unavailable." = "Этот провайдер недоступен.";
+"This pull request is unavailable in this project." = "Этот пул-реквест недоступен в этом проекте.";
 "This queued message cannot be edited." = "Это сообщение в очереди нельзя изменить.";
 "This quote would make the message too long. Shorten the draft or select less text." = "С этой цитатой сообщение будет слишком длинным. Сократите черновик или выделите меньше текста.";
 "This removes offline previews from this device. Your connections, drafts, unsent messages and server threads stay intact." = "Офлайн-превью будут удалены с этого устройства. Подключения, черновики, неотправленные сообщения и треды на сервере сохранятся.";
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "Аккаунт исчезнет из списка выбора модели на %@. Папка останется на сервере, а сеанс входа сохранится.";
 "This removes the unfinished checkout on the host." = "При отмене неполная рабочая копия на хосте будет удалена.";
 "This save could overwrite changes made after the file check." = "При сохранении можно перезаписать изменения, внесённые после последней проверки файла.";
+"This script changed. Choose it again." = "Скрипт изменился. Выберите его ещё раз.";
 "This server cannot verify the terminal process. Copy the command instead." = "Этот сервер не может проверить процесс терминала. Скопируйте команду.";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "Этот сервер не может открыть файл как текст. Чтобы сохранить копию черновика, выберите „Сохранить в «Файлы»“.";
 "This server can’t safely replace this file. Save a copy instead." = "Этот сервер не может безопасно заменить файл. Сохраните копию.";
@@ -1734,6 +1775,7 @@
 "Unlink current thread" = "Отвязать текущий тред";
 "Unpin" = "Открепить";
 "Unpriced" = "Цена неизвестна";
+"Unreachable" = "Недоступен";
 "Unread" = "Непрочитанное";
 "Unsettle" = "Вернуть из разобранных";
 "Unsnooze" = "Вернуть из отложенных";
@@ -1748,6 +1790,8 @@
 "Update Draft" = "Обновить черновик";
 "Update queued message" = "Обновить сообщение в очереди";
 "Update saved view" = "Обновить сохранённое представление";
+"Update the host to change queued messages." = "Обновите сервер, чтобы менять сообщения в очереди.";
+"Update the host to resume this thread safely." = "Обновите сервер, чтобы безопасно возобновить этот тред.";
 "Update the host to send queued messages." = "Обновите сервер, чтобы отправить сообщения из очереди.";
 "Updated from the server." = "Файл обновлён с сервера.";
 "URL or localhost:port" = "URL или localhost:порт";
@@ -1768,6 +1812,7 @@
 "Use credit" = "Использовать кредит";
 "Use default" = "По умолчанию";
 "Use desktop or web for the webhook URL and signature settings." = "Настройте URL вебхука и подпись в настольном приложении или веб-версии.";
+"Use folder" = "Использовать папку";
 "Use local branch" = "Использовать локальную ветку";
 "Use one line of visible text." = "Используйте одну строку видимого текста.";
 "Use project default" = "Использовать настройки проекта";

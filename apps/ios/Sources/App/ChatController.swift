@@ -43,12 +43,15 @@ final class ChatController: UIViewController {
     }
     private var canOperate: Bool {
         guard let workspace, workspace.canOperate else { return false }
-        if thread != nil { return activeSubscription != nil }
+        if let thread { return activeSubscription != nil && workspace.changingWorkspace != thread.id }
         return workspace.project(project.id)?.raw["archivedAt"] == .null
     }
     var canManageGoal: Bool { canOperate && canCompose && streamError == nil && connectionMessage == nil }
     private lazy var goal = ThreadGoalBar(chat: self)
     private lazy var fileRecovery = FileRecoveryButton(chat: self)
+    private lazy var workspaceRecovery = WorkspaceRecoveryButton(chat: self)
+    var workspaceMissing: Bool { !workspaceRecovery.isHidden }
+    func checkWorkspaceAgain() { workspaceRecovery.update(force: true) }
     private let guest = GuestStatusButton()
     private lazy var rewind = ThreadRewind(commands: commands, data: data, composer: composer)
     private let banner = UIButton(type: .system)
@@ -66,6 +69,7 @@ final class ChatController: UIViewController {
     var threadTools: ThreadTools?
     weak var settings: ThreadSettingsViewController?
     private var pendingSearch: (query: String, messageID: String?)?
+    private var pendingCitation: String?
     var selectedWorkspace: JSON? {
         get {
             loadViewIfNeeded()
@@ -120,7 +124,7 @@ final class ChatController: UIViewController {
     private var bottomClearance: NSLayoutConstraint!
     private var finding = false
     private var warning: HostPressure.Kind?
-    private lazy var controls = ComposerStack(rows: [banner, stopNotice, guest, agents, queue, goal, start, missingProject],
+    private lazy var controls = ComposerStack(rows: [banner, stopNotice, guest, agents, queue, goal, start, missingProject, workspaceRecovery],
                                               content: [fileRecovery, composer.view])
     private var controlsCenter: NSLayoutConstraint!
     private var controlsWidth: NSLayoutConstraint!
@@ -170,7 +174,6 @@ final class ChatController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
-        view.addGestureRecognizer(BackSwipeObserver(self, scrolling: timeline.scrollView))
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in self.updateHeading() }
         registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (self: Self, _) in
             if self.pendingTimeline && self.readingOutput { self.displayTimeline() }
@@ -193,6 +196,16 @@ final class ChatController: UIViewController {
         resumeButton.menu = filesButton.menu
         addChild(timeline)
         addChild(composer)
+        timeline.onJumpButton = { [weak self] button in
+            guard let self else { return }
+            if canCompose {
+                composer.includeJumpButton(button)
+            } else {
+                button.configuration?.title = button.accessibilityLabel
+                button.configuration?.imagePadding = 6
+                controls.addArrangedSubview(button)
+            }
+        }
         view.addSubview(timeline.view)
         timeline.view.translatesAutoresizingMaskIntoConstraints = false
         timeline.didMove(toParent: self)
@@ -215,7 +228,7 @@ final class ChatController: UIViewController {
         }, for: .touchUpInside)
         queue.isHidden = true
         queue.showsMenuAsPrimaryAction = true
-        for button in [banner, stopNotice, queue, start, missingProject] {
+        for button in [banner, stopNotice, queue, start, missingProject, workspaceRecovery] {
             let height = button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
             height.priority = .init(999)
             height.isActive = true
@@ -414,11 +427,30 @@ final class ChatController: UIViewController {
     }
 
     func find(_ query: String, messageID: String?) {
+        pendingCitation = nil
         pendingSearch = (query, messageID)
         revealSearchIfReady()
     }
 
+    func showCitationMessage(_ id: String) {
+        pendingSearch = nil
+        pendingCitation = id
+        revealSearchIfReady()
+    }
+
     private func revealSearchIfReady() {
+        if isChatVisible, let message = pendingCitation, let detail {
+            if let target = detail.items.first(where: { $0.isCitationSource(message) }) {
+                pendingCitation = nil
+                timeline.jumpToMessage(target.id)
+            } else if activeSubscription != nil, detail.hasMoreHistory || !detail.historyGaps.isEmpty {
+                if history == nil { loadEarlier(.entry(message)) }
+            } else if !detail.isCached || workspace?.shellReady != true {
+                pendingCitation = nil
+                reportFailure(RPCError(String(localized: "This message is no longer available.")))
+            }
+            return
+        }
         guard isChatVisible, let pendingSearch, detail != nil else { return }
         self.pendingSearch = nil
         timeline.findInThread(pendingSearch.query, messageID: pendingSearch.messageID)
@@ -474,6 +506,7 @@ final class ChatController: UIViewController {
         history?.cancel()
         history = nil
         loadingHistory = nil
+        pendingCitation = nil
     }
 
     var newDraftKey: String?
@@ -482,6 +515,26 @@ final class ChatController: UIViewController {
     func insert(_ text: String) {
         loadViewIfNeeded()
         composer.insert(text)
+    }
+
+    private func openCommand(_ item: TimelineItem) {
+        // The tools can outlive this chat controller. A fork can also show its parent's command.
+        guard let threadID = item.raw["threadId"].string ?? threadID else { return }
+        func makeReader() -> TimelineToolController {
+            let reader = TimelineToolController(item: item) { [data] id in
+                try await data.item(threadID: threadID, itemID: id)
+            }
+            reader.commandStream = { [data, weak workspace] id in
+                guard workspace?.catalog?.supportsCommandOutput == true else { return nil }
+                return try await data.commandOutput(threadID: threadID, itemID: id)
+            }
+            return reader
+        }
+        if let workspace, workspace.chat === self, workspace.canShowInspector || workspace.hasHinge {
+            workspace.showTool(.command, from: self, replacing: threadTools?.command?.itemID != item.id, make: makeReader)
+        } else {
+            timeline.presentReader(makeReader())
+        }
     }
 
     private func wireActions() {
@@ -497,6 +550,7 @@ final class ChatController: UIViewController {
         }
         timeline.senderTitle = { [weak self] in self?.senderTitle($0) }
         timeline.onOpenSender = { [weak self] in self?.openSender($0) }
+        timeline.onOpenReference = { [weak self] in self?.inspectReference($0) }
         timeline.forkAction = { [weak self] in self?.forkAction($0, at: $1) }
         timeline.showReadAloudBar = { [weak self] bar in
             guard let self else { return }
@@ -523,10 +577,7 @@ final class ChatController: UIViewController {
             guard let self, let threadID else { throw WorkspaceError.unavailable }
             return try await data.item(threadID: threadID, itemID: itemID)
         }
-        timeline.commandStream = { [weak self] itemID in
-            guard let self, let threadID, workspace?.catalog?.supportsCommandOutput == true else { return nil }
-            return try await data.commandOutput(threadID: threadID, itemID: itemID)
-        }
+        timeline.onOpenCommand = { [weak self] in self?.openCommand($0) }
         timeline.onOpenAttachment = { [weak self] item, siblings in
             guard let self else { return }
             RichToolOutput.present(item, siblings: siblings, rpc: rpc, environment: environment, machine: machineName,
@@ -560,6 +611,16 @@ final class ChatController: UIViewController {
             rewind.present(item, detail: detail, catalog: workspace?.catalog, from: self)
         }
         timeline.onQuote = { [weak self] in self?.composer.insertQuote($0) }
+        timeline.onCite = { [weak self] item, body, range in
+            guard let self, detail?.items.contains(where: { $0 === item }) == true else { return }
+            if canCompose, let threadID,
+               let source = AssistantCitation.selection(range, in: body, machine: environment.id, thread: threadID,
+                                                       message: item.raw["messageId"].string ?? item.id) {
+                composer.insertCitation(source)
+            } else {
+                composer.insertQuote((body as NSString).substring(with: range))
+            }
+        }
         composer.onOpenAttachment = { [weak self] item, siblings in
             guard let self else { return }
             AttachmentPreview.present(item, siblings: siblings, rpc: rpc, machine: machineName, from: self)
@@ -620,6 +681,7 @@ final class ChatController: UIViewController {
                                                      permissions: environment.permissions)
                 : nil
             guard canCompose, canOperate else { throw WorkspaceError.readOnly }
+            guard !workspaceMissing else { throw RPCError(String(localized: "Missing folder")) }
             guard selectedWorkspace == submission.workspace else {
                 throw ComposerProblem("The workspace changed. Check it before sending.")
             }
@@ -772,6 +834,7 @@ final class ChatController: UIViewController {
             updateHeading()
         }
         if moved || subscriptionChanged || wasWritable != canCompose || runningChanged || old?.stopRequest != next.stopRequest ||
+            old?.workspaceFailure != next.workspaceFailure ||
             old?.supportsSteer != next.supportsSteer || old?.lockedProviderID != next.lockedProviderID || old?.isCached != next.isCached ||
             old?.thread.modelSelection != next.thread.modelSelection || old?.thread.runtimeMode != next.thread.runtimeMode ||
             old?.thread.interactionMode != next.thread.interactionMode || old?.thread.archivedAt != next.thread.archivedAt ||
@@ -821,12 +884,24 @@ final class ChatController: UIViewController {
                 case .work(let anchor): try await data.loadOlder(id, workAnchor: anchor)
                 }
             } catch {
-                if !Task.isCancelled { self?.reportFailure(error) }
+                if !Task.isCancelled {
+                    if case .entry(let target) = request, self?.pendingCitation == target { self?.pendingCitation = nil }
+                    self?.reportFailure(error)
+                }
             }
             guard !Task.isCancelled, let self else { return }
+            // The history publication can still be in transit to the visible chat.
+            if case .entry(let target) = request, pendingCitation == target, let subscription = activeSubscription,
+               let loaded = await data.liveThread(id, on: subscription), !Task.isCancelled, pendingCitation == target,
+               !loaded.items.contains(where: { $0.isCitationSource(target) }) {
+                pendingCitation = nil
+                reportFailure(RPCError(String(localized: "This message is no longer available.")))
+            }
+            guard !Task.isCancelled else { return }
             history = nil
             loadingHistory = nil
             displayTimeline()
+            if let pendingCitation, request != .entry(pendingCitation) { revealSearchIfReady() }
         }
         displayTimeline()
     }
@@ -981,6 +1056,7 @@ final class ChatController: UIViewController {
         config.titleLineBreakMode = .byTruncatingTail
         config.baseForegroundColor = syncing ? .label : .systemOrange
         banner.configuration = config
+        banner.menu = workspace?.recoveryRoutes.map { UIMenu(children: [$0]) }
         banner.isUserInteractionEnabled = !syncing
         banner.accessibilityTraits = syncing ? .staticText : .button
         banner.accessibilityHint = syncing ? nil : String(localized: "Retry connection")
@@ -1012,6 +1088,7 @@ final class ChatController: UIViewController {
 
     func refreshComposer() {
         guard isViewLoaded else { return }
+        workspaceRecovery.update()
         updateStopNotice()
         agents.update(detail: detail, canOperate: canOperate, catalog: workspace?.catalog)
         prompts.commands = liveCommands ?? commands

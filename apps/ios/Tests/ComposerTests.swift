@@ -344,14 +344,14 @@ final class ComposerTests: XCTestCase {
         let refs = try XCTUnwrap(decoded.references)
         XCTAssertEqual(refs.map { $0.record["environmentId"] }, ["studio", "laptop"])
 
-        let item: JSON = ["text": .string(wire.text), "context": context]
+        let item: JSON = ["id": "m", "updatedAt": "2026-12-01T14:00:00.000Z", "text": .string(wire.text), "context": context]
         let edit = try XCTUnwrap(QueuedEdit(run: ["id": "q"], item: item, selection: nil))
         var revised = ComposerDraft(text: text, references: refs)
         let first = try XCTUnwrap(refs.first?.range)
         revised.text = (text as NSString).replacingCharacters(in: first, with: "this")
         revised.adjustReferences(replacing: first, delta: 4 - first.length)
         let update = revised.message.wire
-        let command = edit.command(threadID: "active", text: update.text, choice: nil, uploads: [], references: update.context)
+        let command = try edit.command(threadID: "active", text: update.text, choice: nil, uploads: [], references: update.context)
         XCTAssertEqual(command["context"]["records"].array?.map { $0["environmentId"] }, ["laptop"])
         XCTAssertEqual(ComposerReference.display(update.text, context: command["context"]), "Compare this to @Route")
     }
@@ -361,11 +361,12 @@ final class ComposerTests: XCTestCase {
         let kept: JSON = ["id": "one", "name": "one.png"]
         let removed: JSON = ["id": "two", "name": "two.png"]
         let item: JSON = [
+            "id": "m", "updatedAt": "2026-12-01T14:00:00.000Z",
             "text": "Before", "attachments": .array([kept, removed]),
             "context": ["version": 1, "records": [["attachmentId": "one"], ["kind": "image", "contextId": "img", "attachmentId": "two"], ["kind": "thread"]]],
         ]
         var edit = try XCTUnwrap(QueuedEdit(run: ["id": "queued"], item: item, selection: original))
-        let textOnly = edit.command(threadID: "thread", text: "First\nSecond", choice: original, uploads: [])
+        let textOnly = try edit.command(threadID: "thread", text: "First\nSecond", choice: original, uploads: [])
         XCTAssertEqual(textOnly["text"], "First\nSecond")
         XCTAssertNil(textOnly.object?["modelSelection"])
         XCTAssertNil(textOnly.object?["attachments"])
@@ -374,7 +375,8 @@ final class ComposerTests: XCTestCase {
         edit.files.removeLast()
         let upload: JSON = ["id": "pending", "name": "new.png"]
         let replacement = ChatSelection(instanceId: "two", model: "beta")
-        let changed = edit.command(threadID: "thread", text: "", choice: replacement, uploads: [upload])
+        let changed = try edit.command(threadID: "thread", text: "", choice: replacement, uploads: [upload])
+        XCTAssertEqual(changed["expectedMessage"], ["id": item["id"], "updatedAt": item["updatedAt"]])
         XCTAssertEqual(changed["attachments"], .array([kept, upload]))
         XCTAssertEqual(changed["text"], .string(ChatTurn.attachmentPrompt))
         XCTAssertEqual(changed["modelSelection"], replacement.modelSelection)
@@ -387,17 +389,49 @@ final class ComposerTests: XCTestCase {
         defer { ComposerDrafts.remove(environmentID: environment) }
         let key = environment + "/thread/example"
         let run: JSON = ["id": "queued"]
+        let item: JSON = ["id": "m", "runId": "queued", "updatedAt": "2026-12-01T14:00:00.000Z", "text": "Queued message"]
         let rpc = RPCClient(environmentID: environment)
         let composer = ComposerViewController()
         composer.configure(draftID: key, rpc: rpc)
         try composer.prefill("Unsent message")
-        composer.updateQueuedRuns([run])
-        composer.editQueued(run: run, item: ["text": "Queued message"])
+        composer.updateQueuedRuns([run], items: [item])
+        composer.editQueued(run: run, item: item)
         composer.insert(" revised")
         XCTAssertEqual(ComposerDrafts.read(key).text, "Unsent message")
-        composer.updateQueuedRuns([])
+        composer.updateQueuedRuns([], items: [])
         XCTAssertEqual(ComposerDrafts.read(key).text, "Unsent message\n\nQueued message revised")
         XCTAssertNil(ComposerDrafts.read(key + "/edit").edit)
+        await rpc.close()
+    }
+
+    @MainActor
+    func testAQueuedEditKeepsLocalWorkWhenAnotherClientChangesOnlyTheAttachments() async throws {
+        let environment = UUID().uuidString
+        defer { ComposerDrafts.remove(environmentID: environment) }
+        let key = environment + "/thread/example"
+        let run: JSON = ["id": "queued"]
+        var item: JSON = ["id": "m", "runId": "queued", "updatedAt": "2026-12-01T14:00:00.000Z",
+                          "text": "Review", "attachments": [["id": "old", "name": "old.txt"]]]
+        let edit = try XCTUnwrap(QueuedEdit(run: run, item: item, selection: nil))
+        let local = try ComposerAttachment.paste("Local change", name: "new.txt")
+        ComposerDrafts.save(ComposerDraft(text: "Unsent"), for: key)
+        ComposerDrafts.save(ComposerDraft(text: "Review this", attachments: [local], edit: edit), for: key + "/edit")
+        ComposerDrafts.persist()
+
+        let rpc = RPCClient(environmentID: environment)
+        let composer = ComposerViewController()
+        composer.configure(draftID: key, rpc: rpc)
+        composer.updateQueuedRuns([run], items: [item])
+        XCTAssertEqual(composer.editingQueuedRunID, "queued")
+        item["updatedAt"] = "2026-12-01T14:00:00.001Z"
+        item["attachments"] = [["id": "remote", "name": "remote.txt"]]
+        composer.updateQueuedRuns([run], items: [item])
+        ComposerDrafts.persist()
+        let recovered = ComposerDrafts.read(key)
+        XCTAssertNil(composer.editingQueuedRunID)
+        XCTAssertEqual(recovered.text, "Unsent\n\nReview this")
+        XCTAssertEqual(recovered.attachments, [local])
+        XCTAssertEqual(try String(contentsOf: local.fileURL, encoding: .utf8), "Local change")
         await rpc.close()
     }
 

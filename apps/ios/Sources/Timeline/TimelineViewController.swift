@@ -16,6 +16,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         didSet { if oldValue != cwd, isViewLoaded { configureVisibleCells() } }
     }
     var onOpenSender: ((AgentThread) -> Void)?
+    var onOpenReference: ((SentReference) -> Void)?
     var onOpenURL: ((URL) -> Void)?
     var fileMenu: ((URL) -> UIMenu?)?
     var onSelectItem: ((TimelineItem) -> Void)?
@@ -27,7 +28,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     private var output: InlineOutput?
     private var preparingOutput: OutputPage.Preparation?
     var loadItem: ((String) async throws -> JSON)?
-    var commandStream: TimelineToolController.CommandStream?
+    var onOpenCommand: ((TimelineItem) -> Void)?
     var thumbnail: ((JSON) async -> UIImage?)? {
         didSet { viewIfLoaded?.setNeedsLayout() }
     }
@@ -35,6 +36,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         didSet { viewIfLoaded?.setNeedsLayout() }
     }
     var onQuote: ((String) -> Void)?
+    var onCite: ((TimelineItem, String, NSRange) -> Void)?
     var onFindVisibility: ((Bool) -> Void)?
     var findEntry: ((String) async throws -> String?)?
     var scrollView: UIScrollView { list }
@@ -42,7 +44,8 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     private let layout = TimelineLayout()
     private lazy var list = UICollectionView(frame: .zero, collectionViewLayout: layout)
     private lazy var listTop = list.topAnchor.constraint(equalTo: view.topAnchor)
-    private var jumpButton: UIButton?
+    var onJumpButton: ((UIButton) -> Void)?
+    private(set) var jumpButton: UIButton?
     private weak var messageIndex: MessageIndexController?
     private var findSession: TimelineFindSession?
     private var lastQuery: String?
@@ -286,14 +289,12 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
             if jumpButton.isHidden != hidden { jumpButton.isHidden = hidden }
             return
         }
-        guard !hidden else { return }
-        // A bar item would make UIKit resize the conversation title mid-scroll.
+        guard !hidden, let onJumpButton else { return }
         var config = UIButton.Configuration.filled()
-        config.image = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(weight: .semibold))
-        config.baseBackgroundColor = .secondarySystemBackground
+        config.image = UIImage(systemName: "arrow.down.to.line", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold))
+        config.baseBackgroundColor = .tertiarySystemFill
         config.baseForegroundColor = .label
-        config.background.strokeColor = .separator
-        config.background.strokeWidth = 1
+        config.background.backgroundInsets = .init(top: 6, leading: 6, bottom: 6, trailing: 6)
         config.cornerStyle = .capsule
         config.contentInsets = .zero
         let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.scrollToBottom() })
@@ -305,14 +306,11 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         button.accessibilityIdentifier = "timeline.jump"
         button.accessibilityLabel = String(localized: "Jump to latest message")
         button.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(button)
-        NSLayoutConstraint.activate([
-            button.widthAnchor.constraint(equalToConstant: 44),
-            button.heightAnchor.constraint(equalToConstant: 44),
-            button.centerXAnchor.constraint(equalTo: list.centerXAnchor),
-            button.bottomAnchor.constraint(equalTo: list.bottomAnchor, constant: -8)
-        ])
+        let height = button.heightAnchor.constraint(equalToConstant: 44)
+        height.priority = .init(999)
+        height.isActive = true
         jumpButton = button
+        onJumpButton(button)
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -789,6 +787,10 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     }
 
     func jumpToMessage(_ id: String) {
+        if indices[.item(id)] == nil, filter.mode != .showAll, items.contains(where: { $0.id == id }) {
+            filter.revealed = id
+            rebuild()
+        }
         guard let index = indices[.item(id)] else { return }
         beginReading()
         jump(to: layout.frames.top(index) - list.contentInset.top)
@@ -1040,6 +1042,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         let row = rows[index]
         let item = row.body(in: items)
         cell.openURL = onOpenURL
+        cell.openReference = onOpenReference
         cell.fileMenu = fileMenu
         cell.onRead = { [weak self] in self?.beginReading() }
         cell.openAttachment = onOpenAttachment
@@ -1052,6 +1055,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         cell.thumbnail = thumbnail
         cell.workspaceThumbnail = workspaceThumbnail
         cell.quote = onQuote
+        cell.cite = onCite
         cell.activate = { [weak self] in self?.activate(row.id) }
         let text = item.flatMap { texts[$0.id] }
         var header = row.header(in: items, loading: loading != nil && loading == row.id.request, cwd: cwd)
@@ -1117,16 +1121,22 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     }
 
     private func showDetails(_ item: TimelineItem) {
-        let detail = TimelineToolController(item: item, load: loadItem)
+        if item.raw["type"] == "command_execution", let onOpenCommand {
+            onOpenCommand(item)
+            return
+        }
+        presentReader(TimelineToolController(item: item, load: loadItem))
+    }
+
+    func presentReader(_ detail: TimelineToolController) {
         detail.openAttachment = onOpenAttachment
-        detail.commandStream = commandStream
         detail.onVisibility = onReaderVisibility
         present(detail, animated: true)
     }
 
     private func copyAction(_ item: TimelineItem) -> UIAction {
         UIAction(title: String(localized: "Copy message"), image: UIImage(systemName: "doc.on.doc")) { action in
-            UIPasteboard.general.string = item.text
+            UIPasteboard.general.string = item.textForSharing
             guard let button = action.sender as? UIButton else { return }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             button.setImage(UIImage(systemName: "checkmark"), for: .normal)
@@ -1298,7 +1308,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     private func shareAction(_ item: TimelineItem) -> UIAction {
         UIAction(title: String(localized: "Share"), image: UIImage(systemName: "square.and.arrow.up")) { [weak self] action in
             guard let self, let cell = visibleCell(for: .item(item.id)) else { return }
-            let sheet = UIActivityViewController(activityItems: [item.text], applicationActivities: nil)
+            let sheet = UIActivityViewController(activityItems: [item.textForSharing], applicationActivities: nil)
             let source = action.sender as? UIButton ?? cell
             sheet.popoverPresentationController?.sourceView = source
             sheet.popoverPresentationController?.sourceRect = source.convert(list.bounds, from: list).intersection(source.bounds)

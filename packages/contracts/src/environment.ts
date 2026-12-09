@@ -141,6 +141,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   messageCheckoutPrecondition: Schema.optionalKey(Schema.Boolean),
   /** Checks a selected root checkout's expectedBranch before a launch. */
   rootBranchPrecondition: Schema.optionalKey(Schema.Boolean),
+  /** Guards queued message actions and offline sends. Resume checks the queue and applies modes atomically. */
+  queuePreconditions: Schema.optionalKey(Schema.Boolean),
   /** Serves `orchestration.forceStopThread`; hide Force stop where it is absent. */
   threadForceStop: Schema.optionalKey(Schema.Boolean),
   /** Sends `hostPressureUpdated` to config subscribers that ask for it. */

@@ -66,6 +66,7 @@ extension ChatController {
         guard let workspace else { return [] }
         var items = tools()
         if let recent = workspace.recentThreadsMenu() { items.insert(recent, at: 0) }
+        if let routes = workspace.recoveryRoutes { items.insert(routes, at: 0) }
         if let warning = workspace.sidebar.warning {
             let action = UIAction(title: warning.title, subtitle: machineName,
                                   image: UIImage(systemName: "exclamationmark.triangle.fill")) { [weak self] _ in
@@ -98,9 +99,9 @@ extension ChatController {
                 self.settings = settings
                 self.present(UINavigationController(rootViewController: settings), animated: true)
             })
-            threads += workspace.menuActions([.copyLink], from: self)
+            threads += workspace.menuActions([.copyLink, .moveWorkspace], from: self)
             if workspace.catalog?.supportsHandoff == true, prompts.canMove {
-                threads.append(UIAction(title: String(localized: "Move thread"), image: UIImage(systemName: "arrow.right.arrow.left")) { [weak self] _ in
+                threads.append(UIAction(title: String(localized: "Continue on another machine"), image: UIImage(systemName: "arrow.right.arrow.left")) { [weak self] _ in
                     self?.prompts.presentMove()
                 })
             }
@@ -362,8 +363,9 @@ extension ChatController {
     private static let resumeIdentifier = UIAction.Identifier("thread.resume")
 
     private func resumeAction() -> UIAction? {
-        guard canCompose, workspace?.canOperate == true, !composer.isRewinding, composer.editingQueuedRunID == nil,
+        guard canCompose, !workspaceMissing, workspace?.canOperate == true, !composer.isRewinding, composer.editingQueuedRunID == nil,
               let subscription = activeSubscription, let detail, let target = ThreadResume(detail) else { return nil }
+        let directory = cwd
         let title = target.held.isEmpty ? String(localized: "Resume") : String(localized: "Resume and continue queue")
         return UIAction(title: title, image: UIImage(systemName: "play"), identifier: Self.resumeIdentifier,
                         attributes: resumingRunID == nil ? [] : .disabled) { [weak self] _ in
@@ -377,29 +379,39 @@ extension ChatController {
                 guard let latest = await data.liveThread(target.threadID, on: subscription),
                       activeSubscription == subscription else { throw RPCSubscription.changed }
                 guard workspace?.chat === self, isChatVisible else { return }
-                guard canCompose, workspace?.canOperate == true, !composer.isRewinding,
+                guard canCompose, !workspaceMissing, workspace?.canOperate == true, !composer.isRewinding,
+                      cwd.utf8.elementsEqual(directory.utf8),
                       composer.editingQueuedRunID == nil, composer.pendingSend == nil, !composer.queuedForDelivery,
                       composer.selection == selection, ThreadResume(latest) == target else {
                     throw RPCError(String(localized: "The thread changed. Select \(title) again when the thread is idle."))
                 }
                 try composer.validateSelection(selection)
+                guard workspace?.catalogReady == true, let catalog = workspace?.catalog else { throw RPCSubscription.changed }
+                guard catalog.supportsGuardedReplies, catalog.supportsQueuePreconditions else {
+                    throw RPCError(String(localized: "Update the host to resume this thread safely."))
+                }
                 // A user dispatch already releases held messages. A separate queue.resume could undo a later Stop.
-                try await commands.resume(thread: latest.thread, runID: target.runID, selection: selection)
+                try await commands.resume(detail: latest, directory: directory, runID: target.runID, selection: selection)
             }
         }
     }
 
     func updateQueue(_ button: UIButton, detail: ThreadDetail) {
         let live = liveCommands != nil
-        if live { composer.updateQueuedRuns(detail.queuedRuns) }
+        if live { composer.updateQueuedRuns(detail.queuedRuns, items: detail.queuedItems) }
         let resume = detail.queuedRuns.isEmpty ? resumeAction() : nil
         button.isHidden = !canCompose || (detail.queuedRuns.isEmpty && resume == nil)
         button.isEnabled = live && resumingRunID == nil
         guard !button.isHidden else { return }
         var config = UIButton.Configuration.plain()
-        config.image = resume?.image ?? UIImage(systemName: "list.number")
+        let held = detail.queuedRuns.contains { $0["queueHeld"] == true }
+        config.image = resume?.image ?? UIImage(systemName: held ? "pause.circle" : "list.number")
         config.imagePadding = 8
-        config.title = resume?.title ?? String(localized: "\(detail.queuedRuns.count) queued")
+        if held {
+            config.title = String(localized: "Paused · \(detail.queuedRuns.count) queued")
+        } else {
+            config.title = resume?.title ?? String(localized: "\(detail.queuedRuns.count) queued")
+        }
         button.configuration = config
         if let resume {
             button.menu = nil
@@ -419,25 +431,39 @@ extension ChatController {
     private func queueActions() -> [UIMenuElement] {
         guard canCompose, let commands = liveCommands, let detail else { return [] }
         let id = detail.thread.id
-        let canStart = !composer.isRewinding && detail.canStartQueuedRun
+        let canStart = !workspaceMissing && !composer.isRewinding && detail.canStartQueuedRun
+        let displayedSequence = detail.sequence
         var entries: [UIMenuElement] = []
         if let action = setupRetryAction() ?? resumeAction() {
             entries.append(action)
         } else if canStart, detail.resumableRunID == nil, composer.editingQueuedRunID == nil,
                   detail.queuedRuns.contains(where: { $0["queueHeld"] == true }) {
             entries.append(UIAction(title: String(localized: "Resume queue"), image: UIImage(systemName: "play")) { [weak self, commands] _ in
-                self?.startQueue(commands, threadID: id)
+                self?.startQueue(commands, threadID: id, sequence: displayedSequence)
             })
+        }
+        let guarded = workspace?.catalogReady == true && workspace?.catalog?.supportsQueuePreconditions == true
+        if !guarded, workspace?.catalogReady == true {
+            entries.append(UIAction(title: String(localized: "Update the host to change queued messages."),
+                                    attributes: .disabled) { _ in })
         }
         for run in detail.queuedRuns {
             guard let runID = run["id"].string else { continue }
             let item = detail.queuedItems.first { $0["runId"].string == runID }
             let text = item?["context"]["guest"]["text"].string
                 ?? ComposerReference.display(item?["text"].string ?? "", context: item?["context"] ?? .null)
+            let title = text.isEmpty ? String(localized: "Queued message") : String(text.prefix(80))
+            guard guarded, let item, let revision = QueuedMessageRevision(item) else {
+                let copy = UIAction(title: String(localized: "Copy message"), image: UIImage(systemName: "doc.on.doc"),
+                                    attributes: text.isEmpty ? .disabled : []) { _ in UIPasteboard.general.string = text }
+                entries.append(UIMenu(title: title, children: [copy]))
+                continue
+            }
             let editing = composer.editingQueuedRunID == runID
             // A menu can stay open while another client edits or removes the message.
             let current = { [weak self] () throws -> ChatController in
                 guard let self, self.canCompose, self.threadID == id, self.activeSubscription == commands.subscription,
+                      self.workspace?.catalogReady == true, self.workspace?.catalog?.supportsQueuePreconditions == true,
                       self.detail?.containsQueued(run, item: item) == true else {
                     throw RPCError(String(localized: "The chat changed. Select the message again."))
                 }
@@ -446,23 +472,23 @@ extension ChatController {
             var actions: [UIMenuElement] = []
             if canStart, !editing {
                 actions.append(UIAction(title: String(localized: "Send now"), image: UIImage(systemName: "arrow.up.circle")) { [weak self] _ in
-                    self?.startQueue(commands, threadID: id, run: run, item: item)
+                    self?.startQueue(commands, threadID: id, sequence: displayedSequence, run: run, item: item)
                 })
-            } else if !editing, let active = detail.thread.activeRunId, detail.canPromote(run) {
+            } else if !editing, !workspaceMissing, let active = detail.thread.activeRunId, detail.canPromote(run) {
                 let skips = detail.activeCompactionCommand
                 let title = skips ? String(localized: "Skip compaction and send") : String(localized: "Steer now")
                 actions.append(UIAction(title: title, image: UIImage(systemName: "arrow.turn.left.up")) { [weak self] _ in
                     self?.performAction {
                         let chat = try current()
-                        guard let fresh = chat.detail, fresh.thread.activeRunId == active, fresh.canPromote(run),
+                        guard !chat.workspaceMissing, let fresh = chat.detail, fresh.thread.activeRunId == active, fresh.canPromote(run),
                               fresh.activeCompactionCommand == skips, chat.composer.editingQueuedRunID != runID else {
                             throw RPCError(String(localized: "The chat changed. Select the message again."))
                         }
-                        try await commands.steerQueued(threadID: id, runID: runID, targetRunID: active)
+                        try await commands.steerQueued(threadID: id, runID: runID, targetRunID: active, revision: revision)
                     }
                 })
             }
-            if !editing, let item, item["context"]["guest"] == .null {
+            if !editing, item["context"]["guest"] == .null {
                 actions.append(UIAction(title: String(localized: "Edit"), image: UIImage(systemName: "pencil")) { [weak self] _ in
                     self?.performAction { try current().composer.editQueued(run: run, item: item) }
                 })
@@ -470,15 +496,15 @@ extension ChatController {
             actions.append(UIAction(title: String(localized: "Remove"), image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self, commands] _ in
                 self?.performAction {
                     _ = try current()
-                    try await commands.cancelQueued(threadID: id, runID: runID)
+                    try await commands.cancelQueued(threadID: id, runID: runID, revision: revision)
                 }
             })
-            entries.append(UIMenu(title: text.isEmpty ? String(localized: "Queued message") : String(text.prefix(80)), children: actions))
+            entries.append(UIMenu(title: title, children: actions))
         }
         return entries
     }
 
-    private func startQueue(_ commands: ChatCommands, threadID id: String, run: JSON? = nil, item: JSON? = nil) {
+    private func startQueue(_ commands: ChatCommands, threadID id: String, sequence: Int, run: JSON? = nil, item: JSON? = nil) {
         performAction { [weak self] in
             guard let self, threadID == id, activeSubscription == commands.subscription else { return }
             let directory = cwd
@@ -490,16 +516,20 @@ extension ChatController {
                 throw RPCError(row.raw["lastError"].string ?? WorkspaceError.unavailable.localizedDescription)
             }
             let changed = RPCError(String(localized: "The chat changed. Select the message again."))
-            guard canCompose, !composer.isRewinding, threadID == id, activeSubscription == commands.subscription,
+            guard canCompose, !workspaceMissing, !composer.isRewinding, threadID == id, activeSubscription == commands.subscription,
                   directory.utf8.elementsEqual(cwd.utf8), let detail, detail.canStartQueuedRun else { throw changed }
             if let run {
                 guard let runID = run["id"].string, composer.editingQueuedRunID != runID,
-                      detail.containsQueued(run, item: item) else { throw changed }
-                try await commands.startQueued(threadID: id, runID: runID)
+                      workspace?.catalogReady == true, workspace?.catalog?.supportsQueuePreconditions == true,
+                      detail.containsQueued(run, item: item), let revision = item.flatMap(QueuedMessageRevision.init) else { throw changed }
+                try await commands.startQueued(threadID: id, runID: runID, revision: revision)
             } else {
-                guard composer.editingQueuedRunID == nil, detail.resumableRunID == nil,
+                guard composer.editingQueuedRunID == nil, detail.resumableRunID == nil, detail.sequence == sequence,
                       detail.queuedRuns.contains(where: { $0["queueHeld"] == true }) else { throw changed }
-                try await commands.resumeQueue(threadID: id)
+                guard workspace?.catalogReady == true, workspace?.catalog?.supportsQueuePreconditions == true else {
+                    throw RPCError(String(localized: "Update the host to change queued messages."))
+                }
+                try await commands.resumeQueue(threadID: id, sequence: sequence)
             }
         }
     }
@@ -512,14 +542,14 @@ extension WorkspaceController {
         let chat = presenter as? ChatController
         let subscription = chat?.activeSubscription
         if let chat, subscription == nil || !chat.canCompose || chat.composer.isRewinding { return nil }
-        let enabled = !promotingScratchThread && (chat?.detail?.canMoveProject ?? !thread.isRunning)
+        let enabled = changingWorkspace == nil && (chat?.detail?.canMoveProject ?? !thread.isRunning)
         let title = String(localized: "Turn into project")
         return UIAction(title: title, image: UIImage(systemName: "folder.badge.plus"),
                         attributes: enabled ? [] : .disabled) { [weak self, weak presenter] _ in
             presenter?.performAction { [weak self, weak presenter] in
-                guard let self, let presenter, !promotingScratchThread else { return }
-                promotingScratchThread = true
-                defer { promotingScratchThread = false }
+                guard let self, let presenter, changingWorkspace == nil else { return }
+                changingWorkspace = thread.id
+                defer { changingWorkspace = nil }
                 let latest: ThreadSummary
                 if let subscription {
                     guard let detail = await data.liveThread(thread.id, on: subscription),

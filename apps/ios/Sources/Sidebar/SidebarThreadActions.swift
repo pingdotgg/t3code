@@ -55,6 +55,13 @@ extension WorkspaceController {
             })
         }
         if sidebar.canWrite {
+            if canMoveWorkspace(thread) {
+                let label = WorkspaceAction.moveWorkspace.label
+                items.append(UIAction(title: label.title, image: UIImage(systemName: label.symbol)) { [weak self, weak presenter] _ in
+                    guard let presenter else { return }
+                    self?.chooseThreadProject(thread, from: presenter, current: current)
+                })
+            }
             if let promote = scratchProjectAction(thread, from: presenter, current: current) { items.append(promote) }
             items.append(UIAction(title: String(localized: "Rename"), image: UIImage(systemName: "pencil")) { [weak self, weak presenter] _ in
                 guard let presenter, let current = current() else { return }

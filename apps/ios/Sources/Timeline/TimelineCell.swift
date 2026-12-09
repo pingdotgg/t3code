@@ -29,10 +29,12 @@ private final class AttachmentButton: UIButton {
 final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
     var activate: (() -> Void)?
     var openSender: (() -> Void)?
+    var openReference: ((SentReference) -> Void)?
     var fileMenu: ((URL) -> UIMenu?)?
-    var openURL: ((URL) -> Void)? { didSet { body.accessibilityOpenURL = openURL } }
+    var openURL: ((URL) -> Void)?
     var onRead: (() -> Void)? { didSet { body.accessibilityBeginReading = onRead } }
     var quote: ((String) -> Void)?
+    var cite: ((TimelineItem, String, NSRange) -> Void)?
     var openAttachment: ((JSON, [JSON]) -> Void)?
     var thumbnail: ((JSON) async -> UIImage?)?
     var workspaceThumbnail: ((URL) async -> UIImage?)?
@@ -80,7 +82,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
 
     private func configureBody() {
         body.delegate = self
-        body.accessibilityOpenURL = openURL
+        body.accessibilityOpenURL = { [weak self] in self?.follow($0) }
         body.accessibilityBeginReading = onRead
         body.backgroundColor = .clear
         body.isEditable = false
@@ -261,7 +263,6 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         }
         let label = steerLabel ?? UILabel()
         if steerLabel == nil {
-            label.textAlignment = .right
             label.textColor = .secondaryLabel
             label.adjustsFontSizeToFitWidth = true
             label.minimumScaleFactor = 0.8
@@ -478,7 +479,8 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         let right = left + metrics.width
         let headerHeight = header == nil ? 0 : metrics.actionHeight
         headerButton.frame = CGRect(x: left, y: 0, width: metrics.width, height: headerHeight)
-        let arrowX = effectiveUserInterfaceLayoutDirection == .rightToLeft ? left + 3 : right - 14
+        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let arrowX = rtl ? left + 3 : right - 14
         chevron.frame = CGRect(x: arrowX, y: 0, width: 11, height: headerHeight)
         guard let item else { return }
         let user = item.kind == .user
@@ -486,12 +488,13 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         let singleLine = (text?.size.height ?? .infinity) <= metrics.line * 1.5
         let width = user && files.isEmpty && singleLine ? min(maxWidth, text?.size.width ?? maxWidth) : maxWidth
         let inset = TimelineMetrics.bubbleInset
-        let x = user ? right - width - inset : left
+        let x = user ? (rtl ? left + inset : right - width - inset) : left
         let y = headerHeight + (user ? 19 : 10)
         let attachments = item.attachments.reduce(CGFloat.zero) { $0 + metrics.attachmentHeight($1) }
         let footer = more == nil ? 0 : metrics.actionHeight
         let actions = replyActions?.revision == nil ? 0 : metrics.actionHeight
         let rowHeight = contentView.bounds.height - (steerLabel == nil ? 0 : metrics.line)
+        steerLabel?.textAlignment = rtl ? .left : .right
         steerLabel?.frame = CGRect(x: left, y: max(headerHeight, rowHeight - 5), width: metrics.width, height: metrics.line)
         let height = max(0, rowHeight - y - (user ? 19 : 10) - attachments - footer - outputHeight - actions)
         bubble.frame = CGRect(x: x - inset, y: headerHeight + 9, width: width + 2 * inset,
@@ -528,17 +531,43 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         replyActions?.frame = CGRect(x: left - 10, y: next + outputHeight, width: metrics.width + 20, height: actions)
     }
 
+    private func reference(_ url: URL) -> SentReference? {
+        guard let text, text.revision == item?.revision, body.window != nil else { return nil }
+        return text.references?[url]
+    }
+
+    private func follow(_ url: URL) {
+        guard url.scheme == SentReference.scheme else { openURL?(url); return }
+        if let reference = reference(url) { openReference?(reference) }
+    }
+
+    private func menu(for url: URL) -> UIMenu? {
+        guard url.scheme == SentReference.scheme else { return fileMenu?(url) }
+        guard let reference = reference(url) else { return UIMenu(children: []) }
+        let title = reference.citation == nil ? String(localized: "Details") : String(localized: "Open quote")
+        let copyTitle = reference.citation == nil ? String(localized: "Copy") : String(localized: "Copy quote")
+        let inspect = UIAction(title: title, image: UIImage(systemName: "info.circle")) { [weak self] _ in
+            self?.follow(url)
+        }
+        let copy = UIAction(title: copyTitle, image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
+            if let current = self?.reference(url) { UIPasteboard.general.string = current.citation?.text ?? current.label }
+        }
+        return UIMenu(title: reference.label, children: [inspect, copy])
+    }
+
     func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
         if case .tag(let command) = textItem.content {
             return body.commandAction(command, at: textItem.range.location)
         }
-        guard case .link(let url) = textItem.content, let openURL else { return defaultAction }
+        guard case .link(let url) = textItem.content else { return defaultAction }
+        if url.scheme == SentReference.scheme { return UIAction { [weak self] _ in self?.follow(url) } }
+        guard let openURL else { return defaultAction }
         return UIAction { _ in openURL(url) }
     }
 
     func textView(_ textView: UITextView, menuConfigurationFor textItem: UITextItem,
                   defaultMenu: UIMenu) -> UITextItem.MenuConfiguration? {
-        if case .link(let url) = textItem.content, let menu = fileMenu?(url) { return .init(menu: menu) }
+        if case .link(let url) = textItem.content, let menu = menu(for: url) { return .init(menu: menu) }
         return .init(menu: defaultMenu)
     }
 
@@ -548,13 +577,21 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         let index = body.offset(from: body.beginningOfDocument, to: character.start)
         guard index < body.textStorage.length, let url = body.textStorage.attribute(.link, at: index, effectiveRange: nil) as? URL
         else { return nil }
-        return fileMenu?(url)
+        return menu(for: url)
     }
 
     func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
         guard range.length > 0, NSMaxRange(range) <= textView.textStorage.length else { return nil }
         var actions = suggestedActions
-        if let quote {
+        if let cite, let item, item.kind == .assistant, item.raw["type"] == "assistant_message",
+           !item.isStreaming, text?.revision == item.revision, range.length <= 8000 {
+            let body = textView.textStorage.string
+            let action = UIAction(title: String(localized: "Quote"), image: UIImage(systemName: "text.quote")) { [weak self] _ in
+                guard self?.item === item else { return }
+                cite(item, body, range)
+            }
+            actions.insert(action, at: min(1, actions.count))
+        } else if let quote {
             let selection = textView.textStorage.attributedSubstring(from: range).string
             actions.append(UIAction(title: String(localized: "Quote"), image: UIImage(systemName: "text.quote")) { _ in quote(selection) })
         }

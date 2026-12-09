@@ -271,7 +271,7 @@ final class AccountsViewController: UITableViewController {
         if !Task.isCancelled { navigationController?.popToViewController(self, animated: true) }
     }
 
-    private func showRoutes(_ machine: SavedEnvironment) {
+    func showRoutes(_ machine: SavedEnvironment) {
         performAction { [self] in
             let routes = try await EnvironmentAuth.shared.routes(for: machine.id)
             guard navigationController?.topViewController === self, !routes.isEmpty else { return }
@@ -333,6 +333,7 @@ final class AccountsViewController: UITableViewController {
 private final class RoutesViewController: SettingsList {
     private let accounts: AccountsViewController
     private var routes: [SavedEnvironment]
+    private var checking: Task<Void, Never>?
 
     init(accounts: AccountsViewController, routes: [SavedEnvironment]) {
         self.accounts = accounts
@@ -349,17 +350,38 @@ private final class RoutesViewController: SettingsList {
         var rows = [Row(selected.settingsRoute, detail: selected.settingsOrigin)]
         rows += routes.dropFirst().map { route in
             Row(route.settingsRoute, detail: route.settingsOrigin) { [weak self] in
-                guard let self else { return }
-                performAction {
-                    try await EnvironmentAuth.shared.selectRoute(route)
-                    self.accounts.routeSelected(route)
-                }
+                self?.check(route, replacing: selected)
             }
         }
         rows.append(Row(String(localized: "Add route"), symbol: "plus", accessory: .disclosure) { [weak self] in
             self?.accounts.addRoute(to: selected)
         })
         sections = [Section(String(localized: "Routes"), rows)]
+    }
+
+    private func check(_ route: SavedEnvironment, replacing selected: SavedEnvironment) {
+        guard checking == nil else { return }
+        tableView.allowsSelection = false
+        let name = title
+        title = String(localized: "Connecting…") + " " + route.address
+        checking = Task {
+            defer {
+                checking = nil
+                title = name
+                tableView.allowsSelection = true
+            }
+            do {
+                try await EnvironmentAuth.shared.selectRoute(route, replacing: selected)
+                accounts.routeSelected(route)
+            } catch {
+                if !Task.isCancelled { reportFailure(error) }
+            }
+        }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        checking?.cancel()
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt path: IndexPath) -> UITableViewCell {
@@ -372,7 +394,7 @@ private final class RoutesViewController: SettingsList {
     }
 
     override func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt path: IndexPath) -> UISwipeActionsConfiguration? {
-        guard path.row > 0, path.row < routes.count else { return nil }
+        guard checking == nil, path.row > 0, path.row < routes.count else { return nil }
         let route = routes[path.row]
         let remove = UIContextualAction(style: .destructive, title: String(localized: "Remove")) { [weak self] _, _, done in
             done(false)

@@ -124,6 +124,7 @@ export class PeerLinks extends Context.Service<
     /** Forgets the link here, then asks the peer to end the link's session. */
     readonly unlink: (
       environmentId: EnvironmentId,
+      expectedGrantId?: string,
     ) => Effect.Effect<{ readonly removed: boolean; readonly endedThere: boolean }, PeerLinkError>;
     /** An address that answers as the linked peer, with its token, ready to call. */
     readonly resolve: (
@@ -276,6 +277,13 @@ const make = Effect.gen(function* () {
     Effect.map((bytes) => `peer-link-${Hex.encode(bytes)}`),
     Effect.orDie,
   );
+
+  // Each pairing gets its own random storage name, even in the same millisecond.
+  // Its fingerprint lets a client identify the grant without learning the secret reference.
+  const grantIdFor = (secretName: string) =>
+    digest
+      .digest(Digest.sha256, new TextEncoder().encode(secretName))
+      .pipe(Effect.map(Hex.encode), Effect.orDie);
 
   // Only the origin `peerOrigin` checked may receive a pairing code or token:
   // a redirect could forward them anywhere, including plain http.
@@ -676,19 +684,25 @@ const make = Effect.gen(function* () {
   });
 
   const list: PeerLinks["Service"]["list"] = Effect.gen(function* () {
-    const links = yield* Effect.forEach(yield* readRows, toLink);
+    const rows = yield* readRows;
     const now = yield* DateTime.now;
     const denial = yield* policyDenial;
-    if (denial !== undefined) {
-      return links.map((link) => ({
-        ...link,
-        status: DateTime.isLessThanOrEqualTo(link.expiresAt, now) ? "expired" : "unreachable",
-        lastError: denial,
-      }));
-    }
-    return yield* Effect.forEach(links, (link) => statusOf(link, now), {
-      concurrency: "unbounded",
-    });
+    return yield* Effect.forEach(
+      rows,
+      (row) =>
+        Effect.gen(function* () {
+          const link = yield* toLink(row);
+          const grantId = yield* grantIdFor(row.secret_name);
+          if (denial === undefined) return { ...(yield* statusOf(link, now)), grantId };
+          return {
+            ...link,
+            grantId,
+            status: DateTime.isLessThanOrEqualTo(link.expiresAt, now) ? "expired" : "unreachable",
+            lastError: denial,
+          } satisfies PeerLinkSummary;
+        }),
+      { concurrency: "unbounded" },
+    );
   });
 
   const names: PeerLinks["Service"]["names"] = Effect.gen(function* () {
@@ -741,9 +755,19 @@ const make = Effect.gen(function* () {
   );
 
   const unlink: PeerLinks["Service"]["unlink"] = Effect.fn("PeerLinks.unlink")(
-    function* (environmentId) {
+    function* (environmentId, expectedGrantId) {
+      let expectedName: string | null = null;
+      if (expectedGrantId !== undefined) {
+        const row = yield* readRow(environmentId);
+        if (Option.isNone(row) || (yield* grantIdFor(row.value.secret_name)) !== expectedGrantId) {
+          return { removed: false, endedThere: false };
+        }
+        expectedName = row.value.secret_name;
+      }
+      // A replacement can commit after the fingerprint check, before this DELETE.
       const deleted = yield* sql<{ secret_name: string; urls_json: string }>`
         DELETE FROM peer_environment_links WHERE environment_id = ${environmentId}
+          AND (${expectedName} IS NULL OR secret_name = ${expectedName})
         RETURNING secret_name, urls_json
       `.pipe(Effect.catch(failStorage));
       let endedThere = false;

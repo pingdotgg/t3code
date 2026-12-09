@@ -194,8 +194,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
         controller.onSettings = { [weak self, weak controller] in self?.showSettings(for: controller) }
         controller.onReconnect = { [weak self, weak controller] in
-            guard let controller else { return }
-            self?.showSettings(for: controller, reconnect: controller.environment.isCloud)
+            guard let self, let controller, sessions.machine(controller.environment.id) === controller else { return }
+            showSettings(for: workspace, reconnect: controller.environment.isCloud)
+        }
+        controller.onRoutes = { [weak self, weak controller] in
+            guard let self, let controller, sessions.machine(controller.environment.id) === controller else { return }
+            // A notice in All machines can belong to a workspace that has no window.
+            showSettings(for: workspace, routesFor: controller.environment)
         }
     }
 
@@ -204,7 +209,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         activate(sessions.machine(environment.id))
     }
 
-    private func showSettings(for source: WorkspaceController?, reconnect: Bool? = nil, widgets: Bool = false) {
+    private func showSettings(for source: WorkspaceController?, reconnect: Bool? = nil, widgets: Bool = false,
+                              routesFor: SavedEnvironment? = nil) {
         guard let workspace = source ?? workspace else { return }
         let accounts = accounts(for: workspace)
         let nav = SettingsNavigation(rootViewController: accounts)
@@ -219,7 +225,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             activate(sessions.preferred)
         }
         workspace.frontController.present(nav, animated: true) {
-            if let reconnect { accounts.openConnection(cloud: reconnect) }
+            if let routesFor { accounts.showRoutes(routesFor) }
+            else if let reconnect { accounts.openConnection(cloud: reconnect) }
         }
     }
 

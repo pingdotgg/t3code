@@ -11,7 +11,8 @@ final class NewProjectViewController: UITableViewController, UITextFieldDelegate
     private let projects: [Project]
     private let canBrowse: Bool
     private let canCreate: Bool
-    private let onCreated: (String) -> Void
+    private let choosingFolder: Bool
+    private let onComplete: (String) -> Void
     private let modes: UISegmentedControl
     private let path = ProjectField()
     private let name = ProjectField()
@@ -53,12 +54,13 @@ final class NewProjectViewController: UITableViewController, UITextFieldDelegate
     private var submitting = false
 
     init(rpc: RPCClient, projects: [Project], permissions: Set<String>, catalog: ProviderCatalog? = nil,
-         onCreated: @escaping (String) -> Void) {
+         replacingFolder: String? = nil, onComplete: @escaping (String) -> Void) {
         self.rpc = rpc
         self.projects = projects
         self.canBrowse = permissions.contains("filesystem:read")
         self.canCreate = permissions.contains("orchestration:operate")
-        self.onCreated = onCreated
+        choosingFolder = replacingFolder != nil
+        self.onComplete = onComplete
         newProjectsRoot = catalog?.newProjectsRoot
         var choices = [String(localized: "Folder"), String(localized: "New")]
         if canCreate && permissions.contains("source-control:write") && permissions.contains("orchestration:read") {
@@ -67,7 +69,7 @@ final class NewProjectViewController: UITableViewController, UITextFieldDelegate
         modes = UISegmentedControl(items: choices)
         super.init(style: .plain)
         let base = catalog?.addProjectBaseDirectory ?? ""
-        path.text = HostFolder.asDirectory(HostFolder(base)?.path ?? "~/" + base)
+        path.text = replacingFolder.flatMap { HostFolder($0)?.parent } ?? HostFolder.asDirectory(HostFolder(base)?.path ?? "~/" + base)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -86,7 +88,7 @@ final class NewProjectViewController: UITableViewController, UITextFieldDelegate
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = String(localized: "Add project")
+        title = choosingFolder ? String(localized: "Choose folder") : String(localized: "Add project")
         tableView.backgroundColor = .black
         tableView.keyboardDismissMode = .interactive
         navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
@@ -112,7 +114,7 @@ final class NewProjectViewController: UITableViewController, UITextFieldDelegate
 
     private var form: [UITableViewCell] {
         switch mode {
-        case .folder: [modeCell, pathCell]
+        case .folder: choosingFolder ? [pathCell] : [modeCell, pathCell]
         case .new: [modeCell, nameCell]
         case .clone: [modeCell, repositoryCell, lookupCell, pathCell]
         }
@@ -180,7 +182,8 @@ final class NewProjectViewController: UITableViewController, UITextFieldDelegate
             if let newProjectsRoot { rows.append(.note(String(localized: "Creates a project in \(newProjectsRoot)"))) }
         case .folder, .clone:
             if mode == .clone { lookupButton.isEnabled = !query.isEmpty }
-            button?.title = mode == .clone ? String(localized: "Clone") : String(localized: "Add")
+            button?.title = choosingFolder ? String(localized: "Use folder") :
+                mode == .clone ? String(localized: "Clone") : String(localized: "Add")
             button?.isEnabled = canCreate && !submitting && folder != nil && (mode != .clone || source != nil)
             if let folder {
                 if let source {
@@ -194,7 +197,7 @@ final class NewProjectViewController: UITableViewController, UITextFieldDelegate
                 else if resolvedDirectory == nil { rows.append(.note(String(localized: "Loading folders…"))) }
                 else {
                     let matches = folder.matches(in: entries)
-                    if mode == .folder, !folder.filter.isEmpty, !matches.contains(where: { $0.name == folder.filter }) {
+                    if !choosingFolder, mode == .folder, !folder.filter.isEmpty, !matches.contains(where: { $0.name == folder.filter }) {
                         rows.append(.note(String(localized: "Adding this project creates the folder if needed.")))
                     }
                     rows += matches.map { .folder(name: $0.name, path: $0.path, parent: false) }
@@ -365,6 +368,10 @@ final class NewProjectViewController: UITableViewController, UITextFieldDelegate
         }
         guard !submitting, navigationItem.rightBarButtonItem?.isEnabled == true else { return }
         view.endEditing(true)
+        if choosingFolder {
+            if let folder { finish(folder.path) }
+            return
+        }
         setBusy(true)
         submission = Task {
             do {
@@ -539,8 +546,8 @@ final class NewProjectViewController: UITableViewController, UITextFieldDelegate
         }
     }
 
-    private func finish(_ id: String) {
-        navigationController?.presentingViewController?.dismiss(animated: true) { [onCreated] in onCreated(id) }
+    private func finish(_ value: String) {
+        navigationController?.presentingViewController?.dismiss(animated: true) { [onComplete] in onComplete(value) }
     }
 }
 

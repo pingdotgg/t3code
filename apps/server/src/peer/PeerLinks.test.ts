@@ -147,9 +147,10 @@ it.effect("links with a pairing code, and the peer holds its agents to the limit
       expect((yield* linkedSessions(b)).map((session) => session.client.label)).toEqual([
         "T3 Code · Laptop",
       ]);
-      expect(
-        (yield* a.links.list).map(({ environmentId, status }) => [environmentId, status]),
-      ).toEqual([[box.environmentId, "reachable"]]);
+      const listed = yield* a.links.list;
+      expect(listed.map(({ environmentId, status }) => [environmentId, status])).toEqual([
+        [box.environmentId, "reachable"],
+      ]);
 
       // The caller's limits narrow the link's access; they never widen it.
       expect(
@@ -169,8 +170,15 @@ it.effect("links with a pairing code, and the peer holds its agents to the limit
       const other = yield* serveApart(descriptorOf("environment-other", "Other"));
       const relink = yield* b.auth.issuePairingCredential({ access: "auto", purpose: "peer-link" });
       yield* a.links.link({ url: b.url, pairingCode: relink.credential, access: "auto" });
+      // A stale confirmation cannot remove a new grant, even at the same address and TestClock instant.
+      expect(yield* a.links.unlink(box.environmentId, listed[0]?.grantId)).toEqual({
+        removed: false,
+        endedThere: false,
+      });
+      expect((yield* probe(a)).caller).toBe("T3 Code · Laptop");
+      const [replacement] = yield* a.links.list;
       yield* a.sql`UPDATE peer_environment_links SET urls_json = ${JSON.stringify([other.url])}`;
-      expect(yield* a.links.unlink(box.environmentId)).toEqual({
+      expect(yield* a.links.unlink(box.environmentId, replacement?.grantId)).toEqual({
         removed: true,
         endedThere: false,
       });

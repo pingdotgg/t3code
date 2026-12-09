@@ -5,6 +5,7 @@ struct ThreadDestination {
     var alternate: String?
     var text: String?
     var search: (query: String, messageID: String?)?
+    var citationMessageID: String?
     var linked = false
     var fromWidget = false
 }
@@ -36,10 +37,15 @@ extension WorkspaceController {
             case .newProject: return canOperate
             case .triage: return canOperate && catalog?.supportsTriage == true
             case .find, .messages, .copyLink: return hasThread
+            case .moveWorkspace:
+                guard let chat, chat.activeSubscription != nil, let row = chat.thread,
+                      chat.detail?.queuedRuns.isEmpty == true, chat.detail?.pendingRequests.isEmpty == true else { return false }
+                return canMoveWorkspace(row)
             case .files: return liveChat && scopes.contains("filesystem:read")
             case .changes: return liveChat && scopes.contains("orchestration:read")
             case .terminal: return liveChat && hasThread && !scopes.isDisjoint(with: ["terminal:read", "terminal:operate"])
             case .browser, .devices: return liveChat && hasThread && scopes.contains("orchestration:read")
+            case .command: return chat?.threadTools?.command != nil
             case .agents: return liveChat && hasThread && scopes.contains("orchestration:read")
             case .pulls, .issues, .workflows, .schedules: return live && scopes.contains("orchestration:read")
             case .usage: return live && scopes.contains("diagnostics:read")
@@ -414,6 +420,9 @@ extension WorkspaceController {
         case .files: source.files()
         case .changes: source.changes()
         case .terminal: source.terminal()
+        case .command:
+            guard let reader = source.threadTools?.command else { return }
+            showTool(.command, from: source) { reader }
         case .browser: source.browser()
         case .devices:
             guard let id = source.threadID else { return }
@@ -448,12 +457,15 @@ extension WorkspaceController {
             if !chat.isChatVisible { revealConversation() }
             if action == .find { chat.timeline.findInThread() }
             else { chat.timeline.showMessageIndex() }
-        case .files, .changes, .terminal, .browser, .devices:
+        case .files, .changes, .terminal, .browser, .devices, .command:
             if let chat { runTool(action, from: chat) }
         case .agents:
             if let chat, !chat.isChatVisible { revealConversation() }
             chat?.agents.present()
         case .copyLink: copyLink(chat)
+        case .moveWorkspace:
+            guard let chat, let thread = chat.thread, chat.isChatVisible else { unavailable(); return }
+            chooseThreadProject(thread, from: chat) { [weak chat] in chat?.thread }
         case .pulls, .issues:
             if let chat { showReview(project: chat.project, issues: action == .issues) }
             else { chooseReviewProject(issues: action == .issues) }
@@ -627,6 +639,7 @@ extension WorkspaceController {
         sessions?.recordSelection(in: self)
         if let text = destination.text { prefill(text, in: opened) }
         if let search = destination.search { opened.find(search.query, messageID: search.messageID) }
+        if let message = destination.citationMessageID { opened.showCitationMessage(message) }
     }
 
     func follow(_ route: WorkspaceRoute) {

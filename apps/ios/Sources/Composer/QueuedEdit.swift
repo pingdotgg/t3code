@@ -1,7 +1,24 @@
 import Foundation
 
+struct QueuedMessageRevision: Codable, Equatable, Sendable {
+    let id: String
+    let updatedAt: String
+
+    init?(_ item: JSON) {
+        // A queued turn item carries the underlying message ID separately.
+        guard let id = item["messageId"].string ?? item["id"].string,
+              let updatedAt = item["updatedAt"].string else { return nil }
+        self.id = id
+        self.updatedAt = updatedAt
+    }
+
+    var wire: JSON { ["id": .string(id), "updatedAt": .string(updatedAt)] }
+}
+
 struct QueuedEdit: Codable, Equatable {
     let runID: String
+    // Drafts saved before the host guard have no revision. Recover them without sending.
+    let revision: QueuedMessageRevision?
     let originalText: String
     let originalSelection: ChatSelection?
     let originalFiles: [JSON]
@@ -13,6 +30,7 @@ struct QueuedEdit: Codable, Equatable {
               item["textOmitted"] != true, item["context"]["guest"] == .null,
               item["notification"] == .null, item["delegatedCompletion"] == .null else { return nil }
         runID = id
+        revision = QueuedMessageRevision(item)
         originalText = text == ChatTurn.attachmentPrompt ? "" : text
         originalSelection = selection
         context = item["context"]
@@ -40,10 +58,12 @@ struct QueuedEdit: Codable, Equatable {
         return wire.context?["records"].array?.contains { !original.contains($0) } == true
     }
 
-    func command(threadID: String, text: String, choice: ChatSelection?, uploads: [JSON], references: JSON? = nil) -> JSON {
+    func command(threadID: String, text: String, choice: ChatSelection?, uploads: [JSON], references: JSON? = nil) throws -> JSON {
+        guard let revision else { throw ComposerProblem("The chat changed. Select the message again.") }
         var payload: JSON = [
             "type": "queued-run.edit", "commandId": .string(UUID().uuidString),
             "threadId": .string(threadID), "runId": .string(runID),
+            "expectedMessage": revision.wire,
             "text": .string(text.isEmpty ? ChatTurn.attachmentPrompt : text),
         ]
         // Omitting unchanged fields preserves the run's live model choice and other clients' files.

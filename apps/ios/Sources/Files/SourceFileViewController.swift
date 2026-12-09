@@ -331,7 +331,6 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         text.contentInsetAdjustmentBehavior = .never
         text.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(text)
-        view.addGestureRecognizer(BackSwipeObserver(self, scrolling: text))
         exportResult.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(exportResult)
         notice.translatesAutoresizingMaskIntoConstraints = false

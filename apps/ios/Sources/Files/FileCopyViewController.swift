@@ -118,12 +118,13 @@ final class FileCopyViewController: UITableViewController {
 
     private func updateHelp() {
         if case .draft = contents {
-            help.text = String(localized: "Choose a new name in this folder. The original file and your draft will stay unchanged.")
+            help.text = String(localized: "The original and your draft stay unchanged.")
         } else {
             help.text = selectedResult == nil
                 ? String(localized: "Copies your draft without the comparison choices. The original file and your draft stay unchanged.")
                 : String(localized: "Copies the result with your choices. The original file and your draft stay unchanged.")
         }
+        help.text?.append(" " + String(localized: "The copy stays in this folder and can appear in Changes."))
     }
 
     @objc private func versionChanged() {

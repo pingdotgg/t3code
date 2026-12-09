@@ -20,6 +20,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     var catalogProblem: String? { transportError ?? catalogError }
     var onSettings: (() -> Void)?
     var onReconnect: (() -> Void)?
+    var onRoutes: (() -> Void)?
     var onSwitch: ((SavedEnvironment, WorkspaceRoute?) -> Void)?
     weak var sessions: WorkspaceSessions?
     weak var parentMachine: WorkspaceController? {
@@ -33,7 +34,11 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     var inbox: MachinesViewController? { primaryNavigation.viewControllers.first as? MachinesViewController }
     private(set) var inboxDestination: ThreadDestination?
     private var incomingChat: ChatController?
-    var promotingScratchThread = false
+    var changingWorkspace: String? {
+        didSet {
+            if let chat, let id = chat.threadID, id == changingWorkspace || id == oldValue { chat.refreshComposer() }
+        }
+    }
 
     // The shared inbox moves with the window root. Attach it before pushing
     // the selected chat, including when this machine last showed another chat.
@@ -1037,6 +1042,13 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
     var connectionMessage: String? { transportError ?? shellError ?? catalogError ?? cachedMessage }
     var showingCache: Bool { snapshot.isCached }
+
+    var recoveryRoutes: UIAction? {
+        guard !stopped, !connected, let onRoutes else { return nil }
+        return UIAction(title: String(localized: "Routes"), subtitle: environment.address, image: UIImage(systemName: "network")) { _ in
+            onRoutes()
+        }
+    }
 
     func retry() {
         if requiresSignIn { onReconnect?(); return }

@@ -9,6 +9,8 @@ final class TimelineToolController: OutputReaderController {
     var commandStream: CommandStream?
     var onVisibility: ((Bool) -> Void)?
     private let item: TimelineItem
+    var itemID: String { item.id }
+    var statusText: String? { status.text }
     private let load: ((String) async throws -> JSON)?
     private var output: NSAttributedString?
     private lazy var copyOutput = UIBarButtonItem(image: UIImage(systemName: "doc.on.doc"), primaryAction:
@@ -22,6 +24,7 @@ final class TimelineToolController: OutputReaderController {
     private enum Mode { case loading, following, paused, ready }
     private var mode = Mode.ready
     private var finalTail: CommandTail?
+    private var needsFetch: Bool { item.raw["outputOmitted"] == true || item.isStreaming }
 
     private var canFollow: Bool {
         guard item.raw["type"] == "command_execution", commandStream != nil else { return false }
@@ -52,8 +55,7 @@ final class TimelineToolController: OutputReaderController {
         find.onVisibilityChange = { [weak self] visible in
             if visible { self?.pause() }
         }
-        let fetch = item.raw["outputOmitted"].bool == true || item.isStreaming
-        if (fetch && load != nil) || canFollow {
+        if (needsFetch && load != nil) || canFollow {
             refresh = UIBarButtonItem(primaryAction: UIAction { [weak self] _ in
                 guard let self else { return }
                 if mode == .following { pause() }
@@ -63,8 +65,12 @@ final class TimelineToolController: OutputReaderController {
                 }
             })
         }
-        installToolbar()
-        show(fetch: fetch)
+        if navigationController is ThreadTools {
+            navigationItem.rightBarButtonItems = [searchButton, copyOutput, refresh].compactMap { $0 }
+        } else {
+            installToolbar()
+        }
+        show(fetch: needsFetch)
     }
 
     private func installToolbar() {
@@ -99,6 +105,10 @@ final class TimelineToolController: OutputReaderController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        if task?.isCancelled == true, mode == .following || mode == .loading {
+            show(fetch: needsFetch)
+        }
+        guard !(navigationController is ThreadTools) else { return }
         onVisibility?(true)
         // A page sheet leaves the conversation in the window. Its controls
         // must not remain in the reading order behind this modal reader.
@@ -113,7 +123,7 @@ final class TimelineToolController: OutputReaderController {
         covered?.accessibilityElementsHidden = false
         covered = nil
         onVisibility?(false)
-        if isBeingDismissed { task?.cancel() }
+        task?.cancel()
     }
 
     private func copyText() {
@@ -124,6 +134,7 @@ final class TimelineToolController: OutputReaderController {
     private func setMode(_ mode: Mode, _ message: String? = nil) {
         status.text = message
         status.isHidden = message == nil
+        (navigationController as? ThreadTools)?.updateMachineSubtitle(self)
         self.mode = mode
         let action: (String, String) = switch mode {
         case .loading: ("hourglass", String(localized: "Loading output…"))

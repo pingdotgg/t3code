@@ -1,3 +1,6 @@
+"%@ (on settle)" = "%@ (ao concluir)";
+"%@ (setup)" = "%@ (configuração)";
+"%@ (setup, on settle)" = "%@ (configuração, ao concluir)";
 "%@ (shared)" = "%@ (compartilhado)";
 "%@ cores" = "%@ núcleos";
 "%@ left for T3 Code data and worktrees." = "Restam %@ para dados e árvores de trabalho do T3 Code.";
@@ -66,7 +69,6 @@
 "Reading aloud" = "Lendo em voz alta";
 "Reconnect to change permissions or Plan mode." = "Reconecte para alterar as permissões ou o modo de planejamento.";
 "Remove some references before sending." = "Remova algumas referências antes de enviar.";
-"Restore the thread’s permissions and Plan mode before resuming." = "Antes de retomar, restaure as permissões e o modo Plano da conversa.";
 "Resume and continue queue" = "Retomar e continuar a fila";
 "Resume reading" = "Retomar leitura";
 "Skip code blocks" = "Pular blocos de código";
@@ -103,6 +105,7 @@
 "A view with this name already exists." = "Já existe uma visualização com este nome.";
 "About" = "Sobre";
 "Access" = "Acesso";
+"Access changed. Check the list again." = "As permissões mudaram. Confira a lista novamente.";
 "Access for agents on %@" = "Acesso dos agentes em %@";
 "Accessibility" = "Acessibilidade";
 "Account" = "Conta";
@@ -144,6 +147,7 @@
 "Agents" = "Agentes";
 "Agents can interact with the browser on this environment." = "Os agentes podem controlar o navegador deste ambiente.";
 "Agents can work in checked folders. Unchecking a folder keeps its files. Repositories inside the project are included automatically." = "Os agentes podem trabalhar nas pastas marcadas. Se você desmarcar uma pasta, os arquivos serão mantidos. Os repositórios do projeto são incluídos automaticamente.";
+"Agents on %@ will lose access to %@. If it answers, its session will end too." = "Os agentes em %1$@ perderão o acesso a %2$@. Se a máquina de destino responder, a sessão nela também será encerrada.";
 "Agents · %lld" = "Agentes · %lld";
 "Agents · %lld/%lld working" = "Agentes · %lld/%lld ativos";
 "All" = "Todas";
@@ -210,6 +214,7 @@
 "Assignee" = "Responsável";
 "Assignees" = "Responsáveis";
 "Ask anything" = "Pergunte qualquer coisa";
+"Assistant quote" = "Citação do assistente";
 "Attach" = "Anexar";
 "Attach up to 100 files per message." = "Anexe até 100 arquivos por mensagem.";
 "Attachment" = "Anexo";
@@ -261,6 +266,7 @@
 "Cancelled" = "Cancelada";
 "Category" = "Categoria";
 "Change account" = "Trocar de conta";
+"Change project folder" = "Alterar pasta do projeto";
 "Change what %@ shares with the agent?" = "Alterar o que %@ compartilha com o agente?";
 "Changed files" = "Arquivos alterados";
 "Changed files (%lld)" = "Arquivos alterados (%lld)";
@@ -271,6 +277,7 @@
 "Changing checkout…" = "Alterando checkout…";
 "Chat input" = "Entrada do chat";
 "ChatGPT usage limit reached" = "Limite de uso do ChatGPT atingido";
+"Check again" = "Verificar novamente";
 "Check device tool versions" = "Verificar versões das ferramentas do dispositivo";
 "Check for provider updates" = "Verificar atualizações dos provedores";
 "Check remaining usage and upcoming resets." = "Veja quanto ainda pode usar e quando o limite será renovado.";
@@ -296,7 +303,6 @@
 "Choose a line in the same block of changes." = "Escolha uma linha do mesmo bloco de alterações.";
 "Choose a model" = "Escolha um modelo";
 "Choose a new file in an existing workspace folder. If the server cannot create it, use Copy plan or Share." = "Escolha um novo nome de arquivo em uma pasta existente do workspace. Se o servidor não conseguir criar o arquivo, use “Copiar plano” ou “Compartilhar”.";
-"Choose a new name in this folder. The original file and your draft will stay unchanged." = "Escolha um novo nome nesta pasta. O arquivo original e seu rascunho não serão alterados.";
 "Choose a project" = "Escolha um projeto";
 "Choose a project or thread" = "Escolha um projeto ou uma thread";
 "Choose a response in the approval request before sending." = "Escolha uma resposta na solicitação de aprovação antes de enviar.";
@@ -304,6 +310,7 @@
 "Choose files" = "Escolher arquivos";
 "Choose files for this page?" = "Escolher arquivos para esta página?";
 "Choose files totaling less than 100 MB." = "Escolha arquivos que somem menos de 100 MB.";
+"Choose folder" = "Escolher pasta";
 "Choose machine" = "Escolher máquina";
 "Choose up to 20 files." = "Escolha até 20 arquivos.";
 "Choose up to four shortcuts. Drag to reorder." = "Escolha até quatro atalhos. Arraste para mudar a ordem.";
@@ -374,9 +381,11 @@
 "Continue" = "Continuar";
 "Continue cloning on the host." = "Continue a clonagem no host.";
 "Continue conversation" = "Continuar conversa";
+"Continue on another machine" = "Continuar em outra máquina";
 "Continue threads after updates" = "Retomar threads após atualizações";
 "Continue with %@" = "Continuar com %@";
 "Continue with email" = "Continuar com e-mail";
+"Continue without project" = "Continuar sem projeto";
 "Contract" = "Contrato de interface";
 "Control" = "Control";
 "Convert to draft" = "Converter em rascunho";
@@ -388,8 +397,11 @@
 "Copy address" = "Copiar endereço";
 "Copy All" = "Copiar tudo";
 "Copy as Markdown" = "Copiar como Markdown";
+"Copy quote" = "Copiar citação";
 "Could not answer the request. Check the thread and try again." = "Não foi possível responder à solicitação. Confira a thread e tente novamente.";
+"Could not confirm the change. Refresh and check access." = "Não foi possível confirmar a alteração. Atualize a lista e confira as permissões.";
 "Could not get a pairing code. Enter a code from that machine." = "Não foi possível obter um código de pareamento. Digite um código gerado na outra máquina.";
+"Could not load linked machines." = "Não foi possível carregar as máquinas vinculadas.";
 "Could not load linked machines. Close this request and try again." = "Não foi possível carregar as máquinas vinculadas. Feche esta solicitação e tente novamente.";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "Na outra máquina, crie um vínculo em “Compartilhamento e acesso” e cole o código aqui.";
 "Delete thread…" = "Excluir conversa…";
@@ -601,6 +613,7 @@
 "Error" = "Erro";
 "Every %@" = "A cada %@";
 "Every filter must match. Use paths such as body.action or headers.x-event." = "Todos os filtros devem corresponder. Use caminhos como body.action ou headers.x-event.";
+"Every thread that uses this project folder will use the new folder. Files stay in place." = "Todas as threads que usam esta pasta do projeto passarão a usar a nova pasta. Os arquivos ficarão onde estão.";
 "Everyone" = "Todos";
 "Excerpt unavailable" = "Trecho indisponível";
 "Existing guest links will work again. Anyone with a link can read its shared thread." = "Os links de convidado existentes voltarão a funcionar. Qualquer pessoa com o link poderá ler a thread compartilhada.";
@@ -612,6 +625,7 @@
 "Expand" = "Expandir";
 "Expanded" = "Expandido";
 "Expected" = "Resultado esperado";
+"Expired" = "Expirado";
 "Expires %@" = "Expira em %@";
 "Export" = "Exportar";
 "Export cancelled" = "Exportação cancelada";
@@ -676,6 +690,7 @@
 "Git actions" = "Ações do Git";
 "Git URL or owner/repository" = "URL Git ou proprietário/repositório";
 "Go back and reconnect before saving." = "Volte e reconecte antes de salvar.";
+"Go to message" = "Ir para a mensagem";
 "Go to thread %lld" = "Ir para a thread %lld";
 "Goal blocked" = "Objetivo bloqueado";
 "Goal complete" = "Objetivo concluído";
@@ -721,6 +736,7 @@
 "Include projects" = "Incluir projetos";
 "Include server resources" = "Incluir recursos do servidor";
 "Included automatically" = "Incluída automaticamente";
+"Incoming agent sessions on %@" = "Sessões de entrada de agentes em %@";
 "Indent" = "Aumentar recuo";
 "Initialize Git here?" = "Inicializar Git aqui?";
 "Initialize Git repository" = "Inicializar repositório Git";
@@ -767,6 +783,7 @@
 "Larger" = "Maior";
 "Last activity" = "Última atividade";
 "Last message" = "Última mensagem";
+"Last request failed" = "A última solicitação falhou";
 "Last run" = "Última execução";
 "Leave the message blank to generate it with your configured model." = "Deixe a mensagem em branco para o modelo configurado gerá-la.";
 "Left" = "Esquerda";
@@ -779,8 +796,10 @@
 "Link a machine" = "Vincular uma máquina";
 "Link current thread" = "Vincular thread atual";
 "Link from %@?" = "Criar um vínculo a partir de %@?";
+"Link removed from %@. The session on %@ may still be active." = "Vínculo removido de %1$@. A sessão em %2$@ ainda pode estar ativa.";
 "Link request closed" = "Solicitação de vínculo encerrada";
 "Linked" = "Vinculada";
+"Linked from %@" = "Máquinas vinculadas a partir de %@";
 "Linked thread · Read only" = "Thread vinculada · Somente leitura";
 "Link…" = "Vincular…";
 "Live Activities" = "Atividades ao Vivo";
@@ -871,6 +890,8 @@
 "Move thread" = "Mover thread";
 "Move to %@" = "Mover para %@";
 "Move to another line" = "Mover para outra linha";
+"Move to draft or retry after work resumes." = "Mova a mensagem para o rascunho ou tente de novo quando o trabalho for retomado.";
+"Move to project…" = "Mover para um projeto…";
 "Moving this thread to %@." = "Movendo esta thread para %@.";
 "Moving thread" = "Movendo thread";
 "Names" = "Nomes";
@@ -927,6 +948,7 @@
 "No groups" = "Sem grupos";
 "No limit" = "Sem limite";
 "No lines" = "Nenhuma linha";
+"No linked machines" = "Nenhuma máquina vinculada";
 "No linked machines. Link one on desktop or web." = "Esta máquina não tem máquinas vinculadas. Vincule uma em Configurações no desktop ou na web.";
 "No linked servers" = "Nenhum servidor vinculado";
 "No longer available" = "Não está mais disponível";
@@ -941,6 +963,8 @@
 "No permission to read usage limits." = "Sem permissão para ver os limites de uso.";
 "No preview available" = "Prévia indisponível";
 "No project" = "Sem projeto";
+"No project scripts" = "Nenhum script do projeto";
+"No project · New empty folder" = "Sem projeto · Nova pasta vazia";
 "No projects found on %@." = "Nenhum projeto encontrado em %@.";
 "No projects yet" = "Nenhum projeto ainda";
 "No providers available." = "Nenhum provedor disponível";
@@ -967,6 +991,7 @@
 "Not responding to Stop" = "Sem resposta ao pedido de parada";
 "Not saved offline" = "Não salvo para uso offline";
 "Not sent · Checkout changed" = "Não enviada · Checkout alterado";
+"Not sent · Queue paused" = "Não enviada · Fila pausada";
 "Not sent · Review message" = "Não enviada · Revisar mensagem";
 "Not sent · Review thread" = "Não enviada · Revisar thread";
 "Not sent. Review the draft." = "Não enviado. Revise o rascunho.";
@@ -989,6 +1014,7 @@
 "Only people with access to this environment can open the thread link." = "Só quem tem acesso a este ambiente pode abrir o link da thread.";
 "Only the first results are shown. Refine your search to see more." = "Há mais resultados de pesquisa. Refine sua pesquisa para vê-los.";
 "Open %@" = "Abrir %@";
+"Open quote" = "Abrir citação";
 "Open T3 to refresh" = "Abra o T3 para atualizar";
 "Open" = "Abrir";
 "Open a writable draft first." = "Primeiro, abra um rascunho editável.";
@@ -1045,6 +1071,7 @@
 "Pause" = "Pausar";
 "Pause live output" = "Pausar saída ao vivo";
 "Paused" = "Pausada";
+"Paused · %lld queued" = "Pausada · %lld na fila";
 "Permissions" = "Permissões";
 "Photos" = "Fotos";
 "Pin" = "Fixar";
@@ -1097,8 +1124,10 @@
 "Queued message" = "Mensagem na fila";
 "Quote" = "Citar";
 "Raw token cost" = "Custo bruto dos tokens";
+"Reachable" = "Acessível";
 "Reactions" = "Reações";
 "Read a resource from %@?" = "Ler um recurso de %@?";
+"Read and run threads" = "Ler e executar threads";
 "Read only" = "Somente leitura";
 "Read projects and threads without making changes." = "Ler projetos e threads sem fazer alterações.";
 "Reading repository…" = "Lendo repositório…";
@@ -1137,6 +1166,8 @@
 "Reload stream" = "Recarregar transmissão";
 "Reload the stream to reconnect device controls." = "Recarregue a transmissão para reconectar os controles do dispositivo.";
 "Reload without cache" = "Recarregar sem cache";
+"Remove link" = "Remover vínculo";
+"Remove link to %@?" = "Remover o vínculo com %@?";
 "Remove unused worktrees before the disk fills up and agents fail." = "Remova as árvores de trabalho que não usa antes que o disco fique cheio e os agentes falhem.";
 "Remove" = "Remover";
 "Remove %@" = "Remover %@";
@@ -1451,6 +1482,7 @@
 "Stack" = "Pilha";
 "Stalled" = "Sem progresso";
 "Standard" = "Padrão";
+"Start a new terminal for this script." = "Abra um novo terminal para este script.";
 "Start a new worktree from" = "Base do novo worktree";
 "Start a thread" = "Iniciar uma thread";
 "Start a thread on the first run" = "Criar thread na primeira execução";
@@ -1526,6 +1558,7 @@
 "Text and code also follow the system text size." = "O texto e o código também acompanham o tamanho do texto do sistema.";
 "Text size" = "Tamanho do texto";
 "That name is taken. Choose a different name." = "Esse nome já está em uso. Escolha outro.";
+"That result is no longer available. Choose another." = "Este resultado não está mais disponível. Escolha outro.";
 "The agent can no longer receive this response. Restart the run to continue." = "O agente não pode mais receber esta resposta. Reinicie a execução para continuar.";
 "The agent requires approval for this action even with full access." = "O agente exige aprovação para esta ação mesmo com acesso total.";
 "The app can save previews again as you use it." = "O app pode voltar a salvar pré-visualizações conforme você o usa.";
@@ -1538,6 +1571,8 @@
 "The chat changed. Select the message again." = "A thread mudou. Selecione uma mensagem para voltar novamente.";
 "The connection changed. Check the thread and try again." = "A conexão mudou. Confira a thread e tente novamente.";
 "The conversation and code will move. This copy will become read-only." = "A conversa e o código serão movidos. Esta cópia ficará disponível apenas para leitura.";
+"The conversation stays with the thread. Files stay in their current folder." = "A conversa fica na thread. Os arquivos permanecem na pasta atual.";
+"The copy stays in this folder and can appear in Changes." = "A cópia fica nesta pasta e pode aparecer em “Alterações”.";
 "The destination gets this conversation, unpushed commits, and uncommitted changes. This copy becomes read-only." = "A thread é movida com a conversa e o código, incluindo commits que você não enviou e alterações não commitadas. Esta cópia passa a ser somente leitura.";
 "The device lease ended." = "O período de uso do dispositivo terminou.";
 "The device stream stopped." = "A transmissão do dispositivo parou.";
@@ -1547,6 +1582,7 @@
 "The host no longer has progress for this clone. Check the project folder." = "O host não tem mais dados de progresso desta clonagem. Verifique a pasta do projeto.";
 "The message left the queue. Your edits and new attachments are in the draft." = "A mensagem saiu da fila. As alterações e os novos anexos estão no rascunho.";
 "The model or its settings changed. Check the model before sending." = "O modelo ou suas configurações mudaram. Confira o modelo antes de enviar.";
+"The original and your draft stay unchanged." = "O original e seu rascunho não serão alterados.";
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "O destino original não está disponível. Copie a mensagem ou abra um anexo para salvá-lo.";
 "The original is protected. Open Save Options in the filename menu." = "O original está protegido. Abra “Opções de salvamento” no menu do nome do arquivo.";
 "The page closed its file picker. Choose the files again." = "A página fechou o seletor. Escolha os arquivos de novo.";
@@ -1556,6 +1592,7 @@
 "The provider did not report a reset time. Retry when your limit resets." = "Limite de uso atingido. O provedor não informou um horário de redefinição. Tente novamente manualmente quando seu limite estiver disponível.";
 "The provider has no child work to show." = "O provedor não tem subtarefas para mostrar.";
 "The provider returned no usable clone URL." = "O provedor não retornou nenhuma URL de clonagem válida.";
+"The queued message changed. Your edits and new attachments are in the draft." = "A mensagem na fila mudou. Suas alterações e os novos anexos estão no rascunho.";
 "The request expired or another device already handled it." = "A solicitação expirou ou já foi atendida em outro dispositivo.";
 "The request failed." = "A solicitação falhou.";
 "The request was declined or failed." = "A solicitação foi recusada ou falhou.";
@@ -1624,6 +1661,7 @@
 "This ends all sessions and erases %@." = "Isso encerra todas as sessões e apaga todos os dados de %@.";
 "This ends all sessions for %@." = "Isso encerra todas as sessões de %@.";
 "This ends all sessions for this device, including this connection if it belongs to the device." = "Todas as sessões deste dispositivo serão encerradas, inclusive esta conexão se pertencer a ele.";
+"This ends the agent’s session on %@." = "Isso encerra a sessão do agente em %@.";
 "This ends the current guest’s access. The new link lets one person read this thread for 24 hours." = "O convidado atual perderá o acesso. O novo link permite que uma pessoa leia esta thread por 24 horas.";
 "This ends the session. For a T3 Connect device, it also revokes the device and ends its other sessions." = "Isso encerra a sessão. Se for um dispositivo T3 Connect, também revoga o acesso dele e encerra as outras sessões.";
 "This file is already open for editing." = "Este arquivo já está aberto para edição.";
@@ -1636,17 +1674,20 @@
 "This link will stop working." = "Este link deixará de funcionar.";
 "This machine cannot accept one of the files. Deselect it or choose another machine." = "Esta máquina não aceita um dos arquivos. Desmarque o arquivo ou escolha outra máquina.";
 "This machine is already saved. In Settings, hold its name and choose Add route." = "Esta máquina já está salva. Nos Ajustes, mantenha o nome pressionado e escolha Adicionar rota.";
+"This message is no longer available." = "Esta mensagem não está mais disponível.";
 "This permanently deletes the thread, its side chats, scheduled tasks and terminal history." = "Isso exclui permanentemente a conversa, os chats paralelos, as tarefas agendadas e o histórico do terminal.";
 "This project cannot create a worktree. Choose a workspace before sending." = "Não é possível criar um worktree neste projeto. Escolha um workspace antes de enviar.";
 "This project only" = "Somente este projeto";
 "This prompt is longer than 8,000 characters." = "Este prompt tem mais de 8.000 caracteres.";
 "This provider is unavailable." = "Este provedor não está disponível.";
+"This pull request is unavailable in this project." = "Esta pull request não está disponível neste projeto.";
 "This queued message cannot be edited." = "Não é possível editar esta mensagem da fila.";
 "This quote would make the message too long. Shorten the draft or select less text." = "Com esta citação, a mensagem ficaria longa demais. Encurte o rascunho ou selecione menos texto.";
 "This removes offline previews from this device. Your connections, drafts, unsent messages and server threads stay intact." = "Isso remove as pré-visualizações offline deste dispositivo. Suas conexões, rascunhos, mensagens não enviadas e threads no servidor serão mantidos.";
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "A conta será removida do seletor de modelos em %@. A pasta e a sessão serão mantidas no servidor.";
 "This removes the unfinished checkout on the host." = "O checkout incompleto será excluído do host.";
 "This save could overwrite changes made after the file check." = "Se você salvar agora, poderá sobrescrever as alterações feitas após a última verificação do arquivo.";
+"This script changed. Choose it again." = "Este script mudou. Selecione-o novamente.";
 "This server cannot verify the terminal process. Copy the command instead." = "Este servidor não consegue verificar o processo do terminal. Copie o comando.";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "Este servidor não consegue abrir o arquivo como texto. Use “Salvar em Arquivos” para manter uma cópia do seu rascunho.";
 "This server can’t safely replace this file. Save a copy instead." = "Este servidor não pode substituir este arquivo com segurança. Salve uma cópia.";
@@ -1734,6 +1775,7 @@
 "Unlink current thread" = "Desvincular thread atual";
 "Unpin" = "Desafixar";
 "Unpriced" = "Sem preço";
+"Unreachable" = "Inacessível";
 "Unread" = "Não lida";
 "Unsettle" = "Reabrir";
 "Unsnooze" = "Cancelar adiamento";
@@ -1748,6 +1790,8 @@
 "Update Draft" = "Atualizar rascunho";
 "Update queued message" = "Atualizar mensagem na fila";
 "Update saved view" = "Atualizar visualização salva";
+"Update the host to change queued messages." = "Atualize o host para alterar as mensagens na fila.";
+"Update the host to resume this thread safely." = "Atualize o host para retomar esta thread com segurança.";
 "Update the host to send queued messages." = "Atualize o host para enviar as mensagens na fila.";
 "Updated from the server." = "Arquivo atualizado a partir do servidor.";
 "URL or localhost:port" = "URL ou localhost:porta";
@@ -1768,6 +1812,7 @@
 "Use credit" = "Usar crédito";
 "Use default" = "Usar padrão";
 "Use desktop or web for the webhook URL and signature settings." = "Configure a URL do webhook e a assinatura no computador ou na web.";
+"Use folder" = "Usar pasta";
 "Use local branch" = "Usar branch local";
 "Use one line of visible text." = "Use uma única linha de texto visível.";
 "Use project default" = "Usar padrão do projeto";

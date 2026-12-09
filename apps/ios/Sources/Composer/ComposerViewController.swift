@@ -105,6 +105,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     private var sending: Set<String> = []
     private var promoted: [String: String] = [:]
     private var queuedIDs: Set<String>?
+    private var queuedItems: [JSON] = []
     private var savingEdit = false
     private var stopping = false
     private var pendingPastes: Set<String> = []
@@ -132,6 +133,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     private let models = UIButton(type: .system)
     private let stop = UIButton(type: .system)
     private let send = UIButton(type: .system)
+    private lazy var actions = UIStackView(arrangedSubviews: [models, stop, send])
     private lazy var surface = ComposerStack(rows: [existingFiles, files], content: [input])
     private lazy var column = ComposerStack(rows: [notice, rewindNotice, freshNotice, editNotice, offlineButton],
                                             content: [suggestions, surface])
@@ -168,6 +170,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         lastUpload = nil
         workspaceCommands.invalidate()
         queuedIDs = nil
+        queuedItems = []
         let edit = ComposerDrafts.read(draftID + "/edit")
         draft = edit.edit == nil ? ComposerDrafts.read(draftID) : edit
         lastDefault = draft.modelHint
@@ -409,8 +412,9 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         }
         var items: [UIMenuElement] = []
         if first.paused, !needsHostUpdate(first) {
+            let paused = first.launchDraft == nil && (parent as? ChatController)?.detail?.offlineRepliesPaused == true
             let retry = UIAction(title: String(localized: "Try again"), image: UIImage(systemName: "arrow.clockwise"),
-                                 attributes: enabled ? [] : .disabled) { [weak self] _ in
+                                 attributes: enabled && !paused ? [] : .disabled) { [weak self] _ in
                 guard let self, let key = draftKey, draft.queue.first == first, ComposerDrafts.readIfValid(key) == draft else { return }
                 draft.queue[0].paused = false
                 draft.queue[0].pauseReason = nil
@@ -419,7 +423,9 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
                 renderControls()
                 (parent as? ChatController)?.workspace?.deliverOfflineSends()
             }
-            if let branch = first.expectedBranch {
+            if paused {
+                retry.subtitle = String(localized: "Move to draft or retry after work resumes.")
+            } else if let branch = first.expectedBranch {
                 retry.subtitle = String(localized: "Requires branch \(branch)")
             }
             items.append(retry)
@@ -454,6 +460,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
                 switch first.pauseReason {
                 case .checkout: title = String(localized: "Not sent · Checkout changed")
                 case .thread: title = String(localized: "Not sent · Review thread")
+                case .queuePaused: title = String(localized: "Not sent · Queue paused")
                 case nil: title = String(localized: "Not sent · Review message")
                 }
             }
@@ -540,6 +547,20 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         persist()
         ComposerDrafts.removeUnused(previousFiles)
         return pending
+    }
+
+    func checkSendBeforeMove(_ pending: PendingSend, on subscription: RPCSubscription) async throws -> Bool {
+        guard let chat = parent as? ChatController, !sendBusy, draft.pendingSend == pending,
+              draft.queue.isEmpty, activeSubscription == subscription else { throw RPCSubscription.changed }
+        let accepted = try await pending.wasAccepted(detail: chat.detail) { [rpc = chat.rpc] in
+            try await rpc.call($0, $1, whileActive: subscription)
+        }
+        guard activeSubscription == subscription, !sendBusy, draft.pendingSend == pending,
+              draft.queue.isEmpty, chat.workspaceMissing else { throw RPCSubscription.changed }
+        if accepted { try acknowledge(pending.message) }
+        // Keep the original ID on a miss. The next explicit Send can safely retry it.
+        error(accepted ? nil : String(localized: "Not sent · Review message"))
+        return accepted
     }
 
     func acknowledge(_ submitted: DraftMessage, clearPending: Bool = true) throws {
@@ -678,6 +699,20 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         focus()
         do { insert(try draft.quoteInsertion(text, replacing: editor.selectedRange)) }
         catch { self.error(error.localizedDescription) }
+    }
+
+    func insertCitation(_ source: String) {
+        guard !isRewinding, !savingEdit else { return }
+        focus()
+        let range = editor.selectedRange
+        guard let span = Range(range, in: draft.text) else { return }
+        let separator = draft.text[..<span.lowerBound].last?.isWhitespace == false ? " " : ""
+        let marker = separator + source + " "
+        guard draft.message.wire.text.utf16.count - range.length + marker.utf16.count <= ComposerDraft.maxInputLength else {
+            error(String(localized: "This quote would make the message too long. Shorten the draft or select less text."))
+            return
+        }
+        insert(marker, context: .null)
     }
 
     func insert(_ text: String) {
@@ -875,8 +910,15 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         UIMenuSystem.main.setNeedsRebuild()
     }
 
+    func includeJumpButton(_ button: UIButton) {
+        guard button.superview !== actions else { return }
+        let width = button.widthAnchor.constraint(equalToConstant: 44)
+        width.priority = .init(999)
+        width.isActive = true
+        actions.insertArrangedSubview(button, at: 0)
+    }
+
     private func configureInput() {
-        let actions = UIStackView(arrangedSubviews: [models, stop, send])
         actions.alignment = .center
         for control in [add, models, stop, send] {
             control.tintColor = .label
@@ -894,7 +936,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             input.addSubview(child)
         }
         // Keep the same text view attached when the draft opens above the controls.
-        let typingRoom = editor.widthAnchor.constraint(greaterThanOrEqualTo: input.widthAnchor, multiplier: 0.35)
+        let typingRoom = editor.widthAnchor.constraint(greaterThanOrEqualTo: input.widthAnchor, multiplier: 0.27)
         typingRoom.priority = .defaultHigh
         inlineLayout = [
             editor.leadingAnchor.constraint(equalTo: add.trailingAnchor),
@@ -935,7 +977,9 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         } else if shortViewport, editor.textStorage.length <= 128, let font = editor.font {
             // A short draft can share the controls row above the Duo keyboard.
             let text = editor.textStorage.string
-            needsRoom = text.contains(where: \.isNewline) || (text as NSString).size(withAttributes: [.font: font]).width + 16 > room
+            // Jump can appear mid-scroll. Make room for it without moving the timeline.
+            let textWidth = (text as NSString).size(withAttributes: [.font: font]).width
+            needsRoom = text.contains(where: \.isNewline) || textWidth + 16 > room - 44
         } else {
             needsRoom = true
         }
@@ -1429,7 +1473,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         return config
     }
 
-    private var sendBusy: Bool {
+    var sendBusy: Bool {
         isRewinding || savingEdit || importing || deliveringMessage || target.map { sending.contains($0.id) } == true
     }
 
@@ -1447,13 +1491,16 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         column.includeVisibleRows()
         let canQueue = offline && draft.pendingSend == nil && draft.queue.first?.paused != true &&
             (parent as? ChatController)?.thread?.archivedAt == nil && problem == nil
-        let online = enabled && draft.queue.isEmpty && (editing || (threadID == nil ? canLaunch : selection != nil))
+        let readyForMessage = threadID == nil ? canLaunch : selection != nil && (parent as? ChatController)?.workspaceMissing != true
+        let online = enabled && draft.queue.isEmpty && (editing || readyForMessage)
         let ready = !busy && hasContent && problem == nil && (offline ? canQueue : online)
         editor.submitTitle = offline ? String(localized: "Send when connected")
             : editing ? String(localized: "Update queued message") : followUp?.title ?? String(localized: "Send")
         send.accessibilityLabel = editor.submitTitle
         let symbol = busy ? "ellipsis" : offline ? "clock.arrow.circlepath" : editing ? "checkmark" : followUp?.symbol ?? "arrow.up"
         if sendSymbol != symbol {
+            // A remote edit can turn Save into Send while the user's finger is down.
+            if send.isTracking { send.cancelTracking(with: nil) }
             sendSymbol = symbol
             send.configuration = actionButton(symbol, foreground: .black, background: .white)
         }
@@ -1870,7 +1917,7 @@ extension ComposerViewController {
         let choice = item["followsThreadSelection"] == true || run["modelSelection"] == .null
             ? current
             : catalog?.selection(modelSelection: run["modelSelection"])
-        guard let edit = QueuedEdit(run: run, item: item, selection: choice), queuedIDs?.contains(edit.runID) == true else {
+        guard let edit = QueuedEdit(run: run, item: item, selection: choice), isCurrent(edit) else {
             error(String(localized: "This queued message cannot be edited."))
             return
         }
@@ -1881,16 +1928,27 @@ extension ComposerViewController {
         showDraft()
     }
 
-    func updateQueuedRuns(_ runs: [JSON]) {
+    func updateQueuedRuns(_ runs: [JSON], items: [JSON]) {
         queuedIDs = Set(runs.compactMap { $0["id"].string })
+        queuedItems = items
         recoverFinishedEdit()
     }
 
+    private func isCurrent(_ edit: QueuedEdit) -> Bool {
+        guard queuedIDs?.contains(edit.runID) == true, let revision = edit.revision,
+              let item = queuedItems.first(where: { $0["runId"].string == edit.runID }) else { return false }
+        return QueuedMessageRevision(item) == revision
+    }
+
     private func recoverFinishedEdit() {
-        guard let edit = draft.edit, let queuedIDs, !queuedIDs.contains(edit.runID), !savingEdit, !importing else { return }
+        guard let edit = draft.edit, let queuedIDs, !savingEdit, !importing, !isCurrent(edit) else { return }
         let changed = edit.changed(draft)
-        finishEdit(keepChanges: changed)
-        if changed { error(String(localized: "The message left the queue. Your edits and new attachments are in the draft.")) }
+        finishEdit(keepChanges: changed, focusEditor: false)
+        if changed {
+            error(queuedIDs.contains(edit.runID)
+                  ? String(localized: "The queued message changed. Your edits and new attachments are in the draft.")
+                  : String(localized: "The message left the queue. Your edits and new attachments are in the draft."))
+        }
     }
 
     private func cancelEdit() {
@@ -1904,7 +1962,7 @@ extension ComposerViewController {
         present(alert, animated: true)
     }
 
-    private func finishEdit(keepChanges: Bool = false) {
+    private func finishEdit(keepChanges: Bool = false, focusEditor: Bool = true) {
         guard let target, draft.edit != nil else { return }
         var original = ComposerDrafts.read(target.id)
         let editedFiles = draft.attachments
@@ -1920,13 +1978,27 @@ extension ComposerViewController {
         if !keepChanges { ComposerDrafts.removeUnused(editedFiles) }
         draft = original
         error(nil)
-        showDraft()
+        showDraft(focusEditor: focusEditor)
+    }
+
+    private func validateEditConnection(_ subscription: RPCSubscription) -> Bool {
+        guard enabled, subscription == activeSubscription, catalogReady, catalog?.synchronizedSocketID == subscription.socketID else {
+            error(RPCSubscription.changed.localizedDescription)
+            return false
+        }
+        guard catalog?.supportsQueuePreconditions == true else {
+            finishEdit(keepChanges: true, focusEditor: false)
+            error(String(localized: "Update the host to change queued messages."))
+            return false
+        }
+        return true
     }
 
     private func saveEdit() {
-        guard let target, let threadID, let edit = draft.edit, queuedIDs?.contains(edit.runID) == true else { return }
+        guard let target, let threadID, let edit = draft.edit else { return }
+        guard isCurrent(edit) else { recoverFinishedEdit(); return }
         guard edit.changed(draft) else { finishEdit(); return }
-        guard let subscription = activeSubscription else { return }
+        guard let subscription = activeSubscription, validateEditConnection(subscription) else { return }
         savingEdit = true
         error(nil)
         editor.isEditable = false
@@ -1954,16 +2026,17 @@ extension ComposerViewController {
                 guard text.utf16.count <= ComposerDraft.maxInputLength else { throw ComposerProblem("Messages can contain up to 120,000 characters.") }
                 if let problem = draftProblem { throw RPCError(problem) }
                 let uploads = try await ComposerAttachment.upload(draft.attachments, rpc: target.rpc)
-                guard enabled, subscription == activeSubscription else { throw RPCSubscription.changed }
-                if let problem = draftProblem {
+                let payload = try edit.command(threadID: threadID, text: text, choice: draft.choice, uploads: uploads,
+                                               references: wire.context)
+                let problem = draftProblem
+                guard validateEditConnection(subscription), isCurrent(edit), problem == nil,
+                      validateReferences(in: (text, payload["context"])) else {
                     for file in uploads {
                         _ = try? await target.rpc.call("attachments.delete", ["attachmentId": file["id"]], whileActive: subscription)
                     }
-                    throw RPCError(problem)
+                    if let problem { throw RPCError(problem) }
+                    return
                 }
-                let payload = edit.command(threadID: threadID, text: text, choice: draft.choice, uploads: uploads,
-                                           references: wire.context)
-                guard validateReferences(in: (text, payload["context"])) else { return }
                 _ = try await target.rpc.call("orchestration.dispatchCommand", payload, whileActive: subscription)
                 finishEdit()
             } catch {

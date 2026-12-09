@@ -221,6 +221,7 @@ final class TerminalViewController: UIViewController {
             } else {
                 parameters["cwd"] = .string(cwd)
                 parameters["worktreePath"] = worktreePath.map(JSON.string) ?? .null
+                review?.script?.configure(&parameters, worktreePath: worktreePath)
             }
             parameters["restartIfNotRunning"] = .bool(start)
             parameters["maxHistoryBytes"] = 524288
@@ -236,9 +237,10 @@ final class TerminalViewController: UIViewController {
                     self?.receive(event, id: id, subscription: subscription)
                     // Only the first snapshot of a tab created from this review can go straight to Insert.
                     if first, event["type"] == "snapshot", let self, let review, command === review,
-                       view.window != nil, selection == id, let (chat, writer) = refreshReview(),
-                       chat === origin, writer.subscription.socketID == socket {
-                        review.reviewed(writer, in: chat)
+                       view.window != nil, selection == id, activeChat === origin,
+                       let writer, writer.subscription.socketID == socket {
+                        if review.script != nil { review.scriptWriter = writer }
+                        if let (chat, writer) = refreshReview() { review.reviewed(writer, in: chat) }
                     }
                     first = false
                 }
@@ -391,7 +393,11 @@ final class TerminalViewController: UIViewController {
                     self?.startNewTerminal()
                 })
         }
-        navigationItem.titleMenuProvider = choices.isEmpty ? nil : { _ in UIMenu(children: choices) }
+        navigationItem.titleMenuProvider = { [weak self] _ in
+            var items: [UIMenuElement] = choices
+            if let scripts = self?.scriptMenu() { items.append(scripts) }
+            return items.isEmpty ? nil : UIMenu(children: items)
+        }
 
         let range = ReadingPreferences.terminalRange
         let step = ReadingPreferences.terminalStep
@@ -476,10 +482,42 @@ final class TerminalViewController: UIViewController {
         }
     }
 
-    func review(_ code: String, from chat: ChatController, socket: Int) {
+    private var scriptSource: (chat: ChatController, project: Project, catalog: ProviderCatalog)? {
+        guard view.window != nil, let chat = activeChat, let workspace = chat.workspace,
+              workspace.shellReady, workspace.catalogReady, workspace.changingWorkspace != sessions.threadID,
+              let catalog = workspace.catalog, let project = workspace.project(chat.project.id),
+              chat.thread?.projectId == project.id, !project.workspaceRoot.isEmpty else { return nil }
+        return (chat, project, catalog)
+    }
+
+    private func scriptMenu() -> UIMenu? {
+        guard let (chat, project, catalog) = scriptSource else { return nil }
+        let socket = chat.terminalSocket
+        let enabled = canOperate && socket != nil && command == nil
+        var items = catalog.scripts(for: project).compactMap { value -> UIAction? in
+            guard let script = TerminalScript(value, project: project) else { return nil }
+            let singleLine = TerminalInput.canInsert(script.input)
+            let subtitle = singleLine ? script.command : String(localized: "Use one line of visible text.")
+            return UIAction(title: visibleApprovalText(script.label), subtitle: subtitle,
+                            image: UIImage(systemName: script.symbol), attributes: enabled && singleLine ? [] : .disabled
+            ) { [weak self, weak chat] _ in
+                guard let self, let chat, let socket, let source = scriptSource, source.chat === chat,
+                      chat.terminalSocket == socket, command == nil, singleLine,
+                      script.isCurrent(in: source.project, catalog: source.catalog) else { return }
+                review(script.input, from: chat, socket: socket, script: script)
+            }
+        }
+        if items.isEmpty {
+            items.append(UIAction(title: String(localized: "No project scripts"), image: UIImage(systemName: "play"),
+                                  attributes: .disabled) { _ in })
+        }
+        return UIMenu(options: .displayInline, children: items)
+    }
+
+    func review(_ code: String, from chat: ChatController, socket: Int, script: TerminalScript? = nil) {
         loadViewIfNeeded()
         guard command == nil else { return }
-        let review = TerminalCommandReview(code, chat: chat, socket: socket)
+        let review = TerminalCommandReview(code, chat: chat, socket: socket, script: script)
         command = review
         stack.addArrangedSubview(review)
         review.cancel.addAction(UIAction { [weak self, weak review] _ in
@@ -504,9 +542,13 @@ final class TerminalViewController: UIViewController {
             endReview()
             surface.focus()
         }, for: .primaryActionTriggered)
-        surface.showPrompt()
-        review.hasOutput = surface.hasOutput
-        updateControls()
+        if script != nil {
+            startNewTerminal(requestedBy: review)
+        } else {
+            surface.showPrompt()
+            review.hasOutput = surface.hasOutput
+            updateControls()
+        }
     }
 
     private var activeChat: ChatController? {
@@ -603,6 +645,12 @@ final class TerminalViewController: UIViewController {
         let problem: String?
         if !writer.checksProcess {
             problem = String(localized: "This server cannot verify the terminal process. Copy the command instead.")
+        } else if let script = command.script, scriptSource.map({ script.isCurrent(in: $0.project, catalog: $0.catalog) }) != true {
+            command.newTerminal.isEnabled = false
+            problem = String(localized: "This script changed. Choose it again.")
+        } else if command.script != nil && command.scriptWriter !== writer {
+            // Another shell can share the same cwd without the script's environment or settle policy.
+            problem = String(localized: "Start a new terminal for this script.")
         } else if !attached.cwd.utf8.elementsEqual(cwd.utf8) || attached.worktreePath != worktreePath {
             problem = String(localized: "This terminal started in another folder. Choose New Terminal.")
         } else {

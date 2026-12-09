@@ -1,5 +1,60 @@
 import Foundation
 
+struct TerminalScript {
+    private let projectID: String
+    private let root: String
+    private let value: JSON
+    let name: String
+    let command: String
+
+    init?(_ value: JSON, project: Project) {
+        guard let name = value["name"].string, !name.isEmpty, let command = value["command"].string,
+              !command.isEmpty, value["id"].string?.isEmpty == false, !project.workspaceRoot.isEmpty else { return nil }
+        projectID = project.id
+        root = project.workspaceRoot
+        self.value = value
+        self.name = name
+        self.command = command
+    }
+
+    var label: String {
+        switch (value["runOnWorktreeCreate"].bool == true, value["runOnSettle"].bool == true) {
+        case (true, true): String(localized: "\(name) (setup, on settle)")
+        case (true, false): String(localized: "\(name) (setup)")
+        case (false, true): String(localized: "\(name) (on settle)")
+        default: name
+        }
+    }
+
+    var symbol: String {
+        switch value["icon"].string {
+        case "test": "flask"
+        case "lint": "checklist"
+        case "configure": "wrench.and.screwdriver"
+        case "build": "hammer"
+        case "debug": "ladybug"
+        default: "play"
+        }
+    }
+
+    // Match mobile's history suppression on shells that support it. Return stays a separate key.
+    var input: String { " " + command }
+
+    func isCurrent(in project: Project, catalog: ProviderCatalog) -> Bool {
+        project.id == projectID && root.utf8.elementsEqual(project.workspaceRoot.utf8) &&
+            catalog.scripts(for: project).contains {
+                $0 == value && $0["command"].string?.utf8.elementsEqual(command.utf8) == true
+            }
+    }
+
+    func configure(_ parameters: inout JSON, worktreePath: String?) {
+        var env: JSON = ["T3CODE_PROJECT_ROOT": .string(root)]
+        if let worktreePath { env["T3CODE_WORKTREE_PATH"] = .string(worktreePath) }
+        parameters["env"] = env
+        parameters["stopOnSettle"] = .bool(value["stopOnSettle"].bool == true)
+    }
+}
+
 struct TerminalTab: Equatable {
     let id: String
     let label: String

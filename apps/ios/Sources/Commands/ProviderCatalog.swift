@@ -116,6 +116,8 @@ struct ProviderCatalog: Equatable, Sendable {
     private var requestedProjectModel: JSON?
     private var preferredMode: String
     let overrides: [String: JSON]
+    private let defaultProjectScripts: [JSON]
+    private let projectScriptOverrides: [String: JSON]
     let addProjectBaseDirectory: String?
     let newProjectsRoot: String?
     let scratchWorkspaceRoot: String?
@@ -127,6 +129,8 @@ struct ProviderCatalog: Equatable, Sendable {
     let supportsGuardedReplies: Bool
     let supportsCommandOutput: Bool
     let supportsRootBranchCheck: Bool
+    let supportsQueuePreconditions: Bool
+    let supportsThreadWorkspaceMoves: Bool
     let supportsProjectFromScratch: Bool
     let supportsForceStop: Bool
     let supportsIssueLinkedThreads: Bool
@@ -154,6 +158,8 @@ struct ProviderCatalog: Equatable, Sendable {
             capabilities["messageCheckoutPrecondition"].bool == true
         supportsCommandOutput = capabilities["commandOutputStreaming"].bool == true
         supportsRootBranchCheck = capabilities["rootBranchPrecondition"].bool == true
+        supportsQueuePreconditions = capabilities["queuePreconditions"].bool == true
+        supportsThreadWorkspaceMoves = capabilities["threadWorkspaceMoves"].bool == true
         supportsProjectFromScratch = capabilities["threadProjectFromScratch"].bool == true
         supportsForceStop = capabilities["threadForceStop"].bool == true
         supportsIssueLinkedThreads = capabilities["issueLinkedThreads"].bool == true
@@ -174,6 +180,8 @@ struct ProviderCatalog: Equatable, Sendable {
         preferredModel = settings["defaultModelSelection"]
         preferredMode = settings["defaultRuntimeMode"].string ?? "approval-required"
         overrides = settings["projectSettingsOverrides"].object ?? [:]
+        defaultProjectScripts = settings["defaultProjectScripts"].array ?? []
+        projectScriptOverrides = settings["projectScriptOverrides"].object ?? [:]
         workspaceMode = settings["defaultThreadEnvMode"].string
         useRemoteBase = settings["newWorktreesStartFromOrigin"].bool ?? true
         addProjectBaseDirectory = settings["addProjectBaseDirectory"].string
@@ -240,6 +248,15 @@ struct ProviderCatalog: Equatable, Sendable {
 
     func forProject(_ projectID: String) -> Self {
         forProject(projectID, legacyModel: nil)
+    }
+
+    func scripts(for project: Project) -> [JSON] {
+        if let scripts = overrides[project.id]?["defaultProjectScripts"].array { return scripts }
+        guard !projectSettingsFolded else { return defaultProjectScripts }
+        // A legacy null means inherit, even when the old project row still has scripts.
+        if let legacy = projectScriptOverrides[project.id] { return legacy.array ?? defaultProjectScripts }
+        if let scripts = project.raw["scripts"].array, !scripts.isEmpty { return scripts }
+        return defaultProjectScripts
     }
 
     func forProject(_ project: Project) -> Self {

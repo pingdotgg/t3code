@@ -705,6 +705,9 @@ final class MachinesViewController: ThreadListViewController {
 
     override func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt path: IndexPath,
                             point: CGPoint) -> UIContextMenuConfiguration? {
+        if !selecting, case .notice(let id) = source.itemIdentifier(for: path), let routes = feeds[id]?.workspace?.recoveryRoutes {
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in UIMenu(children: [routes]) }
+        }
         guard !selecting, case .thread(let id) = source.itemIdentifier(for: path), let feed = feeds[id.machine] else { return nil }
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self, weak feed] _ in
             guard let self, let feed, feeds[id.machine] === feed else { return nil }

@@ -127,12 +127,8 @@ actor WorkspaceData {
         shellFeed.publish(value)
         Task { await WorkspaceCache.shared.save(.shell(value), owner: cacheOwner) }
         for (id, feed) in feeds {
-            if let thread = threads[id], thread.setShellTasks(shellTasks(id)) { publishThread(thread, to: feed) }
+            if let thread = threads[id], thread.updateShell(state.threads[id]) { publishThread(thread, to: feed) }
         }
-    }
-
-    private func shellTasks(_ id: String) -> [JSON]? {
-        shellState?.threads[id].map { $0.raw["pendingBackgroundTasks"].array ?? [] }
     }
 
     func loadArchive() async throws {
@@ -220,7 +216,7 @@ actor WorkspaceData {
         recent.removeAll { $0 == id }
         let feed = feeds[id] ?? Feed<ThreadDetail>()
         feeds[id] = feed
-        _ = threads[id]?.setShellTasks(shellTasks(id))
+        _ = threads[id]?.updateShell(shellState?.threads[id])
         let token = UUID()
         let stream = feed.observe(token, initial: threads[id]?.detail) { [weak self] in
             Task { await self?.stopThread(id, token: token) }
@@ -276,7 +272,7 @@ actor WorkspaceData {
                 if update["kind"] == "snapshot" {
                     let state = try ThreadProjection(snapshot: update, subscription: subscription)
                     guard state.detail.thread.id == id else { throw WorkspaceReadError.invalidSnapshot }
-                    _ = state.setShellTasks(shellTasks(id))
+                    _ = state.updateShell(shellState?.threads[id])
                     threads[id] = state
                     // Let the selected chat start layout before the main actor drains the stream.
                     prepare?(state.detail.items)

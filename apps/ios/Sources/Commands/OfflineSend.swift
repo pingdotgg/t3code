@@ -1,8 +1,17 @@
 import Foundation
 
+extension ThreadDetail {
+    var offlineRepliesPaused: Bool {
+        if stopRequest != nil || latestRunStopRequested || thread.status == "interrupted" { return true }
+        // The queue menu omits notifications and delegated results that Stop can also hold.
+        return rewindRuns.values.contains { $0["status"] == "queued" && $0["queueHeld"] == true }
+    }
+}
+
 struct OfflineSend: Codable, Equatable, Sendable {
     enum PauseReason: String, Codable, Error {
         case checkout, thread
+        case queuePaused = "queue_paused"
     }
 
     let environmentID: String
@@ -48,7 +57,7 @@ struct OfflineSend: Codable, Equatable, Sendable {
     }
 
     func requiresHostUpdate(_ catalog: ProviderCatalog) -> Bool {
-        if launchDraft == nil { return !catalog.supportsGuardedReplies }
+        if launchDraft == nil { return !catalog.supportsGuardedReplies || !catalog.supportsQueuePreconditions }
         return attempt.workspace?["expectedBranch"].string != nil && !catalog.supportsRootBranchCheck
     }
 
@@ -79,7 +88,7 @@ struct OfflineSend: Codable, Equatable, Sendable {
               !detail.isCached, thread.id == attempt.threadID, thread.projectId == projectID, thread.archivedAt == nil,
               matchesCheckout(thread, project: project),
               !thread.isProviderAgent, handoff != "departing", handoff != "departed",
-              detail.pendingRequests.isEmpty, !thread.needsAttention,
+              !detail.offlineRepliesPaused, detail.pendingRequests.isEmpty, !thread.needsAttention,
               let model = thread.modelSelection, thread.runtimeMode == previous.runtimeMode,
               thread.interactionMode == previous.interactionMode,
               thread.runtimeMode == selection.runtimeMode, thread.interactionMode == selection.interactionMode,
@@ -241,6 +250,7 @@ extension WorkspaceController {
                   let project = project(reply.projectID), let catalog, !reply.requiresHostUpdate(catalog),
                   ComposerDrafts.readIfValid(reply.key)?.queue.first == reply else { throw WorkspaceError.unavailable }
             guard let choice = reply.resolvedSelection(detail, project: project, catalog: catalog.forProject(project)) else {
+                if detail.offlineRepliesPaused { throw OfflineSend.PauseReason.queuePaused }
                 throw reply.matchesCheckout(detail.thread, project: project)
                     ? OfflineSend.PauseReason.thread : OfflineSend.PauseReason.checkout
             }
@@ -274,7 +284,7 @@ extension WorkspaceController {
             } catch let error as RPCError where error.detail["rejected"] == true &&
                 error.detail["commandId"].string == reply.attempt.messageID &&
                 error.detail["commandType"] == "message.dispatch" {
-                let reason: OfflineSend.PauseReason? = error.detail["reason"] == "checkout" ? .checkout : nil
+                let reason = error.detail["reason"].string.flatMap(OfflineSend.PauseReason.init(rawValue:))
                 ComposerViewController.transition(reply, to: .rejected(reason))
                 return
             }

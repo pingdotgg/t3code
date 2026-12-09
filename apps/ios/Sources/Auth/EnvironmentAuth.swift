@@ -175,16 +175,28 @@ actor EnvironmentAuth {
         try sessions().contains { $0.environment.isCloud }
     }
 
-    func selectRoute(_ route: SavedEnvironment) throws {
-        guard try session(route.id).environment != route else { return }
+    func selectRoute(_ route: SavedEnvironment, replacing expected: SavedEnvironment? = nil) async throws {
+        let previous = try session(route.id).environment
+        guard expected == nil || expected == previous else { throw EnvironmentAuthError.notPaired }
+        guard previous != route else { return }
+        let version = routeVersions[route.id]
+        guard try sessions().contains(where: { $0.environment == route }) else { throw EnvironmentAuthError.notPaired }
+        // A retired LAN address may now belong to a different machine. Only ask for
+        // its public descriptor. Connect can resolve a moved tunnel during renewal.
+        if !route.isCloud {
+            _ = try await descriptor(at: route.baseURL, expectedID: route.id, checkingRoute: true)
+        }
+        try Task.checkCancellation()
+        guard routeVersions[route.id] == version, try session(route.id).environment == previous else {
+            throw EnvironmentAuthError.notPaired
+        }
         var entries = try sessions()
         guard let index = entries.firstIndex(where: { $0.environment == route }) else {
             throw EnvironmentAuthError.notPaired
         }
         let selected = entries.remove(at: index)
         try save([selected] + entries)
-        // The address may have changed hands since this route was last used.
-        verified[route.baseURL] = nil
+        verified[route.baseURL] = route.isCloud ? nil : route.id
         routeVersions[route.id, default: 0] += 1
         renewals.removeValue(forKey: route.id)?.cancel()
     }
@@ -394,16 +406,16 @@ actor EnvironmentAuth {
         let orchestrationProtocolVersion: Int?
     }
 
-    private func descriptor(at origin: URL, expectedID: String?) async throws -> Descriptor {
-        let request = URLRequest(url: origin.appending(path: ".well-known/t3/environment"), timeoutInterval: 10)
+    private func descriptor(at origin: URL, expectedID: String?, checkingRoute: Bool = false) async throws -> Descriptor {
+        let request = URLRequest(url: origin.appending(path: ".well-known/t3/environment"), timeoutInterval: checkingRoute ? 4 : 10)
         let result: Descriptor = try await receive(request)
         guard !result.environmentId.isEmpty else { throw EnvironmentAuthError.invalidResponse }
-        verified[origin] = nil
+        if !checkingRoute { verified[origin] = nil }
         guard expectedID == nil || expectedID == result.environmentId else {
             throw EnvironmentAuthError.differentEnvironment
         }
         guard result.orchestrationProtocolVersion == 2 else { throw EnvironmentAuthError.incompatibleServer }
-        verified[origin] = result.environmentId
+        if !checkingRoute { verified[origin] = result.environmentId }
         return result
     }
 

@@ -23,7 +23,7 @@ struct ChatTurn: Sendable {
     var context: JSON?
 
     private var title: String {
-        let title = context.map { ComposerReference.display(text, context: $0) } ?? text
+        let title = ComposerReference.display(text, context: context ?? .null)
         let words = title.prefix(240).split(whereSeparator: \.isWhitespace)
         if !words.isEmpty { return String(words.joined(separator: " ").prefix(120)) }
         return attachments.first?["name"].string ?? String(localized: "New thread")
@@ -72,17 +72,21 @@ struct ChatTurn: Sendable {
         return result
     }
 
-    static func continuation(thread: ThreadSummary, runID: String, messageID: String, selection: ChatSelection) throws -> JSON {
+    static func continuation(thread: ThreadSummary, directory: String, sequence: Int,
+                             runID: String, messageID: String, selection: ChatSelection) throws -> JSON {
         guard let model = thread.modelSelection else { throw WorkspaceError.noModel }
-        guard thread.runtimeMode == selection.runtimeMode, thread.interactionMode == selection.interactionMode else {
-            throw RPCError(String(localized: "Restore the thread’s permissions and Plan mode before resuming."))
-        }
-        // Older hosts use this text. A host with native resume clears it and checks the source run.
         let turn = Self(messageID: messageID, text: "Continue where you left off.", selection: selection)
         var command = turn.dispatch(threadID: thread.id, delivery: nil)
         command["manualContinuationOfRunId"] = .string(runID)
+        command["ifUnchangedSinceSequence"] = .number(Double(sequence))
+        if thread.runtimeMode != selection.runtimeMode || thread.interactionMode != selection.interactionMode {
+            command["manualContinuationModes"] = [
+                "runtimeMode": .string(selection.runtimeMode), "interactionMode": .string(selection.interactionMode)
+            ]
+        }
         // Guard the saved model, even if the user picked a different one to get past a usage limit.
         command["expectedThread"] = [
+            "directory": .string(directory),
             "projectId": .string(thread.projectId), "branch": thread.branch.map(JSON.string) ?? .null,
             "worktreePath": thread.worktreePath.map(JSON.string) ?? .null, "modelSelection": model,
             "runtimeMode": .string(thread.runtimeMode), "interactionMode": .string(thread.interactionMode)
@@ -252,30 +256,32 @@ struct ChatCommands: Sendable {
         try await dispatch("run.interrupt", threadID, ["runId": .string(runID), "holdQueue": true])
     }
 
-    func resume(thread: ThreadSummary, runID: String, selection: ChatSelection) async throws {
-        let payload = try ChatTurn.continuation(thread: thread, runID: runID, messageID: UUID().uuidString, selection: selection)
+    func resume(detail: ThreadDetail, directory: String, runID: String, selection: ChatSelection) async throws {
+        let payload = try ChatTurn.continuation(thread: detail.thread, directory: directory, sequence: detail.sequence,
+                                               runID: runID, messageID: UUID().uuidString, selection: selection)
         _ = try await rpc.call("orchestration.dispatchCommand", payload, whileActive: subscription)
     }
 
-    func cancelQueued(threadID: String, runID: String) async throws {
-        try await dispatch("queued-run.cancel", threadID, ["runId": .string(runID)])
+    func cancelQueued(threadID: String, runID: String, revision: QueuedMessageRevision) async throws {
+        try await dispatch("queued-run.cancel", threadID, ["runId": .string(runID), "expectedMessage": revision.wire])
     }
 
-    func resumeQueue(threadID: String) async throws {
-        try await dispatch("queue.resume", threadID)
+    func resumeQueue(threadID: String, sequence: Int) async throws {
+        try await dispatch("queue.resume", threadID, ["ifUnchangedSinceSequence": .number(Double(sequence))])
     }
 
-    func startQueued(threadID: String, runID: String) async throws {
-        try await dispatch("queued-run.start", threadID, ["runId": .string(runID)])
+    func startQueued(threadID: String, runID: String, revision: QueuedMessageRevision) async throws {
+        try await dispatch("queued-run.start", threadID, ["runId": .string(runID), "expectedMessage": revision.wire])
     }
 
     func retryPreparation(threadID: String, runID: String) async throws {
         try await dispatch("prepared-run.retry", threadID, ["runId": .string(runID)])
     }
 
-    func steerQueued(threadID: String, runID: String, targetRunID: String) async throws {
+    func steerQueued(threadID: String, runID: String, targetRunID: String, revision: QueuedMessageRevision) async throws {
         try await dispatch("queued-message.promote-to-steer", threadID,
-                           ["queuedRunId": .string(runID), "targetRunId": .string(targetRunID)])
+                           ["queuedRunId": .string(runID), "targetRunId": .string(targetRunID),
+                            "expectedMessage": revision.wire])
     }
 
     func respond(threadID: String, requestID: String, decision: String, feedback: String? = nil) async throws {

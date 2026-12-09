@@ -46,6 +46,7 @@ final class TimelineText {
     let revision: UInt64
     let metrics: TimelineMetrics
     let string: NSAttributedString
+    let references: [URL: SentReference]?
     private let accessories: [AccessoryLine]
     var hasAccessories: Bool { !accessories.isEmpty }
     let size: CGSize
@@ -76,6 +77,7 @@ final class TimelineText {
         isLongReply = text.isLongReply
         metrics = text.metrics
         string = text.string
+        references = text.references
         accessories = text.accessories
         size = text.size
         prefixes = []
@@ -95,6 +97,15 @@ final class TimelineText {
             && liveLayout == nil && accessories.count <= 32 && other.accessories.count <= 32
     }
 
+    static func markdown(_ item: TimelineItem, metrics: TimelineMetrics) -> (text: NSAttributedString, links: [URL: SentReference]?) {
+        SentReference.render(item) { source in
+            ChatMarkdown.render(
+                source, category: metrics.category, width: metrics.textWidth(user: item.kind == .user),
+                streamingID: item.isStreaming ? item.id : nil, interactive: true, previews: metrics.workspacePreviews, sizes: metrics.sizes
+            )
+        }
+    }
+
     init(item: TimelineItem, metrics: TimelineMetrics, previous: TimelineText? = nil) {
         revision = item.revision
         self.metrics = metrics
@@ -102,11 +113,9 @@ final class TimelineText {
         let rendered: NSAttributedString
         switch item.kind {
         case .user, .assistant, .plan, .reasoning:
-            rendered = ChatMarkdown.render(
-                item.text, category: metrics.category, width: width, streamingID: item.isStreaming ? item.id : nil,
-                interactive: true, previews: metrics.workspacePreviews, sizes: metrics.sizes
-            )
+            (rendered, references) = Self.markdown(item, metrics: metrics)
         default:
+            references = nil
             let paragraph = NSMutableParagraphStyle()
             paragraph.lineSpacing = 3
             let font = item.kind == .tool

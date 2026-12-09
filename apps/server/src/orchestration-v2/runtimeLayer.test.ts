@@ -10368,6 +10368,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const queuedRun = before.runs.find((run) => run.status === "queued");
       assert.isDefined(queuedRun);
 
+      const original = before.messages.find((message) => message.id === queuedRun.userMessageId)!;
+      const expectedMessage = {
+        id: original.id,
+        updatedAt: DateTime.formatIso(original.updatedAt),
+      };
       const editedSelection = {
         ...modelSelection,
         model: "gpt-5.5",
@@ -10381,11 +10386,26 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         commandId: CommandId.make("runtime-layer-queued-edit-edit"),
         threadId,
         runId: queuedRun.id,
+        expectedMessage,
         text: "Updated queued text.",
         modelSelection: editedSelection,
       });
 
+      const staleSteer = yield* orchestrator
+        .dispatch({
+          type: "queued-message.promote-to-steer",
+          commandId: CommandId.make("runtime-layer-queued-edit-stale-steer"),
+          threadId,
+          queuedRunId: queuedRun.id,
+          targetRunId: before.runs.find((run) => run.id !== queuedRun.id)!.id,
+          expectedMessage,
+        })
+        .pipe(Effect.flip);
+      assert.equal(staleSteer._tag, "OrchestratorCommandRejectedError");
       const afterEdit = yield* orchestrator.getThreadProjection(threadId);
+      assert.isUndefined(
+        afterEdit.runs.find((run) => run.id === queuedRun.id)?.steerWhenReadyRunId,
+      );
       assert.equal(
         afterEdit.messages.find((message) => message.id === queuedRun.userMessageId)?.text,
         "Updated queued text.",
@@ -10408,6 +10428,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         text: "Updated queued text with an attachment.",
         attachments: [kept, shared, dropped],
       });
+      const shown = (yield* orchestrator.getThreadProjection(threadId)).messages.find(
+        (message) => message.id === queuedRun.userMessageId,
+      )!;
       yield* orchestrator.dispatch({
         type: "queued-run.edit",
         commandId: CommandId.make("runtime-layer-queued-edit-drop-attachments"),
@@ -10416,6 +10439,20 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         text: "Updated queued text with an attachment.",
         attachments: [kept],
       });
+      // A second client removed files without changing the text while this editor was open.
+      const staleEdit = yield* orchestrator
+        .dispatch({
+          type: "queued-run.edit",
+          commandId: CommandId.make("runtime-layer-queued-edit-stale-files"),
+          threadId,
+          runId: queuedRun.id,
+          expectedMessage: { id: shown.id, updatedAt: DateTime.formatIso(shown.updatedAt) },
+          text: "My edit",
+          attachments: [dropped],
+        })
+        .pipe(Effect.flip);
+      assert.equal(staleEdit._tag, "OrchestratorCommandRejectedError");
+      assert.deepEqual(yield* effectRequests("runtime-layer-queued-edit-stale-files"), []);
       const afterAttachmentEdit = yield* orchestrator.getThreadProjection(threadId);
       assert.deepEqual(
         afterAttachmentEdit.messages
@@ -12433,8 +12470,40 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           createdBy: "user" as const,
           creationSource: "web" as const,
         });
-        yield* orchestrator.dispatch(resume("first"));
+        const options = {
+          expectedThread: {
+            projectId,
+            branch: null,
+            worktreePath: null,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+          },
+          manualContinuationModes: { runtimeMode: "approval-required", interactionMode: "plan" },
+          ifUnchangedSinceSequence: (yield* orchestrator.getShellSnapshot()).snapshotSequence,
+        } as const;
+        if (reason === "interrupted") {
+          yield* orchestrator
+            .dispatch({
+              ...resume("stale"),
+              ...options,
+              ifUnchangedSinceSequence: 0,
+            })
+            .pipe(Effect.flip);
+          const unchanged = yield* orchestrator.getThreadProjection(threadId);
+          assert.equal(unchanged.thread.runtimeMode, "full-access");
+          assert.equal(unchanged.thread.interactionMode, "default");
+          assert.isTrue(unchanged.runs[1]?.queueHeld);
+        }
+        yield* orchestrator.dispatch({
+          ...resume("first"),
+          ...(reason === "interrupted" ? options : {}),
+        });
         const after = yield* orchestrator.getThreadProjection(threadId);
+        if (reason === "interrupted") {
+          assert.equal(after.thread.runtimeMode, "approval-required");
+          assert.equal(after.thread.interactionMode, "plan");
+        }
         assert.lengthOf(after.runs, 3);
         assert.equal(after.runs[1]?.status, "queued");
         assert.equal(after.runs[2]?.status, "starting");

@@ -111,7 +111,9 @@ struct ThreadDetail: Equatable, Sendable {
     var goal: ThreadGoal? = nil
     var subagents: [JSON] = []
     var backgroundTasks: [JSON] = []
+    var workspaceFailure: WorkspaceFolderFailure?
     var stopRequest: StopRequest?
+    var latestRunStopRequested = false
     // A fresh server window can omit the reader's current position after a long disconnect.
     let timelineSnapshot = UUID()
     // Unchanged for text edits and tail appends, so the timeline can keep existing row indices.

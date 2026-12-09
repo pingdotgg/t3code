@@ -2,8 +2,8 @@ import Foundation
 
 extension TimelineItem {
     var userInput: String {
-        guard sender == nil, raw["context"]["records"].array?.isEmpty == false,
-              let original = raw["text"].string, original != ChatTurn.attachmentPrompt else { return text }
+        guard sender == nil, let original = raw["text"].string, original != ChatTurn.attachmentPrompt,
+              raw["context"]["records"].array?.isEmpty == false || original.contains(AssistantCitation.marker) else { return text }
         return original
     }
 }

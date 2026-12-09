@@ -7,7 +7,7 @@ extension UIImage {
 }
 
 enum WorkspaceAction: String, CaseIterable, Sendable {
-    case newThread, newProject, search, find, messages, files, changes, terminal, browser, devices, agents, copyLink
+    case newThread, newProject, search, find, messages, files, changes, terminal, browser, devices, command, agents, copyLink, moveWorkspace
     case pulls, issues, triage, workflows, schedules, usage, openLink, sharedItems, sidebar, machines, nextMachine, settings
 
     var label: (title: String, symbol: String) {
@@ -22,8 +22,10 @@ enum WorkspaceAction: String, CaseIterable, Sendable {
         case .terminal: (String(localized: "Terminal"), "t3-terminal")
         case .browser: (String(localized: "Browser"), "t3-globe")
         case .devices: (String(localized: "Devices"), "t3-smartphone")
+        case .command: (String(localized: "Command"), "text.alignleft")
         case .agents: (String(localized: "Agents"), "person.2")
         case .copyLink: (String(localized: "Copy thread link"), "link")
+        case .moveWorkspace: (String(localized: "Move to project…"), "folder")
         case .pulls: (String(localized: "Pull requests"), "t3-git-pull-request")
         case .issues: (String(localized: "Issues"), "t3-circle-dot")
         case .triage: (String(localized: "Triage an issue"), "stethoscope")
@@ -332,6 +334,7 @@ final class CommandPalette: UITableViewController {
     private var restoringSelection: PaletteIndex.Row?
     private var resultsReady = false
     private var submitWhenReady = false
+    private var footerWidth: CGFloat = 0
 
     init(active: WorkspaceController, machines: [WorkspaceController], chat: ChatController?,
          run: @escaping (PaletteIndex.Row, String) -> Void) {
@@ -409,6 +412,13 @@ final class CommandPalette: UITableViewController {
         if let prompt = navigationItem.prompt { UIAccessibility.post(notification: .announcement, argument: prompt) }
     }
 
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if footerWidth != tableView.bounds.width, let button = tableView.tableFooterView as? UIButton {
+            sizeFooter(button)
+        }
+    }
+
     func restore(_ query: String, error: Error) {
         search.text = query
         navigationItem.prompt = error.localizedDescription
@@ -429,16 +439,21 @@ final class CommandPalette: UITableViewController {
             restoringSelection = rows[selection]
         }
         resultsReady = false
-        submitWhenReady = false
+        if !refreshing { submitWhenReady = false }
         lookup = Task { [weak self, index, searched, hits] in
             defer {
                 if !Task.isCancelled {
                     self?.lookup = nil
-                    self?.submitWhenReady = false
                     if self?.restoringSelection != nil {
+                        if let self, submitWhenReady {
+                            let message = String(localized: "That result is no longer available. Choose another.")
+                            navigationItem.prompt = message
+                            UIAccessibility.post(notification: .announcement, argument: message)
+                        }
                         self?.restoringSelection = nil
                         self?.highlight()
                     }
+                    self?.submitWhenReady = false
                 }
             }
             let index = await index.value
@@ -487,6 +502,11 @@ final class CommandPalette: UITableViewController {
         })
         button.isUserInteractionEnabled = failed
         button.accessibilityTraits = failed ? .button : .staticText
+        sizeFooter(button)
+    }
+
+    private func sizeFooter(_ button: UIButton) {
+        footerWidth = tableView.bounds.width
         button.frame.size.height = max(44, button.sizeThatFits(tableView.bounds.size).height)
         tableView.tableFooterView = button
     }

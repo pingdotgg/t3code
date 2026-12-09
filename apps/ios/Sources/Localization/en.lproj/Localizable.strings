@@ -1,3 +1,6 @@
+"%@ (on settle)" = "%@ (on settle)";
+"%@ (setup)" = "%@ (setup)";
+"%@ (setup, on settle)" = "%@ (setup, on settle)";
 "%@ left" = "%@ left";
 "%@\n\nRun %@ in a terminal on %@." = "%@\n\nRun %@ in a terminal on %@.";
 "%@ (guest)" = "%@ (guest)";
@@ -41,6 +44,7 @@
 "Access for agents on %@" = "Access for agents on %@";
 "Actions (%lld)" = "Actions (%lld)";
 "Add %@ to favorites" = "Add %@ to favorites";
+"Agents on %@ will lose access to %@. If it answers, its session will end too." = "Agents on %@ will lose access to %@. If it answers, its session will end too.";
 "Agents · %lld" = "Agents · %lld";
 "Agents · %lld/%lld working" = "Agents · %lld/%lld working";
 "Allow %@ to run %@?" = "Allow %@ to run %@?";
@@ -86,10 +90,13 @@
 "Image %lld" = "Image %lld";
 "In Sharing & access on %@, approve this device if the code matches." = "In Sharing & access on %@, approve this device if the code matches.";
 "Include changes in the selected files (%lld)." = "Include changes in the selected files (%lld).";
+"Incoming agent sessions on %@" = "Incoming agent sessions on %@";
 "Installed %@" = "Installed %@";
 "Limits checked %@" = "Limits checked %@";
 "Link %@ to %@?" = "Link %@ to %@?";
 "Link from %@?" = "Link from %@?";
+"Link removed from %@. The session on %@ may still be active." = "Link removed from %@. The session on %@ may still be active.";
+"Linked from %@" = "Linked from %@";
 "Marked area from (%lld, %lld) to (%lld, %lld) in a %lld × %lld viewport." = "Marked area from (%lld, %lld) to (%lld, %lld) in a %lld × %lld viewport.";
 "Marked point (%lld, %lld) in a %lld × %lld viewport." = "Marked point (%lld, %lld) in a %lld × %lld viewport.";
 "Merge %@ into %@." = "Merge %@ into %@.";
@@ -110,6 +117,7 @@
 "Open %@" = "Open %@";
 "Open on %@" = "Open on %@";
 "Part %lld of %lld" = "Part %lld of %lld";
+"Paused · %lld queued" = "Paused · %lld queued";
 "Preparing triage on %@…" = "Preparing triage on %@…";
 "Pull into %@?" = "Pull into %@?";
 "Push %@?" = "Push %@?";
@@ -120,6 +128,7 @@
 "Remove %@ from favorites" = "Remove %@ from favorites";
 "Remove %@?" = "Remove %@?";
 "Remove incomplete connection (%@)" = "Remove incomplete connection (%@)";
+"Remove link to %@?" = "Remove link to %@?";
 "Requested model unavailable. Uses %@ · %@." = "Requested model unavailable. Uses %@ · %@.";
 "Required %@" = "Required %@";
 "Requires branch %@" = "Requires branch %@";
@@ -162,6 +171,7 @@
 "This draft will use %@." = "This draft will use %@.";
 "This ends all sessions and erases %@." = "This ends all sessions and erases %@.";
 "This ends all sessions for %@." = "This ends all sessions for %@.";
+"This ends the agent’s session on %@." = "This ends the agent’s session on %@.";
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "This removes the account from the model picker on %@. The folder and its sign-in stay on the server.";
 "This stops every running agent in %@." = "This stops every running agent in %@.";
 "This thread will move to %@ when the turn ends." = "This thread will move to %@ when the turn ends.";

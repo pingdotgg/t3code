@@ -7,6 +7,7 @@ struct ComposerReference: Codable, Equatable, Sendable {
     let record: JSON
 
     static func label(_ record: JSON) -> String? {
+        if record["kind"] == "assistant-citation" { return record["label"].string }
         guard let label = record["label"].string, !label.isEmpty, record["version"] == 1,
               record["contextId"].string != nil else { return nil }
         switch record["kind"] {
@@ -19,24 +20,41 @@ struct ComposerReference: Codable, Equatable, Sendable {
     static func display(_ text: String, context: JSON) -> String { decode(text, context: context).text }
 
     static func decode(_ text: String, context: JSON) -> (text: String, references: [Self]?) {
-        guard context["version"] == 1, let records = context["records"].array, !records.isEmpty,
-              text.contains("t3-context://v1/") else { return (text, nil) }
+        let records = context["version"] == 1 ? context["records"].array ?? [] : []
+        let citations = text.contains(AssistantCitation.marker)
+        guard citations || (!records.isEmpty && text.contains("t3-context://v1/")) else { return (text, nil) }
         var index: [String: JSON] = [:]
         for record in records {
-            if let id = record["contextId"].string, label(record) != nil { index[id] = record }
+            guard let id = record["contextId"].string else { continue }
+            // An ambiguous ID must never resolve to whichever target arrived last.
+            index[id] = index[id] == nil ? record : .null
+        }
+        var bindings: [(Range<String.Index>, JSON)] = []
+        let pattern = #/\[([^\[\]\n]{0,512})\]\(t3-context:\/\/v1\/(thread|environment|review-comment)\/([A-Za-z0-9_-]{1,128})\)/#
+        for match in text.matches(of: pattern) {
+            guard let record = index[String(match.3)], record["kind"].string == String(match.2),
+                  record["label"].string?.utf8.elementsEqual(match.1.utf8) == true else { continue }
+            bindings.append((match.range, record))
+        }
+        if citations {
+            for match in text.matches(of: #/\[Assistant quote\]\(t3-citation:\/\/v1\/[^\s)]+\)/#) {
+                let source = String(match.0)
+                guard let quote = AssistantCitation(source) else { continue }
+                bindings.append((match.range, ["kind": "assistant-citation", "source": .string(source), "label": .string(quote.label)]))
+            }
+            bindings.sort { $0.0.lowerBound < $1.0.lowerBound }
         }
         var result = ""
         var start = text.startIndex
         var references: [Self] = []
         let code = ComposerTrigger.fences(text[...]).closed
-        let pattern = #/\[[^\[\]\n]{0,512}\]\(t3-context:\/\/v1\/(thread|environment|review-comment)\/([A-Za-z0-9_-]{1,128})\)/#
-        for match in text.matches(of: pattern) {
-            guard let record = index[String(match.2)], record["kind"].string == String(match.1),
-                  let value = label(record), !code.contains(where: { $0.contains(match.range.lowerBound) }) else { continue }
-            result += text[start..<match.range.lowerBound]
+        for (range, record) in bindings {
+            guard range.lowerBound >= start, let value = label(record),
+                  !code.contains(where: { $0.contains(range.lowerBound) }) else { continue }
+            result += text[start..<range.lowerBound]
             references.append(Self(range: NSRange(location: result.utf16.count, length: value.utf16.count), record: record))
             result += value
-            start = match.range.upperBound
+            start = range.upperBound
         }
         guard !references.isEmpty else { return (text, nil) }
         result += text[start...]
@@ -54,8 +72,15 @@ struct ComposerReference: Codable, Equatable, Sendable {
             var record = reference.record
             guard let range = Range(reference.range, in: text), range.lowerBound >= start,
                   let visible = label(record), text[range] == visible, let label = record["label"].string,
-                  let kind = record["kind"].string, var id = record["contextId"].string,
+                  let kind = record["kind"].string,
                   !code.contains(where: { $0.contains(range.lowerBound) }) else { continue }
+            if kind == "assistant-citation" {
+                guard let source = record["source"].string, AssistantCitation(source)?.label == visible else { continue }
+                result += text[start..<range.lowerBound] + source
+                start = range.upperBound
+                continue
+            }
+            guard var id = record["contextId"].string else { continue }
             // Imported provider sessions on two machines can share a thread id.
             var attempt = 0
             while let other = used[id], other != record {
@@ -70,9 +95,9 @@ struct ComposerReference: Codable, Equatable, Sendable {
             result += "[\(label)](t3-context://v1/\(kind)/\(id))"
             start = range.upperBound
         }
-        guard !records.isEmpty else { return (text, nil) }
+        guard start != text.startIndex else { return (text, nil) }
         result += text[start...]
-        return (result, ["version": 1, "records": .array(records)])
+        return (result, records.isEmpty ? nil : ["version": 1, "records": .array(records)])
     }
 
     // Match toComposerContextId in packages/shared, including its UTF-16 digests.

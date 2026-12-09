@@ -371,6 +371,18 @@ final class ThreadProjection {
         }
     }
 
+    func updateShell(_ row: ThreadSummary?) -> Bool {
+        let failure = WorkspaceFolderFailure(row)
+        // Stop can mark an already completed run outside the current history window.
+        let stopped = row?.raw["latestRunStopRequested"] == true
+        let changed = failure != detail.workspaceFailure || stopped != detail.latestRunStopRequested
+        if changed {
+            detail.workspaceFailure = failure
+            detail.latestRunStopRequested = stopped
+        }
+        return setShellTasks(row.map { $0.raw["pendingBackgroundTasks"].array ?? [] }) || changed
+    }
+
     // The shell also knows about watches and tasks outside our history window. For omitted
     // threads, fall back to the provider's own pending list until the server sends a shell row.
     func setShellTasks(_ tasks: [JSON]?) -> Bool {

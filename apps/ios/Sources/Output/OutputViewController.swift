@@ -425,6 +425,7 @@ private final class OutputViewController: UIViewController {
                     throw CocoaError(.fileReadUnknown)
                 }
                 result = item["output"]["result"]
+                if item["status"] == "completed" { completedResult = result }
             }
             let value = await RichToolOutput.resultText(["result": result])
             try Task.checkCancellation()

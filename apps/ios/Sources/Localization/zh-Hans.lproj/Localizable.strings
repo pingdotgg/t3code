@@ -1,3 +1,6 @@
+"%@ (on settle)" = "%@（标为已搞定时）";
+"%@ (setup)" = "%@（初始化时）";
+"%@ (setup, on settle)" = "%@（初始化时、标为已搞定时）";
 "%@ (shared)" = "%@（共享）";
 "%@ cores" = "%@ 核";
 "%@ left for T3 Code data and worktrees." = "T3 Code 数据和工作树可用空间还剩 %@。";
@@ -66,7 +69,6 @@
 "Reading aloud" = "正在朗读";
 "Reconnect to change permissions or Plan mode." = "请重新连接以更改权限或规划模式。";
 "Remove some references before sending." = "请先移除部分引用再发送。";
-"Restore the thread’s permissions and Plan mode before resuming." = "继续之前，请恢复此对话的权限和计划模式。";
 "Resume and continue queue" = "恢复并继续处理队列";
 "Resume reading" = "继续朗读";
 "Skip code blocks" = "跳过代码块";
@@ -103,6 +105,7 @@
 "A view with this name already exists." = "已存在同名视图。";
 "About" = "关于";
 "Access" = "访问权限";
+"Access changed. Check the list again." = "访问权限已更改。请重新检查列表。";
 "Access for agents on %@" = "%@ 上智能体的访问权限";
 "Accessibility" = "无障碍";
 "Account" = "账户";
@@ -144,6 +147,7 @@
 "Agents" = "智能体";
 "Agents can interact with the browser on this environment." = "智能体可以操作此环境中的浏览器。";
 "Agents can work in checked folders. Unchecking a folder keeps its files. Repositories inside the project are included automatically." = "智能体可以在勾选的文件夹中工作。取消勾选会保留其中的文件。项目内的仓库会自动包含在内。";
+"Agents on %@ will lose access to %@. If it answers, its session will end too." = "%1$@ 上的智能体将无法再访问 %2$@。如果目标机器响应，该机器上的会话也会结束。";
 "Agents · %lld" = "智能体 · %lld";
 "Agents · %lld/%lld working" = "智能体 · 运行中 %lld/%lld";
 "All" = "全部";
@@ -210,6 +214,7 @@
 "Assignee" = "受理人";
 "Assignees" = "受理人";
 "Ask anything" = "问点什么";
+"Assistant quote" = "助手回复摘录";
 "Attach" = "添加附件";
 "Attach up to 100 files per message." = "每条消息最多可附加 100 个文件。";
 "Attachment" = "附件";
@@ -261,6 +266,7 @@
 "Cancelled" = "已取消";
 "Category" = "分类";
 "Change account" = "切换账户";
+"Change project folder" = "更改项目文件夹";
 "Change what %@ shares with the agent?" = "更改 %@ 与智能体共享的内容？";
 "Changed files" = "已更改的文件";
 "Changed files (%lld)" = "已更改文件（%lld）";
@@ -271,6 +277,7 @@
 "Changing checkout…" = "正在切换工作副本…";
 "Chat input" = "聊天输入";
 "ChatGPT usage limit reached" = "已达到 ChatGPT 用量上限";
+"Check again" = "再次检查";
 "Check device tool versions" = "检查设备工具版本";
 "Check for provider updates" = "检查提供方更新";
 "Check remaining usage and upcoming resets." = "查看剩余额度和下次重置时间。";
@@ -296,7 +303,6 @@
 "Choose a line in the same block of changes." = "请选择同一差异块中的一行。";
 "Choose a model" = "选择模型";
 "Choose a new file in an existing workspace folder. If the server cannot create it, use Copy plan or Share." = "请在工作区已有的文件夹中指定新的文件名。如果服务器无法创建文件，请使用“复制计划”或“分享”。";
-"Choose a new name in this folder. The original file and your draft will stay unchanged." = "请在此文件夹中选择新名称。原文件和草稿将保持不变。";
 "Choose a project" = "选择项目";
 "Choose a project or thread" = "选择项目或会话";
 "Choose a response in the approval request before sending." = "请先在审批请求中选择答复，再发送。";
@@ -304,6 +310,7 @@
 "Choose files" = "选择文件";
 "Choose files for this page?" = "为此页面选择文件？";
 "Choose files totaling less than 100 MB." = "所选文件总大小须小于 100 MB。";
+"Choose folder" = "选择文件夹";
 "Choose machine" = "选择机器";
 "Choose up to 20 files." = "最多可选择 20 个文件。";
 "Choose up to four shortcuts. Drag to reorder." = "最多选择四个快捷操作。拖动可调整顺序。";
@@ -374,9 +381,11 @@
 "Continue" = "继续";
 "Continue cloning on the host." = "请在主机上继续克隆。";
 "Continue conversation" = "继续对话";
+"Continue on another machine" = "在另一台机器上继续";
 "Continue threads after updates" = "更新后继续会话";
 "Continue with %@" = "使用 %@ 继续";
 "Continue with email" = "使用邮箱继续";
+"Continue without project" = "不使用项目继续";
 "Contract" = "接口约定";
 "Control" = "Control";
 "Convert to draft" = "转为草稿";
@@ -388,8 +397,11 @@
 "Copy address" = "复制地址";
 "Copy All" = "全部复制";
 "Copy as Markdown" = "复制为 Markdown";
+"Copy quote" = "复制引文";
 "Could not answer the request. Check the thread and try again." = "无法答复请求。请检查会话后重试。";
+"Could not confirm the change. Refresh and check access." = "无法确认更改。请刷新列表并检查访问权限。";
 "Could not get a pairing code. Enter a code from that machine." = "无法获取配对码。请输入从那台机器获取的配对码。";
+"Could not load linked machines." = "无法加载已关联的机器。";
 "Could not load linked machines. Close this request and try again." = "无法加载已关联的机器。请关闭此请求后重试。";
 "Create a link in Sharing & access on the other machine, then paste its code here." = "请在另一台机器的“共享与访问”中创建关联，然后将配对码粘贴到这里。";
 "Delete thread…" = "删除对话…";
@@ -601,6 +613,7 @@
 "Error" = "错误";
 "Every %@" = "每 %@";
 "Every filter must match. Use paths such as body.action or headers.x-event." = "所有筛选条件都必须匹配。请使用 body.action 或 headers.x-event 等路径。";
+"Every thread that uses this project folder will use the new folder. Files stay in place." = "使用此项目文件夹的所有会话都将改用新文件夹。文件仍留在原处。";
 "Everyone" = "所有人";
 "Excerpt unavailable" = "无法显示代码摘录";
 "Existing guest links will work again. Anyone with a link can read its shared thread." = "现有访客链接将重新生效。任何持有链接的人都能阅读对应的共享会话。";
@@ -612,6 +625,7 @@
 "Expand" = "展开";
 "Expanded" = "展开";
 "Expected" = "预期行为";
+"Expired" = "已过期";
 "Expires %@" = "%@ 到期";
 "Export" = "导出";
 "Export cancelled" = "已取消导出";
@@ -676,6 +690,7 @@
 "Git actions" = "Git 操作";
 "Git URL or owner/repository" = "Git 地址或所有者/仓库";
 "Go back and reconnect before saving." = "请返回并重新连接后再保存。";
+"Go to message" = "前往消息";
 "Go to thread %lld" = "前往会话 %lld";
 "Goal blocked" = "目标受阻";
 "Goal complete" = "目标已完成";
@@ -721,6 +736,7 @@
 "Include projects" = "包含的项目";
 "Include server resources" = "包含服务器资源信息";
 "Included automatically" = "已自动包含";
+"Incoming agent sessions on %@" = "%@ 上的传入智能体会话";
 "Indent" = "增加缩进";
 "Initialize Git here?" = "在此初始化 Git？";
 "Initialize Git repository" = "初始化 Git 仓库";
@@ -767,6 +783,7 @@
 "Larger" = "放大";
 "Last activity" = "最近活动";
 "Last message" = "最后一条消息";
+"Last request failed" = "上次请求失败";
 "Last run" = "上次运行";
 "Leave the message blank to generate it with your configured model." = "留空即可用配置的模型生成消息。";
 "Left" = "向左";
@@ -779,8 +796,10 @@
 "Link a machine" = "关联机器";
 "Link current thread" = "关联当前会话";
 "Link from %@?" = "从 %@ 发起关联？";
+"Link removed from %@. The session on %@ may still be active." = "已从 %1$@ 移除关联。%2$@ 上的会话可能仍在进行。";
 "Link request closed" = "关联请求已关闭";
 "Linked" = "已关联";
+"Linked from %@" = "从 %@ 关联的机器";
 "Linked thread · Read only" = "关联会话 · 只读";
 "Link…" = "关联…";
 "Live Activities" = "实时活动";
@@ -871,6 +890,8 @@
 "Move thread" = "移动会话";
 "Move to %@" = "移至 %@";
 "Move to another line" = "移至其他行";
+"Move to draft or retry after work resumes." = "请移至草稿，或在工作恢复后重试。";
+"Move to project…" = "移至项目…";
 "Moving this thread to %@." = "正在将此会话移至 %@。";
 "Moving thread" = "正在迁移会话";
 "Names" = "名称";
@@ -927,6 +948,7 @@
 "No groups" = "不分组";
 "No limit" = "不限";
 "No lines" = "没有任何行";
+"No linked machines" = "没有已关联的机器";
 "No linked machines. Link one on desktop or web." = "这台机器没有已关联的机器。请在桌面端或网页端的设置中关联一台。";
 "No linked servers" = "没有已关联的服务器";
 "No longer available" = "已不可用";
@@ -941,6 +963,8 @@
 "No permission to read usage limits." = "无权查看使用限额。";
 "No preview available" = "无法预览";
 "No project" = "无项目";
+"No project scripts" = "没有项目脚本";
+"No project · New empty folder" = "无项目 · 新建空文件夹";
 "No projects found on %@." = "在 %@ 上找不到项目。";
 "No projects yet" = "暂无项目";
 "No providers available." = "没有可用的提供方";
@@ -967,6 +991,7 @@
 "Not responding to Stop" = "未响应停止请求";
 "Not saved offline" = "未离线保存";
 "Not sent · Checkout changed" = "未发送 · 工作副本已更改";
+"Not sent · Queue paused" = "未发送 · 队列已暂停";
 "Not sent · Review message" = "未发送 · 检查消息";
 "Not sent · Review thread" = "未发送 · 检查会话";
 "Not sent. Review the draft." = "未发送。请检查草稿。";
@@ -989,6 +1014,7 @@
 "Only people with access to this environment can open the thread link." = "只有能访问此环境的人才能打开会话链接。";
 "Only the first results are shown. Refine your search to see more." = "还有更多搜索结果。请细化搜索以查看。";
 "Open %@" = "打开 %@";
+"Open quote" = "打开引文";
 "Open T3 to refresh" = "打开 T3 以刷新";
 "Open" = "打开";
 "Open a writable draft first." = "请先打开可编辑的草稿。";
@@ -1045,6 +1071,7 @@
 "Pause" = "暂停";
 "Pause live output" = "暂停实时输出";
 "Paused" = "已暂停";
+"Paused · %lld queued" = "已暂停 · %lld 条排队中";
 "Permissions" = "权限";
 "Photos" = "照片";
 "Pin" = "置顶";
@@ -1097,8 +1124,10 @@
 "Queued message" = "排队消息";
 "Quote" = "引用";
 "Raw token cost" = "原始 token 费用";
+"Reachable" = "可访问";
 "Reactions" = "表情回应";
 "Read a resource from %@?" = "从 %@ 读取资源？";
+"Read and run threads" = "读取和运行会话";
 "Read only" = "只读";
 "Read projects and threads without making changes." = "查看项目和会话，不做任何更改。";
 "Reading repository…" = "正在读取仓库…";
@@ -1137,6 +1166,8 @@
 "Reload stream" = "重新加载画面";
 "Reload the stream to reconnect device controls." = "请重新加载画面以恢复设备控制。";
 "Reload without cache" = "忽略缓存并刷新";
+"Remove link" = "移除关联";
+"Remove link to %@?" = "移除与 %@ 的关联？";
 "Remove unused worktrees before the disk fills up and agents fail." = "请移除不再使用的工作树，以免磁盘占满导致智能体运行失败。";
 "Remove" = "移除";
 "Remove %@" = "移除 %@";
@@ -1451,6 +1482,7 @@
 "Stack" = "堆叠";
 "Stalled" = "已停滞";
 "Standard" = "标准";
+"Start a new terminal for this script." = "请为此脚本打开新终端。";
 "Start a new worktree from" = "新工作树的基准";
 "Start a thread" = "发起会话";
 "Start a thread on the first run" = "首次运行时新建会话";
@@ -1526,6 +1558,7 @@
 "Text and code also follow the system text size." = "文字和代码也会随系统文字大小调整。";
 "Text size" = "文字大小";
 "That name is taken. Choose a different name." = "该名称已被占用。请选择其他名称。";
+"That result is no longer available. Choose another." = "该结果已不可用。请选择其他结果。";
 "The agent can no longer receive this response. Restart the run to continue." = "智能体已无法接收此回复。请重新运行以继续。";
 "The agent requires approval for this action even with full access." = "即使拥有完全访问权限，智能体仍需获得批准才能执行此操作。";
 "The app can save previews again as you use it." = "继续使用 App 时，可能会再次保存预览。";
@@ -1538,6 +1571,8 @@
 "The chat changed. Select the message again." = "会话已更改。请选择一条消息重新回退。";
 "The connection changed. Check the thread and try again." = "连接已更改。请先查看会话，再重试。";
 "The conversation and code will move. This copy will become read-only." = "对话和代码将一起迁移。此副本将变为只读。";
+"The conversation stays with the thread. Files stay in their current folder." = "对话记录将随会话一起保留。文件仍留在当前文件夹中。";
+"The copy stays in this folder and can appear in Changes." = "副本会保存在此文件夹中，可能会出现在“改动”中。";
 "The destination gets this conversation, unpushed commits, and uncommitted changes. This copy becomes read-only." = "会话会连同对话和代码一起移动，包括尚未推送的提交和未提交的更改。此副本将变为只读。";
 "The device lease ended." = "设备租期已结束。";
 "The device stream stopped." = "设备画面传输已停止。";
@@ -1547,6 +1582,7 @@
 "The host no longer has progress for this clone. Check the project folder." = "主机已没有此次克隆的进度信息。请检查项目文件夹。";
 "The message left the queue. Your edits and new attachments are in the draft." = "消息已离开队列。你的更改和新附件已保存在草稿中。";
 "The model or its settings changed. Check the model before sending." = "模型或其设置已更改。请在发送前检查模型。";
+"The original and your draft stay unchanged." = "原文件和你的草稿将保持不变。";
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "原发送目标不可用。你可以复制消息，或打开附件进行保存。";
 "The original is protected. Open Save Options in the filename menu." = "原文件受保护。请在文件名菜单中打开“保存选项”。";
 "The page closed its file picker. Choose the files again." = "页面已关闭文件选择器。请重新选择文件。";
@@ -1556,6 +1592,7 @@
 "The provider did not report a reset time. Retry when your limit resets." = "已达到用量限制。提供方未报告重置时间。请在额度可用时手动重试。";
 "The provider has no child work to show." = "提供商没有可显示的子任务。";
 "The provider returned no usable clone URL." = "提供方未返回可用的克隆地址。";
+"The queued message changed. Your edits and new attachments are in the draft." = "队列中的消息已更改。你的修改和新附件已保存在草稿中。";
 "The request expired or another device already handled it." = "请求已过期，或已在其他设备上处理。";
 "The request failed." = "请求失败。";
 "The request was declined or failed." = "请求被拒绝或执行失败。";
@@ -1624,6 +1661,7 @@
 "This ends all sessions and erases %@." = "这会结束所有会话连接，并抹掉 %@ 上的全部数据。";
 "This ends all sessions for %@." = "这会结束 %@ 的所有会话连接。";
 "This ends all sessions for this device, including this connection if it belongs to the device." = "这会结束此设备的所有会话。如果当前连接属于该设备，也会一并断开。";
+"This ends the agent’s session on %@." = "这会结束智能体在 %@ 上的会话。";
 "This ends the current guest’s access. The new link lets one person read this thread for 24 hours." = "当前访客将失去访问权限。新链接允许一人在 24 小时内阅读此会话。";
 "This ends the session. For a T3 Connect device, it also revokes the device and ends its other sessions." = "这会结束当前会话。如果是 T3 Connect 设备，还会撤销该设备的访问权限并结束其余会话。";
 "This file is already open for editing." = "此文件已在编辑中。";
@@ -1636,17 +1674,20 @@
 "This link will stop working." = "此链接将失效。";
 "This machine cannot accept one of the files. Deselect it or choose another machine." = "这台机器无法接收其中一个文件。请取消选择该文件或选择其他机器。";
 "This machine is already saved. In Settings, hold its name and choose Add route." = "此机器已保存。在设置中长按机器名称，然后选择“添加线路”。";
+"This message is no longer available." = "这条消息已不可用。";
 "This permanently deletes the thread, its side chats, scheduled tasks and terminal history." = "这将永久删除该对话及其分支聊天、定时任务和终端历史记录。";
 "This project cannot create a worktree. Choose a workspace before sending." = "此项目无法创建工作树。请先选择工作区，再发送。";
 "This project only" = "仅此项目";
 "This prompt is longer than 8,000 characters." = "提示词超过 8,000 个字符。";
 "This provider is unavailable." = "此提供商不可用。";
+"This pull request is unavailable in this project." = "此项目中无法访问该 PR。";
 "This queued message cannot be edited." = "无法编辑这条排队消息。";
 "This quote would make the message too long. Shorten the draft or select less text." = "添加此引用会使消息过长。请缩短草稿或少选一些文字。";
 "This removes offline previews from this device. Your connections, drafts, unsent messages and server threads stay intact." = "这会移除本设备上的离线预览。你的连接、草稿、未发送的消息和服务器上的会话都会保留。";
 "This removes the account from the model picker on %@. The folder and its sign-in stay on the server." = "此操作会从 %@ 的模型选择器中移除该账户。服务器上会保留该文件夹及其登录状态。";
 "This removes the unfinished checkout on the host." = "这会删除主机上未完成的工作副本。";
 "This save could overwrite changes made after the file check." = "现在保存可能会覆盖上次检查文件后所做的更改。";
+"This script changed. Choose it again." = "此脚本已更改。请重新选择。";
 "This server cannot verify the terminal process. Copy the command instead." = "此服务器无法验证终端进程。请复制命令。";
 "This server can’t open the file as text. Use Save to Files to keep a copy of your draft." = "此服务器无法以文本形式打开该文件。请选择「保存到“文件”」以保留草稿副本。";
 "This server can’t safely replace this file. Save a copy instead." = "此服务器无法安全地替换该文件。请改为保存副本。";
@@ -1734,6 +1775,7 @@
 "Unlink current thread" = "取消关联当前会话";
 "Unpin" = "取消置顶";
 "Unpriced" = "未定价";
+"Unreachable" = "无法访问";
 "Unread" = "未读";
 "Unsettle" = "恢复会话";
 "Unsnooze" = "现在处理";
@@ -1748,6 +1790,8 @@
 "Update Draft" = "更新草稿";
 "Update queued message" = "更新排队消息";
 "Update saved view" = "更新已保存视图";
+"Update the host to change queued messages." = "请更新主机以更改队列中的消息。";
+"Update the host to resume this thread safely." = "请更新主机，以安全恢复此会话。";
 "Update the host to send queued messages." = "请更新主机以发送队列中的消息。";
 "Updated from the server." = "已从服务器更新文件。";
 "URL or localhost:port" = "网址或 localhost:端口";
@@ -1768,6 +1812,7 @@
 "Use credit" = "使用额度";
 "Use default" = "使用默认值";
 "Use desktop or web for the webhook URL and signature settings." = "请在桌面端或网页端设置 Webhook 地址和签名。";
+"Use folder" = "使用此文件夹";
 "Use local branch" = "使用本地分支";
 "Use one line of visible text." = "请只输入一行可见文本。";
 "Use project default" = "使用项目默认值";

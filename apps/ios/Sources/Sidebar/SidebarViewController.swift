@@ -954,6 +954,9 @@ extension SidebarViewController {
 
     override func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath,
                             point: CGPoint) -> UIContextMenuConfiguration? {
+        if !selecting, case .connection = source.itemIdentifier(for: indexPath), let routes = owner?.recoveryRoutes {
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in UIMenu(children: [routes]) }
+        }
         guard !selecting, let thread = thread(at: indexPath) else { return nil }
         return UIContextMenuConfiguration(identifier: thread.id as NSString, previewProvider: nil) { [weak self] _ in
             self?.menu(for: thread)

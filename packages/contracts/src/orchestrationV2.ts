@@ -931,6 +931,8 @@ export const OrchestrationV2Run = Schema.Struct({
   /** The sender asked for a separate turn; it is not an ordering barrier for a later auto send. */
   explicitQueue: Schema.optional(Schema.Literal(true)),
   steerWhenReadyRunId: Schema.optional(RunId),
+  /** A later edit must not steer a different message on the user's behalf. */
+  steerWhenReadyGuarded: Schema.optional(Schema.Literal(true)),
   requestedAt: Schema.DateTimeUtc,
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
@@ -3665,6 +3667,8 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
 ]);
 export type OrchestrationV2DomainEventJson = typeof OrchestrationV2DomainEventJson.Type;
 
+const QueuedMessageRevision = Schema.Struct({ id: MessageId, updatedAt: IsoDateTime });
+
 export const OrchestrationV2Command = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("thread.stop"),
@@ -3994,6 +3998,11 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("message.dispatch"),
+    /** Explicit Resume can release a held queue. Bind it to the state the user reviewed. */
+    ifUnchangedSinceSequence: Schema.optional(NonNegativeInt),
+    manualContinuationModes: Schema.optional(
+      Schema.Struct({ runtimeMode: RuntimeMode, interactionMode: ProviderInteractionMode }),
+    ),
     /** A saved reply can wait through provider output, but must not follow a change of target. */
     expectedThread: Schema.optional(
       Schema.Struct({
@@ -4106,17 +4115,20 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     queuedRunId: RunId,
     targetRunId: RunId,
+    expectedMessage: Schema.optional(QueuedMessageRevision),
   }),
   Schema.Struct({
     type: Schema.Literal("queue.resume"),
     commandId: CommandId,
     threadId: ThreadId,
+    ifUnchangedSinceSequence: Schema.optional(NonNegativeInt),
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.start"),
     commandId: CommandId,
     threadId: ThreadId,
     runId: RunId,
+    expectedMessage: Schema.optional(QueuedMessageRevision),
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.reorder"),
@@ -4130,9 +4142,11 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     runId: RunId,
+    expectedMessage: Schema.optional(QueuedMessageRevision),
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.edit"),
+    expectedMessage: Schema.optional(QueuedMessageRevision),
     modelSelection: Schema.optional(ModelSelection),
     context: Schema.optional(OrchestrationMessageContext),
     commandId: CommandId,
@@ -5058,7 +5072,7 @@ export class OrchestrationV2DispatchCommandError extends Schema.TaggedError<Orch
     commandType: Schema.String,
     /** The host recorded a refusal for this command id. Retrying it cannot commit. */
     rejected: Schema.optionalKey(Schema.Literal(true)),
-    reason: Schema.optionalKey(Schema.Literal("checkout")),
+    reason: Schema.optionalKey(Schema.Literals(["checkout", "queue_paused"])),
     message: Schema.String,
     detail: Schema.optional(Schema.String),
     cause: Schema.optional(Schema.Defect()),

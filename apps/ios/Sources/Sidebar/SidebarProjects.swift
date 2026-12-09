@@ -1,7 +1,7 @@
 import UIKit
 
 final class SidebarProjects: UITableViewController, UISearchResultsUpdating {
-    enum Mode { case filter, settings, review }
+    enum Mode: Equatable { case filter, settings, review, move(includeScratch: Bool) }
 
     static func filterAction(machine: String, projects: [Project], selectedID: String?,
                              present: @escaping (UINavigationController) -> Void,
@@ -45,7 +45,7 @@ final class SidebarProjects: UITableViewController, UISearchResultsUpdating {
         title = switch mode {
         case .filter: String(localized: "Filter by project")
         case .settings: String(localized: "Project settings")
-        case .review: String(localized: "Choose a project")
+        case .review, .move: String(localized: "Choose a project")
         }
         navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak self] _ in
             self?.navigationController?.presentingViewController?.dismiss(animated: true)
@@ -72,7 +72,7 @@ final class SidebarProjects: UITableViewController, UISearchResultsUpdating {
     override func numberOfSections(in tableView: UITableView) -> Int { 2 }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        section == 0 ? (mode == .filter ? 1 : 0) : visible.count
+        section == 0 ? (mode == .filter || mode == .move(includeScratch: true) ? 1 : 0) : visible.count
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -83,9 +83,9 @@ final class SidebarProjects: UITableViewController, UISearchResultsUpdating {
         content.secondaryTextProperties.numberOfLines = 1
         cell.accessoryType = .none
         if indexPath.section == 0 {
-            content.text = String(localized: "All projects")
+            content.text = mode == .filter ? String(localized: "All projects") : String(localized: "No project")
             content.image = UIImage(systemName: "folder")
-            if selectedID == nil { cell.accessoryType = .checkmark }
+            if mode == .filter, selectedID == nil { cell.accessoryType = .checkmark }
         } else {
             let project = visible[indexPath.row]
             content.text = project.title

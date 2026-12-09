@@ -76,30 +76,41 @@ struct WorkspaceGeometry: Equatable {
 
 // A coasting scroll view can claim the first edge drag before UIKit starts Back.
 // Stop the coast on touch-down and leave recognition to the system.
-final class BackSwipeObserver: UITapGestureRecognizer, UIGestureRecognizerDelegate {
-    private weak var owner: UIViewController?
-    private weak var scroll: UIScrollView?
+private final class BackSwipeObserver: UITapGestureRecognizer, UIGestureRecognizerDelegate {
+    private weak var navigation: UINavigationController?
 
-    init(_ owner: UIViewController, scrolling scroll: UIScrollView) {
-        self.owner = owner
-        self.scroll = scroll
+    init(_ navigation: UINavigationController) {
+        self.navigation = navigation
         super.init(target: nil, action: nil)
         delegate = self
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        guard let scroll, scroll.isDecelerating, let owner, let view,
-              let nav = owner.navigationController, nav.topViewController === owner,
-              nav.viewControllers.first !== owner || (owner as? ChatController)?.workspace?.isCollapsed == true
-        else { return false }
+        guard let view else { return false }
         let x = touch.location(in: view).x
         let leading = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? view.bounds.maxX - x : x - view.bounds.minX
-        if leading <= 16 { scroll.stopScrollingAndZooming() }
+        guard leading <= 16, let navigation, let page = navigation.topViewController,
+              navigation.viewControllers.first !== page || (page as? ChatController)?.workspace?.isCollapsed == true,
+              let content = page.viewIfLoaded, let target = touch.view, target.isDescendant(of: content)
+        else { return false }
+        var ancestor: UIView? = target
+        while let item = ancestor {
+            if let scroll = item as? UIScrollView, scroll.isDecelerating {
+                scroll.stopScrollingAndZooming()
+            }
+            if item === content { break }
+            ancestor = item.superview
+        }
         return false
     }
 }
 
 class HorizontalNavigation: UINavigationController {
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.addGestureRecognizer(BackSwipeObserver(self))
+    }
+
     #if canImport(UIKit, _version: 9127.0.85)
     // Keep the same controls on both displays.
     @available(iOS 27.1, *)

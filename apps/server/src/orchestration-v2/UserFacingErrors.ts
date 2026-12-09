@@ -5,6 +5,8 @@ import * as SqlError from "effect/sql/SqlError";
 // A replay reads the same refusal from the receipt's error text.
 export const CHECKOUT_REFUSAL =
   "Check the original folder and branch before you send this reply again.";
+export const QUEUE_PAUSED_REFUSAL =
+  "The thread stopped or its queue is paused. Review the thread before sending this reply.";
 
 const GENERIC_ERROR_PREFIXES = [
   "Failed to dispatch orchestration V2 command",

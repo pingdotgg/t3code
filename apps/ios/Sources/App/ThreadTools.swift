@@ -3,7 +3,7 @@ import UIKit
 // Keep the stacks for one conversation. Only the selected stack is attached,
 // so terminal, browser and Git subscriptions follow normal appearance events.
 final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
-    private static let tools: [WorkspaceAction] = [.files, .changes, .terminal, .browser, .devices]
+    private static let tools: [WorkspaceAction] = [.files, .changes, .terminal, .browser, .devices, .command]
     private weak var workspace: WorkspaceController?
     weak var source: ChatController?
     private var saved: [WorkspaceAction: [UIViewController]] = [:]
@@ -18,6 +18,10 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
 
     var git: GitViewController? {
         stack(.changes).first as? GitViewController
+    }
+
+    var command: TimelineToolController? {
+        stack(.command).first as? TimelineToolController
     }
 
     var isReviewingCommand: Bool {
@@ -318,11 +322,11 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         workspace?.placeSheet(page, leading: false)
     }
 
-    private func updateMachineSubtitle(_ page: UIViewController) {
+    func updateMachineSubtitle(_ page: UIViewController) {
         if #available(iOS 26, *), let workspace {
             let machine = machineName(for: workspace.environment)
-            let folder = (page as? SourceFileViewController)?.folderName
-            page.navigationItem.setMachineSubtitle(machine, in: folder.map { "\(machine) · \($0)" } ?? machine)
+            let detail = (page as? SourceFileViewController)?.folderName ?? (page as? TimelineToolController)?.statusText
+            page.navigationItem.setMachineSubtitle(machine, in: detail.map { "\(machine) · \($0)" } ?? machine)
         }
     }
 
@@ -359,6 +363,7 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
         saved.removeAll()
+        updateButtons()
     }
 
     override var keyCommands: [UIKeyCommand]? {
