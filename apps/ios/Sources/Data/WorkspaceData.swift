@@ -200,6 +200,11 @@ actor WorkspaceData {
         return state.detail.thread
     }
 
+    func liveThread(_ id: String, on subscription: RPCSubscription) -> ThreadDetail? {
+        guard let detail = threads[id]?.detail, detail.subscription == subscription else { return nil }
+        return detail
+    }
+
     func thread(_ id: String, includePreview: Bool = true) -> AsyncThrowingStream<ThreadDetail, Error> {
         recent.removeAll { $0 == id }
         let feed = feeds[id] ?? Feed<ThreadDetail>()

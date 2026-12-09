@@ -850,6 +850,7 @@
 "Not installed" = "Non installé";
 "Not now" = "Pas maintenant";
 "Not saved offline" = "Non enregistré hors ligne";
+"Not sent. Review the draft." = "Non envoyé. Vérifiez le brouillon.";
 "Not signed in" = "Non connecté";
 "Nothing needs your attention." = "Rien ne nécessite votre attention.";
 "Nothing to reset." = "Rien à réinitialiser pour le moment.";
@@ -962,6 +963,7 @@
 "Questions to consider" = "Questions à se poser";
 "Queue" = "File d’attente";
 "Queue next" = "Mettre en attente";
+"Queued · Cancel send" = "En attente · Annuler l’envoi";
 "Queued" = "En file d’attente";
 "Queued message" = "Message en file d’attente";
 "Quote" = "Citer";
@@ -1191,6 +1193,7 @@
 "Select threads" = "Sélectionner des fils";
 "Select Tokens to see activity." = "Sélectionnez « Tokens » pour voir l’activité.";
 "Select up to 128 additional folders." = "Sélectionnez jusqu’à 128 dossiers supplémentaires.";
+"Send when connected" = "Envoyer à la reconnexion";
 "Send" = "Envoyer";
 "Send approval feedback as text without attachments." = "Envoyez votre commentaire d’approbation au format texte sans pièce jointe.";
 "Send message" = "Envoyer le message";

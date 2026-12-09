@@ -46,6 +46,7 @@ struct ComposerDraft: Codable, Equatable {
     var workspace: JSON?
     var initialWorkspace: JSON?
     var reviewOrigin: ReviewItem?
+    var outbox: OfflineReply?
     var pendingSend: PendingSend?
     var message: DraftMessage {
         DraftMessage(text: text, attachments: attachments, freshContext: freshContext == true)

@@ -850,6 +850,7 @@
 "Not installed" = "未安装";
 "Not now" = "暂不";
 "Not saved offline" = "未离线保存";
+"Not sent. Review the draft." = "未发送。请检查草稿。";
 "Not signed in" = "未登录";
 "Nothing needs your attention." = "没有待处理事项。";
 "Nothing to reset." = "当前没有可重置的内容。";
@@ -962,6 +963,7 @@
 "Questions to consider" = "值得思考的问题";
 "Queue" = "队列";
 "Queue next" = "加入队列";
+"Queued · Cancel send" = "已排队 · 取消发送";
 "Queued" = "排队中";
 "Queued message" = "排队消息";
 "Quote" = "引用";
@@ -1191,6 +1193,7 @@
 "Select threads" = "选择会话";
 "Select Tokens to see activity." = "选择“token”查看活动。";
 "Select up to 128 additional folders." = "最多可额外选择 128 个文件夹。";
+"Send when connected" = "连接后发送";
 "Send" = "发送";
 "Send approval feedback as text without attachments." = "请以纯文本发送审批反馈，不要添加附件。";
 "Send message" = "发送消息";

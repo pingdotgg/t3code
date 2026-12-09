@@ -144,6 +144,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     func isMainRoot(_ page: ChatController) -> Bool { detailNavigation.viewControllers.first === page }
 
     private var tasks: [Task<Void, Never>] = []
+    var offlineSends: [String: Task<Void, Never>] = [:]
     private var stopped = false
     private(set) var receivedShell = false
     private(set) var snapshot = ShellSnapshot()
@@ -829,6 +830,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
                     for try await value in commands.catalogUpdates() {
                         guard !Task.isCancelled, let self else { return }
                         catalog = value
+                        deliverOfflineReplies()
                         sidebar.scratchWorkspaceRoot = value.scratchWorkspaceRoot
                         sidebar.hiddenTags = value.hiddenThreadTags
                         sidebar.tagSettingsUnavailable = false
@@ -909,6 +911,8 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         sessions?.changed(self, status: true)
         chat?.setConnectionMessage(connectionMessage)
         if !wasWritable && canOperate { chat?.markVisited() }
+        if canOperate { deliverOfflineReplies() }
+        else { stopOfflineReplies() }
         if pendingCompose { follow(.compose) }
     }
 
@@ -933,6 +937,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     func stop() {
         guard !stopped else { return }
         stopped = true
+        stopOfflineReplies()
         lastReview = nil
         lastUsage = nil
         recentText.removeAll()

@@ -42,6 +42,35 @@ final class SendRecoveryTests: XCTestCase {
         await rpc.close()
     }
 
+    @MainActor
+    func testOfflineReplyCanBeClaimedOnceAndKeepsLaterTyping() async throws {
+        let environment = UUID().uuidString
+        defer { ComposerDrafts.remove(environmentID: environment) }
+        let choice = ChatSelection(instanceId: "work", model: "swift")
+        var draft = ComposerDraft(text: "Check", choice: choice)
+        let attempt = PendingSend(threadID: "t", workspace: nil, message: draft.message)
+        let reply = OfflineReply(environmentID: environment, attempt: attempt, projectID: "p", directory: "/work",
+                                 branch: "main", selection: choice, previous: choice)
+        ComposerDrafts.save(draft, for: reply.key)
+        XCTAssertFalse(ComposerViewController.transition(reply, to: .sending))
+        draft.outbox = reply
+        ComposerDrafts.save(draft, for: reply.key)
+        ComposerDrafts.persist()
+        XCTAssertTrue(ComposerViewController.transition(reply, to: .sending))
+        XCTAssertFalse(ComposerViewController.transition(reply, to: .sending))
+
+        let rpc = RPCClient(environmentID: environment)
+        let reopened = ComposerViewController()
+        reopened.configure(draftID: reply.key, rpc: rpc)
+        XCTAssertEqual(reopened.pendingSend, attempt)
+        XCTAssertThrowsError(try reopened.beginSend(draft.message, threadID: "t", workspace: nil))
+        reopened.insert("Next")
+        XCTAssertTrue(ComposerViewController.transition(reply, to: .sent))
+        XCTAssertEqual(ComposerDrafts.read(reply.key).text, "Next")
+        XCTAssertNil(reopened.pendingSend)
+        await rpc.close()
+    }
+
     func testAReusedBranchCannotRedirectTheDraftToAnotherCheckout() async throws {
         let project = Project(id: "p", title: "Project", workspaceRoot: "/work")
         let chosen: JSON = ["type": "existing_worktree", "branch": "review", "worktreePath": "/original"]

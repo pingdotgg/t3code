@@ -850,6 +850,7 @@
 "Not installed" = "Не установлено";
 "Not now" = "Не сейчас";
 "Not saved offline" = "Не сохранено для работы офлайн";
+"Not sent. Review the draft." = "Не отправлено. Проверьте черновик.";
 "Not signed in" = "Вход не выполнен";
 "Nothing needs your attention." = "Ничего не требует внимания.";
 "Nothing to reset." = "Сейчас нечего сбрасывать.";
@@ -962,6 +963,7 @@
 "Questions to consider" = "Вопросы для размышления";
 "Queue" = "Очередь";
 "Queue next" = "В очередь";
+"Queued · Cancel send" = "В очереди · Отменить отправку";
 "Queued" = "В очереди";
 "Queued message" = "Сообщение в очереди";
 "Quote" = "Цитировать";
@@ -1191,6 +1193,7 @@
 "Select threads" = "Выбрать треды";
 "Select Tokens to see activity." = "Выберите «Токены», чтобы увидеть активность.";
 "Select up to 128 additional folders." = "Выберите не более 128 дополнительных папок.";
+"Send when connected" = "Отправить при подключении";
 "Send" = "Отправить";
 "Send approval feedback as text without attachments." = "Отправьте отзыв по запросу текстом без вложений.";
 "Send message" = "Отправить сообщение";

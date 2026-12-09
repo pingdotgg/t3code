@@ -850,6 +850,7 @@
 "Not installed" = "설치되지 않음";
 "Not now" = "나중에";
 "Not saved offline" = "오프라인용으로 저장되지 않음";
+"Not sent. Review the draft." = "전송하지 못했습니다. 초안을 확인하세요.";
 "Not signed in" = "로그인하지 않음";
 "Nothing needs your attention." = "확인이 필요한 항목이 없습니다.";
 "Nothing to reset." = "지금은 초기화할 항목이 없습니다.";
@@ -962,6 +963,7 @@
 "Questions to consider" = "생각해 볼 질문";
 "Queue" = "대기열";
 "Queue next" = "다음 순서로 대기";
+"Queued · Cancel send" = "대기 중 · 전송 취소";
 "Queued" = "대기 중";
 "Queued message" = "대기 메시지";
 "Quote" = "인용";
@@ -1191,6 +1193,7 @@
 "Select threads" = "스레드 선택";
 "Select Tokens to see activity." = "활동을 보려면 ‘토큰’을 선택하세요.";
 "Select up to 128 additional folders." = "폴더를 최대 128개까지 추가로 선택할 수 있습니다.";
+"Send when connected" = "다시 연결되면 보내기";
 "Send" = "보내기";
 "Send approval feedback as text without attachments." = "승인 의견은 첨부 파일 없이 텍스트로 보내세요.";
 "Send message" = "메시지 보내기";

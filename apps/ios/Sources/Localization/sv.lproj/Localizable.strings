@@ -850,6 +850,7 @@
 "Not installed" = "Inte installerat";
 "Not now" = "Inte nu";
 "Not saved offline" = "Inte sparat offline";
+"Not sent. Review the draft." = "Inte skickat. Granska utkastet.";
 "Not signed in" = "Inte inloggad";
 "Nothing needs your attention." = "Inget kräver din uppmärksamhet.";
 "Nothing to reset." = "Inget att återställa just nu.";
@@ -962,6 +963,7 @@
 "Questions to consider" = "Frågor att fundera på";
 "Queue" = "Kö";
 "Queue next" = "Lägg i kö";
+"Queued · Cancel send" = "I kö · Avbryt sändning";
 "Queued" = "I kö";
 "Queued message" = "Köat meddelande";
 "Quote" = "Citera";
@@ -1191,6 +1193,7 @@
 "Select threads" = "Välj trådar";
 "Select Tokens to see activity." = "Välj Token för att se aktiviteten.";
 "Select up to 128 additional folders." = "Välj högst 128 ytterligare mappar.";
+"Send when connected" = "Skicka vid anslutning";
 "Send" = "Skicka";
 "Send approval feedback as text without attachments." = "Skicka svaret på begäran som text utan bilagor.";
 "Send message" = "Skicka meddelande";

@@ -75,6 +75,7 @@ struct SidebarDraft: Equatable, Sendable {
     let target: Target
     var title = String(localized: "Draft")
     var checkout: String?
+    var queued = false
 
     func label(destination: String?, wrapTitle: Bool = true) -> SidebarList.Label {
         let draft = String(localized: "Draft")
@@ -139,7 +140,7 @@ struct SidebarDraft: Equatable, Sendable {
     private let draft: ComposerDraft
     var worktreePath: String? { draft.workspace?["worktreePath"].string }
 
-    var pending: Bool { draft.pendingSend != nil }
+    var pending: Bool { draft.pendingSend != nil || draft.outbox != nil }
     var canCopy: Bool { !pending && draft.hasContent }
 
     var messages: [DraftMessage] {
@@ -189,7 +190,7 @@ struct SidebarDraft: Equatable, Sendable {
         let fallback = message.attachments.first?.name ?? file ?? draft.choice?.model ?? checkout ?? String(localized: "Draft")
         let title = text.isEmpty ? fallback : text
         return Self(preview: SidebarDraft(id: id, target: target, title: title,
-                                          checkout: checkout == title ? nil : checkout), draft: draft)
+                                          checkout: checkout == title ? nil : checkout, queued: draft.outbox?.paused == false), draft: draft)
     }
 
     func canDiscard(open: Set<String>) -> Bool {
@@ -201,7 +202,7 @@ struct SidebarDraft: Equatable, Sendable {
         let copy = try await draft.message.independentDraft()
         // The draft, its visibility and the selected project can change while files copy.
         guard source.draftRoute(preview.id) != nil, let current = ComposerDrafts.readIfValid(preview.id),
-              current.pendingSend == nil, current.message == draft.message,
+              current.pendingSend == nil, current.outbox == nil, current.message == draft.message,
               let project = target.draftProject(projectID), !project.isScratch(root: target.sidebar.scratchWorkspaceRoot) else {
             copy.attachments.forEach { $0.remove() }
             throw ComposerProblem("This item is no longer available.")

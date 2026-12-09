@@ -850,6 +850,7 @@
 "Not installed" = "未インストール";
 "Not now" = "今はしない";
 "Not saved offline" = "オフライン用に未保存";
+"Not sent. Review the draft." = "未送信です。下書きを確認してください。";
 "Not signed in" = "サインインしていません";
 "Nothing needs your attention." = "対応が必要な項目はありません。";
 "Nothing to reset." = "現在リセットするものはありません。";
@@ -962,6 +963,7 @@
 "Questions to consider" = "検討すべき質問";
 "Queue" = "キュー";
 "Queue next" = "次の処理としてキューに追加";
+"Queued · Cancel send" = "送信待ち · 送信を取り消す";
 "Queued" = "待機中";
 "Queued message" = "キュー内のメッセージ";
 "Quote" = "引用";
@@ -1191,6 +1193,7 @@
 "Select threads" = "スレッドを選択";
 "Select Tokens to see activity." = "利用状況を表示するには「トークン」を選択してください。";
 "Select up to 128 additional folders." = "追加で選択できるフォルダは 128 個までです。";
+"Send when connected" = "再接続時に送信";
 "Send" = "送信";
 "Send approval feedback as text without attachments." = "承認へのフィードバックは添付ファイルなしのテキストで送信してください。";
 "Send message" = "メッセージを送信";

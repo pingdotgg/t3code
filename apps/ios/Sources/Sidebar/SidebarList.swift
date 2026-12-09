@@ -333,7 +333,7 @@ struct SidebarList: Sendable {
             var detail = filter.detail(thread, project: section == .project(thread.projectId) ? nil : project,
                                        snippet: hit?.searchSnippet ?? hit?.preview)
             if let reply {
-                detail = [String(localized: "Draft"), reply.title, detail].filter { !$0.isEmpty }.joined(separator: " · ")
+                detail = [reply.queued ? String(localized: "Queued") : String(localized: "Draft"), reply.title, detail].filter { !$0.isEmpty }.joined(separator: " · ")
             }
             list.labels[thread.id] = Label(
                 title: thread.title.isEmpty ? String(localized: "Untitled thread") : thread.title,
