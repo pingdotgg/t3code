@@ -180,7 +180,7 @@ function formatTunnelProtocol(
   // The reachability line already names the protocol. The last registered protocol
   // outlives an outage, so only a reachable tunnel reports the fallback.
   if (tunnel.source === "fallback" && reachability?.status === "reachable") {
-    lines.push("    Automatic is using HTTP/2 because QUIC did not connect.");
+    lines.push("    Using HTTP/2 because QUIC was unreliable.");
   }
   if (tunnel.restartRequired) lines.push("    Restart T3 Code on the host to apply this setting.");
   return lines;

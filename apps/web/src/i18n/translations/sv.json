@@ -22936,7 +22936,7 @@
   "0419a86dcbff1088": "beta popout lossa flytande fristående tråd fönster",
   "a7a6eb5def39b794": "Satt av TUNNEL_TRANSPORT_PROTOCOL på värden.",
   "ba5cbee69de0e5fe": "Starta om T3 Code på värden för att tillämpa.",
-  "4dad4bc77cc78b47": "Automatiskt använder HTTP/2 eftersom QUIC inte anslöt.",
+  "ce965be70100b086": "Använder HTTP/2 eftersom QUIC var opålitligt.",
   "416f61a0e7565ab8": "Välj HTTP/2 om T3 Connect ofta tappar anslutningen.",
   "57f393e8b6e64e05": "Tunneltransport",
   "8f7eee27af35a53d": "t3 connect quic http2 udp tcp protokoll avbrott frånkopplingar cloudflared"

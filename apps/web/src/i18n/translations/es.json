@@ -23087,7 +23087,7 @@
   "0419a86dcbff1088": "beta popout emergente separar flotante independiente hilo ventana",
   "a7a6eb5def39b794": "Definido por TUNNEL_TRANSPORT_PROTOCOL en el host.",
   "ba5cbee69de0e5fe": "Reinicia T3 Code en el host para aplicarlo.",
-  "4dad4bc77cc78b47": "Automático usa HTTP/2 porque QUIC no se conectó.",
+  "ce965be70100b086": "Se usa HTTP/2 porque QUIC no era fiable.",
   "416f61a0e7565ab8": "Elige HTTP/2 si T3 Connect se corta a menudo.",
   "57f393e8b6e64e05": "Transporte del túnel",
   "8f7eee27af35a53d": "t3 connect quic http2 udp tcp protocolo cortes desconexiones cloudflared"

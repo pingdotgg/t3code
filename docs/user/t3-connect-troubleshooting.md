@@ -30,7 +30,7 @@ The host's tunnel can use QUIC (UDP) or HTTP/2 (TCP). Some networks carry TCP be
 
 **Settings → Sharing & access → Tunnel transport** sets this for the host:
 
-- **Automatic** (default): The tunnel tries QUIC first. When QUIC does not connect, it changes to HTTP/2 by itself and tries QUIC again later.
+- **Automatic** (default): The tunnel tries QUIC first. When QUIC is unreliable, it changes to HTTP/2 by itself and tries QUIC again later.
 - **HTTP/2**: The tunnel always uses HTTP/2. Pick this when the tunnel keeps dropping.
 
 The setting applies when T3 Code starts on the host. After you change it, restart T3 Code on the host (`t3 service restart` for a background service). `t3 connect status` shows the setting and the protocol in use.

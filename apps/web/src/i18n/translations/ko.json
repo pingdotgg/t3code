@@ -21910,7 +21910,7 @@
   "0419a86dcbff1088": "beta 팝아웃 분리 플로팅 독립 스레드 창",
   "a7a6eb5def39b794": "호스트의 TUNNEL_TRANSPORT_PROTOCOL로 설정되었습니다.",
   "ba5cbee69de0e5fe": "적용하려면 호스트에서 T3 Code를 다시 시작하세요.",
-  "4dad4bc77cc78b47": "QUIC가 연결되지 않아 자동 모드가 HTTP/2를 사용하고 있습니다.",
+  "ce965be70100b086": "QUIC가 불안정해서 HTTP/2를 사용하고 있습니다.",
   "416f61a0e7565ab8": "T3 Connect가 자주 끊기면 HTTP/2를 선택하세요.",
   "57f393e8b6e64e05": "터널 전송 방식",
   "8f7eee27af35a53d": "t3 connect quic http2 udp tcp 프로토콜 끊김 연결 끊김 cloudflared"

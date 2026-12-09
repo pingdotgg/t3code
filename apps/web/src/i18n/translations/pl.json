@@ -24728,7 +24728,7 @@
   "0419a86dcbff1088": "beta popout odłącz pływające osobne wątek okno",
   "a7a6eb5def39b794": "Ustawione przez TUNNEL_TRANSPORT_PROTOCOL na hoście.",
   "ba5cbee69de0e5fe": "Uruchom ponownie T3 Code na hoście, aby zastosować.",
-  "4dad4bc77cc78b47": "Tryb automatyczny używa HTTP/2, bo QUIC nie nawiązał połączenia.",
+  "ce965be70100b086": "Używany jest HTTP/2, bo QUIC był niestabilny.",
   "416f61a0e7565ab8": "Wybierz HTTP/2, jeśli T3 Connect często się rozłącza.",
   "57f393e8b6e64e05": "Transport tunelu",
   "8f7eee27af35a53d": "t3 connect quic http2 udp tcp protokół zrywanie rozłączenia cloudflared"

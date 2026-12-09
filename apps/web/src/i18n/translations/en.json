@@ -22801,7 +22801,7 @@
   "0419a86dcbff1088": "beta popout pop out detach floating standalone thread window",
   "a7a6eb5def39b794": "Set by TUNNEL_TRANSPORT_PROTOCOL on the host.",
   "ba5cbee69de0e5fe": "Restart T3 Code on the host to apply.",
-  "4dad4bc77cc78b47": "Automatic is using HTTP/2 because QUIC did not connect.",
+  "ce965be70100b086": "Using HTTP/2 because QUIC was unreliable.",
   "416f61a0e7565ab8": "Pick HTTP/2 if T3 Connect keeps dropping.",
   "57f393e8b6e64e05": "Tunnel transport",
   "8f7eee27af35a53d": "t3 connect quic http2 udp tcp protocol drops disconnects cloudflared"

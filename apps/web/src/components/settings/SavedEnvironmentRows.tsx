@@ -787,7 +787,7 @@ function ConfiguredCloudLinkRow({
         : tunnelProtocol.restartRequired
           ? gt`Restart T3 Code on the host to apply.`
           : tunnelProtocol.source === "fallback" && reachability?.status === "reachable"
-            ? gt`Automatic is using HTTP/2 because QUIC did not connect.`
+            ? gt`Using HTTP/2 because QUIC was unreliable.`
             : null;
 
   const updateManagedTunnel = async (enabled: boolean) => {

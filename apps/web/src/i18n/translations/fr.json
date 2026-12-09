@@ -23198,7 +23198,7 @@
   "0419a86dcbff1088": "beta popout détacher flottante indépendante fil fenêtre",
   "a7a6eb5def39b794": "Défini par TUNNEL_TRANSPORT_PROTOCOL sur l’hôte.",
   "ba5cbee69de0e5fe": "Redémarrez T3 Code sur l’hôte pour appliquer.",
-  "4dad4bc77cc78b47": "Automatique utilise HTTP/2, car QUIC ne s’est pas connecté.",
+  "ce965be70100b086": "HTTP/2 est utilisé, car QUIC n’était pas fiable.",
   "416f61a0e7565ab8": "Choisissez HTTP/2 si T3 Connect se coupe souvent.",
   "57f393e8b6e64e05": "Transport du tunnel",
   "8f7eee27af35a53d": "t3 connect quic http2 udp tcp protocole coupures déconnexions cloudflared"

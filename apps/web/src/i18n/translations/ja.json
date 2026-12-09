@@ -22077,7 +22077,7 @@
   "0419a86dcbff1088": "beta ポップアウト 分離 フローティング 独立 スレッド ウィンドウ",
   "a7a6eb5def39b794": "ホストの TUNNEL_TRANSPORT_PROTOCOL で設定されています。",
   "ba5cbee69de0e5fe": "適用するにはホストで T3 Code を再起動してください。",
-  "4dad4bc77cc78b47": "QUIC で接続できなかったため、自動で HTTP/2 を使用しています。",
+  "ce965be70100b086": "QUIC が不安定だったため、HTTP/2 を使用しています。",
   "416f61a0e7565ab8": "T3 Connect が頻繁に切れる場合は HTTP/2 を選んでください。",
   "57f393e8b6e64e05": "トンネルの転送方式",
   "8f7eee27af35a53d": "t3 connect quic http2 udp tcp プロトコル 切断 cloudflared"
