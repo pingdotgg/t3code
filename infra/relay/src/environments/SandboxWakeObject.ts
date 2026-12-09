@@ -28,26 +28,24 @@ export const layer = SandboxWakeObject.make(
     const state = yield* Cloudflare.DurableObjectState;
     const binding = yield* EnvironmentWakeClient.SandboxWakeBinding;
     return Effect.sync(() => {
+      // Deploy may build this object without the binding; at runtime
+      // RelaySandboxes.make reaches it only when the binding is set.
+      const client = Option.getOrThrowWith(
+        binding,
+        () => new Error("SandboxWakeObject needs the SandboxWake binding"),
+      );
       const stepFailed = (step: "run" | "restart") => (cause: unknown) =>
         new SandboxWake.SandboxWakeStepFailed({ step, cause });
       const waker = SandboxWake.makeSandboxWaker<Alchemy.RuntimeContext>({
         run: (userId) =>
-          Option.match(binding, {
-            onNone: () => Effect.void,
-            onSome: (client) =>
-              EnvironmentWakeClient.ensureSandboxVia(client)({ userId, linked: true }).pipe(
-                Effect.asVoid,
-                Effect.mapError(stepFailed("run")),
-              ),
-          }),
+          EnvironmentWakeClient.ensureSandboxVia(client)({ userId, linked: true }).pipe(
+            Effect.asVoid,
+            Effect.mapError(stepFailed("run")),
+          ),
         restart: (userId) =>
-          Option.match(binding, {
-            onNone: () => Effect.void,
-            onSome: (client) =>
-              EnvironmentWakeClient.restartSandboxVia(client)({ userId }).pipe(
-                Effect.mapError(stepFailed("restart")),
-              ),
-          }),
+          EnvironmentWakeClient.restartSandboxVia(client)({ userId }).pipe(
+            Effect.mapError(stepFailed("restart")),
+          ),
         serverAnswers: (target) =>
           SandboxWake.serverAnswers(target).pipe(Effect.provide(FetchHttpClient.layer)),
         restartPending: {

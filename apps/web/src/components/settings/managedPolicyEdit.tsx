@@ -7,10 +7,12 @@ import { Toggle } from "../ui/toggle";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import {
   policyEntry,
+  policyRule,
   withHiddenSetting,
   withPolicyEntry,
   withPolicyValues,
   type ManagedSettingRef,
+  type PolicyRule,
 } from "./managedPolicyEdit.logic";
 
 /**
@@ -44,23 +46,23 @@ export function useManagedPolicyWrite():
   return (patch) => editor.update((doc) => withPolicyValues(doc, patch, editor.settingForKey));
 }
 
-type RuleChoice = "user" | "default" | "locked";
-
 export function ManagedPolicyRowControls(props: {
   readonly editor: ManagedPolicyEditor;
   readonly setting: ManagedSettingRef;
 }) {
   const { editor, setting } = props;
   const gt = useGT();
-  const entry = policyEntry(editor.document, setting);
-  const choice: RuleChoice = entry === undefined ? "user" : entry.locked ? "locked" : "default";
+  const choice = policyRule(editor.document, setting);
   const hidden = editor.document.ui?.hiddenSettings?.includes(setting.key) === true;
-  const choose = (picked: RuleChoice) =>
+  const choose = (picked: PolicyRule) =>
     editor.update((doc) => {
       if (picked === "user") return withPolicyEntry(doc, setting, undefined);
-      // A row nobody set yet starts from the value it shows.
+      // Seed the displayed value, including any nested overrides this whole-row rule replaces.
       const seeded =
-        policyEntry(doc, setting) === undefined
+        policyEntry(doc, setting) === undefined ||
+        Object.keys(doc[setting.scope === "server" ? "settings" : "clientSettings"] ?? {}).some(
+          (key) => key.startsWith(`${setting.key}.`),
+        )
           ? withPolicyValues(
               doc,
               {

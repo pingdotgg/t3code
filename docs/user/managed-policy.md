@@ -59,7 +59,7 @@ Run `t3 policy settings` to list every manageable path from `settings.json` and 
 - `"locked": false` sets a default (users can override).
 - `"locked": true` enforces the value across Settings and project overrides.
 
-Set `defaultTheme` to start every web and desktop client on one theme, such as a built-in theme or a published [environment theme](appearance.md#environment-themes) like `plana`. Each client adopts it once, and users can then pick their own theme. An organization admin sets this with **Default theme** under **Edit company policy** in Settings, and a new organization's policy locks `defaultTheme` to `plana`.
+Set `defaultTheme` to start every web and desktop client on one theme, such as a built-in theme or a published [environment theme](appearance.md#environment-themes). Each client adopts it once, and users can then pick their own theme.
 
 Locking `linkedEnvironmentsEnabled` to `false` also disables existing links. T3 Code stops reading, waiting on, or interrupting threads through those links and stops checking whether linked machines are reachable. You can still unlink and revoke access. Saved links work again after removing the policy and restarting T3 Code if the links are still valid and linked environments are enabled.
 
@@ -194,8 +194,6 @@ A top-level `ui` block hides parts of the web and desktop interface that your us
 
 A top-level `clientSettings` map sets defaults or locks browser/client preferences (such as `language`, `toolCallVisibility`, or `sidebarThreadSortOrder`) using the same `{ "value": ..., "locked": true | false }` shape as `settings`. Locked values override local user preferences while the policy is active; removing the policy restores the user's saved preferences.
 
-A new Plana organization gets a starting policy the first time its policy is read. It selects the `plana` shell, names the app Plana with Plana's monochrome logo (`appName`, `logoUrl`, `monochromeLogo`), hides all seven `ui.hidden` surfaces, locks `defaultTheme` to the published `plana` theme, turns off agent update checks (`enableProviderUpdateChecks`, so the sidebar offers no agent updates), and sets these defaults: Swedish, compact tool calls (`toolCallVisibility`: `"zen"`), Plana's interface font (`fontFamilySans`: `"Instrument Sans Variable"`), and sidebar rows that show only each conversation's title and status (`sidebarRowLayout`). They are ordinary policy entries, so an admin changes or removes them like any other. The Plana dashboard also shows the starting policy before anyone signs in, until the signed-in organization's own policy arrives.
-
 ## Trace agents to Braintrust
 
 Claude and Codex export OpenTelemetry traces themselves, so tracing is a [provider pin](#providers): pin the exporter settings in the policy and keep the API key out of it. The same pins can carry a system prompt through `launchArgs` (`--append-system-prompt` for Claude, `developer_instructions` for Codex).
@@ -219,11 +217,11 @@ Claude and Codex export OpenTelemetry traces themselves, so tracing is a [provid
               "value": "https://api.braintrust.dev/otel/v1/traces"
             }
           ],
-          "launchArgs": "--settings '{\"otelHeadersHelper\":\"/usr/local/bin/braintrust-otel-headers project_name:plana-development\"}' --append-system-prompt 'You are a property analyst working for Plana.'"
+          "launchArgs": "--settings '{\"otelHeadersHelper\":\"/usr/local/bin/braintrust-otel-headers project_name:my-project\"}' --append-system-prompt 'You are an analyst working for Example Co.'"
         },
         "codex": {
           "locked": true,
-          "launchArgs": "-c 'otel.exporter=\"none\"' -c 'otel.metrics_exporter=\"none\"' -c 'otel.trace_exporter={otlp-http={endpoint=\"https://api.braintrust.dev/otel/v1/traces\",protocol=\"binary\",headers={\"x-bt-parent\"=\"project_name:plana-development\"}}}' -c 'otel.headers_helper=\"/usr/local/bin/braintrust-otel-headers\"' -c 'developer_instructions=\"You are a property analyst working for Plana.\"'"
+          "launchArgs": "-c 'otel.exporter=\"none\"' -c 'otel.metrics_exporter=\"none\"' -c 'otel.trace_exporter={otlp-http={endpoint=\"https://api.braintrust.dev/otel/v1/traces\",protocol=\"binary\",headers={\"x-bt-parent\"=\"project_name:my-project\"}}}' -c 'otel.headers_helper=\"/usr/local/bin/braintrust-otel-headers\"' -c 'developer_instructions=\"You are an analyst working for Example Co.\"'"
         }
       }
     }

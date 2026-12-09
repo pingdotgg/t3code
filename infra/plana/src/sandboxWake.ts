@@ -15,7 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 
-import { orgPolicyPath } from "./api.ts";
+import { orgPolicyPath } from "@t3tools/contracts/plana-policy";
 import { SandboxBackupApi } from "./sandboxBackup.ts";
 import { PlanaSandboxImage } from "./sandboxImage.ts";
 
@@ -32,11 +32,11 @@ const SANDBOX_ENV_NAMES = [
 
 /**
  * Creates an account's sandbox on sign-in when `PLANA_SANDBOX_PROVISIONING` is `on` and
- * `T3CODE_RELAY_URL` names the relay the sandbox links to. Otherwise the worker only wakes.
- * Every sandbox it creates polls `PLANA_SANDBOX_ORG_ID`'s policy from the PlanaPolicy Worker of
- * this stage, whose URL resolves at runtime.
+ * `T3CODE_RELAY_URL` names the relay the sandbox links to. Otherwise the worker creates and wakes
+ * nothing. Every sandbox it creates polls `PLANA_SANDBOX_ORG_ID`'s policy from the PlanaPolicy
+ * Worker of this stage, whose URL resolves at runtime.
  */
-const makeProvisionerLayer = Effect.fn(function* (
+const makeProvisionerLayer = Effect.fn("SandboxWake.makeProvisionerLayer")(function* (
   sandboxes: DaytonaSandboxProvisioner.DaytonaSandboxes,
 ) {
   const provisioning = yield* Config.option(Config.String("PLANA_SANDBOX_PROVISIONING"));
@@ -62,6 +62,11 @@ const makeProvisionerLayer = Effect.fn(function* (
     stack: "PlanaPolicy",
   })).url;
   const backupKey = yield* Config.option(Config.Redacted("PLANA_SANDBOX_BACKUP_KEY"));
+  if (Option.isNone(backupKey)) {
+    yield* Effect.logWarning(
+      "PLANA_SANDBOX_BACKUP_KEY is not set, so new sandboxes are not backed up",
+    );
+  }
   const backupApiUrl = yield* (yield* Cloudflare.Worker.ref(SandboxBackupApi)).url;
   const env: Record<string, string> = {
     T3CODE_POLICY_TOKEN: Redacted.value(policyToken.value),
@@ -81,9 +86,9 @@ const makeProvisionerLayer = Effect.fn(function* (
         );
       }
       const credentialsUrl = yield* backupApiUrl;
-      if (Option.isNone(backupKey) || credentialsUrl === undefined) {
+      if (Option.isSome(backupKey) && credentialsUrl === undefined) {
         yield* Effect.logWarning(
-          "PLANA_SANDBOX_BACKUP_KEY is not set, so new sandboxes are not backed up",
+          "PlanaSandboxBackupApi has no URL, so new sandboxes are not backed up",
         );
       }
       return DaytonaSandboxProvisioner.layerProvisioner({

@@ -15,10 +15,6 @@ import {
 import {
   McpAppCallToolInput,
   McpAppCallToolResult,
-  McpAppListPagesInput,
-  McpAppOpenPageInput,
-  McpAppPageOpened,
-  McpAppPagesState,
   McpAppReadResourceInput,
   McpAppReadResourceResult,
   McpAppRequestError,
@@ -26,6 +22,12 @@ import {
   McpAppToolInfoInput,
   McpAppUpdateModelContextInput,
 } from "./mcpApps.ts";
+import {
+  McpAppListPagesInput,
+  McpAppOpenPageInput,
+  McpAppPageOpened,
+  McpAppPagesState,
+} from "./mcpAppPages.ts";
 import {
   PeerLink,
   PeerLinkClientPairingInput,

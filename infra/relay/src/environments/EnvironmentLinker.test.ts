@@ -61,58 +61,57 @@ function signTestJwt(payload: object, typ: string, privateKey: string): string {
 }
 
 /** `grantFor`: the challenge is a link grant for that environment. */
-const makeRequestWith = (grantFor?: string) =>
-  Effect.gen(function* () {
-    const now = yield* DateTime.now;
-    const expiresAt = DateTime.add(now, { minutes: 5 });
-    const relayTokens = yield* RelayTokens.RelayTokens;
-    const challenge = yield* relayTokens.issueLinkChallenge({
-      userId: "user_123",
-      ...(grantFor === undefined ? {} : { environmentId: EnvironmentId.make(grantFor) }),
-      request: {
-        notificationsEnabled: true,
-        liveActivitiesEnabled: true,
-        managedTunnelsEnabled: true,
-      },
-      jti: "challenge-jti",
-      issuedAtEpochSeconds: Math.floor(now.epochMilliseconds / 1_000),
-      expiresAtEpochSeconds: Math.floor(expiresAt.epochMilliseconds / 1_000),
-    });
-    const payload = {
-      iss: "t3-env:env-link-test",
-      aud: "https://relay.example.test",
-      sub: "env-link-test",
-      jti: "link-proof-jti",
-      iat: Math.floor(now.epochMilliseconds / 1_000),
-      exp: Math.floor(expiresAt.epochMilliseconds / 1_000),
-      challenge,
-      environmentId: "env-link-test" as RelayEnvironmentLinkProofPayload["environmentId"],
-      descriptor: {
-        environmentId: "env-link-test" as RelayEnvironmentLinkProofPayload["environmentId"],
-        label: "Link Test Environment",
-        platform: { os: "darwin", arch: "arm64" },
-        serverVersion: "0.0.0-test",
-        capabilities: { repositoryIdentity: true },
-      },
-      environmentPublicKey: environmentKeyPair.publicKey.trim(),
-      endpoint: {
-        httpBaseUrl: "https://env.example.test/",
-        wsBaseUrl: "wss://env.example.test/",
-        providerKind: "manual",
-      },
-      origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
-      scopes: ["agent_activity_notifications", "managed_tunnels"],
-    } satisfies RelayEnvironmentLinkProofPayload;
-    return {
-      request: {
-        proof: signTestJwt(payload, RELAY_LINK_PROOF_TYP, environmentKeyPair.privateKey),
-        notificationsEnabled: true,
-        liveActivitiesEnabled: true,
-        managedTunnelsEnabled: false,
-      } satisfies RelayEnvironmentLinkRequest,
-      payload,
-    };
+const makeRequestWith = Effect.fnUntraced(function* (grantFor?: string) {
+  const now = yield* DateTime.now;
+  const expiresAt = DateTime.add(now, { minutes: 5 });
+  const relayTokens = yield* RelayTokens.RelayTokens;
+  const challenge = yield* relayTokens.issueLinkChallenge({
+    userId: "user_123",
+    ...(grantFor === undefined ? {} : { environmentId: EnvironmentId.make(grantFor) }),
+    request: {
+      notificationsEnabled: true,
+      liveActivitiesEnabled: true,
+      managedTunnelsEnabled: true,
+    },
+    jti: "challenge-jti",
+    issuedAtEpochSeconds: Math.floor(now.epochMilliseconds / 1_000),
+    expiresAtEpochSeconds: Math.floor(expiresAt.epochMilliseconds / 1_000),
   });
+  const payload = {
+    iss: "t3-env:env-link-test",
+    aud: "https://relay.example.test",
+    sub: "env-link-test",
+    jti: "link-proof-jti",
+    iat: Math.floor(now.epochMilliseconds / 1_000),
+    exp: Math.floor(expiresAt.epochMilliseconds / 1_000),
+    challenge,
+    environmentId: "env-link-test" as RelayEnvironmentLinkProofPayload["environmentId"],
+    descriptor: {
+      environmentId: "env-link-test" as RelayEnvironmentLinkProofPayload["environmentId"],
+      label: "Link Test Environment",
+      platform: { os: "darwin", arch: "arm64" },
+      serverVersion: "0.0.0-test",
+      capabilities: { repositoryIdentity: true },
+    },
+    environmentPublicKey: environmentKeyPair.publicKey.trim(),
+    endpoint: {
+      httpBaseUrl: "https://env.example.test/",
+      wsBaseUrl: "wss://env.example.test/",
+      providerKind: "manual",
+    },
+    origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+    scopes: ["agent_activity_notifications", "managed_tunnels"],
+  } satisfies RelayEnvironmentLinkProofPayload;
+  return {
+    request: {
+      proof: signTestJwt(payload, RELAY_LINK_PROOF_TYP, environmentKeyPair.privateKey),
+      notificationsEnabled: true,
+      liveActivitiesEnabled: true,
+      managedTunnelsEnabled: false,
+    } satisfies RelayEnvironmentLinkRequest,
+    payload,
+  };
+});
 const makeRequest = makeRequestWith();
 
 function layerTest(input?: {

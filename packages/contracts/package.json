@@ -15,6 +15,10 @@
       "types": "./src/settings.ts",
       "import": "./src/settings.ts"
     },
+    "./plana-policy": {
+      "types": "./src/planaPolicyApi.ts",
+      "import": "./src/planaPolicyApi.ts"
+    },
     "./relay": {
       "types": "./src/relay.ts",
       "import": "./src/relay.ts"

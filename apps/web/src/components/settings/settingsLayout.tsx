@@ -437,6 +437,7 @@ function VisibleSettingsRow({
   );
   const overridingProjects = isProjectScope ? [] : projectOverrides(context, scopedKeys);
   const renderedReset =
+    policyEditing ||
     unavailable ||
     deviceReadOnly ||
     managedBy !== undefined ||
@@ -533,7 +534,7 @@ function VisibleSettingsRow({
             ? { state: "environment", summary: gt`Set on the environment` }
             : { state: "default", summary: gt`Built-in default` };
   const renderedInheritance =
-    context && serverScoped && settingKeys.length > 0 ? (
+    !policyEditing && context && serverScoped && settingKeys.length > 0 ? (
       <SettingInheritance
         state={inheritance.state}
         summary={inheritance.summary}
@@ -560,8 +561,6 @@ function VisibleSettingsRow({
     : policySetting !== null
       ? control
       : control && inertControl(gt`The organization's policy can't set this.`);
-  const shownReset = policyEditing ? null : renderedReset;
-  const shownInheritance = policyEditing ? null : renderedInheritance;
 
   return (
     <div
@@ -579,12 +578,12 @@ function VisibleSettingsRow({
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex min-h-5 items-center gap-1.5">
             <h3 className="text-sm font-medium text-foreground">{title}</h3>
-            {shownReset ? (
+            {renderedReset ? (
               <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center">
-                {shownReset}
+                {renderedReset}
               </span>
             ) : null}
-            {shownInheritance ? (
+            {renderedInheritance ? (
               <span
                 className={cn(
                   "inline-flex h-5 w-5 shrink-0 items-center justify-center",
@@ -594,7 +593,7 @@ function VisibleSettingsRow({
                     "opacity-0 group-hover/settings-row:opacity-100 has-focus-visible:opacity-100 has-data-popup-open:opacity-100",
                 )}
               >
-                {shownInheritance}
+                {renderedInheritance}
               </span>
             ) : null}
           </div>

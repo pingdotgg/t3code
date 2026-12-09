@@ -7,8 +7,6 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as TestClock from "effect/testing/TestClock";
-
 import * as ManagedRelay from "./managedRelay.ts";
 import * as RpcHttp from "../rpc/http.ts";
 
@@ -322,46 +320,5 @@ describe("ManagedRelayClient", () => {
         },
       ]);
     }).pipe(Effect.provide(layerManagedRelayTest(fetchFn, undefined, accessTokenStore)));
-  });
-
-  it.effect("gives connect time for the relay to wake a sandbox", () => {
-    const connectStarted = Promise.withResolvers<void>();
-    const fetchFn = ((input) => {
-      if (String(input).endsWith("/v1/client/dpop-token")) {
-        return Promise.resolve(
-          Response.json({
-            access_token: "connect-token",
-            issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
-            token_type: "DPoP",
-            expires_in: 1_800,
-            scope: RelayEnvironmentConnectScope,
-          }),
-        );
-      }
-      connectStarted.resolve();
-      return new Promise<Response>(() => {});
-    }) satisfies typeof globalThis.fetch;
-
-    return Effect.gen(function* () {
-      const relayClient = yield* ManagedRelay.ManagedRelayClient;
-      const connect = yield* relayClient
-        .connectEnvironment({
-          clerkToken: clerkToken("user-1", "session-1"),
-          scopes: [RelayEnvironmentConnectScope],
-          environmentId: EnvironmentId.make("env-1"),
-        })
-        .pipe(Effect.flip, Effect.forkChild);
-      yield* Effect.promise(() => connectStarted.promise);
-
-      yield* TestClock.adjust(ManagedRelay.MANAGED_RELAY_REQUEST_TIMEOUT_MS);
-      expect(connect.pollUnsafe()).toBeUndefined();
-
-      yield* TestClock.adjust(ManagedRelay.MANAGED_RELAY_CONNECT_TIMEOUT_MS);
-      expect(yield* Fiber.join(connect)).toMatchObject({
-        _tag: "ManagedRelayRequestTimeoutError",
-        activity: "Relay environment connection",
-        timeoutMs: ManagedRelay.MANAGED_RELAY_CONNECT_TIMEOUT_MS,
-      });
-    }).pipe(Effect.provide(layerManagedRelayTest(fetchFn)));
   });
 });

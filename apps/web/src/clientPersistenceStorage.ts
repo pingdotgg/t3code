@@ -27,16 +27,8 @@ export function writeBrowserClientSettings(settings: ClientSettings): void {
   setLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, settings, ClientSettingsSchema);
 }
 
-function hasLocalStorage(): boolean {
-  return (
-    hasWindow() &&
-    typeof window.localStorage?.getItem === "function" &&
-    typeof window.localStorage?.setItem === "function"
-  );
-}
-
 export function readBrowserClientSettingsExplicitKeys(): ReadonlyArray<string> {
-  if (!hasLocalStorage()) {
+  if (!hasWindow()) {
     return [];
   }
   try {
@@ -52,7 +44,7 @@ export function readBrowserClientSettingsExplicitKeys(): ReadonlyArray<string> {
 }
 
 export function writeBrowserClientSettingsExplicitKeys(keys: ReadonlySet<string>): void {
-  if (!hasLocalStorage()) {
+  if (!hasWindow()) {
     return;
   }
   try {

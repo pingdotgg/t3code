@@ -280,7 +280,8 @@ const make = Effect.gen(function* () {
         thumbprint: "relay-environment-link-challenge",
         jti: challenge.jti,
         iat: challenge.iat,
-        expiresAt: expiresAt.value,
+        // A challenge can outlive the proof that spends it; keep it spent until it expires.
+        expiresAt: DateTime.makeUnsafe(challenge.exp * 1_000),
       });
       if (!consumedChallenge) {
         return yield* new EnvironmentLinkProofInvalid({

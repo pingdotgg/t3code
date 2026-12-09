@@ -1,14 +1,12 @@
-import type { McpAppCallToolResult } from "@t3tools/client-runtime/mcp-apps";
-import { mcpAppPagesConnectionKey } from "@t3tools/client-runtime/state/mcp-apps";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, McpAppPagesState } from "@t3tools/contracts";
-import { readMcpAppReference, type McpAppReference } from "@t3tools/shared/mcpApp";
+import { readMcpAppReference } from "@t3tools/shared/mcpApp";
 import { useAtomValue } from "@effect/atom-react";
 import { msg, T, useGT, Var } from "gt-react";
 import { RefreshCwIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import { McpAppFrameView, type McpAppToolCall } from "../components/chat/McpAppFrame";
+import { McpAppFrameView } from "../components/chat/McpAppFrame";
 import { Button } from "../components/ui/button";
 import { SidebarInset } from "../components/ui/sidebar";
 import { Spinner } from "../components/ui/spinner";
@@ -17,22 +15,23 @@ import { isElectron } from "../env";
 import { m } from "../i18n/messages";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
-import { mcpAppEnvironment } from "../state/mcpApps";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
 import { useAtomCommand } from "../state/use-atom-command";
-import { frameKey, keepAliveKeys, nextFramePool, poolKey, type PooledPageFrame } from "./framePool";
+import {
+  frameKey,
+  keepAliveKeys,
+  nextFramePool,
+  pageAppId,
+  poolKey,
+  type PooledPageFrame,
+} from "./framePool";
 import { formatAppPageHeading, formatAppPageTitle } from "./pageLabels";
 import { PageMessageDialog } from "./PageMessageDialog";
+import { mcpAppPages, mcpAppPagesConnectionKey } from "./state";
 import { usePageHandlers } from "./usePageHandlers";
 
 const NO_HIDDEN_APPS: ReadonlyArray<string> = [];
-
-interface OpenedPage {
-  readonly key: string;
-  readonly document: McpAppReference;
-  readonly toolCall: McpAppToolCall;
-}
 
 function findPage(state: McpAppPagesState | null, pageTool: string) {
   if (state?._tag !== "ready") return undefined;
@@ -51,7 +50,7 @@ function PooledPage(props: {
 }) {
   const { entry } = props;
   const found = findPage(props.state, entry.pageTool);
-  const appId = found?.app.id ?? entry.pageTool.split(".")[0] ?? entry.pageTool;
+  const appId = pageAppId(entry.pageTool);
   const { handlers, messageRequest } = usePageHandlers({
     environmentId: entry.environmentId,
     pageTool: entry.pageTool,
@@ -69,18 +68,20 @@ function PooledPage(props: {
         active={props.active}
         handlers={handlers}
       />
-      <PageMessageDialog
-        environmentId={entry.environmentId}
-        appTitle={formatAppPageTitle(found?.page.title, appId)}
-        request={messageRequest}
-      />
+      {messageRequest === null ? null : (
+        <PageMessageDialog
+          environmentId={entry.environmentId}
+          appTitle={formatAppPageTitle(found?.page.title, appId)}
+          request={messageRequest}
+        />
+      )}
     </>
   );
 }
 
 /**
- * An app page outside threads. Opening one calls its tool once; pages the user has visited stay
- * mounted in the background, so returning to one shows it as it was.
+ * An app page outside threads. Opening one calls its tool once; while the user moves between
+ * pages, the ones visited stay mounted in the background, so returning to one shows it as it was.
  */
 export function McpAppPageView(props: {
   readonly environmentId: EnvironmentId;
@@ -90,64 +91,64 @@ export function McpAppPageView(props: {
 }): ReactNode {
   const { environmentId, pageTool, rowId } = props;
   const gt = useGT();
-  const pagesQuery = useEnvironmentQuery(mcpAppEnvironment.pages({ environmentId, input: {} }));
+  const pagesQuery = useEnvironmentQuery(mcpAppPages.pages({ environmentId, input: {} }));
   const state = pagesQuery.data;
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const connection = settings === null ? null : mcpAppPagesConnectionKey(settings);
   const hidden = settings?.mcpAppPages.hidden ?? NO_HIDDEN_APPS;
   const found = findPage(state, pageTool);
-  const appHidden = found !== undefined && (found.app.hidden || hidden.includes(found.app.id));
+  // Settings hide an app even while the listing that names it is down.
+  const appHidden = hidden.includes(pageAppId(pageTool));
   const row =
     rowId === null
       ? null
       : found?.app.rows.find(
           (candidate) => candidate.id === rowId && candidate.pageTool === pageTool,
         );
-  const want =
-    found === undefined || appHidden || connection === null || row === undefined
-      ? undefined
-      : { environmentId, connection, pageTool, rowId };
-  const wantKey = want === undefined ? null : poolKey(want);
-  // One open per page and row: a late answer for another one never shows.
-  const openKey = want === undefined ? null : JSON.stringify([wantKey, rowId]);
-
   const [pool, setPool] = useState<ReadonlyArray<PooledPageFrame>>([]);
-  const [opened, setOpened] = useState<OpenedPage | null>(null);
   const [failure, setFailure] = useState<{ readonly key: string; readonly message: string } | null>(
     null,
   );
-  const pooled = pool.find((entry) => poolKey(entry) === wantKey);
-  const fresh = opened !== null && opened.key === openKey ? opened : null;
-  const active =
-    want === undefined
+  const targetKey = connection === null ? null : poolKey({ environmentId, connection, pageTool });
+  const pooled = pool.find((entry) => poolKey(entry) === targetKey);
+  // While the listing loads or the server cannot be reached, an open page keeps working.
+  const listingDown = state === null || state._tag === "unreachable";
+  const available = found !== undefined || (listingDown && pooled !== undefined);
+  const target =
+    connection === null || appHidden || !available
       ? undefined
-      : fresh === null
-        ? pooled
-        : { ...want, document: fresh.document, toolCall: fresh.toolCall };
+      : { environmentId, connection, pageTool, rowId };
+  // A row that leaves the list, such as one the app just marked done, keeps its open frame.
+  const want = row === undefined && pooled?.rowId !== rowId ? undefined : target;
+  const wantKey = want === undefined ? null : targetKey;
+  // One open per page and row: a late answer for another one never shows.
+  const openKey = want === undefined ? null : JSON.stringify([wantKey, rowId]);
+  const active = want === undefined ? undefined : pooled;
   const nextPool = nextFramePool(
     pool,
     active,
-    keepAliveKeys({ environmentId, connection, state, hidden }),
+    keepAliveKeys({ environmentId, connection, state, hidden, pool }),
   );
   if (nextPool !== pool) setPool(nextPool);
+  // Leaving a page that failed lets a later visit try again.
+  if (failure !== null && failure.key !== openKey) setFailure(null);
 
-  const openPage = useAtomCommand(mcpAppEnvironment.openPage, { reportFailure: false });
+  const openPage = useAtomCommand(mcpAppPages.openPage, { reportFailure: false });
   const currentKey = useStableCallback(() => openKey);
-  const opening = useRef<string | null>(null);
-  const needsOpen =
-    openKey !== null &&
-    (pooled === undefined || pooled.rowId !== rowId) &&
-    fresh === null &&
-    failure?.key !== openKey;
+  // Every open in flight: coming back to a page before its answer does not call its tool again.
+  const opening = useRef(new Set<string>());
+  const needsOpen = openKey !== null && active?.rowId !== rowId && failure?.key !== openKey;
   const openArguments = row?.arguments ?? {};
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opening a page calls its tool on the environment; a pooled page shows without one
   useEffect(() => {
-    if (!needsOpen || openKey === null || opening.current === openKey) return;
+    if (!needsOpen || openKey === null || want === undefined || opening.current.has(openKey))
+      return;
     const key = openKey;
-    opening.current = key;
+    const target = want;
+    opening.current.add(key);
     void openPage({ environmentId, input: { pageTool, arguments: openArguments } }).then(
       (result) => {
-        if (opening.current === key) opening.current = null;
+        opening.current.delete(key);
         // An answer for a page, environment or pages server the user has since left never shows.
         if (currentKey() !== key) return;
         if (result._tag !== "Success") {
@@ -160,14 +161,14 @@ export function McpAppPageView(props: {
           setFailure({ key, message: m(msg("The server answered without an app document.")) });
           return;
         }
-        setOpened({
-          key,
-          document,
-          toolCall: {
-            arguments: result.value.toolCall.arguments,
-            result: result.value.toolCall.result as McpAppCallToolResult,
-          },
-        });
+        // Render prunes the pool against the current listing; here only the opened page joins it.
+        setPool((current) =>
+          nextFramePool(
+            current,
+            { ...target, document, toolCall: result.value.toolCall },
+            new Set(current.map(poolKey)),
+          ),
+        );
       },
     );
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The key names everything an open reads.
@@ -175,8 +176,6 @@ export function McpAppPageView(props: {
 
   const reopen = () => {
     pagesQuery.refresh();
-    opening.current = null;
-    setOpened(null);
     setFailure(null);
     setPool((current) => current.filter((entry) => poolKey(entry) !== wantKey));
   };
@@ -186,8 +185,10 @@ export function McpAppPageView(props: {
     pageTool,
     rowTitle: row?.title,
   });
-  const shown = active !== undefined;
-  const status = shown ? null : failure !== null && failure.key === openKey ? (
+  const failed = failure !== null && failure.key === openKey;
+  // A row that failed to open hides the frame still showing the previous row.
+  const shown = active !== undefined && !failed;
+  const status = shown ? null : failed ? (
     <>
       <p>
         <T>
@@ -254,7 +255,7 @@ export function McpAppPageView(props: {
             variant="ghost"
           >
             <RefreshCwIcon className="size-3.5" />
-            <T>Sync</T>
+            <T>Reload</T>
           </Button>
         </header>
         {status === null ? null : (
@@ -263,7 +264,7 @@ export function McpAppPageView(props: {
           </div>
         )}
         {nextPool.map((entry) => {
-          const visible = poolKey(entry) === wantKey;
+          const visible = shown && poolKey(entry) === wantKey;
           return (
             <div
               key={frameKey(entry)}

@@ -17,7 +17,10 @@ const TARGET: SandboxWake.SandboxWakeTarget = {
 const LONG_WAIT = Duration.minutes(5);
 
 /** One account's sandbox: Daytona runs it on request, and its server answers once `serverUp`. */
-const makeSandbox = (options: { readonly restartBringsServerUp: boolean }) => {
+const makeSandbox = (options: {
+  readonly restartBringsServerUp: boolean;
+  readonly restartFails?: boolean;
+}) => {
   const sandbox = {
     serverUp: false,
     runs: 0,
@@ -32,9 +35,15 @@ const makeSandbox = (options: { readonly restartBringsServerUp: boolean }) => {
         if (sandbox.runGate !== undefined) yield* Deferred.await(sandbox.runGate);
       }),
     restart: () =>
-      Effect.sync(() => {
+      Effect.suspend(() => {
         sandbox.restarts += 1;
+        if (options.restartFails) {
+          return Effect.fail(
+            new SandboxWake.SandboxWakeStepFailed({ step: "restart", cause: "daytona 503" }),
+          );
+        }
         sandbox.serverUp = options.restartBringsServerUp;
+        return Effect.void;
       }),
     serverAnswers: () => Effect.sync(() => sandbox.serverUp),
     restartPending: {
@@ -132,6 +141,21 @@ describe("SandboxWake.makeSandboxWaker", () => {
         yield* Fiber.join(third);
         expect(sandbox.restarts).toBe(2);
       }),
+  );
+
+  it.effect("a restart that fails is tried again on the next wake", () =>
+    Effect.gen(function* () {
+      const { sandbox, awaitReady } = makeSandbox({
+        restartBringsServerUp: false,
+        restartFails: true,
+      });
+      for (const expectedRestarts of [1, 2]) {
+        const wake = yield* Effect.forkChild(awaitReady(TARGET, LONG_WAIT));
+        yield* TestClock.adjust(SandboxWake.SERVER_ANSWER_TIMEOUT);
+        expect(yield* Fiber.join(wake)).toEqual({ status: "failed", reason: "wake_failed" });
+        expect(sandbox.restarts).toBe(expectedRestarts);
+      }
+    }),
   );
 
   it.effect("a Daytona wake that fails ends failed without a restart", () =>

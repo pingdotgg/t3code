@@ -43,15 +43,11 @@ jobs:
           upstream="$(sed -n 's/^  upstream: //p' .grafts/plana/graft.md)"
           # Stable tags only: vX.Y.Z with no prerelease part.
           tags="$(git ls-remote --tags --refs "$upstream" 'v*' | sed 's#.*refs/tags/v##' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' || true)"
-          version="$(VERIFIED="$verified" TAGS="$tags" node -e '
-            const core = (v) => v.split(/[-+]/)[0].split(".").map(Number);
-            const cmp = (a, b) => a.reduce((d, x, i) => d || x - b[i], 0);
-            const verified = process.env.VERIFIED;
-            const newer = process.env.TAGS.split("\n").filter(Boolean).filter((t) => {
-              const d = cmp(core(t), core(verified));
-              return d > 0 || (d === 0 && /-/.test(verified.split("+")[0]));
-            });
-            newer.sort((a, b) => cmp(core(a), core(b)));
+          version="$(VERIFIED="$verified" TAGS="$tags" node --input-type=module -e '
+            import { compareSemverVersions } from "./packages/shared/src/semver.ts";
+            const newer = process.env.TAGS.split("\n")
+              .filter((tag) => tag && compareSemverVersions(tag, process.env.VERIFIED) > 0)
+              .sort(compareSemverVersions);
             process.stdout.write(newer.at(-1) ?? "");
           ')"
           title="build: graft sync t3 to ${version}"

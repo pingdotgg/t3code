@@ -3,9 +3,6 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
-/** Clerk's built-in organization admin role key. */
-export const CLERK_ORG_ADMIN_ROLE = "org:admin";
-
 /** What the policy gate reads from a verified Clerk token. */
 export interface ClerkOrgClaims {
   readonly userId: string;
@@ -33,9 +30,7 @@ export interface ClerkVerifierConfig {
 }
 
 const hasExpectedAudience = (audience: unknown, expected: string): boolean =>
-  typeof audience === "string"
-    ? audience === expected
-    : Array.isArray(audience) && audience.some((entry) => entry === expected);
+  audience === expected || (Array.isArray(audience) && audience.includes(expected));
 
 const stringClaim = (value: unknown): string | null =>
   typeof value === "string" && value.length > 0 ? value : null;
@@ -44,10 +39,9 @@ const stringClaim = (value: unknown): string | null =>
  * Verifies a Clerk JWT-template token the way the relay does: `verifyToken` plus an explicit
  * audience match, because `verifyToken` accepts a token that has no `aud` at all.
  */
-export const makeClerkTokenVerifier =
-  (config: ClerkVerifierConfig): ClerkTokenVerifier =>
-  (token) =>
-    Effect.tryPromise({
+export const makeClerkTokenVerifier = (config: ClerkVerifierConfig): ClerkTokenVerifier =>
+  Effect.fn("PolicyHttp.verifyClerkToken")(function* (token: string) {
+    const claims = yield* Effect.tryPromise({
       try: () =>
         verifyToken(token, {
           ...("secretKey" in config.key
@@ -56,18 +50,11 @@ export const makeClerkTokenVerifier =
           audience: config.audience,
         }),
       catch: (cause) => new ClerkTokenRejected({ cause }),
-    }).pipe(
-      Effect.flatMap((claims) => {
-        const userId = stringClaim(claims.sub);
-        if (userId === null || !hasExpectedAudience(claims.aud, config.audience)) {
-          return Effect.fail(new ClerkTokenRejected({ cause: "missing_policy_audience" }));
-        }
-        const extra: Readonly<Record<string, unknown>> = claims;
-        return Effect.succeed({
-          userId,
-          orgId: stringClaim(extra.org_id),
-          orgRole: stringClaim(extra.org_role),
-        });
-      }),
-      Effect.withSpan("PolicyHttp.verifyClerkToken"),
-    );
+    });
+    const userId = stringClaim(claims.sub);
+    if (userId === null || !hasExpectedAudience(claims.aud, config.audience)) {
+      return yield* new ClerkTokenRejected({ cause: "missing_policy_audience" });
+    }
+    const extra: Readonly<Record<string, unknown>> = claims;
+    return { userId, orgId: stringClaim(extra.org_id), orgRole: stringClaim(extra.org_role) };
+  });

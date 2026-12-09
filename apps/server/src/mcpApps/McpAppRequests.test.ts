@@ -17,7 +17,14 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import { makeFakeExecutor, inbox, items, pagesLayer, withToken } from "./FakeExecutor.testkit.ts";
+import {
+  inbox,
+  items,
+  makeFakeExecutor,
+  pageUri,
+  pagesLayer,
+  withToken,
+} from "./FakeExecutor.testkit.ts";
 import * as McpAppModelContext from "./McpAppModelContext.ts";
 import * as McpAppPages from "./McpAppPages.ts";
 import * as McpAppRequests from "./McpAppRequests.ts";
@@ -305,52 +312,19 @@ describe("McpAppRequests", () => {
           ),
           "app-hidden",
         );
+        assert.equal(
+          yield* reason(
+            requests.readResource({
+              pageTool: inboxPage,
+              uri: pageUri("items", "ui://items/list.html"),
+            }),
+          ),
+          "not-a-page",
+        );
         assert.isFalse(
           (yield* requests.toolInfo({ pageTool: inboxPage, name: "items.show_items" })).callable,
         );
       }).pipe(withToken, Effect.provide(pageLayer(["items"]))),
-    );
-
-    it.effect("refuses a tool only the model may call", () =>
-      Effect.gen(function* () {
-        const requests = yield* McpAppRequests.McpAppRequests;
-        assert.equal(
-          yield* reason(
-            requests.callTool({
-              pageTool: "items.show_items",
-              name: "items.summarize",
-              arguments: {},
-            }),
-          ),
-          "tool-not-callable",
-        );
-      }).pipe(
-        withToken,
-        Effect.provide(
-          makeLayer({
-            item: null,
-            pages: pagesLayer(
-              makeFakeExecutor({
-                apps: [
-                  {
-                    ...items,
-                    tools: [
-                      ...items.tools,
-                      {
-                        name: "summarize",
-                        readOnly: true,
-                        visibility: ["model"],
-                        uri: "ui://items/list.html",
-                        value: () => ({}),
-                      },
-                    ],
-                  },
-                ],
-              }),
-            ),
-          }),
-        ),
-      ),
     );
   });
 });

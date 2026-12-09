@@ -3,8 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "deploy": "alchemy deploy --stage prod",
-    "destroy": "alchemy destroy --stage prod",
+    "deploy": "alchemy deploy",
+    "destroy": "alchemy destroy",
     "test": "vp test run --config ../../vite.config.ts --dir .",
     "typecheck": "effect-tsgo tsrs --noEmit"
   },

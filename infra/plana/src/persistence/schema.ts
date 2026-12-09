@@ -41,7 +41,7 @@ export const configAuditLog = pgTable(
   {
     id: varchar("id", { length: 128 }).primaryKey(),
     orgId: varchar("org_id", { length: 128 }).notNull(),
-    scope: varchar("scope", { length: 32 }).notNull().$type<"org_policy" | "org_secret">(),
+    scope: varchar("scope", { length: 32 }).notNull(),
     action: varchar("action", { length: 32 }).notNull(),
     key: varchar("key", { length: 255 }).notNull(),
     actor: varchar("actor", { length: 255 }).notNull(),

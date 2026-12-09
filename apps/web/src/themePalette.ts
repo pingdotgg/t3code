@@ -178,7 +178,10 @@ function lenientThemeColorOverrides(
 
 function parseStoredThemeColors(value: unknown, appearance: ThemeAppearance): ThemeColors | null {
   if (!isRecord(value)) return null;
-  return { ...getDefaultThemeColors(appearance), ...lenientThemeColorOverrides(value) };
+  const overrides = lenientThemeColorOverrides(value);
+  const colors = { ...getDefaultThemeColors(appearance), ...overrides };
+  // Themes saved before the tool error icon was a role drew it from their error text.
+  return overrides.toolErrorIcon ? colors : { ...colors, toolErrorIcon: colors.errorForeground };
 }
 
 function parseStoredThemeVariants(
@@ -1280,6 +1283,7 @@ export function updateThemeColorFamily(
         error: normalized,
         errorForeground: status.foreground,
         errorSurface: status.surface,
+        toolErrorIcon: status.foreground,
       };
     }
     case "warning": {

@@ -54,12 +54,7 @@ export function applyManagedClientSettings(input: {
   const addOverlay = (segments: ReadonlyArray<string>, value: unknown, locked: boolean) => {
     const head = segments[0];
     if (head === undefined) return;
-    const list = groups.get(head);
-    if (list === undefined) {
-      groups.set(head, [{ segments, value, locked }]);
-    } else {
-      list.push({ segments, value, locked });
-    }
+    groups.set(head, [...(groups.get(head) ?? []), { segments, value, locked }]);
   };
 
   for (const [path, setting] of Object.entries(managedEntries)) {
@@ -113,11 +108,7 @@ export function filterUnlockedClientSettingsPatch(
   policy: ManagedPolicySummary | undefined,
 ): ClientSettingsPatch {
   if (policy?.clientSettings === undefined) return patch;
-  const allowed: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(patch)) {
-    if (!isManagedClientSettingPath(policy, key)) {
-      allowed[key] = value;
-    }
-  }
-  return allowed as ClientSettingsPatch;
+  return Object.fromEntries(
+    Object.entries(patch).filter(([key]) => !isManagedClientSettingPath(policy, key)),
+  ) as ClientSettingsPatch;
 }

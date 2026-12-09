@@ -60,7 +60,7 @@ import {
   primaryServerSettingsAtom,
   serverEnvironment,
 } from "~/state/server";
-import { isManagedClientSettingPath, type ManagedPolicySummary } from "@t3tools/contracts";
+import type { ManagedPolicySummary } from "@t3tools/contracts";
 import {
   applyManagedClientSettings,
   filterUnlockedClientSettingsPatch,
@@ -87,6 +87,8 @@ const clientSettingsListeners = new Set<() => void>();
 const clientSettingsHydrationListeners = new Set<() => void>();
 type ClientSettingsHydrationStatus = "pending" | "ready" | "failed" | "retrying";
 let clientSettingsSnapshot = DEFAULT_CLIENT_SETTINGS;
+// Keys the user saved. A policy default yields to them even when the saved value is the built-in
+// default, as it does for server settings.
 let persistedClientSettingKeys = new Set<string>();
 let persistedClientSettingKeysVersion = 0;
 let clientSettingsHydrationStatus: ClientSettingsHydrationStatus = "pending";
@@ -372,17 +374,16 @@ export async function persistClientSettingsUpdate(
     }
     for (;;) {
       const current = getClientSettingsSnapshot();
-      const candidate = update(current);
-      const policy = appAtomRegistry.get(globalManagedPolicyAtom);
-      const changedKeys: Array<string> = [];
-      const nextRecord: Record<string, unknown> = { ...current };
-      for (const [key, value] of Object.entries(candidate)) {
-        if (Equal.equals(value, (current as Record<string, unknown>)[key])) continue;
-        if (policy !== undefined && isManagedClientSettingPath(policy, key)) continue;
-        nextRecord[key] = value;
-        changedKeys.push(key);
-      }
-      const next = changedKeys.length === 0 ? current : (nextRecord as ClientSettings);
+      const changes = filterUnlockedClientSettingsPatch(
+        Object.fromEntries(
+          Object.entries(update(current)).filter(
+            ([key, value]) => !Equal.equals(value, current[key as keyof ClientSettings]),
+          ),
+        ) as ClientSettingsPatch,
+        appAtomRegistry.get(globalManagedPolicyAtom),
+      );
+      const changedKeys = Object.keys(changes);
+      const next = changedKeys.length === 0 ? current : { ...current, ...changes };
       await persist(next);
       if (getClientSettingsSnapshot() === current) {
         if (changedKeys.length > 0) {

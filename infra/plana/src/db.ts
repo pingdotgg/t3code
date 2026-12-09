@@ -12,6 +12,7 @@ export const PlanaDatabase = Effect.gen(function* () {
     out: "./migrations/postgres",
     dialect: "postgres",
   });
+  const migrations = { dir: schema.out, table: "plana_policy_migrations" };
 
   const database =
     stage === "prod"
@@ -19,7 +20,7 @@ export const PlanaDatabase = Effect.gen(function* () {
           name: "planapolicy",
           region: { slug: "eu-central" },
           clusterSize: "PS_10",
-          migrations: { dir: schema.out, table: "plana_policy_migrations" },
+          migrations,
           // PlanetScale accepts zero or at least two replicas.
           replicas: 0,
         }).pipe(RemovalPolicy.retain())
@@ -32,7 +33,7 @@ export const PlanaDatabase = Effect.gen(function* () {
       ? undefined
       : yield* Planetscale.PostgresBranch("PlanaPolicyPostgresBranch", {
           database,
-          migrations: { dir: schema.out, table: "plana_policy_migrations" },
+          migrations,
         });
 
   const runtimeRole = yield* Planetscale.PostgresRole("PlanaPolicyRuntimeRole", {

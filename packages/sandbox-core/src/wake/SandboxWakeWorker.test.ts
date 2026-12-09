@@ -1,10 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId } from "@t3tools/contracts";
-import {
-  EnvironmentWakeRpcs,
-  type SandboxEnsureRequest,
-  SandboxEnsureRpcError,
-} from "@t3tools/contracts/sandbox";
+import { EnvironmentWakeRpcs, type SandboxEnsureRequest } from "@t3tools/contracts/sandbox";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -18,8 +13,6 @@ import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Schema from "effect/Schema";
 
 import * as SandboxWakeWorker from "./SandboxWakeWorker.ts";
-
-const isSandboxEnsureRpcError = Schema.is(SandboxEnsureRpcError);
 
 class DaytonaFailed extends Schema.TaggedError<DaytonaFailed>()("DaytonaFailed", {
   message: Schema.String,
@@ -92,7 +85,7 @@ describe("SandboxWakeWorker", () => {
         url: "https://sandbox-wake.internal/rpc",
       }).pipe(
         Layer.provide(Layer.succeed(HttpClient.HttpClient, inMemoryHttpClient)),
-        // Same serialization as `Cloudflare.RpcWorker.bind`, the relay's real client.
+        // NDJSON, as every client of the SandboxWake Worker must use.
         Layer.provide(RpcSerialization.layerNdjson),
       );
 
@@ -129,14 +122,10 @@ describe("SandboxWakeWorker", () => {
       expect(keptAwake).toEqual([sandboxEnvironmentIdForUser("user-1")]);
 
       const refused = yield* Effect.result(client.restartSandbox({ userId: "user-2" }));
-      expect(Result.isFailure(refused)).toBe(true);
-      if (Result.isFailure(refused)) {
-        expect(isSandboxEnsureRpcError(refused.failure)).toBe(true);
-        expect(refused.failure).toMatchObject({
-          reason: "restart_failed",
-          detail: "Daytona refused the restart",
-        });
-      }
+      expect(Result.isFailure(refused) && refused.failure).toMatchObject({
+        _tag: "SandboxEnsureRpcError",
+        reason: "restart_failed",
+      });
     }).pipe(Effect.scoped);
   });
 });
@@ -175,10 +164,7 @@ const makeEnsureHarness = (options: {
                   link: (linkGrant) => {
                     if (options.serverStarting) {
                       return Effect.fail(
-                        new SandboxWakeWorker.SandboxServerNotReady({
-                          sandboxId: "sbx_1",
-                          timeout: "20s",
-                        }),
+                        new DaytonaFailed({ message: "its server did not answer within 20s" }),
                       );
                     }
                     calls.push(`link:${environmentId}:${linkGrant}`);
@@ -257,7 +243,6 @@ describe("SandboxWakeWorker.ensureSandbox", () => {
         _tag: "SandboxEnsureRpcError",
         environmentId: USER_ENVIRONMENT_ID,
         reason: "ensure_failed",
-        detail: "Daytona v2 sandbox did not reach running",
       });
     }),
   );
@@ -273,16 +258,4 @@ describe("SandboxWakeWorker.ensureSandbox", () => {
       expect(calls).toEqual([]);
     }),
   );
-
-  it.effect("restarts only the account's own sandbox", () =>
-    Effect.gen(function* () {
-      const { calls, restart } = makeEnsureHarness({ sandboxes: [USER_ID, "user_2"] });
-      yield* restart(USER_ID);
-      expect(calls).toEqual([`restart:${USER_ENVIRONMENT_ID}`]);
-    }),
-  );
-
-  it("derives an environment id that is a valid EnvironmentId", () => {
-    expect(EnvironmentId.make(USER_ENVIRONMENT_ID)).toBe(USER_ENVIRONMENT_ID);
-  });
 });

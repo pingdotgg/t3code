@@ -34,9 +34,9 @@ import {
   type SourceControlDiscoveryResult,
   type SourceControlRepositoryInfo,
   THREAD_JUMP_KEYBINDING_COMMANDS,
+  type UiSurface,
 } from "@t3tools/contracts";
 import { filterFilesystemBrowseEntries } from "@t3tools/client-runtime/state/filesystem";
-import type { UiSurface } from "@t3tools/contracts";
 import { type ReactNode } from "react";
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
@@ -219,8 +219,6 @@ export interface CommandPaletteThreadContentMatch {
 export interface CommandPaletteItem {
   readonly kind: "action" | "submenu";
   readonly value: string;
-  /** Hidden when the managed policy hides this surface. Untagged rows always show. */
-  readonly surface?: UiSurface;
   readonly searchTerms: ReadonlyArray<string>;
   readonly title: ReactNode;
   /** The title as plain text, for searching, when `title` is styled. */
@@ -982,13 +980,39 @@ export function newThreadNoProjectIndex(
   return Math.min(pinnedCount + 1, projects.length);
 }
 
+const COMMAND_PALETTE_SURFACES: ReadonlyMap<string, UiSurface> = new Map([
+  ["action:triage", "dev"],
+  ["find-in-browser-page", "dev"],
+  ["action:copy-prompt-link", "dev"],
+  ["action:copy-prompt-link-with-context", "dev"],
+  ["action:copy-thread-reference", "dev"],
+  ["action:link-pull-request", "git"],
+  ["action:open-thread-pull-requests", "git"],
+  ["action:share-thread-with-guest", "dev"],
+  ["action:restart-agent-session", "dev"],
+  ["action:open-file-picker", "dev"],
+  ["action:search-project-contents", "dev"],
+  ["action:new-project", "dev"],
+  ["action:add-project", "dev"],
+  ["action:add-project:wsl-folder", "dev"],
+  ["action:pull-requests", "git"],
+  ["action:issues", "git"],
+  ["action:use-in-another-app", "dev"],
+  ["action:workflows", "dev"],
+  ["action:usage", "dev"],
+  ["action:project-settings", "dev"],
+  ["action:port-forwards", "dev"],
+  ["action:theme-editor", "dev"],
+]);
+
 /** Drops rows on hidden surfaces, and submenus left with nothing to show. */
 export function withoutHiddenSurfaces(
   items: ReadonlyArray<CommandPaletteActionItem | CommandPaletteSubmenuItem>,
   visible: (surface: UiSurface) => boolean,
 ): Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> {
   return items.flatMap((item): Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> => {
-    if (item.surface !== undefined && !visible(item.surface)) return [];
+    const surface = COMMAND_PALETTE_SURFACES.get(item.value);
+    if (surface !== undefined && !visible(surface)) return [];
     if (item.kind === "action") return [item];
     const groups = item.groups
       .map((group) => ({ ...group, items: withoutHiddenSurfaces(group.items, visible) }))

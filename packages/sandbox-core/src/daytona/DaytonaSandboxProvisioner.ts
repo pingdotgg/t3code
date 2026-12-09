@@ -18,7 +18,6 @@ import {
   EnvironmentSandboxRegistryError,
   type RunningSandbox,
   SandboxProvisioner,
-  SandboxServerNotReady,
 } from "../wake/SandboxWakeWorker.ts";
 
 export class DaytonaLinkError extends Schema.TaggedError<DaytonaLinkError>()("DaytonaLinkError", {
@@ -56,7 +55,6 @@ const linkable = (
   provide: <A, E>(effect: Effect.Effect<A, E, Alchemy.RuntimeContext>) => Effect.Effect<A, E>,
 ): RunningSandbox => ({
   link: Effect.fn("DaytonaSandboxProvisioner.link")(function* (linkGrant: string) {
-    // `t3 connect --grant` needs the running server.
     yield* provide(
       sandbox.waitUntilReady(
         { command: buildServerAnswersProbeArgv({ environmentId }) },
@@ -65,24 +63,33 @@ const linkable = (
     ).pipe(
       Effect.mapError(
         () =>
-          new SandboxServerNotReady({
+          new DaytonaLinkError({
             sandboxId: sandbox.sandboxId,
-            timeout: Duration.format(SERVER_ANSWER_TIMEOUT),
+            detail: `its server did not answer within ${Duration.format(SERVER_ANSWER_TIMEOUT)}`,
           }),
       ),
     );
-    // The command inherits the sandbox's env, which names the relay and the state dir.
+    // The command inherits the sandbox's env, which names the relay; `--base-dir` finds the
+    // running server's state even without it.
     const linked = yield* provide(
       sandbox.exec(buildT3ConnectGrantArgv({ environmentId, linkGrant }), {
         timeout: LINK_TIMEOUT,
       }),
     ).pipe(
-      Effect.mapError((cause) => new DaytonaLinkError({ sandboxId: sandbox.sandboxId, cause })),
+      Effect.mapError(
+        (cause) =>
+          new DaytonaLinkError({
+            sandboxId: sandbox.sandboxId,
+            detail: "t3 connect --grant did not finish",
+            cause,
+          }),
+      ),
     );
     if (linked.exitCode !== 0) {
       return yield* new DaytonaLinkError({
         sandboxId: sandbox.sandboxId,
-        detail: `t3 connect --grant exited with code ${linked.exitCode}: ${linked.stderr.trim()}`,
+        detail: `t3 connect --grant exited with code ${linked.exitCode}`,
+        cause: linked.stderr.trim(),
       });
     }
   }),
@@ -139,12 +146,11 @@ export const layerProvisioner = (options: {
         const sandbox = yield* getOrCreate(input);
         return linkable(sandbox, input.environmentId, provide);
       }),
-      // A restart passes through `stopped` on its way back to `running`, so the restart only
-      // asks and `getOrCreate` does the waiting.
+      // A restart passes through `stopped`, which `waitUntilRunning` waits out without starting it.
       restart: Effect.fn("DaytonaSandboxProvisioner.restart")(function* (input) {
         const sandbox = yield* getOrCreate(input);
         yield* provide(sandbox.restartSandbox());
-        yield* getOrCreate(input);
+        yield* provide(client.waitUntilRunning(sandbox.sandboxId));
       }),
       // Only Daytona's API and toolbox count as activity, not the server's turns or its tunnel.
       keepAwake: Effect.fn("DaytonaSandboxProvisioner.keepAwake")(function* (input) {
@@ -152,7 +158,8 @@ export const layerProvisioner = (options: {
         if (found?.status !== "running") return;
         yield* provide(found.sandbox.resetSandboxIdleTimer());
       }),
-      // Names aren't unique in Daytona, and `find` gives one, so every sandbox labelled with the name goes.
+      // Names aren't unique in Daytona, and `find` gives one, so every sandbox with the `name` label
+      // `getOrCreate` stamps goes.
       delete: Effect.fn("DaytonaSandboxProvisioner.delete")(function* (input) {
         const page = yield* provide(client.search({ labels: { name: input.environmentId } }));
         yield* Effect.forEach(page.sandboxes, (sandbox) => provide(client.delete(sandbox.id)), {

@@ -1,5 +1,5 @@
 diff --git a/lib/Service.d.ts b/lib/Service.d.ts
-index 061d37699c26dab5da89dcbaf5b20541db119515..081bfee14110c9317931389753b68f35d2c196d6 100644
+index 061d37699c26dab5da89dcbaf5b20541db119515..eda44d3f30e9fd95dc8b07e8c6b7a83a79083d28 100644
 --- a/lib/Service.d.ts
 +++ b/lib/Service.d.ts
 @@ -31,9 +31,36 @@ export interface ServiceProps extends PlatformProps {
@@ -13,8 +13,8 @@ index 061d37699c26dab5da89dcbaf5b20541db119515..081bfee14110c9317931389753b68f35
      context?: string;
 +    /**
 +     * A published image the Server pulls and runs the same way as a
-+     * {@link context} build, e.g. `ghcr.io/org/app:beta`. Every deploy
-+     * pulls it again, so a moved tag is picked up.
++     * {@link context} build, e.g. `ghcr.io/org/app:1.2.3`. A changed
++     * reference is pulled on deploy; `--force` picks up a moved tag.
 +     */
 +    image?: string;
 +    /**
@@ -30,8 +30,8 @@ index 061d37699c26dab5da89dcbaf5b20541db119515..081bfee14110c9317931389753b68f35
 +     */
 +    schedule?: string;
 +    /**
-+     * Host paths or named Docker volumes mounted into the container of a
-+     * {@link context} or {@link image} Service.
++     * Absolute host paths mounted into the container of a {@link context}
++     * or {@link image} Service.
 +     */
 +    volumes?: ReadonlyArray<{
 +        source: string;
@@ -41,7 +41,7 @@ index 061d37699c26dab5da89dcbaf5b20541db119515..081bfee14110c9317931389753b68f35
       * The Dockerfile for {@link context}, relative to it unless absolute.
       * @default "Dockerfile"
 diff --git a/lib/Service.js b/lib/Service.js
-index 92333edc968e1e1acebffb29910b6d146362fcce..fcf14ede0c55e8c2d7f79ef810ca5998ab10d101 100644
+index 92333edc968e1e1acebffb29910b6d146362fcce..491e0a9170d9efd11ae2e3fd277dc028ff10d6a9 100644
 --- a/lib/Service.js
 +++ b/lib/Service.js
 @@ -8,6 +8,7 @@ import { Platform } from "alchemy/Platform";
@@ -52,18 +52,7 @@ index 92333edc968e1e1acebffb29910b6d146362fcce..fcf14ede0c55e8c2d7f79ef810ca5998
  import * as Data from "effect/Data";
  import * as Effect from "effect/Effect";
  import * as FileSystem from "effect/FileSystem";
-@@ -154,6 +155,10 @@ export const ServiceProvider = () => Provider.effect(Service, Effect.gen(functio
-             if (output !== undefined && nextServer !== undefined && output.serverId !== nextServer) {
-                 return { action: "replace" };
-             }
-+            // A published tag can move, so every deploy pulls it again.
-+            if (output !== undefined && news.image !== undefined) {
-+                return { action: "update" };
-+            }
-             if (output !== undefined && news.context !== undefined) {
-                 const hash = yield* hashImageArchive(archiveSource(news));
-                 if (hash !== output.code.hash) {
-@@ -197,11 +202,19 @@ export const ServiceProvider = () => Provider.effect(Service, Effect.gen(functio
+@@ -197,11 +198,19 @@ export const ServiceProvider = () => Provider.effect(Service, Effect.gen(functio
                      message: "Service requires the Server to have a public IPv4",
                  });
              }
@@ -85,7 +74,7 @@ index 92333edc968e1e1acebffb29910b6d146362fcce..fcf14ede0c55e8c2d7f79ef810ca5998
              const port = news.port ?? DEFAULT_PORT;
              const unitName = yield* createUnitName(id, output?.unitName);
              const { env: bindingEnv, volumes } = collectBindingState(bindings);
-@@ -226,10 +239,11 @@ export const ServiceProvider = () => Provider.effect(Service, Effect.gen(functio
+@@ -226,10 +235,11 @@ export const ServiceProvider = () => Provider.effect(Service, Effect.gen(functio
                      };
                  }).pipe(Effect.scoped, Effect.provideService(Docker, docker))
                  : undefined;
@@ -99,7 +88,7 @@ index 92333edc968e1e1acebffb29910b6d146362fcce..fcf14ede0c55e8c2d7f79ef810ca5998
              const entryRel = program?.entryRel;
              const ssh = yield* openSession(news);
              yield* Effect.ensuring(Effect.gen(function* () {
-@@ -242,8 +256,8 @@ export const ServiceProvider = () => Provider.effect(Service, Effect.gen(functio
+@@ -242,8 +252,8 @@ export const ServiceProvider = () => Provider.effect(Service, Effect.gen(functio
                      serverId,
                      volumes,
                  });

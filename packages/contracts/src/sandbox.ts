@@ -54,13 +54,10 @@ export class SandboxEnsureRpcError extends Schema.TaggedError<SandboxEnsureRpcEr
   {
     environmentId: Schema.String,
     reason: SandboxEnsureErrorReason,
-    detail: Schema.optional(Schema.String),
   },
 ) {
   override get message(): string {
-    return this.detail
-      ? `Sandbox for environment '${this.environmentId}' could not be ensured (${this.reason}): ${this.detail}`
-      : `Sandbox for environment '${this.environmentId}' could not be ensured: ${this.reason}`;
+    return `Sandbox request for environment '${this.environmentId}' failed: ${this.reason}`;
   }
 }
 
@@ -99,7 +96,7 @@ const keepSandboxAwakeRpc = Rpc.make("keepSandboxAwake", {
 
 /**
  * Provider-agnostic Effect RPC contract for Worker-to-Worker sandbox provisioning, wake, restart,
- * deletion, keep-awake and idle-tunnel retention calls (consumed over Cloudflare Service Bindings via `Cloudflare.RpcWorker`).
+ * deletion, keep-awake and idle-tunnel retention calls, made over a Cloudflare service binding.
  */
 export class EnvironmentWakeRpcs extends RpcGroup.make(
   retainIdleTunnelRpc,

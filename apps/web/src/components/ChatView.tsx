@@ -592,7 +592,6 @@ export default function ChatView(props: ChatViewProps) {
   const devVisible = ui.visible("dev");
   const accessControlsVisible = ui.visible("accessControls");
   const workspaceDetailsVisible = ui.visible("workspaceDetails");
-  // The shell is app-wide; the sidebar and index read the same global policy.
   const currentRouteThreadKeyRef = useRef<string | null>(routeThreadKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed route thread key to a ref that async handlers check before applying results
   useLayoutEffect(() => {
@@ -3855,7 +3854,7 @@ export default function ChatView(props: ChatViewProps) {
       ref={setWorkspaceLayoutElement}
       className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
     >
-      {embedded || !devVisible ? null : (
+      {embedded ? null : (
         <DeviceSetupDialogHost threadKey={activeThreadKey} threadRef={activeThreadRef} />
       )}
       {rightPanelControlsAtRoot && !embedded ? panelLayoutControls : null}
@@ -4460,14 +4459,12 @@ export default function ChatView(props: ChatViewProps) {
 
             {embedded ? null : (
               <>
-                {gitVisible ? (
-                  <BranchRestoreConfirmHost
-                    threadKey={activeThreadKey}
-                    threadBranch={localCheckoutBranchMismatch?.threadBranch ?? ""}
-                    canWriteSourceControl={canWriteSourceControl}
-                    onConfirm={handleSwitchCheckoutToThreadStable}
-                  />
-                ) : null}
+                <BranchRestoreConfirmHost
+                  threadKey={activeThreadKey}
+                  threadBranch={localCheckoutBranchMismatch?.threadBranch ?? ""}
+                  canWriteSourceControl={canWriteSourceControl}
+                  onConfirm={handleSwitchCheckoutToThreadStable}
+                />
 
                 {workspaceDetailsVisible ? (
                   <ThreadDetailsPanel
@@ -4482,7 +4479,9 @@ export default function ChatView(props: ChatViewProps) {
                     {...(draftId ? { draftId } : {})}
                     composerDraftTarget={composerDraftTarget}
                     activeProjectName={activeProject?.title}
-                    activeProjectScripts={activeProject ? activeProjectScripts : undefined}
+                    activeProjectScripts={
+                      devVisible && activeProject ? activeProjectScripts : undefined
+                    }
                     preferredScriptId={
                       activeProject
                         ? (lastInvokedScriptByProjectId[activeProject.id] ?? null)
@@ -4490,7 +4489,7 @@ export default function ChatView(props: ChatViewProps) {
                     }
                     keybindings={keybindings}
                     availableEditors={availableEditors}
-                    showOpenInPicker={showOpenInPicker}
+                    showOpenInPicker={devVisible && showOpenInPicker}
                     openInShortcutEnabled={
                       !(
                         rightPanelOpen &&
@@ -4547,15 +4546,13 @@ export default function ChatView(props: ChatViewProps) {
                   />
                 ) : null}
 
-                {gitVisible ? (
-                  <PullRequestThreadDialogHost
-                    threadKey={activeThreadKey}
-                    environmentId={detailsEnvironmentId}
-                    threadId={detailsThreadId}
-                    cwd={activeProject?.workspaceRoot ?? null}
-                    onPrepared={handlePreparedPullRequestThreadStable}
-                  />
-                ) : null}
+                <PullRequestThreadDialogHost
+                  threadKey={activeThreadKey}
+                  environmentId={detailsEnvironmentId}
+                  threadId={detailsThreadId}
+                  cwd={activeProject?.workspaceRoot ?? null}
+                  onPrepared={handlePreparedPullRequestThreadStable}
+                />
               </>
             )}
           </ThreadFindCanvas>

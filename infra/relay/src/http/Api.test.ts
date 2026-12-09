@@ -176,7 +176,7 @@ describe("device listing compatibility", () => {
 describe("sandbox ensure", () => {
   const ensureAs = (input: {
     readonly linkedEnvironmentIds?: ReadonlyArray<string>;
-    readonly sandboxes: Layer.Layer<EnvironmentWakeClient.SandboxEnsureClient>;
+    readonly sandboxes: Layer.Layer<EnvironmentWakeClient.EnvironmentWakeClient>;
     readonly sandboxWake?: SandboxWake.SandboxWake["Service"];
   }) => {
     const layerHandlers = RelayHttpApi.layerClientApi.pipe(
@@ -266,14 +266,13 @@ describe("sandbox ensure", () => {
   };
   const layerRecordingSandboxes = (
     seen: Array<unknown>,
-    answer: ReturnType<EnvironmentWakeClient.SandboxEnsureClient["Service"]["ensureSandbox"]>,
+    answer: ReturnType<EnvironmentWakeClient.EnvironmentWakeClient["Service"]["ensureSandbox"]>,
   ) =>
-    Layer.succeed(EnvironmentWakeClient.SandboxEnsureClient, {
+    Layer.mock(EnvironmentWakeClient.EnvironmentWakeClient, {
       ensureSandbox: (request) => {
         seen.push(request);
         return answer;
       },
-      deleteSandbox: () => Effect.die("unexpected sandbox delete"),
     });
 
   it.effect("answers unavailable on a relay without a wake worker", () =>
@@ -1162,19 +1161,6 @@ describe("link with a grant", () => {
           Layer.succeed(RelayConfiguration.RelayConfiguration, relaySettings),
           Layer.mock(HostRequests.HostRequests, {}),
           Layer.mock(HostRequests.HostRequestRateLimiter, {}),
-          Layer.mock(RelayTokens.RelayTokens, {
-            resolveDpopAccessTokenScopes: () => null,
-            verifyLinkGrant: ({ token }) =>
-              Effect.sync(() => {
-                expect(token).toBe("the-grant");
-                return grantFor === null
-                  ? null
-                  : ({
-                      sub: grantFor,
-                      environmentId: EnvironmentId.make("env-sandbox"),
-                    } as RelayTokens.LinkChallengeClaims & { environmentId: EnvironmentId });
-              }),
-          }),
           Layer.mock(EnvironmentLinker.EnvironmentLinker, {
             link: ({ userId }) =>
               Effect.sync(() => {
@@ -1213,7 +1199,14 @@ describe("link with a grant", () => {
               method: "POST",
               headers: { "content-type": "application/json" },
               body: JSON.stringify({
-                proof: unsignedJwt({ challenge: "the-grant" }),
+                // The linker verifies both signatures; the handler only reads whom the grant names.
+                proof: unsignedJwt({
+                  challenge: unsignedJwt(
+                    grantFor === null
+                      ? { sub: "user-9" }
+                      : { sub: grantFor, environmentId: "env-sandbox" },
+                  ),
+                }),
                 notificationsEnabled: true,
                 liveActivitiesEnabled: true,
                 managedTunnelsEnabled: true,

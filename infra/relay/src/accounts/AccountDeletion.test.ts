@@ -78,7 +78,7 @@ describe("Clerk webhook", () => {
         ),
       ).toBe(401);
       expect(yield* respond(clerkRequest({ type: "user.created", data: { id: "user_2" } }))).toBe(
-        204,
+        200,
       );
       expect(requested).toEqual([]);
       expect(yield* respond(clerkRequest(userDeleted))).toBe(200);
@@ -111,6 +111,7 @@ describe("Clerk webhook", () => {
               ),
           }),
           Mac.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto)),
+          SandboxEnsureQueue.layerNoop,
         ),
       ),
     );
@@ -122,7 +123,7 @@ describe("Clerk webhook on a relay that runs sandboxes", () => {
     const queued: Array<unknown> = [];
     const ensured: Array<unknown> = [];
     const outcomes: Array<string> = [];
-    const state = { linked: false, ensureFails: false };
+    const state = { linked: false, ensureFails: false, deleted: false };
     const message = (body: unknown): Cloudflare.Queues.Message<unknown> => ({
       id: `msg_${outcomes.length}`,
       body,
@@ -163,11 +164,32 @@ describe("Clerk webhook on a relay that runs sandboxes", () => {
       yield* consume(queued[0]);
       expect(ensured).toHaveLength(2);
       expect(outcomes).toEqual(["ack", "retry", "ack"]);
+
+      // A job that outlives its account's deletion creates nothing.
+      state.linked = false;
+      state.deleted = true;
+      yield* consume(queued[0]);
+      expect(ensured).toHaveLength(2);
+      expect(outcomes).toEqual(["ack", "retry", "ack", "ack"]);
+
+      // A body that never decodes is dropped, not retried.
+      yield* consume({ userId: "" });
+      expect(ensured).toHaveLength(2);
+      expect(outcomes).toEqual(["ack", "retry", "ack", "ack", "ack"]);
     }).pipe(
       Effect.provideService(RelayConfiguration.RelayConfiguration, config),
       Effect.provide(
         Layer.mergeAll(
           Layer.mock(AccountDeletion.AccountDeletion, {}),
+          Layer.succeed(RelayDb.RelayDb, {
+            select: () => ({
+              from: () => ({
+                where: () => ({
+                  limit: () => Effect.sync(() => (state.deleted ? [{ userId: "user_new" }] : [])),
+                }),
+              }),
+            }),
+          } as unknown as RelayDb.RelayDb["Service"]),
           Layer.succeed(SandboxEnsureQueue.SandboxEnsureQueue, {
             send: (job) => Effect.sync(() => void queued.push(job)),
           }),
@@ -185,7 +207,7 @@ describe("Clerk webhook on a relay that runs sandboxes", () => {
             issueLinkChallenge: ({ userId, environmentId }) =>
               Effect.succeed(`grant:${userId}:${environmentId}`),
           }),
-          Layer.mock(EnvironmentWakeClient.SandboxEnsureClient, {
+          Layer.mock(EnvironmentWakeClient.EnvironmentWakeClient, {
             ensureSandbox: (request) =>
               Effect.suspend(() => {
                 ensured.push(request);
@@ -236,7 +258,7 @@ const layerAccountDeletionTest = (fakeDb: RelayDb.RelayDb["Service"], calls: Arr
           getForUser: () => Effect.succeed(null),
         }),
         Layer.mock(EnvironmentCredentials.EnvironmentCredentials, {}),
-        Layer.mock(EnvironmentWakeClient.SandboxEnsureClient, {
+        Layer.mock(EnvironmentWakeClient.EnvironmentWakeClient, {
           deleteSandbox: ({ userId }) =>
             Effect.sync(() => void calls.push(`delete-sandbox ${userId}`)),
         }),

@@ -166,7 +166,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       ...group,
       paths: group.paths.filter(
         (path) =>
-          settingsSectionVisible(path) && (path !== "/settings/organization" || policyEditing),
+          policyEditing || (settingsSectionVisible(path) && path !== "/settings/organization"),
       ),
     }))
     .filter((group) => group.paths.length > 0);

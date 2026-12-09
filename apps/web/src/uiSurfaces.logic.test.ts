@@ -11,14 +11,6 @@ describe("resolveUiSurfaces", () => {
     }
   });
 
-  it("hides nothing for the Plana shell alone; the policy lists what it hides", () => {
-    const ui = resolveUiSurfaces({ shell: "plana" });
-    for (const surface of UiSurface.literals) {
-      expect(ui.visible(surface)).toBe(true);
-    }
-    expect(ui.settingsSectionVisible("/settings/providers")).toBe(true);
-  });
-
   it("hides the Settings rows of the settings a policy hides", () => {
     const ui = resolveUiSurfaces({ hiddenSettings: ["chatWidth", "defaultRuntimeMode"] });
     expect(ui.settingRowVisible("chat-width")).toBe(false);
@@ -29,7 +21,6 @@ describe("resolveUiSurfaces", () => {
 
   it("hides only the listed surfaces and Settings pages", () => {
     const ui = resolveUiSurfaces({
-      shell: "plana",
       hidden: ["modelPicker"],
       settingsSections: ["/settings/appearance"],
     });

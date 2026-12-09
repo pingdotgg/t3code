@@ -611,16 +611,16 @@ describe("EnvironmentConnector", () => {
       );
 
     return Effect.gen(function* () {
-      for (const [readiness, reason] of [
-        [{ status: "starting" }, "wake_timed_out"],
-        [{ status: "failed", reason: "timed_out" }, "wake_timed_out"],
-        [{ status: "failed", reason: "wake_failed" }, "wake_failed"],
+      for (const [readiness, failure] of [
+        [{ status: "starting" }, { _tag: "EnvironmentMintRequestTimedOut" }],
+        [{ status: "failed", reason: "timed_out" }, { _tag: "EnvironmentMintRequestTimedOut" }],
+        [
+          { status: "failed", reason: "wake_failed" },
+          { _tag: "EnvironmentMintRequestFailed", endpointFailure: "tunnel_down" },
+        ],
       ] as const) {
         const result = yield* connectWhile(readiness);
-        expect(Result.isFailure(result) && result.failure).toMatchObject({
-          _tag: "EnvironmentWakeError",
-          reason,
-        });
+        expect(Result.isFailure(result) && result.failure).toMatchObject(failure);
       }
       expect(mints).toBe(0);
     });

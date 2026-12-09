@@ -162,6 +162,8 @@ if (webhookUrl !== undefined) {
     `/app/${key.appId}/endpoint`,
   );
   let endpoint = endpoints.data.find((candidate) => candidate.url === webhookUrl);
+  // An endpoint with no filter already receives every event; a filter would narrow it.
+  const unfiltered = endpoint !== undefined && !endpoint.filterTypes?.length;
   const filterTypes = [...new Set([...(endpoint?.filterTypes ?? []), ...events])];
   if (endpoint === undefined) {
     console.log(`${apply ? "" : "[dry run] "}Svix: add the webhook ${webhookUrl} (${events})`);
@@ -172,7 +174,7 @@ if (webhookUrl !== undefined) {
         description: "T3 relay",
       });
     }
-  } else if (filterTypes.length !== (endpoint.filterTypes ?? []).length) {
+  } else if (!unfiltered && filterTypes.length !== (endpoint.filterTypes ?? []).length) {
     console.log(`${apply ? "" : "[dry run] "}Svix: subscribe ${webhookUrl} to ${events}`);
     if (apply) {
       await svix("PATCH", `/app/${key.appId}/endpoint/${endpoint.id}`, { filterTypes });

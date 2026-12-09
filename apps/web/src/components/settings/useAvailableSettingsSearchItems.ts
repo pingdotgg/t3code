@@ -14,6 +14,7 @@ import { useEnvironmentScope } from "~/state/session";
 import { isWslSettingsRowVisible } from "./ConnectionsSettings.logic";
 import { isProviderSettingsEnvironmentAvailable } from "./ProviderSettingsPanel.logic";
 import { usePrimaryUiSurfaces } from "~/uiSurfaces";
+import { useManagedPolicyEditor } from "./managedPolicyEdit";
 import {
   filterAvailableSettingsSearchItems,
   getThreadAutoSettlementSearchAvailability,
@@ -89,6 +90,7 @@ export function useAvailableSettingsSearchItems() {
     isWslSettingsRowVisible({ state: desktopWsl.data, error: desktopWsl.error }) === true;
 
   const { settingsSectionVisible, settingRowVisible } = usePrimaryUiSurfaces();
+  const policyEditing = useManagedPolicyEditor() !== null;
   return filterAvailableSettingsSearchItems({
     localEnvironmentDisabled,
     hasCloudPublicConfig: cloudPublicConfig,
@@ -105,5 +107,7 @@ export function useAvailableSettingsSearchItems() {
     hasPrimaryEnvironment: primaryEnvironmentId !== null,
     hasSecretProvidersEnvironment,
     hasMcpGatewayEnvironment,
-  }).filter((item) => settingsSectionVisible(item.to) && settingRowVisible(item.id));
+  }).filter(
+    (item) => policyEditing || (settingsSectionVisible(item.to) && settingRowVisible(item.id)),
+  );
 }

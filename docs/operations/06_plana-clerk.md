@@ -2,6 +2,13 @@
 
 Plana signs in through one Clerk application. This page covers what Plana adds on top of upstream's [Clerk setup](./02_connect-setup.md#clerk-setup). Do upstream's steps by hand first: the CLI OAuth application, the `t3-relay` JWT template and desktop redirects. The setup script below makes the relay's webhook.
 
+## Terms
+
+- **Organization**: a customer company in Clerk. It is the unit of the company policy and of shared Executor access.
+- **Sandbox**: one persistent Daytona container per user, which hosts their own T3 Code environment.
+- **Company policy**: upstream's managed policy document, served per organization. It sets defaults, locks settings, pins provider environment and arguments, sets branding, and hides named UI areas.
+- **Executor**: Plana's self-hosted MCP gateway, which gives sandboxes customer apps and scoped integrations.
+
 ## Instances
 
 - Clerk app **Genova-Pilot** (`app_3MxhcvQyHjLDKrKGqZ8tpjU6sJT`). Its development instance is `flying-lab-2494`. Production is on `dashboard.planasolutions.ai`: Frontend API `clerk.dashboard.planasolutions.ai`, account portal `accounts.dashboard.planasolutions.ai`.
@@ -41,6 +48,10 @@ npx clerk@4.6.0 api --app app_3MxhcvQyHjLDKrKGqZ8tpjU6sJT --instance prod -X POS
 **Edit company policy** at the top of Settings asks Clerk for a `t3-relay` token for the organization being edited and sends it to the policy service as the bearer. It first makes that organization the session's active one, because Clerk JS ignores `organizationId` for template tokens. The button shows only for users who are an admin of at least one organization, and lists only those organizations.
 
 The web build needs `VITE_PLANA_POLICY_URL`: `https://policy.planasolutions.ai` in production, or the `plana-policy-api-dev` workers.dev address for dev. It also needs upstream's Clerk and relay values. Without them, the button doesn't show. The policy service answers any origin, because every route needs a bearer token, and desktop strips its `Origin` on remote requests.
+
+## The starting policy
+
+The policy service creates a new organization's policy from [`packages/shared/src/planaStartingPolicy.ts`](../../packages/shared/src/planaStartingPolicy.ts) the first time it is read. It is Plana's look as ordinary policy entries: the name and logo, the hidden surfaces, `defaultTheme` locked to the published `plana` theme, and client defaults such as Swedish and one-line sidebar rows. An admin changes or removes them under **Edit company policy** like any other entry. A web build with `VITE_PLANA_POLICY_URL` shows the same policy before anyone signs in, until the organization's own policy arrives.
 
 ## Secrets
 

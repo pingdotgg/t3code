@@ -213,10 +213,21 @@ export const globalUiPolicyAtom = Atom.make((get) => get(globalManagedPolicyAtom
 
 const EMPTY_ENVIRONMENT_THEMES: ReadonlyArray<EnvironmentTheme> = [];
 
-/** Hosted clients have no local environment; they take the one app-wide UI follows. */
-export const themeEnvironmentIdAtom = Atom.make(
-  (get): EnvironmentId | null => get(localEnvironmentIdAtom) ?? get(globalEnvironmentIdAtom),
-).pipe(Atom.withLabel("web-theme-environment-id"));
+/** Hosted clients have no local environment; a managed global one sets their theme. */
+export const themeEnvironmentIdAtom = Atom.make((get): EnvironmentId | null => {
+  const local = get(localEnvironmentIdAtom);
+  if (local !== null) return local;
+  const global = get(globalEnvironmentIdAtom);
+  return global !== null &&
+    get(serverEnvironment.configValueAtom(global))?.managedPolicy !== undefined
+    ? global
+    : null;
+}).pipe(Atom.withLabel("web-theme-environment-id"));
+
+/** The build's starting look, until a connected environment says whether it is managed. */
+const startingLookAtom = Atom.make((get) =>
+  get(globalConfigAtom) === null ? STARTING_LOOK : null,
+).pipe(Atom.withLabel("web-starting-look"));
 
 const themeServerConfigAtom = Atom.make((get): ServerConfig | null => {
   const environmentId = get(themeEnvironmentIdAtom);
@@ -231,7 +242,7 @@ const themeServerConfigAtom = Atom.make((get): ServerConfig | null => {
 export const themeServerEnvironmentThemesAtom = Atom.make(
   (get): ReadonlyArray<EnvironmentTheme> | null => {
     const config = get(themeServerConfigAtom);
-    if (config === null) return STARTING_LOOK?.environmentThemes ?? null;
+    if (config === null) return get(startingLookAtom)?.environmentThemes ?? null;
     if (config.environmentThemes !== undefined) return config.environmentThemes;
     return config.environment.capabilities.environmentThemes === true
       ? null
@@ -239,14 +250,14 @@ export const themeServerEnvironmentThemesAtom = Atom.make(
   },
 ).pipe(Atom.withLabel("web-theme-server-environment-themes"));
 
-const STARTING_THEME_SETTINGS: ServerSettings =
-  STARTING_LOOK === null
+export const themeServerSettingsAtom = Atom.make((get): ServerSettings => {
+  const config = get(themeServerConfigAtom);
+  if (config !== null) return config.settings;
+  const startingLook = get(startingLookAtom);
+  return startingLook === null
     ? DEFAULT_SERVER_SETTINGS
-    : { ...DEFAULT_SERVER_SETTINGS, defaultTheme: STARTING_LOOK.defaultTheme };
-
-export const themeServerSettingsAtom = Atom.make(
-  (get): ServerSettings => get(themeServerConfigAtom)?.settings ?? STARTING_THEME_SETTINGS,
-).pipe(Atom.withLabel("web-theme-server-settings"));
+    : { ...DEFAULT_SERVER_SETTINGS, defaultTheme: startingLook.defaultTheme };
+}).pipe(Atom.withLabel("web-theme-server-settings"));
 
 export const providersIgnoringCheckedAtAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get): ReadonlyArray<ServerProvider> =>

@@ -914,6 +914,7 @@ export const make = Effect.gen(function* () {
           yield* Effect.forkIn(restore(superviseConnector(connector)), connectorScope);
           yield* Effect.forkIn(restore(watchConnectorRegistration(connector)), connectorScope);
           yield* Effect.forkIn(restore(watchConnectorReadiness(connector)), connectorScope);
+          yield* Effect.forkIn(restore(watchHostSleep()), connectorScope);
         }),
       );
       return {
@@ -987,7 +988,7 @@ export const make = Effect.gen(function* () {
     reconcileSemaphore.withPermits(1),
   );
 
-  yield* Effect.gen(function* () {
+  const watchHostSleep = Effect.fnUntraced(function* () {
     let lastTick = yield* Clock.currentTimeMillis;
     return yield* Effect.sleep(HOST_WAKE_TICK).pipe(
       Effect.andThen(Clock.currentTimeMillis),
@@ -1000,7 +1001,7 @@ export const make = Effect.gen(function* () {
       }),
       Effect.forever,
     );
-  }).pipe(Effect.forkIn(runtimeScope));
+  });
 
   const readMetrics = <S extends Schema.Decoder<unknown>>(url: string, schema: S) =>
     httpClient.get(url).pipe(

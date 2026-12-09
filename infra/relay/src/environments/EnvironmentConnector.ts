@@ -28,7 +28,6 @@ import {
   verifyRelayJwt,
 } from "@t3tools/shared/relayJwt";
 import { stableStringify } from "@t3tools/shared/relaySigning";
-import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Signature from "effect/crypto/Signature";
@@ -45,7 +44,6 @@ import * as HttpClientError from "effect/http/HttpClientError";
 
 import { diagnoseEndpointFailure } from "./endpointFailure.ts";
 import * as EnvironmentLinks from "./EnvironmentLinks.ts";
-import * as EnvironmentWakeClient from "./EnvironmentWakeClient.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
 import * as SandboxWake from "./SandboxWake.ts";
 import * as RelayConfiguration from "../Config.ts";
@@ -132,17 +130,11 @@ export type EnvironmentConnectorError =
   | EnvironmentMintRequestFailed
   | EnvironmentMintRequestTimedOut
   | EnvironmentMintResponseInvalid
-  | EnvironmentWakeClient.EnvironmentWakeError
   | EnvironmentLinks.EnvironmentLinkLookupPersistenceError
   | ManagedEndpointAllocations.ManagedEndpointAllocationPersistenceError;
 
 const ENVIRONMENT_MINT_REQUEST_TIMEOUT_MS = 10_000;
 const ENVIRONMENT_HEALTH_CLOCK_SKEW_MILLIS = 60 * 1_000;
-/**
- * Leaves the credential mint room inside the relay's 9 s request deadline. The wake goes on after
- * a connect stops waiting, and the client's next connect joins it.
- */
-const SANDBOX_WAKE_WAIT = Duration.seconds(6);
 
 export class EnvironmentConnector extends Context.Service<
   EnvironmentConnector,
@@ -156,10 +148,7 @@ export class EnvironmentConnector extends Context.Service<
     readonly status: (input: {
       readonly userId: string;
       readonly environmentId: string;
-    }) => Effect.Effect<
-      RelayEnvironmentStatusResponse,
-      Exclude<EnvironmentConnectorError, EnvironmentWakeClient.EnvironmentWakeError>
-    >;
+    }) => Effect.Effect<RelayEnvironmentStatusResponse, EnvironmentConnectorError>;
   }
 >()("t3code-relay/environments/EnvironmentConnector") {}
 
@@ -607,27 +596,11 @@ const make = Effect.gen(function* () {
         link,
         allocation,
       });
-      // Only an account's own sandbox sleeps, so other environments connect without a wake.
-      if (link.environmentId === sandboxEnvironmentIdForUser(input.userId)) {
-        const readiness = yield* sandboxWake.awaitReady(
-          {
-            userId: input.userId,
-            environmentId: link.environmentId,
-            httpBaseUrl: endpoint.httpBaseUrl,
-          },
-          SANDBOX_WAKE_WAIT,
-        );
-        yield* Effect.annotateCurrentSpan({ "relay.sandbox_wake.status": readiness.status });
-        if (readiness.status !== "ready") {
-          return yield* new EnvironmentWakeClient.EnvironmentWakeError({
-            environmentId: link.environmentId,
-            reason:
-              readiness.status === "failed" && readiness.reason === "wake_failed"
-                ? "wake_failed"
-                : "wake_timed_out",
-          });
-        }
-      }
+      yield* SandboxWake.beforeConnect(sandboxWake, {
+        userId: input.userId,
+        environmentId: link.environmentId,
+        httpBaseUrl: endpoint.httpBaseUrl,
+      });
       const now = yield* DateTime.now;
       const expiresAt = DateTime.add(now, { minutes: 2 });
       const nonce = yield* random.uuidV4().pipe(

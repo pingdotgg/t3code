@@ -4,6 +4,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   isRuntimeModeAbove,
   ServerSettings,
+  type ClientSettings,
   type ManagedPolicySetting,
   type RuntimeMode,
 } from "@t3tools/contracts";
@@ -105,7 +106,6 @@ export function validateManagedServerSettings(
 ):
   | {
       readonly _tag: "Valid";
-      readonly entries: Readonly<Record<string, ManagedPolicySetting>>;
       readonly defaults: ReadonlyArray<ValidatedManagedSettingEntry>;
       readonly locks: ReadonlyArray<ValidatedManagedSettingEntry>;
       readonly decoded: ServerSettings;
@@ -166,7 +166,6 @@ export function validateManagedServerSettings(
   if (all.length === 0) {
     return {
       _tag: "Valid",
-      entries: settings,
       defaults,
       locks,
       decoded: DEFAULT_SERVER_SETTINGS,
@@ -240,7 +239,6 @@ export function validateManagedServerSettings(
   }
   return {
     _tag: "Valid",
-    entries: settings,
     defaults,
     locks,
     decoded: decoded.value,
@@ -254,11 +252,9 @@ export function validateManagedServerSettings(
  */
 export function validateManagedClientSettings(
   settings: Readonly<Record<string, ManagedPolicySetting>>,
-):
-  | { readonly _tag: "Valid"; readonly entries: Readonly<Record<string, ManagedPolicySetting>> }
-  | { readonly _tag: "Invalid"; readonly reason: string } {
+): { readonly _tag: "Valid" } | { readonly _tag: "Invalid"; readonly reason: string } {
   const entries = Object.entries(settings);
-  if (entries.length === 0) return { _tag: "Valid", entries: {} };
+  if (entries.length === 0) return { _tag: "Valid" };
 
   const parsed: Array<{
     readonly path: string;
@@ -290,10 +286,13 @@ export function validateManagedClientSettings(
   if (Exit.isFailure(decoded)) {
     return { _tag: "Invalid", reason: "a managed client setting has a value of the wrong type" };
   }
-  const roundTrip = encodeClientSettingsSync(decoded.value);
-  const lost = parsed.find(
-    (entry) => !jsonValuesEqual(getNestedPath(roundTrip, entry.segments), entry.setting.value),
-  );
+  const firstLost = (candidates: typeof parsed, decodedSettings: ClientSettings) => {
+    const roundTrip = encodeClientSettingsSync(decodedSettings);
+    return candidates.find(
+      (entry) => !jsonValuesEqual(getNestedPath(roundTrip, entry.segments), entry.setting.value),
+    );
+  };
+  const lost = firstLost(parsed, decoded.value);
   if (lost !== undefined) {
     return {
       _tag: "Invalid",
@@ -302,40 +301,24 @@ export function validateManagedClientSettings(
   }
   const lockedByHead = new Map<string, Array<(typeof parsed)[number]>>();
   for (const entry of parsed) {
-    if (!entry.setting.locked) continue;
     const head = entry.segments[0];
-    if (head === undefined) continue;
-    const group = lockedByHead.get(head);
-    if (group === undefined) {
-      lockedByHead.set(head, [entry]);
-    } else {
-      group.push(entry);
-    }
+    if (!entry.setting.locked || head === undefined) continue;
+    lockedByHead.set(head, [...(lockedByHead.get(head) ?? []), entry]);
   }
   for (const [head, group] of lockedByHead) {
     if (!group.some((entry) => entry.segments.length > 1)) continue;
-    const lockedApplied = group.reduce<unknown>(
-      (tree, entry) => setNestedPath(tree, entry.segments, entry.setting.value),
-      builtIn,
+    const lockedDecoded = decodeClientSettingsExit(
+      group.reduce<unknown>(
+        (tree, entry) => setNestedPath(tree, entry.segments, entry.setting.value),
+        builtIn,
+      ),
     );
-    const lockedDecoded = decodeClientSettingsExit(lockedApplied);
-    if (Exit.isFailure(lockedDecoded)) {
-      return {
-        _tag: "Invalid",
-        reason: `"clientSettings.${head}" locks nested fields that depend on unlocked siblings; lock the required fields or "${head}" as a whole`,
-      };
-    }
-    const lockedRoundTrip = encodeClientSettingsSync(lockedDecoded.value);
-    const dropped = group.find(
-      (entry) =>
-        !jsonValuesEqual(getNestedPath(lockedRoundTrip, entry.segments), entry.setting.value),
-    );
-    if (dropped !== undefined) {
+    if (Exit.isFailure(lockedDecoded) || firstLost(group, lockedDecoded.value) !== undefined) {
       return {
         _tag: "Invalid",
         reason: `"clientSettings.${head}" locks nested fields that depend on unlocked siblings; lock the required fields or "${head}" as a whole`,
       };
     }
   }
-  return { _tag: "Valid", entries: settings };
+  return { _tag: "Valid" };
 }

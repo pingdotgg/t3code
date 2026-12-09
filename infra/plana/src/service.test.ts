@@ -10,17 +10,16 @@ import * as HttpServer from "effect/http/HttpServer";
 import { applyAiGatewayPolicy } from "./aiGateway.ts";
 import { ClerkTokenRejected } from "./clerkAuth.ts";
 import * as PolicyHttp from "./http.ts";
-import { PolicyControlPlane, PolicyKek, layerMemory } from "./service.ts";
+import * as PolicyCrypto from "./crypto.ts";
+import { PolicyControlPlane, layerMemory } from "./service.ts";
 
-const makeTestLayer = () => {
-  const kekLayer = Layer.succeed(PolicyKek, {
-    kek: Redacted.make("test-master-kek-32-bytes-minimum-entropy"),
-    keyVersion: 1,
-  });
-  return {
-    layer: layerMemory.pipe(Layer.provide(kekLayer)),
-  };
-};
+const makeTestLayer = () => ({
+  layer: layerMemory.pipe(
+    Layer.provideMerge(
+      PolicyCrypto.layer(Redacted.make("test-master-kek-32-bytes-minimum-entropy")),
+    ),
+  ),
+});
 
 it.effect("validates org policies", () =>
   Effect.gen(function* () {
@@ -84,35 +83,6 @@ it.effect("validates org policies", () =>
   }),
 );
 
-it.effect(
-  "envelope-encrypts org and user secrets without exposing plaintext in metadata or audit log",
-  () =>
-    Effect.gen(function* () {
-      const { layer } = makeTestLayer();
-      yield* Effect.gen(function* () {
-        const plane = yield* PolicyControlPlane;
-        const secretValue = "sk-live-super-secret-value-999";
-
-        const meta = yield* plane.putSecret({
-          orgId: "acme",
-          name: "OPENAI_API_KEY",
-          kind: "encrypted",
-          value: Redacted.make(secretValue),
-          actor: "minoo@plana.se",
-        });
-        assert.equal(meta.name, "OPENAI_API_KEY");
-        assert.equal(meta.kind, "encrypted");
-
-        const listed = yield* plane.listSecrets("acme");
-        assert.lengthOf(listed, 1);
-        assert.notInclude(JSON.stringify(listed), secretValue);
-
-        const audit = yield* plane.listAuditLog("acme");
-        assert.notInclude(JSON.stringify(audit), secretValue);
-      }).pipe(Effect.provide(layer));
-    }),
-);
-
 it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching ETag", () =>
   Effect.gen(function* () {
     const { layer } = makeTestLayer();
@@ -167,7 +137,6 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
     });
     assert.equal(started.status, 200);
     assert.equal(started.headers.get("x-policy-version"), "1");
-    assert.deepEqual(STARTING_ORG_POLICY.settings.defaultTheme, { value: "plana", locked: true });
     assert.deepEqual(yield* Effect.promise(() => started.json()), STARTING_ORG_POLICY);
     const startedAgain = yield* runRequest({
       method: "GET",

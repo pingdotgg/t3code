@@ -56,13 +56,18 @@ const opened = (
 
 const keep = (
   state: McpAppPagesState,
-  options: { environmentId?: EnvironmentId; hidden?: ReadonlyArray<string> } = {},
+  options: {
+    environmentId?: EnvironmentId;
+    hidden?: ReadonlyArray<string>;
+    pool?: ReadonlyArray<PooledPageFrame>;
+  } = {},
 ) =>
   keepAliveKeys({
     environmentId: options.environmentId ?? ALPHA,
     connection: CONNECTION,
     state,
     hidden: options.hidden ?? [],
+    pool: options.pool ?? [],
   });
 
 /** Opens each page in turn, the way navigating the sidebar does, and returns the pool. */
@@ -100,26 +105,34 @@ describe("framePool", () => {
     expect(tools(nextFramePool(pool, undefined, keep(ready("a", "b"), { hidden: ["a"] })))).toEqual(
       ["b.open"],
     );
-    const hiddenByServer = ready({ ...app("a"), hidden: true }, "b");
-    expect(tools(nextFramePool(pool, undefined, keep(hiddenByServer)))).toEqual(["b.open"]);
   });
 
-  it("keeps one frame per environment and drops the others when the environment changes", () => {
+  it("keeps this server's frames while its listing fails, and no other server's", () => {
+    const pool = visit(
+      [opened("a"), opened("b", { connection: '["executor",{"url":"https://other.test/mcp"}]' })],
+      ready("a", "b"),
+    );
+    const failed: McpAppPagesState = { _tag: "unreachable", server: "executor", detail: "down" };
+    expect(tools(nextFramePool(pool, undefined, keep(failed, { pool })))).toEqual(["a.open"]);
+    expect(nextFramePool(pool, undefined, keep(failed, { pool, hidden: ["a"] }))).toEqual([]);
+    const denied: McpAppPagesState = { _tag: "denied", server: "executor", detail: "signed out" };
+    expect(nextFramePool(pool, undefined, keep(denied, { pool }))).toEqual([]);
+  });
+
+  it("drops frames of another environment or of changed pages server settings", () => {
     const [alpha, beta] = [opened("a"), opened("a", { environmentId: BETA })];
     expect(poolKey(alpha)).not.toBe(poolKey(beta));
-    const pool = visit([alpha], ready("a"));
-    expect(nextFramePool(pool, beta, keep(ready("a"), { environmentId: BETA }))).toEqual([
+    const onBeta = keep(ready("a"), { environmentId: BETA });
+    expect(nextFramePool(visit([alpha], ready("a")), beta, onBeta)).toEqual([
       { ...beta, lastUsed: 2 },
     ]);
-  });
-
-  it("drops every frame when the pages server's settings change", () => {
     const pool = visit([opened("a"), opened("b")], ready("a", "b"));
     const elsewhere = keepAliveKeys({
       environmentId: ALPHA,
       connection: '["executor",{"url":"https://other.test/mcp"}]',
       state: ready("a", "b"),
       hidden: [],
+      pool,
     });
     expect(nextFramePool(pool, undefined, elsewhere)).toEqual([]);
   });

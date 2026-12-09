@@ -1,5 +1,6 @@
 import {
   isSettingsSectionVisible,
+  isUiSurfaceVisible,
   type KeybindingCommand,
   type ManagedPolicyUi,
   type ResolvedKeybindingsConfig,
@@ -16,10 +17,9 @@ export interface UiSurfaces {
 }
 
 export function resolveUiSurfaces(ui: ManagedPolicyUi | undefined): UiSurfaces {
-  const hidden = ui?.hidden ?? [];
   const hiddenRows = hiddenSettingRowIds(ui?.hiddenSettings ?? []);
   return {
-    visible: (surface) => !hidden.includes(surface),
+    visible: (surface) => isUiSurfaceVisible(ui, surface),
     settingsSectionVisible: (pathname) => isSettingsSectionVisible(ui, pathname),
     settingRowVisible: (rowId) => rowId === undefined || !hiddenRows.has(rowId),
   };
@@ -60,10 +60,9 @@ export function withoutHiddenKeybindings(
   keybindings: ResolvedKeybindingsConfig,
   ui: ManagedPolicyUi | undefined,
 ): ResolvedKeybindingsConfig {
-  const hidden = ui?.hidden ?? [];
-  if (hidden.length === 0) return keybindings;
+  if (!ui?.hidden?.length) return keybindings;
   return keybindings.filter((binding) => {
     const surface = keybindingCommandSurface(binding.command);
-    return surface === undefined || !hidden.includes(surface);
+    return surface === undefined || isUiSurfaceVisible(ui, surface);
   });
 }

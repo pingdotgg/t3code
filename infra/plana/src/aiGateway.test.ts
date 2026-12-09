@@ -5,7 +5,6 @@ import * as Exit from "effect/Exit";
 
 import {
   MANAGED_AI_GATEWAY_PROVIDERS,
-  aiGatewayIdForStage,
   aiGatewayProviderBaseUrl,
   applyAiGatewayPolicy,
   resolveEnabledAiGatewayProviders,
@@ -27,12 +26,6 @@ const gatewayContext = {
   gatewayToken: "cf-aig-run-token",
   orgId: "org_acme_1",
 };
-
-it("derives stage-scoped Cloudflare AI Gateway IDs", () => {
-  assert.equal(aiGatewayIdForStage("prod"), "plana");
-  assert.equal(aiGatewayIdForStage("dev"), "plana-dev");
-  assert.equal(aiGatewayIdForStage("Preview/EU 1"), "plana-preview-eu-1");
-});
 
 it("overlays Claude Code AI Gateway pins with org attribution and no x-api-key", () => {
   const effective = applyAiGatewayPolicy(baseDocument, gatewayContext);

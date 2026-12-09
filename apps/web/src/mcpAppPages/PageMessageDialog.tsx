@@ -36,7 +36,7 @@ const SCRATCH = "scratch";
 export function PageMessageDialog(props: {
   readonly environmentId: EnvironmentId;
   readonly appTitle: string;
-  readonly request: PageMessageRequest | null;
+  readonly request: PageMessageRequest;
 }) {
   const gt = useGT();
   const projects = sortScopedProjectsForSidebar(
@@ -58,12 +58,12 @@ export function PageMessageDialog(props: {
   const { request } = props;
   const answer = (target: PageMessageTarget | null) => {
     setPicked(null);
-    request?.answer(target);
+    request.answer(target);
   };
 
   return (
     <AlertDialog
-      open={request !== null}
+      open
       onOpenChange={(open) => {
         if (!open) answer(null);
       }}
@@ -72,7 +72,7 @@ export function PageMessageDialog(props: {
         <AlertDialogHeader>
           <AlertDialogTitle>{gt`Start a thread from ${{ app: props.appTitle }}?`}</AlertDialogTitle>
           <AlertDialogDescription>
-            <span className="line-clamp-6 whitespace-pre-line">{request?.text}</span>
+            <span className="line-clamp-6 whitespace-pre-line">{request.text}</span>
           </AlertDialogDescription>
         </AlertDialogHeader>
         <div className="px-6">

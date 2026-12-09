@@ -59,6 +59,7 @@ export const lockedClaudeEnvironment = (
 ): Readonly<Record<string, string>> | undefined => {
   const locked = Object.fromEntries(
     (instanceEnvironment ?? []).flatMap(({ name, locked }) => {
+      // mergeProviderInstanceEnvironment upper-cases names on Windows.
       const value = environment[name] ?? environment[name.toUpperCase()];
       return locked === true && value !== undefined ? [[name, value]] : [];
     }),

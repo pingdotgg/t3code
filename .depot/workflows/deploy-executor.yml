@@ -7,6 +7,8 @@ on:
     paths:
       - "infra/executor/**"
       - "patches/@alchemy.run__hetzner*"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
       - ".depot/workflows/deploy-executor.yml"
   workflow_dispatch:
     inputs:
@@ -26,6 +28,8 @@ concurrency:
 jobs:
   deploy_executor:
     name: Deploy Plana Executor (prod)
+    # A manual run from another branch would deploy that branch to production.
+    if: github.ref == 'refs/heads/main'
     runs-on: depot-ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -39,13 +43,27 @@ jobs:
       INFISICAL_IDENTITY_ID: ${{ vars.INFISICAL_IDENTITY_ID || secrets.INFISICAL_IDENTITY_ID }}
       ALCHEMY_TELEMETRY_DISABLED: "1"
     steps:
+      # Main's tip, not the pushed commit: a later push may not touch this workflow's paths.
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          ref: refs/heads/main
           sparse-checkout: |
             /*
             !/.repos/
           sparse-checkout-cone-mode: false
+
+      # `depot ci run` can apply local changes on top of the checkout: deploy only main's tip,
+      # unmodified.
+      - name: Check the tree is main's pushed tip
+        run: |
+          set -euo pipefail
+          head=$(git rev-parse HEAD)
+          main=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+          if [[ "$head" != "$main" || -n "$(git status --porcelain)" ]]; then
+            echo "The tree is not main's pushed tip $main; not deploying." >&2
+            exit 1
+          fi
 
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
@@ -56,25 +74,15 @@ jobs:
             args:
               - --filter=t3code-plana-executor...
 
+      # Alchemy can mint this itself, but the Infisical login failed on Depot until this step (5d13b870ba).
       - name: Mint Depot OIDC token for Infisical
         run: |
-          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
-            echo "ACTIONS_ID_TOKEN_REQUEST_URL is unset"
-            exit 1
-          fi
-          SEP="?"
-          [[ "$ACTIONS_ID_TOKEN_REQUEST_URL" == *"?"* ]] && SEP="&"
-          RESP=$(curl -sS -w "\n%{http_code}" -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "${ACTIONS_ID_TOKEN_REQUEST_URL}${SEP}audience=infisical")
-          HTTP_CODE=$(printf '%s' "$RESP" | tail -n1)
-          BODY=$(printf '%s' "$RESP" | sed '$d')
-          if [ "$HTTP_CODE" != "200" ]; then
-            echo "OIDC request failed with HTTP ${HTTP_CODE}: ${BODY}"
-            exit 1
-          fi
-          OIDC_TOKEN=$(printf '%s' "$BODY" | node -e 'const d = JSON.parse(require("fs").readFileSync(0,"utf8")); if (!d.value) process.exit(1); process.stdout.write(d.value);')
-          echo "::add-mask::${OIDC_TOKEN}"
-          echo "INFISICAL_OIDC_TOKEN=${OIDC_TOKEN}" >> "$GITHUB_ENV"
+          set -euo pipefail
+          sep="?"; [[ "$ACTIONS_ID_TOKEN_REQUEST_URL" == *"?"* ]] && sep="&"
+          token=$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}${sep}audience=${INFISICAL_OIDC_AUDIENCE}" | jq -er .value)
+          echo "::add-mask::$token"
+          echo "INFISICAL_OIDC_TOKEN=$token" >> "$GITHUB_ENV"
 
       - name: Deploy Plana Executor stack
-        run: vp run --filter t3code-plana-executor deploy --yes --no-input ${{ inputs.force && '--force' || '' }}
+        run: vp run --filter t3code-plana-executor deploy --stage prod --yes --no-input ${{ inputs.force && '--force' || '' }}

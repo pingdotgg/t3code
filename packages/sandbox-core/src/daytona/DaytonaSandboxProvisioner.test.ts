@@ -21,9 +21,9 @@ const BACKUP_KEY = Redacted.make("backup-key");
 type GetOrCreateInput = Parameters<Daytona.CreateSandboxClient["getOrCreate"]>[1];
 
 /**
- * One Daytona project. A restart passes through `stopped`, where starting fails with Daytona's
- * 409; `getOrCreate` waits it out. The fake `t3 connect --grant` refuses while the server starts;
- * a `starting` server serves once something waits.
+ * One Daytona project. A restart passes through `stopped` and comes back to `running` by itself.
+ * The fake `t3 connect --grant` refuses while the server starts; a `starting` server serves once
+ * something waits.
  */
 const makeDaytona = () => {
   const state = {
@@ -31,6 +31,7 @@ const makeDaytona = () => {
     server: "serving" as "starting" | "serving" | "never",
     getOrCreates: [] as Array<{ name: string; input: GetOrCreateInput }>,
     restarts: 0,
+    waitedRunning: [] as Array<string>,
     linkFails: false,
     execs: [] as Array<ReadonlyArray<string>>,
     // Daytona v2 names aren't unique: two sandboxes can carry one name label.
@@ -46,8 +47,6 @@ const makeDaytona = () => {
   };
   const ok = (stdout = "") => ({ exitCode: 0, stdout, stderr: "", result: stdout });
   const failed = (stderr: string) => ({ exitCode: 1, stdout: "", stderr, result: stderr });
-  const conflict = () =>
-    Effect.fail({ _tag: "Conflict", message: "sandbox is assigned, not startable" });
   const sandbox = {
     sandboxId: "sbx_acme_1",
     restartSandbox: () =>
@@ -56,8 +55,6 @@ const makeDaytona = () => {
         state.status = "stopped";
         return { id: "sbx_acme_1", status: "stopping" };
       }),
-    startSandbox: conflict,
-    resumeSandbox: conflict,
     waitUntilReady: (_check: unknown, options: { readonly timeout: Duration.Duration }) => {
       if (state.server === "never") {
         return Effect.fail(
@@ -83,6 +80,12 @@ const makeDaytona = () => {
     getOrCreate: (name: string, input: GetOrCreateInput) =>
       Effect.sync(() => {
         state.getOrCreates.push({ name, input });
+        state.status = "running";
+        return sandbox;
+      }),
+    waitUntilRunning: (sandboxId: string) =>
+      Effect.sync(() => {
+        state.waitedRunning.push(sandboxId);
         state.status = "running";
         return sandbox;
       }),
@@ -146,7 +149,6 @@ describe("DaytonaSandboxProvisioner", () => {
             T3CODE_ENVIRONMENT_ID: ENVIRONMENT_ID,
             T3CODE_RELAY_URL: "https://relay.example.com",
             T3CODE_POLICY_URL: "https://policy.example.com/v1/orgs/org_acme/policy",
-            PLANA_ORG_ID: "org_acme",
             PLANA_BACKUP_CREDENTIALS_URL: "https://backup.example.com",
           },
         },
@@ -162,8 +164,8 @@ describe("DaytonaSandboxProvisioner", () => {
       const result = yield* Effect.result(restart);
       expect(Result.isSuccess(result)).toBe(true);
       expect(state.restarts).toBe(1);
-      expect(state.status).toBe("running");
-      expect(state.getOrCreates.map((call) => call.name)).toEqual([ENVIRONMENT_ID, ENVIRONMENT_ID]);
+      expect(state.getOrCreates.map((call) => call.name)).toEqual([ENVIRONMENT_ID]);
+      expect(state.waitedRunning).toEqual(["sbx_acme_1"]);
     }).pipe(Effect.provide(layer));
   });
 
@@ -234,9 +236,9 @@ describe("DaytonaSandboxProvisioner", () => {
     return Effect.gen(function* () {
       const result = yield* Effect.result(link);
       expect(Result.isFailure(result) && result.failure).toMatchObject({
-        _tag: "SandboxServerNotReady",
+        _tag: "DaytonaLinkError",
         sandboxId: "sbx_acme_1",
-        timeout: "20s",
+        detail: "its server did not answer within 20s",
       });
       expect(state.execs).toEqual([]);
     }).pipe(Effect.provide(layer));
@@ -249,7 +251,8 @@ describe("DaytonaSandboxProvisioner", () => {
       const result = yield* Effect.result(link);
       expect(Result.isFailure(result) && result.failure).toMatchObject({
         _tag: "DaytonaLinkError",
-        detail: "t3 connect --grant exited with code 1: T3 Connect refused the link (HTTP 400).",
+        detail: "t3 connect --grant exited with code 1",
+        cause: "T3 Connect refused the link (HTTP 400).",
       });
     }).pipe(Effect.provide(layer));
   });

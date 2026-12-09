@@ -1,83 +1,23 @@
 import type * as Daytona from "@alchemy.run/daytona";
 import type { EnvironmentId } from "@t3tools/contracts";
 
-export const SANDBOX_LOOPBACK_HOST = "127.0.0.1";
-export const SANDBOX_DEFAULT_PORT = 3773;
+const SANDBOX_LOOPBACK_HOST = "127.0.0.1";
+const SANDBOX_PORT = 3773;
 export const SANDBOX_LOCAL_STATE_ROOT = "/var/lib/t3";
 export const SANDBOX_CLOUDFLARED_PATH = "/usr/local/bin/cloudflared";
 // Daytona bills by the region asked for, and `earth` (anywhere) is its cheapest.
-export const SANDBOX_REGION = "earth";
+const SANDBOX_REGION = "earth";
 // Daytona refuses `earth` for an image as too broad, so the image names one region under it.
 export const SANDBOX_IMAGE_REGION = "us-east-ash-1";
-/**
- * The relay account that may wake the sandbox. An environment id is self-asserted when an
- * account links an environment, so the id alone does not prove who owns the sandbox.
- */
 
-export interface SandboxContainerEnvInput {
-  readonly environmentId: EnvironmentId;
-  readonly orgId: string;
-  readonly relayUrl: string;
-  readonly port?: number;
-  readonly localStateRoot?: string;
-  readonly cloudflaredPath?: string;
-  /** Where `start-t3` gets the R2 credentials, bucket and prefix of this account's backups. */
-  readonly backup?: { readonly credentialsUrl: string; readonly token: string };
-  readonly extraEnv?: Readonly<Record<string, string>>;
-}
-
-export interface PlanaSandboxInput extends SandboxContainerEnvInput {
-  /** The relay account id of the sandbox's user. Only this account's connects wake it. */
-  readonly ownerUserId: string;
-}
-
-/**
- * Derives the per-sandbox state directory on local persistent sandbox disk
- * (`<baseDir>/userdata/statev2.sqlite`). The image's `start-t3` backs it up to R2.
- */
-export function sandboxStateBaseDir(
-  environmentId: EnvironmentId,
-  localStateRoot = SANDBOX_LOCAL_STATE_ROOT,
-): string {
-  const normalizedRoot = localStateRoot.replace(/\/+$/u, "");
-  return `${normalizedRoot}/${environmentId}`;
-}
-
-/**
- * Container environment for a Plana sandbox.
- * `t3` generates its own environment signing key inside the sandbox and links with the grant
- * the wake Worker passes to `t3 connect --grant`, so no tunnel, relay or account credentials are
- * pre-seeded.
- */
-export function buildSandboxContainerEnv(
-  input: SandboxContainerEnvInput,
-): Readonly<Record<string, string>> {
-  const localStateRoot = input.localStateRoot ?? SANDBOX_LOCAL_STATE_ROOT;
-  const port = input.port ?? SANDBOX_DEFAULT_PORT;
-  return {
-    ...input.extraEnv,
-    T3CODE_HOST: SANDBOX_LOOPBACK_HOST,
-    T3CODE_PORT: String(port),
-    T3CODE_HOME: sandboxStateBaseDir(input.environmentId, localStateRoot),
-    T3CODE_NO_BROWSER: "true",
-    T3CODE_RELAY_URL: input.relayUrl,
-    T3CODE_CLOUDFLARED_PATH: input.cloudflaredPath ?? SANDBOX_CLOUDFLARED_PATH,
-    T3CODE_ENVIRONMENT_ID: input.environmentId,
-    PLANA_ORG_ID: input.orgId,
-    ...(input.backup === undefined
-      ? {}
-      : {
-          PLANA_BACKUP_CREDENTIALS_URL: input.backup.credentialsUrl,
-          PLANA_BACKUP_TOKEN: input.backup.token,
-        }),
-  };
-}
+/** `T3CODE_HOME` on the sandbox's persistent disk; the image's `start-t3` backs up its `userdata/` to R2. */
+const sandboxHome = (environmentId: EnvironmentId) =>
+  `${SANDBOX_LOCAL_STATE_ROOT}/${environmentId}`;
 
 /** `t3 connect --grant`: links the sandbox's running server with a relay-issued grant. */
 export function buildT3ConnectGrantArgv(input: {
   readonly environmentId: EnvironmentId;
   readonly linkGrant: string;
-  readonly localStateRoot?: string;
 }): readonly [string, ...Array<string>] {
   return [
     "t3",
@@ -86,7 +26,7 @@ export function buildT3ConnectGrantArgv(input: {
     input.linkGrant,
     "--json",
     "--base-dir",
-    sandboxStateBaseDir(input.environmentId, input.localStateRoot),
+    sandboxHome(input.environmentId),
   ];
 }
 
@@ -97,27 +37,32 @@ export function buildT3ConnectGrantArgv(input: {
  */
 export function buildServerAnswersProbeArgv(input: {
   readonly environmentId: EnvironmentId;
-  readonly port?: number;
 }): readonly [string, ...Array<string>] {
-  const port = input.port ?? SANDBOX_DEFAULT_PORT;
   return [
     "sh",
     "-c",
     'curl -fsS "$1" | jq -e --arg id "$2" \'.environmentId == $id\' > /dev/null',
     "sh",
-    `http://${SANDBOX_LOOPBACK_HOST}:${port}/.well-known/t3/environment`,
+    `http://${SANDBOX_LOOPBACK_HOST}:${SANDBOX_PORT}/.well-known/t3/environment`,
     input.environmentId,
   ];
 }
 
 /**
- * What `getOrCreate` creates an account's sandbox from, under the name `environmentId`. Every
- * caller for one account must build the same input, since it is part of the create's
- * idempotency key: nothing per request belongs in it.
+ * What `getOrCreate` creates an account's sandbox from. It is part of the create's idempotency
+ * key, so every caller for one account must build the same input: nothing per request belongs
+ * in it. `extraEnv` joins the env; the keys set here win over it.
  */
-export function planaSandboxInput(
-  input: PlanaSandboxInput,
-): Omit<Daytona.CreateSandboxInput, "name" | "wait" | "idempotencyKey"> {
+export function planaSandboxInput(input: {
+  readonly environmentId: EnvironmentId;
+  /** The relay account id of the sandbox's user. Only this account's connects wake it. */
+  readonly ownerUserId: string;
+  readonly orgId: string;
+  readonly relayUrl: string;
+  /** Where `start-t3` gets the R2 credentials, bucket and prefix of this account's backups. */
+  readonly backup?: { readonly credentialsUrl: string; readonly token: string };
+  readonly extraEnv?: Readonly<Record<string, string>>;
+}): Omit<Daytona.CreateSandboxInput, "name" | "wait" | "idempotencyKey"> {
   return {
     regionId: SANDBOX_REGION,
     persistent: true,
@@ -128,7 +73,22 @@ export function planaSandboxInput(
       onTimeout: "pause",
       wakeOnRequest: false,
     },
-    env: { ...buildSandboxContainerEnv(input) },
+    env: {
+      ...input.extraEnv,
+      T3CODE_HOST: SANDBOX_LOOPBACK_HOST,
+      T3CODE_PORT: String(SANDBOX_PORT),
+      T3CODE_HOME: sandboxHome(input.environmentId),
+      T3CODE_NO_BROWSER: "true",
+      T3CODE_RELAY_URL: input.relayUrl,
+      T3CODE_CLOUDFLARED_PATH: SANDBOX_CLOUDFLARED_PATH,
+      T3CODE_ENVIRONMENT_ID: input.environmentId,
+      ...(input.backup === undefined
+        ? {}
+        : {
+            PLANA_BACKUP_CREDENTIALS_URL: input.backup.credentialsUrl,
+            PLANA_BACKUP_TOKEN: input.backup.token,
+          }),
+    },
     labels: {
       "plana.org_id": input.orgId,
       "t3.environment_id": input.environmentId,

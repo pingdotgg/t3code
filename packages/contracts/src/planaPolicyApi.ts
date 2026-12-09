@@ -1,4 +1,3 @@
-import { ManagedPolicyDocument, SecretReference } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as HttpApi from "effect/http-api/HttpApi";
@@ -7,6 +6,12 @@ import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
 import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 import * as HttpApiSecurity from "effect/http-api/HttpApiSecurity";
+
+import { ManagedPolicyDocument } from "./managedPolicy.ts";
+import { SecretReference } from "./secretReference.ts";
+
+/** Clerk's built-in organization admin role key. */
+export const CLERK_ORG_ADMIN_ROLE = "org:admin";
 
 export class PolicyBadRequest extends Schema.Error<PolicyBadRequest>("PolicyBadRequest")(
   { error: Schema.String },
@@ -34,12 +39,12 @@ export class PolicyInternalError extends Schema.Error<PolicyInternalError>("Poli
 
 /** The audit label for the authenticated caller: its token identity plus any `x-actor` hint. */
 export class PolicyActor extends Context.Service<PolicyActor, string>()(
-  "t3code-plana-policy/api/PolicyActor",
+  "@t3tools/contracts/planaPolicyApi/PolicyActor",
 ) {}
 
 /** Whether the authenticated caller holds read-only (sandbox) or org-admin access. */
 export class PolicyAccessLevel extends Context.Service<PolicyAccessLevel, "read" | "admin">()(
-  "t3code-plana-policy/api/PolicyAccessLevel",
+  "@t3tools/contracts/planaPolicyApi/PolicyAccessLevel",
 ) {}
 
 const orgAccess = {
@@ -68,6 +73,41 @@ export class PolicyRequestErrors extends HttpApiMiddleware.Service<PolicyRequest
 /** The `getPolicy` path for an org, the path its sandboxes poll through `T3CODE_POLICY_URL`. */
 export const orgPolicyPath = (orgId: string) => `/v1/orgs/${encodeURIComponent(orgId)}/policy`;
 
+const StoredOrgPolicy = Schema.Struct({
+  orgId: Schema.String,
+  version: Schema.Number,
+  etag: Schema.String,
+  document: ManagedPolicyDocument,
+  updatedBy: Schema.String,
+  updatedAt: Schema.String,
+});
+export type StoredOrgPolicy = typeof StoredOrgPolicy.Type;
+
+const SecretMetadata = Schema.Struct({
+  id: Schema.String,
+  orgId: Schema.String,
+  name: Schema.String,
+  kind: Schema.Literals(["encrypted", "reference"]),
+  providerRef: Schema.NullOr(SecretReference),
+  keyVersion: Schema.Number,
+  updatedBy: Schema.String,
+  updatedAt: Schema.String,
+});
+export type SecretMetadata = typeof SecretMetadata.Type;
+
+// Plain strings: rows written before user scopes were dropped may carry other values.
+const AuditLogEntry = Schema.Struct({
+  id: Schema.String,
+  orgId: Schema.String,
+  scope: Schema.String,
+  action: Schema.String,
+  key: Schema.String,
+  actor: Schema.String,
+  summary: Schema.String,
+  createdAt: Schema.String,
+});
+export type AuditLogEntry = typeof AuditLogEntry.Type;
+
 const OrgParams = { orgId: Schema.String };
 const serviceErrors = [PolicyBadRequest, PolicyPreconditionFailed, PolicyInternalError];
 
@@ -77,7 +117,7 @@ export const PutSecretPayload = Schema.Union([
   Schema.Struct({
     name: Schema.String,
     kind: Schema.Literal("encrypted"),
-    value: Schema.String.check(Schema.isMinLength(1)),
+    value: Schema.RedactedFromValue(Schema.String.check(Schema.isMinLength(1))),
   }),
   Schema.Struct({
     name: Schema.String,
@@ -85,6 +125,7 @@ export const PutSecretPayload = Schema.Union([
     providerRef: SecretReference,
   }),
 ]);
+export type PutSecretPayload = typeof PutSecretPayload.Type;
 
 const HealthGroup = HttpApiGroup.make("health").add(
   HttpApiEndpoint.get("health", "/health", { success: Schema.Struct({ ok: Schema.Boolean }) }),
@@ -112,18 +153,18 @@ const OrgsGroup = HttpApiGroup.make("orgs")
         "if-none-match": Schema.optional(Schema.String),
       },
       payload: Schema.Json,
-      success: HttpApiSchema.WithHeaders(Schema.Unknown, PolicyVersionHeaders),
+      success: HttpApiSchema.WithHeaders(StoredOrgPolicy, PolicyVersionHeaders),
       error: serviceErrors,
     }).middleware(PolicyAdminAccess),
     HttpApiEndpoint.get("listSecrets", "/v1/orgs/:orgId/secrets", {
       params: OrgParams,
-      success: Schema.Struct({ secrets: Schema.Array(Schema.Unknown) }),
+      success: Schema.Struct({ secrets: Schema.Array(SecretMetadata) }),
       error: serviceErrors,
     }).middleware(PolicyAdminAccess),
     HttpApiEndpoint.put("putSecret", "/v1/orgs/:orgId/secrets", {
       params: OrgParams,
       payload: PutSecretPayload,
-      success: Schema.Struct({ secret: Schema.Unknown }),
+      success: Schema.Struct({ secret: SecretMetadata }),
       error: serviceErrors,
     })
       .annotate(HttpApi.PayloadParseOptions, { onExcessProperty: "error" })
@@ -137,7 +178,7 @@ const OrgsGroup = HttpApiGroup.make("orgs")
     HttpApiEndpoint.get("listAuditLog", "/v1/orgs/:orgId/audit", {
       params: OrgParams,
       query: { limit: Schema.optional(Schema.String) },
-      success: Schema.Struct({ entries: Schema.Array(Schema.Unknown) }),
+      success: Schema.Struct({ entries: Schema.Array(AuditLogEntry) }),
       error: serviceErrors,
     }).middleware(PolicyAdminAccess),
   )

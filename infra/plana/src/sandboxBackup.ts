@@ -1,19 +1,24 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { verifySandboxBackupToken } from "@t3tools/sandbox-core/bootstrap/sandboxBackup";
 import * as Alchemy from "alchemy";
+import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Hex from "effect/encoding/Hex";
+import * as Option from "effect/Option";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
-/** Every account's sandbox backups, each under its own `<environmentId>/` prefix. */
+/**
+ * Every account's sandbox backups, each under its own `<environmentId>/` prefix. A teardown must
+ * never take it. The policy sits here because the Worker's init registers the bucket first.
+ */
 export const PlanaSandboxBackups = Cloudflare.R2.Bucket("PlanaSandboxBackups", {
   jurisdiction: "eu",
-});
+}).pipe(RemovalPolicy.retain());
 
 const CREDENTIALS_TTL_SECONDS = 3600;
 
@@ -82,12 +87,16 @@ export const layer = SandboxBackupApi.make(
     const parent = yield* Cloudflare.R2.S3Credentials(PlanaSandboxBackups, {
       access: "read-write",
     });
-    const tokenKey = yield* Config.Redacted("PLANA_SANDBOX_BACKUP_KEY");
+    // Optional like in sandboxWake.ts, so the stack deploys without backups configured.
+    const tokenKey = yield* Config.option(Config.Redacted("PLANA_SANDBOX_BACKUP_KEY"));
     return {
       fetch: Effect.gen(function* () {
+        if (Option.isNone(tokenKey)) {
+          return HttpServerResponse.text("backups are not configured", { status: 503 });
+        }
         const request = yield* HttpServerRequest;
         const environmentId = yield* verifySandboxBackupToken(
-          tokenKey,
+          tokenKey.value,
           request.headers.authorization ?? "",
         );
         if (environmentId === undefined) {

@@ -1714,13 +1714,16 @@ const make = Effect.gen(function* () {
     // Edits made once `start` returns must reach a registered watch.
     yield* Deferred.await(linkTargetReady);
 
-    // Watch live managed-policy updates and re-apply effective server settings when policy shifts.
-    yield* managedPolicyService.watch.pipe(Effect.provideService(Scope.Scope, watcherScope));
-    yield* managedPolicyService.changes.pipe(
+    // Subscribe before the watch starts, so the first reload cannot slip past.
+    const policyChanges = yield* managedPolicyService.subscribeChanges.pipe(
+      Effect.provideService(Scope.Scope, watcherScope),
+    );
+    yield* policyChanges.pipe(
       Stream.runForEach(() => revalidateAndEmitSafely),
       Effect.ignoreCause({ log: true }),
       Effect.forkIn(watcherScope),
     );
+    yield* managedPolicyService.watch.pipe(Effect.provideService(Scope.Scope, watcherScope));
   });
 
   const start = Effect.gen(function* () {
@@ -1747,11 +1750,9 @@ const make = Effect.gen(function* () {
     get managedPolicy() {
       return managedPolicyService.summary;
     },
-    get subscribeManagedPolicyChanges() {
-      return managedPolicyService.subscribeChanges.pipe(
-        Effect.map((stream) => stream.pipe(Stream.map((snapshot) => snapshot.summary))),
-      );
-    },
+    subscribeManagedPolicyChanges: managedPolicyService.subscribeChanges.pipe(
+      Effect.map((stream) => stream.pipe(Stream.map((snapshot) => snapshot.summary))),
+    ),
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,

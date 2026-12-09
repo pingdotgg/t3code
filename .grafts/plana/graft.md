@@ -109,11 +109,15 @@ directory with `vp test run <file>`.
   forwards `http(s)` and `ui://` links, and hands a running app a replacement call (input
   first) without reloading it. App page requests resolve only the app's own page tools. Page
   headers strip raw tool name prefixes for sidebar rows and humanize raw tool identifiers.
-  `packages/client-runtime/src/mcpApps/host.test.ts`,
-  `apps/server/src/mcpApps/McpAppRequests.test.ts`, `apps/server/src/mcpApps/McpAppPages.test.ts`,
+  `packages/client-runtime/src/mcpApps/host.test.ts` ("forwards ui:// links only to openAppLink",
+  "hands a running app a replacement call, input first"),
+  `apps/server/src/mcpApps/McpAppRequests.test.ts` ("page target"),
+  `apps/server/src/mcpApps/McpAppPages.test.ts` ("lists pages, sidebar pages and list_items rows",
+  "opens a page into a content-addressed document"),
   `apps/web/src/mcpAppPages/framePool.test.ts` ("strips raw tool name prefixes from row headings
   and humanizes raw tool names"),
-  `apps/web/src/components/chat/McpAppFrame.browser.test.tsx`,
+  `apps/web/src/components/chat/McpAppFrame.browser.test.tsx` ("hands its running app a new
+  row's call without reloading"),
   `packages/contracts/src/settings.test.ts` ("app pages settings").
 - **The relay wakes a user's sandbox.** Only the account's own sandbox environment
   (`sandboxEnvironmentIdForUser`) is woken; other environments connect as upstream's do. One
@@ -156,8 +160,9 @@ directory with `vp test run <file>`.
   environments only, and maps ensure errors"),
   `packages/sandbox-core/src/daytona/DaytonaSandboxProvisioner.test.ts` ("restarts the idle
   clock of the account's running sandbox, waking none"),
-  `packages/sandbox-core/src/wake/SandboxWakeWorker.test.ts`,
-  `apps/server/src/background/KeepAwake.test.ts`.
+  `packages/sandbox-core/src/wake/SandboxWakeWorker.test.ts`. The server half in
+  `apps/server/src/background/KeepAwake.ts` (the relay ask, only when `T3CODE_ENVIRONMENT_ID` is
+  set) has no test, so check after a sync that it still runs.
 - **A new account's sandbox is made and linked before its first launch.** Where the relay runs
   sandboxes, Clerk's `user.created` webhook queues an ensure that a queue consumer runs, with
   retries and a dead-letter queue. Without a wake stack, `user.created` stays a no-op as
@@ -173,8 +178,8 @@ directory with `vp test run <file>`.
   approves. The linker refuses a grant for any other environment, and the bearer-free route
   refuses any challenge without that claim. `infra/relay/src/environments/EnvironmentLinker.test.ts`
   ("links with a grant only the environment the grant names"),
-  `infra/relay/src/auth/RelayTokens.test.ts` ("verifies a link grant for its environment and no
-  ordinary challenge as one"), `infra/relay/src/http/Api.test.ts` ("links the account the grant
+  `infra/relay/src/auth/RelayTokens.test.ts` ("carries a link grant's environment through
+  challenge verification"), `infra/relay/src/http/Api.test.ts` ("links the account the grant
   names, with no bearer", "refuses a challenge that is no grant before linking anything",
   "ensures the bearer's own sandbox and links it with a grant for its environment"),
   `packages/sandbox-core/src/daytona/DaytonaSandboxProvisioner.test.ts` ("links with t3
@@ -269,8 +274,8 @@ After resolving a sync, also run `vp run check:changed` from the repo root.
   where each manageable row gets Default and Lock controls.
 - **Translations.** Each locale catalog in `apps/web/src/i18n/translations` carries the fork's
   strings next to upstream's.
-- **Glossary.** The `## Plana` section at the end of upstream's shared glossary
-  (`docs/internals/00_glossary.md`) defines Plana's domain terms using upstream's vocabulary.
+- **Terms.** Plana's domain terms are in the Terms section of
+  `docs/operations/06_plana-clerk.md`. Upstream's glossary stays unchanged.
 
 ## Anchors
 
@@ -278,6 +283,12 @@ The variant is the whole fork: the diff from upstream at `verified` to this chec
 (`@worktree` against `@verified`). Every hunk of that diff is an anchor. There are about 1,280,
 in about 250 files. Most are in `apps/web`, then `apps/server`, `infra/relay` and
 `packages/client-runtime`. Files that exist only in the fork can't miss.
+
+Some fork lists match upstream ids as plain strings: `COMMAND_PALETTE_SURFACES` in
+`apps/web/src/components/CommandPalette.logic.ts` and `KEYBINDING_SURFACE_PREFIXES` in
+`apps/web/src/uiSurfaces.logic.ts`. Upstream's ids are untyped strings, so a rename upstream
+doesn't fail typecheck, and the row or shortcut shows again while its surface is hidden. After a
+sync, check that those ids still exist.
 
 Expect misses in shared lists that both sides append to. The translation catalogs are the
 usual case, because both sides add keys in the same place. Resolve them by keeping both sides'

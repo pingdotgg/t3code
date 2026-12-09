@@ -39,12 +39,8 @@ export interface FakeExecutorRequest {
 
 export interface FakeExecutorOptions {
   readonly apps: ReadonlyArray<FakeExecutorApp>;
-  /** Tools per `tools/list` page. */
-  readonly pageSize?: number;
   /** Every request gets this status and an empty body, as a server refusing the token. */
   readonly status?: number;
-  /** Answer every request as `text/event-stream`: a priming event, a notification, CRLF, split chunks. */
-  readonly stream?: boolean;
 }
 
 export const pageUri = (slug: string, uri: string) => `ui://${slug}/${encodeURIComponent(uri)}`;
@@ -74,29 +70,6 @@ const declaredTools = (apps: ReadonlyArray<FakeExecutorApp>) =>
     })),
   );
 
-/** SSE that a strict parser must reassemble: priming, an unrelated notification, CRLF, multi-line data. */
-const eventStream = (message: unknown) => {
-  const json = JSON.stringify(message, null, 1);
-  const data = json
-    .split("\n")
-    .map((line) => `data: ${line}`)
-    .join("\r\n");
-  const text = [
-    "id: 0\r\ndata: \r\n\r\n",
-    `event: message\r\ndata: ${JSON.stringify({ jsonrpc: "2.0", method: "notifications/message", params: { level: "info", data: "working" } })}\r\n\r\n`,
-    `event: message\r\nid: 1\r\n${data}\r\n\r\n`,
-  ].join("");
-  const bytes = new TextEncoder().encode(text);
-  return new ReadableStream<Uint8Array>({
-    start(controller) {
-      for (let offset = 0; offset < bytes.length; offset += 7) {
-        controller.enqueue(bytes.slice(offset, offset + 7));
-      }
-      controller.close();
-    },
-  });
-};
-
 /** An Executor MCP server reached in memory as an `HttpClient`, with a log of what it was asked. */
 export const makeFakeExecutor = (options: FakeExecutorOptions) => {
   const requests: Array<FakeExecutorRequest> = [];
@@ -118,17 +91,8 @@ export const makeFakeExecutor = (options: FakeExecutorOptions) => {
             serverInfo: { name: "executor", version: "1" },
           },
         };
-      case "tools/list": {
-        const size = options.pageSize ?? tools.length;
-        const start = typeof params.cursor === "string" ? Number(params.cursor) : 0;
-        const next = start + size;
-        return {
-          result: {
-            tools: tools.slice(start, next).map(({ tool }) => tool),
-            ...(next < tools.length ? { nextCursor: String(next) } : {}),
-          },
-        };
-      }
+      case "tools/list":
+        return { result: { tools: tools.map(({ tool }) => tool) } };
       case "tools/call": {
         const found = tools.find(({ tool }) => tool.name === params.name);
         if (found === undefined) {
@@ -144,13 +108,10 @@ export const makeFakeExecutor = (options: FakeExecutorOptions) => {
         };
       }
       case "resources/read": {
-        const app = apps.find((candidate) =>
-          Object.keys(candidate.pages).some((uri) => pageUri(candidate.slug, uri) === params.uri),
-        );
-        const own = Object.keys(app?.pages ?? {}).find(
-          (uri) => pageUri(app!.slug, uri) === params.uri,
-        );
-        if (app === undefined || own === undefined) {
+        const html = apps
+          .flatMap((app) => Object.entries(app.pages).map(([uri, page]) => ({ app, uri, page })))
+          .find(({ app, uri }) => pageUri(app.slug, uri) === params.uri)?.page;
+        if (html === undefined) {
           return { error: { code: -32603, message: `Resource '${String(params.uri)}' not found` } };
         }
         return {
@@ -159,7 +120,7 @@ export const makeFakeExecutor = (options: FakeExecutorOptions) => {
               {
                 uri: params.uri,
                 mimeType: MCP_APP_MIME_TYPE,
-                text: app.pages[own],
+                text: html,
                 _meta: {
                   ui: { prefersBorder: true, csp: { connectDomains: [], resourceDomains: [] } },
                 },
@@ -198,16 +159,10 @@ export const makeFakeExecutor = (options: FakeExecutorOptions) => {
       sessions.add(assigned);
       responseHeaders["mcp-session-id"] = assigned;
     }
-    const answered = {
-      jsonrpc: "2.0",
-      id: message.id,
-      ...reply(message.method, message.params ?? {}),
-    };
-    return options.stream === true
-      ? new Response(eventStream(answered), {
-          headers: { ...responseHeaders, "content-type": "text/event-stream" },
-        })
-      : Response.json(answered, { headers: responseHeaders });
+    return Response.json(
+      { jsonrpc: "2.0", id: message.id, ...reply(message.method, message.params ?? {}) },
+      { headers: responseHeaders },
+    );
   };
 
   const client = HttpClient.make((request) => {

@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -154,6 +155,9 @@ export const layer = Layer.effectDiscard(
         Effect.orElseSucceed(() => false),
       ));
     const command = inhibitorCommand(platform, process.pid, isWsl, yield* HostProcess.Environment);
+    // Only a provisioned sandbox pauses when idle; its provisioner names its environment id.
+    const provisioned = Option.isSome(yield* ServerEnvironment.readProvisionedEnvironmentId);
+    if (command === undefined && !provisioned) return;
     const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
     const secrets = yield* ServerSecretStore.ServerSecretStore;
     const settings = yield* Settings.ServerSettingsService;
@@ -270,10 +274,12 @@ export const layer = Layer.effectDiscard(
         Effect.logWarning("keep-awake could not reach T3 Connect", { cause }),
       ),
     );
-    const holdRelay = keepRelayAwake.pipe(
-      Effect.repeat(Schedule.spaced(RELAY_KEEP_AWAKE_INTERVAL)),
-      Effect.asVoid,
-    );
+    const holdRelay = provisioned
+      ? keepRelayAwake.pipe(
+          Effect.repeat(Schedule.spaced(RELAY_KEEP_AWAKE_INTERVAL)),
+          Effect.asVoid,
+        )
+      : Effect.void;
     const hold = Effect.all([holdInhibitor, holdRelay], {
       concurrency: "unbounded",
       discard: true,

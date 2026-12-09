@@ -5,10 +5,12 @@ import { useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 
 import type { McpAppFrameHandlers } from "../components/chat/McpAppFrame";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useScratchProject } from "../hooks/useScratchProject";
 import type { PageMessageTarget } from "./PageMessageDialog";
 import { resolveMcpAppPageLink } from "./pageLinks";
+import { mcpAppPages } from "./state";
 
 // The server's cap on what a thread app tells the agent.
 const MODEL_CONTEXT_MAX_BYTES = 16 * 1024;
@@ -43,12 +45,16 @@ export function usePageHandlers(input: {
   const { openScratchProject } = useScratchProject();
   const heldContext = useRef<string | null>(null);
   const [messageRequest, setMessageRequest] = useState<PageMessageRequest | null>(null);
+  // Two messages can arrive before a render shows the first one's dialog.
+  const messageWaiting = useRef(false);
 
   const chooseTarget = (text: string) =>
     new Promise<PageMessageTarget | null>((resolve) => {
+      messageWaiting.current = true;
       setMessageRequest({
         text,
         answer: (target) => {
+          messageWaiting.current = false;
           setMessageRequest(null);
           resolve(target);
         },
@@ -57,7 +63,7 @@ export function usePageHandlers(input: {
 
   const handlers: McpAppFrameHandlers = {
     sendMessage: async (text, stillCurrent) => {
-      if (messageRequest !== null) {
+      if (messageWaiting.current) {
         throw new McpAppHostRefusal({ message: "Another message is waiting for approval." });
       }
       const target = await chooseTarget(text);
@@ -75,8 +81,11 @@ export function usePageHandlers(input: {
     updateModelContext: async (context) => {
       const texts: Array<string> = [];
       for (const block of context.content ?? []) {
-        const text = (block as { readonly type?: unknown; readonly text?: unknown }).text;
-        if ((block as { readonly type?: unknown }).type !== "text" || typeof text !== "string") {
+        const { type, text } = (block ?? {}) as {
+          readonly type?: unknown;
+          readonly text?: unknown;
+        };
+        if (type !== "text" || typeof text !== "string") {
           throw new McpAppHostRefusal({ message: "Only text model context is supported." });
         }
         texts.push(text);
@@ -90,11 +99,10 @@ export function usePageHandlers(input: {
       }
       heldContext.current = text === "" ? null : text;
     },
-    openLink: async (url) => {
-      if (/^https?:\/\//i.test(url)) {
-        window.open(url, "_blank", "noopener,noreferrer");
-        return;
-      }
+    // The app may have changed what its sidebar rows list.
+    afterChange: () =>
+      appAtomRegistry.update(mcpAppPages.appChanges(environmentId), (count) => count + 1),
+    openAppLink: async (url) => {
       const target = resolveMcpAppPageLink(input.state, url, pageTool, input.hidden);
       if (target === undefined) {
         throw new McpAppHostRefusal({ message: "That page is not available." });

@@ -259,14 +259,10 @@ function harness(input?: {
           Layer.succeed(ManagedEndpointProvider.ManagedEndpointProvider, provider),
           Layer.succeed(ManagedEndpointAllocations.ManagedEndpointAllocations, allocationService),
           input?.retainEnvironmentIds
-            ? Layer.succeed(
-                EnvironmentWakeClient.EnvironmentWakeClient,
-                EnvironmentWakeClient.EnvironmentWakeClient.of({
-                  retainIdleTunnel: (target) =>
-                    Effect.succeed(input.retainEnvironmentIds?.has(target.environmentId) ?? false),
-                  keepSandboxAwake: () => Effect.void,
-                }),
-              )
+            ? Layer.mock(EnvironmentWakeClient.EnvironmentWakeClient, {
+                retainIdleTunnel: (target) =>
+                  Effect.succeed(input.retainEnvironmentIds?.has(target.environmentId) ?? false),
+              })
             : EnvironmentWakeClient.layerNoop,
         ),
       ),
