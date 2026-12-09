@@ -8,7 +8,7 @@
 t3 fork github.com/you/t3code
 ```
 
-- Give an HTTPS or SSH URL, the `github.com/you/repo` short form, or the full path of a repository on the machine. Private repositories use your Git credential helper or SSH agent. A URL with a login in it is refused.
+- Give an HTTPS or SSH URL, the `github.com/you/repo` short form, or the full path of a repository on the machine. Private repositories use your Git credential helper or SSH agent. An HTTPS URL with a login, or any URL with a password, is refused. An SSH user name such as `git@` is accepted.
 - `t3` shows the repository and commit, then asks before it builds. The fork's build scripts and its server run as you on that machine, so only use a repository you trust. Pass `--yes` in scripts.
 - The machine needs `git`, [Vite+](https://viteplus.dev) (`vp`), and Rust (`cargo`). The fork needs T3 Code's `scripts/build-local-cli.ts`, which every fork of a current `main` has.
 - The build runs while the current server keeps working. `t3` switches only after the build passes its checks, including a check that it can read this machine's database.

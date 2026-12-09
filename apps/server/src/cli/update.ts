@@ -853,10 +853,15 @@ const switchRuntime = Effect.fn("cli.update.switch_runtime")(function* (input: {
     !serviceInstalled ||
     (serviceVersion === targetVersion &&
       (executableCurrent ? status.current : (status.problems ?? []).length === 0));
-  const newestInstalled =
-    serviceVersion !== undefined && compareExactServiceVersions(serviceVersion, currentVersion) > 0
-      ? serviceVersion
-      : currentVersion;
+  // A release and a fork build have no order between them: moving from one to the other is a
+  // change of source, so only what is installed of the target's kind can make it a downgrade.
+  const newestInstalled = [
+    currentVersion,
+    ...(serviceVersion === undefined ? [] : [serviceVersion]),
+  ]
+    .filter((version) => isForkBuildVersion(version) === isForkBuildVersion(targetVersion))
+    .toSorted(compareExactServiceVersions)
+    .at(-1);
 
   if (executableCurrent && serviceCurrent) {
     // Nothing to switch, but a change of source still needs the target checked first.
@@ -871,7 +876,11 @@ const switchRuntime = Effect.fn("cli.update.switch_runtime")(function* (input: {
     );
     return;
   }
-  if (!input.allowDowngrade && compareExactServiceVersions(targetVersion, newestInstalled) < 0) {
+  if (
+    !input.allowDowngrade &&
+    newestInstalled !== undefined &&
+    compareExactServiceVersions(targetVersion, newestInstalled) < 0
+  ) {
     return yield* new CliUpdateError({
       reason: `t3@${target} is older than the installed ${displayVersion(newestInstalled)}. Pass --allow-downgrade to install it anyway.`,
     });
