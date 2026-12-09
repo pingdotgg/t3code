@@ -9395,9 +9395,6 @@
   "3cb31c997484d8aa": "Meddelande",
   "84f4cf2931251360": "Skicka feedback för att avböja den här begäran",
   "071b8c1c6ac06f60": "Skicka ett meddelande för att avböja och styra om agenten",
-  "a3bbbf319e38df99": "Välj ett alternativ ovan",
-  "f0974c4ebb196184": "Skriv ditt svar",
-  "5ab6871c01dee1db": "Skriv ditt eget svar eller lämna tomt för att använda det valda alternativet",
   "dda50387fe076103": "Välj ett projekt ovan för att starta en tråd",
   "94722bcbd8fb621e": "Aktivera en leverantör i Inställningar för att skicka ett meddelande",
   "aa043d5d3cbc027c": "Använd föreslagen prompt",
@@ -11530,8 +11527,6 @@
   "04cc8c241c47c990": "Vänta tills bilagorna har laddats upp eller ta bort misslyckade uppladdningar.",
   "cf08e690c050c0af": "Det gick inte att skicka användarinmatningen.",
   "23461ee9ffbb6b52": "Det gick inte att stänga frågan.",
-  "d048d81935bf7670": "Din inskrivna text lades åt sidan",
-  "ef734a83cd2b189e": "Den kommer tillbaka i inmatningsfältet när frågan har besvarats.",
   "8b16abf8ce40a955": "Klonar repo",
   "12af31d8b5db6957": "Repot klonades inte",
   "5beb2a689598f6b9": "Kopierar filer",
@@ -23017,5 +23012,10 @@
   "56a3cb02e961194c": "Inga subagenter ännu",
   "1108860eb12b1a2c": "Öppna panelerna för subagenter, pull requests och ändringar proaktivt",
   "5343a6d5a58c9fee": "Öppna aktiva subagenter och länkade pull requests först. Annars öppnas Ändringar för redigeringar av minst 3 filer eller 50 rader.",
-  "03f05e395eb0ecad": "proaktiv öppna automatiskt subagenter agenter diff pull request pr högerpanel agent slutförd"
+  "03f05e395eb0ecad": "proaktiv öppna automatiskt subagenter agenter diff pull request pr högerpanel agent slutförd",
+  "8a1f9bbe21d7c3c8": "Föregående",
+  "577ddfd313515ee5": "Det gick inte att köa det svaret.",
+  "a7fdb7f2ece6555d": "Det gick inte att lägga svaret i kö.",
+  "3c6f974e1c974ded": "Eget svar",
+  "1772e13d01f01aa7": "Skriv ditt svar..."
 }

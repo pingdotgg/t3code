@@ -13,7 +13,6 @@ import {
   changeQuestionAttachmentPreparation,
   clearQuestionAttachmentDraft,
   holdQuestionAttachmentPreparation,
-  setQuestionAttachmentsAside,
   usePendingUserInputAnswers,
   useQuestionAttachmentPreparation,
 } from "./questionAttachments";
@@ -68,12 +67,10 @@ it("keeps question files separate from the normal draft and other questions", ()
   revoke.mockRestore();
 });
 
-it("keeps a download held before its attachments were set aside out of the next answer", () => {
+it("keeps a download held before its draft was cleared out of the next answer", () => {
   const key = questionAttachmentDraftId(environmentId, threadId, requestId, "first");
   const stale = holdQuestionAttachmentPreparation(key);
-  expect(
-    setQuestionAttachmentsAside(key, { environmentId, threadId }, { environmentId, threadId }),
-  ).toEqual([]);
+  clearQuestionAttachmentDraft(key);
   const current = holdQuestionAttachmentPreparation(key);
 
   expect(stale.owns()).toBe(false);

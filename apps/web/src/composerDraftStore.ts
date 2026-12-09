@@ -794,6 +794,10 @@ interface ComposerDraftStoreState {
     attachments: ReadonlyArray<PersistedComposerImageAttachment>,
   ) => Promise<void>;
   clearComposerContent: (threadRef: ComposerThreadTarget) => void;
+  /** Removes the draft entry completely, including model/mode preferences. */
+  deleteDraft: (threadRef: ComposerThreadTarget) => void;
+  /** Clears only the draft's model selection fields, leaving any prompt or attachments intact. */
+  clearDraftModelSelection: (threadRef: ComposerThreadTarget) => void;
   /** Clears text and attachments, preserving terminal/element contexts, preview annotations, and review comments. */
   clearComposerPromptAndImages: (threadRef: ComposerThreadTarget) => void;
   /** Moves all user content into a destination that has none; otherwise leaves both drafts alone. */
@@ -4597,6 +4601,45 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const nextDraft: ComposerThreadDraftState = {
               ...current,
               ...composerDraftContent(createEmptyThreadDraft()),
+            };
+            const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
+            if (shouldRemoveDraft(nextDraft)) {
+              delete nextDraftsByThreadKey[threadKey];
+            } else {
+              nextDraftsByThreadKey[threadKey] = nextDraft;
+            }
+            return { draftsByThreadKey: nextDraftsByThreadKey };
+          });
+        },
+        deleteDraft: (threadRef) => {
+          const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
+          if (threadKey.length === 0) {
+            return;
+          }
+          set((state) => {
+            if (!(threadKey in state.draftsByThreadKey)) {
+              return state;
+            }
+            const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
+            delete nextDraftsByThreadKey[threadKey];
+            return { draftsByThreadKey: nextDraftsByThreadKey };
+          });
+        },
+        clearDraftModelSelection: (threadRef) => {
+          const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
+          if (threadKey.length === 0) {
+            return;
+          }
+          set((state) => {
+            const current = state.draftsByThreadKey[threadKey];
+            if (!current) {
+              return state;
+            }
+            const { modelSelectionExplicit: _explicit, ...retained } = current;
+            const nextDraft: ComposerThreadDraftState = {
+              ...retained,
+              activeProvider: null,
+              modelSelectionByProvider: {},
             };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {

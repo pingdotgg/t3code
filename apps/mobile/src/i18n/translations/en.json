@@ -10719,6 +10719,7 @@
   "ba2b444c4aebc6ec": "This connection cannot update the thread's branch.",
   "9ca21d8f7622f31a": "Attachments are not ready",
   "e8e508394f9ae7ab": "Wait for uploads to finish, or retry failed uploads.",
+  "85a396c8a6e0dc16": "Could not queue the answer",
   "7f900c33fec31cf9": [
     [
       "count",
@@ -12351,46 +12352,9 @@
   "3554fbab5a8480ce": "Approval needed",
   "a5060e6a344b5097": "The provider process for this request is no longer available. Interrupt or restart the run to continue.",
   "72eea7fa7943b0d7": "This connection cannot respond to approvals.",
-  "87b0fa38f9b4a6f9": "Stop",
-  "6f4adb92c63e4dd7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Expand user input, ", ["count"], " question"],
-        "other": ["Expand user input, ", ["count"], " questions"]
-      }
-    ]
-  ],
   "14e81fc5c0d311d9": "Collapse user input",
+  "453b1c8f747cd2f1": "Save answer",
   "4a498d0b15b91d52": "User input needed",
-  "c13b0dcd28ab3056": {
-    "t": "Plural",
-    "i": 1,
-    "d": {
-      "b": {
-        "one": {
-          "t": "C2",
-          "i": 2,
-          "c": [
-            {
-              "i": 3,
-              "v": "v"
-            },
-            " question"
-          ]
-        },
-        "other": [
-          {
-            "i": 2,
-            "v": "v"
-          },
-          " questions"
-        ]
-      },
-      "t": "p"
-    }
-  },
   "a5ab121035166e53": "Fill in the pending answers",
   "545e67cafc32dc6b": "This connection cannot submit answers.",
   "24072b0c95f5549b": [

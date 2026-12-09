@@ -885,9 +885,12 @@ export function useThreadComposerState(input: {
 
     // Resolve at send time because outbox delivery may be delayed.
     // An approval redirect must steer the waiting turn instead of queueing behind it.
-    const activeTurnDefault = beforeDispatch !== undefined ? "steer" : followUpBehavior;
+    // An open question holds the turn, so a send queues behind it, as on web.
+    const questionOpen = selectedThreadShell.hasPendingUserInput === true;
+    const activeTurnDefault =
+      beforeDispatch !== undefined ? "steer" : questionOpen ? "queue" : followUpBehavior;
     const followUpAction = resolveComposerDispatchMode({
-      running: activeThreadBusy && canSteerActiveTurn,
+      running: (activeThreadBusy && canSteerActiveTurn) || questionOpen,
       alternateModifier: followUpOverride !== undefined && followUpOverride !== activeTurnDefault,
       activeTurnDefault,
     });

@@ -12,7 +12,7 @@ import {
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type UserInputQuestion } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { View, type TextInputInstance } from "react-native";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
 import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStrip";
 import { useThreadSelection } from "../../state/use-thread-selection";
@@ -42,6 +42,10 @@ export function QuestionAttachments(props: {
   value: string;
   onChangeText: (value: string) => void;
   onInputFocusChange?: ((focused: boolean) => void) | undefined;
+  /** Shares the attach button's row, at its right. */
+  trailing?: ReactNode;
+  /** Places the text field and the attach row separately, such as the field beside the options. */
+  children: (parts: { field: ReactNode; toolbar: ReactNode }) => ReactNode;
 }) {
   const gt = useGT();
   const { selectedThread } = useThreadSelection();
@@ -129,10 +133,10 @@ export function QuestionAttachments(props: {
       )
       .finally(preparation.finish);
   });
-  if (!selectedThread || props.question.allowCustomAnswer === false) return null;
+  if (!selectedThread) return null;
   const { environmentId, id: threadId } = selectedThread;
   const capabilities = configs.get(environmentId)?.environment.capabilities;
-  const canAttach = capabilities !== undefined;
+  const canAttach = capabilities !== undefined && props.question.allowCustomAnswer !== false;
   const key = questionAttachmentDraftKey(
     environmentId,
     threadId,
@@ -158,16 +162,8 @@ export function QuestionAttachments(props: {
       Dialog.alert(gt`Could not attach file`, errorDisplayMessage(error, m) ?? gt`Try again.`);
     }
   };
-  return (
+  const field = (
     <View className="gap-2">
-      {canAttach ? (
-        <ComposerAttachmentButton
-          disabled={props.disabled}
-          supportsFiles
-          onPickMedia={pick}
-          onPickFiles={() => pick("files")}
-        />
-      ) : null}
       <ComposerAttachmentStrip
         environmentId={environmentId}
         attachments={attachments}
@@ -196,8 +192,8 @@ export function QuestionAttachments(props: {
         <TextInput
           ref={inputRef}
           defaultValue={initialText}
-          multiline={props.question.initialAnswer !== undefined}
-          submitBehavior={props.question.initialAnswer !== undefined ? "newline" : undefined}
+          multiline
+          submitBehavior="newline"
           editable={!props.disabled}
           onChangeText={(text) => {
             nativeText.current = text;
@@ -211,10 +207,30 @@ export function QuestionAttachments(props: {
             focusedRef.current = false;
             onInputFocusChange?.(false);
           }}
-          placeholder={gt`Or type a custom answer`}
+          placeholder={gt`Other`}
           className="min-h-[54px] rounded-2xl border border-input-border bg-input px-3.5 py-3 font-sans text-base text-foreground"
         />
       </TextInputWrapper>
     </View>
   );
+  const toolbar = (
+    <>
+      {canAttach || props.trailing ? (
+        <View className="flex-row items-center justify-between gap-2">
+          {canAttach ? (
+            <ComposerAttachmentButton
+              disabled={props.disabled}
+              supportsFiles
+              onPickMedia={pick}
+              onPickFiles={() => pick("files")}
+            />
+          ) : (
+            <View />
+          )}
+          {props.trailing}
+        </View>
+      ) : null}
+    </>
+  );
+  return <>{props.children({ field, toolbar })}</>;
 }

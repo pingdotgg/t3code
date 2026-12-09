@@ -233,6 +233,10 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
   readonly bootstrap?: StartThreadBootstrap;
   readonly sourceProposedPlan?: { readonly threadId: ThreadId; readonly planId: PlanId };
   readonly dispatchMode?: "auto" | "queue" | "steer" | "restart" | "start";
+  /** With `dispatchMode: "queue"`, place this message ahead of user messages already waiting. */
+  readonly queueAhead?: boolean;
+  /** Dismiss this pending user-input request atomically with this turn dispatch. */
+  readonly dismissUserInputRequestId?: RuntimeRequestId;
   /** Start a new provider session; needs the server's `freshContext` capability. */
   readonly freshContext?: boolean;
   /** Defaults to true. Callers with their own retry queue opt out so a dead socket fails fast. */
@@ -965,6 +969,9 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
           ? {}
           : { sourcePlanRef: input.sourceProposedPlan }),
         ...(input.freshContext ? { freshContext: true } : {}),
+        ...(input.dismissUserInputRequestId === undefined
+          ? {}
+          : { dismissUserInputRequestId: input.dismissUserInputRequestId }),
         dispatchMode: { type: "start_immediately" },
       },
       resend,
@@ -997,6 +1004,10 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         : { sourcePlanRef: input.sourceProposedPlan }),
       ...(input.freshContext ? { freshContext: true } : {}),
       ...(requestedMode !== "queue" ? { deliveryIntent: requestedMode } : {}),
+      ...(input.queueAhead === true ? { queueAhead: true } : {}),
+      ...(input.dismissUserInputRequestId === undefined
+        ? {}
+        : { dismissUserInputRequestId: input.dismissUserInputRequestId }),
       dispatchMode,
     },
     resend,

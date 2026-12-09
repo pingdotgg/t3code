@@ -9501,9 +9501,6 @@
   "3cb31c997484d8aa": "Message",
   "84f4cf2931251360": "Envoyez un commentaire pour refuser cette demande",
   "071b8c1c6ac06f60": "Envoyez un message pour refuser et réorienter l’agent",
-  "a3bbbf319e38df99": "Choisissez une option ci-dessus",
-  "f0974c4ebb196184": "Saisissez votre réponse",
-  "5ab6871c01dee1db": "Saisissez votre propre réponse, ou laissez vide pour utiliser l’option sélectionnée",
   "dda50387fe076103": "Choisissez un projet ci-dessus pour démarrer un fil",
   "94722bcbd8fb621e": "Activez un fournisseur dans les Paramètres pour envoyer un message",
   "aa043d5d3cbc027c": "Utiliser le prompt suggéré",
@@ -11646,8 +11643,6 @@
   "04cc8c241c47c990": "Attendez la fin de l’envoi des pièces jointes, ou retirez les envois en échec.",
   "cf08e690c050c0af": "Échec de l’envoi de la réponse.",
   "23461ee9ffbb6b52": "Échec de l’abandon de la question.",
-  "d048d81935bf7670": "Votre texte saisi a été mis de côté",
-  "ef734a83cd2b189e": "Il reviendra dans la zone de saisie une fois la question répondue.",
   "8b16abf8ce40a955": "Clonage du dépôt",
   "12af31d8b5db6957": "Dépôt non cloné",
   "5beb2a689598f6b9": "Copie des fichiers",
@@ -23283,5 +23278,10 @@
   "56a3cb02e961194c": "Aucun sous-agent pour le moment",
   "1108860eb12b1a2c": "Ouvrir proactivement les panneaux des sous-agents, des pull requests et des modifications",
   "5343a6d5a58c9fee": "Ouvre d’abord les sous-agents actifs et les pull requests associées. Sinon, ouvre Modifications pour des changements touchant au moins 3 fichiers ou 50 lignes.",
-  "03f05e395eb0ecad": "proactif ouvrir automatiquement sous-agents agents diff pull request pr panneau de droite agent fin"
+  "03f05e395eb0ecad": "proactif ouvrir automatiquement sous-agents agents diff pull request pr panneau de droite agent fin",
+  "8a1f9bbe21d7c3c8": "Précédente",
+  "577ddfd313515ee5": "Impossible de mettre cette réponse en file d’attente.",
+  "a7fdb7f2ece6555d": "Échec de la mise en file d’attente de la réponse.",
+  "3c6f974e1c974ded": "Réponse personnalisée",
+  "1772e13d01f01aa7": "Saisissez votre réponse..."
 }

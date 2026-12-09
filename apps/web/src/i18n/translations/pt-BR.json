@@ -9479,9 +9479,6 @@
   "3cb31c997484d8aa": "Mensagem",
   "84f4cf2931251360": "Envie um feedback para recusar esta solicitação",
   "071b8c1c6ac06f60": "Envie uma mensagem para recusar e redirecionar o agente",
-  "a3bbbf319e38df99": "Escolha uma opção acima",
-  "f0974c4ebb196184": "Digite sua resposta",
-  "5ab6871c01dee1db": "Digite sua própria resposta ou deixe em branco para usar a opção selecionada",
   "dda50387fe076103": "Escolha um projeto acima para iniciar uma thread",
   "94722bcbd8fb621e": "Ative um provedor nas Configurações para enviar uma mensagem",
   "aa043d5d3cbc027c": "Usar prompt sugerido",
@@ -11610,8 +11607,6 @@
   "04cc8c241c47c990": "Aguarde o término do upload dos anexos ou remova os uploads com falha.",
   "cf08e690c050c0af": "Falha ao enviar a resposta.",
   "23461ee9ffbb6b52": "Falha ao dispensar a pergunta.",
-  "d048d81935bf7670": "O texto digitado foi deixado de lado",
-  "ef734a83cd2b189e": "Ele volta ao editor de mensagens quando a pergunta for respondida.",
   "8b16abf8ce40a955": "Clonando o repositório",
   "12af31d8b5db6957": "Repositório não clonado",
   "5beb2a689598f6b9": "Copiando arquivos",
@@ -23184,5 +23179,10 @@
   "56a3cb02e961194c": "Nenhum subagente ainda",
   "1108860eb12b1a2c": "Abrir os painéis de subagentes, pull requests e alterações proativamente",
   "5343a6d5a58c9fee": "Abre primeiro os subagentes ativos e os pull requests vinculados. Caso contrário, abre Alterações para edições em pelo menos 3 arquivos ou 50 linhas.",
-  "03f05e395eb0ecad": "proativo abrir automaticamente subagentes agentes diff pull request pr painel direito agente conclusão"
+  "03f05e395eb0ecad": "proativo abrir automaticamente subagentes agentes diff pull request pr painel direito agente conclusão",
+  "8a1f9bbe21d7c3c8": "Anterior",
+  "577ddfd313515ee5": "Não foi possível colocar essa resposta na fila.",
+  "a7fdb7f2ece6555d": "Falha ao colocar a resposta na fila.",
+  "3c6f974e1c974ded": "Resposta personalizada",
+  "1772e13d01f01aa7": "Digite sua resposta..."
 }

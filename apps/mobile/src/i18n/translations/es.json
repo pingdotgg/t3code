@@ -10909,6 +10909,7 @@
   "ba2b444c4aebc6ec": "Esta conexión no puede actualizar la rama del hilo.",
   "9ca21d8f7622f31a": "Los adjuntos no están listos",
   "e8e508394f9ae7ab": "Espera a que terminen las subidas o reintenta las fallidas.",
+  "85a396c8a6e0dc16": "No se pudo poner la respuesta en cola",
   "7f900c33fec31cf9": [
     [
       "count",
@@ -12552,46 +12553,9 @@
   "3554fbab5a8480ce": "Se necesita aprobación",
   "a5060e6a344b5097": "El proceso del proveedor de esta solicitud ya no está disponible. Interrumpe o reinicia la ejecución para continuar.",
   "72eea7fa7943b0d7": "Esta conexión no puede responder a aprobaciones.",
-  "87b0fa38f9b4a6f9": "Detener",
-  "6f4adb92c63e4dd7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Expandir la entrada del usuario, ", ["count"], " pregunta"],
-        "other": ["Expandir la entrada del usuario, ", ["count"], " preguntas"]
-      }
-    ]
-  ],
   "14e81fc5c0d311d9": "Contraer la entrada del usuario",
+  "453b1c8f747cd2f1": "Guardar respuesta",
   "4a498d0b15b91d52": "Se necesita una respuesta del usuario",
-  "c13b0dcd28ab3056": {
-    "t": "Plural",
-    "i": 1,
-    "d": {
-      "b": {
-        "one": {
-          "t": "C2",
-          "i": 2,
-          "c": [
-            {
-              "i": 3,
-              "v": "v"
-            },
-            " pregunta"
-          ]
-        },
-        "other": [
-          {
-            "i": 2,
-            "v": "v"
-          },
-          " preguntas"
-        ]
-      },
-      "t": "p"
-    }
-  },
   "a5ab121035166e53": "Completa las respuestas pendientes",
   "545e67cafc32dc6b": "Esta conexión no puede enviar respuestas.",
   "24072b0c95f5549b": [

@@ -11860,6 +11860,7 @@
   "ba2b444c4aebc6ec": "To połączenie nie może zaktualizować gałęzi wątku.",
   "9ca21d8f7622f31a": "Załączniki nie są gotowe",
   "e8e508394f9ae7ab": "Poczekaj, aż wysyłki się zakończą, albo ponów nieudane wysyłki.",
+  "85a396c8a6e0dc16": "Nie można dodać odpowiedzi do kolejki",
   "7f900c33fec31cf9": [
     [
       "count",
@@ -13552,48 +13553,9 @@
   "3554fbab5a8480ce": "Wymagane zatwierdzenie",
   "a5060e6a344b5097": "Proces dostawcy dla tego żądania nie jest już dostępny. Przerwij lub uruchom ponownie, aby kontynuować.",
   "72eea7fa7943b0d7": "To połączenie nie może odpowiadać na zatwierdzenia.",
-  "87b0fa38f9b4a6f9": "Zatrzymaj",
-  "6f4adb92c63e4dd7": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Rozwiń dane użytkownika, ", ["count"], " pytania"],
-        "many": ["Rozwiń dane użytkownika, ", ["count"], " pytań"],
-        "one": ["Rozwiń dane użytkownika, ", ["count"], " pytanie"],
-        "other": ["Rozwiń dane użytkownika, ", ["count"], " pytań"]
-      }
-    ]
-  ],
   "14e81fc5c0d311d9": "Zwiń dane użytkownika",
+  "453b1c8f747cd2f1": "Zapisz odpowiedź",
   "4a498d0b15b91d52": "Wymagane dane od użytkownika",
-  "c13b0dcd28ab3056": {
-    "t": "Plural",
-    "i": 1,
-    "d": {
-      "b": {
-        "one": {
-          "t": "C2",
-          "i": 2,
-          "c": [
-            {
-              "i": 3,
-              "v": "v"
-            },
-            " pytanie"
-          ]
-        },
-        "other": [
-          {
-            "i": 2,
-            "v": "v"
-          },
-          " pytania"
-        ]
-      },
-      "t": "p"
-    }
-  },
   "a5ab121035166e53": "Wypełnij oczekujące odpowiedzi",
   "545e67cafc32dc6b": "To połączenie nie może przesłać odpowiedzi.",
   "24072b0c95f5549b": [

@@ -169,6 +169,45 @@ describe("handoff budget", () => {
         streaming: false,
       }),
     );
+    const question = historicalMessage({
+      ...base,
+      type: "user_input_request",
+      requestId: "request:question" as never,
+      questions: [
+        {
+          id: "fuel",
+          header: "Fuel",
+          question: "What fuel sounds best?",
+          options: [
+            { label: "Coffee", description: "Hot" },
+            { label: "Tea", description: "Steady" },
+          ],
+        },
+      ],
+    });
+    assert.equal(question?.role, "assistant");
+    assert.include(question!.text, "was not answered");
+    assert.include(question!.text, "What fuel sounds best?");
+    assert.include(question!.text, "- Coffee");
+    const answered = historicalMessage({
+      ...base,
+      type: "user_input_request",
+      requestId: "request:answered" as never,
+      questions: [
+        {
+          id: "plan",
+          header: "Plan",
+          question: "What should happen to the file?",
+          options: [
+            { label: "Keep existing", value: "choice-7", description: "Leave it" },
+            { label: "Replace", value: "choice-8", description: "Overwrite" },
+          ],
+        },
+      ],
+      questionAnswer: { answers: { plan: ["choice-7", "free text"] } },
+    } as never);
+    assert.include(answered!.text, "Keep existing, free text");
+    assert.notInclude(answered!.text, "choice-7\n");
     assert.equal(historyResponseItems([command!], "Activity")[1]?.type, "message");
   });
 

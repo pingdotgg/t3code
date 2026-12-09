@@ -18,6 +18,8 @@ export interface ButtonProps {
   readonly tone?: "primary" | "secondary" | "danger" | "text" | "contrast";
   readonly fullWidth?: boolean;
   readonly size?: "default" | "compact";
+  /** Applied last, so it overrides the tone and disabled backgrounds. */
+  readonly className?: string;
 }
 
 const TONE_CLASS_NAMES = {
@@ -44,6 +46,7 @@ export function Button(props: ButtonProps) {
         props.size === "compact" ? "min-h-10 px-5" : "min-h-[44px] px-6 android:min-h-[48px]",
         props.fullWidth ? "w-full" : "self-start",
         disabled ? "bg-subtle-strong" : containerClassName,
+        props.className,
       )}
     >
       {props.loading ? (

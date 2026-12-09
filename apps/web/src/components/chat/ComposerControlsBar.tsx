@@ -16,6 +16,7 @@ import {
   type ModelSelection,
   type ProviderDriverKind,
   type ProviderInstanceId,
+  type ProviderOptionSelection,
   type RuntimeMode,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -57,6 +58,10 @@ export function ComposerControlsBar(props: {
   effortDisplay: EffortDisplay;
   /** The strip under a new thread names the permissions, so the row does not repeat them. */
   permissionsShownInStrip: boolean;
+  hidePermissions?: boolean;
+  onTraitsModelOptionsChange?:
+    | ((nextOptions: ReadonlyArray<ProviderOptionSelection> | undefined) => void)
+    | undefined;
   compatibleRuntimeMode: RuntimeMode;
   defaultRuntimeMode: RuntimeMode | undefined;
   compatibleRuntimeModeOptions: ReadonlyArray<RuntimeModeOption>;
@@ -102,6 +107,8 @@ export function ComposerControlsBar(props: {
     reportedModelSelection,
     promptUltrathink,
     onPromptEdit,
+    hidePermissions = false,
+    onTraitsModelOptionsChange,
     compatibleRuntimeMode,
     defaultRuntimeMode,
     compatibleRuntimeModeOptions,
@@ -137,16 +144,18 @@ export function ComposerControlsBar(props: {
   const accessMatchesDefault = compatibleRuntimeMode === defaultRuntimeMode;
   const {
     accessDisplay,
-    showModeBlock,
+    showModeBlock: resolvedShowModeBlock,
     hiddenBlockCount: restingHiddenBlockCount,
     hiddenBlockIds: hiddenRestingBlockIds,
     overflowShowsPermissions,
-    pickerOwnsModeShortcut,
+    pickerOwnsModeShortcut: resolvedPickerOwnsModeShortcut,
   } = resolveComposerControlsOwnership({
     matchesDefault: accessMatchesDefault || props.permissionsShownInStrip,
     collapsed: composerControlsCollapsed,
     measuredHiddenBlockCount,
   });
+  const showModeBlock = resolvedShowModeBlock && !hidePermissions;
+  const pickerOwnsModeShortcut = resolvedPickerOwnsModeShortcut && !hidePermissions;
   const controlSize = composerControlsCollapsed ? "xs" : "sm";
   const gt = useGT();
   const m = useMessages();
@@ -155,10 +164,13 @@ export function ComposerControlsBar(props: {
   const traitsInput = resolveComposerTraitsInput({
     provider: selectedProvider,
     instanceId: selectedInstanceId,
-    ...(routeKind === "server"
-      ? { threadRef: routeThreadRef, onDraftModelOptionsChange: applyRouteThreadModelPick }
-      : {}),
-    ...(routeKind === "draft" && draftId ? { draftId } : {}),
+    ...(onTraitsModelOptionsChange
+      ? { onModelOptionsChange: onTraitsModelOptionsChange }
+      : routeKind === "server"
+        ? { threadRef: routeThreadRef, onDraftModelOptionsChange: applyRouteThreadModelPick }
+        : routeKind === "draft" && draftId
+          ? { draftId }
+          : {}),
     model: selectedModel,
     models: selectedProviderModels,
     modelOptions: composerModelOptions?.[selectedInstanceId],
@@ -230,9 +242,15 @@ export function ComposerControlsBar(props: {
       footer={
         <ComposerPickerFooter
           traits={traitsInput}
-          runtimeMode={compatibleRuntimeMode}
-          runtimeModeOptions={compatibleRuntimeModeOptions}
-          onRuntimeModeChange={handleRuntimeModeChange}
+          {...(hidePermissions
+            ? {}
+            : {
+                permissions: {
+                  runtimeMode: compatibleRuntimeMode,
+                  options: compatibleRuntimeModeOptions,
+                  onChange: handleRuntimeModeChange,
+                },
+              })}
         />
       }
       terminalOpen={terminalOpen}

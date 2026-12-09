@@ -402,6 +402,7 @@ import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
 import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
+import { ThreadQuestionCard } from "./chat/ThreadQuestionCard";
 import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
 import { ComposerSurface } from "./chat/ComposerSurface";
 import { resolveThreadSyncPhase } from "../threadSync";
@@ -808,7 +809,6 @@ export default function ChatView(props: ChatViewProps) {
     const draft = store.getComposerDraft(composerDraftTarget);
     return draft ? composerDraftHasUserContent({ ...draft, prompt: "" }) : false;
   });
-  const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const composerImagesRef = useRef<ComposerImageAttachment[]>([]);
   const composerFilesRef = useRef<ComposerFileAttachment[]>([]);
@@ -1663,8 +1663,8 @@ export default function ChatView(props: ChatViewProps) {
     onRespondToApproval: onRespondToApprovalStable,
     onDismissUserInput: onDismissUserInputStable,
     onSelectActivePendingUserInputOption: onSelectActivePendingUserInputOptionStable,
+    onSelectActivePendingUserInputCustomAnswer: onSelectActivePendingUserInputCustomAnswerStable,
     onChangeActivePendingUserInputCustomAnswer,
-    onAdvanceActivePendingUserInput,
     onAdvanceActivePendingUserInputStable,
     onPreviousActivePendingUserInputQuestion: onPreviousActivePendingUserInputQuestionStable,
   } = usePendingThreadRequests({
@@ -1672,11 +1672,10 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadId,
     serverProjection,
     supportsQuestionAttachments,
-    composerDraftTarget,
-    setComposerDraftPrompt,
-    promptRef,
-    composerRef,
     setThreadError,
+    runtimeMode,
+    interactionMode: DEFAULT_INTERACTION_MODE,
+    modelSelection: activeThread?.modelSelection ?? null,
   });
   const [heldApprovalRequestIds, setHeldApprovalRequestIds] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -3489,8 +3488,7 @@ export default function ChatView(props: ChatViewProps) {
     readPendingEnvironmentChange,
     pendingApprovals,
     respondingRequestIds,
-    activePendingUserInput,
-    onAdvanceActivePendingUserInput,
+    pendingQuestion: pendingUserInputs[0] ?? null,
     onRespondToApproval: onRespondToApprovalStable,
     beginLocalDispatch,
     resetLocalDispatch,
@@ -3706,8 +3704,6 @@ export default function ChatView(props: ChatViewProps) {
     workLocallyResendReady,
   ]);
 
-  const shownThreadSyncPhase = activeEnvironmentUnavailable ? null : delayedThreadSyncPhase;
-  const hasThreadNow = attentionNow !== null || workNow !== null || goalNow !== null;
   const queuedRunCount = serverProjection ? getUserQueuedThreadRuns(serverProjection).length : 0;
   // The queue control is mounted for every server thread but joins the footer only while it shows
   // something, by its own rule: an optimistic message stops counting once the server has it.
@@ -3718,6 +3714,61 @@ export default function ChatView(props: ChatViewProps) {
         message.inputIntent === "queued_turn" &&
         !serverProjection?.messages.some((committed) => committed.id === message.id),
     );
+  const questionCard =
+    pendingUserInputs.length === 0 ? null : (
+      <ThreadQuestionCard
+        environmentId={environmentId}
+        activeThreadId={activeThreadId}
+        supportsQuestionAttachments={supportsQuestionAttachments}
+        pendingUserInputs={pendingUserInputs}
+        cwd={gitCwd ?? undefined}
+        threadRef={routeThreadRef}
+        disabled={!canOperateThread}
+        isResponding={activePendingIsResponding}
+        respondingRequestIds={respondingRequestIds}
+        hasQueuedTurnsBelow={
+          hasQueuedTurns && threadStatusLine === null && pendingGuestMessageCount === 0
+        }
+        editorContext={{
+          routeThreadRef,
+          activeThread,
+          activeThreadRuns: serverProjection?.runs ?? EMPTY_RUNS,
+          activeRuntime,
+          activeProjectId: activeProject?.id ?? null,
+          activeProjectName: activeProject?.title,
+          activeProjectDefaultModelSelection,
+          providerStatuses: providerStatuses as ServerProvider[],
+          providerCatalogKnown: serverConfig !== null,
+          lockedProvider: modelPickerLockedProvider,
+          supportsProviderSwitchingViaHandoff,
+          canOperateThread,
+          attachmentUploadsCapabilityKnown,
+          supportsAttachmentUploads,
+          supportsQuestionAttachments,
+          maxFileAttachmentBytes,
+          environmentUnavailable: activeEnvironmentUnavailableState,
+          resolvedTheme,
+          settings,
+          keybindings,
+          getShortcutContext: getShortcutContextStable,
+          gitCwd,
+          pullRequestProjectId: supportsPullRequests ? (activeProject?.id ?? null) : null,
+          pullRequestRepository: supportsPullRequests ? activeProjectRepository : null,
+          threadPullRequests: (activeThreadShell ?? activeThread)?.pullRequests,
+          setThreadError,
+          onExpandImage: onExpandDraftImage,
+          onFileOpen: openFileAttachmentStable,
+        }}
+        onToggleOption={onSelectActivePendingUserInputOptionStable}
+        onSelectCustomAnswer={onSelectActivePendingUserInputCustomAnswerStable}
+        onChangeCustomAnswer={onChangeActivePendingUserInputCustomAnswer}
+        onAdvance={onAdvanceActivePendingUserInputStable}
+        onPrevious={onPreviousActivePendingUserInputQuestionStable}
+        onDismiss={onDismissUserInputStable}
+      />
+    );
+  const shownThreadSyncPhase = activeEnvironmentUnavailable ? null : delayedThreadSyncPhase;
+  const hasThreadNow = attentionNow !== null || workNow !== null || goalNow !== null;
   const scrollToEndSummary =
     [
       childInputNow?.waitingLabel ?? null,
@@ -3738,6 +3789,7 @@ export default function ChatView(props: ChatViewProps) {
   const timelineFooter =
     pendingHandoff === null &&
     !hasThreadNow &&
+    questionCard === null &&
     threadStatusLine === null &&
     pendingGuestMessageCount === 0 &&
     !hasQueuedTurns &&
@@ -3754,6 +3806,7 @@ export default function ChatView(props: ChatViewProps) {
           </div>
         )}
         <ThreadNow key={routeThreadKey} attention={attentionNow} work={workNow} goal={goalNow} />
+        {questionCard}
         {threadStatusLine}
         {pendingGuestMessageCount > 0 && isServerThread && activeThread ? (
           <GuestPendingMessages
@@ -4353,7 +4406,6 @@ export default function ChatView(props: ChatViewProps) {
                                 onHeldRequestIdsChange={onHeldRequestIdsChange}
                                 pendingUserInputs={pendingUserInputs}
                                 activePendingIsResponding={activePendingIsResponding}
-                                respondingRequestIds={respondingRequestIds}
                                 runtimeMode={runtimeMode}
                                 defaultRuntimeMode={defaultRuntimeMode}
                                 lockedProvider={modelPickerLockedProvider}
@@ -4399,18 +4451,8 @@ export default function ChatView(props: ChatViewProps) {
                                 captureDetachedSend={captureDetachedSend}
                                 onResume={onComposerResumeStable}
                                 onInterrupt={onInterruptStable}
-                                onSelectActivePendingUserInputOption={
-                                  onSelectActivePendingUserInputOptionStable
-                                }
-                                onAdvanceActivePendingUserInput={
-                                  onAdvanceActivePendingUserInputStable
-                                }
-                                onDismissActivePendingUserInput={onDismissUserInputStable}
                                 onPreviousActivePendingUserInputQuestion={
                                   onPreviousActivePendingUserInputQuestionStable
-                                }
-                                onChangeActivePendingUserInputCustomAnswer={
-                                  onChangeActivePendingUserInputCustomAnswer
                                 }
                                 onProviderModelSelect={onProviderModelSelectStable}
                                 onOpenProviderSetup={openProviderSetupStable}

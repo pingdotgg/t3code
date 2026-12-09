@@ -9296,9 +9296,6 @@
   "3cb31c997484d8aa": "Message",
   "84f4cf2931251360": "Send feedback to decline this request",
   "071b8c1c6ac06f60": "Send a message to decline and redirect the agent",
-  "a3bbbf319e38df99": "Choose an option above",
-  "f0974c4ebb196184": "Type your answer",
-  "5ab6871c01dee1db": "Type your own answer, or leave this blank to use the selected option",
   "dda50387fe076103": "Choose a project above to start a thread",
   "94722bcbd8fb621e": "Enable a provider in Settings to send a message",
   "aa043d5d3cbc027c": "Use suggested prompt",
@@ -11392,8 +11389,6 @@
   "04cc8c241c47c990": "Wait for attachments to finish uploading, or remove failed uploads.",
   "cf08e690c050c0af": "Failed to submit user input.",
   "23461ee9ffbb6b52": "Failed to dismiss the question.",
-  "d048d81935bf7670": "Your typed text was set aside",
-  "ef734a83cd2b189e": "It will be back in the composer once the question is answered.",
   "8b16abf8ce40a955": "Cloning repository",
   "12af31d8b5db6957": "Repository not cloned",
   "5beb2a689598f6b9": "Copying files",
@@ -22882,5 +22877,10 @@
   "56a3cb02e961194c": "No subagents yet",
   "1108860eb12b1a2c": "Open subagents, pull requests, and changes panels proactively",
   "5343a6d5a58c9fee": "Open active subagents and linked pull requests first. Otherwise, open Changes for edits to at least 3 files or 50 lines.",
-  "03f05e395eb0ecad": "proactive automatically open subagents agents diff pull request pr right panel agent completion"
+  "03f05e395eb0ecad": "proactive automatically open subagents agents diff pull request pr right panel agent completion",
+  "8a1f9bbe21d7c3c8": "Previous",
+  "577ddfd313515ee5": "Could not queue that answer.",
+  "a7fdb7f2ece6555d": "Failed to queue the answer.",
+  "3c6f974e1c974ded": "Custom answer",
+  "1772e13d01f01aa7": "Type your answer..."
 }

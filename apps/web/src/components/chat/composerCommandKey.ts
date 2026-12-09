@@ -90,6 +90,8 @@ export function composerCommandKeyHandler(input: {
   /** Predicted next prompt that Tab or ArrowRight fills into an empty composer; Escape dismisses it. */
   readonly promptSuggestion: string | null;
   readonly dismissPromptSuggestion: () => void;
+  /** Called on Escape when no command menu or suggestion handled it. Return true to consume. */
+  readonly onEscape?: (() => boolean) | undefined;
 }) {
   const {
     keybindings,
@@ -126,6 +128,7 @@ export function composerCommandKeyHandler(input: {
     submitComposer,
     promptSuggestion,
     dismissPromptSuggestion,
+    onEscape,
   } = input;
 
   // The composer persists across threads. A recall from thread A must not
@@ -260,7 +263,14 @@ export function composerCommandKeyHandler(input: {
         dismissPromptSuggestion();
         return true;
       }
-      if (!menuIsActive) return false;
+      if (!menuIsActive) {
+        if (onEscape?.() === true) {
+          event.preventDefault();
+          event.stopPropagation();
+          return true;
+        }
+        return false;
+      }
       dismissComposerTrigger(trigger);
       return true;
     }

@@ -16,10 +16,14 @@ export function ComposerModelControl(props: {
   readonly provider: ProviderDriverKind | undefined;
   readonly reportedSelection?: ModelSelection | null | undefined;
   readonly prompt: string;
-  readonly surfaceColor: string;
+  /** The surface behind the control, as a color or a border class, so the badge ring blends in. */
+  readonly surfaceColor?: string;
+  readonly surfaceClassName?: string;
   readonly disabled?: boolean;
   readonly size?: "regular" | "large";
   readonly iconOnly?: boolean;
+  /** Off where the control opens a sheet instead of expanding a menu. */
+  readonly showChevron?: boolean;
   readonly onPress: () => void;
 }) {
   const gt = useGT();
@@ -74,6 +78,7 @@ export function ComposerModelControl(props: {
             accentColor={badge.accentColor}
             showBadge
             surfaceColor={props.surfaceColor}
+            surfaceClassName={props.surfaceClassName}
             size={size}
           />
         ) : (
@@ -87,6 +92,7 @@ export function ComposerModelControl(props: {
       label={providerNameLabel ?? shortLabel}
       labelEllipsizeMode={providerNameLabel ? "middle" : undefined}
       iconOnly={props.iconOnly}
+      showChevron={props.showChevron}
       suffixWidth={providerNameLabel ? 96 : undefined}
       suffix={
         providerNameLabel ? (

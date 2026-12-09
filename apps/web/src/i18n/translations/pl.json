@@ -10400,9 +10400,6 @@
   "3cb31c997484d8aa": "Wiadomość",
   "84f4cf2931251360": "Wyślij opinię, aby odrzucić to żądanie",
   "071b8c1c6ac06f60": "Wyślij wiadomość, aby odrzucić żądanie i przekierować agenta",
-  "a3bbbf319e38df99": "Wybierz opcję powyżej",
-  "f0974c4ebb196184": "Wpisz swoją odpowiedź",
-  "5ab6871c01dee1db": "Wpisz własną odpowiedź albo zostaw puste, aby użyć wybranej opcji",
   "dda50387fe076103": "Wybierz projekt powyżej, aby rozpocząć wątek",
   "94722bcbd8fb621e": "Włącz dostawcę w Ustawieniach, aby wysłać wiadomość",
   "aa043d5d3cbc027c": "Użyj sugerowanego promptu",
@@ -12625,8 +12622,6 @@
   "04cc8c241c47c990": "Poczekaj, aż załączniki się prześlą, albo usuń nieudane przesyłania.",
   "cf08e690c050c0af": "Nie udało się przesłać odpowiedzi użytkownika.",
   "23461ee9ffbb6b52": "Nie udało się zamknąć pytania.",
-  "d048d81935bf7670": "Twój wpisany tekst został odstawiony na bok",
-  "ef734a83cd2b189e": "Wróci do kompozytora po udzieleniu odpowiedzi na pytanie.",
   "8b16abf8ce40a955": "Klonowanie repozytorium",
   "12af31d8b5db6957": "Repozytorium nie zostało sklonowane",
   "5beb2a689598f6b9": "Kopiowanie plików",
@@ -24809,5 +24804,10 @@
   "56a3cb02e961194c": "Brak subagentów",
   "1108860eb12b1a2c": "Proaktywnie otwieraj panele subagentów, pull requestów i zmian",
   "5343a6d5a58c9fee": "Najpierw otwieraj aktywnych subagentów i powiązane pull requesty. Poza tym otwieraj Zmiany dla edycji w co najmniej 3 plikach lub 50 wierszach.",
-  "03f05e395eb0ecad": "proaktywnie automatycznie otwórz subagenci agenci diff pull request pr prawy panel agent zakończenie"
+  "03f05e395eb0ecad": "proaktywnie automatycznie otwórz subagenci agenci diff pull request pr prawy panel agent zakończenie",
+  "8a1f9bbe21d7c3c8": "Wstecz",
+  "577ddfd313515ee5": "Nie można dodać tej odpowiedzi do kolejki.",
+  "a7fdb7f2ece6555d": "Nie udało się dodać odpowiedzi do kolejki.",
+  "3c6f974e1c974ded": "Własna odpowiedź",
+  "1772e13d01f01aa7": "Wpisz swoją odpowiedź..."
 }

@@ -220,7 +220,11 @@ import * as RunExecutionService from "./RunExecutionService.ts";
 import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
-import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
+import {
+  isAutomaticCompletionRun,
+  queuedRunsInDeliveryOrder,
+  userQueuePositionsBehindFirst,
+} from "./QueuedRunOrder.ts";
 import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
 import {
   endOrphanedNativeSubagent,
@@ -8902,7 +8906,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? { queueHeld: true }
           : {}),
         queuePosition:
-          queuedRunStop !== undefined
+          queuedRunStop !== undefined || command.queueAhead === true
             ? 1
             : (steerFollowUpQueuePosition ??
               Math.max(
@@ -9087,6 +9091,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             updatedAt: now,
           },
         });
+      }
+      if (command.queueAhead === true && queuedRunStop === undefined) {
+        const releasedHeldRunIds = new Set(heldRunsToRelease.map((run) => run.id));
+        for (const shift of userQueuePositionsBehindFirst(projection)) {
+          if (shift.run.queuePosition === shift.queuePosition) continue;
+          yield* emitEvent({
+            type: "run.updated",
+            threadId: command.threadId,
+            runId: shift.run.id,
+            ...(shift.run.rootNodeId === null ? {} : { nodeId: shift.run.rootNodeId }),
+            providerInstanceId: shift.run.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              ...shift.run,
+              ...(releasedHeldRunIds.has(shift.run.id) ? { queueHeld: false } : {}),
+              queuePosition: shift.queuePosition,
+            },
+          });
+        }
       }
       if (queuedRunStop !== undefined) {
         return yield* stopRunForQueuedCommand({
@@ -13076,11 +13099,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: "This question has already been answered.",
         });
       }
-      if (request.kind !== "user_input" || request.responseCapability.type !== "message") {
+      if (request.kind !== "user_input" || request.responseCapability.type === "not_resumable") {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: "This question needs an answer. Answer it or stop the turn.",
+          cause:
+            request.kind === "user_input" && request.responseCapability.type === "not_resumable"
+              ? request.responseCapability.reason
+              : "This question needs an answer. Answer it or stop the turn.",
         });
       }
       yield* dispatchRuntimeRequestRespond(
@@ -17707,6 +17733,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 context: { version: 1 as const, records: [], guest: guestSend.guest },
               };
         cancelUnsettledEffects = yield* dispatchMessage(dispatched, events, effects);
+        if (dispatched.dismissUserInputRequestId !== undefined) {
+          const requestId = dispatched.dismissUserInputRequestId;
+          const alreadyResolved = (yield* Ref.get(events)).some(
+            (event) =>
+              event.type === "runtime-request.updated" &&
+              event.payload.id === requestId &&
+              event.payload.status !== "pending",
+          );
+          if (!alreadyResolved) {
+            const pendingRequest = yield* projectionStore
+              .getRuntimeRequest(dispatched.threadId, requestId)
+              .pipe(mapDispatchError(command));
+            if (
+              pendingRequest !== undefined &&
+              pendingRequest.status === "pending" &&
+              pendingRequest.kind === "user_input" &&
+              pendingRequest.responseCapability.type !== "not_resumable"
+            ) {
+              yield* dispatchRuntimeRequestRespond(
+                {
+                  type: "runtime-request.respond",
+                  commandId: command.commandId,
+                  threadId: dispatched.threadId,
+                  requestId,
+                  decision: "cancel",
+                },
+                events,
+                effects,
+              );
+            }
+          }
+        }
         yield* recordSubagentFollowup(dispatched, events).pipe(mapDispatchError(command));
         break;
       }
@@ -18100,11 +18158,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     // The run-end release can lag behind a new send; start the queue first so the send waits behind it.
-    // A restart continuation resumes the ended run, so it must not be overtaken by the queue.
-    // A steer follow-up takes its place first and starts the queue after it commits. A send that
-    // beats the run-end reaction places the ended run's unread steers before it starts anything.
+    // Restart continuations and queue-ahead answers must not wait behind the queue. A steer follow-up
+    // takes its place first and starts the queue after it commits, placing unread steers before it.
     if (
       command.type === "message.dispatch" &&
+      command.queueAhead !== true &&
       command.restartContinuationOfRunId === undefined &&
       command.steerFollowUpOfRunId === undefined &&
       (command.dispatchMode.type === "start_immediately" ||

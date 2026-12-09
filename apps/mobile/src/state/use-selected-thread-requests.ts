@@ -16,7 +16,9 @@ import { scopedThreadKey } from "../lib/scopedEntities";
 import {
   clearComposerDraft,
   composerDraftsAtom,
+  getComposerDraftSnapshot,
   questionAttachmentDraftsAtom,
+  releaseComposerDraftModelSelection,
 } from "./use-composer-drafts";
 import {
   composerAttachmentUploadsAtom,
@@ -27,6 +29,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 
 import {
+  MessageId,
+  type ChatAttachment,
   type EnvironmentId,
   type ProviderApprovalDecision,
   type RuntimeRequestId,
@@ -41,12 +45,16 @@ import {
   seedUserInputDraftAnswers,
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
+import { uuidv4 } from "../lib/uuid";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { environmentThreadDetails, threadEnvironment } from "./threads";
 import {
   buildPendingUserInputAnswers,
+  formatQueuedQuestionAnswers,
+  questionSetUsesCustomAnswer,
   setPendingUserInputCustomAnswer,
   togglePendingUserInputOptionSelection,
   type PendingUserInputDraftAnswer,
@@ -211,6 +219,7 @@ export function useSelectedThreadRequests() {
     threadEnvironment.dismissUserInput,
     "thread user input dismissal",
   );
+  const startTurn = useAtomCommand(threadEnvironment.startTurn, "thread turn start");
   const { selectedThread: selectedThreadShell } = useThreadSelection();
   const pendingRequests = useSelectedThreadPendingRequests();
   const userInputDraftsByRequestKey = useAtomValue(userInputDraftsByRequestKeyAtom);
@@ -384,12 +393,10 @@ export function useSelectedThreadRequests() {
       !selectedThreadShell ||
       !activePendingUserInput ||
       activePendingUserInput.responseCapability === "not_resumable" ||
-      !activePendingUserInputAnswers ||
       !readEnvironmentScope(selectedThreadShell.environmentId, AuthOrchestrationOperateScope)
     ) {
       return;
     }
-
     const responseKey = questionAttachmentDraftKey(
       selectedThreadShell.environmentId,
       selectedThreadShell.id,
@@ -401,6 +408,7 @@ export function useSelectedThreadRequests() {
       string,
       import("@t3tools/contracts").UserInputAttachments[string]
     >();
+    const flatAttachments: ChatAttachment[] = [];
     for (const question of activePendingUserInput.questions) {
       const key = questionAttachmentDraftKey(
         selectedThreadShell.environmentId,
@@ -424,17 +432,80 @@ export function useSelectedThreadRequests() {
         );
         return;
       }
-      attachmentsByQuestionId.set(
-        question.id,
-        attachments.map((attachment) => ({
-          type: attachment.type,
-          id: attachment.uploadedAttachmentId!,
-          name: attachment.name,
-          mimeType: attachment.mimeType,
-          sizeBytes: attachment.sizeBytes,
-        })),
-      );
+      const ready = attachments.map((attachment) => ({
+        type: attachment.type,
+        id: attachment.uploadedAttachmentId!,
+        name: attachment.name,
+        mimeType: attachment.mimeType,
+        sizeBytes: attachment.sizeBytes,
+      }));
+      attachmentsByQuestionId.set(question.id, ready);
+      flatAttachments.push(...ready);
     }
+    // A pick of another provider only runs on a sent message, so the answers go as one.
+    const pickedModel = getComposerDraftSnapshot(
+      scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id),
+    ).modelSelection;
+    const switchesProvider =
+      pickedModel != null &&
+      pickedModel.instanceId !== selectedThreadShell.modelSelection.instanceId;
+    if (
+      switchesProvider ||
+      (!activePendingUserInputAnswers &&
+        questionSetUsesCustomAnswer(activePendingUserInput.questions, activePendingUserInputDrafts))
+    ) {
+      const text = formatQueuedQuestionAnswers(
+        activePendingUserInput.questions,
+        activePendingUserInputDrafts,
+      );
+      if (!text) return;
+      userInputResponsesInFlight.current.add(responseKey);
+      setRespondingUserInputId(activePendingUserInput.requestId);
+      const queued = await startTurn({
+        environmentId: selectedThreadShell.environmentId,
+        input: {
+          threadId: selectedThreadShell.id,
+          message: {
+            messageId: MessageId.make(uuidv4()),
+            role: "user",
+            text,
+            attachments: flatAttachments,
+          },
+          modelSelection: switchesProvider ? pickedModel : selectedThreadShell.modelSelection,
+          runtimeMode: selectedThreadShell.runtimeMode,
+          interactionMode: selectedThreadShell.interactionMode,
+          dispatchMode: "queue",
+          queueAhead: true,
+          dismissUserInputRequestId: activePendingUserInput.requestId,
+        },
+      });
+      userInputResponsesInFlight.current.delete(responseKey);
+      setRespondingUserInputId((current) =>
+        current === activePendingUserInput.requestId ? null : current,
+      );
+      if (queued._tag === "Failure") {
+        const error = squashAtomCommandFailure(queued);
+        Dialog.alert(
+          m(msg("Could not queue the answer")),
+          error instanceof Error ? error.message : m(msg("Try again.")),
+        );
+        return;
+      }
+      // The pick has run; released on the reply, so a later change from another client shows.
+      if (switchesProvider) {
+        releaseComposerDraftModelSelection(
+          scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id),
+          pickedModel,
+        );
+      }
+      collectAnsweredRequestDrafts(
+        selectedThreadShell.environmentId,
+        selectedThreadShell.id,
+        activePendingUserInput.requestId,
+      );
+      return queued;
+    }
+    if (!activePendingUserInputAnswers) return;
     userInputResponsesInFlight.current.add(responseKey);
     setRespondingUserInputId(activePendingUserInput.requestId);
     const result = await respondToUserInput({
