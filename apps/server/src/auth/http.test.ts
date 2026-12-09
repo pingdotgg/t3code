@@ -303,3 +303,42 @@ it.effect("reports expired and revoked sessions on 401 without revealing unverif
     expect(forgedReply.body).not.toHaveProperty("credentialFailureReason");
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+
+it.effect("says why the token endpoint refused an expired pairing code", () =>
+  Effect.gen(function* () {
+    const services = yield* Layer.build(
+      HttpRouter.serve(layerRoutes, { disableListenLog: true, disableLogger: true }).pipe(
+        Layer.provideMerge(layerEnvironmentAuth),
+        Layer.provide(ServerSecretStore.layer.pipe(Layer.provide(layerConfig))),
+        Layer.provideMerge(NodeHttpServer.layerTest),
+      ),
+    );
+    const serverAuth = Context.get(services, EnvironmentAuth.EnvironmentAuth);
+    const client = Context.get(services, HttpClient.HttpClient);
+
+    const pairing = yield* serverAuth.issuePairingCredential();
+    yield* TestClock.adjust("6 minutes");
+
+    const reply = yield* client
+      .execute(
+        HttpClientRequest.post("/oauth/token").pipe(
+          HttpClientRequest.bodyUrlParams({
+            grant_type: AuthTokenExchangeGrantType,
+            subject_token: pairing.credential,
+            subject_token_type: AuthEnvironmentBootstrapTokenType,
+            requested_token_type: AuthAccessTokenType,
+          }),
+        ),
+      )
+      .pipe(
+        Effect.flatMap((response) =>
+          response.json.pipe(Effect.map((body) => ({ status: response.status, body }))),
+        ),
+      );
+    expect(reply.status).toBe(401);
+    expect(reply.body).toMatchObject({ code: "auth_invalid", reason: "invalid_credential" });
+    // Without a reason the client can only say "The environment credential is invalid.", which
+    // never tells the user the code expired and a new one is needed.
+    expect(reply.body).toHaveProperty("credentialFailureReason");
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
