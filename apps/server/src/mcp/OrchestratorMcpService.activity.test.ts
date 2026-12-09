@@ -486,13 +486,15 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
         expect(result.items[0]).toMatchObject({
           text,
           textTruncated: index < expected.length - 1,
-          nextTextOffset: index < expected.length - 1 ? textOffset : null,
         });
+        expect(result.items[0]?.nextTextOffset).toBe(
+          index < expected.length - 1 ? textOffset : undefined,
+        );
       }
     }
     for (const [maxCharsPerItem, expected] of [
       [1, { text: "😀", textTruncated: true, nextTextOffset: 3 }],
-      [5, { text: "😀bc", textTruncated: false, nextTextOffset: null }],
+      [5, { text: "😀bc", textTruncated: false }],
     ] as const) {
       const midPair = yield* service.readThread(makeScope(), {
         threadId: parentThreadId,
@@ -502,6 +504,9 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
         maxCharsPerItem,
       });
       expect(midPair.items[0]).toMatchObject(expected);
+      if (!expected.textTruncated) {
+        expect(midPair.items[0]?.nextTextOffset).toBeUndefined();
+      }
     }
     const first = yield* service.readThread(makeScope(), {
       threadId: parentThreadId,
@@ -530,6 +535,140 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
     expect(webhookToolText).toContain("/api/hooks/task-1/[withheld]");
     expect(webhookToolText).not.toContain(webhookToken);
     expect(webhookToolText).not.toContain('"s3"');
+    expect(webhookToolText).not.toContain('\n  "');
+    expect(webhookTool.recentRuns).toEqual([]);
+    expect(webhookTool.earlierPosition).toBeUndefined();
+  }).pipe(Effect.provide(layer), Effect.runPromise);
+});
+
+it("readThread omits redundant boilerplate and limits default recentRuns", async () => {
+  const runs = Array.from({ length: 6 }, (_, index) =>
+    makeRun({
+      id: RunId.make(`run-mcp-compact-${index + 1}`),
+      ordinal: index + 1,
+      status: "completed",
+    }),
+  );
+  const projection = {
+    thread: baseThread({
+      threadId: parentThreadId,
+      title: "Compact",
+      instanceId: parentInstanceId,
+      model: "gpt-5.4",
+    }),
+    runs,
+    visibleTurnItems: [],
+    providerTurns: [],
+    runtimeRequests: [],
+    messages: [],
+    contextTransfers: [],
+    subagents: [],
+    updatedAt: now,
+  } as unknown as OrchestrationV2ThreadProjection;
+  const rows = [
+    {
+      position: 0,
+      visibility: "local",
+      sourceThreadId: parentThreadId,
+      sourceItemId: TurnItemId.make("turn-item-compact-0"),
+      item: {
+        type: "assistant_message",
+        runId: runs[0]!.id,
+        messageId: "msg-0",
+        status: "completed",
+        title: null,
+        text: "Earlier reply",
+        updatedAt: now,
+      },
+    },
+    {
+      position: 1,
+      visibility: "local",
+      sourceThreadId: parentThreadId,
+      sourceItemId: TurnItemId.make("turn-item-compact-1"),
+      item: {
+        type: "assistant_message",
+        runId: runs[5]!.id,
+        messageId: "msg-1",
+        status: "completed",
+        title: null,
+        text: "Latest reply",
+        updatedAt: now,
+      },
+    },
+  ];
+
+  const layer = layerOrchestratorService.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getTimelinePage: (_threadId, options) => {
+            const matched =
+              options.itemId !== undefined
+                ? rows.filter((row) => row.sourceItemId === options.itemId)
+                : options.beforePosition !== undefined
+                  ? rows.filter((row) => row.position < options.beforePosition!)
+                  : rows.filter((row) => row.position > (options.afterPosition ?? -1));
+            return Effect.succeed({
+              items: matched.slice(
+                0,
+                options.limit,
+              ) as unknown as OrchestrationV2ThreadProjection["visibleTurnItems"],
+              totalItems: rows.length,
+              hasMore: false,
+              hasEarlier: matched.length > 0 && matched[0]!.position > 0,
+            });
+          },
+          getThreadRecords: () => Effect.succeed(projection),
+          getProjectThreadRecords: () => Effect.succeed(projection),
+          getRunCount: () => Effect.succeed(runs.length),
+          getThreadShell: () =>
+            Effect.succeed(projection.thread as unknown as OrchestrationV2ThreadShell),
+        } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
+        ServerSettings.layerTest(),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([]),
+        } satisfies Partial<ProviderRegistry.ProviderRegistry["Service"]>),
+        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+          list: () => Effect.succeed({ tasks: [] }),
+        } satisfies Partial<ScheduledTaskService.ScheduledTaskService["Service"]>),
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+          list: () => Effect.succeed([]),
+        } satisfies Partial<ProviderAdapterRegistry.ProviderAdapterRegistryV2["Service"]>),
+        NodeCrypto.layer,
+      ),
+    ),
+  );
+
+  await Effect.gen(function* () {
+    const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+    const initial = yield* service.readThread(makeScope(), { threadId: parentThreadId });
+    expect(initial.recentRuns.map((run) => run.ordinal)).toEqual([6]);
+    expect("executedModel" in initial.recentRuns[0]!).toBe(false);
+    expect("pullRequests" in initial.thread).toBe(false);
+    expect("pullRequestCount" in initial.thread).toBe(false);
+    expect("openPullRequestCount" in initial.thread).toBe(false);
+    expect("lastTitleRegeneration" in initial.thread).toBe(false);
+    expect("pinned" in initial.thread).toBe(false);
+    expect("blockedOnThreadWait" in initial.thread).toBe(false);
+    expect("pendingBackgroundTasks" in initial.thread).toBe(false);
+    expect("earlierPosition" in initial).toBe(false);
+    expect("nextTextOffset" in initial.items[0]!).toBe(false);
+
+    const paged = yield* service.readThread(makeScope(), {
+      threadId: parentThreadId,
+      beforePosition: 1,
+    });
+    expect(paged.recentRuns).toEqual([]);
+
+    const explicit = yield* service.readThread(makeScope(), {
+      threadId: parentThreadId,
+      runLimit: 4,
+    });
+    expect(explicit.recentRuns.map((run) => run.ordinal)).toEqual([6, 5, 4, 3]);
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });
 
