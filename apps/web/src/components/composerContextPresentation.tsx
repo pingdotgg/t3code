@@ -2,6 +2,7 @@ import ChatMarkdown from "./ChatMarkdown";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { isSvgAttachment } from "@t3tools/shared/image";
 import { isUserAuthoredReviewComment } from "@t3tools/shared/reviewCommentFormat";
+import { trimMessageText } from "@t3tools/shared/model";
 import { ReadOnlySourcePreview } from "./files/AttachmentFilePreview";
 import type {
   ChatAttachment,
@@ -446,7 +447,7 @@ function ComposerReviewCommentDetails({ comment }: { comment: ReviewCommentConte
       </div>
       {comment.text.trim() ? (
         <ChatMarkdown
-          text={comment.text.trim()}
+          text={trimMessageText(comment.text)}
           cwd={undefined}
           parseRawHtml={false}
           lineBreaks
