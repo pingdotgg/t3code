@@ -10,11 +10,12 @@ import type { EnvironmentId, IssueCommentAudience, IssueRef } from "@t3tools/con
 import { msg, useGT } from "gt-react";
 import { ArrowUpIcon, ChevronDownIcon } from "lucide-react";
 import { useContext, useRef } from "react";
+import { flushSync } from "react-dom";
 
 import { m } from "~/i18n/messages";
 import { TextFieldSpeechControls, useTextFieldSpeech } from "~/speech/useTextFieldSpeech";
 import { cn } from "~/lib/utils";
-import { issueEnvironment } from "~/state/issues";
+import { issueEnvironment, refreshIssueLists } from "~/state/issues";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { ComposerSurface } from "../chat/ComposerSurface";
@@ -62,6 +63,8 @@ export function IssueCommentComposer({
     if (blocked !== null) return;
     const pending = beginIssueCommentPost(registry, draftAtom, text);
     if (pending === null) return;
+    const form = textareaRef.current?.form;
+    if (form?.contains(document.activeElement)) form.focus({ preventScroll: true });
     const result = await comment({
       environmentId,
       input: {
@@ -70,7 +73,11 @@ export function IssueCommentComposer({
         ...(audiences ? { audience: pending.audience } : {}),
       },
     });
-    finishIssueCommentPost(registry, draftAtom, pending, result._tag === "Success");
+    flushSync(() =>
+      finishIssueCommentPost(registry, draftAtom, pending, result._tag === "Success"),
+    );
+    if (document.activeElement === form) textareaRef.current?.focus({ preventScroll: true });
+    if (result._tag === "Success") refreshIssueLists(environmentId);
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
@@ -93,7 +100,8 @@ export function IssueCommentComposer({
           className={audiences && audience === "internal" ? "bg-warning-surface" : undefined}
         >
           <form
-            className="relative z-10 flex flex-col"
+            tabIndex={-1}
+            className="relative z-10 flex flex-col outline-none"
             onSubmit={(event) => {
               event.preventDefault();
               submitAfterDictation();
@@ -116,7 +124,12 @@ export function IssueCommentComposer({
               onChange={(event) => setBody(event.target.value)}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-                if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.shiftKey) {
+                if (
+                  event.key === "Enter" &&
+                  (event.metaKey || event.ctrlKey) &&
+                  !event.shiftKey &&
+                  !event.altKey
+                ) {
                   event.preventDefault();
                   if (!event.repeat) submitAfterDictation();
                 }

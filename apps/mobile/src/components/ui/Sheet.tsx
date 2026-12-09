@@ -10,6 +10,7 @@ import { NativeHeader, NativeScreen } from "../../native/ThemedScreenStack";
 import { AppText } from "./AppText";
 import { Button } from "./Button";
 import { IconButton } from "./IconButton";
+import { SheetOpenContext } from "./SheetOpenContext";
 
 const HEADER_SCROLL_EDGE_EFFECTS = nativeHeaderScrollEdgeEffects(Platform.OS, Platform.Version);
 
@@ -23,6 +24,7 @@ export function Sheet(props: SheetProps) {
   const screenId = useId();
   const { height } = useWindowDimensions();
   const [isOpen, setIsOpen] = useState(true);
+  const open = isOpen && props.open !== false;
   const close = () => {
     if (!props.dismissDisabled) setIsOpen(false);
   };
@@ -31,7 +33,7 @@ export function Sheet(props: SheetProps) {
   if (props.fitToContents) {
     return (
       <FormSheet
-        isOpen={isOpen && props.open !== false}
+        isOpen={open}
         detents="fitToContents"
         prefersGrabberVisible
         preventNativeDismiss={props.dismissDisabled}
@@ -70,7 +72,7 @@ export function Sheet(props: SheetProps) {
               )}
             </View>
           </View>
-          {props.children}
+          <SheetOpenContext value={open}>{props.children}</SheetOpenContext>
         </View>
       </FormSheet>
     );
@@ -78,7 +80,7 @@ export function Sheet(props: SheetProps) {
 
   return (
     <FormSheet
-      isOpen={isOpen && props.open !== false}
+      isOpen={open}
       detents={formSheetDetents(0.5, 0.9)}
       prefersGrabberVisible
       preventNativeDismiss={props.dismissDisabled}
@@ -100,7 +102,7 @@ export function Sheet(props: SheetProps) {
             scrollEdgeEffects={HEADER_SCROLL_EDGE_EFFECTS}
             className="flex-1 bg-sheet"
           >
-            {props.children}
+            <SheetOpenContext value={open}>{props.children}</SheetOpenContext>
             <NativeHeader
               backgroundColor="rgba(0,0,0,0)"
               tintColorClassName="accent-foreground"

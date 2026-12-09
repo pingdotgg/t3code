@@ -463,7 +463,12 @@ export function EnvironmentsMap(
             ? { choice: offer.target.environmentId }
             : {
                 choice: ANOTHER_ADDRESS,
-                address: offer.target.address ?? "",
+                address: offer.target.addresses[0] ?? "",
+                ...(offer.target.addresses.length > 1
+                  ? { alternateAddresses: offer.target.addresses.slice(1) }
+                  : {}),
+                ...(offer.target.saved ? { saved: true } : {}),
+                ...(offer.target.expected ? { expected: offer.target.expected } : {}),
                 ...(offer.target.through ? { through: offer.target.through } : {}),
               },
     }));
@@ -1464,6 +1469,7 @@ const FleetScene = memo(function FleetScene({
   });
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
     const direction = ARROW_ROVE[event.key];
     const from = (event.target as HTMLElement).closest<HTMLElement>("[data-fleet-node]");
     if (event.key === " " && from !== null && tickable(from.dataset.fleetNode ?? "")) {

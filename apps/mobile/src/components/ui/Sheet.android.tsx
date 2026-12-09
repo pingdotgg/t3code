@@ -7,12 +7,14 @@ import { BottomSheetContext } from "./BottomSheetContext";
 import { Button } from "./Button";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 import { ScreenContent } from "./ScreenContent";
+import { SheetOpenContext } from "./SheetOpenContext";
 import type { SheetProps } from "./Sheet.types";
 export type { SheetProps } from "./Sheet.types";
 
 export function Sheet(props: SheetProps) {
   const containerStyle = useResolveClassNames("bg-header");
   const [isOpen, setIsOpen] = useState(true);
+  const open = isOpen && props.open !== false;
   const { height } = useWindowDimensions();
   const appBar = (
     <AppBar
@@ -34,7 +36,7 @@ export function Sheet(props: SheetProps) {
   );
   return (
     <FormSheet
-      isOpen={isOpen && props.open !== false}
+      isOpen={open}
       detents={props.fitToContents ? "fitToContents" : [0.5, 0.9]}
       prefersGrabberVisible={false}
       preventNativeDismiss={props.dismissDisabled}
@@ -52,7 +54,9 @@ export function Sheet(props: SheetProps) {
               className="flex-col-reverse bg-header"
               style={{ maxHeight: height * 0.92 }}
             >
-              <ScreenContent fitToContents>{props.children}</ScreenContent>
+              <ScreenContent fitToContents>
+                <SheetOpenContext value={open}>{props.children}</SheetOpenContext>
+              </ScreenContent>
               {appBar}
               <SheetGrabber />
             </View>
@@ -60,7 +64,9 @@ export function Sheet(props: SheetProps) {
             // Android FormSheet does not bound flex children.
             <View collapsable={false} className="absolute inset-0 bg-header">
               {appBar}
-              <ScreenContent>{props.children}</ScreenContent>
+              <ScreenContent>
+                <SheetOpenContext value={open}>{props.children}</SheetOpenContext>
+              </ScreenContent>
               <SheetGrabber />
             </View>
           )}

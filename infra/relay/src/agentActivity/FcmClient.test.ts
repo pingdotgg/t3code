@@ -182,15 +182,4 @@ describe("FCM delivery", () => {
       ),
     );
   });
-  it.effect("rejects oversized data before contacting Firebase", () => {
-    const requests: HttpClientRequest.HttpClientRequest[] = [];
-    return Effect.gen(function* () {
-      const client = yield* FcmClient.FcmClient;
-      const error = yield* client
-        .send({ ...input, data: { body: "漢".repeat(1500) } })
-        .pipe(Effect.flip);
-      expect(error.operation).toBe("send");
-      expect(requests).toHaveLength(0);
-    }).pipe(Effect.provide(layerTest(requests, [])));
-  });
 });

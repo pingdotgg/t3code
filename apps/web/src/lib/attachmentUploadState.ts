@@ -1,3 +1,4 @@
+import { wholeUploadPercent } from "@t3tools/client-runtime/upload-progress";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { msg, type Msg } from "gt-react";
 
@@ -63,6 +64,5 @@ export function attachmentUploadBlockReason(
 }
 
 export function formatAttachmentUploadProgress(progress: number): string {
-  const bounded = Math.max(0, Math.min(1, Number.isFinite(progress) ? progress : 0));
-  return `${Math.floor(bounded * 100)}%`;
+  return `${wholeUploadPercent(progress)}%`;
 }
