@@ -1397,7 +1397,7 @@ const installIntoSession = Effect.fn("nativeClient.installIntoSession")(function
         ...(app.name === "nitro"
           ? ["--relaunch", ...server.flatMap((argument) => ["--launch-args", argument])]
           : [
-              `t3code-dev://expo-development-client/?url=${url}&disableOnboarding=1&disableFab=1&disableAutoLaunch=1`,
+              `rocc-dev://expo-development-client/?url=${url}&disableOnboarding=1&disableFab=1&disableAutoLaunch=1`,
             ]),
         ...target,
       ],

@@ -21,7 +21,7 @@ import {
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { usePrepareTriage } from "./usePrepareTriage";
 
-const CLI_COMMAND = "npx t3 triage";
+const CLI_COMMAND = "rocc triage";
 
 /**
  * In-app `t3 triage`, as on web: the server writes the session files and

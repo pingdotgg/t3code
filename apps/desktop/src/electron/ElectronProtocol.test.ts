@@ -74,7 +74,7 @@ describe("ElectronProtocol", () => {
         clerkFrontendApiHostname: undefined,
       });
       const request = (pathname: string, init?: RequestInit) =>
-        Effect.promise(() => handler!(new Request(`t3code://app${pathname}`, init)));
+        Effect.promise(() => handler!(new Request(`rocc://app${pathname}`, init)));
 
       const page = yield* request("/settings/connections");
       assert.equal(yield* Effect.promise(() => page.text()), "<html>app</html>");
@@ -133,7 +133,7 @@ describe("ElectronProtocol", () => {
         const document = () =>
           Effect.promise(() =>
             handler!(
-              new Request("t3code://app/", {
+              new Request("rocc://app/", {
                 headers: { accept: "text/html" },
               }),
             ).then((response) => response.text()),
@@ -144,7 +144,7 @@ describe("ElectronProtocol", () => {
         yield* fs.remove(`${custom}/index.html`);
         assert.include(yield* document(), "Use bundled frontend");
         const missing = yield* Effect.promise(() =>
-          handler!(new Request("t3code://app/missing.js")),
+          handler!(new Request("rocc://app/missing.js")),
         );
         assert.equal(missing.status, 404);
         yield* frontend.restore;
@@ -174,7 +174,7 @@ describe("ElectronProtocol", () => {
           clerkFrontendApiHostname: undefined,
         });
         const request = (path: string) =>
-          Effect.promise(() => handler!(new Request(`t3code://app${path}`)));
+          Effect.promise(() => handler!(new Request(`rocc://app${path}`)));
         let changed = yield* Deferred.make<void>();
         yield* frontend.onChange(() => Deferred.doneUnsafe(changed, Effect.void));
         const select = (server: string) => frontend.choose({ server }, () => Effect.succeed(true));
@@ -279,11 +279,11 @@ describe("ElectronProtocol", () => {
 
           const response = yield* Effect.promise(() =>
             handler!(
-              new Request("t3code-dev://app/api/health?verbose=1", {
+              new Request("rocc-dev://app/api/health?verbose=1", {
                 headers: {
                   accept: "application/json",
-                  origin: "t3code-dev://app",
-                  referer: "t3code-dev://app/",
+                  origin: "rocc-dev://app",
+                  referer: "rocc-dev://app/",
                   "sec-fetch-site": "same-origin",
                 },
               }),

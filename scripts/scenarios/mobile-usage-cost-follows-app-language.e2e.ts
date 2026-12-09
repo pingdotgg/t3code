@@ -61,11 +61,11 @@ test("Mobile Usage formats costs in German", IOS, async ({ t3, app, screen, devi
   await app.clearState().catch(() => {});
   await t3.open();
   await screen.getByText("demo", { exact: false }).first().waitFor({ timeout: 120_000 });
-  await device.openLink("t3code-dev://settings/language", { app: "com.t3tools.t3code.dev" });
+  await device.openLink("rocc-dev://settings/language", { app: "com.t3tools.t3code.dev" });
   await device.alert("accept").catch(() => {});
   await screen.getByLabel("Deutsch", { exact: true }).tap();
   await screen.getByText("Sprache", { exact: true }).first().waitFor();
-  await device.openLink("t3code-dev://settings/usage?tab=usage", { app: "com.t3tools.t3code.dev" });
+  await device.openLink("rocc-dev://settings/usage?tab=usage", { app: "com.t3tools.t3code.dev" });
   await device.alert("accept").catch(() => {});
   const cost = screen.getByText(/^(?:\$0\.02|0,02\s?\$)\*$/);
   await cost.waitFor();

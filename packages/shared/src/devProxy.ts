@@ -23,7 +23,7 @@ export function frontendFingerprint(publicKeyDigest: string) {
   return publicKeyDigest.slice(0, 24).replace(/.{4}(?=.)/g, "$& ");
 }
 
-// Vite derives HMR from import.meta.url (t3code://app on desktop) and otherwise
+// Vite derives HMR from import.meta.url (rocc://app on desktop) and otherwise
 // falls back to the dev machine's loopback address, which may be a different host.
 export function desktopViteClient(code: string, target: URL) {
   return code

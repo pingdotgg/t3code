@@ -7,6 +7,10 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Argument, Command } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
+import * as Cause from "effect/Cause";
+import * as Console from "effect/Console";
+import * as Runtime from "effect/Runtime";
+import { rebrandCliText } from "@t3tools/shared/rocc/brand";
 
 import * as NetService from "@t3tools/shared/Net";
 import packageJson from "../package.json" with { type: "json" };
@@ -86,6 +90,32 @@ const roccServiceCommand = Command.make("service").pipe(
       ),
   ),
 ) as unknown as RoccServiceCommand;
+
+// rocc fork: --help, errors and command output share the Effect console, so one wrapper rebrands them
+// (product names, and `t3 <command>` hints that the CLI installed as `rocc` answers to).
+const rebrandArgs = (args: ReadonlyArray<unknown>) =>
+  args.map((arg) => (typeof arg === "string" ? rebrandCliText(arg) : arg));
+const withRoccConsole = <A, E, R>(self: Effect.Effect<A, E, R>) =>
+  Console.consoleWith((base) =>
+    Effect.provideService(
+      self,
+      Console.Console,
+      Object.assign(Object.create(base), {
+        log: (...args: ReadonlyArray<unknown>) => base.log(...rebrandArgs(args)),
+        info: (...args: ReadonlyArray<unknown>) => base.info(...rebrandArgs(args)),
+        warn: (...args: ReadonlyArray<unknown>) => base.warn(...rebrandArgs(args)),
+        error: (...args: ReadonlyArray<unknown>) => base.error(...rebrandArgs(args)),
+      }) as Console.Console,
+    ),
+  );
+
+// runMain logs an unhandled failure after the rebranding console is gone; log it inside instead.
+const reportFailure = <A, E, R>(self: Effect.Effect<A, E, R>) =>
+  Effect.tapCause(self, (cause) =>
+    Cause.hasInterruptsOnly(cause) || !Runtime.getErrorReported(Cause.squash(cause))
+      ? Effect.void
+      : Effect.logError(cause),
+  );
 
 const layerCliRuntime = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer);
 
@@ -188,6 +218,8 @@ export function runCli() {
     ),
     Effect.scoped,
     Effect.provide(layerCliRuntime),
-    NodeRuntime.runMain,
+    reportFailure,
+    withRoccConsole,
+    NodeRuntime.runMain({ disableErrorReporting: true }),
   );
 }

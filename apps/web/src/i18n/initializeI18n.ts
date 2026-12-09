@@ -1,3 +1,4 @@
+import { rebrandCatalog } from "@t3tools/shared/rocc/brand";
 import { initializeGT } from "gt-react";
 
 import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "./locales";
@@ -6,7 +7,7 @@ import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "./locales";
 async function loadTranslations(locale: string): Promise<unknown> {
   if (locale === DEFAULT_LOCALE) return {};
   const module: { default: unknown } = await import(`./translations/${locale}.json`);
-  return module.default;
+  return rebrandCatalog(module.default);
 }
 
 /** Sets up GT's singletons. `<I18nProvider>` names the locale and GT loads its catalog. */

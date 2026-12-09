@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 import * as Electron from "electron";
+import { rebrandText } from "@t3tools/shared/rocc/brand";
 
 export interface ElectronAppMetadata {
   readonly appVersion: string;
@@ -190,7 +191,14 @@ export const make = ElectronApp.of({
   }),
   setAboutPanelOptions: Effect.fn("ElectronApp.setAboutPanelOptions")(function (options) {
     return Effect.sync(() => {
-      Electron.app.setAboutPanelOptions(options);
+      Electron.app.setAboutPanelOptions(
+        Object.fromEntries(
+          Object.entries(options).map(([key, value]) => [
+            key,
+            typeof value === "string" ? rebrandText(value) : value,
+          ]),
+        ),
+      );
     });
   }),
   setAppUserModelId: Effect.fn("ElectronApp.setAppUserModelId")(function (id) {

@@ -4,8 +4,8 @@ import type { CustomFrontendSource } from "../app/DesktopCustomFrontend.ts";
 import { m } from "../i18n/messages.ts";
 
 export const PICKER_ORIGIN = "https://frontend-picker.invalid";
-export const GUIDE = "https://t3.codes/docs/custom-frontends";
-export const TERMS = "https://t3.codes/terms-of-service#liability";
+export const GUIDE = "https://github.com/Ryan-Thurman/rocc";
+export const TERMS = "https://github.com/Ryan-Thurman/rocc";
 
 const escapeHtml = (value: string) =>
   value.replace(

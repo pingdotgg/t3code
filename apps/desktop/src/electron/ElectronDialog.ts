@@ -5,6 +5,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as Electron from "electron";
+import { rebrandText } from "@t3tools/shared/rocc/brand";
 
 export class ElectronDialogPickFolderError extends Schema.TaggedError<ElectronDialogPickFolderError>()(
   "ElectronDialogPickFolderError",
@@ -104,6 +105,13 @@ export class ElectronDialog extends Context.Service<
   }
 >()("@t3tools/desktop/electron/ElectronDialog") {}
 
+const rebrandMessageBox = (options: Electron.MessageBoxOptions): Electron.MessageBoxOptions => ({
+  ...options,
+  message: rebrandText(options.message),
+  ...(options.title === undefined ? {} : { title: rebrandText(options.title) }),
+  ...(options.detail === undefined ? {} : { detail: rebrandText(options.detail) }),
+});
+
 /** @public */
 export const make = ElectronDialog.of({
   pickFolder: Effect.fn("desktop.electron.dialog.pickFolder")(function* (input) {
@@ -170,8 +178,8 @@ export const make = ElectronDialog.of({
     return Effect.tryPromise({
       try: () =>
         owner === undefined
-          ? Electron.dialog.showMessageBox(options)
-          : Electron.dialog.showMessageBox(owner, options),
+          ? Electron.dialog.showMessageBox(rebrandMessageBox(options))
+          : Electron.dialog.showMessageBox(owner, rebrandMessageBox(options)),
       catch: (cause) =>
         new ElectronDialogShowMessageBoxError({
           type: options.type ?? null,
@@ -185,7 +193,7 @@ export const make = ElectronDialog.of({
   }),
   showErrorBox: Effect.fn("ElectronDialog.showErrorBox")(function (title, content) {
     return Effect.try({
-      try: () => Electron.dialog.showErrorBox(title, content),
+      try: () => Electron.dialog.showErrorBox(rebrandText(title), rebrandText(content)),
       catch: (cause) =>
         new ElectronDialogShowErrorBoxError({
           titleLength: title.length,
