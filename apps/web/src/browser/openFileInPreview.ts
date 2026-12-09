@@ -137,11 +137,15 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
     );
   }
   const hostRef = rightPanelHostRef(input.threadRef);
-  const insideWorkspace =
-    mediaFileReference(input.filePath, input.workspaceRoot).relativePath !== undefined;
+  const relativePath = mediaFileReference(input.filePath, input.workspaceRoot).relativePath;
+  const insideWorkspace = relativePath !== undefined;
   const resource: AssetResource =
     input.draft === true && input.workspaceRoot !== undefined
-      ? { _tag: "draft-workspace-file", cwd: input.workspaceRoot, path: input.filePath }
+      ? {
+          _tag: "draft-workspace-file",
+          cwd: input.workspaceRoot,
+          path: relativePath ?? input.filePath,
+        }
       : {
           _tag: insideWorkspace ? "workspace-file" : "media-file",
           threadId: input.threadRef.threadId,

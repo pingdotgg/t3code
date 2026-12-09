@@ -216,7 +216,7 @@ describe("openUrlInPreview from a link", () => {
 describe("openFileInPreview", () => {
   it.each([
     [false, { _tag: "workspace-file", threadId: threadRef.threadId, path: "/repo/index.html" }],
-    [true, { _tag: "draft-workspace-file", cwd: "/repo", path: "/repo/index.html" }],
+    [true, { _tag: "draft-workspace-file", cwd: "/repo", path: "index.html" }],
   ] as const)(
     "asks for a resource the server can resolve when draft is %s",
     async (draft, resource) => {
