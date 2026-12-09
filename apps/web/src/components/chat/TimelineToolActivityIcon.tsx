@@ -6,7 +6,6 @@ import { use, useState } from "react";
 import { T3Wordmark } from "../T3Wordmark";
 import {
   BotIcon,
-  BrainIcon,
   CheckIcon,
   CircleAlertIcon,
   EyeIcon,
@@ -26,6 +25,7 @@ import {
 import { useAssetUrlState } from "../../assets/assetUrls";
 import { cn } from "~/lib/utils";
 import { TimelineRowCtx } from "./timelineRowContext";
+import { WeaveIcon } from "./WeaveIcon";
 
 export const failedToolIconClassName = "text-tool-error-icon/40";
 
@@ -35,7 +35,7 @@ export function toolIconAcceptsTint(toolIcon: ToolActivityIcon | undefined): boo
 
 export type WorkEntryIconName =
   | "bot"
-  | "brain"
+  | "thinking"
   | "browser"
   | "check"
   | "list-todo"
@@ -236,8 +236,8 @@ function WorkEntryIcon({ name, className }: { name: WorkEntryIconName; className
       return <PullRequestGlyph.pullRequest className={className} aria-hidden />;
     case "bot":
       return <BotIcon className={className} aria-hidden />;
-    case "brain":
-      return <BrainIcon className={className} aria-hidden />;
+    case "thinking":
+      return <WeaveIcon className={className} />;
     case "browser":
     case "computer":
       return <BrowserAppIcon className={className} />;

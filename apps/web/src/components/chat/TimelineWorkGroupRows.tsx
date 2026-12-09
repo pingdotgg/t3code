@@ -51,6 +51,7 @@ import {
   type WorkEntryIconName,
   ToolActivityIconView,
 } from "./TimelineToolActivityIcon";
+import { WeaveIcon } from "./WeaveIcon";
 import {
   useThreadReadTarget,
   threadReadLabel,
@@ -453,7 +454,7 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
         liveAnswerPreview ??
         gt`Thinking`
       }
-      iconName="brain"
+      iconName="thinking"
       iconNode={
         providerStarting === null ? undefined : (
           <ProviderStartingIcon
@@ -514,6 +515,7 @@ function LiveActivityRow({
         failed={failed}
         announceFailure={failed}
         active={animated && !shimmer}
+        animateIcon={animated}
       />
       {showShimmer ? (
         <ActivityShimmerOverlay>
@@ -523,6 +525,7 @@ function LiveActivityRow({
             iconNode={iconNode}
             toolIcon={toolIcon}
             highlighted
+            animateIcon
           />
         </ActivityShimmerOverlay>
       ) : null}
@@ -539,6 +542,7 @@ function LiveActivityContent({
   announceFailure = false,
   active = false,
   highlighted = false,
+  animateIcon = false,
 }: {
   label: ReactNode;
   iconName: WorkEntryIconName | undefined;
@@ -548,6 +552,7 @@ function LiveActivityContent({
   announceFailure?: boolean;
   active?: boolean;
   highlighted?: boolean;
+  animateIcon?: boolean;
 }) {
   const gt = useGT();
   const showTrailingFailureMark =
@@ -571,6 +576,8 @@ function LiveActivityContent({
           >
             {iconNode ? (
               <span className={cn("flex", !highlighted && "opacity-70")}>{iconNode}</span>
+            ) : iconName === "thinking" && toolIcon === undefined ? (
+              <WeaveIcon animate={animateIcon} />
             ) : (
               <ToolActivityIconView
                 icon={toolIcon}
@@ -652,7 +659,7 @@ export function LiveWorkEntryTimelineRow({
             <span className="flex size-4 items-center justify-center text-icon-muted">
               <ToolActivityIconView
                 icon={undefined}
-                fallbackName="brain"
+                fallbackName="thinking"
                 className="block size-4 shrink-0 stroke-2"
                 muted
               />

@@ -44,7 +44,7 @@ export function toolGroupSummaryIconName(
     case "dynamic-tool":
       return "hammer";
     case "reasoning":
-      return "brain";
+      return "thinking";
     case "agent-tool":
       return "bot";
     case "tone-tool":
@@ -67,7 +67,7 @@ export function workToneIcon(tone: TimelineWorkEntry["tone"]): {
   }
   if (tone === "thinking") {
     return {
-      iconName: "brain",
+      iconName: "thinking",
       className: "text-icon-muted",
     };
   }
