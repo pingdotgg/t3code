@@ -82,7 +82,7 @@ extension ChatController {
             })
         }
         if showingCache { return ReadAloud.controls(before: items + [common]) }
-        if let retry = setupRetryAction() { items.insert(retry, at: 0) }
+        if let action = setupRetryAction() ?? resumeAction() { items.insert(action, at: 0) }
         var threads: [UIMenuElement] = []
         if let thread {
             if workspace.canStartOnSameCheckout(thread) {
@@ -337,6 +337,8 @@ extension ChatController {
 
     func retryAction(_ item: TimelineItem) -> UIAction? {
         guard let runID = item.runId, canCompose else { return nil }
+        if item.raw["type"] == "run_interrupt_result" || item.raw["failure"]["class"] == "usage_limit",
+           detail?.resumableRunID == runID, let resume = resumeAction() { return resume }
         if item.isPreparationStep || item.isPreparationFailure || item.raw["type"] == "run_interrupt_result" {
             return setupRetryAction(for: runID)
         }
@@ -357,18 +359,57 @@ extension ChatController {
         }
     }
 
+    private static let resumeIdentifier = UIAction.Identifier("thread.resume")
+
+    private func resumeAction() -> UIAction? {
+        guard canCompose, workspace?.canOperate == true, !composer.isRewinding, composer.editingQueuedRunID == nil,
+              let subscription = activeSubscription, let detail, let target = ThreadResume(detail) else { return nil }
+        let title = target.held.isEmpty ? String(localized: "Resume") : String(localized: "Resume and continue queue")
+        return UIAction(title: title, image: UIImage(systemName: "play"), identifier: Self.resumeIdentifier,
+                        attributes: resumingRunID == nil ? [] : .disabled) { [weak self] _ in
+            self?.performAction { [weak self] in
+                guard let self, resumingRunID == nil, threadID == target.threadID,
+                      activeSubscription == subscription, let commands = liveCommands else { return }
+                guard let selection = composer.selection else { throw WorkspaceError.noModel }
+                resumingRunID = target.runID
+                refreshComposer()
+                defer { resumingRunID = nil; refreshComposer() }
+                guard let latest = await data.liveThread(target.threadID, on: subscription),
+                      activeSubscription == subscription else { throw RPCSubscription.changed }
+                guard workspace?.chat === self, isChatVisible else { return }
+                guard canCompose, workspace?.canOperate == true, !composer.isRewinding,
+                      composer.editingQueuedRunID == nil, composer.pendingSend == nil, !composer.queuedForDelivery,
+                      composer.selection == selection, ThreadResume(latest) == target else {
+                    throw RPCError(String(localized: "The thread changed. Select \(title) again when the thread is idle."))
+                }
+                try composer.validateSelection(selection)
+                // A user dispatch already releases held messages. A separate queue.resume could undo a later Stop.
+                try await commands.resume(thread: latest.thread, runID: target.runID, selection: selection)
+            }
+        }
+    }
+
     func updateQueue(_ button: UIButton, detail: ThreadDetail) {
-        button.isHidden = detail.queuedRuns.isEmpty || !canCompose
-        button.isEnabled = liveCommands != nil
-        guard button.isEnabled else { return }
-        composer.updateQueuedRuns(detail.queuedRuns)
+        let live = liveCommands != nil
+        if live { composer.updateQueuedRuns(detail.queuedRuns) }
+        let resume = detail.queuedRuns.isEmpty ? resumeAction() : nil
+        button.isHidden = !canCompose || (detail.queuedRuns.isEmpty && resume == nil)
+        button.isEnabled = live && resumingRunID == nil
         guard !button.isHidden else { return }
         var config = UIButton.Configuration.plain()
-        config.image = UIImage(systemName: "list.number")
+        config.image = resume?.image ?? UIImage(systemName: "list.number")
         config.imagePadding = 8
-        config.title = String(localized: "\(detail.queuedRuns.count) queued")
+        config.title = resume?.title ?? String(localized: "\(detail.queuedRuns.count) queued")
         button.configuration = config
+        if let resume {
+            button.menu = nil
+            button.showsMenuAsPrimaryAction = false
+            button.addAction(resume, for: .touchUpInside)
+            return
+        }
         if button.menu == nil {
+            button.removeAction(identifiedBy: Self.resumeIdentifier, for: .touchUpInside)
+            button.showsMenuAsPrimaryAction = true
             button.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
                 done(self?.queueActions() ?? [])
             }])
@@ -380,12 +421,13 @@ extension ChatController {
         let id = detail.thread.id
         let canStart = !composer.isRewinding && detail.canStartQueuedRun
         var entries: [UIMenuElement] = []
-        if canStart, composer.editingQueuedRunID == nil, detail.queuedRuns.contains(where: { $0["queueHeld"] == true }) {
+        if let action = setupRetryAction() ?? resumeAction() {
+            entries.append(action)
+        } else if canStart, detail.resumableRunID == nil, composer.editingQueuedRunID == nil,
+                  detail.queuedRuns.contains(where: { $0["queueHeld"] == true }) {
             entries.append(UIAction(title: String(localized: "Resume queue"), image: UIImage(systemName: "play")) { [weak self, commands] _ in
                 self?.startQueue(commands, threadID: id)
             })
-        } else if let retry = setupRetryAction() {
-            entries.append(retry)
         }
         for run in detail.queuedRuns {
             guard let runID = run["id"].string else { continue }
@@ -455,7 +497,8 @@ extension ChatController {
                       detail.containsQueued(run, item: item) else { throw changed }
                 try await commands.startQueued(threadID: id, runID: runID)
             } else {
-                guard composer.editingQueuedRunID == nil, detail.queuedRuns.contains(where: { $0["queueHeld"] == true }) else { throw changed }
+                guard composer.editingQueuedRunID == nil, detail.resumableRunID == nil,
+                      detail.queuedRuns.contains(where: { $0["queueHeld"] == true }) else { throw changed }
                 try await commands.resumeQueue(threadID: id)
             }
         }
@@ -516,6 +559,34 @@ private extension RPCClient {
     func promoteScratchThread(_ id: String, on socket: Int, subscription: RPCSubscription?) async throws {
         guard connectedSocketID == socket else { throw RPCSubscription.changed }
         _ = try await call("projects.createFromThread", ["threadId": .string(id)], whileActive: subscription)
+    }
+}
+
+struct ThreadResume: Equatable {
+    let threadID: String
+    let runID: String
+    let held: [JSON]
+    private let messages: [JSON]
+    private let project: String
+    private let worktree: String?
+    private let branch: String?
+    private let model: JSON?
+    private let runtime: String
+    private let interaction: String
+
+    init?(_ detail: ThreadDetail) {
+        guard let id = detail.resumableRunID, detail.pendingRequests.isEmpty, detail.canStartQueuedRun,
+              detail.retryableSetup(for: id) == nil else { return nil }
+        threadID = detail.thread.id
+        runID = id
+        held = detail.queuedRuns.filter { $0["queueHeld"] == true }
+        messages = held.isEmpty ? [] : detail.queuedItems
+        project = detail.thread.projectId
+        worktree = detail.thread.worktreePath
+        branch = detail.thread.branch
+        model = detail.thread.modelSelection
+        runtime = detail.thread.runtimeMode
+        interaction = detail.thread.interactionMode
     }
 }
 

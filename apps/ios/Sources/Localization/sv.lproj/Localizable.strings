@@ -55,6 +55,7 @@
 "Off in your account settings" = "Avstängt i kontoinställningarna";
 "Off in your organization’s settings" = "Avstängt av din organisation";
 "On the other machine, turn on Linked environments in Settings → Labs." = "På den andra datorn aktiverar du Länkade miljöer i Inställningar → Labs.";
+"Originally queued, then promoted to steer the active turn" = "Köades först och flyttades sedan upp för att styra om den aktiva omgången";
 "Pause reading" = "Pausa uppläsningen";
 "Play in background" = "Spela i bakgrunden";
 "Play preview" = "Spela upp förhandsvisning";
@@ -65,10 +66,16 @@
 "Reading aloud" = "Läser upp";
 "Reconnect to change permissions or Plan mode." = "Anslut igen för att ändra behörigheter eller planeringsläge.";
 "Remove some references before sending." = "Ta bort några referenser innan du skickar.";
+"Restore the thread’s permissions and Plan mode before resuming." = "Återställ trådens behörigheter och planläge innan du fortsätter.";
+"Resume and continue queue" = "Återuppta och fortsätt kön";
 "Resume reading" = "Fortsätt läsa upp";
 "Skip code blocks" = "Hoppa över kodblock";
 "Skip compaction and send" = "Hoppa över komprimering och skicka";
 "Speed" = "Hastighet";
+"Steer waiting for the agent to read it after the running command finishes" = "Styr om väntar på att agenten läser den när det pågående kommandot är klart";
+"Steer · waiting to be read" = "Omstyrning · väntar på att läsas";
+"Steer" = "Styr om";
+"Steered the active turn" = "Styrde om den aktiva omgången";
 "Stop preview" = "Stoppa förhandsvisningen";
 "Stop reading" = "Sluta läsa upp";
 "System voices" = "Systemröster";

@@ -55,6 +55,7 @@
 "Off in your account settings" = "已在账户设置中关闭";
 "Off in your organization’s settings" = "已在组织设置中关闭";
 "On the other machine, turn on Linked environments in Settings → Labs." = "在另一台机器上，前往“设置 → Labs”并启用“关联环境”。";
+"Originally queued, then promoted to steer the active turn" = "原本在排队，随后改为引导当前这一轮";
 "Pause reading" = "暂停朗读";
 "Play in background" = "在后台播放";
 "Play preview" = "播放试听";
@@ -65,10 +66,16 @@
 "Reading aloud" = "正在朗读";
 "Reconnect to change permissions or Plan mode." = "请重新连接以更改权限或规划模式。";
 "Remove some references before sending." = "请先移除部分引用再发送。";
+"Restore the thread’s permissions and Plan mode before resuming." = "继续之前，请恢复此对话的权限和计划模式。";
+"Resume and continue queue" = "恢复并继续处理队列";
 "Resume reading" = "继续朗读";
 "Skip code blocks" = "跳过代码块";
 "Skip compaction and send" = "跳过压缩并发送";
 "Speed" = "语速";
+"Steer waiting for the agent to read it after the running command finishes" = "引导消息将在正在运行的命令结束后由智能体读取";
+"Steer · waiting to be read" = "引导 · 等待读取";
+"Steer" = "引导当前执行";
+"Steered the active turn" = "引导了当前这一轮";
 "Stop preview" = "停止试听";
 "Stop reading" = "停止朗读";
 "System voices" = "系统语音";

@@ -55,6 +55,7 @@
 "Off in your account settings" = "アカウント設定で無効";
 "Off in your organization’s settings" = "組織の設定で無効";
 "On the other machine, turn on Linked environments in Settings → Labs." = "接続先のマシンで「設定」→「Labs」の「リンクされた環境」をオンにしてください。";
+"Originally queued, then promoted to steer the active turn" = "最初はキューに追加され、その後アクティブなターンの軌道修正に昇格しました";
 "Pause reading" = "読み上げを一時停止";
 "Play in background" = "バックグラウンドで再生";
 "Play preview" = "プレビューを再生";
@@ -65,10 +66,16 @@
 "Reading aloud" = "読み上げ中";
 "Reconnect to change permissions or Plan mode." = "権限またはプランモードを変更するには再接続してください。";
 "Remove some references before sending." = "参照をいくつか削除してから送信してください。";
+"Restore the thread’s permissions and Plan mode before resuming." = "再開する前に、スレッドの権限とプランモードを元に戻してください。";
+"Resume and continue queue" = "再開してキューを続行";
 "Resume reading" = "読み上げを再開";
 "Skip code blocks" = "コードブロックをスキップ";
 "Skip compaction and send" = "圧縮をスキップして送信";
 "Speed" = "速度";
+"Steer waiting for the agent to read it after the running command finishes" = "実行中のコマンドが終わった後にエージェントが読むまで、軌道修正は待機中です";
+"Steer · waiting to be read" = "軌道修正 · 読み取り待ち";
+"Steer" = "軌道修正";
+"Steered the active turn" = "アクティブなターンを軌道修正しました";
 "Stop preview" = "プレビューを停止";
 "Stop reading" = "読み上げを停止";
 "System voices" = "システムの音声";

@@ -393,9 +393,13 @@ private struct SavedThread: Codable {
         let text: String
         let date: Date?
         let senderLabel: String?
+        let steer: TimelineItem.Steer?
 
         var value: TimelineItem {
-            TimelineItem(id: id, kind: user ? .user : .assistant, text: text, createdAt: date,
+            // The intent is durable. Only a live snapshot can say if the agent has read it.
+            TimelineItem(id: id, kind: user ? .user : .assistant, text: text,
+                         status: steer == nil ? "completed" : "cached", createdAt: date,
+                         raw: steer.map { ["inputIntent": .string($0.rawValue)] } ?? [:],
                          sender: senderLabel.map(MessageSender.preview))
         }
     }
@@ -423,7 +427,7 @@ private struct SavedThread: Codable {
             guard !item.text.isEmpty, item.raw["type"] != "dynamic_tool" else { continue }
             let text = preview(item.text, limit: min(remaining, 64 * 1024))
             recent.append(Message(id: item.id, user: item.kind == .user, text: text, date: item.createdAt,
-                                  senderLabel: item.sender.map { preview($0.header().title, limit: 256) }))
+                                  senderLabel: item.sender.map { preview($0.header().title, limit: 256) }, steer: item.steer))
             remaining -= text.utf8.count
         }
         messages = recent.reversed()

@@ -55,6 +55,7 @@
 "Off in your account settings" = "Désactivé dans les réglages du compte";
 "Off in your organization’s settings" = "Désactivé par votre organisation";
 "On the other machine, turn on Linked environments in Settings → Labs." = "Sur l’autre machine, activez Environnements liés dans Réglages → Labs.";
+"Originally queued, then promoted to steer the active turn" = "Initialement en file d’attente, puis promu pour réorienter le tour actif";
 "Pause reading" = "Mettre la lecture en pause";
 "Play in background" = "Lire en arrière-plan";
 "Play preview" = "Lire l’aperçu";
@@ -65,10 +66,16 @@
 "Reading aloud" = "Lecture à voix haute";
 "Reconnect to change permissions or Plan mode." = "Reconnectez-vous pour modifier les autorisations ou le mode Plan.";
 "Remove some references before sending." = "Supprimez des références avant l’envoi.";
+"Restore the thread’s permissions and Plan mode before resuming." = "Avant de reprendre, rétablissez les autorisations et le mode Plan de la conversation.";
+"Resume and continue queue" = "Reprendre et poursuivre la file";
 "Resume reading" = "Reprendre la lecture";
 "Skip code blocks" = "Ignorer les blocs de code";
 "Skip compaction and send" = "Ignorer la compression et envoyer";
 "Speed" = "Vitesse";
+"Steer waiting for the agent to read it after the running command finishes" = "Réorientation en attente : l’agent la lira une fois la commande en cours terminée";
+"Steer · waiting to be read" = "Réorientation · en attente de lecture";
+"Steer" = "Réorientation";
+"Steered the active turn" = "A réorienté le tour actif";
 "Stop preview" = "Arrêter l’aperçu";
 "Stop reading" = "Arrêter la lecture";
 "System voices" = "Voix du système";

@@ -55,6 +55,7 @@
 "Off in your account settings" = "Отключено в настройках аккаунта";
 "Off in your organization’s settings" = "Отключено в настройках организации";
 "On the other machine, turn on Linked environments in Settings → Labs." = "На другом компьютере включите «Связанные окружения» в разделе «Настройки → Labs».";
+"Originally queued, then promoted to steer the active turn" = "Сначала было в очереди, затем стало корректировкой активного хода";
 "Pause reading" = "Приостановить чтение";
 "Play in background" = "Воспроизводить в фоне";
 "Play preview" = "Воспроизвести пример";
@@ -65,10 +66,16 @@
 "Reading aloud" = "Чтение вслух";
 "Reconnect to change permissions or Plan mode." = "Подключитесь снова, чтобы изменить разрешения или режим планирования.";
 "Remove some references before sending." = "Удалите часть ссылок перед отправкой.";
+"Restore the thread’s permissions and Plan mode before resuming." = "Перед возобновлением восстановите разрешения и режим планирования беседы.";
+"Resume and continue queue" = "Возобновить и продолжить очередь";
 "Resume reading" = "Продолжить чтение";
 "Skip code blocks" = "Пропускать блоки кода";
 "Skip compaction and send" = "Пропустить сжатие и отправить";
 "Speed" = "Скорость";
+"Steer waiting for the agent to read it after the running command finishes" = "Корректировка ждёт, пока агент прочитает её после завершения текущей команды";
+"Steer · waiting to be read" = "Корректировка · ждёт прочтения";
+"Steer" = "Корректировка";
+"Steered the active turn" = "Скорректировало активный ход";
 "Stop preview" = "Остановить пример";
 "Stop reading" = "Остановить чтение";
 "System voices" = "Системные голоса";

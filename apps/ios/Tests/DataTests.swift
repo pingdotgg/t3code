@@ -282,14 +282,24 @@ final class DataTests: XCTestCase {
         XCTAssertFalse(live.detail.hasMoreHistory)
     }
 
-    func testStartupQueuesUntilTheRunCanAcceptSteering() throws {
-        let state = try ThreadProjection(snapshot: snapshot())
+    func testSteeringCanWaitForStartupThenFollowsOnlyTheActiveProviderTurn() throws {
+        var input = snapshot()
+        input["projection"]["providerSessions"] = [["id": "s", "capabilities": ["turns": ["supportsActiveSteering": true]]]]
+        let state = try ThreadProjection(snapshot: input)
+        var run = running
+        run["activeAttemptId"] = "current"
         for (index, status) in ["preparing", "starting", "running"].enumerated() {
-            var run = running
             run["status"] = .string(status)
             try state.apply(update(11 + index, "run.updated", run))
-            XCTAssertEqual(state.detail.supportsSteer, status == "running")
+            XCTAssertEqual(state.detail.supportsSteer, status != "running")
         }
+        try state.apply(update(14, "provider-turn.updated", ["id": "old", "status": "running", "runAttemptId": "other"]))
+        XCTAssertFalse(state.detail.supportsSteer)
+        try state.apply(update(15, "provider-turn.updated", ["id": "now", "status": "running", "runAttemptId": "current"]))
+        XCTAssertTrue(state.detail.supportsSteer)
+        run["status"] = "waiting"
+        try state.apply(update(16, "run.updated", run))
+        XCTAssertFalse(state.detail.supportsSteer)
     }
 
     func testCompletedToolInvalidatesVisibilityWithoutChangingRowOrder() throws {
@@ -469,6 +479,10 @@ final class DataTests: XCTestCase {
 
     func testOutOfWindowApprovalAndProviderCapabilitiesFollowLiveState() throws {
         var input = snapshot()
+        var run = running
+        run["activeAttemptId"] = "a"
+        input["projection"]["runs"] = [run]
+        input["projection"]["providerTurns"] = [["id": "turn", "status": "running", "runAttemptId": "a"]]
         let card: JSON = ["type": "approval_request", "id": "old", "requestId": "ask", "prompt": "Continue?"]
         input["projection"]["turnItems"] = [card]
         input["projection"]["runtimeRequests"] = [["id": "ask", "status": "pending"]]

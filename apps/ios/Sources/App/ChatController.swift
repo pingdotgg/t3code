@@ -11,6 +11,7 @@ final class ChatController: UIViewController {
     private(set) var thread: ThreadSummary?
     var reviewOrigin: ReviewItem?
     var mergingBack = false
+    var resumingRunID: String?
     var threadID: String? { thread?.id }
     var cwd: String {
         if let thread {
@@ -779,6 +780,7 @@ final class ChatController: UIViewController {
         } else {
             agents.update(detail: next, canOperate: canOperate, catalog: workspace?.catalog)
             if old?.queuedRuns != next.queuedRuns || old?.queuedItems != next.queuedItems ||
+                old?.resumableRunID != next.resumableRunID || old?.pendingRequests.isEmpty != next.pendingRequests.isEmpty ||
                 old?.thread.activeRunId != next.thread.activeRunId {
                 updateQueue(queue, detail: next)
             }

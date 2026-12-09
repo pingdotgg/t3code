@@ -55,6 +55,7 @@
 "Off in your account settings" = "계정 설정에서 꺼짐";
 "Off in your organization’s settings" = "조직 설정에서 꺼짐";
 "On the other machine, turn on Linked environments in Settings → Labs." = "다른 기기의 설정 → Labs에서 연결된 환경을 켜세요.";
+"Originally queued, then promoted to steer the active turn" = "원래 대기열에 있었지만 활성 턴의 방향 조정으로 승격됨";
 "Pause reading" = "읽기 일시정지";
 "Play in background" = "백그라운드에서 재생";
 "Play preview" = "미리 듣기 재생";
@@ -65,10 +66,16 @@
 "Reading aloud" = "소리 내어 읽는 중";
 "Reconnect to change permissions or Plan mode." = "권한이나 계획 모드를 변경하려면 다시 연결하세요.";
 "Remove some references before sending." = "일부 참조를 삭제한 후 보내세요.";
+"Restore the thread’s permissions and Plan mode before resuming." = "다시 시작하기 전에 스레드의 권한과 계획 모드를 복원하세요.";
+"Resume and continue queue" = "재개하고 대기열 계속 처리";
 "Resume reading" = "읽기 다시 시작";
 "Skip code blocks" = "코드 블록 건너뛰기";
 "Skip compaction and send" = "압축을 건너뛰고 보내기";
 "Speed" = "속도";
+"Steer waiting for the agent to read it after the running command finishes" = "실행 중인 명령이 끝난 뒤 에이전트가 읽기를 기다리는 방향 조정 메시지";
+"Steer · waiting to be read" = "방향 조정 · 읽기 대기 중";
+"Steer" = "방향 조정";
+"Steered the active turn" = "활성 턴의 방향을 조정함";
 "Stop preview" = "미리 듣기 중지";
 "Stop reading" = "읽기 중지";
 "System voices" = "시스템 음성";

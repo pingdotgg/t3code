@@ -2,6 +2,16 @@ import UIKit
 
 extension TimelineItem {
     var isStep: Bool { kind == .tool || kind == .reasoning }
+
+    enum Steer: String, Codable {
+        case direct = "steer"
+        case promoted = "promoted_queued_to_steer"
+    }
+
+    var steer: Steer? {
+        guard kind == .user, let intent = raw["inputIntent"].string else { return nil }
+        return Steer(rawValue: intent)
+    }
 }
 
 private extension TimelineItem {
@@ -264,9 +274,11 @@ struct TimelineRow {
     func height(in items: [TimelineItem], metrics: TimelineMetrics, text: TimelineText?) -> CGFloat {
         guard let item = body(in: items) else { return metrics.actionHeight }
         let headerHeight = header(in: items, loading: false) == nil ? 0 : metrics.actionHeight
+        // Acknowledging a steer must leave the bubble and the reading position in place.
+        let receipt = item.steer == nil ? 0 : metrics.line
         let hasText = !item.text.isEmpty
-        guard hasText || !item.attachments.isEmpty else { return max(1, headerHeight) }
-        let padding: CGFloat = item.kind == .user ? 38 : 20
+        guard hasText || !item.attachments.isEmpty else { return max(1, headerHeight + receipt) }
+        let padding: CGFloat = item.kind == .user ? 38 + receipt : 20
         let attachments = item.attachments.reduce(CGFloat.zero) { $0 + metrics.attachmentHeight($1) }
         let bodyHeight = hasText ? (text?.size.height ?? estimatedHeight(item, metrics)) : 0
         if let expanded = userExpansion(in: items, metrics: metrics, text: text) {

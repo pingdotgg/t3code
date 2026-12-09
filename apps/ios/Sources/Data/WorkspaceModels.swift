@@ -97,6 +97,7 @@ struct ThreadDetail: Equatable, Sendable {
     var plans: [JSON] = []
     var queuedRuns: [JSON] = []
     var queuedItems: [JSON] = []
+    var resumableRunID: String?
     var requestItems: [JSON] = []
     var supportsSteer = true
     var lockedProviderID: String?

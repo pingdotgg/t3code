@@ -42,6 +42,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
     private let chevron = UIImageView()
     private var body = MarkdownTextView()
     private var more: UIButton?
+    private var steerLabel: UILabel?
     private var replyActions: ReplyActions?
     private weak var speech: ReadAloud?
     private var spokenWord: UIView?
@@ -213,6 +214,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         }
         headerButton.isHidden = header == nil
         chevron.isHidden = header?.disclosure == nil
+        if self.item !== item || fontChanged || item == nil { showSteer(for: item) }
         if previewsChanged || self.item?.attachments != item?.attachments { updateFiles(item?.attachments ?? []) }
         if self.text?.string !== text?.string || (text == nil && (self.item !== item || fontChanged)) {
             showMatch(nil)
@@ -249,6 +251,38 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         body.isHidden = item?.text.isEmpty != false
         bubble.isHidden = item?.kind != .user
         setNeedsLayout()
+    }
+
+    private func showSteer(for item: TimelineItem?) {
+        guard let item, let steer = item.steer else {
+            steerLabel?.removeFromSuperview()
+            steerLabel = nil
+            return
+        }
+        let label = steerLabel ?? UILabel()
+        if steerLabel == nil {
+            label.textAlignment = .right
+            label.textColor = .secondaryLabel
+            label.adjustsFontSizeToFitWidth = true
+            label.minimumScaleFactor = 0.8
+            contentView.addSubview(label)
+            steerLabel = label
+        }
+        let pending = item.status == "pending"
+        let title = pending ? String(localized: "Steer · waiting to be read") : String(localized: "Steer")
+        label.accessibilityLabel = switch item.status {
+        case "cached": title
+        case "pending": String(localized: "Steer waiting for the agent to read it after the running command finishes")
+        default: steer == .promoted ? String(localized: "Originally queued, then promoted to steer the active turn")
+                                    : String(localized: "Steered the active turn")
+        }
+        label.font = metrics.sizes.font(.caption1, for: metrics.category)
+        let arrow = NSTextAttachment()
+        arrow.image = UIImage(systemName: "arrow.uturn.forward", withConfiguration: UIImage.SymbolConfiguration(font: label.font))?
+            .withTintColor(.secondaryLabel, renderingMode: .alwaysOriginal)
+        let caption = NSMutableAttributedString(attachment: arrow)
+        caption.append(NSAttributedString(string: " " + title))
+        label.attributedText = caption
     }
 
     // Advance in half-screen steps. Keep the next controls mounted so a
@@ -457,9 +491,11 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         let attachments = item.attachments.reduce(CGFloat.zero) { $0 + metrics.attachmentHeight($1) }
         let footer = more == nil ? 0 : metrics.actionHeight
         let actions = replyActions?.revision == nil ? 0 : metrics.actionHeight
-        let height = max(0, contentView.bounds.height - y - (user ? 19 : 10) - attachments - footer - outputHeight - actions)
+        let rowHeight = contentView.bounds.height - (steerLabel == nil ? 0 : metrics.line)
+        steerLabel?.frame = CGRect(x: left, y: max(headerHeight, rowHeight - 5), width: metrics.width, height: metrics.line)
+        let height = max(0, rowHeight - y - (user ? 19 : 10) - attachments - footer - outputHeight - actions)
         bubble.frame = CGRect(x: x - inset, y: headerHeight + 9, width: width + 2 * inset,
-                              height: max(0, contentView.bounds.height - headerHeight - 18))
+                              height: max(0, rowHeight - headerHeight - 18))
         let start = min(previewTop ?? 0, height)
         let frame = CGRect(x: x, y: y + start, width: width, height: height - start)
         if body.textContainer.size.width != width {

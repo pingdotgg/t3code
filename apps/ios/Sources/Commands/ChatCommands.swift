@@ -71,6 +71,24 @@ struct ChatTurn: Sendable {
         }
         return result
     }
+
+    static func continuation(thread: ThreadSummary, runID: String, messageID: String, selection: ChatSelection) throws -> JSON {
+        guard let model = thread.modelSelection else { throw WorkspaceError.noModel }
+        guard thread.runtimeMode == selection.runtimeMode, thread.interactionMode == selection.interactionMode else {
+            throw RPCError(String(localized: "Restore the thread’s permissions and Plan mode before resuming."))
+        }
+        // Older hosts use this text. A host with native resume clears it and checks the source run.
+        let turn = Self(messageID: messageID, text: "Continue where you left off.", selection: selection)
+        var command = turn.dispatch(threadID: thread.id, delivery: nil)
+        command["manualContinuationOfRunId"] = .string(runID)
+        // Guard the saved model, even if the user picked a different one to get past a usage limit.
+        command["expectedThread"] = [
+            "projectId": .string(thread.projectId), "branch": thread.branch.map(JSON.string) ?? .null,
+            "worktreePath": thread.worktreePath.map(JSON.string) ?? .null, "modelSelection": model,
+            "runtimeMode": .string(thread.runtimeMode), "interactionMode": .string(thread.interactionMode)
+        ]
+        return command
+    }
 }
 
 struct ChatCommands: Sendable {
@@ -232,6 +250,11 @@ struct ChatCommands: Sendable {
 
     func interrupt(threadID: String, runID: String) async throws {
         try await dispatch("run.interrupt", threadID, ["runId": .string(runID), "holdQueue": true])
+    }
+
+    func resume(thread: ThreadSummary, runID: String, selection: ChatSelection) async throws {
+        let payload = try ChatTurn.continuation(thread: thread, runID: runID, messageID: UUID().uuidString, selection: selection)
+        _ = try await rpc.call("orchestration.dispatchCommand", payload, whileActive: subscription)
     }
 
     func cancelQueued(threadID: String, runID: String) async throws {

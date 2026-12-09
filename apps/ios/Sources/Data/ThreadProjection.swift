@@ -37,6 +37,7 @@ final class ThreadProjection {
     private var latestStartedRun: String?
     private var sessions: [JSON]
     private var providerThreads: [JSON]
+    private var runHistory = RunHistory()
     private var compactingRuns: Set<String> = []
 
     // A child can settle without a replayable parent event. Refresh the snapshot on reopen.
@@ -64,9 +65,11 @@ final class ThreadProjection {
         for run in projection["runs"].array ?? [] {
             if let id = run["id"].string { detail.rewindRuns[id] = run }
         }
-        for attempt in projection["attempts"].array ?? [] where attempt["status"] == "superseded" {
-            if let id = attempt["rootNodeId"].string { supersededRoots.insert(id) }
+        for attempt in projection["attempts"].array ?? [] {
+            runHistory.recordAttempt(attempt)
+            if attempt["status"] == "superseded", let id = attempt["rootNodeId"].string { supersededRoots.insert(id) }
         }
+        for turn in projection["providerTurns"].array ?? [] { runHistory.recordTurn(turn) }
         for message in projection["messages"].array ?? [] {
             if let id = message["id"].string { messages[id] = message }
         }
@@ -100,7 +103,7 @@ final class ThreadProjection {
             guard let id = detail.plans[i]["id"].string, let row = planBodies[id] else { continue }
             if row["markdown"].string != nil { detail.plans[i]["markdown"] = row["markdown"] }
         }
-        refreshRunState()
+        refreshRunState(runsChanged: true)
         refreshRequests()
     }
 
@@ -163,12 +166,17 @@ final class ThreadProjection {
                     if isVisible(item) { insert(item) }
                 }
             }
-            refreshRunState()
+            refreshRunState(runsChanged: true)
             if status == "rolled_back" { refreshRequests() }
         case "run-attempt.updated", "run-attempt.created":
-            guard payload["status"] == "superseded", let id = payload["rootNodeId"].string else { return false }
+            runHistory.recordAttempt(payload)
+            let changed = refreshResume()
+            guard payload["status"] == "superseded", let id = payload["rootNodeId"].string else { return changed }
             supersededRoots.insert(id)
-            return pruneHiddenItems()
+            return pruneHiddenItems() || changed
+        case "provider-turn.updated":
+            runHistory.recordTurn(payload)
+            return refreshCapabilities()
         case "provider-session.attached", "provider-session.updated":
             upsert(payload, in: &sessions)
             return refreshCapabilities()
@@ -332,6 +340,9 @@ final class ThreadProjection {
 
     private func retainControlItem(_ row: JSON) {
         if let source = row["threadId"].string, source != detail.thread.id { return }
+        if row["type"] == "error", let id = row["id"].string {
+            runHistory.failures[id] = row["status"] == "failed" ? row : nil
+        }
         if let request = row["requestId"].string { requestItems[request] = row }
         if ThreadPrompt.appRequest(row) != nil, row["requestFromOtherThread"] != true, let id = row["id"].string {
             appRequests[id] = row
@@ -410,7 +421,7 @@ final class ThreadProjection {
         detail.stopRequest = request
     }
 
-    private func refreshRunState() {
+    private func refreshRunState(runsChanged: Bool = false) {
         var latest: JSON = .null
         var started: JSON = .null
         var active: JSON = .null
@@ -431,6 +442,9 @@ final class ThreadProjection {
         detail.thread.status = active["status"].string ?? latest["status"].string ?? "idle"
         detail.thread.activeRunId = active["id"].string
         detail.thread.isRunning = active != .null
+        if runsChanged {
+            runHistory.latest = active == .null ? RunHistory.latestExecuted(detail.rewindRuns.values) : nil
+        }
         latestStartedRun = started["id"].string
         detail.queuedRuns = queued.sorted {
             ($0["queuePosition"].int ?? $0["ordinal"].int ?? 0) < ($1["queuePosition"].int ?? $1["ordinal"].int ?? 0)
@@ -447,8 +461,16 @@ final class ThreadProjection {
         refreshStop()
     }
 
+    private func refreshResume() -> Bool {
+        let next = runHistory.resumableRun(in: detail, sessions: sessions, providerThreads: providerThreads)
+        guard next != detail.resumableRunID else { return false }
+        detail.resumableRunID = next
+        return true
+    }
+
     @discardableResult
     private func refreshCapabilities() -> Bool {
+        let resumeChanged = refreshResume()
         let previous = detail.supportsSteer
         let wasCompacting = detail.activeCompactionCommand
         let rollback = detail.supportsRollback
@@ -474,7 +496,7 @@ final class ThreadProjection {
         let canSwitch = session.map { $0["capabilities"]["sessions"]["supportsProviderSwitchingViaHandoff"] == true }
             ?? (detail.thread.activeRunId == nil && (detail.rewindRuns.isEmpty || detail.thread.raw["historyOrigin"] == "v1_import" || saved))
         detail.lockedProviderID = canSwitch ? nil : instance
-        let providerChanged = oldGoal != detail.goal || nonForkable != detail.nonForkableProviderThreadIDs ||
+        let providerChanged = resumeChanged || oldGoal != detail.goal || nonForkable != detail.nonForkableProviderThreadIDs ||
             previousLock != detail.lockedProviderID
         if let sessionID = active?["providerSessionId"].string {
             detail.supportsRollback = sessions.first { $0["id"].string == sessionID }.map { session in
@@ -495,7 +517,7 @@ final class ThreadProjection {
         }
         let turns = session?["capabilities"]["turns"] ?? .null
         let starting = run["status"] == "preparing" || run["status"] == "starting"
-        let supported = turns == .null || turns["supportsActiveSteering"].bool == true ||
+        let supported = turns["supportsActiveSteering"].bool == true ||
             (turns["supportsInterrupt"].bool == true && turns["supportsSteeringByInterruptRestart"].bool == true)
         let message = messages[run["userMessageId"].string ?? ""]
         let text = (message?["text"].string ?? "").drop(while: \.isWhitespace)
@@ -504,8 +526,11 @@ final class ThreadProjection {
         detail.activeCompactionCommand = compact && text[command.endIndex...].allSatisfy(\.isWhitespace) &&
             message?["role"] == "user" &&
             message?["attachments"].array?.isEmpty != false
-        let blocked = compactingRuns.contains(id) && (turns["activeSteeringDuringCompaction"] != true || compact)
-        detail.supportsSteer = supported && !starting && !blocked && !interruptRequests.values.contains { $0.run == id }
+        let blocked = detail.activeCompactionCommand ||
+            (compactingRuns.contains(id) && (turns["activeSteeringDuringCompaction"] != true || compact))
+        // During startup the host can park a steer. Once running, target only the current provider turn.
+        let available = starting ? (turns == .null || supported) : (supported && runHistory.isRunning(run))
+        detail.supportsSteer = available && !blocked && !interruptRequests.values.contains { $0.run == id }
         return providerChanged || previous != detail.supportsSteer || wasCompacting != detail.activeCompactionCommand ||
             rollback != detail.supportsRollback
     }
@@ -551,6 +576,7 @@ final class ThreadProjection {
         guard let item = timelineItem(row) else { return false }
         let ordinal = row["ordinal"].int ?? 0
         retainControlItem(row)
+        let resumeChanged = row["type"] == "error" && refreshResume()
         let request = row["requestId"].string != nil || ThreadPrompt.appRequest(row) != nil
         let interrupt = row["type"] == "run_interrupt_request" || row["type"] == "run_interrupt_result"
         if interrupt { refreshStop() }
@@ -586,7 +612,7 @@ final class ThreadProjection {
             let inWindow = item.runId.flatMap { firstRunOrdinals[$0] }.map { $0 <= ordinal } ?? false
             if !live && !inWindow {
                 unloadedEdits[item.id] = row
-                return request || interrupt
+                return request || interrupt || resumeChanged
             }
         }
         latestOrdinal = max(latestOrdinal, ordinal)
@@ -821,6 +847,84 @@ private extension TimelineItem {
         fields["deferredWork"] = value == .null ? nil : value
         return TimelineItem(id: id, kind: kind, title: title, text: text, status: status, isStreaming: isStreaming,
                             createdAt: createdAt, attachments: attachments, raw: .object(fields), runId: runId, sender: sender)
+    }
+}
+
+// A provider without native resume can still receive a prompt it never accepted.
+// Retain only delivery identities and attempt order, not the provider turn bodies.
+private struct RunHistory {
+    var latest: JSON?
+    var failures: [String: JSON] = [:]
+    private var attempts: [String: [String: (ordinal: Int, restarted: Bool)]] = [:]
+    private var deliveries: [String: String] = [:]
+    private var running: [String: String] = [:]
+
+    func isRunning(_ run: JSON) -> Bool {
+        guard run["status"] == "running", let attempt = run["activeAttemptId"].string else { return false }
+        return running.values.contains(attempt)
+    }
+
+    mutating func recordAttempt(_ row: JSON) {
+        guard let run = row["runId"].string, let id = row["id"].string, let ordinal = row["attemptOrdinal"].int else { return }
+        attempts[run, default: [:]][id] = (ordinal, row["reason"] == "steering_restart")
+    }
+
+    mutating func recordTurn(_ row: JSON) {
+        guard let id = row["id"].string else { return }
+        let attempt = row["runAttemptId"].string
+        deliveries[id] = row["promptDropped"] == true ? nil : attempt
+        running[id] = row["status"] == "running" ? attempt : nil
+    }
+
+    static func latestExecuted(_ runs: Dictionary<String, JSON>.Values) -> JSON? {
+        // A held queue can run out of ordinal order. Match the host's latestExecutedRun.
+        guard runs.contains(where: { $0["status"] == "interrupted" || $0["status"] == "failed" }) else { return nil }
+        var latest: JSON?
+        var end = (Date.distantPast, -1)
+        for run in runs where run["status"] != "queued" && !(run["status"] == "cancelled" && run["startedAt"] == .null) {
+            let key = (run["completedAt"].workspaceDate ?? .distantFuture, run["ordinal"].int ?? 0)
+            if key > end { latest = run; end = key }
+        }
+        return latest
+    }
+
+    func resumableRun(in detail: ThreadDetail, sessions: [JSON], providerThreads: [JSON]) -> String? {
+        guard let run = latest, let id = run["id"].string else { return nil }
+        if run["status"] == "failed" {
+            let error = failures.values.lazy.filter { $0["runId"] == run["id"] && $0["nodeId"] == run["rootNodeId"] }
+                .max { failureOrder($0) < failureOrder($1) }?["failure"]
+            let session = sessions.last { $0["providerInstanceId"] == detail.thread.raw["providerInstanceId"] }
+            guard error?["class"] == "usage_limit",
+                  session?["lastError"].string == nil || session?["lastError"] == error?["message"] else { return nil }
+        } else if run["status"] != "interrupted" { return nil }
+        let sessionID = providerThreads.first { $0["id"] == run["providerThreadId"] }?["providerSessionId"].string
+        let session = sessionID.map { key in sessions.first { $0["id"].string == key } }
+            ?? sessions.last { $0["providerInstanceId"] == run["providerInstanceId"] }
+        if session?["capabilities"]["turns"]["supportsNativeResume"] == false && !hasUnsentInput(id, in: detail) { return nil }
+        return id
+    }
+
+    private func failureOrder(_ row: JSON) -> (Date, Int, String) {
+        (row["updatedAt"].workspaceDate ?? .distantPast, row["ordinal"].int ?? 0, row["id"].string ?? "")
+    }
+
+    private func hasUnsentInput(_ id: String, in detail: ThreadDetail) -> Bool {
+        let received = Set(deliveries.values)
+        var seen = Set<String>()
+        var current = id
+        while seen.insert(current).inserted, let run = detail.rewindRuns[current] {
+            var accepted = 0
+            var restart = 0
+            for (key, attempt) in attempts[current] ?? [:] {
+                if received.contains(key) { accepted = max(accepted, attempt.ordinal) }
+                if attempt.restarted { restart = max(restart, attempt.ordinal) }
+            }
+            if restart > accepted { return true }
+            if accepted > 0 { return false }
+            guard let source = run["manualContinuationOfRunId"].string else { return true }
+            current = source
+        }
+        return false
     }
 }
 
