@@ -23461,5 +23461,9 @@
     "Actualiza T3 Code a la versión ",
     ["version"],
     " manualmente en este equipo."
-  ]
+  ],
+  "4aac86fe315944c1": "Moviendo a worktree…",
+  "6bd4c46bc29e6252": "Mover a un nuevo worktree",
+  "3db70727fe49e7da": "Movido a un nuevo worktree",
+  "1233bc04fbbaaf15": "No se pudo mover a un nuevo worktree"
 }

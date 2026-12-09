@@ -15298,5 +15298,11 @@
   "86542df2932ed704": "Przesunięcie do końca uruchamia pierwszy przycisk. Opcja „Uśpij” otwiera wybór godziny.",
   "a244ed9424fae977": "Przywróć domyślne akcje przesunięcia",
   "2e7e31ce49484ffa": ["Otwiera wątek. Przesuń w lewo, aby zobaczyć akcje ", ["actions"], "."],
-  "21b356f469c39669": "Nieczytane"
+  "21b356f469c39669": "Nieczytane",
+  "6bd4c46bc29e6252": "Przenieś do nowego worktree",
+  "2c1641c58c272c52": "Opcjonalnie (generowane automatycznie)",
+  "856887db7d2d43c8": "Odizoluj ten wątek na nowej gałęzi worktree",
+  "52e6b006b1dede88": "Przenoszenie do worktree",
+  "3db70727fe49e7da": "Przeniesiono do nowego worktree",
+  "1233bc04fbbaaf15": "Nie udało się przenieść do nowego worktree"
 }

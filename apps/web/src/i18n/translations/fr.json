@@ -23569,5 +23569,9 @@
     "Sur cette machine, mettez T3 Code à jour manuellement vers la version ",
     ["version"],
     "."
-  ]
+  ],
+  "4aac86fe315944c1": "Déplacement vers un worktree…",
+  "6bd4c46bc29e6252": "Déplacer vers un nouveau worktree",
+  "3db70727fe49e7da": "Déplacé vers un nouveau worktree",
+  "1233bc04fbbaaf15": "Échec du déplacement vers un nouveau worktree"
 }

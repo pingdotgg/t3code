@@ -98,6 +98,15 @@ export function GitBranchesScreen() {
   const worktreeBaseBranch = baseOverride ?? currentBranch ?? "main";
   const baseBranch = trimAsciiWhitespace(worktreeBaseBranch);
   const [worktreeBranch, setWorktreeBranch] = useState("");
+  const trimmedWorktreeBranch = worktreeBranch.trim();
+  const sanitizedWorktreeBranch =
+    trimmedWorktreeBranch.length > 0 ? sanitizeFeatureBranchName(trimmedWorktreeBranch) : "";
+  const worktreeSubmitDisabled = git.supportsWorktreePromotion
+    ? !git.canPromoteToWorktree ||
+      busy ||
+      target === null ||
+      (trimmedWorktreeBranch.length > 0 && sanitizedWorktreeBranch.length === 0)
+    : !allowed || baseBranch.length === 0 || trimmedWorktreeBranch.length === 0;
 
   const finish = (result: unknown) => {
     if (result !== null) returnToThread(navigation, threadRef);
@@ -134,25 +143,39 @@ export function GitBranchesScreen() {
               onChange={setBaseOverride}
             />
             <FieldRow
-              placeholder="feature/mobile-thread"
+              placeholder={
+                git.supportsWorktreePromotion
+                  ? m(msg("Optional (auto-generated)"))
+                  : "feature/mobile-thread"
+              }
               defaultValue=""
               onChange={setWorktreeBranch}
             />
           </GroupedSection>
           <Button
-            label={m(msg("Create worktree"))}
+            label={
+              git.supportsWorktreePromotion
+                ? m(msg("Move to new worktree"))
+                : m(msg("Create worktree"))
+            }
             icon="square.split.2x1"
             tone="primary"
             fullWidth
-            disabled={!allowed || baseBranch.length === 0 || worktreeBranch.trim().length === 0}
+            disabled={worktreeSubmitDisabled}
             onPress={() => {
-              const newBranch = worktreeBranch.trim();
-              if (target === null || baseBranch.length === 0 || newBranch.length === 0) return;
+              if (target === null || worktreeSubmitDisabled) return;
               dismissKeyboard();
-              void createThreadWorktree(target, {
-                baseBranch,
-                newBranch,
-              }).then(finish);
+              void createThreadWorktree(
+                target,
+                git.supportsWorktreePromotion
+                  ? {
+                      ...(baseBranch.length > 0 ? { baseBranch } : {}),
+                      ...(trimmedWorktreeBranch.length > 0
+                        ? { newBranch: trimmedWorktreeBranch }
+                        : {}),
+                    }
+                  : { baseBranch, newBranch: trimmedWorktreeBranch },
+              ).then(finish);
             }}
           />
         </View>

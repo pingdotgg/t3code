@@ -190,6 +190,36 @@ function threadRunStatusIsActive(status: ThreadRuntimeSummary["status"]): boolea
   );
 }
 
+export function isThreadIdleForWorktreePromotion(
+  thread: Pick<
+    EnvironmentThreadShell,
+    | "worktreePath"
+    | "archivedAt"
+    | "deletedAt"
+    | "lineage"
+    | "handoff"
+    | "runtime"
+    | "hasPendingApprovals"
+    | "hasPendingUserInput"
+    | "pendingBackgroundTasks"
+  >,
+): boolean {
+  if (
+    thread.worktreePath !== null ||
+    thread.archivedAt !== null ||
+    thread.deletedAt !== null ||
+    thread.lineage.relationshipToParent === "subagent" ||
+    (thread.handoff != null && thread.handoff.state !== "failed") ||
+    thread.hasPendingApprovals ||
+    thread.hasPendingUserInput ||
+    thread.pendingBackgroundTasks.length > 0
+  ) {
+    return false;
+  }
+  const status = thread.runtime?.status;
+  return status === undefined || !threadRunStatusIsActive(status);
+}
+
 export interface EnvironmentThreadShell {
   readonly environmentId: EnvironmentId;
   /** Set only while `threadFollowsConnection`, so a phase change leaves idle rows as they are. */

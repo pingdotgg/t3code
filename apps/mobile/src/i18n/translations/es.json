@@ -14195,5 +14195,11 @@
   "86542df2932ed704": "Al deslizar hasta el final se activa el primer botón. Posponer abre el selector de hora.",
   "a244ed9424fae977": "Restablecer acciones al deslizar",
   "2e7e31ce49484ffa": ["Abre el hilo. Desliza a la izquierda para ver ", ["actions"], "."],
-  "21b356f469c39669": "No leído"
+  "21b356f469c39669": "No leído",
+  "6bd4c46bc29e6252": "Mover a un nuevo worktree",
+  "2c1641c58c272c52": "Opcional (generado automáticamente)",
+  "856887db7d2d43c8": "Aislar este hilo en una nueva rama de worktree",
+  "52e6b006b1dede88": "Moviendo a worktree",
+  "3db70727fe49e7da": "Movido a un nuevo worktree",
+  "1233bc04fbbaaf15": "No se pudo mover a un nuevo worktree"
 }

@@ -25,6 +25,17 @@ export function useCanMoveThreadWorkspace(environmentId: EnvironmentId | null): 
   return permitted && environmentId !== null && capable;
 }
 
+export function useCanPromoteThreadToWorktree(environmentId: EnvironmentId | null): boolean {
+  const permitted = useAtomValue(
+    projectEnvironment.promoteThreadToWorktree.permissionAtom(environmentId),
+  );
+  const capable = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.threadWorktreePromotion === true,
+  );
+  return permitted && environmentId !== null && capable;
+}
+
 export interface MissingWorkspaceState {
   readonly path: string;
   readonly changeProject: boolean;

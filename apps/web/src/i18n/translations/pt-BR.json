@@ -23470,5 +23470,9 @@
     "Atualize o T3 Code manualmente para a versão ",
     ["version"],
     " nesta máquina."
-  ]
+  ],
+  "4aac86fe315944c1": "Movendo para worktree…",
+  "6bd4c46bc29e6252": "Mover para novo worktree",
+  "3db70727fe49e7da": "Movido para novo worktree",
+  "1233bc04fbbaaf15": "Falha ao mover para novo worktree"
 }

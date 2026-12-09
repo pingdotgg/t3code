@@ -14179,5 +14179,11 @@
     ["actions"],
     "."
   ],
-  "21b356f469c39669": "Não lida"
+  "21b356f469c39669": "Não lida",
+  "6bd4c46bc29e6252": "Mover para novo worktree",
+  "2c1641c58c272c52": "Opcional (gerado automaticamente)",
+  "856887db7d2d43c8": "Isolar esta thread em uma nova branch de worktree",
+  "52e6b006b1dede88": "Movendo para worktree",
+  "3db70727fe49e7da": "Movido para novo worktree",
+  "1233bc04fbbaaf15": "Falha ao mover para novo worktree"
 }
