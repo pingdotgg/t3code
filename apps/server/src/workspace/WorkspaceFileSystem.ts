@@ -773,11 +773,6 @@ export const make = Effect.gen(function* () {
           }
 
           const byteLength = Number(stat.size);
-          const capabilities = {
-            supportsConditionalWrite: true,
-            supportsCreateOnly: true,
-            supportsFileExchange: exchangePlatform !== undefined && stat.nlink === 1n,
-          };
           const fileBytes = yield* Effect.tryPromise({
             try: () => readBytes(handle, Math.min(byteLength, PROJECT_READ_FILE_MAX_BYTES)),
             catch: (cause) =>
@@ -802,6 +797,22 @@ export const make = Effect.gen(function* () {
             !truncated && fileBytes.length === byteLength && !target.outsideRoot
               ? target.workspacePath
               : undefined;
+          // Linux creates a new inode. Only offer replacement when it can keep
+          // the original metadata. A failed capability probe must not block reading.
+          const supportsFileExchange =
+            savePath !== undefined &&
+            stat.nlink === 1n &&
+            (exchangePlatform === "darwin" ||
+              (exchangePlatform === "linux" &&
+                (stat.mode & 0o7000n) === 0n &&
+                !(yield* Effect.promise(() =>
+                  hasExtendedAttributes(handle.fd).catch(() => true),
+                ))));
+          const capabilities = {
+            supportsConditionalWrite: true,
+            supportsCreateOnly: true,
+            supportsFileExchange,
+          };
           if (input.includeInvalidUtf8 && !truncated && !NodeBuffer.isUtf8(fileBytes)) {
             if (!savePath) return yield* binaryFileError();
             const writable = yield* resolveWriteTarget(input).pipe(
