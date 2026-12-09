@@ -3377,7 +3377,14 @@ export const layerWsRpc = (
                   fresh: input.fresh === true,
                 })
               : input.reloadSecrets === true
-                ? providerRegistry.reloadSecretsAndRefresh(input.instanceId)
+                ? providerRegistry
+                    .reloadSecretsAndRefresh(input.instanceId)
+                    .pipe(
+                      Effect.provideService(
+                        FreshProviderCheck,
+                        input.instanceId !== undefined && input.fresh === true,
+                      ),
+                    )
                 : input.instanceId !== undefined
                   ? providerRegistry
                       .refreshInstance(input.instanceId)
