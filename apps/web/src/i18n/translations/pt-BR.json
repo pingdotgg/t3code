@@ -23226,5 +23226,10 @@
     " está conectado, mas ainda não tem nenhum projeto vinculado a ele. Vincule um em Configurações."
   ],
   "d8886f4b17046528": ["Filtrar issues por ", ["tracker"]],
-  "17c1d0e00f4c5be4": ["Nenhum repositório do ", ["tracker"], " nestes projetos."]
+  "17c1d0e00f4c5be4": ["Nenhum repositório do ", ["tracker"], " nestes projetos."],
+  "46b5418f3197c772": [
+    "Não foi possível verificar a conexão do ",
+    ["tracker"],
+    ". Abra as Configurações para verificá-la."
+  ]
 }

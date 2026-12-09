@@ -24,7 +24,7 @@ export interface IssueSourcePresence {
   readonly connected: ReadonlySet<string>;
   /** A connected standalone tracker no project is bound to, so its option points at the binding. */
   readonly unbound: ReadonlySet<string>;
-  /** Kinds whose connections read failed: present or not is unknown, so no hint or redirect. */
+  /** Kinds whose connections read failed: connected or not is unknown. */
   readonly unread: ReadonlySet<string>;
 }
 
@@ -63,6 +63,26 @@ export function issueSourcesSettled(
   return !listPending && [...connections.values()].every((list) => list !== null);
 }
 
+/** One option's look and click target: `unchecked` points at Settings instead of filtering. */
+export type IssueSourceOptionState =
+  | { readonly live: true }
+  | { readonly live: false; readonly state: "absent" | "unchecked" };
+
+/**
+ * A kind the listing reports stays live. One absent from the listing reads as absent only once
+ * every listing and connections read settled; a failed connections read leaves its presence
+ * unknown, so it is `unchecked` and points at Settings rather than an empty filter.
+ */
+export function issueSourceOptionState(
+  kind: string,
+  presence: IssueSourcePresence,
+  settled: boolean,
+): IssueSourceOptionState {
+  if (presence.kinds.has(kind)) return { live: true };
+  if (!settled) return { live: true };
+  return { live: false, state: presence.unread.has(kind) ? "unchecked" : "absent" };
+}
+
 /**
  * The settings search target a kind's option deep-links to. Standalone trackers have a row in
  * Issue trackers; a git host's row sits under Source control providers, so it navigates there —
@@ -99,6 +119,7 @@ export function IssueSourceToggle(props: {
       label: issueTrackerPresentation(kind).providerName,
     })),
   ];
+  const settled = props.ready !== false;
   const select = (kind: string | undefined) => {
     if (kind === undefined) {
       props.onChange(undefined);
@@ -106,12 +127,9 @@ export function IssueSourceToggle(props: {
     }
     // A kind the workspace has nothing of goes to its settings row instead of an empty list, when
     // it has one; a git host without a settings panel stays an inert hint. A kind whose presence
-    // is unknown (its connections read failed) filters instead.
-    if (
-      props.ready !== false &&
-      !props.presence.kinds.has(kind) &&
-      !props.presence.unread.has(kind)
-    ) {
+    // is unknown (its connections read failed) goes there too, since filtering it would show
+    // nothing without saying why.
+    if (!issueSourceOptionState(kind, props.presence, settled).live) {
       const target = issueSourceSettingsSearchId(kind);
       if (target !== null) {
         void navigate({ to: "/settings/source-control", hash: target });
@@ -122,8 +140,6 @@ export function IssueSourceToggle(props: {
   };
   // Base UI's group ignores an empty-string value, so `All` carries its own sentinel.
   const ALL = "all";
-  // Before the readings land, a kind shows live rather than absent.
-  const settled = props.ready !== false;
   return (
     <ToggleGroup
       aria-label={gt`Filter issues by source`}
@@ -134,22 +150,26 @@ export function IssueSourceToggle(props: {
       {options.map(({ kind, label }) => {
         const presentation = kind === undefined ? null : issueTrackerPresentation(kind);
         const gitHost = kind !== undefined && sourceControlClients.find(kind) !== undefined;
-        const absent =
-          settled &&
-          kind !== undefined &&
-          !props.presence.kinds.has(kind) &&
-          !props.presence.unread.has(kind);
+        // Before the readings land, a kind shows live rather than absent.
+        const option =
+          kind === undefined
+            ? { live: true as const }
+            : issueSourceOptionState(kind, props.presence, settled);
+        const absent = !option.live && option.state === "absent";
+        const unchecked = !option.live && option.state === "unchecked";
         const hint =
           kind === undefined || presentation === null
             ? null
-            : gitHost && absent
-              ? gt`No ${{ tracker: presentation.providerName }} repository in these projects.`
-              : !props.presence.connected.has(kind) && absent
-                ? gt`${{ tracker: presentation.providerName }} isn't connected. Add your API key in Settings.`
-                : props.presence.unbound.has(kind) && absent
-                  ? gt`${{ tracker: presentation.providerName }} is connected, but no project is linked to it yet. Link one in Settings.`
-                  : null;
-        const muted = kind !== undefined && absent;
+            : unchecked
+              ? gt`Couldn't check the ${{ tracker: presentation.providerName }} connection. Open Settings to check it.`
+              : gitHost && absent
+                ? gt`No ${{ tracker: presentation.providerName }} repository in these projects.`
+                : !props.presence.connected.has(kind) && absent
+                  ? gt`${{ tracker: presentation.providerName }} isn't connected. Add your API key in Settings.`
+                  : props.presence.unbound.has(kind) && absent
+                    ? gt`${{ tracker: presentation.providerName }} is connected, but no project is linked to it yet. Link one in Settings.`
+                    : null;
+        const muted = !option.live;
         return (
           <SharedTooltipTrigger
             key={kind ?? ALL}

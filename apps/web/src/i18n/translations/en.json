@@ -22912,5 +22912,10 @@
     " is connected, but no project is linked to it yet. Link one in Settings."
   ],
   "d8886f4b17046528": ["Filter issues by ", ["tracker"]],
-  "17c1d0e00f4c5be4": ["No ", ["tracker"], " repository in these projects."]
+  "17c1d0e00f4c5be4": ["No ", ["tracker"], " repository in these projects."],
+  "46b5418f3197c772": [
+    "Couldn't check the ",
+    ["tracker"],
+    " connection. Open Settings to check it."
+  ]
 }

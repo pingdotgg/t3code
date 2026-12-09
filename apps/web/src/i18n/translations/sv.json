@@ -23056,5 +23056,10 @@
     " är ansluten, men inget projekt är kopplat till den än. Koppla ett projekt i Inställningar."
   ],
   "d8886f4b17046528": ["Filtrera ärenden efter ", ["tracker"]],
-  "17c1d0e00f4c5be4": ["Ingen ", ["tracker"], "-lagring i dessa projekt."]
+  "17c1d0e00f4c5be4": ["Ingen ", ["tracker"], "-lagring i dessa projekt."],
+  "46b5418f3197c772": [
+    "Kunde inte kontrollera ",
+    ["tracker"],
+    "-anslutningen. Öppna Inställningar för att kontrollera den."
+  ]
 }

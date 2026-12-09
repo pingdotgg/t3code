@@ -8,7 +8,11 @@ import {
 
 import { filterIssuePage, issueListTargets, issuesSearchFromUrl } from "./issuesSearch.logic";
 import { issueListPreferences } from "./issueListPreferences";
-import { issueSourcePresence, issueSourcesSettled } from "./IssueSourceToggle";
+import {
+  issueSourcePresence,
+  issueSourceOptionState,
+  issueSourcesSettled,
+} from "./IssueSourceToggle";
 import type { HeldIssuePage } from "@t3tools/client-runtime/issue-list";
 
 describe("issueListTargets", () => {
@@ -145,6 +149,49 @@ describe("issueSourcePresence", () => {
     );
     expect([...presence.unread].sort()).toEqual(["github", "jira", "linear"]);
     expect(presence.connected.size).toBe(0);
+  });
+
+  it("reads an unread kind with no issues as unchecked, not absent", () => {
+    const presence = issueSourcePresence(
+      [],
+      new Map<EnvironmentId, false>([[environmentId, false]]),
+    );
+    expect(issueSourceOptionState("jira", presence, true)).toEqual({
+      live: false,
+      state: "unchecked",
+    });
+  });
+
+  it("keeps an unread kind live when the listing reports it", () => {
+    const presence = issueSourcePresence(
+      [
+        {
+          tracker: github,
+          host: "github.com",
+          projectCount: 1,
+          capabilities: null,
+          configured: true,
+          detail: null,
+        },
+      ],
+      new Map<EnvironmentId, false>([[environmentId, false]]),
+    );
+    expect(issueSourceOptionState("github", presence, true)).toEqual({ live: true });
+    // A failed read settles, so a kind it does not list is not merely not-read-yet.
+    expect(issueSourceOptionState("linear", presence, true)).toEqual({
+      live: false,
+      state: "unchecked",
+    });
+  });
+
+  it("reads a settled absent kind without a failed read as absent", () => {
+    const presence = issueSourcePresence([], new Map([connection("jira", true, true)]));
+    expect(issueSourceOptionState("linear", presence, true)).toEqual({
+      live: false,
+      state: "absent",
+    });
+    // Until the readings settle, every kind stays live so absence is not read too early.
+    expect(issueSourceOptionState("linear", presence, false)).toEqual({ live: true });
   });
 
   it("settles a failed connections read but not a pending one", () => {

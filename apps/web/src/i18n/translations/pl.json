@@ -24848,5 +24848,10 @@
     " jest połączony, ale nie ma jeszcze powiązanego projektu. Powiąż projekt w Ustawieniach."
   ],
   "d8886f4b17046528": ["Filtruj zgłoszenia według ", ["tracker"]],
-  "17c1d0e00f4c5be4": ["Brak repozytorium ", ["tracker"], " w tych projektach."]
+  "17c1d0e00f4c5be4": ["Brak repozytorium ", ["tracker"], " w tych projektach."],
+  "46b5418f3197c772": [
+    "Nie udało się sprawdzić połączenia z ",
+    ["tracker"],
+    ". Otwórz Ustawienia, aby je sprawdzić."
+  ]
 }

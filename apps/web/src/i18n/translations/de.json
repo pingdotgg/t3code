@@ -23289,5 +23289,10 @@
     " ist verbunden, aber noch kein Projekt ist damit verknüpft. Verknüpfe eines unter Einstellungen."
   ],
   "d8886f4b17046528": ["Issues nach ", ["tracker"], " filtern"],
-  "17c1d0e00f4c5be4": ["Kein ", ["tracker"], "-Repository in diesen Projekten."]
+  "17c1d0e00f4c5be4": ["Kein ", ["tracker"], "-Repository in diesen Projekten."],
+  "46b5418f3197c772": [
+    "Die ",
+    ["tracker"],
+    "-Verbindung konnte nicht geprüft werden. Öffne die Einstellungen, um sie zu prüfen."
+  ]
 }

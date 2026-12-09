@@ -23325,5 +23325,10 @@
     " est connecté, mais aucun projet ne lui est encore rattaché. Rattachez-en un dans Paramètres."
   ],
   "d8886f4b17046528": ["Filtrer les tickets par ", ["tracker"]],
-  "17c1d0e00f4c5be4": ["Aucun dépôt ", ["tracker"], " dans ces projets."]
+  "17c1d0e00f4c5be4": ["Aucun dépôt ", ["tracker"], " dans ces projets."],
+  "46b5418f3197c772": [
+    "Impossible de vérifier la connexion à ",
+    ["tracker"],
+    ". Ouvrez les Paramètres pour la vérifier."
+  ]
 }
