@@ -203,7 +203,16 @@ export function AssistantSelectionToolbar({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the cite shortcut with the command registry while a selection is showing
   useEffect(() => {
     if (!hasSelection || backgroundThread) return;
-    return registerCommands({ "chat.citeSelection": () => cite() }, { capture: true });
+    return registerCommands(
+      {
+        "chat.citeSelection": (event) => {
+          if (!cite()) return false;
+          // Citing focuses the comment editor, which would otherwise receive the typed key.
+          event.preventDefault();
+        },
+      },
+      { capture: true },
+    );
   }, [hasSelection, backgroundThread, cite]);
 
   if (!selection) return null;

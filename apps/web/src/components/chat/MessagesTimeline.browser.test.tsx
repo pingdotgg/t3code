@@ -2181,6 +2181,13 @@ describe("MessagesTimeline citations", () => {
   it("cites the selection with its keyboard shortcut", async () => {
     const text = "The draft the next question refers to";
     const onCiteAssistantText = vi.fn(() => true);
+    // Type-to-focus would otherwise type the shortcut key into the composer.
+    const keyPrevented: boolean[] = [];
+    const recordKey = (event: KeyboardEvent) => {
+      if (event.key === "c") keyPrevented.push(event.defaultPrevented);
+    };
+    window.addEventListener("keydown", recordKey);
+    onTestFinished(() => window.removeEventListener("keydown", recordKey));
     await using screen = await renderTimeline(
       [
         {
@@ -2206,6 +2213,7 @@ describe("MessagesTimeline citations", () => {
       expect.anything(),
     );
     await expect.element(cite).not.toBeInTheDocument();
+    expect(keyPrevented.at(-1)).toBe(true);
   });
 
   it("lands a citation present at mount under StrictMode", async () => {
