@@ -4082,10 +4082,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       if (deferTurnEnabled && !longTurn && boundary.latest !== null && window.rowLimit !== 0) {
         const candidateRuns = yield* sql<{ readonly run_id: string }>`
           ${eligible}, candidate_runs AS (
-            SELECT DISTINCT run_id
+            -- Unary plus keeps SQLite off the (thread_id, run_id) index for DISTINCT so it
+            -- seeks ordinal >= workStart instead of scanning the whole thread.
+            SELECT DISTINCT +run_id AS run_id
             FROM eligible
             WHERE ordinal >= ${workStart}
-              AND run_id IS NOT NULL
+              AND +run_id IS NOT NULL
               AND run_status = 'completed'
           )
           SELECT candidate.run_id
