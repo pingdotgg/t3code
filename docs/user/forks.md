@@ -35,7 +35,7 @@ This installs the newest stable release. If that release cannot read the machine
 
 ## Limits
 
-- `t3 fork` covers the `t3` CLI, the background service, and the web app they serve. The desktop and mobile apps stay on releases and can connect to a fork host.
+- `t3 fork` covers the `t3` CLI, the background service, and the web app they serve. The desktop and mobile apps stay on releases and can connect to a fork host. To use your fork's interface in the desktop app, load it as a [custom frontend](./custom-frontends.md).
 - The desktop app always runs a release for its own local server. Do not use `t3 fork` on a T3 home that the desktop app also serves.
 - A machine whose [managed policy](./managed-policy.md) limits updates cannot follow a fork.
 - The install script refuses a T3 home that follows a fork. Run `t3 fork --reset` first, or set `T3CODE_HOME` to another folder.

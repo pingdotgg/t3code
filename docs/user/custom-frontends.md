@@ -31,6 +31,8 @@ Use a checkout compatible with your desktop app and servers. The URL option requ
 
 Check **About T3 Code** for your installed version. If there’s a matching release tag, start your branch from that tag. The installed app supplies the desktop bridge and local server, so a newer frontend can expect features they don’t have yet. When the app updates, [bring your fork up to date](#keep-your-fork-up-to-date).
 
+A custom frontend changes the interface of the desktop app only. To run your fork's server too, on a machine that runs the `t3` CLI, see [Run your own fork](./forks.md).
+
 Follow the [development guide](../operations/00_development.md) to set up Vite+. Start the build from the root of your checkout.
 
 ```sh
