@@ -69,6 +69,7 @@ export function assertSubagentV2Output(
 
   const childProjection = result.projections.get(subagent.childThreadId);
   assert.isDefined(childProjection);
+  assert.equal(childProjection.thread.title, "Say hello");
   assert.equal(childProjection.thread.lineage.parentThreadId, projection.thread.id);
   assert.equal(childProjection.thread.lineage.relationshipToParent, "subagent");
   assert.equal(childProjection.thread.activeProviderThreadId, providerThread.id);

@@ -81,6 +81,7 @@ export function assertSubagentV2NestedOutput(
   }
 
   const firstProjection = projectionById(result, first.childThreadId);
+  assert.equal(firstProjection.thread.title, "Chain level 1");
   assert.equal(firstProjection.thread.lineage.parentThreadId, rootProjection.thread.id);
   assert.equal(firstProjection.thread.lineage.relationshipToParent, "subagent");
   assert.equal(firstProjection.thread.lineage.rootThreadId, rootProjection.thread.id);
@@ -98,6 +99,7 @@ export function assertSubagentV2NestedOutput(
   }
 
   const secondProjection = projectionById(result, second.childThreadId);
+  assert.equal(secondProjection.thread.title, "Chain level 2");
   assert.equal(secondProjection.thread.lineage.parentThreadId, firstProjection.thread.id);
   assert.equal(secondProjection.thread.lineage.relationshipToParent, "subagent");
   assert.equal(secondProjection.thread.lineage.rootThreadId, rootProjection.thread.id);
@@ -115,6 +117,7 @@ export function assertSubagentV2NestedOutput(
   }
 
   const thirdProjection = projectionById(result, third.childThreadId);
+  assert.equal(thirdProjection.thread.title, "Say hello");
   assert.equal(thirdProjection.thread.lineage.parentThreadId, secondProjection.thread.id);
   assert.equal(thirdProjection.thread.lineage.relationshipToParent, "subagent");
   assert.equal(thirdProjection.thread.lineage.rootThreadId, rootProjection.thread.id);
