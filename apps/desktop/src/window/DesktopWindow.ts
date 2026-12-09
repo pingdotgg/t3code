@@ -925,7 +925,18 @@ export const make = Effect.gen(function* () {
                   : WORKSPACE_TOPBAR_HEIGHT,
             });
           });
-    if (altMenuTap) window.on("blur", altMenuTap.reset);
+    if (altMenuTap) {
+      window.on("blur", altMenuTap.reset);
+      // A focused Browser page receives the keys instead of the app page.
+      window.webContents.on("did-attach-webview", (_event, contents) => {
+        contents.on("before-input-event", (_inputEvent, input) => {
+          if (!window.isDestroyed()) altMenuTap.onKey(input);
+        });
+        contents.on("input-event", (_inputEvent, input) => {
+          if (input.type === "mouseDown" || input.type === "mouseWheel") altMenuTap.disarm();
+        });
+      });
+    }
     window.webContents.on("before-input-event", (event, input) => {
       quitShortcutHandler(event, input);
       if (window.isDestroyed()) return;
