@@ -76,12 +76,19 @@ struct ThreadSearchQuery {
 
     // An excerpt can end before the last search term. In the chat, require all of them.
     func highlights(in source: String, requireAll: Bool = false) -> [NSRange] {
-        let text = source as NSString
         var ranges: [NSRange] = []
-        for term in terms {
-            let range = text.range(of: term, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive])
-            if range.location != NSNotFound { ranges.append(range) }
-            else if requireAll { return [] }
+        var seen = Set<String>()
+        for term in terms where seen.insert(term).inserted {
+            let count = ranges.count
+            let query = TimelineQuery(text: term, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+                                      matchStart: false, matchEnd: false)
+            // A short word can repeat thousands of times in a long reply.
+            // Always include the first occurrence of each remaining term.
+            query.visit(in: source) { range in
+                ranges.append(range)
+                return ranges.count < 128
+            }
+            if requireAll && ranges.count == count { return [] }
         }
         return ranges.sorted { $0.location < $1.location }
     }

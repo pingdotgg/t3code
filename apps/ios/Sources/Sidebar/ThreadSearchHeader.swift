@@ -88,8 +88,8 @@ final class ThreadSearchHeader: UIView, UITextFieldDelegate {
             UIAction(title: query) { [weak self] _ in
                 guard let self else { return }
                 field.text = query
+                field.resignFirstResponder()
                 onChange?(query, false)
-                field.becomeFirstResponder()
             }
         }
         let clear = UIAction(title: String(localized: "Clear search history"), image: UIImage(systemName: "trash"),
