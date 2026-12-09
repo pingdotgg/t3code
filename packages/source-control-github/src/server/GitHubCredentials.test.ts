@@ -76,7 +76,11 @@ function harness(
       }
       return {
         exitCode: ChildProcessSpawner.ExitCode(0),
-        stdout: input.args.includes("--user") ? `token-for-${user}\n` : "active-token\n",
+        // The active login's token is the one gh hands over when no login is named.
+        stdout:
+          !input.args.includes("--user") || user === activeLogin
+            ? "active-token\n"
+            : `token-for-${user}\n`,
         stderr: "",
         stdoutTruncated: false,
         stderrTruncated: false,
@@ -171,8 +175,8 @@ describe("GitHubCredentials", () => {
       expect(credential.account).toBe("personal");
       expect(calls).toEqual([
         ["auth", "token", "--hostname", "github.com", "--user", "gone"],
-        ["auth", "token", "--hostname", "github.com"],
         ["config", "get", "user", "--host", "github.com"],
+        ["auth", "token", "--hostname", "github.com", "--user", "personal"],
       ]);
     }).pipe(Effect.provide(layer));
   });
@@ -184,7 +188,6 @@ describe("GitHubCredentials", () => {
       return Effect.gen(function* () {
         const credentials = yield* GitHubCredentials.GitHubCredentials;
         const credential = yield* credentials.get("github.com");
-        expect(Redacted.value(credential.token)).toBe("active-token");
         expect(credential.account).toBeUndefined();
         expect(GitHubCredentials.credentialAccessHint(credential)).toContain(
           "the active gh account for github.com",

@@ -262,17 +262,24 @@ export const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => ""),
       );
 
-  /** The active login's token, then its name: the token is what requests need. */
-  const fromActive = (host: string) =>
+  const unnamed = (host: string) =>
     fromGh(host, undefined).pipe(
-      Effect.flatMap((token) =>
-        activeAccount(host).pipe(
-          // The name ends up in errors: keep nothing that is the token or does not read as a login.
-          Effect.map((login) => ({
-            token,
-            account: login !== token && LOGIN.test(login) ? login : undefined,
-          })),
-        ),
+      Effect.map((token) => ({ token, account: undefined as string | undefined })),
+    );
+
+  /**
+   * The active login, then that login's token by name, so the name in an error is the token's
+   * own. Nothing that is the token or does not read as a login is kept as a name.
+   */
+  const fromActive = (host: string) =>
+    activeAccount(host).pipe(
+      Effect.flatMap((login) =>
+        LOGIN.test(login)
+          ? fromGh(host, login).pipe(
+              Effect.map((token) => ({ token, account: login === token ? undefined : login })),
+              Effect.catchTags({ GitHubNotSignedInError: () => unnamed(host) }),
+            )
+          : unnamed(host),
       ),
     );
 
