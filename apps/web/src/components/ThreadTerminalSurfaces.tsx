@@ -21,7 +21,8 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { projectScriptCwd, projectScriptRuntimeEnv } from "@t3tools/shared/projectScripts";
 import { nextTerminalId } from "@t3tools/shared/terminalLabels";
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
-import { memo, useEffect } from "react";
+import { lazy, memo, Suspense, useEffect } from "react";
+import { preloadChunk, trackRequiredChunkLoad } from "../lib/chunkReloadGuard";
 import { focusActiveDrawerTerminal, focusTerminal } from "../lib/terminalFocus";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -29,7 +30,6 @@ import {
   type RightPanelSurface,
   useRightPanelStore,
 } from "../rightPanelStore";
-import ThreadTerminalDrawer from "./ThreadTerminalDrawer";
 import { resolveTerminalWorktreePath } from "./ChatView.logic";
 import { cn, randomUUID } from "~/lib/utils";
 import { useComposerDraftStore } from "../composerDraftStore";
@@ -43,6 +43,14 @@ import { threadlessSurfacesProjectRef, useThreadlessHome } from "../threadlessSu
 import { readEnvironmentScope } from "../state/session";
 import { useAtomCommand } from "../state/use-atom-command";
 import { MAX_TERMINALS_PER_GROUP } from "../types";
+
+const loadThreadTerminalDrawer = () => import("./ThreadTerminalDrawer");
+
+const ThreadTerminalDrawer = lazy(() => trackRequiredChunkLoad(loadThreadTerminalDrawer));
+
+export function preloadThreadTerminalDrawer(): void {
+  preloadChunk(loadThreadTerminalDrawer);
+}
 
 export interface TerminalLaunchContext {
   threadId: ThreadId;
@@ -320,7 +328,7 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
       mode={paneMode ? "pane" : "drawer"}
       threadRef={threadRef}
       threadId={threadId}
-      threadTitle={serverThread?.title ?? (draftThread ? gt("New thread") : null)}
+      threadTitle={serverThread?.title ?? (draftThread ? gt`New thread` : null)}
       cwd={cwd}
       worktreePath={effectiveWorktreePath}
       runtimeEnv={runtimeEnv}
@@ -346,20 +354,22 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
       attaching={attaching}
     />
   );
-  if (paneMode) return drawer;
+  if (paneMode) return <Suspense fallback={null}>{drawer}</Suspense>;
 
   return (
-    <div
-      className={cn(
-        "grid shrink-0 overflow-clip",
-        active ? (visible ? "grid-rows-[1fr]" : "grid-rows-[0fr]") : "hidden",
-        active &&
-          "[[data-panel-animations=true]_&]:transition-[grid-template-rows] [[data-panel-animations=true]_&]:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:ease-out",
-        active && visible && "[[data-panel-animations=true]_&]:starting:grid-rows-[0fr]!",
-      )}
-    >
-      <div className="min-h-0 overflow-clip">{drawer}</div>
-    </div>
+    <Suspense fallback={null}>
+      <div
+        className={cn(
+          "grid shrink-0 overflow-clip",
+          active ? (visible ? "grid-rows-[1fr]" : "grid-rows-[0fr]") : "hidden",
+          active &&
+            "[[data-panel-animations=true]_&]:transition-[grid-template-rows] [[data-panel-animations=true]_&]:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:ease-out",
+          active && visible && "[[data-panel-animations=true]_&]:starting:grid-rows-[0fr]!",
+        )}
+      >
+        <div className="min-h-0 overflow-clip">{drawer}</div>
+      </div>
+    </Suspense>
   );
 });
 
@@ -468,38 +478,62 @@ export const PersistentThreadTerminalPanel = memo(function PersistentThreadTermi
   if (root === null || !cwd) return null;
 
   return (
-    <ThreadTerminalDrawer
-      mode="panel"
-      visible={visible}
-      threadRef={threadRef}
-      threadId={threadRef.threadId}
-      threadTitle={serverThread?.title ?? (draftThread ? gt("New thread") : null)}
-      cwd={cwd}
-      worktreePath={worktreePath}
-      runtimeEnv={runtimeEnv}
-      height={0}
-      terminalIds={surface.terminalIds}
-      activeTerminalId={surface.activeTerminalId}
-      terminalGroups={[
-        {
-          id: surface.id,
-          terminalIds: surface.terminalIds,
-          ...(surface.splitDirection === "vertical" ? { splitDirection: "vertical" as const } : {}),
-        },
-      ]}
-      activeTerminalGroupId={surface.id}
-      onSplitTerminal={onSplitTerminal}
-      onSplitTerminalVertical={onSplitTerminalVertical}
-      onNewTerminal={onNewTerminal}
-      newShortcutLabel={newShortcutLabel}
-      closeShortcutLabel={closeShortcutLabel}
-      onActiveTerminalChange={onActiveTerminalChange}
-      onCloseTerminal={onCloseTerminal}
-      onHeightChange={() => undefined}
-      onAddTerminalContext={onAddTerminalContext}
-      terminalLabelsById={terminalLabelsById}
-      terminalLaunchLocationsById={terminalLaunchLocationsById}
-      keybindings={keybindings}
-    />
+    <Suspense fallback={null}>
+      <ThreadTerminalDrawer
+        mode="panel"
+        visible={visible}
+        threadRef={threadRef}
+        threadId={threadRef.threadId}
+        threadTitle={serverThread?.title ?? (draftThread ? gt`New thread` : null)}
+        cwd={cwd}
+        worktreePath={worktreePath}
+        runtimeEnv={runtimeEnv}
+        height={0}
+        terminalIds={surface.terminalIds}
+        activeTerminalId={surface.activeTerminalId}
+        terminalGroups={[
+          {
+            id: surface.id,
+            terminalIds: surface.terminalIds,
+            ...(surface.splitDirection === "vertical"
+              ? { splitDirection: "vertical" as const }
+              : {}),
+          },
+        ]}
+        activeTerminalGroupId={surface.id}
+        onSplitTerminal={onSplitTerminal}
+        onSplitTerminalVertical={onSplitTerminalVertical}
+        onNewTerminal={onNewTerminal}
+        newShortcutLabel={newShortcutLabel}
+        closeShortcutLabel={closeShortcutLabel}
+        onActiveTerminalChange={onActiveTerminalChange}
+        onCloseTerminal={onCloseTerminal}
+        onHeightChange={() => undefined}
+        onAddTerminalContext={onAddTerminalContext}
+        terminalLabelsById={terminalLabelsById}
+        terminalLaunchLocationsById={terminalLaunchLocationsById}
+        keybindings={keybindings}
+      />
+    </Suspense>
   );
 });
+
+/**
+ * Panel terminals behind another tab have no viewport to see their session end,
+ * so this drops the ones the server stops listing, as the drawer's reconcile does.
+ */
+export function PanelTerminalReconciler({ threadRef }: { threadRef: ScopedThreadRef }) {
+  const metadata = useTerminalDrawerSessions(threadRef.environmentId, threadRef.threadId);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- feeds the server's terminal list into the right panel store, which drops panel terminals it no longer lists
+  useEffect(() => {
+    if (!metadata) return;
+    useRightPanelStore.getState().reconcileTerminalSurfaces(
+      threadRef,
+      metadata.sessions.map((session) => session.target.terminalId),
+      metadata.snapshotId,
+    );
+  }, [metadata, threadRef]);
+
+  return null;
+}

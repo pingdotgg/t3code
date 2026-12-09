@@ -41,7 +41,11 @@ import {
 } from "react";
 
 import { showSideThreadTabAsChat } from "../lib/sideChatPane";
-import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
+import {
+  isPreviewFileSurface,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "../rightPanelStore";
 import {
   isThreadlessHomeRef,
   isThreadlessSurfacesRef,
@@ -128,6 +132,7 @@ import {
 import { useClientSettings } from "../hooks/useSettings";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { surfaceTabTitle, terminalTabTitle } from "./surfaceTabLabels";
+import { keepLayoutPreviewFileTab } from "./surfaceSync";
 
 const EMPTY_TABS: readonly LayoutTab[] = [];
 
@@ -455,7 +460,7 @@ function createPaneStrip(role?: "panel"): PaneStrip {
     "scroll",
     () => {
       if (!entry.restoreScroll) entry.scrollLeft = strip.scrollLeft;
-      markStripOverflow(strip);
+      markStripOverflow(strip, false);
     },
     { passive: true },
   );
@@ -500,8 +505,8 @@ function createPaneStrip(role?: "panel"): PaneStrip {
     if (entries.some((resized) => resized.target === strip) && activeTabInView(entry)) {
       pendingReveals.add(strip);
     }
-    stripPlacers.get(strip)?.(0);
     markStripOverflow(strip);
+    stripPlacers.get(strip)?.(0);
   });
   resize.observe(strip, { box: "border-box" });
   new MutationObserver(() => {
@@ -520,13 +525,13 @@ function stripScrollLeft(entry: PaneStrip): number {
 }
 
 /** How much of the strip is scrolled out at each end, for its edge fade. */
-function markStripOverflow(strip: HTMLElement): void {
+function markStripOverflow(strip: HTMLElement, measureEdge = true): void {
   const row = strip.closest<HTMLElement>("[data-pane-header]");
   const entry = stripEntries.get(strip);
   const { scrollWidth, clientWidth } = strip;
   const scrollLeft = entry ? stripScrollLeft(entry) : strip.scrollLeft;
   if (entry) {
-    entry.atPaneEdge = stripAtPaneEdge(strip, row);
+    if (measureEdge) entry.atPaneEdge = stripAtPaneEdge(strip, row);
     entry.width = clientWidth;
     entry.scrollWidth = scrollWidth;
   }
@@ -1165,7 +1170,7 @@ function PaneStripScrollButton({ entry, side }: { entry: PaneStrip; side: "start
       ref={(node) => attachScrollButton(entry, side, node)}
       variant="ghost"
       size="icon-xs"
-      aria-label={side === "start" ? gt("Previous tabs") : gt("Next tabs")}
+      aria-label={side === "start" ? gt`Previous tabs` : gt`Next tabs`}
       data-strip-scroll-button={side}
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => scrollStripByStep(entry, side)}
@@ -1465,12 +1470,15 @@ export function runLayoutTabMenuAction(action: LayoutTabMenuId, tabId: string): 
   switch (action) {
     case "layout:keep":
       store.keepTab(tabId);
+      keepLayoutPreviewFileTab(location.tab);
       return;
     case "layout:split-right":
       splitLayoutTab(tabId, "right");
+      keepLayoutPreviewFileTab(location.tab);
       return;
     case "layout:split-down":
       splitLayoutTab(tabId, "down");
+      keepLayoutPreviewFileTab(location.tab);
       return;
     case "layout:new-column": {
       const columnIndex = location.workspace.columns.indexOf(location.column);
@@ -1479,12 +1487,14 @@ export function runLayoutTabMenuAction(action: LayoutTabMenuId, tabId: string): 
         workspaceId: location.workspace.id,
         index: columnIndex + 1,
       });
+      keepLayoutPreviewFileTab(location.tab);
       return;
     }
     case "layout:new-workspace": {
       if (!isScrollingWorkspacesEnabled()) return;
       const index = store.layout.workspaces.indexOf(location.workspace);
       store.moveTabToNewWorkspace(tabId, index + 1);
+      keepLayoutPreviewFileTab(location.tab);
       return;
     }
     case "layout:fill":
@@ -1513,7 +1523,7 @@ export function runLayoutTabMenuAction(action: LayoutTabMenuId, tabId: string): 
   }
 }
 
-type SurfaceTabMenuId = "open-in-main-view" | "rename" | "copy-path" | "toggle-mute";
+type SurfaceTabMenuId = "open-in-main-view" | "keep-open" | "rename" | "copy-path" | "toggle-mute";
 
 /**
  * Stays disabled until desktop overlay state arrives: a server session id can
@@ -1526,10 +1536,11 @@ export function tabMuteMenuItem(
     canResolveRuntimeTabId: boolean;
   },
   resolve: MessageResolver = m,
-): { label: string; disabled: boolean } {
+): { label: string; icon: string; disabled: boolean } {
   const muted = input.overlay?.audioMuted ?? false;
   return {
     label: muted ? resolve(msg("Unmute tab")) : resolve(msg("Mute tab")),
+    icon: muted ? "volume-2" : "volume-x",
     disabled: input.overlay === null || !input.canResolveRuntimeTabId,
   };
 }
@@ -1572,11 +1583,20 @@ function surfaceTabMenu(tab: LayoutTab | undefined): {
       : null;
   const overlay = previewTabId ? (previewState.desktopByTabId[previewTabId] ?? null) : null;
   if (surface?.kind === "thread") {
-    items.push({ id: "open-in-main-view", label: m(msg("Open in main view")) });
+    items.push({
+      id: "open-in-main-view",
+      label: m(msg("Open in main view")),
+      icon: "arrow-up-right",
+    });
   }
-  if (surface?.kind === "device") items.push({ id: "rename", label: m(msg("Rename")) });
+  if (surface && isPreviewFileSurface(surface) && !isLayoutGhostTab(tab)) {
+    items.push({ id: "keep-open", label: m(msg("Keep open")), icon: "pin" });
+  }
+  if (surface?.kind === "device") {
+    items.push({ id: "rename", label: m(msg("Rename")), icon: "pencil" });
+  }
   if (surface?.kind === "file" && surface.attachment === undefined) {
-    items.push({ id: "copy-path", label: m(msg("Copy path")) });
+    items.push({ id: "copy-path", label: m(msg("Copy path")), icon: "copy" });
   }
   if (surface?.kind === "preview") {
     items.push({
@@ -1589,6 +1609,8 @@ function surfaceTabMenu(tab: LayoutTab | undefined): {
     run: (action) => {
       if (action === "open-in-main-view" && surface?.kind === "thread") {
         showSideThreadTabAsChat(scopeThreadRef(threadRef.environmentId, surface.threadId));
+      } else if (action === "keep-open" && surface && isPreviewFileSurface(surface)) {
+        useRightPanelStore.getState().keepFile(threadRef, surface.relativePath);
       } else if (action === "copy-path" && surface?.kind === "file" && !surface.attachment) {
         copyLayoutFilePath(threadRef, surface.relativePath);
       } else if (action === "toggle-mute" && previewTabId && overlay) {
@@ -1670,7 +1692,7 @@ export const LAYOUT_TAB_SLOT_CLASS =
 export const LAYOUT_TAB_ICON_CLASS = "contents [visibility:var(--tab-icon-visibility)]";
 
 /**
- * A notch tab's close button: a 12px x over the tab's icon, shown while the
+ * A notch tab's close button: a 12px x in a 24px target over the tab's icon, shown while the
  * pointer is on the tab or the button has keyboard focus. Render it after
  * the tab inside `LAYOUT_TAB_SLOT_CLASS`, with the tab's icon wrapped in
  * `LAYOUT_TAB_ICON_CLASS`.
@@ -1686,8 +1708,8 @@ export function LayoutTabCloseButton({ tabId, title }: { tabId: string; title: s
           <ContentButton
             variant="tab-close"
             type="button"
-            aria-label={gt("Close {title}", { title })}
-            className="absolute start-2.25 top-1/2 -translate-y-1/2"
+            aria-label={gt`Close ${{ title }}`}
+            className="absolute start-1.25 top-1/2 -translate-y-1/2"
             data-tab-close=""
             onClick={() => closeLayoutTabOrSelectionByUser(tabId)}
           />
@@ -1696,7 +1718,7 @@ export function LayoutTabCloseButton({ tabId, title }: { tabId: string; title: s
         <XIcon aria-hidden className="size-3" />
       </TooltipTrigger>
       <TooltipPopup side="bottom">
-        {shortcut ? gt("Close tab ({shortcut})", { shortcut }) : gt("Close tab")}
+        {shortcut ? gt`Close tab (${{ shortcut }})` : gt`Close tab`}
       </TooltipPopup>
     </Tooltip>
   );
@@ -1715,7 +1737,7 @@ export function LayoutNewTabButton({ tabId }: { tabId: string | null }) {
             size="icon-xs"
             data-pane-notch-add=""
             data-layout-new-tab=""
-            aria-label={gt("New tab")}
+            aria-label={gt`New tab`}
             onPointerDown={(event) =>
               beginLayoutContentDrag(event, {
                 kind: "new-tab",
@@ -1732,7 +1754,7 @@ export function LayoutNewTabButton({ tabId }: { tabId: string | null }) {
         <PlusIcon />
       </TooltipTrigger>
       <TooltipPopup side="bottom">
-        {shortcut ? gt("New tab ({shortcut})", { shortcut }) : gt("New tab")}
+        {shortcut ? gt`New tab (${{ shortcut }})` : gt`New tab`}
       </TooltipPopup>
     </Tooltip>
   );
@@ -1866,7 +1888,7 @@ function LayoutPaneTabButton({
               type="button"
               data-layout-pane-tab={tab.id}
               aria-label={
-                parentLink ? gt("Open parent thread: {title}", { title: label.title }) : undefined
+                parentLink ? gt`Open parent thread: ${{ title: label.title }}` : undefined
               }
               data-selected-tab={selected ? "" : undefined}
               aria-pressed={selected}
@@ -1877,6 +1899,7 @@ function LayoutPaneTabButton({
               onDoubleClick={(event) => {
                 if (!event.shiftKey && !isTabToggleModifier(event)) {
                   useLayoutStore.getState().keepTab(tab.id);
+                  keepLayoutPreviewFileTab(tab);
                 }
               }}
               onAuxClick={(event) => closeLayoutTabOnMiddleClick(event, tab.id)}
@@ -1897,7 +1920,7 @@ function LayoutPaneTabButton({
               <span
                 className={cn(
                   PANE_INACTIVE_TAB_TITLE_CLASS,
-                  isLayoutGhostTab(tab) && PANE_GHOST_TAB_TITLE_CLASS,
+                  (isLayoutGhostTab(tab) || label.isPreviewFile) && PANE_GHOST_TAB_TITLE_CLASS,
                 )}
                 dir={textDirection(label.title)}
               >
@@ -1907,7 +1930,7 @@ function LayoutPaneTabButton({
           )}
         </TooltipTrigger>
         <TooltipPopup side="bottom" className="whitespace-pre-line">
-          {parentLink ? `${label.title}\n${gt("Parent thread")}` : label.tooltip}
+          {parentLink ? `${label.title}\n${gt`Parent thread`}` : label.tooltip}
         </TooltipPopup>
       </Tooltip>
       {/* A back link has no close button; middle click and its menu still close the tab. */}
@@ -1920,14 +1943,14 @@ function LayoutPaneTabButton({
 export function layoutPageTabLabel(kind: LayoutPageContent["kind"], gt: ReturnType<typeof useGT>) {
   const title =
     kind === "settings"
-      ? gt("Settings")
+      ? gt`Settings`
       : kind === "usage"
-        ? gt("Usage")
+        ? gt`Usage`
         : kind === "issues"
-          ? gt("Issues", { $context: "sidebar link to the list of issues" })
+          ? gt({ context: "sidebar link to the list of issues" })`Issues`
           : kind === "workflows"
-            ? gt("Workflows")
-            : gt("Pull requests");
+            ? gt`Workflows`
+            : gt`Pull requests`;
   const Icon =
     kind === "settings"
       ? SettingsIcon
@@ -1945,6 +1968,7 @@ export function useLayoutTabLabel(tab: LayoutTab): {
   icon: React.ReactNode;
   title: string;
   tooltip: string;
+  isPreviewFile: boolean;
 } {
   const gt = useGT();
   const messages = useMessages();
@@ -2020,13 +2044,15 @@ export function useLayoutTabLabel(tab: LayoutTab): {
       icon: <Icon aria-hidden className="size-3.5 shrink-0" />,
       title,
       tooltip: title,
+      isPreviewFile: false,
     };
   }
   if (tab.content.kind === "launcher") {
     return {
       icon: <SquareDashedIcon aria-hidden className="size-3.5 shrink-0" />,
-      title: gt("New tab"),
-      tooltip: gt("New tab"),
+      title: gt`New tab`,
+      tooltip: gt`New tab`,
+      isPreviewFile: false,
     };
   }
   if (tab.content.kind === "surface") {
@@ -2034,7 +2060,7 @@ export function useLayoutTabLabel(tab: LayoutTab): {
     const threadTerminal = tab.content.surfaceId === THREAD_TERMINAL_SURFACE_ID;
     const threadTitle =
       thread?.title ??
-      (surfaceDraft ? gt("New thread") : null) ??
+      (surfaceDraft ? gt`New thread` : null) ??
       (threadless
         ? (project?.title ??
           (isThreadlessHomeRef(surfaceThreadRef) &&
@@ -2048,7 +2074,7 @@ export function useLayoutTabLabel(tab: LayoutTab): {
         surfaceTabTitle(surface, preview, terminal?.state.summary?.label, messages))
       : terminalRef
         ? terminalTabTitle(activeTerminalId, terminal?.state.summary?.label, messages)
-        : gt("Surface", { $context: "a side panel tab with no known kind" });
+        : gt({ context: "a side panel tab with no known kind" })`Surface`;
     const root =
       thread?.worktreePath ?? surfaceDraft?.worktreePath ?? project?.workspaceRoot ?? home;
     const path =
@@ -2068,12 +2094,24 @@ export function useLayoutTabLabel(tab: LayoutTab): {
     const status =
       terminalRef || surface?.kind === "terminal"
         ? terminalRunning
-          ? gt("Process running")
+          ? gt`Process running`
           : terminal && resolveTerminalActivityStatus(terminal.state) === "failed"
-            ? gt("Last command failed")
-            : gt("Idle", { $context: "terminal status" })
+            ? gt`Last command failed`
+            : gt({ context: "terminal status" })`Idle`
         : null;
-    const browserLabel = gt("Browser");
+    const browserLabel = gt`Browser`;
+    const isPreviewFile = surface !== null && isPreviewFileSurface(surface);
+    const baseTooltip = [
+      title,
+      terminal?.state.summary?.label,
+      surface?.kind === "preview" && title !== browserLabel ? browserLabel : null,
+      threadTitle,
+      path,
+      url,
+      status,
+    ]
+      .filter(Boolean)
+      .join("\n");
     return {
       icon: threadTerminal ? (
         <SquareTerminal aria-hidden className="size-3.5 shrink-0" />
@@ -2083,26 +2121,18 @@ export function useLayoutTabLabel(tab: LayoutTab): {
         <PanelRightIcon aria-hidden className="size-3.5 shrink-0" />
       ),
       title,
-      tooltip: [
-        title,
-        terminal?.state.summary?.label,
-        surface?.kind === "preview" && title !== browserLabel ? browserLabel : null,
-        threadTitle,
-        path,
-        url,
-        status,
-      ]
-        .filter(Boolean)
-        .join("\n"),
+      tooltip: isPreviewFile ? ghostTabTooltip(baseTooltip, undefined, messages) : baseTooltip,
+      isPreviewFile,
     };
   }
-  const title = thread?.title ?? gt("New thread");
+  const title = thread?.title ?? gt`New thread`;
   const lineageIcon = <GitForkIcon aria-hidden className="size-3.5 shrink-0" />;
   if (tab.ghostOf) {
     return {
       icon: lineageIcon,
       title,
       tooltip: ghostTabTooltip(title, ghostParent?.title, messages),
+      isPreviewFile: false,
     };
   }
   // A subagent opened any other way (a thread mention, a kept tab) keeps the same icon.
@@ -2119,6 +2149,7 @@ export function useLayoutTabLabel(tab: LayoutTab): {
     icon,
     title,
     tooltip: isLayoutGhostTab(tab) ? ghostTabTooltip(tooltip, undefined, messages) : tooltip,
+    isPreviewFile: false,
   };
 }
 
@@ -2130,7 +2161,7 @@ export function ghostTabTooltip(
 ): string {
   return [
     title,
-    parentTitle ? resolve(msg("Opened from {title}", { title: parentTitle })) : null,
+    parentTitle ? resolve(msg`Opened from ${{ title: parentTitle }}`) : null,
     resolve(msg("Double-click to keep open")),
   ]
     .filter(Boolean)

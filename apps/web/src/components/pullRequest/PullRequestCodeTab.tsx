@@ -5,6 +5,7 @@ import {
   withFileDiffFold,
   withPullRequestDiffFold,
   type FileDiffFoldChoices,
+  type PullRequestDiffFolds,
 } from "@t3tools/client-runtime/pull-request-diff-fold";
 import {
   parsePullRequestAnchor,
@@ -19,7 +20,7 @@ import type {
   FileDiffMetadata,
   SelectedLineRange,
 } from "@pierre/diffs";
-import type { CodeViewAnnotationArgs, CodeViewDiffItem } from "@pierre/diffs/react";
+import type { CodeViewAnnotationArgs, CodeViewDiffItem, CodeViewHandle } from "@pierre/diffs/react";
 import type {
   EnvironmentId,
   PullRequestDetailView,
@@ -57,12 +58,13 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { mFallback, msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import { m } from "~/i18n/messages";
 
 import { observeIntersection } from "~/lib/observeIntersection";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { areAllDiffFilesCollapsed } from "~/lib/diffCollapse";
@@ -86,7 +88,7 @@ import {
   fnv1a32,
   getDiffLineStat,
   getRenderablePatch,
-  resolveDiffThemeName,
+  useDiffThemeName,
   resolveFileDiffPath,
   resolveFileDiffPreviousPath,
   type RenderablePatch,
@@ -110,9 +112,11 @@ import { DiffPanelLoadingState } from "../DiffPanelShell";
 import { useDiffWorkerPool, useDiffWorkerPoolReady } from "../DiffWorkerPoolProvider";
 import { DiffCommentAnnotation } from "../diffs/DiffCommentAnnotation";
 import { DiffFileTree } from "../diffs/DiffFileTree";
+import { getDiffHeaderFileKey } from "../diffs/diffHeaderClick";
 import { FileExplorerPane } from "../files/FileExplorerPane";
 import { DiffViewControls } from "../diffs/DiffViewControls";
 import { useCodeViewFileReveal } from "../diffs/useCodeViewFileReveal";
+import { useCodeViewScrollRestore } from "../diffs/useCodeViewScrollRestore";
 import { useHideTestFiles } from "../diffs/useHideTestFiles";
 import { diffFileTreeEntries } from "../diffs/diffFileTree.logic";
 import { StyledDiffCodeView } from "../diffs/StyledDiffCodeView";
@@ -157,6 +161,7 @@ import {
 
 import { changeRequestTermKind } from "./changeRequestTerm";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { TooltipPath } from "../ui/tooltip";
 
 interface ReviewAnnotationGroup {
   readonly threads: ReadonlyArray<PullRequestReviewThread>;
@@ -206,8 +211,6 @@ const NO_SLICES: ReadonlyArray<DiffSlice> = [];
 // Query results outlive the panel's slices, so their parses survive closing and reopening
 // without retaining anything beyond the query cache's lifetime.
 const sliceParses = new WeakMap<PullRequestDiffResult, Map<string, RenderablePatch | null>>();
-// Cached parses keep a raw patch's reason untranslated; the view resolves it in the UI language.
-const keepMessage = ((message: string) => message) as MessageResolver;
 
 function parseSlice(slice: DiffSlice, cacheKey: string, ignoreWhitespace: boolean) {
   let parses = sliceParses.get(slice.source);
@@ -220,7 +223,8 @@ function parseSlice(slice: DiffSlice, cacheKey: string, ignoreWhitespace: boolea
     slice.patch,
     cacheKey,
     { compactPartialHunkOffsets: true, ignoreWhitespace },
-    keepMessage,
+    // Cached parses keep a raw patch's reason in English; the view resolves it in the UI language.
+    mFallback,
   );
   parses.set(cacheKey, parsed);
   return parsed;
@@ -332,18 +336,18 @@ function FileViewedToggle({
         }
         label={
           stale
-            ? gt("Changed since viewed", { $context: "file changed since viewed" })
+            ? gt({ context: "file changed since viewed" })`Changed since viewed`
             : viewed
-              ? gt("Viewed", { $context: "file marked as viewed" })
-              : gt("Mark as viewed")
+              ? gt({ context: "file marked as viewed" })`Viewed`
+              : gt`Mark as viewed`
         }
         side="bottom"
       >
         <Checkbox
           aria-label={
             stale
-              ? gt("Changed since viewed", { $context: "file changed since viewed" })
-              : gt("Viewed", { $context: "file marked as viewed" })
+              ? gt({ context: "file changed since viewed" })`Changed since viewed`
+              : gt({ context: "file marked as viewed" })`Viewed`
           }
           checked={viewed}
           onCheckedChange={(next, details) =>
@@ -377,10 +381,13 @@ function FileHeaderStatus({ item }: { readonly item: CodeViewItem<ReviewAnnotati
       {noteCount > 0 ? (
         <Badge
           variant="secondary"
-          aria-label={gt(
-            "{count, plural, one {{count} comment on this file} other {{count} comments on this file}}",
+          aria-label={gt`${plural(
             { count: noteCount },
-          )}
+            {
+              one: part`${{ count: noteCount }} comment on this file`,
+              other: part`${{ count: noteCount }} comments on this file`,
+            },
+          )}`}
         >
           <MessageSquareIcon aria-hidden />
           {noteCount}
@@ -466,6 +473,18 @@ function isRemovedLine(fileDiff: FileDiffMetadata, oldLine: number): boolean {
   });
 }
 
+function newestCommitsFirst({ commits, provider }: PullRequestDetailView) {
+  // GitHub already lists a PR's commits oldest first, even ones that share a timestamp.
+  if (provider === "github") return commits.toReversed();
+  // GitLab preserves UTC offsets, so compare instants.
+  return commits.toSorted(
+    (left, right) => Date.parse(right.committedDate) - Date.parse(left.committedDate),
+  );
+}
+
+// Session-only: switching threads unmounts the panel, and the Code tab comes back as it was left.
+const foldsByScopeKey = new Map<string, PullRequestDiffFolds>();
+
 function PullRequestCodeTab({
   toolbarContainer = null,
   scrollerRef,
@@ -511,8 +530,9 @@ function PullRequestCodeTab({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const fixFindingLabel = requestedFixFindingLabel ?? gt("Fix in a thread");
+  const fixFindingLabel = requestedFixFindingLabel ?? gt`Fix in a thread`;
   const resolvedTheme = useRenderedAppearance();
+  const diffThemeName = useDiffThemeName(resolvedTheme);
   // Initialize the shared tokenizer and workers while the diff request is still pending.
   const workerPoolReady = useDiffWorkerPoolReady(useDiffWorkerPool());
   const settings = useClientSettings((settings) => ({
@@ -521,17 +541,6 @@ function PullRequestCodeTab({
     diffLayout: settings.diffLayout,
     wordWrap: settings.wordWrap,
   }));
-  const [folds, setFolds] = useState(EMPTY_PULL_REQUEST_DIFF_FOLDS);
-  const foldGroup = (path: string) => {
-    const group = isTestChangedFile(path) ? folds.test : folds.source;
-    return group.override === null && settings.diffFilesCollapsed
-      ? { ...group, override: "folded" as const }
-      : group;
-  };
-  const setFoldChoices = (
-    path: string,
-    update: (choices: FileDiffFoldChoices) => FileDiffFoldChoices,
-  ) => setFolds((current) => withPullRequestDiffFold(current, isTestChangedFile(path), update));
   const [lastViewedFileKey, setLastViewedFileKey] = useState<string | null>(null);
   const [visibleCommitCount, setVisibleCommitCount] = useState(COMMIT_PAGE_SIZE);
   const diffLayout = settings.diffLayout;
@@ -568,12 +577,31 @@ function PullRequestCodeTab({
   // The panel keeps this mounted across pull requests, so an open composer would otherwise
   // survive the switch and attach its comment to whichever one is on screen when it is sent.
   const [stateScopeKey, setStateScopeKey] = useState(scopeKey);
+  const [folds, setFoldsState] = useState(
+    () => foldsByScopeKey.get(scopeKey) ?? EMPTY_PULL_REQUEST_DIFF_FOLDS,
+  );
+  const setFolds = (update: (current: PullRequestDiffFolds) => PullRequestDiffFolds) =>
+    setFoldsState((current) => {
+      const next = update(current);
+      foldsByScopeKey.set(scopeKey, next);
+      return next;
+    });
+  const foldGroup = (path: string) => {
+    const group = isTestChangedFile(path) ? folds.test : folds.source;
+    return group.override === null && settings.diffFilesCollapsed
+      ? { ...group, override: "folded" as const }
+      : group;
+  };
+  const setFoldChoices = (
+    path: string,
+    update: (choices: FileDiffFoldChoices) => FileDiffFoldChoices,
+  ) => setFolds((current) => withPullRequestDiffFold(current, isTestChangedFile(path), update));
   if (stateScopeKey !== scopeKey) {
     setStateScopeKey(scopeKey);
     setLastViewedFileKey(null);
     setDraft(null);
     setSelectedLines(null);
-    setFolds(EMPTY_PULL_REQUEST_DIFF_FOLDS);
+    setFoldsState(foldsByScopeKey.get(scopeKey) ?? EMPTY_PULL_REQUEST_DIFF_FOLDS);
     setVisibleCommitCount(COMMIT_PAGE_SIZE);
     setOrphansOpen(false);
     setSliceState({ key: scopeKey, cursor: null, slices: NO_SLICES });
@@ -1075,6 +1103,17 @@ function PullRequestCodeTab({
     if (nextCursor === null) return;
     setSliceState((previous) => ({ ...previous, cursor: nextCursor }));
   };
+  const codeViewScroll = useCodeViewScrollRestore(
+    scopeKey,
+    loadedSlices.length > 0 && nextCursor === null,
+    canLoadNextSlice ? loadNextSlice : null,
+  );
+  const attachCodeView = useStableCallback(
+    (handle: CodeViewHandle<ReviewAnnotationGroup, undefined> | null) => {
+      codeViewScroll.attach(handle);
+      codeViewReveal.attach(handle);
+    },
+  );
   const sentinelRef = (node: HTMLDivElement | null) => {
     if (node === null || !canLoadNextSlice) return;
     return observeIntersection(
@@ -1123,6 +1162,7 @@ function PullRequestCodeTab({
   const revealFile = (path: string, range?: SelectedLineRange) => {
     const item = items.find((candidate) => resolveFileDiffPath(candidate.fileDiff) === path);
     if (item === undefined) return;
+    codeViewScroll.discard();
     // Record the unfold even when already open, so a Viewed mark that loads later cannot fold it.
     setFoldChoices(path, (current) =>
       withFileDiffFold(current, buildFileDiffFoldKey(item.fileDiff), false),
@@ -1135,6 +1175,7 @@ function PullRequestCodeTab({
     const shownTestKeys = annotatedFiles.flatMap((file) =>
       isTestChangedFile(file.path) ? [file.foldKey] : [],
     );
+    codeViewScroll.discard();
     setFolds((current) =>
       foldAllPullRequestDiffs(
         current,
@@ -1144,10 +1185,7 @@ function PullRequestCodeTab({
     );
   };
 
-  const orderedCommits = // GitLab preserves UTC offsets, so compare instants.
-    detail.commits.toSorted(
-      (left, right) => Date.parse(right.committedDate) - Date.parse(left.committedDate),
-    );
+  const orderedCommits = newestCommitsFirst(detail);
 
   const beginComment = (
     range: SelectedLineRange | null,
@@ -1219,7 +1257,7 @@ function PullRequestCodeTab({
             </Button>
           </>
         ) : diffQuery.isPending ? (
-          gt("Loading more files...")
+          gt`Loading more files...`
         ) : null}
       </div>
     );
@@ -1231,8 +1269,9 @@ function PullRequestCodeTab({
         <Button
           size="icon-micro"
           variant="ghost-muted"
+          data-diff-file-key={item.id}
           aria-expanded={!collapsed}
-          aria-label={collapsed ? gt("Expand diff") : gt("Collapse diff")}
+          aria-label={collapsed ? gt`Expand diff` : gt`Collapse diff`}
           onClick={(event) => {
             event.stopPropagation();
             toggleFile(item.id);
@@ -1279,7 +1318,7 @@ function PullRequestCodeTab({
     diffStyle: diffLayout === "split" ? ("split" as const) : ("unified" as const),
     lineDiffType: "none" as const,
     overflow: wordWrap ? ("wrap" as const) : ("scroll" as const),
-    theme: resolveDiffThemeName(resolvedTheme),
+    theme: diffThemeName,
     preferredHighlighter: PREFERRED_HIGHLIGHTER,
     themeType: resolvedTheme,
     stickyHeaders: true,
@@ -1295,6 +1334,7 @@ function PullRequestCodeTab({
     onGutterUtilityClick: beginComment,
     onLineSelectionEnd: beginComment,
     onPostRender: (fileContainer: HTMLElement, instance: object) => {
+      codeViewScroll.flush();
       codeViewReveal.flush();
       // Containers are reused across files, so the flag is set or cleared on every render.
       fileContainer.toggleAttribute(
@@ -1444,11 +1484,11 @@ function PullRequestCodeTab({
             kind="draft"
             rangeLabel={`${draft.path}:${getReviewPositionAnchor(draft.position).line}`}
             completionScope={canCommentOnLines ? completionScope : null}
-            submitLabel={canCommentOnLines ? gt("Add to review") : gt("Add to agent")}
+            submitLabel={canCommentOnLines ? gt`Add to review` : gt`Add to agent`}
             {...(canCommentOnLines && onAddToAgentSelection
               ? {
                   secondaryAction: {
-                    label: gt("Add to agent"),
+                    label: gt`Add to agent`,
                     onAction: (text: string) =>
                       finishSelection(draft, text, (comment) =>
                         onAddToAgentSelection({ comment, request: text }),
@@ -1488,7 +1528,7 @@ function PullRequestCodeTab({
     </div>
   );
 
-  const scopeLabel = selectedCommit ? selectedCommit.messageHeadline : gt("All commits");
+  const scopeLabel = selectedCommit ? selectedCommit.messageHeadline : gt`All commits`;
   const reportedFileCount = selectedCommit ? selectedCommit.changedFiles : detail.changedFiles;
   const scopeFileCount = hideTestFiles ? 0 : (reportedFileCount ?? 0);
   const fileCount = Math.max(scopeFileCount, files.length);
@@ -1510,9 +1550,13 @@ function PullRequestCodeTab({
       : "";
   const hiddenTestFilesLabel =
     hiddenTestFileCount > 0
-      ? gt("{count, plural, one {{count} test file hidden} other {{count} test files hidden}}", {
-          count: hiddenTestFileCount,
-        })
+      ? gt`${plural(
+          { count: hiddenTestFileCount },
+          {
+            one: part`${{ count: hiddenTestFileCount }} test file hidden`,
+            other: part`${{ count: hiddenTestFileCount }} test files hidden`,
+          },
+        )}`
       : null;
   const toolbar = (
     <div
@@ -1527,7 +1571,7 @@ function PullRequestCodeTab({
             <DropdownMenuTrigger
               render={<Button size="sm" variant="ghost" />}
               className="min-w-0 max-w-64 shrink-[999]"
-              aria-label={gt("Diff scope: {scope}", { scope: scopeLabel })}
+              aria-label={gt`Diff scope: ${{ scope: scopeLabel }}`}
             >
               <span className={cn("truncate", selectedCommit && "hidden @xl:inline")}>
                 {scopeLabel}
@@ -1569,10 +1613,13 @@ function PullRequestCodeTab({
                   onClick={() => setVisibleCommitCount((count) => count + COMMIT_PAGE_SIZE)}
                 >
                   <span className="text-muted-foreground">
-                    {gt(
-                      "{count, plural, one {Show more ({count} left)} other {Show more ({count} left)}}",
+                    {gt`${plural(
                       { count: orderedCommits.length - visibleCommitCount },
-                    )}
+                      {
+                        one: part`Show more (${{ count: orderedCommits.length - visibleCommitCount }} left)`,
+                        other: part`Show more (${{ count: orderedCommits.length - visibleCommitCount }} left)`,
+                      },
+                    )}`}
                   </span>
                 </DropdownMenuItem>
               ) : null}
@@ -1582,9 +1629,13 @@ function PullRequestCodeTab({
         <span className="flex shrink-0 items-center gap-x-2.5 whitespace-nowrap">
           {filesViewed.enabled && files.length > 0 ? null : (
             <span className="shrink-0 tabular-nums">
-              {gt("{count, plural, one {{count} file} other {{count} files}}", {
-                count: fileCount,
-              })}
+              {gt`${plural(
+                { count: fileCount },
+                {
+                  one: part`${{ count: fileCount }} file`,
+                  other: part`${{ count: fileCount }} files`,
+                },
+              )}`}
               {fileCountSuffix}
             </span>
           )}
@@ -1608,8 +1659,8 @@ function PullRequestCodeTab({
               </span>
               <span className="truncate">
                 {viewedFilesStore === "environment"
-                  ? gt("viewed in {app}", { app: APP_BASE_NAME })
-                  : gt("viewed", { $context: "files marked as viewed" })}
+                  ? gt`viewed in ${{ app: APP_BASE_NAME }}`
+                  : gt({ context: "files marked as viewed" })`viewed`}
               </span>
               {viewedFilesStore === "environment" ? (
                 <SharedTooltipTrigger
@@ -1626,7 +1677,7 @@ function PullRequestCodeTab({
                   side="bottom"
                 >
                   <InfoIcon
-                    aria-label={gt("These ticks are kept here, not on the host")}
+                    aria-label={gt`These ticks are kept here, not on the host`}
                     className="text-muted-foreground size-3.5"
                   />
                 </SharedTooltipTrigger>
@@ -1645,7 +1696,7 @@ function PullRequestCodeTab({
                   side="bottom"
                 >
                   <TriangleAlertIcon
-                    aria-label={gt("Your ticks could not be read")}
+                    aria-label={gt`Your ticks could not be read`}
                     className="size-3.5 text-warning-foreground"
                   />
                 </SharedTooltipTrigger>
@@ -1664,7 +1715,7 @@ function PullRequestCodeTab({
                   side="bottom"
                 >
                   <TriangleAlertIcon
-                    aria-label={gt("This count covers only part of the change")}
+                    aria-label={gt`This count covers only part of the change`}
                     className="size-3.5 text-warning-foreground"
                   />
                 </SharedTooltipTrigger>
@@ -1685,7 +1736,7 @@ function PullRequestCodeTab({
               side="bottom"
             >
               <TriangleAlertIcon
-                aria-label={gt("Some of this diff was not shown")}
+                aria-label={gt`Some of this diff was not shown`}
                 className="size-3.5 text-warning-foreground"
               />
             </SharedTooltipTrigger>
@@ -1704,7 +1755,7 @@ function PullRequestCodeTab({
               side="bottom"
             >
               <MessageSquareOffIcon
-                aria-label={gt("Line comments are written from the whole change")}
+                aria-label={gt`Line comments are written from the whole change`}
                 className="size-3.5"
               />
             </SharedTooltipTrigger>
@@ -1824,10 +1875,14 @@ function PullRequestCodeTab({
   const term = changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest);
   const diffLoading = (
     <DiffPanelLoadingState
-      label={gt(
-        "Loading {term, select, mr {merge request} cr {change request} other {pull request}} diff...",
+      label={gt`Loading ${select(
         { term },
-      )}
+        {
+          mr: "merge request",
+          cr: "change request",
+          other: "pull request",
+        },
+      )} diff...`}
     />
   );
   if (diffQuery.isPending && loadedSlices.length === 0) {
@@ -1855,20 +1910,22 @@ function PullRequestCodeTab({
       return withToolbar(
         <div className="flex flex-wrap items-center gap-2 px-4 py-5 text-body text-muted-foreground">
           <p>{hiddenTestFilesLabel}</p>
-          <InlineButton onClick={() => setHideTestFiles(false)}>
-            {gt("Show test files")}
-          </InlineButton>
+          <InlineButton onClick={() => setHideTestFiles(false)}>{gt`Show test files`}</InlineButton>
         </div>,
       );
     }
     return withToolbar(
       <p className="px-4 py-5 text-body text-muted-foreground">
         {commit === null
-          ? gt(
-              "This {term, select, mr {merge request} cr {change request} other {pull request}} has no file changes.",
+          ? gt`This ${select(
               { term },
-            )
-          : gt("This commit has no file changes.")}
+              {
+                mr: "merge request",
+                cr: "change request",
+                other: "pull request",
+              },
+            )} has no file changes.`
+          : gt`This commit has no file changes.`}
       </p>,
     );
   }
@@ -1896,8 +1953,8 @@ function PullRequestCodeTab({
               <CollapsibleTrigger className="flex w-full items-center gap-1.5 px-4 py-1.5 text-left text-meta text-muted-foreground">
                 <span>
                   {nextCursor === null
-                    ? gt("Conversations not on the current diff")
-                    : gt("Conversations not on the diff loaded so far")}
+                    ? gt`Conversations not on the current diff`
+                    : gt`Conversations not on the diff loaded so far`}
                 </span>
                 <ChevronRightIcon
                   aria-hidden
@@ -1907,9 +1964,13 @@ function PullRequestCodeTab({
                   {orphanThreads.length}
                 </span>
                 <span className="sr-only">
-                  {gt("{count, plural, one {{count} conversation} other {{count} conversations}}", {
-                    count: orphanThreads.length,
-                  })}
+                  {gt`${plural(
+                    { count: orphanThreads.length },
+                    {
+                      one: part`${{ count: orphanThreads.length }} conversation`,
+                      other: part`${{ count: orphanThreads.length }} conversations`,
+                    },
+                  )}`}
                 </span>
               </CollapsibleTrigger>
             </h2>
@@ -1921,7 +1982,7 @@ function PullRequestCodeTab({
                       render={
                         <p className="truncate px-3 text-meta text-muted-foreground">{path}</p>
                       }
-                      label={path}
+                      label={<TooltipPath>{path}</TooltipPath>}
                     />
                     <div className="mt-1 space-y-2">
                       {threads.map((thread) => (
@@ -1961,12 +2022,8 @@ function PullRequestCodeTab({
               }
               if (node.hasAttribute("data-viewed-toggle")) return;
               if (node.hasAttribute("data-diffs-header")) {
-                const filePath = node.querySelector("[data-title]")?.textContent?.trim();
-                if (filePath === undefined || filePath === "") return;
-                const item = items.find(
-                  (candidate) => resolveFileDiffPath(candidate.fileDiff) === filePath,
-                );
-                if (item !== undefined) toggleFile(item.id);
+                const fileKey = getDiffHeaderFileKey(node);
+                if (fileKey) toggleFile(fileKey);
                 return;
               }
             }
@@ -1982,7 +2039,8 @@ function PullRequestCodeTab({
                 node?.setAttribute("data-workspace-focus-default", "");
                 scrollerRef?.(node);
               }}
-              viewerRef={codeViewReveal.attach}
+              viewerRef={attachCodeView}
+              onScroll={codeViewScroll.onScroll}
               items={items}
               selectedLines={selectedLines}
               onSelectedLinesChange={setSelectedLines}
@@ -2003,17 +2061,19 @@ function PullRequestCodeTab({
             defaultWidth={320}
             defaultWidthFraction={0.4}
             minWidth={192}
-            resizeLabel={gt("Resize PR Code files")}
+            resizeLabel={gt`Resize PR Code files`}
           >
             <DiffFileTree
-              ariaLabel={gt(
-                "{term, select, mr {Merge request} cr {Change request} other {Pull request}} #{number} files",
+              ariaLabel={gt`${select(
+                { term },
                 {
-                  term,
-                  number: detail.number,
+                  mr: "Merge request",
+                  cr: "Change request",
+                  other: "Pull request",
                 },
-              )}
+              )} #${{ number: detail.number }} files`}
               entries={fileTreeEntries}
+              expansionKey={scopeKey}
               onSelectFile={revealFile}
               footer={
                 nextCursor === null ? null : (
@@ -2027,10 +2087,10 @@ function PullRequestCodeTab({
                       onClick={diffQuery.error !== null ? () => diffQuery.refresh() : loadNextSlice}
                     >
                       {diffQuery.error !== null
-                        ? gt("Retry")
+                        ? gt`Retry`
                         : diffQuery.isPending
-                          ? gt("Loading more files...")
-                          : gt("Load more files")}
+                          ? gt`Loading more files...`
+                          : gt`Load more files`}
                     </Button>
                   </div>
                 )
@@ -2059,10 +2119,10 @@ function WithheldFileNotice({
       <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
       <span>
         {status === "error"
-          ? gt("Couldn't load this diff.")
+          ? gt`Couldn't load this diff.`
           : status === "empty"
-            ? gt("No text diff for this file.")
-            : gt("Diff too large to display.")}
+            ? gt`No text diff for this file.`
+            : gt`Diff too large to display.`}
       </span>
       {onLoad === undefined || status === "empty" ? null : (
         <Button
@@ -2071,11 +2131,7 @@ function WithheldFileNotice({
           disabled={status === "loading"}
           onClick={() => onLoad(path)}
         >
-          {status === "loading"
-            ? gt("Loading...")
-            : status === "error"
-              ? gt("Retry")
-              : gt("Load diff")}
+          {status === "loading" ? gt`Loading...` : status === "error" ? gt`Retry` : gt`Load diff`}
         </Button>
       )}
     </div>

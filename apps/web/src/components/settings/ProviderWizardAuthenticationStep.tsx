@@ -5,10 +5,11 @@ import { T, useGT, useMessages } from "gt-react";
 import { useEnvironmentQuery } from "../../state/query";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { Button } from "../ui/button";
+import { Spinner } from "../ui/spinner";
+import { Text } from "../ui/text";
 import { WizardFooter, WizardPanel } from "../ui/wizard";
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
-import { SettingsGroup } from "./SettingsGroup";
-import { SettingsRow } from "./settingsLayout";
+import { ProviderSetupSection } from "./ProviderSetupSection";
 
 export function ProviderWizardAuthenticationStep({
   environmentId,
@@ -40,53 +41,65 @@ export function ProviderWizardAuthenticationStep({
 
   return (
     <>
-      <WizardPanel className="min-h-72">
-        <SettingsGroup variant="plain">
-          {provider && (canAuthenticate || signedIn) ? (
-            <ProviderAuthenticationSection
-              environmentId={environmentId}
-              environmentLabel={environmentLabel}
-              instanceId={instanceId}
-              provider={{
-                ...provider,
-                setup: {
-                  ...provider.setup,
-                  canInstall: provider.setup?.canInstall ?? false,
-                  canAuthenticate,
-                },
-              }}
-              readOnly={false}
-            />
-          ) : (
-            <SettingsRow
-              title={gt("Account")}
-              description={
-                isDiscovering
-                  ? gt("Discovering sign-in methods…")
-                  : (query.error ??
-                    auth?.message ??
-                    gt("No in-app sign-in advertised. Follow the provider's docs to finish setup."))
-              }
-              control={
-                isDiscovering ? (
-                  <Button disabled size="sm" variant="secondary">
-                    <T>Sign in</T>
-                  </Button>
-                ) : provider?.setup?.documentationUrl ? (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    render={
-                      <a href={provider.setup.documentationUrl} target="_blank" rel="noreferrer" />
-                    }
-                  >
-                    <T>Open docs</T>
-                  </Button>
-                ) : undefined
-              }
-            />
-          )}
-        </SettingsGroup>
+      <WizardPanel>
+        {provider?.setup?.canInstall ? (
+          // Installs the provider's CLI first when it is missing, then signs in.
+          <ProviderSetupSection
+            environmentId={environmentId}
+            environmentLabel={environmentLabel}
+            instanceId={instanceId}
+            provider={provider}
+            enabled={provider.enabled}
+            readOnly={false}
+            onEnable={() => undefined}
+            displayName={provider.displayName ?? provider.driver}
+          />
+        ) : provider && (canAuthenticate || signedIn) ? (
+          <ProviderAuthenticationSection
+            environmentId={environmentId}
+            environmentLabel={environmentLabel}
+            instanceId={instanceId}
+            provider={{
+              ...provider,
+              setup: {
+                ...provider.setup,
+                canInstall: provider.setup?.canInstall ?? false,
+                canAuthenticate,
+              },
+            }}
+            readOnly={false}
+            presentation="inline"
+          />
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-card surface-card p-4">
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+              {isDiscovering ? <Spinner size="sm" tone="muted" /> : null}
+              <div className="min-w-0 space-y-0.5">
+                <Text variant="label" tone="strong" render={<p />}>
+                  {gt`Account`}
+                </Text>
+                <p className="text-meta text-muted-foreground">
+                  {isDiscovering
+                    ? gt`Discovering sign-in methods…`
+                    : (query.error ??
+                      auth?.message ??
+                      gt`No in-app sign-in advertised. Follow the provider's docs to finish setup.`)}
+                </p>
+              </div>
+            </div>
+            {!isDiscovering && provider?.setup?.documentationUrl ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                render={
+                  <a href={provider.setup.documentationUrl} target="_blank" rel="noreferrer" />
+                }
+              >
+                <T>Open docs</T>
+              </Button>
+            ) : null}
+          </div>
+        )}
       </WizardPanel>
       <WizardFooter>
         <Button
@@ -95,7 +108,7 @@ export function ProviderWizardAuthenticationStep({
           disabled={active}
           onClick={onFinish}
         >
-          {signedIn ? gt("Done") : gt("Skip for now")}
+          {signedIn ? gt`Done` : gt`Skip for now`}
         </Button>
       </WizardFooter>
     </>

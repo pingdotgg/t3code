@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
+import { HistoryIcon, SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
 import {
   type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -13,6 +13,8 @@ import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { SidebarMenuButton } from "../ui/sidebar";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuItemLabel, MenuSeparator } from "../ui/menu";
+import { useSearchQueryHistoryStore } from "../../searchQueryHistoryStore";
 
 export interface SidebarThreadHeaderProps {
   /** Without projects there is nothing to scope, so the scope picker stays out. */
@@ -47,12 +49,13 @@ export function SidebarThreadHeader({
   onClearSearch,
 }: SidebarThreadHeaderProps) {
   const gt = useGT();
+  const history = useSearchQueryHistoryStore();
   const resultsVisible = isSearching && searchResultCount > 0;
   // Shrinking results can remove the active option; never leave aria-activedescendant pointing at it.
   const activeResultExists = resultsVisible && activeSearchResultIndex < searchResultCount;
   const newThreadLabel = newThreadShortcutLabel
-    ? gt("New thread ({shortcut})", { shortcut: newThreadShortcutLabel })
-    : gt("New thread");
+    ? gt`New thread (${{ shortcut: newThreadShortcutLabel }})`
+    : gt`New thread`;
 
   return (
     <div className="flex items-center gap-1">
@@ -72,8 +75,8 @@ export function SidebarThreadHeader({
           value={searchQuery}
           onChange={(event) => onSearchQueryChange(event.currentTarget.value)}
           onKeyDown={onSearchKeyDown}
-          placeholder={gt("Search", { $context: "search field placeholder" })}
-          aria-label={gt("Search threads")}
+          placeholder={gt({ context: "search field placeholder" })`Search`}
+          aria-label={gt`Search threads`}
           role="combobox"
           aria-autocomplete="list"
           aria-expanded={resultsVisible}
@@ -84,6 +87,33 @@ export function SidebarThreadHeader({
               : undefined
           }
         />
+        {history.queries.length > 0 ? (
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button size="icon-micro" variant="ghost-muted" aria-label={gt`Recent searches`} />
+              }
+            >
+              <HistoryIcon className="size-3" />
+            </MenuTrigger>
+            <MenuPopup align="end" finalFocus={searchInputRef}>
+              {history.queries.map((query) => (
+                <MenuItem key={query} onClick={() => onSearchQueryChange(query)}>
+                  <MenuItemLabel>{query}</MenuItemLabel>
+                </MenuItem>
+              ))}
+              <MenuSeparator />
+              <MenuItem
+                onClick={() => {
+                  onSearchQueryChange("");
+                  history.clear();
+                }}
+              >
+                <MenuItemLabel>{gt`Clear search history`}</MenuItemLabel>
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
+        ) : null}
         {isSearching ? (
           <InputGroupAddon align="inline-end">
             {/* 2px in from the addon, so the 12px glyph centers 16px inside
@@ -93,7 +123,7 @@ export function SidebarThreadHeader({
               size="icon-micro"
               variant="ghost-muted"
               className="me-0.5"
-              aria-label={gt("Clear thread search")}
+              aria-label={gt`Clear thread search`}
               onClick={() => {
                 onClearSearch();
                 searchInputRef.current?.focus();
@@ -107,7 +137,7 @@ export function SidebarThreadHeader({
       <div className="flex shrink-0 items-center gap-1">
         {hasProjects ? projectScope : null}
         <SidebarHeaderIconButton
-          label={gt("New thread")}
+          label={gt`New thread`}
           tooltip={newThreadLabel}
           disabled={newThreadDisabled}
           onClick={onNewThread}

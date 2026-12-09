@@ -29,13 +29,13 @@ export function DiffFilePathCopyButton({
           ref={ref}
           size="icon-micro"
           variant="ghost-muted"
-          aria-label={gt("Copy file path")}
+          aria-label={gt`Copy file path`}
           onClick={() =>
             copyToClipboard(formatFilePathForClipboard(filePath, workspaceRoot), undefined)
           }
         />
       }
-      label={<p>{isCopied ? gt("Copied") : gt("Copy path")}</p>}
+      label={<p>{isCopied ? gt`Copied` : gt`Copy path`}</p>}
     >
       {isCopied ? (
         <CheckIcon className={cn("size-3", isCopied ? "text-success" : "text-dim-foreground")} />

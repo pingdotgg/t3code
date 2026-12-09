@@ -4,7 +4,10 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
-import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
+import {
+  assistantCitationsToPlainText,
+  collectAssistantCitations,
+} from "@t3tools/shared/assistantCitations";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -15,6 +18,7 @@ import {
   parseGoalCommand,
   type ChatAttachment as ContractChatAttachment,
   type EnvironmentId,
+  type KeybindingShortcut,
   type MessageId,
   type RunId,
   type ThreadId,
@@ -22,8 +26,8 @@ import {
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import {
+  ArrowUpIcon,
   GripVerticalIcon,
-  CornerUpRightIcon,
   CalendarClockIcon,
   ChevronDownIcon,
   Clock3Icon,
@@ -33,7 +37,7 @@ import {
   XIcon,
 } from "lucide-react";
 import * as DateTime from "effect/DateTime";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   useId,
@@ -52,13 +56,18 @@ import { useEnvironment } from "../../state/environments";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { isImageAttachment, type ChatImageAttachment, type ChatMessage } from "../../types";
 import { cn } from "~/lib/utils";
+import { markdownProseDirection } from "~/textDirection";
+import { trimMessageText } from "@t3tools/shared/model";
+import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
 import { Button, InlineButton } from "../ui/button";
+import { Kbd, KbdGroup } from "../ui/kbd";
 import { toastManager } from "../ui/toast";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { m } from "../../i18n/messages";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
+import { AssistantCitationChip } from "./AssistantCitationChip";
 import { TimelineRowTimestamp } from "./TimelineRowParts";
 import { useScheduledTaskTitle } from "./TimelineUserMessageRow";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
@@ -96,7 +105,7 @@ export function QueuedRunsControl({
   ...props
 }: {
   readonly ref?: Ref<QueuedRunsControlHandle>;
-  readonly steerShortcutLabel?: string | null;
+  readonly steerShortcut?: KeybindingShortcut | null;
   readonly editShortcutLabel?: string | null;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -105,6 +114,7 @@ export function QueuedRunsControl({
   >;
   readonly editingRunId: RunId | null;
   /** Set while something else holds the composer, such as an open question. */
+  readonly workspaceMissing?: boolean;
   readonly editBlockedReason: string | null;
   readonly onEditQueuedRun: (request: EditQueuedRunRequest) => void;
   readonly onCancelEdit: () => void;
@@ -116,6 +126,10 @@ export function QueuedRunsControl({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const steerShortcutLabel = props.steerShortcut ? formatShortcutLabel(props.steerShortcut) : null;
+  const steerShortcutKeyParts = props.steerShortcut
+    ? formatShortcutKeyParts(props.steerShortcut)
+    : null;
   const projection = useQuietThreadProjection(
     scopeThreadRef(props.environmentId, props.threadId),
   )?.projection;
@@ -142,12 +156,12 @@ export function QueuedRunsControl({
   const workflow = projection ? deriveThreadQueueWorkflowState(projection, messages) : null;
   const queued = workflow?.queuedRuns ?? [];
   const activeRun = workflow?.activeRun ?? null;
-  // A fresh message starts its own turn: it may skip compaction, but not steer into a turn.
-  const canSendRun = (freshContext: boolean, stopBlocksPromotion = false) =>
-    workflow?.canSendNow === true ||
-    (workflow?.canPromoteToSteer === true &&
-      !stopBlocksPromotion &&
-      (!freshContext || workflow.promoteSkipsCompaction === true));
+  const canSendRun = (startsOwnTurn: boolean, stopBlocksPromotion = false) =>
+    !props.workspaceMissing &&
+    (workflow?.canSendNow === true ||
+      (workflow?.canPromoteToSteer === true &&
+        !stopBlocksPromotion &&
+        (!startsOwnTurn || workflow.promoteSkipsCompaction === true)));
   const queuedImageUrlById = new Map(
     queuedImageAttachmentUrls.flatMap((url, index) => {
       const resource = queuedImageAttachmentResources[index];
@@ -163,7 +177,7 @@ export function QueuedRunsControl({
       message,
       runId: run.id,
       messageId: run.userMessageId,
-      freshContext: run.freshContext === true,
+      startsOwnTurn: queued[serverIndex]!.startsOwnTurn,
       stopBlocksPromotion: queued[serverIndex]!.stopBlocksPromotion,
       serverIndex,
       text,
@@ -185,7 +199,7 @@ export function QueuedRunsControl({
       message: undefined,
       runId: null,
       messageId: message.id,
-      freshContext: false,
+      startsOwnTurn: false,
       stopBlocksPromotion: false,
       serverIndex: null,
       text: message.text,
@@ -197,10 +211,10 @@ export function QueuedRunsControl({
   ];
 
   const sendQueuedMessage = async (queuedRunId: RunId) => {
-    const freshContext = queued.some(
-      ({ run }) => run.id === queuedRunId && run.freshContext === true,
+    const startsOwnTurn = queued.some(
+      (entry) => entry.run.id === queuedRunId && entry.startsOwnTurn,
     );
-    if (!canSendRun(freshContext) || steerInFlightRef.current) return;
+    if (!canSendRun(startsOwnTurn) || steerInFlightRef.current) return;
     steerInFlightRef.current = true;
     setBusyRunId(queuedRunId);
     const result = workflow?.canSendNow
@@ -232,9 +246,15 @@ export function QueuedRunsControl({
   useImperativeHandle(ref, () => ({
     steerNext(repeat) {
       const next = queued[0];
-      if (!next || !canSendRun(next.run.freshContext === true)) return false;
-      // Keep the chord while Stop settles, or the composer takes it as a line break.
-      if (!canSendRun(next.run.freshContext === true, next.stopBlocksPromotion)) return true;
+      if (!next) return optimisticQueued.length > 0;
+      // Keep the chord whenever a queued head exists, even if blocked or being edited,
+      // so it cannot fall through to submit the composer draft or insert a line break.
+      if (
+        next.run.id === props.editingRunId ||
+        !canSendRun(next.startsOwnTurn, next.stopBlocksPromotion)
+      ) {
+        return true;
+      }
       if (!repeat && busyRunId === null) void sendQueuedMessage(next.run.id);
       return true;
     },
@@ -307,10 +327,13 @@ export function QueuedRunsControl({
 
   return (
     <section
-      aria-label={gt(
-        "{count, plural, one {{count} queued message} other {{count} queued messages}}",
+      aria-label={gt`${plural(
         { count: items.length },
-      )}
+        {
+          one: part`${{ count: items.length }} queued message`,
+          other: part`${{ count: items.length }} queued messages`,
+        },
+      )}`}
       data-thread-queue="true"
       data-composer-stack-section
       // Anchors the sr-only live region; unanchored, it escapes the timeline scroller and makes the chat column scroll.
@@ -337,19 +360,27 @@ export function QueuedRunsControl({
       }}
     >
       <span className="sr-only" aria-live="polite">
-        {gt("{count, plural, one {{count} queued} other {{count} queued}}", {
-          count: items.length,
-        })}
+        {gt`${plural(
+          { count: items.length },
+          {
+            one: part`${{ count: items.length }} queued`,
+            other: part`${{ count: items.length }} queued`,
+          },
+        )}`}
       </span>
-      <ol ref={queueListRef} className="flex flex-col" id={queueListId}>
+      <ol
+        ref={queueListRef}
+        className="flex max-h-[min(24rem,40dvh)] flex-col overflow-y-auto"
+        id={queueListId}
+      >
         {visibleItems.map((item, position) => {
           const previewText = isAttachmentOnlyBootstrapPrompt(item.text)
             ? ""
-            : assistantCitationsToPlainText(
+            : trimMessageText(
                 composerFileLinksToPlainText(
                   replaceComposerContextReferences(item.text, (reference) => reference.label),
                 ),
-              ).trim();
+              );
           const isEditing = item.runId !== null && item.runId === props.editingRunId;
           // The server decides on the agent's text, and a goal command can stop the turn.
           const sentText = { text: item.message?.text ?? item.text, attachments: item.attachments };
@@ -358,15 +389,12 @@ export function QueuedRunsControl({
             <li
               key={item.key}
               data-queue-key={item.key}
-              aria-label={gt("Queued message {position} of {total}, not sent", {
-                position: position + 1,
-                total: items.length,
-              })}
+              aria-label={gt`Queued message ${{ position: position + 1 }} of ${{ total: items.length }}, not sent`}
               aria-posinset={position + 1}
               aria-setsize={items.length}
               aria-current={isEditing ? "true" : undefined}
               className={cn(
-                "group/queued grid min-h-7 w-full min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1 rounded-control px-1 text-dim-foreground hover:bg-foreground/5 hover:text-muted-foreground focus-within:text-muted-foreground",
+                "group/queued grid min-h-7 w-full min-w-0 shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1 rounded-control px-1 text-dim-foreground hover:bg-foreground/5 hover:text-muted-foreground focus-within:text-muted-foreground",
                 draggedRunId !== null && draggedRunId === item.runId && "bg-foreground/8 shadow-md",
               )}
               onDragOver={(event) => {
@@ -390,7 +418,7 @@ export function QueuedRunsControl({
                 variant="ghost-muted"
                 // Puts the grip's ink, not its padding, on the composer's text line.
                 className="-ms-2 sm:-ms-1.5"
-                aria-label={gt("Reorder queued message {position}", { position: position + 1 })}
+                aria-label={gt`Reorder queued message ${{ position: position + 1 }}`}
                 disabled={item.runId === null || busyRunId !== null}
                 draggable={item.runId !== null}
                 onDragStart={(event) => {
@@ -429,34 +457,26 @@ export function QueuedRunsControl({
                 onOpenThread={props.onOpenThread}
                 onImageExpand={props.onImageExpand}
               >
-                {canSendRun(item.freshContext, item.stopBlocksPromotion) && !isEditing ? (
+                {canSendRun(item.startsOwnTurn, item.stopBlocksPromotion) && !isEditing ? (
                   <>
                     <SharedTooltipTrigger
                       render={<span className="flex shrink-0" />}
                       label={
-                        item.serverIndex === 0 && props.steerShortcutLabel
+                        item.serverIndex === 0 && steerShortcutLabel
                           ? workflow?.canSendNow
-                            ? gt("Start a turn with this message ({shortcut})", {
-                                shortcut: props.steerShortcutLabel,
-                              })
+                            ? gt`Start a turn with this message (${{ shortcut: steerShortcutLabel }})`
                             : workflow?.promoteSkipsCompaction
-                              ? gt("Skip compaction and send this message ({shortcut})", {
-                                  shortcut: props.steerShortcutLabel,
-                                })
+                              ? gt`Skip compaction and send this message (${{ shortcut: steerShortcutLabel }})`
                               : movesCommandFirst
-                                ? gt("Move this command to the front of the queue ({shortcut})", {
-                                    shortcut: props.steerShortcutLabel,
-                                  })
-                                : gt("Send into the current turn ({shortcut})", {
-                                    shortcut: props.steerShortcutLabel,
-                                  })
+                                ? gt`Move this command to the front of the queue (${{ shortcut: steerShortcutLabel }})`
+                                : gt`Send into the current turn (${{ shortcut: steerShortcutLabel }})`
                           : workflow?.canSendNow
-                            ? gt("Start a turn with this message")
+                            ? gt`Start a turn with this message`
                             : workflow?.promoteSkipsCompaction
-                              ? gt("Skip compaction and send this message")
+                              ? gt`Skip compaction and send this message`
                               : movesCommandFirst
-                                ? gt("Move this command to the front of the queue")
-                                : gt("Send into the current turn")
+                                ? gt`Move this command to the front of the queue`
+                                : gt`Send into the current turn`
                       }
                     >
                       <Button
@@ -469,14 +489,21 @@ export function QueuedRunsControl({
                           }
                         }}
                       >
-                        <CornerUpRightIcon />
-                        {workflow?.canSendNow ? (
-                          <T>Send now</T>
-                        ) : (
-                          gt("Steer", {
-                            $context: "verb, steers the running turn with this message",
-                          })
-                        )}
+                        <ArrowUpIcon />
+                        <T>Send now</T>
+                        {item.serverIndex === 0 && steerShortcutKeyParts ? (
+                          <span aria-hidden className="inline-flex pointer-coarse:hidden">
+                            <KbdGroup>
+                              {steerShortcutKeyParts.map((part, index) => (
+                                <Kbd
+                                  key={index === steerShortcutKeyParts.length - 1 ? "key" : part}
+                                >
+                                  {part === "Enter" ? "\u21b5" : part}
+                                </Kbd>
+                              ))}
+                            </KbdGroup>
+                          </span>
+                        ) : null}
                       </Button>
                     </SharedTooltipTrigger>
                   </>
@@ -495,7 +522,7 @@ export function QueuedRunsControl({
                     <Button
                       size="xs"
                       variant="ghost"
-                      aria-label={gt("Cancel editing queued message")}
+                      aria-label={gt`Cancel editing queued message`}
                       onClick={props.onCancelEdit}
                     >
                       <T>Cancel</T>
@@ -509,16 +536,14 @@ export function QueuedRunsControl({
                       label={
                         props.editBlockedReason ??
                         (item.serverIndex === queued.length - 1 && props.editShortcutLabel
-                          ? gt("Edit in the composer ({shortcut})", {
-                              shortcut: props.editShortcutLabel,
-                            })
-                          : gt("Edit in the composer"))
+                          ? gt`Edit in the composer (${{ shortcut: props.editShortcutLabel }})`
+                          : gt`Edit in the composer`)
                       }
                     >
                       <Button
                         size="icon-xs"
                         variant="ghost-muted"
-                        aria-label={gt("Edit queued message")}
+                        aria-label={gt`Edit queued message`}
                         disabled={
                           item.runId === null ||
                           !item.editable ||
@@ -544,7 +569,7 @@ export function QueuedRunsControl({
                         <Button
                           size="icon-xs"
                           variant="ghost-muted"
-                          aria-label={gt("Remove queued message")}
+                          aria-label={gt`Remove queued message`}
                           className="-me-1 sm:-me-[3px]"
                           disabled={item.runId !== null && busyRunId !== null}
                           onClick={() => {
@@ -575,11 +600,14 @@ export function QueuedRunsControl({
             onClick={() => setShowAll((value) => !value)}
           >
             {showAll
-              ? gt("Show fewer")
-              : gt(
-                  "{count, plural, one {Show all {count} queued} other {Show all {count} queued}}",
+              ? gt`Show fewer`
+              : gt`${plural(
                   { count: items.length },
-                )}
+                  {
+                    one: part`Show all ${{ count: items.length }} queued`,
+                    other: part`Show all ${{ count: items.length }} queued`,
+                  },
+                )}`}
             <ChevronDownIcon
               aria-hidden
               className={cn(
@@ -595,6 +623,31 @@ export function QueuedRunsControl({
 }
 
 type QueuedRunMessage = NonNullable<ThreadQueueProjection["messages"][number]>;
+
+function QueuedMessageText({
+  text,
+  className,
+}: {
+  readonly text: string;
+  readonly className: string;
+}) {
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  for (const { citation, start, end } of collectAssistantCitations(text)) {
+    parts.push(
+      text.slice(cursor, start),
+      <AssistantCitationChip key={start} citation={citation} />,
+    );
+    cursor = end;
+  }
+  parts.push(text.slice(cursor));
+  const prose = parts.filter((part) => typeof part === "string").join(" ");
+  return (
+    <p className={className} dir={markdownProseDirection(prose)}>
+      {parts}
+    </p>
+  );
+}
 
 /** A queued turn wears its sent form's attribution, on one line in the stack's text size. */
 function QueuedMessage(props: {
@@ -625,12 +678,12 @@ function QueuedMessage(props: {
   );
   const senderTitle = senderShell?.title.trim() || props.message?.linkedSender?.title.trim();
   // Mentioned macOS paths can be NFD; compose them like the chips in the body.
-  const firstLine = (props.previewText.split(/\r?\n/).find((line) => line.trim()) ?? "").normalize(
-    "NFC",
-  );
-  const automationName = taskTitle
-    ? gt("Automation: {title}", { title: taskTitle })
-    : gt("Automation");
+  const firstLine = (
+    assistantCitationsToPlainText(props.previewText)
+      .split(/\r?\n/)
+      .find((line) => line.trim()) ?? ""
+  ).normalize("NFC");
+  const automationName = taskTitle ? gt`Automation: ${{ title: taskTitle }}` : gt`Automation`;
   // A folded row shows its first line; expanded, the prompt shows in full below the row.
   const fold =
     attribution === "automation"
@@ -640,7 +693,7 @@ function QueuedMessage(props: {
             icon: MessagesSquareIcon,
             label:
               senderTitle ||
-              gt("Agent", { $context: "fallback name of the agent that sent a message" }),
+              gt({ context: "fallback name of the agent that sent a message" })`Agent`,
             expandedSummary: "",
           }
         : null;
@@ -651,7 +704,7 @@ function QueuedMessage(props: {
         render={
           <button
             type="button"
-            aria-label={gt("Preview {name}", { name: thumbnail.name })}
+            aria-label={gt`Preview ${{ name: thumbnail.name }}`}
             disabled={!thumbnail.previewUrl}
             className="flex shrink-0 enabled:cursor-zoom-in"
             onPointerDown={(event) => event.preventDefault()}
@@ -693,7 +746,8 @@ function QueuedMessage(props: {
     <>
       <div
         className={cn(
-          "col-start-2 flex min-w-0 items-center gap-1.5 py-1",
+          "col-start-2 flex min-w-0 gap-1.5 py-1",
+          expanded ? "items-start" : "items-center",
           props.isEditing ? "text-foreground" : "text-muted-foreground",
         )}
       >
@@ -707,7 +761,7 @@ function QueuedMessage(props: {
             {presentation.guestName}
             <span className="sr-only">
               {" "}
-              {gt("(guest)", { $context: "marks the sender of a message as a guest" })}
+              {gt({ context: "marks the sender of a message as a guest" })`(guest)`}
             </span>
           </span>
         )}
@@ -735,7 +789,7 @@ function QueuedMessage(props: {
               onClick={() => setExpanded((value) => !value)}
             >
               {fold.label === null ? (
-                <span className="sr-only">{expanded ? gt("Automation") : automationName}</span>
+                <span className="sr-only">{expanded ? gt`Automation` : automationName}</span>
               ) : (
                 <span className="max-w-1/2 shrink-0 truncate">{fold.label}</span>
               )}
@@ -755,21 +809,58 @@ function QueuedMessage(props: {
           <>
             {thumbnailPreview}
             {props.previewText ? (
-              <p className="truncate max-sm:line-clamp-2 max-sm:whitespace-normal max-sm:wrap-anywhere">
-                {props.previewText}
-              </p>
+              <QueuedMessageText
+                text={props.previewText}
+                className={
+                  expanded
+                    ? "min-w-0 whitespace-pre-wrap wrap-anywhere"
+                    : "truncate max-sm:line-clamp-2 max-sm:whitespace-normal max-sm:wrap-anywhere"
+                }
+              />
             ) : null}
           </>
         )}
       </div>
       <div className="col-start-3 flex shrink-0 items-center gap-0.5 text-meta text-dim-foreground">
+        {!fold && props.previewText ? (
+          <SharedTooltipTrigger
+            render={
+              <span
+                className={cn(
+                  "flex shrink-0 transition-opacity",
+                  expanded
+                    ? "opacity-100"
+                    : "opacity-0 group-hover/queued:opacity-100 group-focus-within/queued:opacity-100 [@media(hover:none)]:opacity-100",
+                )}
+              />
+            }
+            label={expanded ? gt`Show less` : gt`Show more`}
+          >
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-expanded={expanded}
+              aria-label={expanded ? gt`Show less` : gt`Show more`}
+              data-scroll-anchor-ignore
+              onClick={() => setExpanded((value) => !value)}
+            >
+              <ChevronDownIcon
+                aria-hidden
+                className={cn(
+                  "transition-transform duration-150 motion-reduce:transition-none",
+                  expanded && "rotate-180",
+                )}
+              />
+            </Button>
+          </SharedTooltipTrigger>
+        ) : null}
         {canOpenSender && senderRef ? (
           <SharedTooltipTrigger
             render={
               <Button
                 size="icon-xs"
                 variant="ghost-muted"
-                aria-label={gt("Open thread")}
+                aria-label={gt`Open thread`}
                 onClick={() => props.onOpenThread(senderRef.threadId, senderRef.environmentId)}
               />
             }
@@ -784,7 +875,7 @@ function QueuedMessage(props: {
               <Button
                 size="icon-xs"
                 variant="ghost-muted"
-                aria-label={gt("Open automation")}
+                aria-label={gt`Open automation`}
                 render={
                   <Link
                     to="/settings/scheduled-tasks"
@@ -813,7 +904,10 @@ function QueuedMessage(props: {
         <div className="col-span-2 col-start-2 flex max-h-96 min-w-0 flex-col gap-1.5 overflow-auto pb-2 text-muted-foreground">
           {thumbnailPreview}
           {/* In full, like a sent turn: a queued message is read before it is sent. */}
-          <p className="min-w-0 whitespace-pre-wrap wrap-anywhere">{props.previewText}</p>
+          <QueuedMessageText
+            text={props.previewText}
+            className="min-w-0 whitespace-pre-wrap wrap-anywhere"
+          />
         </div>
       ) : null}
     </>

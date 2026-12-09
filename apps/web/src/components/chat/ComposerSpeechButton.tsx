@@ -38,19 +38,19 @@ export function resolveSpeechPresentation(
       return {
         status: progress
           ? resolve(
-              msg("Downloading model {percent}%", {
+              msg`Downloading model ${{
                 percent: speechModelDownloadPercent(
                   progress.downloaded,
                   Math.max(1, progress.total),
                 ),
-              }),
+              }}%`,
             )
           : resolve(msg("Starting…")),
         active: true,
       };
     case "recording":
       return {
-        status: resolve(msg("Recording", { $context: "voice input status" })),
+        status: resolve(msg({ context: "voice input status" })`Recording`),
         active: true,
       };
     case "transcribing":
@@ -144,25 +144,25 @@ export function ComposerSpeechButton(props: {
   const isBusy = phase === "preparing" || phase === "transcribing";
   const isActive = phase !== "idle" && !isError;
   const openSettings = isError && state.errorAction === "settings";
-  const errorMessage = state.error ?? gt("Voice input failed");
+  const errorMessage = state.error ?? gt`Voice input failed`;
 
   const label = isRecording
-    ? gt("Finish voice input")
+    ? gt`Finish voice input`
     : phase === "preparing"
-      ? gt("Preparing voice input")
+      ? gt`Preparing voice input`
       : phase === "transcribing"
-        ? gt("Transcribing")
+        ? gt`Transcribing`
         : phase === "post-processing"
-          ? gt("Skip post-processing")
+          ? gt`Skip post-processing`
           : openSettings
-            ? gt("Open voice settings")
+            ? gt`Open voice settings`
             : isError
               ? state.errorCode === "transcription-failed"
-                ? gt("Retry transcription")
-                : gt("Record again")
-              : gt("Start voice input");
+                ? gt`Retry transcription`
+                : gt`Record again`
+              : gt`Start voice input`;
   const showsShortcut = (phase === "idle" || isRecording) && !unavailable;
-  const cancelLabel = isError ? gt("Dismiss voice input error") : gt("Cancel voice input");
+  const cancelLabel = isError ? gt`Dismiss voice input error` : gt`Cancel voice input`;
 
   const glyph = isRecording ? (
     <ComposerSpeechBars level={dictation.level} inPill={inPill} />
@@ -200,8 +200,10 @@ export function ComposerSpeechButton(props: {
     if (!api) return;
     const clicked = await api.contextMenu.show(
       [
-        ...(isRecording ? ([{ id: "finish", label: gt("Finish voice input") }] as const) : []),
-        { id: "cancel", label: cancelLabel },
+        ...(isRecording
+          ? ([{ id: "finish", label: gt`Finish voice input`, icon: "check" }] as const)
+          : []),
+        { id: "cancel", label: cancelLabel, icon: "x" },
       ] as const,
       { x: event.clientX, y: event.clientY },
       contextMenuSourceOf(event),
@@ -266,9 +268,7 @@ export function ComposerSpeechButton(props: {
               {showsShortcut && props.shortcutLabel ? ` (${props.shortcutLabel})` : ""}
             </div>
             {phase !== "idle" ? (
-              <div>
-                {isError ? gt("Dismiss ({shortcut})", { shortcut: "Esc" }) : `${cancelLabel} (Esc)`}
-              </div>
+              <div>{isError ? gt`Dismiss (${{ shortcut: "Esc" }})` : `${cancelLabel} (Esc)`}</div>
             ) : null}
           </>
         }

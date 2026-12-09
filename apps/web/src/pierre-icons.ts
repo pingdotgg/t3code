@@ -280,10 +280,9 @@ const LANGUAGE_FILE_NAMES: Record<string, string> = {
 
 export function syntheticFileNameForLanguageId(languageId: string): string {
   const normalized = languageId.toLowerCase();
-  return (
-    LANGUAGE_FILE_NAMES[normalized] ??
-    `file.${LANGUAGE_EXTENSION_ALIASES[normalized] ?? normalized}`
-  );
+  const lookup = (names: Record<string, string>) =>
+    Object.hasOwn(names, normalized) ? names[normalized] : undefined;
+  return lookup(LANGUAGE_FILE_NAMES) ?? `file.${lookup(LANGUAGE_EXTENSION_ALIASES) ?? normalized}`;
 }
 
 export function resolvePierreIconForEntry(
@@ -292,15 +291,21 @@ export function resolvePierreIconForEntry(
   mimeType?: string,
 ): PierreIconResolution | null {
   if (kind === "directory") return null;
-  const icon = completeIconResolver.resolveIcon("file-tree-icon-file", pathValue);
+  const icon = resolveFileIcon(pathValue);
   if (icon?.name === "file-tree-builtin-image" && icon.token === undefined)
     return { ...icon, token: "image" };
   return icon?.token === "default" && mimeType
-    ? completeIconResolver.resolveIcon(
-        "file-tree-icon-file",
-        fileIconPathForMimeType(pathValue, mimeType),
-      )
+    ? resolveFileIcon(fileIconPathForMimeType(pathValue, mimeType))
     : icon;
+}
+
+function resolveFileIcon(pathValue: string) {
+  const icon = completeIconResolver.resolveIcon("file-tree-icon-file", pathValue);
+  // @pierre/trees reads extensions from plain objects, so `.constructor` resolves to Object.prototype.
+  const token: unknown = icon?.token;
+  return token === undefined || typeof token === "string"
+    ? icon
+    : completeIconResolver.resolveIcon("file-tree-icon-file", "file");
 }
 
 const DOCUMENT_CHIP_KINDS: Readonly<Record<string, ContextChipAccentKind>> = {
@@ -320,13 +325,28 @@ export function hasSpecificPierreIconForFileName(fileName: string): boolean {
   return resolvePierreIconForEntry(fileName, "file")?.token !== "default";
 }
 
-export function ensurePierreIconSprite(): void {
-  if (
-    typeof document === "undefined" ||
-    !document.body ||
-    document.getElementById(PIERRE_ICON_SPRITE_ID)
-  )
-    return;
+const SYMBOL_PATTERN = /<symbol\b[^>]*\bid="([^"]+)"[^>]*>[\s\S]*?<\/symbol>/g;
+let pierreSymbolMarkupById: ReadonlyMap<string, string> | null = null;
+const injectedPierreSymbols = new WeakMap<SVGSVGElement, Set<string>>();
+
+function getPierreSymbolMarkupById(): ReadonlyMap<string, string> {
+  if (pierreSymbolMarkupById !== null) return pierreSymbolMarkupById;
+  const map = new Map<string, string>();
+  const combined = `${getBuiltInSpriteSheet("complete")}${T3_FILE_ICON_SPRITE}`;
+  for (const match of combined.matchAll(SYMBOL_PATTERN)) {
+    const id = match[1];
+    if (id && !map.has(id)) {
+      map.set(id, match[0]);
+    }
+  }
+  pierreSymbolMarkupById = map;
+  return map;
+}
+
+function getOrCreatePierreSpriteSvg(): SVGSVGElement | null {
+  if (typeof document === "undefined" || !document.body) return null;
+  const existing = document.getElementById(PIERRE_ICON_SPRITE_ID)?.firstElementChild;
+  if (existing instanceof SVGSVGElement) return existing;
   const container = document.createElement("div");
   container.id = PIERRE_ICON_SPRITE_ID;
   container.setAttribute("aria-hidden", "true");
@@ -335,6 +355,31 @@ export function ensurePierreIconSprite(): void {
   container.style.height = "0";
   container.style.overflow = "hidden";
   container.style.pointerEvents = "none";
-  container.innerHTML = `${getBuiltInSpriteSheet("complete")}${T3_FILE_ICON_SPRITE}`;
-  document.body.prepend(container);
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("data-icon-sprite", "");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("width", "0");
+  svg.setAttribute("height", "0");
+  container.append(svg);
+  document.body.append(container);
+  return svg;
+}
+
+export function ensurePierreIconSpriteHost(): void {
+  getOrCreatePierreSpriteSvg();
+}
+
+export function ensurePierreIconSymbol(iconName: string): void {
+  const svg = getOrCreatePierreSpriteSvg();
+  if (!svg) return;
+  let injected = injectedPierreSymbols.get(svg);
+  if (!injected) {
+    injected = new Set<string>();
+    injectedPierreSymbols.set(svg, injected);
+  }
+  if (injected.has(iconName)) return;
+  const markup = getPierreSymbolMarkupById().get(iconName);
+  if (!markup) return;
+  svg.insertAdjacentHTML("beforeend", markup);
+  injected.add(iconName);
 }

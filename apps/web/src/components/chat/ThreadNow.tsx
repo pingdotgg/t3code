@@ -1,6 +1,7 @@
 import { CircleAlertIcon, RefreshCwIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 
+import { observeResize } from "~/lib/observeResize";
 import { useMessages } from "gt-react";
 
 import { threadSyncLabel, type ThreadSyncPhase } from "../../threadSync";
@@ -31,6 +32,18 @@ function ThreadNowLine({
   /** Announces the line when it appears; only for something that needs the user. */
   readonly announce?: boolean;
 }) {
+  const textRef = useRef<HTMLSpanElement>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only layout knows whether the text fits, and new text can overflow without a resize; actions that only repeat the text show when it does not fit
+  useLayoutEffect(() => {
+    const text = textRef.current;
+    if (!text) return;
+    const measure = () =>
+      text
+        .closest("[data-thread-now-line]")
+        ?.toggleAttribute("data-text-cut-off", text.scrollWidth > text.clientWidth);
+    measure();
+    return observeResize(text, measure);
+  });
   return (
     <ComposerBanner.Root
       role={announce ? "alert" : undefined}
@@ -40,7 +53,9 @@ function ThreadNowLine({
       <ComposerBanner.Row>
         <ComposerBanner.Icon>{item.icon}</ComposerBanner.Icon>
         <ComposerBanner.Content>
-          <span className={composerBannerTitleClassName}>{item.title}</span>
+          <span ref={textRef} className={composerBannerTitleClassName}>
+            {item.title}
+          </span>
           {item.description ? (
             <span className={composerBannerDetailClassName}>{item.description}</span>
           ) : null}
@@ -88,7 +103,7 @@ export function ThreadNow({
   /** Something that needs you elsewhere, such as a subagent's question. */
   readonly attention: ThreadNowItem | null;
   readonly work: ThreadNowItem | null;
-  readonly syncPhase: ThreadSyncPhase | null;
+  readonly syncPhase?: ThreadSyncPhase | null;
   readonly goal: ThreadNowItem | null;
 }): ReactNode {
   return (

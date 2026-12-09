@@ -1,11 +1,19 @@
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import {
+  beginIssueCommentPost,
+  editIssueCommentDraft,
+  finishIssueCommentPost,
+  issueCommentDraftAtom,
+} from "@t3tools/client-runtime/state/issues";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, IssueCommentAudience, IssueRef } from "@t3tools/contracts";
 import { msg, useGT } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
-import { useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import { m } from "~/i18n/messages";
-import { issueEnvironment } from "~/state/issues";
+import { issueEnvironment, refreshIssueLists } from "~/state/issues";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { readableFailure } from "../pullRequest/pullRequestDetail.logic";
@@ -23,11 +31,13 @@ import {
 export function IssueCommentComposer({
   environmentId,
   reference,
+  issueUrl,
   blocked,
   audiences,
 }: {
   environmentId: EnvironmentId;
   reference: IssueRef;
+  issueUrl: string;
   /** Why the viewer cannot comment here; null when they can. */
   blocked: string | null;
   /** Each comment is an internal note unless the viewer picks a reply to the customer. */
@@ -35,28 +45,34 @@ export function IssueCommentComposer({
 }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
-  // Internal by default: a customer reply is always an explicit choice.
-  const [audience, setAudience] = useState<IssueCommentAudience>("internal");
-  // Read at send: a send queued behind dictation goes out with the audience shown then.
-  const latestAudience = useRef(audience);
-  const changeAudience = (value: IssueCommentAudience) => {
-    latestAudience.current = value;
-    setAudience(value);
-  };
+  // The draft outlives the issue view, so leaving an issue keeps an unsent comment.
+  const registry = useContext(RegistryContext);
+  const draftAtom = issueCommentDraftAtom(environmentId, issueUrl);
+  const { audience, body, posting } = useAtomValue(draftAtom);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const comment = useAtomCommand(issueEnvironment.comment, { reportFailure: false });
-  const title = gt("Add a comment");
+  const title = gt`Add a comment`;
 
   const submit = async (_action: "comment", text: string) => {
+    if (blocked !== null) return false;
+    const pending = beginIssueCommentPost(registry, draftAtom, text);
+    if (pending === null) return false;
+    const popup = textareaRef.current?.closest<HTMLElement>("[data-slot='popover-popup']");
+    if (popup?.contains(document.activeElement)) popup.focus({ preventScroll: true });
     const result = await comment({
       environmentId,
       input: {
         ...reference,
-        body: text,
-        ...(audiences ? { audience: latestAudience.current } : {}),
+        body: pending.body,
+        ...(audiences ? { audience: pending.audience } : {}),
       },
     });
+    flushSync(() =>
+      finishIssueCommentPost(registry, draftAtom, pending, result._tag === "Success"),
+    );
+    if (result._tag === "Success") refreshIssueLists(environmentId);
     if (result._tag === "Failure") {
+      if (document.activeElement === popup) textareaRef.current?.focus({ preventScroll: true });
       toastManager.add({
         type: "error",
         title: m(msg("The comment could not be posted")),
@@ -67,7 +83,6 @@ export function IssueCommentComposer({
       });
       return false;
     }
-    changeAudience("internal");
     setOpen(false);
     return true;
   };
@@ -79,6 +94,11 @@ export function IssueCommentComposer({
     active: open,
     textareaRef,
     locked: blocked !== null,
+    draft: {
+      body,
+      posting,
+      setBody: (next) => editIssueCommentDraft(registry, draftAtom, { body: next }),
+    },
     onSubmit: submit,
   });
 
@@ -100,8 +120,8 @@ export function IssueCommentComposer({
         form={form}
         textareaRef={textareaRef}
         completionScope={null}
-        label={gt("Add a comment")}
-        placeholder={blocked ?? gt("Leave a comment")}
+        label={gt`Add a comment`}
+        placeholder={blocked ?? gt`Leave a comment`}
       >
         {audiences ? (
           <Menu>
@@ -116,19 +136,21 @@ export function IssueCommentComposer({
                 />
               }
             >
-              {audience === "internal" ? gt("Internal note") : gt("Reply to customer")}
+              {audience === "internal" ? gt`Internal note` : gt`Reply to customer`}
               <ChevronDownIcon aria-hidden className="size-3" />
             </MenuTrigger>
             <MenuPopup align="start">
               <MenuRadioGroup
                 value={audience}
-                onValueChange={(value: IssueCommentAudience) => changeAudience(value)}
+                onValueChange={(value: IssueCommentAudience) =>
+                  editIssueCommentDraft(registry, draftAtom, { audience: value })
+                }
               >
                 <MenuRadioItem value="internal" closeOnClick>
-                  {gt("Internal note")}
+                  {gt`Internal note`}
                 </MenuRadioItem>
                 <MenuRadioItem value="public" closeOnClick>
-                  {gt("Reply to customer")}
+                  {gt`Reply to customer`}
                 </MenuRadioItem>
               </MenuRadioGroup>
             </MenuPopup>

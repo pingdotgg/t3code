@@ -65,7 +65,6 @@ const TEXT_GENERATION_FALLBACK_DRIVERS = [
   "codex",
   "claudeAgent",
   "cursor",
-  "grok",
   "muse",
   "pi",
   "opencode",
@@ -81,7 +80,9 @@ export function fallbackTextGenerationModelSelection(
   const threadDefault = options?.defaultModelSelection;
   // The thread default's custom model wins on its instance; the driver default still serves when that model is unusable.
   const selectionsFor = (instanceId: ProviderInstanceId, driver: ProviderDriverKind) => {
-    const config = providerInstances[instanceId]?.config as { customModels?: unknown } | undefined;
+    const instance = providerInstances[instanceId];
+    if (instance && instance.driver !== driver) return [];
+    const config = instance?.config as { customModels?: unknown } | undefined;
     const driverDefault = { instanceId, model: defaultTextGenerationModel(driver) };
     return threadDefault?.instanceId === instanceId &&
       readCustomModelEntries(config?.customModels).some(
@@ -700,6 +701,64 @@ export function resolveModelPreferences(
     providerModelPreferences:
       settings.providerModelPreferences ?? legacy.providerModelPreferences ?? {},
   };
+}
+
+type ModelFavorite = ModelPreferences["favorites"][number];
+type FavoriteCatalog = ReadonlyArray<Pick<ServerProvider, "instanceId" | "models">>;
+
+// A provider's model list is replaced, never changed, so each list is indexed once.
+const slugsByModelName = new WeakMap<ServerProvider["models"], Map<string, string>>();
+
+/**
+ * The catalog slug of the row a saved favorite sits on. Older mobile builds saved a favorite
+ * under an alias of its model, such as Antigravity's default. An exact slug wins over an alias,
+ * and a model the instance does not list keeps its saved name.
+ */
+export function resolveModelFavoriteSlug(
+  providers: FavoriteCatalog,
+  favorite: ModelFavorite,
+): string {
+  const models = providers.find((provider) => provider.instanceId === favorite.provider)?.models;
+  if (!models) return favorite.model;
+  let slugs = slugsByModelName.get(models);
+  if (!slugs) {
+    slugs = new Map();
+    for (const model of models) {
+      for (const alias of model.aliases ?? []) {
+        if (!slugs.has(alias)) slugs.set(alias, model.slug);
+      }
+    }
+    for (const model of models) slugs.set(model.slug, model.slug);
+    slugsByModelName.set(models, slugs);
+  }
+  return slugs.get(favorite.model) ?? favorite.model;
+}
+
+/**
+ * The `setModelFavorites` changes that star or unstar the catalog row `row.model`. A star saves
+ * the slug. An unstar also names each saved alias of the row, because the server removes by exact
+ * model.
+ */
+export function modelFavoriteChanges(
+  providers: FavoriteCatalog,
+  favorites: ReadonlyArray<ModelFavorite>,
+  row: ModelFavorite,
+  favorite: boolean,
+): NonNullable<ServerSettingsPatch["setModelFavorites"]> {
+  const saved = favorite
+    ? []
+    : favorites
+        .filter(
+          (candidate) =>
+            candidate.provider === row.provider &&
+            resolveModelFavoriteSlug(providers, candidate) === row.model,
+        )
+        .map((candidate) => candidate.model);
+  return [...new Set([row.model, ...saved])].map((model) => ({
+    provider: row.provider,
+    model,
+    favorite,
+  }));
 }
 
 /** Empty legacy values do not claim ownership before another client can migrate its saved list. */

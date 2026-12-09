@@ -21,7 +21,11 @@ const AudioDestination = Schema.Union([
 export type AudioDestination = typeof AudioDestination.Type;
 const Grant = Schema.Struct({ id: Schema.String, destination: AudioDestination });
 const AudioGrant = Schema.NullOr(Grant);
-const sameGrant = Schema.toEquivalence(AudioGrant);
+let sameGrantCached:
+  | ((left: typeof AudioGrant.Type, right: typeof AudioGrant.Type) => boolean)
+  | undefined;
+const sameGrant = (left: typeof AudioGrant.Type, right: typeof AudioGrant.Type) =>
+  (sameGrantCached ??= Schema.toEquivalence(AudioGrant))(left, right);
 const SavedChoice = Schema.Union([AudioGrant, Schema.Literal("off")]);
 const AudioChoice = Schema.Union([
   SavedChoice,
@@ -32,7 +36,9 @@ const savedKey = (id: string) => `${AUDIO_KEY}:saved:${id}`;
 const pendingGrant = (choice: AudioChoice) =>
   choice && choice !== "off" && "pending" in choice ? choice.pending : null;
 const CleanupGrant = Schema.NullOr(Schema.String);
-const decodeChoice = Schema.decodeSync(Schema.fromJsonString(AudioChoice));
+let decodeChoiceCached: ((input: string) => AudioChoice) | undefined;
+const decodeChoice = (input: string) =>
+  (decodeChoiceCached ??= Schema.decodeSync(Schema.fromJsonString(AudioChoice)))(input);
 const readChoice = () => readLocalStorageValue(AUDIO_KEY, null, AudioChoice);
 
 function readSaveMarker(id: string | undefined) {

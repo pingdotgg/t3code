@@ -3,12 +3,15 @@ import type {
   OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderGoal,
   OrchestrationV2ProviderSession,
+  ProviderDriverKind,
   ThreadId,
 } from "@t3tools/contracts";
 import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
+  compactBackgroundWorkLabels,
   presentPendingBackgroundWork,
   presentProviderGoal,
+  providerGoalControls,
   type RunStopPresentation,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { childThreadInputsTitle } from "@t3tools/client-runtime/state/threads";
@@ -102,6 +105,8 @@ export function goalNowItem(
   input: {
     readonly threadId: ThreadId;
     readonly goal: OrchestrationV2ProviderGoal;
+    /** The driver of the thread's provider; it decides which controls the server accepts. */
+    readonly driver: ProviderDriverKind | null;
     readonly isWorking: boolean;
     readonly onSendCommand: (text: string, failureMessage: string) => Promise<void>;
   },
@@ -109,14 +114,21 @@ export function goalNowItem(
 ): ThreadNowItem {
   const { isWorking, onSendCommand } = input;
   const presentation = presentProviderGoal(input.goal, isWorking, resolve);
+  const controls = providerGoalControls({
+    goal: input.goal,
+    driver: input.driver,
+    busy: isWorking,
+  });
   return {
     id: `goal:${input.threadId}`,
     icon: <TargetIcon />,
     title: (
       <Popover>
-        <PopoverTrigger openOnHover render={<InlineButton />}>
-          {presentation.title}
-          {presentation.usage === null ? null : <> {presentation.usage}</>}
+        <PopoverTrigger openOnHover render={<InlineButton className="min-w-0 max-w-full" />}>
+          <span className="min-w-0 truncate">
+            {presentation.title}
+            {presentation.usage === null ? null : <> {presentation.usage}</>}
+          </span>
         </PopoverTrigger>
         <PopoverPopup
           side="top"
@@ -129,10 +141,9 @@ export function goalNowItem(
       </Popover>
     ),
     description: presentation.objective,
-    // Clear stops goal work; Resume would stop unrelated work, so it waits.
-    actions: (
+    actions: controls.canClear ? (
       <>
-        {presentation.canResume && !isWorking ? (
+        {controls.canResume ? (
           <Button
             size="xs"
             variant="ghost-muted"
@@ -151,7 +162,7 @@ export function goalNowItem(
           <T context="verb, clears the goal">Clear</T>
         </Button>
       </>
-    ),
+    ) : undefined,
   };
 }
 
@@ -231,6 +242,8 @@ export function backgroundWorkNowItem(
     const subagent = item?.type === "subagent" ? item : undefined;
     return {
       task,
+      taskId: task.taskId,
+      kind: task.kind,
       label:
         item?.type === "command_execution" && commandDisplayText(item.input) === task.label ? (
           <span className="font-mono in-data-[slot=popover-popup]:whitespace-pre-wrap">
@@ -259,8 +272,8 @@ export function backgroundWorkNowItem(
       only && typeof only.label !== "string" && only.task.label !== only.task.kind ? (
         <>
           {presentation.waiting
-            ? resolve(msg("Waiting", { $context: "status of background work" }))
-            : resolve(msg("Running", { $context: "status of background work" }))}{" "}
+            ? resolve(msg({ context: "status of background work" })`Waiting`)
+            : resolve(msg({ context: "status of background work" })`Running`)}{" "}
           {only.label}
         </>
       ) : (
@@ -273,8 +286,8 @@ export function backgroundWorkNowItem(
         {newest.label}: {newest.activity}
       </>
     ) : (
-      rows.map((row, index) => (
-        <Fragment key={row.task.taskId}>
+      compactBackgroundWorkLabels(rows, resolve).map((row, index) => (
+        <Fragment key={row.taskId}>
           {index > 0 ? ", " : null}
           {row.label}
         </Fragment>
@@ -297,6 +310,7 @@ export function backgroundWorkNowItem(
           tasks={input.tasks}
           turnItems={input.turnItems}
           onOpenThread={onOpenThread}
+          lineLabel={only?.task.label}
         />
         <Button
           size="xs"

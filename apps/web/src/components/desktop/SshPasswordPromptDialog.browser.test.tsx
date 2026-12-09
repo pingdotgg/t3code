@@ -1,5 +1,6 @@
 import type { DesktopSshPasswordPromptRequest } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import { render, stubGlobal } from "../../../test/render";
 import { SshPasswordPromptDialog, startSshPasswordPromptQueue } from "./SshPasswordPromptDialog";
@@ -56,16 +57,13 @@ it("drops a prompt the desktop ended, whether it is on screen or still waiting",
 
   bridge.settle("ssh-3");
   await expect.element(screen.getByText("SSH verification required")).not.toBeInTheDocument();
-});
 
-it("shows a prompt that arrived before the dialog mounted", async () => {
-  using bridge = stubPromptBridge();
-  const stopQueue = startSshPasswordPromptQueue();
-  using _queue = { [Symbol.dispose]: stopQueue };
-
-  // The desktop asks while the app is still on a page without the dialog (pairing, sign-in).
-  bridge.prompt("ssh-1", "devbox");
-
-  await using screen = await render(<SshPasswordPromptDialog />);
-  await expect.element(screen.getByRole("dialog", { name: "SSH Password Required" })).toBeVisible();
+  // In German, the <T> sentence keeps its markup around the value.
+  await using _german = await render(<SshPasswordPromptDialog />, { locale: "de" });
+  bridge.prompt("ssh-4", "fourth-host");
+  const sentence = page.getByText(
+    /hat zum Verbinden (nach einem Passwort gefragt|eine Bestätigung verlangt)\./,
+  );
+  await expect.element(sentence).toBeVisible();
+  expect(sentence.element().querySelector("code")?.textContent).toBe("julius@fourth-host");
 });

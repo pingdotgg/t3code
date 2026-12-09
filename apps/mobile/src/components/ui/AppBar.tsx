@@ -33,10 +33,16 @@ type MailMenu = NonNullable<HeaderBarButtonMailSearchToolbarItem["filterMenu"]>;
 function mailMenuItems(items: ReadonlyArray<AppBarMenuItem>): MailMenu["items"] {
   return items.map((item) =>
     "items" in item
-      ? { type: "submenu", title: item.title ?? "", items: mailMenuItems(item.items) }
+      ? {
+          type: "submenu",
+          title: item.title ?? "",
+          icon: item.icon ? { type: "sfSymbol", name: item.icon } : undefined,
+          items: mailMenuItems(item.items),
+        }
       : {
           type: "action",
           title: item.title,
+          icon: item.icon ? { type: "sfSymbol", name: item.icon } : undefined,
           state: item.selected ? "on" : "off",
           disabled: item.disabled,
           onPress: item.onPress,
@@ -85,10 +91,6 @@ export function AppBar(props: AppBarProps) {
       : props.guardBack && props.onBack
         ? props.onBack
         : null;
-  const compose =
-    layout.usesSplitView && !(usesNativeWorkspaceColumns && isDuoDevice(deviceType))
-      ? props.onCompose
-      : undefined;
   const { themeVariables } = useAppearancePreferences();
   const { colors } = useControlTheme();
   const usesNativeMailSearchToolbar = useNativeMailSearchToolbar();
@@ -123,7 +125,7 @@ export function AppBar(props: AppBarProps) {
   const visibleMenus: ReadonlyArray<AppBarMenu> = groupTrailing
     ? [
         {
-          title: gt("More actions"),
+          title: gt`More actions`,
           icon: "ellipsis",
           items: [
             ...(props.actions ?? []).map((action) => ({
@@ -168,6 +170,10 @@ export function AppBar(props: AppBarProps) {
           ...(props.guardBack ? { gestureEnabled: false } : undefined),
           title: props.title,
           unstable_headerSubtitle: props.subtitle || undefined,
+          // Always set, so a header that drops the accent goes back to the system style.
+          headerSubtitleStyle: props.subtitleAccent
+            ? { color: colors["--color-primary-text"], fontSize: 13 }
+            : undefined,
           ...(props.matchSearchSurface
             ? { contentStyle: { backgroundColor: themeVariables["--color-sheet-solid"] } }
             : undefined),
@@ -211,6 +217,7 @@ export function AppBar(props: AppBarProps) {
                       ref: searchBarRef,
                       onChangeText: (event) => reportSearchText(event.nativeEvent.text),
                       onCancelButtonPress: () => reportSearchText(""),
+                      onSearchButtonPress: search.onSubmit,
                     },
               }
             : undefined),
@@ -220,15 +227,15 @@ export function AppBar(props: AppBarProps) {
         <Toolbar placement="left">
           <Toolbar.Button
             icon="xmark"
-            accessibilityLabel={props.closeAccessibilityLabel ?? gt("Close")}
+            accessibilityLabel={props.closeAccessibilityLabel ?? gt`Close`}
             onPress={props.onClose}
           />
         </Toolbar>
-      ) : rootBack || splitBack || sidebarToggle || compose ? (
+      ) : rootBack || splitBack || sidebarToggle ? (
         <Toolbar placement="left">
           {rootBack ? (
             <ScreenHeaderButton
-              accessibilityLabel={gt("Back")}
+              accessibilityLabel={gt`Back`}
               icon="chevron.left"
               onPress={rootBack}
               separateBackground
@@ -242,15 +249,6 @@ export function AppBar(props: AppBarProps) {
               icon={sidebarToggle.icon}
               onPress={sidebarToggle.onPress}
               separateBackground={splitBack ? splitBack.separateBackground : true}
-            />
-          ) : null}
-          {compose ? (
-            <ScreenHeaderButton
-              accessibilityLabel={gt("New task")}
-              label={gt("New task")}
-              icon="square.and.pencil"
-              onPress={compose}
-              separateBackground
             />
           ) : null}
         </Toolbar>
@@ -306,7 +304,7 @@ export function AppBar(props: AppBarProps) {
           ) : null}
           {closeInspector ? (
             <ScreenHeaderButton
-              accessibilityLabel={gt("Close inspector")}
+              accessibilityLabel={gt`Close inspector`}
               icon="xmark"
               onPress={closeInspector}
               separateBackground

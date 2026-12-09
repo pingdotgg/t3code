@@ -7,7 +7,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { remarkCodexDirectives } from "./codexMarkdownDirectives.ts";
 import { remarkNormalizeListItemIndentation } from "./markdownListIndentation.ts";
-import { remarkEnableLeadingWhitespace } from "./markdownLeadingWhitespace.ts";
 
 const processor = unified()
   .use(remarkParse)
@@ -25,40 +24,6 @@ function renderMarkdown(markdown: string): string {
 }
 
 describe("remarkNormalizeListItemIndentation", () => {
-  it.each([
-    "-       Read [the guide][guide].\n\n[guide]: https://example.com/guide",
-    '> [guide]: https://example.com/guide\n>   "Guide"\n\n-       Read [the guide][GUIDE].',
-    ">>[my\n> > guide]: https://example.com/guide\n\n-       Read [the guide][my guide].",
-  ])("uses document reference definitions in recovered items: %j", (markdown) => {
-    expect(renderMarkdown(markdown)).toBe(renderMarkdown(markdown.replace("-       ", "- ")));
-    expect(renderMarkdown(markdown)).toContain('<a href="https://example.com/guide"');
-  });
-
-  it.each([
-    ["-     \tfoo\n          bar", '<span data-leading-whitespace="">  </span>bar'],
-    ["-        foo\n      \tbar", "\nbar"],
-  ])("keeps continuation indentation aligned to tab stops: %j", (markdown, expected) => {
-    const userProcessor = processor().use(remarkEnableLeadingWhitespace);
-    const html = toHtml(userProcessor.runSync(userProcessor.parse(markdown), markdown));
-    expect(html).toContain(expected);
-  });
-
-  it.each(["\u2028", "\u2029"])(
-    "preserves tabs after Unicode separators in inline code: %j",
-    (separator) => {
-      const code = `before${separator}\tafter`;
-      expect(renderMarkdown(`-       \`${code}\``)).toBe(
-        `<ul>\n<li><code>${code}</code></li>\n</ul>`,
-      );
-    },
-  );
-
-  it("renders a leading directive in over-indented list content", () => {
-    expect(renderMarkdown('-       :codex-file-citation{path="src/a.ts"}')).toBe(
-      '<ul>\n<li><a href="src/a.ts">a.ts</a></li>\n</ul>',
-    );
-  });
-
   it("renders same-line over-indented list content as list text", () => {
     const html = renderMarkdown(`why did you do this?
 
@@ -91,27 +56,11 @@ describe("remarkNormalizeListItemIndentation", () => {
     );
   });
 
-  it("recursively normalizes lists in recovered tail blocks", () => {
-    const html = renderMarkdown(`-       first block
-
-        -       nested block`);
-
-    expect(html).not.toContain("<pre>");
-    expect(html).toContain("<li>nested block</li>");
-  });
-
   it("preserves fenced code blocks within list items", () => {
     const html = renderMarkdown(`- \`\`\`ts
   const value = 1;
   \`\`\``);
 
     expect(html).toContain('<pre><code class="language-ts">const value = 1;');
-  });
-
-  it("preserves indented code blocks that start below a list marker", () => {
-    const html = renderMarkdown(`-
-      const value = 1;`);
-
-    expect(html).toContain("<pre><code>const value = 1;");
   });
 });

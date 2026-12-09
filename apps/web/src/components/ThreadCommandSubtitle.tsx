@@ -26,12 +26,16 @@ export function ThreadCommandSubtitle(props: {
   className?: string;
 }) {
   const gt = useGT();
-  const label = props.projectTitle?.trim() || props.branch?.trim() || gt("Thread");
+  const label =
+    props.projectTitle?.trim() ||
+    props.environmentLabel?.trim() ||
+    props.branch?.trim() ||
+    gt`Thread`;
   const details = [
     props.environmentLabel,
     props.branch,
     props.providerDisplayName,
-    props.isCurrent ? gt("Current thread") : null,
+    props.isCurrent ? gt`Current thread` : null,
   ].filter((part) => part && part !== label);
   return (
     <Tooltip>

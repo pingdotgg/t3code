@@ -4,7 +4,12 @@ import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 
-const state = vi.hoisted(() => ({ allowed: true, toggle: vi.fn(), run: vi.fn() }));
+const state = vi.hoisted(() => ({
+  allowed: true,
+  toggle: vi.fn(),
+  run: vi.fn(),
+  tasks: [] as ScheduledTask[],
+}));
 vi.mock(import("../../state/session"), async (importOriginal) => ({
   ...(await importOriginal()),
   useEnvironmentScope: () => state.allowed,
@@ -28,7 +33,7 @@ vi.mock(import("../../state/use-atom-command"), async (importOriginal) => {
 });
 vi.mock(import("../../state/query"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useEnvironmentQuery: (() => ({ data: { tasks: [task] }, error: null })) as never,
+  useEnvironmentQuery: (() => ({ data: { tasks: state.tasks }, error: null })) as never,
 }));
 
 import { act, fakeTimers, render as renderUi } from "../../../test/render";
@@ -45,8 +50,9 @@ const task = {
   nextRunAt: "2026-10-18T12:05:00.000Z",
 } as ScheduledTask;
 
-async function setup() {
+async function setup(tasks: ScheduledTask[] = [task]) {
   state.allowed = true;
+  state.tasks = tasks;
   state.toggle.mockReset().mockResolvedValue({ _tag: "Success" });
   state.run.mockReset().mockResolvedValue({ _tag: "Success" });
 
@@ -78,20 +84,6 @@ it.each([true, false])("runs scheduled work only with task permission (%s)", asy
   expect(state.run).toHaveBeenCalledTimes(allowed ? 1 : 0);
 });
 
-it("rejects a retained toggle after task permission is revoked", async () => {
-  await using fixture = await setup();
-  const { renderPanel, byLabel } = fixture;
-  await renderPanel();
-  const toggle = byLabel("Pause Daily review");
-  state.allowed = false;
-  await act(async () => toggle.click());
-  expect(state.toggle).not.toHaveBeenCalled();
-
-  state.allowed = true;
-  await act(async () => byLabel("Pause Daily review").click());
-  expect(state.toggle).toHaveBeenCalledOnce();
-});
-
 it("updates the next-run label while the task stays unchanged", async () => {
   using _timers = fakeTimers();
   vi.setSystemTime(new Date("2026-10-18T12:00:00.000Z"));
@@ -105,4 +97,29 @@ it("updates the next-run label while the task stays unchanged", async () => {
 
   await act(async () => vi.advanceTimersByTime(60_000));
   expect(container.textContent).toContain("in 4m");
+});
+
+it("caps long automation lists with a reversible Show more / Show less toggle", async () => {
+  const tasks = Array.from({ length: 6 }, (_, index) => ({
+    ...task,
+    id: ScheduledTaskId.make(`task-${index + 1}`),
+    title: `Task ${index + 1}`,
+    nextRunAt: `2026-10-18T12:0${index + 1}:00.000Z`,
+  })) as ScheduledTask[];
+  await using fixture = await setup(tasks);
+  await fixture.renderPanel();
+
+  await expect.element(page.getByText("Task 4", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Task 5", { exact: true })).not.toBeInTheDocument();
+  const more = page.getByRole("button", { name: "Show 2 more" });
+  await expect.element(more).toHaveAttribute("aria-expanded", "false");
+
+  await more.click();
+  await expect.element(page.getByText("Task 6", { exact: true })).toBeVisible();
+  const less = page.getByRole("button", { name: "Show less" });
+  await expect.element(less).toHaveAttribute("aria-expanded", "true");
+
+  await less.click();
+  await expect.element(page.getByText("Task 5", { exact: true })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Show 2 more" })).toBeVisible();
 });

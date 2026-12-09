@@ -17,7 +17,7 @@ export function formatWorkingTimer(startIso: string, endIso: string): string | n
 export function formatWorkingDuration(elapsedMs: number): string {
   const elapsedSeconds = Math.max(0, Math.floor(elapsedMs / 1000));
   if (elapsedSeconds < 60) {
-    return m(msg("{seconds}s", { seconds: elapsedSeconds }));
+    return m(msg`${{ seconds: elapsedSeconds }}s`);
   }
 
   return formatDuration(elapsedSeconds * 1_000, m);
@@ -38,7 +38,7 @@ export function formatWorkingTimerNow(
   }
   const startedAtMs = Date.parse(startIso);
   if (!Number.isFinite(startedAtMs)) {
-    return m(msg("{seconds}s", { seconds: 0 }));
+    return m(msg`${{ seconds: 0 }}s`);
   }
 
   const elapsedSeconds = Math.max(
@@ -46,7 +46,7 @@ export function formatWorkingTimerNow(
     Math.floor((toServerClock(environmentId, Date.now()) - startedAtMs) / 1000),
   );
   if (elapsedSeconds < 60) {
-    return m(msg("{seconds}s", { seconds: elapsedSeconds }));
+    return m(msg`${{ seconds: elapsedSeconds }}s`);
   }
 
   return formatDuration(elapsedSeconds * 1_000, m);

@@ -17,7 +17,7 @@ import {
 } from "@t3tools/contracts";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { FolderGit2Icon, FolderIcon, PlusIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import { useId, useState } from "react";
 
 import { checkProjectAccess, reportProjectFailure } from "../../hooks/useProjectGroupUpdate";
@@ -27,6 +27,7 @@ import { filesystemEnvironment, useFilesystemReadAccess } from "../../state/file
 import { projectEnvironment } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
+import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { getEnvironmentBrowsePlatform } from "../CommandPalette.logic";
 import { resolveTrackedFolderInput, trackedFolderDisplayPath } from "./trackedFolders.logic";
@@ -51,10 +52,10 @@ import { SettingsNote, SettingsRow, SettingsSection } from "./settingsLayout";
 const NO_TRACKED_FOLDERS: ReadonlyArray<ProjectTrackedFolder> = [];
 const BROWSE_SUGGESTION_LIMIT = 100;
 
-const FOLDER_STATE_LABELS: Record<WorkspaceFolderState, string> = {
+const FOLDER_STATE_LABELS: Record<WorkspaceFolderState, string | Msg> = {
   git: msg("Git repository"),
-  plain: msg("Folder", { $context: "a plain folder that is not a Git repository" }),
-  missing: msg("Missing", { $context: "folder state: not found on disk" }),
+  plain: msg({ context: "a plain folder that is not a Git repository" })`Folder`,
+  missing: msg({ context: "folder state: not found on disk" })`Missing`,
 };
 
 function PathWithTooltip({ display, fullPath }: { display: string; fullPath: string }) {
@@ -170,7 +171,7 @@ function MultiCheckoutAddMenuItem({
           <span className="min-w-0 truncate text-label">{folderName}</span>
           {spansEnvironments ? (
             <span className="shrink-0 text-meta text-muted-foreground">
-              {member.environmentLabel ?? gt("Environment")}
+              {member.environmentLabel ?? gt`Environment`}
             </span>
           ) : null}
         </div>
@@ -249,7 +250,7 @@ export function ProjectRepositoriesSettings({
   return (
     <SettingsSection
       id="project-repositories"
-      title={gt("Repositories")}
+      title={gt`Repositories`}
       headerAction={
         onlyCheckout ? (
           <SingleCheckoutAddButton
@@ -316,6 +317,7 @@ function CheckoutRepositories({
       ? filesystemEnvironment.listFolders({ environmentId, input: { projectId: member.id } })
       : null,
   );
+  const waitList = useAtomQueryRunner(filesystemEnvironment.listFolders, { reportFailure: false });
   const folders: ReadonlyArray<ProjectTrackedFolder & { state?: WorkspaceFolderState }> =
     listQuery.data?.folders ?? tracked;
   // Only a workspace file's folders are offered: the rest is found without asking.
@@ -363,11 +365,14 @@ function CheckoutRepositories({
   };
 
   const addFolder = async (folder: ProjectTrackedFolder) => {
-    if (await save({ track: folder }, gt("Failed to add folder"))) onCloseAdd();
+    if (!(await save({ track: folder }, gt`Failed to add folder`))) return;
+    // Wait for save's refresh so Add folder is enabled when the dialog returns focus.
+    if (access.canReadFiles) await waitList({ environmentId, input: { projectId: member.id } });
+    onCloseAdd();
   };
 
   const folderName = fileDisplayName(member.workspaceRoot);
-  const environmentLabel = member.environmentLabel ?? gt("Environment");
+  const environmentLabel = member.environmentLabel ?? gt`Environment`;
   const rootState: WorkspaceFolderState | null = scanQuery.data
     ? scanQuery.data.isGitRepository
       ? "git"
@@ -397,7 +402,7 @@ function CheckoutRepositories({
             <>
               {listQuery.error ? <FolderErrorIndicator message={listQuery.error} /> : null}
               {listQuery.isPending && listQuery.data === null ? (
-                <Spinner size="xs" tone="muted" aria-label={gt("Loading…")} />
+                <Spinner size="xs" tone="muted" aria-label={gt`Loading…`} />
               ) : null}
               {rootState ? (
                 <Badge variant="secondary">{m(FOLDER_STATE_LABELS[rootState])}</Badge>
@@ -436,11 +441,9 @@ function CheckoutRepositories({
                                 size="icon-sm"
                                 variant="ghost-destructive"
                                 disabled={disabled}
-                                aria-label={gt("Remove {name} from the project", {
-                                  name: folder.name,
-                                })}
+                                aria-label={gt`Remove ${{ name: folder.name }} from the project`}
                                 onClick={() =>
-                                  void save({ untrack: folder.path }, gt("Failed to remove folder"))
+                                  void save({ untrack: folder.path }, gt`Failed to remove folder`)
                                 }
                               >
                                 <Trash2Icon />
@@ -478,8 +481,8 @@ function CheckoutRepositories({
                       size="xs"
                       variant="secondary"
                       disabled={disabled}
-                      aria-label={gt("Add {name} to the project", { name: folder.name })}
-                      onClick={() => void save({ track: folder }, gt("Failed to add folder"))}
+                      aria-label={gt`Add ${{ name: folder.name }} to the project`}
+                      onClick={() => void save({ track: folder }, gt`Failed to add folder`)}
                     >
                       <PlusIcon />
                       <T>Add</T>
@@ -540,6 +543,7 @@ function AddTrackedFolderDialog(props: {
     query,
     listedDirectoryPath: browseQuery.data?.parentPath ?? null,
     exactEntryPath: exactEntry?.fullPath ?? null,
+    platform: props.platform,
   });
   const parentPath = browsePath.canBrowseUp ? browsePath.parentPath : null;
   const hiddenCount = Math.max(0, visibleEntries.length - BROWSE_SUGGESTION_LIMIT);

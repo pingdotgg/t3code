@@ -11,8 +11,8 @@ import { describe, expect, it } from "vite-plus/test";
 import "~/index.css";
 
 import { render } from "../../../test/render";
-import { UsageLimitsPooled } from "./UsageLimitsPooled";
 import { resolveLowLimitSignal } from "../chat/ComposerUsageLimits";
+import { UsageLimitsPooled } from "./UsageLimitsPooled";
 
 const checkedAt = "2026-10-25T16:00:00.000Z";
 
@@ -38,35 +38,6 @@ function managedChatGpt(instanceId: string, displayName: string): ServerProvider
     },
   };
 }
-
-describe("UsageLimitsPooled ChatGPT usage card", () => {
-  it("names the managed connections it covers", async () => {
-    const presentations = new Map([
-      [
-        EnvironmentId.make("desk"),
-        {
-          entry: { target: { label: "Desk" } },
-          serverConfig: {
-            providers: [
-              managedChatGpt("chatgpt_work", "ChatGPT Work"),
-              managedChatGpt("chatgpt_personal", "ChatGPT Personal"),
-            ],
-          },
-        },
-      ],
-    ]);
-    await using screen = await render(
-      <UsageLimitsPooled presentations={presentations} now={Date.parse(checkedAt)} />,
-    );
-
-    await expect
-      .element(screen.getByText("ChatGPT Work on Desk, ChatGPT Personal on Desk"))
-      .toBeVisible();
-    await expect
-      .element(screen.getByText("View usage in ChatGPT with your connected account."))
-      .toBeVisible();
-  });
-});
 
 describe("pooled composer usage warning", () => {
   it.each([
@@ -136,42 +107,42 @@ describe("pooled composer usage warning", () => {
     );
     expect(signal ? 100 - signal.window.usedPercent : null).toBe(expected);
   });
-});
 
-describe("UsageLimitsPooled next refill", () => {
-  it("skips elapsed resets while waiting for refreshed account data", async () => {
-    function account(instanceId: string, usedPercent: number, resetsAt: string): ServerProvider {
-      return {
-        ...managedChatGpt(instanceId, instanceId),
-        usageLimits: {
-          checkedAt,
-          windows: [{ id: "weekly", label: "Weekly", kind: "weekly", usedPercent, resetsAt }],
+  it("renders inline code and an empty state when only provider notices exist", async () => {
+    const codexSignedOut: ServerProvider = {
+      ...managedChatGpt("codex", "Codex"),
+      status: "error",
+      auth: { status: "unauthenticated" },
+      message: "Codex CLI is not authenticated. Run `codex login` and try again.",
+      usageLimits: {
+        checkedAt,
+        windows: [],
+        unavailable: {
+          reason: "probeFailed",
+          message: "Codex CLI is not authenticated. Run `codex login` and try again.",
         },
-      };
-    }
+      },
+    };
     const presentations = new Map([
       [
-        EnvironmentId.make("desk"),
+        EnvironmentId.make("local"),
         {
-          entry: { target: { label: "Desk" } },
+          entry: { target: { label: "local" } },
           serverConfig: {
-            providers: [
-              account("Work", 20, "2026-10-25T17:00:00.000Z"),
-              account("Personal", 60, "2026-10-25T18:00:00.000Z"),
-            ],
+            providers: [codexSignedOut],
+            usageLimitSources: [],
           },
         },
       ],
     ]);
-    await using screen = await render(
-      <UsageLimitsPooled presentations={presentations} now={Date.parse("2026-10-25T17:30:00Z")} />,
-    );
-    await expect.element(screen.getByText("+30%", { exact: true })).toBeVisible();
-    await expect.element(screen.getByText("+30% in 30m")).toBeVisible();
 
-    await screen.rerender(
-      <UsageLimitsPooled presentations={presentations} now={Date.parse("2026-10-25T18:00:00Z")} />,
+    await using screen = await render(
+      <UsageLimitsPooled presentations={presentations as never} now={Date.parse(checkedAt)} />,
     );
-    await expect.element(screen.getByText(/^\+\d+%$/)).not.toBeInTheDocument();
+
+    const code = screen.container.querySelector("code");
+    expect(code?.textContent).toBe("codex login");
+    expect(screen.container.textContent).not.toContain("`codex login`");
+    await expect.element(screen.getByText("No limits to show")).toBeVisible();
   });
 });

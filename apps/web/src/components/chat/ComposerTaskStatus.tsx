@@ -7,12 +7,17 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collaps
 import { ComposerBanner } from "./ComposerBanner";
 import { ComposerRequestCard } from "./ComposerRequestCard";
 
+const MAX_SEGMENTED_TASK_BARS = 12;
+
 export function ComposerTaskStatus({ steps }: { steps: ReadonlyArray<OrchestrationV2PlanStep> }) {
   const gt = useGT();
   const [expanded, setExpanded] = useState(false);
   if (!steps.length) return null;
   const completed = steps.filter((step) => step.status === "completed").length;
+  const running = steps.filter((step) => step.status === "running").length;
   const current = steps.find((step) => step.status === "running");
+  const completedPercent = (completed / steps.length) * 100;
+  const runningPercent = (running / steps.length) * 100;
   return (
     <Collapsible
       open={expanded}
@@ -21,32 +26,49 @@ export function ComposerTaskStatus({ steps }: { steps: ReadonlyArray<Orchestrati
     >
       <ComposerRequestCard.Header
         render={<CollapsibleTrigger render={<button type="button" />} />}
-        icon={<ListTodoIcon />}
-        title={gt("Tasks", { $context: "heading of the agent's task list" })}
+        icon={<ListTodoIcon className="text-muted-foreground" />}
+        title={gt({ context: "heading of the agent's task list" })`Tasks`}
         sub={expanded ? null : current?.text}
         trailing={
           <>
             {!expanded ? (
-              <span
-                className="flex min-w-0 max-w-24 items-center gap-0.5 overflow-hidden"
-                aria-hidden
-              >
-                {steps.map((step) => (
-                  <span
-                    key={step.id}
-                    className={cn(
-                      "h-1 w-3 rounded-full",
-                      step.status === "completed"
-                        ? "bg-foreground"
-                        : step.status === "running"
-                          ? "bg-muted-foreground"
-                          : "bg-muted-foreground/25",
-                    )}
-                  />
-                ))}
-              </span>
+              steps.length <= MAX_SEGMENTED_TASK_BARS ? (
+                <span className="me-2 flex max-w-28 items-center gap-1 sm:max-w-44" aria-hidden>
+                  {steps.map((step) => (
+                    <span
+                      key={step.id}
+                      className={cn(
+                        "h-1 w-5 min-w-2 shrink rounded-full",
+                        step.status === "completed"
+                          ? "bg-muted-foreground/75"
+                          : step.status === "running"
+                            ? "bg-muted-foreground/40"
+                            : "bg-muted-foreground/15",
+                      )}
+                    />
+                  ))}
+                </span>
+              ) : (
+                <span
+                  className="me-2 flex h-1 w-28 overflow-hidden rounded-full bg-muted-foreground/15 sm:w-44"
+                  aria-hidden
+                >
+                  {completedPercent > 0 ? (
+                    <span
+                      className="h-full bg-muted-foreground/75"
+                      style={{ width: `${completedPercent}%` }}
+                    />
+                  ) : null}
+                  {runningPercent > 0 ? (
+                    <span
+                      className="h-full bg-muted-foreground/40"
+                      style={{ width: `${runningPercent}%` }}
+                    />
+                  ) : null}
+                </span>
+              )
             ) : null}
-            <span className="text-dim-foreground tabular-nums">
+            <span className="me-1 text-dim-foreground tabular-nums">
               {completed}/{steps.length}
             </span>
             <ComposerBanner.ToggleIcon expanded={expanded} />
@@ -71,12 +93,11 @@ export function ComposerTaskStatus({ steps }: { steps: ReadonlyArray<Orchestrati
               <span className="min-w-0 flex-1 truncate">{step.text}</span>
               <span className="text-dim-foreground tabular-nums">
                 {step.status === "running"
-                  ? gt("now", { $context: "task step that is running" })
+                  ? gt({ context: "task step that is running" })`now`
                   : step.durationMs !== undefined
-                    ? gt("{seconds}s", {
-                        seconds: Math.round(step.durationMs / 1000),
-                        $context: "elapsed time, seconds",
-                      })
+                    ? gt({
+                        context: "elapsed time, seconds",
+                      })`${{ seconds: Math.round(step.durationMs / 1000) }}s`
                     : null}
               </span>
             </li>

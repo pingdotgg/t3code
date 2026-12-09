@@ -19,10 +19,14 @@ import {
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
+import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import { classifyToolActivity, collectToolFilePaths } from "@t3tools/shared/toolActivity";
+import {
+  classifyToolActivity,
+  collectToolFilePaths,
+  formatSearchToolLabel,
+} from "@t3tools/shared/toolActivity";
 import { toolOutputIndicatesFailure } from "@t3tools/shared/toolOutput";
 
 import {
@@ -31,9 +35,9 @@ import {
   t3ToolResultIndicatesFailure,
   type T3ToolSummaryCall,
 } from "@t3tools/client-runtime/t3ToolSummary";
-import { mFallback, msg } from "gt-i18n";
+import { mFallback, msg, plural, part } from "gt-i18n";
 import { t3ToolSentence } from "./t3ToolSentences.ts";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 export type WorkLogToolLifecycleStatus = RuntimeItemStatus | "stopped" | "idle";
 
@@ -65,7 +69,10 @@ export function contextCompactionTokenCounts(
   item: CompactionLabelItem,
 ): { readonly before: string; readonly after: string } | null {
   if (
-    item.status === "running" ||
+    isOrchestrationV2WorkActive(item.status) ||
+    item.status === "failed" ||
+    item.status === "cancelled" ||
+    item.status === "interrupted" ||
     item.beforeTokenCount === undefined ||
     item.afterTokenCount === undefined
   ) {
@@ -74,17 +81,42 @@ export function contextCompactionTokenCounts(
   return { before: formatTokens(item.beforeTokenCount), after: formatTokens(item.afterTokenCount) };
 }
 
-export function contextCompactionLabel(
-  item: CompactionLabelItem,
-  resolve: MFunctionType = mFallback,
+export function formatMcpServerDisplayName(server: string): string {
+  const trimmed = server.trim();
+  const pluginScoped = /^plugin:[^:]+:([^:\s].*)$/.exec(trimmed);
+  if (pluginScoped?.[1]) return pluginScoped[1].trim();
+  const pluginBare = /^plugin:([^:\s][^:]*)$/.exec(trimmed);
+  if (pluginBare?.[1]) return pluginBare[1].trim();
+  return trimmed;
+}
+
+const INLINE_PLUGIN_MCP_SERVER_RE = /\bplugin:[^\s:"'`,;()[\]{}]+:([^\s:"'`,;()[\]{}]+)/g;
+
+export function formatSystemNoticeDisplayText(
+  message: string,
+  mcpSignIn?: { readonly server: string } | undefined,
 ): string {
+  let formatted = message;
+  const server = mcpSignIn?.server;
+  if (server) {
+    const displayName = formatMcpServerDisplayName(server);
+    if (displayName && displayName !== server) {
+      formatted = formatted.replaceAll(server, displayName);
+    }
+  }
+  return formatted.replace(INLINE_PLUGIN_MCP_SERVER_RE, "$1");
+}
+
+export function contextCompactionLabel(item: CompactionLabelItem, resolve: M = mFallback): string {
   if (item.status === "failed") return resolve(msg("Context compaction failed"));
   if (item.status === "cancelled" || item.status === "interrupted")
     return resolve(msg("Context compaction stopped"));
   if (isOrchestrationV2WorkActive(item.status)) return resolve(msg("Compacting context"));
   const tokens = contextCompactionTokenCounts(item);
   return tokens
-    ? resolve(msg("Context compacted {before} → {after} tokens", tokens))
+    ? resolve(
+        msg`Context compacted ${{ before: tokens.before }} → ${{ after: tokens.after }} tokens`,
+      )
     : resolve(msg("Context compacted"));
 }
 
@@ -122,6 +154,7 @@ export type ToolGroupAction =
   | "thread-create"
   | "browser"
   | "device"
+  | "file-search"
   | "code-search"
   | "search"
   | "other"
@@ -187,7 +220,7 @@ function resolveT3McpToolPresentation(
   definition: T3McpToolDefinition | null,
   status: string | undefined,
   data: unknown,
-  resolve: MFunctionType,
+  resolve: M,
 ) {
   if (!definition) return null;
   const detail = definition.labels[3];
@@ -236,12 +269,14 @@ function resolveT3McpToolPresentation(
     sentence === undefined
       ? `${fallbackVerb} ${pullRequestNumber === null ? detail : `${shortLabel} #${pullRequestNumber}`}`
       : pullRequestNumber !== null && sentence.changeRequest !== undefined
-        ? resolve(sentence.changeRequest, {
-            status: statusKey,
-            changeRequest: shortLabel,
-            number: String(pullRequestNumber),
-          })
-        : resolve(sentence.detail, { status: statusKey });
+        ? resolve(
+            sentence.changeRequest({
+              status: statusKey,
+              changeRequest: shortLabel,
+              number: String(pullRequestNumber),
+            }),
+          )
+        : resolve(sentence.detail({ status: statusKey }));
   return {
     displayName,
     icon: definition.icon,
@@ -259,7 +294,7 @@ export function liveActivityToolStatus(status: string | undefined, presentTense:
 
 export function genericCommandStatusLabel(
   status: ReturnType<typeof liveActivityToolStatus>,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ) {
   return resolve(
     status === "inProgress"
@@ -282,7 +317,7 @@ export function commandlessCommandLabel(
     "itemType" | "command" | "toolTitle" | "label" | "structuredPayload"
   >,
   status: ReturnType<typeof liveActivityToolStatus>,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string | null {
   if (entry.itemType !== "command_execution" || entry.command?.trim()) return null;
   // The provider's own title, before a client substitutes its translated fallback.
@@ -300,7 +335,7 @@ export function resolveWorkEntryToolPresentation(
     "label" | "toolTitle" | "toolData" | "toolLifecycleStatus" | "structuredPayload"
   >,
   fallbackStatus?: "inProgress" | "completed",
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ) {
   const definition = resolveT3McpToolDefinition(
     workEntryToolName(entry),
@@ -402,6 +437,10 @@ export function workEntryDisplayIndicatesToolFailure(entry: WorkLogPresentationE
   ));
 }
 
+export function workEntryIsFoldableTrailingActivity(entry: WorkLogPresentationEntry): boolean {
+  return entry.toolLifecycleStatus !== "inProgress" && !workEntryDisplayIndicatesToolFailure(entry);
+}
+
 const HIDEABLE_TOOL_CALL_ITEM_TYPES: ReadonlySet<WorkLogPresentationEntry["itemType"]> = new Set([
   "command_execution",
   "file_change",
@@ -441,10 +480,18 @@ function computeToolGroupAction(entry: WorkLogPresentationEntry): ToolGroupActio
   if (entry.itemType === "approval_request" || entry.itemType === "user_input_request") {
     return workLogEntryIsToolLike(entry) ? "other" : "update";
   }
+  const item = entry.structuredPayload;
+  if (item?.type === "file_search" && item.title && item.pattern) {
+    // File globs and content searches historically share the same wire item type.
+    const globLabel = formatSearchToolLabel({ globPattern: item.pattern });
+    if (globLabel && (item.title === globLabel || item.title.startsWith(`${globLabel} in `))) {
+      return "file-search";
+    }
+  }
   const data = asRecord(entry.toolData) ?? {};
   const toolName =
-    entry.structuredPayload?.type === "dynamic_tool"
-      ? entry.structuredPayload.toolName
+    item?.type === "dynamic_tool"
+      ? item.toolName
       : typeof data.toolName === "string"
         ? data.toolName
         : entry.toolTitle;
@@ -487,21 +534,11 @@ export function workEntryViewedImagePath(entry: WorkLogPresentationEntry): strin
 }
 
 function viewedImagePathOf(entry: WorkLogPresentationEntry): string | null {
-  const viewedImagePath = entry.viewedImagePath?.trim();
-  if (
-    viewedImagePath !== undefined &&
-    !/[\r\n]/.test(viewedImagePath) &&
-    isWorkspaceImagePreviewPath(viewedImagePath)
-  ) {
-    return viewedImagePath;
-  }
-  const detail = entry.detail?.trim();
-  return toolGroupAction(entry) === "read" &&
-    detail !== undefined &&
-    !/[\r\n]/.test(detail) &&
-    isWorkspaceImagePreviewPath(detail)
-    ? detail
-    : null;
+  return (
+    viewedImagePreviewPath(entry.viewedImagePath) ??
+    (toolGroupAction(entry) === "read" ? viewedImagePreviewPath(entry.detail) : undefined) ??
+    null
+  );
 }
 
 /** Distinct images the agent opened across a tool group, in viewing order. */
@@ -599,115 +636,169 @@ function toolGroupActionCount(
   return files.size + entriesWithoutFiles;
 }
 
-function toolGroupActionLabel(
-  action: ToolGroupAction,
-  count: number,
-  resolve: MFunctionType,
-): string {
+function toolGroupActionLabel(action: ToolGroupAction, count: number, resolve: M): string {
   switch (action) {
     case "link-pr":
       return resolve(
-        msg(
-          "{count, plural, one {Linked {count} pull request} other {Linked {count} pull requests}}",
+        msg`${plural(
+          { count },
           {
-            count,
+            one: part`Linked ${{ count }} pull request`,
+            other: part`Linked ${{ count }} pull requests`,
           },
-        ),
+        )}`,
       );
     case "unlink-pr":
       return resolve(
-        msg(
-          "{count, plural, one {Unlinked {count} pull request} other {Unlinked {count} pull requests}}",
+        msg`${plural(
           { count },
-        ),
+          {
+            one: part`Unlinked ${{ count }} pull request`,
+            other: part`Unlinked ${{ count }} pull requests`,
+          },
+        )}`,
       );
     case "watch-pr":
       return resolve(
-        msg(
-          "{count, plural, one {Watching {count} pull request} other {Watching {count} pull requests}}",
+        msg`${plural(
           { count },
-        ),
+          {
+            one: part`Watching ${{ count }} pull request`,
+            other: part`Watching ${{ count }} pull requests`,
+          },
+        )}`,
       );
     case "unwatch-pr":
       return resolve(
-        msg(
-          "{count, plural, one {Stopped watching {count} pull request} other {Stopped watching {count} pull requests}}",
+        msg`${plural(
           { count },
-        ),
+          {
+            one: part`Stopped watching ${{ count }} pull request`,
+            other: part`Stopped watching ${{ count }} pull requests`,
+          },
+        )}`,
       );
     case "list-prs":
       return resolve(
-        msg(
-          "{count, plural, =1 {Checked linked pull requests} other {Checked linked pull requests {count} times}}",
+        msg`${plural(
           { count },
-        ),
+          {
+            "=1": "Checked linked pull requests",
+            other: part`Checked linked pull requests ${{ count }} times`,
+          },
+        )}`,
       );
     case "read":
       return resolve(
-        msg("{count, plural, one {Read {count} file} other {Read {count} files}}", { count }),
+        msg`${plural(
+          { count },
+          {
+            one: part`Read ${{ count }} file`,
+            other: part`Read ${{ count }} files`,
+          },
+        )}`,
       );
     case "edit":
       return resolve(
-        msg("{count, plural, one {Changed {count} file} other {Changed {count} files}}", { count }),
+        msg`${plural(
+          { count },
+          {
+            one: part`Changed ${{ count }} file`,
+            other: part`Changed ${{ count }} files`,
+          },
+        )}`,
       );
     case "command":
       return resolve(
-        msg("{count, plural, one {Ran {count} command} other {Ran {count} commands}}", { count }),
+        msg`${plural(
+          { count },
+          {
+            one: part`Ran ${{ count }} command`,
+            other: part`Ran ${{ count }} commands`,
+          },
+        )}`,
       );
     case "thread-create":
       return resolve(
-        msg("{count, plural, one {Created {count} thread} other {Created {count} threads}}", {
-          count,
-        }),
+        msg`${plural(
+          { count },
+          {
+            one: part`Created ${{ count }} thread`,
+            other: part`Created ${{ count }} threads`,
+          },
+        )}`,
       );
     case "device":
       return resolve(
-        msg(
-          "{count, plural, one {Used device controls {count} time} other {Used device controls {count} times}}",
+        msg`${plural(
           { count },
-        ),
+          {
+            one: part`Used device controls ${{ count }} time`,
+            other: part`Used device controls ${{ count }} times`,
+          },
+        )}`,
       );
     case "browser":
       return resolve(
-        msg("{count, plural, one {Used browser {count} time} other {Used browser {count} times}}", {
-          count,
-        }),
+        msg`${plural(
+          { count },
+          {
+            one: part`Used browser ${{ count }} time`,
+            other: part`Used browser ${{ count }} times`,
+          },
+        )}`,
       );
     case "search":
       return resolve(
-        msg(
-          "{count, plural, one {Searched the web {count} time} other {Searched the web {count} times}}",
+        msg`${plural(
           { count },
-        ),
+          {
+            one: part`Searched the web ${{ count }} time`,
+            other: part`Searched the web ${{ count }} times`,
+          },
+        )}`,
       );
+    case "file-search":
+      return resolve(msg("Searched files"));
     case "code-search":
       return resolve(
-        msg(
-          "{count, plural, one {Searched code {count} time} other {Searched code {count} times}}",
+        msg`${plural(
           { count },
-        ),
+          {
+            one: part`Searched code ${{ count }} time`,
+            other: part`Searched code ${{ count }} times`,
+          },
+        )}`,
       );
     case "other":
       return resolve(
-        msg("{count, plural, one {Used {count} tool} other {Used {count} tools}}", { count }),
+        msg`${plural(
+          { count },
+          {
+            one: part`Used ${{ count }} tool`,
+            other: part`Used ${{ count }} tools`,
+          },
+        )}`,
       );
     case "update":
       return resolve(
-        msg("{count, plural, one {Received {count} update} other {Received {count} updates}}", {
-          count,
-        }),
+        msg`${plural(
+          { count },
+          {
+            one: part`Received ${{ count }} update`,
+            other: part`Received ${{ count }} updates`,
+          },
+        )}`,
       );
   }
 }
 
-function joinClauses(items: ReadonlyArray<string>, resolve: MFunctionType): string {
+function joinClauses(items: ReadonlyArray<string>, resolve: M): string {
   if (items.length < 2) return items[0] ?? "";
   if (items.length === 2) {
-    return resolve(msg("{first} and {second}", { first: items[0]!, second: items[1]! }));
+    return resolve(msg`${{ first: items[0]! }} and ${{ second: items[1]! }}`);
   }
-  return resolve(
-    msg("{items}, and {last}", { items: items.slice(0, -1).join(", "), last: items.at(-1)! }),
-  );
+  return resolve(msg`${{ items: items.slice(0, -1).join(", ") }}, and ${{ last: items.at(-1)! }}`);
 }
 
 function t3ToolSummaryCall(entry: WorkLogPresentationEntry): T3ToolSummaryCall {
@@ -757,6 +848,8 @@ function summaryActionPriority(action: ToolGroupAction | T3McpToolSummaryAction)
     case "project-clone":
     case "environment-update":
     case "theme-set":
+    case "mcp-server-update":
+    case "mcp-server-remove":
     case "attachment-prepare":
     case "attachment-discard":
     case "attachment-send":
@@ -779,7 +872,7 @@ function summarizedSteps(
 
 export function summarizeToolGroup(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): {
   summary: string;
   hasFailure: boolean;
@@ -789,8 +882,8 @@ export function summarizeToolGroup(
     return {
       summary:
         entries.length === 1
-          ? resolve(msg("Thought", { $context: "noun, a reasoning step" }))
-          : resolve(msg("Thought (×{count})", { count: entries.length })),
+          ? resolve(msg({ context: "noun, a reasoning step" })`Thought`)
+          : resolve(msg`Thought (×${{ count: entries.length }})`),
       hasFailure: false,
     };
   }
@@ -847,12 +940,15 @@ export function summarizeToolGroup(
     labels.unshift(
       allIntegrations
         ? resolve(
-            msg(
-              "{count, plural, =1 {Used {names} integration} other {Used {names} integrations}}",
-              { count: sourceNames.length, names },
-            ),
+            msg`${plural(
+              { count: sourceNames.length },
+              {
+                "=1": part`Used ${{ names }} integration`,
+                other: part`Used ${{ names }} integrations`,
+              },
+            )}`,
           )
-        : resolve(msg("Used {names}", { names })),
+        : resolve(msg`Used ${{ names }}`),
     );
   }
   const sourcedCount = entries.filter(
@@ -865,10 +961,13 @@ export function summarizeToolGroup(
   if (remainingCount > 0) {
     labels.push(
       resolve(
-        msg(
-          "{count, plural, one {Performed {count} other action} other {Performed {count} other actions}}",
+        msg`${plural(
           { count: remainingCount },
-        ),
+          {
+            one: part`Performed ${{ count: remainingCount }} other action`,
+            other: part`Performed ${{ count: remainingCount }} other actions`,
+          },
+        )}`,
       ),
     );
   }
@@ -906,13 +1005,97 @@ export function toolGroupSummaryKind(
   return fallbackKinds.size === 1 ? fallbackKinds.values().next().value! : "mixed";
 }
 
+const isBlank = (char: string) => char === "" || /\s/.test(char);
+const isPunctuation = (char: string) => /[\p{P}\p{S}]/u.test(char);
+const isPathSeparator = (char: string) => char === "/" || char === "\\";
+
+// Removes the `**` pairs Markdown reads as bold and keeps code spans, exponents (`2**3`) and
+// globstars (`src/**`). A pair whose ends could both be literal is bold around one word, or around
+// a path with no other asterisk in it (`**/my dir/**`), unless its paragraph has another globstar:
+// `**/*.ts, **/foo/** and dist/**` is three globs.
+function stripBoldMarkers(text: string): string {
+  if (!text.includes("**")) return text;
+  const codeSpans = [...text.matchAll(/(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)/g)].map(
+    (match) => [match.index, match.index + match[0].length] as const,
+  );
+  const removed = new Set<number>();
+  let pathPairs: number[] = [];
+  let pathRuns: number[] = [];
+  let openers: Array<{
+    index: number;
+    end: number;
+    certain: boolean;
+    path: boolean;
+    unclosed: boolean;
+  }> = [];
+  let scanned = 0;
+  // A thought is read while it streams, so bold that has not closed yet is still bold.
+  const endParagraph = () => {
+    for (const opener of openers) if (opener.unclosed) removed.add(opener.index);
+    if (pathRuns.every((index) => removed.has(index) || pathPairs.includes(index))) {
+      for (const index of pathPairs) removed.add(index);
+    }
+    openers = [];
+    pathPairs = [];
+    pathRuns = [];
+  };
+  for (const match of text.matchAll(/(?<!\*)\*{2,3}(?!\*)/g)) {
+    const index = match.index;
+    const end = index + match[0].length;
+    if (codeSpans.some(([start, stop]) => index > start && index < stop)) continue;
+    if (/\n[ \t]*\n/.test(text.slice(scanned, index))) endParagraph();
+    scanned = end;
+    const prev = text[index - 1] ?? "";
+    const next = text[end] ?? "";
+    if (isPathSeparator(prev) || isPathSeparator(next)) pathRuns.push(index);
+    // A backslash escapes the asterisk after it.
+    if (prev === "\\" || (prev === "/" && isPathSeparator(next))) continue;
+    const leftFlanking =
+      !isBlank(next) && (!isPunctuation(next) || isBlank(prev) || isPunctuation(prev));
+    const rightFlanking =
+      !isBlank(prev) && (!isPunctuation(prev) || isBlank(next) || isPunctuation(next));
+    const opener = openers.at(-1);
+    if (opener && rightFlanking) {
+      const inner = text.slice(opener.end, index);
+      const certain = opener.certain || (!leftFlanking && prev !== "/");
+      const aroundPath = opener.path && prev === "/" && !inner.includes("*");
+      if (certain || !/\s/.test(inner) || aroundPath) {
+        if (!certain && aroundPath) pathPairs.push(opener.index, index);
+        else removed.add(opener.index).add(index);
+        openers.pop();
+        continue;
+      }
+    }
+    if (!leftFlanking) continue;
+    openers.push({
+      index,
+      end,
+      // After a closing bracket it is an exponent: `(a+b)**2`.
+      certain: !rightFlanking && !isPathSeparator(next) && !/[)\]}]/.test(prev),
+      path: !rightFlanking && isPathSeparator(next),
+      unclosed: isBlank(prev) && /[\p{L}\p{N}`]/u.test(next),
+    });
+  }
+  endParagraph();
+  let stripped = "";
+  let from = 0;
+  for (const index of [...removed].sort((a, b) => a - b)) {
+    stripped += text.slice(from, index);
+    from = index + 2;
+  }
+  return stripped + text.slice(from);
+}
+
 export function liveThoughtLine(markdown: string): string {
   const heading = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/.exec(markdown)?.[1];
-  const text = (heading ?? markdown)
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, "")
-    .replace(/`+|\*\*|~~/g, "")
-    .replace(/(^|[^\w*])[*_]([^*_\n]+)[*_](?![\w*])/g, "$1$2")
+  const text = stripBoldMarkers(
+    (heading ?? markdown)
+      .replace(/!?\[([^\]]*)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")
+      .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, ""),
+  )
+    .replace(/`+|~~/g, "")
+    .replace(/(^|[^\w*])\*(?!\s)([^*\n]+)(?<!\s)\*(?![\w*])/g, "$1$2")
+    .replace(/(^|\W)_(?![\s_])((?:[^_\n]|(?<=\w)_(?=\w))+)(?<![\s_])_(?!\w)/g, "$1$2")
     .replace(/\s+/g, " ")
     .trim();
   if (heading !== undefined) return text;
@@ -922,13 +1105,218 @@ export function liveThoughtLine(markdown: string): string {
 }
 
 /** A running command's time so far, in whole seconds so the ticking label never shows tenths. */
-export function formatRunningFor(elapsedMs: number, resolve: MFunctionType = mFallback): string {
+export function formatRunningFor(elapsedMs: number, resolve: M = mFallback): string {
   const seconds = Math.max(0, Math.floor(elapsedMs / 1_000));
   const duration =
-    seconds < 60
-      ? resolve(msg("{seconds}s", { seconds }))
-      : formatDuration(seconds * 1_000, resolve);
+    seconds < 60 ? resolve(msg`${{ seconds }}s`) : formatDuration(seconds * 1_000, resolve);
   return resolve(
-    msg("for {duration}", { duration, $context: "how long a running command has run so far" }),
+    msg({ context: "how long a running command has run so far" })`for ${{ duration }}`,
   );
+}
+
+function normalizeFailureComparisonText(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[\s"'`()[\]{}.,;:!?—–-]+/gu, " ")
+    .trim();
+}
+
+/**
+ * Providers such as Claude Code emit a synthetic assistant reply carrying the same
+ * error text as the failed turn result (sometimes differing by a redaction bracket or
+ * 500-char truncation). Match conservatively so real partial replies are never hidden.
+ */
+export function isDuplicateFailureMessage(failureMessage: string, candidateText: string): boolean {
+  const normFailure = normalizeFailureComparisonText(failureMessage);
+  const normCandidate = normalizeFailureComparisonText(candidateText);
+  if (normFailure.length === 0 || normCandidate.length === 0) return false;
+  if (normFailure === normCandidate) return true;
+  const shorterNorm = Math.min(normFailure.length, normCandidate.length);
+  const longerNorm = Math.max(normFailure.length, normCandidate.length);
+  if (shorterNorm < 40) return false;
+  if (!normFailure.startsWith(normCandidate) && !normCandidate.startsWith(normFailure)) {
+    return false;
+  }
+  const shorterRaw = Math.min(failureMessage.trim().length, candidateText.trim().length);
+  return shorterNorm / longerNorm >= 0.75 || shorterRaw >= 400;
+}
+
+export interface ReadableErrorParts {
+  readonly summary: string;
+  readonly guidance: string | null;
+  readonly details: string | null;
+}
+
+const EMBEDDED_ERROR_STATUS = /^(?:API Error|Error|HTTP)\s*:?\s*(\d{3})\b/iu;
+const DIAGNOSTIC_PAREN_MARKER =
+  /\b(?:providers?=|model=|last (?:upstream )?error:|error_description|request_id=|trace_id=|cf-ray|upstream\s+error)|\[REDACTED\]/iu;
+const GUIDANCE_SENTENCE_BREAK =
+  /\.\s+(?=(?:This |If |Please |Try |Check |Retry |Wait |Contact |Start |Run |You ))/u;
+const LONG_ERROR_CHAR_THRESHOLD = 260;
+const LONG_ERROR_LINE_THRESHOLD = 4;
+const LONG_ERROR_SUMMARY_MAX_CHARS = 180;
+
+function extractJsonErrorFields(payload: unknown): {
+  readonly message: string | null;
+  readonly type: string | null;
+} | null {
+  if (typeof payload !== "object" || payload === null) return null;
+  const record = payload as Record<string, unknown>;
+  const nested =
+    typeof record.error === "object" && record.error !== null
+      ? (record.error as Record<string, unknown>)
+      : null;
+  const rawMessage =
+    nested && typeof nested.message === "string" && nested.message.trim().length > 0
+      ? nested.message
+      : typeof record.message === "string" && record.message.trim().length > 0
+        ? record.message
+        : null;
+  const rawType =
+    nested && typeof nested.type === "string" && nested.type.trim().length > 0
+      ? nested.type.trim()
+      : nested && typeof nested.code === "string" && nested.code.trim().length > 0
+        ? nested.code.trim()
+        : typeof record.type === "string" &&
+            record.type.trim().length > 0 &&
+            record.type.trim().toLowerCase() !== "error"
+          ? record.type.trim()
+          : null;
+  return rawMessage !== null || rawType !== null ? { message: rawMessage, type: rawType } : null;
+}
+
+function findMatchingParen(text: string, openIndex: number): number {
+  let depth = 0;
+  for (let index = openIndex; index < text.length; index += 1) {
+    const ch = text[index];
+    if (ch === "(") depth += 1;
+    else if (ch === ")") {
+      depth -= 1;
+      if (depth === 0) return index;
+    }
+  }
+  return -1;
+}
+
+function compactSummaryLine(trimmed: string): string {
+  const firstLine = trimmed
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
+  const candidate = firstLine ?? trimmed;
+  if (candidate.length <= LONG_ERROR_SUMMARY_MAX_CHARS) return candidate;
+  const sentenceEnd = /[.?!](?=\s)/u.exec(candidate.slice(0, LONG_ERROR_SUMMARY_MAX_CHARS));
+  if (sentenceEnd && sentenceEnd.index >= 24) {
+    return candidate.slice(0, sentenceEnd.index + 1);
+  }
+  const cut = candidate.slice(0, LONG_ERROR_SUMMARY_MAX_CHARS);
+  const lastSpace = cut.lastIndexOf(" ");
+  return `${(lastSpace >= 40 ? cut.slice(0, lastSpace) : cut).trimEnd()}…`;
+}
+
+/**
+ * Separates raw API, gateway, and JSON errors into a scannable summary, optional
+ * human guidance, and full raw diagnostics. Short plain errors stay single-part
+ * (`details: null`) so callers render them with zero extra chrome.
+ */
+export function parseReadableError(raw: string): ReadableErrorParts {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    return { summary: raw, guidance: null, details: null };
+  }
+
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    try {
+      const fields = extractJsonErrorFields(JSON.parse(trimmed));
+      if (fields?.message !== null && fields?.message !== undefined) {
+        return {
+          summary: fields.message,
+          guidance: null,
+          details: trimmed !== fields.message.trim() ? trimmed : null,
+        };
+      }
+      if (fields?.type) {
+        return { summary: fields.type, guidance: null, details: trimmed };
+      }
+    } catch {
+      // Fall through to non-JSON parsing.
+    }
+  }
+
+  const jsonStart = trimmed.indexOf("{");
+  const jsonEnd = trimmed.lastIndexOf("}");
+  if (jsonStart > 0 && jsonEnd > jsonStart) {
+    try {
+      const fields = extractJsonErrorFields(JSON.parse(trimmed.slice(jsonStart, jsonEnd + 1)));
+      if (fields !== null) {
+        const prefix = trimmed.slice(0, jsonStart).trim();
+        const status = EMBEDDED_ERROR_STATUS.exec(prefix)?.[1] ?? null;
+        const core = fields.message?.trim() || fields.type;
+        if (core) {
+          const after = trimmed
+            .slice(jsonEnd + 1)
+            .replace(/^[\s.;:]+/u, "")
+            .trim();
+          const summaryBase = status ? `API Error ${status}: ${core}` : core;
+          const shortParentheticalAfter = after.startsWith("(") && after.length <= 48;
+          return {
+            summary: shortParentheticalAfter ? `${summaryBase} ${after}` : summaryBase,
+            guidance: !shortParentheticalAfter && after.length > 0 ? after : null,
+            details: trimmed,
+          };
+        }
+      }
+    } catch {
+      // Embedded braces were not valid JSON; continue.
+    }
+  }
+
+  let searchFrom = 0;
+  while (searchFrom < trimmed.length) {
+    const openIndex = trimmed.indexOf(" (", searchFrom);
+    if (openIndex < 0) break;
+    const parenStart = openIndex + 1;
+    const closeIndex = findMatchingParen(trimmed, parenStart);
+    const segment =
+      closeIndex > parenStart
+        ? trimmed.slice(parenStart, closeIndex + 1)
+        : trimmed.slice(parenStart);
+    if (!DIAGNOSTIC_PAREN_MARKER.test(segment)) {
+      searchFrom = parenStart + 1;
+      continue;
+    }
+    const head = trimmed.slice(0, openIndex).trimEnd();
+    if (head.length < 8) {
+      searchFrom = parenStart + 1;
+      continue;
+    }
+    let after = "";
+    if (closeIndex > parenStart) {
+      after = trimmed
+        .slice(closeIndex + 1)
+        .replace(/^[\s.;:]+/u, "")
+        .trim();
+    } else {
+      const guidanceBreak = GUIDANCE_SENTENCE_BREAK.exec(segment);
+      if (guidanceBreak) {
+        after = segment.slice(guidanceBreak.index + guidanceBreak[0].length).trim();
+      }
+    }
+    const shortParentheticalAfter = after.startsWith("(") && after.length <= 48;
+    return {
+      summary: shortParentheticalAfter ? `${head} ${after}` : head,
+      guidance: !shortParentheticalAfter && after.length > 0 ? after : null,
+      details: trimmed,
+    };
+  }
+
+  const lines = trimmed.split(/\r?\n/u);
+  if (trimmed.length > LONG_ERROR_CHAR_THRESHOLD || lines.length > LONG_ERROR_LINE_THRESHOLD) {
+    const summary = compactSummaryLine(trimmed);
+    if (summary !== trimmed) {
+      return { summary, guidance: null, details: trimmed };
+    }
+  }
+
+  return { summary: raw, guidance: null, details: null };
 }

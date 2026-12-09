@@ -1,7 +1,7 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { useAtomCommand } from "~/state/use-atom-command";
 import type { EnvironmentId, PullRequestDetailView, PullRequestRef } from "@t3tools/contracts";
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, select } from "gt-react";
 import type { RefObject } from "react";
 
 import { m } from "~/i18n/messages";
@@ -13,7 +13,7 @@ import { toastManager } from "../ui/toast";
 import { useWorkItemCommentForm, WorkItemCommentForm } from "../workItem/WorkItemCommentForm";
 import { PullRequestGlyph } from "./pullRequestIcons";
 import { pullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
-import { pullRequestReviewKey } from "./pullRequestReviewStore";
+import { pullRequestReviewKey, usePullRequestReviewStore } from "./pullRequestReviewStore";
 import { useInlineActionConfirm } from "./useInlineActionConfirm";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
@@ -44,10 +44,14 @@ export function PullRequestCommentForm({
   onClose: () => void;
 }) {
   const gt = useGT();
+  const reviewKey = pullRequestReviewKey(reference);
+  // Kept outside the form, which unmounts when the user leaves the pull request.
+  const body = usePullRequestReviewStore((store) => store.commentBodies[reviewKey] ?? "");
+  const setCommentBody = usePullRequestReviewStore((store) => store.setCommentBody);
   const postComment = useAtomCommand(pullRequestEnvironment.comment, {
     reportFailure: false,
   });
-  const inlineConfirm = useInlineActionConfirm(pullRequestReviewKey(reference));
+  const inlineConfirm = useInlineActionConfirm(reviewKey);
   const followUpAction =
     detail.state === "open" &&
     detail.capabilities.actions.includes("close") &&
@@ -82,6 +86,11 @@ export function PullRequestCommentForm({
     active,
     textareaRef,
     locked: actionPending,
+    draft: {
+      body,
+      posting: false,
+      setBody: (next: string) => setCommentBody(reviewKey, next),
+    },
     onSubmit: submit,
   });
 
@@ -90,13 +99,15 @@ export function PullRequestCommentForm({
       form={form}
       textareaRef={textareaRef}
       completionScope={pullRequestCompletionScope(detail, environmentId, reference)}
-      label={gt(
-        "Comment on this {term, select, mr {merge request} cr {change request} other {pull request}}",
+      label={gt`Comment on this ${select(
+        { term: changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest) },
         {
-          term: changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest),
+          mr: "merge request",
+          cr: "change request",
+          other: "pull request",
         },
-      )}
-      placeholder={gt("Leave a comment")}
+      )}`}
+      placeholder={gt`Leave a comment`}
     >
       {followUpAction === null ? null : (
         <Button
@@ -120,16 +131,16 @@ export function PullRequestCommentForm({
               </span>
               <span className="col-start-1 row-start-1">
                 {form.submitting === "close"
-                  ? gt("Closing...")
+                  ? gt`Closing...`
                   : inlineConfirm.isArmed("close")
-                    ? gt("Confirm close?")
-                    : gt("Close with comment")}
+                    ? gt`Confirm close?`
+                    : gt`Close with comment`}
               </span>
             </span>
           ) : form.submitting === "reopen" ? (
-            gt("Reopening...")
+            gt`Reopening...`
           ) : (
-            gt("Reopen with comment")
+            gt`Reopen with comment`
           )}
         </Button>
       )}

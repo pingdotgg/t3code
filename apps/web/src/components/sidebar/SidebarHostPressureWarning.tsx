@@ -16,25 +16,21 @@ import {
   hostPressureRanking,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
-import {
-  CalendarClockIcon,
-  CircleCheckIcon,
-  ClockIcon,
-  TriangleAlertIcon,
-  XIcon,
-} from "lucide-react";
+import { T, useGT, plural, part } from "gt-react";
+import { CalendarClockIcon, CircleCheckIcon, ClockIcon, TriangleAlertIcon } from "lucide-react";
 import { memo, useId } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { formatBytes } from "../../lib/formatBytes";
-import { useServerConfigs, useThreadShell } from "../../state/entities";
+import { useHostPressures, useServerConfigs, useThreadShell } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { useForceStopThread } from "../chat/useForceStopThread";
 import { Button, InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 
 type GT = ReturnType<typeof useGT>;
 type Strained = {
@@ -52,12 +48,13 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
   const gt = useGT();
   const dismissLabelId = useId();
   const configs = useServerConfigs();
+  const hostPressures = useHostPressures();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const [dismissals, setDismissals] = useLocalStorage(DISMISSALS_KEY, [], HostPressureDismissals);
   // A timed hide ends on the minute it is due.
   const now = Date.parse(`${useNowMinute()}:00Z`);
   const strained = [...configs].flatMap(([environmentId, config]): ReadonlyArray<Strained> => {
-    const pressure = config.hostPressure;
+    const pressure = hostPressures.get(environmentId);
     // A disconnected machine's last sample is stale, not a current warning.
     const connected = presentations.get(environmentId)?.connection.phase === "connected";
     if (!connected || pressure === undefined) return [];
@@ -68,97 +65,92 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
   });
   const only = strained.length === 1 ? strained[0]! : null;
   if (strained.length === 0) return null;
-  // One notice however many machines are strained, so the sidebar never fills with warnings.
-  const pillTitle =
+  // One icon in the footer utility row, so warnings never shift the thread list above.
+  const fullTitle =
     only === null ? machinesTitle(gt, strained) : kindTitle(gt, only.kinds[0]!, only.label);
   // The click time, not the minute tick, so an hour is a full hour.
   const hide = (choice: HostPressureHide) =>
     setDismissals((current) => hideHostPressure(current, strained, choice, Date.now()));
   const canHideUntilClear = canHideHostPressureUntilClear(strained);
   return (
-    <Popover>
-      <div className="group/host-pressure relative flex shrink-0">
-        <PopoverTrigger
+    <SidebarMenuItem data-sidebar-footer-trailing="" className="ml-auto shrink-0">
+      <Popover>
+        <SharedTooltipTrigger
           render={
-            <Button
-              variant="warning-outline"
-              size="xs"
-              data-host-pressure={strained.map((entry) => entry.environmentId).join(" ")}
-              className="w-full justify-start"
+            <PopoverTrigger
+              render={
+                <SidebarMenuButton
+                  size="icon"
+                  type="button"
+                  aria-label={fullTitle}
+                  data-host-pressure={strained.map((entry) => entry.environmentId).join(" ")}
+                />
+              }
             />
           }
+          label={fullTitle}
         >
-          <TriangleAlertIcon />
-          <span className="mr-5 min-w-0 truncate">{pillTitle}</span>
-        </PopoverTrigger>
-        {/* Same default as mobile's swipe; the popover still offers every duration. */}
-        <span className="absolute inset-y-0 right-1 flex items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover/host-pressure:opacity-100 pointer-coarse:opacity-100">
-          <Button
-            variant="bare"
-            size="icon-micro"
-            aria-label={gt("Dismiss notice")}
-            onClick={() => hide(canHideUntilClear ? "untilClear" : "hour")}
+          <span className="inline-flex text-warning-foreground">
+            <TriangleAlertIcon className="size-4" />
+          </span>
+        </SharedTooltipTrigger>
+        <PopoverPopup side="top" align="end" padding="compact" width="md">
+          {only === null ? (
+            <MachinesDetails strained={strained} />
+          ) : (
+            <>
+              <KindExplanations
+                kinds={only.kinds}
+                pressure={only.pressure}
+                machineName={only.label}
+              />
+              <AgentList environmentId={only.environmentId} pressure={only.pressure} />
+            </>
+          )}
+          <div
+            role="group"
+            aria-labelledby={dismissLabelId}
+            className="mt-3 border-t border-divider pt-2"
           >
-            <XIcon />
-          </Button>
-        </span>
-      </div>
-      <PopoverPopup side="top" align="start" padding="compact" width="md">
-        {only === null ? (
-          <MachinesDetails strained={strained} />
-        ) : (
-          <>
-            <KindExplanations
-              kinds={only.kinds}
-              pressure={only.pressure}
-              machineName={only.label}
-            />
-            <AgentList environmentId={only.environmentId} pressure={only.pressure} />
-          </>
-        )}
-        <div
-          role="group"
-          aria-labelledby={dismissLabelId}
-          className="mt-3 border-t border-divider pt-2"
-        >
-          <p id={dismissLabelId} className="text-meta text-muted-foreground">
-            <T>Dismiss notice</T>
-          </p>
-          {/* Menu-like ghost rows whose hover fill reaches into the popover's padding. */}
-          <div className="-mx-2 mt-1 flex flex-col">
-            {canHideUntilClear ? (
+            <p id={dismissLabelId} className="text-meta text-muted-foreground">
+              <T>Dismiss notice</T>
+            </p>
+            {/* Menu-like ghost rows whose hover fill reaches into the popover's padding. */}
+            <div className="-mx-2 mt-1 flex flex-col">
+              {canHideUntilClear ? (
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  className="w-full justify-start"
+                  onClick={() => hide("untilClear")}
+                >
+                  <CircleCheckIcon />
+                  <T>Until it clears</T>
+                </Button>
+              ) : null}
               <Button
                 variant="ghost"
                 size="compact"
                 className="w-full justify-start"
-                onClick={() => hide("untilClear")}
+                onClick={() => hide("hour")}
               >
-                <CircleCheckIcon />
-                <T>Until it clears</T>
+                <ClockIcon />
+                <T>For 1 hour</T>
               </Button>
-            ) : null}
-            <Button
-              variant="ghost"
-              size="compact"
-              className="w-full justify-start"
-              onClick={() => hide("hour")}
-            >
-              <ClockIcon />
-              <T>For 1 hour</T>
-            </Button>
-            <Button
-              variant="ghost"
-              size="compact"
-              className="w-full justify-start"
-              onClick={() => hide("tomorrow")}
-            >
-              <CalendarClockIcon />
-              <T>Until tomorrow</T>
-            </Button>
+              <Button
+                variant="ghost"
+                size="compact"
+                className="w-full justify-start"
+                onClick={() => hide("tomorrow")}
+              >
+                <CalendarClockIcon />
+                <T>Until tomorrow</T>
+              </Button>
+            </div>
           </div>
-        </div>
-      </PopoverPopup>
-    </Popover>
+        </PopoverPopup>
+      </Popover>
+    </SidebarMenuItem>
   );
 });
 
@@ -170,30 +162,28 @@ const startsTitleGroup = (kinds: ReadonlyArray<HostPressureKind>, index: number)
 function machinesTitle(gt: GT, strained: ReadonlyArray<Strained>): string {
   const count = strained.length;
   const groups = new Set(strained.map((entry) => titleGroup(entry.kinds[0]!)));
-  if (groups.size > 1) return gt("{count} machines need attention", { count });
+  if (groups.size > 1) return gt`${{ count }} machines need attention`;
   switch ([...groups][0]!) {
     case "memory":
-      return gt("Memory is slowing agents on {count} machines", { count });
+      return gt`${{ count }} machines are low on memory`;
     case "disk":
-      return gt("{count} machines are almost out of disk space", { count });
+      return gt`${{ count }} machines are almost out of disk space`;
     default:
-      return gt("{count} machines are overloaded", { count });
+      return gt`${{ count }} machines are overloaded`;
   }
 }
 
 function kindTitle(gt: GT, kind: HostPressureKind, name: string | null): string {
   switch (kind) {
     case "memory":
-      return name === null
-        ? gt("Memory is slowing agents down")
-        : gt("Memory is slowing agents on {name}", { name });
+      return name === null ? gt`Low on memory` : gt`${{ name }} is low on memory`;
     case "disk":
       return name === null
-        ? gt("Almost out of disk space")
-        : gt("{name} is almost out of disk space", { name });
+        ? gt`Almost out of disk space`
+        : gt`${{ name }} is almost out of disk space`;
     case "cpu":
     case "io":
-      return name === null ? gt("Machine overloaded") : gt("{name} is overloaded", { name });
+      return name === null ? gt`Machine overloaded` : gt`${{ name }} is overloaded`;
   }
 }
 
@@ -201,20 +191,15 @@ function kindTitle(gt: GT, kind: HostPressureKind, name: string | null): string 
 function kindExplanation(gt: GT, kind: HostPressureKind, pressure: HostPressure | null): string {
   switch (kind) {
     case "memory":
-      return gt(
-        "Agents keep waiting while the system frees up memory, so they may stop responding. Stopping the largest agent helps the rest.",
-      );
+      return gt`Agents keep waiting while the system frees up memory, so they may stop responding. Stopping the largest agent helps the rest.`;
     case "disk":
       return pressure === null || pressure.diskFreeBytes === null
-        ? gt("Agents fail once the disk is full. Remove worktrees you no longer need.")
-        : gt(
-            "{free} left where T3 Code keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.",
-            { free: formatBytes(pressure.diskFreeBytes) },
-          );
+        ? gt`Agents fail once the disk is full. Remove worktrees you no longer need.`
+        : gt`${{ free: formatBytes(pressure.diskFreeBytes) }} left where T3 Code keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.`;
     case "cpu":
-      return gt("Work waits for a free CPU most of the time, so agents and builds run slowly.");
+      return gt`Work waits for a free CPU most of the time, so agents and builds run slowly.`;
     case "io":
-      return gt("Work waits on disk reads and writes most of the time, so agents run slowly.");
+      return gt`Work waits on disk reads and writes most of the time, so agents run slowly.`;
   }
 }
 
@@ -290,7 +275,13 @@ export function hostPressureAgentUsage(
 ): string {
   return rankedBy === "memory" || agent.cpuCores === null
     ? formatBytes(agent.memoryBytes)
-    : gt("{count, plural, one {{count} core} other {{count} cores}}", { count: agent.cpuCores });
+    : gt`${plural(
+        { count: agent.cpuCores },
+        {
+          one: part`${{ count: agent.cpuCores }} core`,
+          other: part`${{ count: agent.cpuCores }} cores`,
+        },
+      )}`;
 }
 
 function HostPressureAgentRow(props: {
@@ -306,7 +297,7 @@ function HostPressureAgentRow(props: {
   const forceStop = useForceStopThread(props.environmentId);
   const name =
     thread?.title ??
-    (threadId === null ? gt("{agent} (shared)", { agent: props.agent.agent }) : props.agent.agent);
+    (threadId === null ? gt`${{ agent: props.agent.agent }} (shared)` : props.agent.agent);
   return (
     <li className="flex min-w-0 items-center gap-2 text-meta">
       {threadRef === null ? (

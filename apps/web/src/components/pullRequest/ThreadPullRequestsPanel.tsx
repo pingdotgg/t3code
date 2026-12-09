@@ -1,4 +1,12 @@
-import type { ProjectId, ScopedThreadRef, ThreadPullRequestLink } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
+import type {
+  PullRequestRef,
+  EnvironmentId,
+  PullRequestSummary,
+  ScopedThreadRef,
+  ThreadPullRequestLink,
+} from "@t3tools/contracts";
 import {
   sourceControlClients,
   UNKNOWN_SOURCE_CONTROL_CLIENT,
@@ -19,7 +27,7 @@ import {
   PlusIcon,
 } from "lucide-react";
 import { LegendList } from "@legendapp/list/react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, select, plural, part, type Msg } from "gt-react";
 import { memo, useState } from "react";
 
 import {
@@ -27,10 +35,15 @@ import {
   encodePullRequestDragPayload,
 } from "~/components/chat/composerMentionDrag";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
-import { findProjectForChangeRequest } from "@t3tools/client-runtime/change-request-links";
 import { pullRequestLinkPanelTarget, useOpenPrLink } from "~/lib/openPullRequestLink";
+import { preloadPullRequestDetailPanel } from "../chat/rightPanelSurfacePreload";
 import { useClientSettings } from "~/hooks/useSettings";
 import { usePrimaryEnvironmentId } from "~/state/environments";
+import {
+  linkedThreadPullRequestReference,
+  sharedPullRequestSummaryAtom,
+  useSharedPullRequestSummary,
+} from "~/state/pullRequests";
 import { usePullRequestIntentPrefetch } from "./usePullRequestIntentPrefetch";
 import { cn } from "~/lib/utils";
 import { useShortcutModifierState } from "~/shortcutModifierState";
@@ -60,18 +73,18 @@ import {
   pullRequestChecksStatePresentation,
 } from "./pullRequestPresentation";
 import { PullRequestGlyph } from "./pullRequestIcons";
-import { pullRequestQuickActions } from "./pullRequestList.logic";
+import { linkedPullRequestRowDetails, pullRequestQuickActions } from "./pullRequestList.logic";
 import { PullRequestSpeedActions, PullRequestSpeedModeContext } from "./PullRequestSpeedActions";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-const SOURCE_LABELS: Record<ThreadPullRequestLink["source"], string> = {
+const SOURCE_LABELS: Record<ThreadPullRequestLink["source"], string | Msg> = {
   manual: msg("Linked by you"),
   created: msg("Created from this thread"),
   agent: msg("Linked by the agent"),
   stack: msg("Found in the stack"),
-  "stack-dismissed": msg("Dismissed", { $context: "pull request link source" }),
+  "stack-dismissed": msg({ context: "pull request link source" })`Dismissed`,
 };
 
 function ChecksGlyph({
@@ -98,7 +111,7 @@ function ChecksGlyph({
 function LinkRowImpl({
   line,
   threadRef,
-  projectId,
+  reference,
   speedMode,
   onUnlink,
   onSetWatching,
@@ -107,7 +120,7 @@ function LinkRowImpl({
 }: {
   line: PullRequestListLine;
   threadRef: ScopedThreadRef;
-  projectId: ProjectId | null;
+  reference: PullRequestRef | null;
   speedMode: boolean;
   onUnlink: (link: ThreadPullRequestLink) => void;
   onSetWatching: ((link: ThreadPullRequestLink, watching: boolean) => void) | null;
@@ -124,21 +137,26 @@ function LinkRowImpl({
     : undefined;
   const { link, depth, stack } = line;
   const snapshot = link.snapshot;
-  const open = snapshot === null || snapshot.state === "open";
+  const summary = useSharedPullRequestSummary(threadRef.environmentId, reference, {
+    restoreDetail: true,
+  });
+  const status = summary ?? snapshot;
+  const isDraft = status?.isDraft ?? snapshot?.isDraft ?? false;
+  const open = status === null || status.state === "open";
+  const { checksState, reviewDecision, additions, deletions, author, updatedAt } =
+    linkedPullRequestRowDetails(summary, snapshot);
   const watching = link.watch !== undefined;
   const linkHost =
     sourceControlClients.findByChangeRequestUrl(link.url) ?? UNKNOWN_SOURCE_CONTROL_CLIENT;
   const linkHostActions = linkHost.changeRequestActions;
   const actionEntry =
-    projectId !== null && snapshot !== null && snapshot.state !== "merged"
+    reference !== null && status !== null && status.state !== "merged"
       ? {
-          environmentId: threadRef.environmentId,
-          projectId,
+          ...reference,
           host: link.host,
-          repository: link.repository,
-          number: link.number,
-          state: snapshot.state,
-          isDraft: snapshot.isDraft,
+          environmentId: threadRef.environmentId,
+          state: status.state,
+          isDraft,
           ...(link.stack === null ? {} : { stack: link.stack }),
         }
       : null;
@@ -148,11 +166,17 @@ function LinkRowImpl({
     <div
       // Content on the panel's 16px lines: the 6px list inset plus 10px of row padding a side.
       className={cn(PULL_REQUEST_ROW_CLASS, "relative pr-2.5 hover:surface-ghost-hover")}
-      onPointerEnter={() => onIntent(link)}
+      onPointerEnter={() => {
+        preloadPullRequestDetailPanel();
+        onIntent(link);
+      }}
       onPointerLeave={(event) => {
         if (!event.currentTarget.contains(document.activeElement)) onIntent(null);
       }}
-      onFocus={() => onIntent(link)}
+      onFocus={() => {
+        preloadPullRequestDetailPanel();
+        onIntent(link);
+      }}
       onBlur={(event) => {
         if (!event.currentTarget.matches(":hover")) onIntent(null);
       }}
@@ -165,17 +189,17 @@ function LinkRowImpl({
       style={{ paddingLeft: `${0.625 + Math.min(depth, 3) * 1.25}rem` }}
     >
       {depth > 0 ? <span aria-hidden className="-ml-2 h-6 w-px shrink-0 bg-border" /> : null}
-      {snapshot === null ? (
+      {status === null ? (
         <PullRequestGlyph.pullRequest
-          aria-label={gt("Waiting for host state")}
+          aria-label={gt`Waiting for host state`}
           className="size-4 shrink-0 text-muted-foreground"
         />
       ) : (
         <PullRequestRowGlyph
-          state={snapshot.state}
-          isDraft={snapshot.isDraft}
-          mergeability={snapshot.mergeability}
-          baseBranch={snapshot.baseBranch}
+          state={status.state}
+          isDraft={isDraft}
+          mergeability={status.mergeability ?? snapshot?.mergeability}
+          baseBranch={status.baseBranch}
         />
       )}
       <a
@@ -183,19 +207,19 @@ function LinkRowImpl({
         onClick={(event) => openPrLink(event, link.url, threadRef)}
         // Outside drops use the URL; the composer uses this context-chip payload.
         onDragStart={
-          snapshot === null
+          status === null
             ? undefined
             : (event) =>
                 event.dataTransfer.setData(
                   COMPOSER_PULL_REQUEST_DRAG_TYPE,
                   encodePullRequestDragPayload({
                     number: link.number,
-                    title: snapshot.title,
+                    title: status.title,
                     url: link.url,
-                    headBranch: snapshot.headBranch,
-                    baseBranch: snapshot.baseBranch,
-                    state: snapshot.state,
-                    isDraft: snapshot.isDraft,
+                    headBranch: status.headBranch,
+                    baseBranch: status.baseBranch,
+                    state: status.state,
+                    isDraft,
                   }),
                 )
         }
@@ -224,7 +248,7 @@ function LinkRowImpl({
               #{link.number}
             </SharedTooltipTrigger>
           }
-          title={snapshot?.title ?? link.repository}
+          title={status?.title ?? link.repository}
           signals={
             open ? (
               <>
@@ -240,34 +264,29 @@ function LinkRowImpl({
                       </>
                     }
                   >
-                    <EyeIcon role="img" aria-label={gt("Watching")} className="size-3.5" />
+                    <EyeIcon role="img" aria-label={gt`Watching`} className="size-3.5" />
                   </SharedTooltipTrigger>
                 ) : null}
-                {snapshot?.checksState ? <ChecksGlyph state={snapshot.checksState} /> : null}
-                {snapshot?.reviewDecision ? (
-                  <PullRequestReviewDecisionGlyph decision={snapshot.reviewDecision} />
+                {checksState ? <ChecksGlyph state={checksState} /> : null}
+                {reviewDecision ? (
+                  <PullRequestReviewDecisionGlyph decision={reviewDecision} />
                 ) : null}
               </>
             ) : null
           }
           status={
-            projectId === null ? (
+            reference === null ? (
               <PullRequestDiffStat
-                additions={snapshot?.additions ?? 0}
-                deletions={snapshot?.deletions ?? 0}
+                additions={additions}
+                deletions={deletions}
                 className="font-mono"
               />
             ) : (
               <PullRequestChangeBreakdownStat
                 environmentId={threadRef.environmentId}
-                reference={{
-                  projectId,
-                  host: link.host,
-                  repository: link.repository,
-                  number: link.number,
-                }}
-                additions={snapshot?.additions ?? 0}
-                deletions={snapshot?.deletions ?? 0}
+                reference={reference}
+                additions={additions}
+                deletions={deletions}
                 className="font-mono"
               />
             )
@@ -281,33 +300,31 @@ function LinkRowImpl({
                   }
                   label={
                     stack.kind === "native"
-                      ? gt("{host} stack of {size}: merging a layer lands the ones below it.", {
-                          host: sourceControlClients.hostLabelForChangeRequestUrl(link.url),
-                          size: stack.size,
-                        })
-                      : gt(
-                          "{size} {terms, select, mr {merge requests} cr {change requests} other {pull requests}} chained by base branch.",
+                      ? gt`${{ host: sourceControlClients.hostLabelForChangeRequestUrl(link.url) }} stack of ${{ size: stack.size }}: merging a layer lands the ones below it.`
+                      : gt`${{ size: stack.size }} ${select(
+                          { terms: changeRequestTermKind(linkHost.changeRequest) },
                           {
-                            size: stack.size,
-                            terms: changeRequestTermKind(linkHost.changeRequest),
+                            mr: "merge requests",
+                            cr: "change requests",
+                            other: "pull requests",
                           },
-                        )
+                        )} chained by base branch.`
                   }
                 >
                   <PullRequestGlyph.stack aria-hidden className="size-3" />
                   {stack.size}
                 </SharedTooltipTrigger>
               ) : null}
-              {snapshot?.author ? (
+              {author ? (
                 <PullRequestRowAuthor
-                  actor={snapshot.author}
+                  actor={author}
                   className="shrink-0"
                   labelClassName="max-w-28"
                 />
               ) : null}
-              {snapshot !== null ? (
+              {status !== null ? (
                 <>
-                  <PullRequestRowBranches head={snapshot.headBranch} base={snapshot.baseBranch} />
+                  <PullRequestRowBranches head={status.headBranch} base={status.baseBranch} />
                 </>
               ) : (
                 <span className="truncate font-mono">
@@ -316,7 +333,7 @@ function LinkRowImpl({
               )}
             </>
           }
-          updatedAt={snapshot?.updatedAt}
+          updatedAt={updatedAt}
         />
       </a>
       {actionEntry !== null ? (
@@ -352,7 +369,7 @@ function LinkRowImpl({
               <Button
                 variant="ghost"
                 size="icon-micro"
-                aria-label={gt("Actions for #{number}", { number: link.number })}
+                aria-label={gt`Actions for #${{ number: link.number }}`}
                 className="relative"
               >
                 <MoreHorizontalIcon className="size-3.5" />
@@ -384,12 +401,12 @@ function LinkRowImpl({
             {onSetWatching !== null && open && (watching || canStartWatch) ? (
               <MenuItem onClick={() => onSetWatching(link, !watching)}>
                 {watching ? <EyeOffIcon className="size-3.5" /> : <EyeIcon className="size-3.5" />}
-                {watching ? gt("Stop watching") : gt("Watch for changes")}
+                {watching ? gt`Stop watching` : gt`Watch for changes`}
               </MenuItem>
             ) : null}
             <MenuItem onClick={() => onUnlink(link)}>
               <PullRequestGlyph.unlink className="size-3.5" />
-              {link.source === "stack" ? gt("Dismiss from thread") : gt("Unlink from thread")}
+              {link.source === "stack" ? gt`Dismiss from thread` : gt`Unlink from thread`}
             </MenuItem>
           </MenuPopup>
         </Menu>
@@ -418,30 +435,38 @@ export function ThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   if (configs.get(threadRef.environmentId) === undefined) {
     return (
       <PullRequestsUnavailableState
-        title={gt("Linked items unavailable")}
-        error={gt("The thread's environment is not available.")}
+        title={gt`Linked items unavailable`}
+        error={gt`The thread's environment is not available.`}
       />
     );
   }
   return <EnabledThreadPullRequestsPanel threadRef={threadRef} />;
 }
 
+const linkedOpenCountAtom = Atom.family((key: string) => {
+  const [environmentId, entries] = JSON.parse(key) as [
+    EnvironmentId,
+    ReadonlyArray<readonly [PullRequestRef | null, PullRequestSummary["state"]]>,
+  ];
+  return Atom.make(
+    (get) =>
+      entries.filter(
+        ([reference, fallback]) =>
+          (get(sharedPullRequestSummaryAtom(environmentId, reference, true))?.state ?? fallback) ===
+          "open",
+      ).length,
+  );
+});
+
 function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThreadRef }) {
   const gt = useGT();
   const thread = useThreadShell(threadRef);
   const issues = thread?.issues ?? [];
   const projects = useProjects();
-  const environmentProjects = projects
-    .filter((project) => project.environmentId === threadRef.environmentId)
-    .toSorted((left, right) =>
-      left.id === thread?.projectId ? -1 : right.id === thread?.projectId ? 1 : 0,
-    );
   // Derive lines before later hooks to preserve compiler caching and avoid LegendList renders.
-  const links = visibleThreadPullRequests(thread?.pullRequests ?? []);
-  const lines = pullRequestListLines(resolveThreadPullRequestChains(links));
-  const openCount = links.filter(
-    (link) => link.snapshot === null || link.snapshot.state === "open",
-  ).length;
+  const rawLinks = thread?.pullRequests ?? [];
+  const links = visibleThreadPullRequests(rawLinks);
+  const lines = pullRequestListLines(resolveThreadPullRequestChains(rawLinks));
   const lastSynced = latestSyncedAt(links);
   const linkCount = links.length;
   const modifiers = useShortcutModifierState(true);
@@ -451,6 +476,27 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   const unlink = useAtomCommand(threadEnvironment.unlinkPullRequest, { reportFailure: true });
   const watch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: true });
   const capabilities = useServerConfigs().get(threadRef.environmentId)?.environment.capabilities;
+  const references = new Map(
+    links.map((link) => [
+      link,
+      capabilities === undefined
+        ? null
+        : linkedThreadPullRequestReference(
+            projects,
+            threadRef.environmentId,
+            thread?.projectId ?? null,
+            link,
+          ),
+    ]),
+  );
+  const openCount = useAtomValue(
+    linkedOpenCountAtom(
+      JSON.stringify([
+        threadRef.environmentId,
+        links.map((link) => [references.get(link) ?? null, link.snapshot?.state ?? "open"]),
+      ]),
+    ),
+  );
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const opensInApp = useClientSettings((settings) => settings.pullRequestLinksOpenInApp);
   const { prefetch, reads: intentReads } = usePullRequestIntentPrefetch((target) =>
@@ -467,6 +513,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
         : pullRequestLinkPanelTarget({
             url: link.url,
             environmentId: threadRef.environmentId,
+            projectId: thread?.projectId,
             primaryEnvironmentId,
             lendHostProject: true,
           });
@@ -511,8 +558,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   // Legend rows update only for data/extraData changes; include all external inputs.
   const rowInputs = {
     speedMode,
-    environmentProjects,
-    capabilities,
+    references,
     supportsWatch,
     thread,
     opensInApp,
@@ -559,7 +605,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
           ListHeaderComponent={
             issues.length > 0 ? (
               <>
-                <section aria-label={gt("Linked issues")} className="flex flex-col">
+                <section aria-label={gt`Linked issues`} className="flex flex-col">
                   <h2 className="px-2.5 pt-1 pb-1 text-meta text-muted-foreground">
                     <T>Issues</T>
                   </h2>
@@ -582,13 +628,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
             <LinkRow
               line={line}
               threadRef={threadRef}
-              projectId={
-                capabilities !== undefined
-                  ? (findProjectForChangeRequest(environmentProjects, line.link)?.id ??
-                    thread?.projectId ??
-                    null)
-                  : null
-              }
+              reference={references.get(line.link) ?? null}
               speedMode={speedMode}
               onUnlink={handleUnlink}
               onSetWatching={supportsWatch ? handleSetWatching : null}
@@ -606,14 +646,22 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
               {linkCount > 0 ? (
                 <>
                   <span>
-                    {gt("{count, plural, one {{count} linked} other {{count} linked}}", {
-                      count: linkCount,
-                    })}
+                    {gt`${plural(
+                      { count: linkCount },
+                      {
+                        one: part`${{ count: linkCount }} linked`,
+                        other: part`${{ count: linkCount }} linked`,
+                      },
+                    )}`}
                   </span>
                   <span>
-                    {gt("{count, plural, one {{count} open} other {{count} open}}", {
-                      count: openCount,
-                    })}
+                    {gt`${plural(
+                      { count: openCount },
+                      {
+                        one: part`${{ count: openCount }} open`,
+                        other: part`${{ count: openCount }} open`,
+                      },
+                    )}`}
                   </span>
                 </>
               ) : null}
@@ -632,9 +680,13 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
               <span className="flex flex-col gap-0.5">
                 {linkCount > 0 ? (
                   <span>
-                    {gt("{count, plural, one {{count} open} other {{count} open}}", {
-                      count: openCount,
-                    })}
+                    {gt`${plural(
+                      { count: openCount },
+                      {
+                        one: part`${{ count: openCount }} open`,
+                        other: part`${{ count: openCount }} open`,
+                      },
+                    )}`}
                   </span>
                 ) : null}
                 {lastSynced ? (

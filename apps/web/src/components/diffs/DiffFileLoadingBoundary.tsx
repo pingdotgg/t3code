@@ -28,7 +28,7 @@ export function DiffFileLoadingBoundary({ load, count }: { load: () => void; cou
     <div
       ref={observe}
       role="status"
-      aria-label={gt("Loading diff…")}
+      aria-label={gt`Loading diff…`}
       // Out of view the pulse would keep the page drawing frames for as long as files remain.
       className={isNear ? undefined : "[&_[data-slot=skeleton]]:animate-none"}
     >

@@ -6,6 +6,7 @@ import {
   type EnvironmentId,
   type ProjectId,
   type ScopedThreadRef,
+  type ThreadHandoffProjectChoice,
   type TurnItemId,
 } from "@t3tools/contracts";
 import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
@@ -22,6 +23,7 @@ export function useHandoffProject(
   targetId: EnvironmentId | undefined,
   needsProject: boolean,
   disabled: boolean,
+  projectChoices?: ReadonlyArray<ThreadHandoffProjectChoice>,
   turnItemId?: TurnItemId,
 ) {
   const gt = useGT();
@@ -34,13 +36,21 @@ export function useHandoffProject(
   const mayClone = useEnvironmentScope(targetId ?? null, AuthSourceControlWriteScope);
   const mayCreate = useEnvironmentScope(targetId ?? null, AuthOrchestrationOperateScope);
   const [picked, setPicked] = useState<{ environmentId: EnvironmentId; projectId: ProjectId }>();
-  const candidates = needsProject
+  const synced = needsProject
     ? projects.filter((project) => project.environmentId === targetId)
     : [];
+  const candidates =
+    needsProject && projectChoices
+      ? [
+          ...projectChoices,
+          ...synced.filter((project) => !projectChoices.some(({ id }) => id === project.id)),
+        ]
+      : synced;
   const key = source?.repositoryIdentity?.canonicalKey;
-  const matches = key
-    ? candidates.filter((project) => project.repositoryIdentity?.canonicalKey === key)
-    : [];
+  const matches =
+    key && !projectChoices
+      ? synced.filter((project) => project.repositoryIdentity?.canonicalKey === key)
+      : [];
   const project =
     candidates.find(
       (candidate) => picked?.environmentId === targetId && picked?.projectId === candidate.id,
@@ -68,7 +78,7 @@ export function useHandoffProject(
         : undefined,
     picker:
       needsProject && candidates.length > 0 ? (
-        <SettingsSection title={gt("Choose a project")}>
+        <SettingsSection title={gt`Choose a project`}>
           {candidates.map((candidate, index) => (
             <ListChoiceRow
               key={candidate.id}

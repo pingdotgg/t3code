@@ -127,7 +127,7 @@ function ProjectIconPickerBody({
       </DialogHeader>
       <DialogPanel className="flex min-h-0 flex-col">
         <ToggleGroup
-          aria-label={gt("Icon type")}
+          aria-label={gt`Icon type`}
           variant="segmented"
           className="w-full *:flex-1"
           value={[mode]}
@@ -158,8 +158,8 @@ function ProjectIconPickerBody({
                 type="text"
                 role="searchbox"
                 value={query}
-                aria-label={gt("Search Lucide icons")}
-                placeholder={gt("Search all Lucide icons")}
+                aria-label={gt`Search Lucide icons`}
+                placeholder={gt`Search all Lucide icons`}
                 onChange={(event) => setQuery(event.currentTarget.value)}
                 onKeyDown={(event) => {
                   if (
@@ -258,8 +258,8 @@ function ProjectIconPickerBody({
               </div>
               <Input
                 value={customEmoji}
-                aria-label={gt("Custom emoji")}
-                placeholder={gt("Paste an emoji")}
+                aria-label={gt`Custom emoji`}
+                placeholder={gt`Paste an emoji`}
                 onChange={(event) => {
                   const value = event.currentTarget.value;
                   setCustomEmoji(value);
@@ -278,7 +278,7 @@ function ProjectIconPickerBody({
             <div
               className="grid auto-cols-fr grid-flow-col justify-items-center"
               role="group"
-              aria-label={gt("Icon color")}
+              aria-label={gt`Icon color`}
             >
               {PROJECT_ICON_COLORS.map((option) => (
                 <button

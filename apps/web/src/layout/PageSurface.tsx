@@ -67,7 +67,7 @@ function LayoutPageFailure({
           <Empty size="compact" role="alert">
             <CircleAlertIcon aria-hidden className="size-5.5 text-dim-foreground" />
             <EmptyHeader>
-              <EmptyTitle>{gt("Could not load this page")}</EmptyTitle>
+              <EmptyTitle>{gt`Could not load this page`}</EmptyTitle>
             </EmptyHeader>
             <div className="flex flex-wrap justify-center gap-2">
               <Button size="sm" variant="secondary" onClick={onRetry}>
@@ -117,7 +117,7 @@ export function LayoutPageBody({ content }: { content: LayoutPageContent }) {
                 variant="ghost"
                 onClick={() => void navigate({ href: layoutPageHref(content) })}
               >
-                {content.kind === "settings" ? gt("Open settings") : gt("Open usage")}
+                {content.kind === "settings" ? gt`Open settings` : gt`Open usage`}
               </Button>
             </div>
           )}

@@ -9,6 +9,7 @@ import {
   DesktopPreviewFindInPageInputSchema,
   DesktopPreviewNavigateInputSchema,
   DesktopPreviewRecordingArtifactSchema,
+  DesktopPreviewReadArtifactInputSchema,
   DesktopPreviewRecordingSaveInputSchema,
   DesktopPreviewRegisterWebviewInputSchema,
   DesktopPreviewScreenshotArtifactSchema,
@@ -546,6 +547,16 @@ const copyArtifactToClipboard = DesktopIpc.makeIpcMethod({
   }),
 });
 
+const readArtifact = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PREVIEW_READ_ARTIFACT_CHANNEL,
+  payload: DesktopPreviewReadArtifactInputSchema,
+  result: Schema.Uint8Array,
+  handler: Effect.fn("desktop.ipc.preview.readArtifact")(function* ({ artifactId, maxBytes }) {
+    const manager = yield* PreviewManager.PreviewManager;
+    return yield* manager.readArtifact(artifactId, maxBytes);
+  }),
+});
+
 const saveRecording = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PREVIEW_RECORDING_SAVE_CHANNEL,
   payload: DesktopPreviewRecordingSaveInputSchema,
@@ -595,6 +606,7 @@ export const methods = [
   captureScreenshot,
   revealArtifact,
   copyArtifactToClipboard,
+  readArtifact,
   openPictureInPicture,
   closePictureInPicture,
   startRecording,

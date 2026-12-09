@@ -18,12 +18,14 @@ import {
   UserPlusIcon,
   XIcon,
 } from "lucide-react";
-import { Branch, T, useGT, useMessages, Var } from "gt-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { Select, T, useGT, useMessages, Var, select, plural, part } from "gt-react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
 import { cn } from "~/lib/utils";
 import { useRelativeTimeState } from "~/hooks/useRelativeTimeState";
+
+import { holdScrollTop } from "./holdLinkedNodeInView";
 
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -143,10 +145,10 @@ function CommitChecksPill({ checks }: { checks: NonNullable<PullRequestCommit["c
       <span className="sr-only">
         {" "}
         {checks.state === "passing"
-          ? gt("checks passed")
+          ? gt`checks passed`
           : checks.state === "failing"
-            ? gt("checks, some failing")
-            : gt("checks, some still running")}
+            ? gt`checks, some failing`
+            : gt`checks, some still running`}
       </span>
     </Badge>
   );
@@ -181,11 +183,11 @@ function ReviewRailBody({
         aria-label={
           subject === "description"
             ? expanded
-              ? gt("Hide description")
-              : gt("Show description")
+              ? gt`Hide description`
+              : gt`Show description`
             : expanded
-              ? gt("Hide review text")
-              : gt("Show review text")
+              ? gt`Hide review text`
+              : gt`Show review text`
         }
         className="w-full min-w-0 gap-1 text-left"
       >
@@ -273,9 +275,9 @@ function RailEntry({
             </Var>{" "}
             <Verb>
               opened this{" "}
-              <Branch branch={term} mr="merge request" cr="change request">
+              <Select value={term} mr="merge request" cr="change request">
                 pull request
-              </Branch>
+              </Select>
             </Verb>
           </T>
         </RailRow>
@@ -288,10 +290,14 @@ function RailEntry({
           markerClassName="text-merged-foreground"
         >
           <span className="font-medium text-foreground">
-            {gt(
-              "{term, select, mr {Merge request} cr {Change request} other {Pull request}} merged",
+            {gt`${select(
               { term },
-            )}
+              {
+                mr: "Merge request",
+                cr: "Change request",
+                other: "Pull request",
+              },
+            )} merged`}
           </span>
         </RailRow>
       );
@@ -303,10 +309,14 @@ function RailEntry({
           markerClassName="text-error-foreground"
         >
           <span className="font-medium text-foreground">
-            {gt(
-              "{term, select, mr {Merge request} cr {Change request} other {Pull request}} closed",
+            {gt`${select(
               { term },
-            )}
+              {
+                mr: "Merge request",
+                cr: "Change request",
+                other: "Pull request",
+              },
+            )} closed`}
           </span>
         </RailRow>
       );
@@ -320,7 +330,7 @@ function RailEntry({
           </RailMarker>
           <button
             type="button"
-            aria-label={gt("View commit {sha}", { sha: commit.oid })}
+            aria-label={gt`View commit ${{ sha: commit.oid }}`}
             onClick={() => onOpenCommit(commit.oid)}
             className="group flex min-h-6 w-full min-w-0 cursor-pointer items-center gap-2 rounded-row text-left text-body outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
@@ -331,7 +341,7 @@ function RailEntry({
                 defaultOpen ? "whitespace-normal break-words" : "truncate",
               )}
             >
-              {commit.messageHeadline || gt("Untitled commit")}
+              {commit.messageHeadline || gt`Untitled commit`}
             </span>
             <code className="shrink-0 font-mono text-meta text-muted-foreground">
               {commit.oid.slice(0, 7)}
@@ -397,9 +407,7 @@ function RailEntry({
                 label={pullRequestReviewOutcomeStaleLabel(entry.outcome, resolve)}
               >
                 {verb}
-                {stale ? (
-                  <span className="sr-only">{gt(", before the latest commits")}</span>
-                ) : null}
+                {stale ? <span className="sr-only">{gt`, before the latest commits`}</span> : null}
               </SharedTooltipTrigger>
             </h2>
             {body && onAddToChat ? (
@@ -408,7 +416,7 @@ function RailEntry({
                   <Button
                     size="icon-xs"
                     variant="ghost-muted"
-                    aria-label={gt("Add to chat")}
+                    aria-label={gt`Add to chat`}
                     onClick={() => onAddToChat({ kind: "comment", comment: entry.comment })}
                   />
                 }
@@ -425,7 +433,7 @@ function RailEntry({
               <Button
                 size="icon-xs"
                 variant="ghost-muted"
-                aria-label={gt("Open review on host")}
+                aria-label={gt`Open review on host`}
                 onClick={(event) => onOpenHost(reviewUrl, event)}
               >
                 <ExternalLinkIcon className="size-3" />
@@ -462,9 +470,13 @@ function RailEntry({
                   </span>
                 </span>
                 <span className="shrink-0">
-                  {gt("{count, plural, one {{count} thread} other {{count} threads}}", {
-                    count: entry.threads.length,
-                  })}
+                  {gt`${plural(
+                    { count: entry.threads.length },
+                    {
+                      one: part`${{ count: entry.threads.length }} thread`,
+                      other: part`${{ count: entry.threads.length }} threads`,
+                    },
+                  )}`}
                 </span>
                 <span className="flex-1" />
                 {unresolved > 0 ? (
@@ -537,7 +549,7 @@ function NewSinceDivider({ lastSeen }: { lastSeen: number }) {
       : "";
   return (
     <li
-      aria-label={gt("New since you looked {time}", { time: relativeLabel })}
+      aria-label={gt`New since you looked ${{ time: relativeLabel }}`}
       className="relative z-10 flex items-center gap-2 pb-3.5"
     >
       <span aria-hidden className="h-px flex-1 bg-info/40" />
@@ -551,6 +563,11 @@ function NewSinceDivider({ lastSeen }: { lastSeen: number }) {
     </li>
   );
 }
+
+// Session-only: switching threads unmounts the panel, and the Timeline comes back where it was left.
+const timelineScrollTopByScopeKey = new Map<string, number>();
+// Opened and closed review bodies, by row key: their height decides where a scroll position lands.
+const timelineDisclosureByScopeKey = new Map<string, Map<string, boolean>>();
 
 export function PullRequestTimelineTab({
   scrollerRef,
@@ -575,11 +592,20 @@ export function PullRequestTimelineTab({
 }) {
   const entries = buildPullRequestRail(detail);
   const defaultOpen = entries.length <= 3;
+  // Each order has its own position: the same offset would land on other events.
+  const viewKey = `${environmentId}:${detail.url}:${order}`;
+  const disclosureKey = `${environmentId}:${detail.url}`;
   const [choices, setChoices] = useState<{
-    url: string;
+    key: string;
     rows: Record<string, boolean>;
-  }>({ url: detail.url, rows: {} });
-  const rows = choices.url === detail.url ? choices.rows : {};
+  }>(() => ({
+    key: disclosureKey,
+    rows: Object.fromEntries(timelineDisclosureByScopeKey.get(disclosureKey) ?? []),
+  }));
+  const rows =
+    choices.key === disclosureKey
+      ? choices.rows
+      : Object.fromEntries(timelineDisclosureByScopeKey.get(disclosureKey) ?? []);
   const ordered = order === "newest" ? entries : entries.toReversed();
   const newestCommitAt = newestPullRequestCommitAt(detail.commits);
   const lastSeen = useTimelineLastSeen(detail.url);
@@ -592,6 +618,22 @@ export function PullRequestTimelineTab({
       : order === "newest"
         ? ordered.findIndex((entry) => !isNew(entry))
         : ordered.findIndex(isNew);
+  const listRef = useRef<LegendListRef | null>(null);
+  const stopHolding = useRef<(() => void) | null>(null);
+  const restoringScroll = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- puts a remounted Timeline back at the scroll position it left, before paint
+  useLayoutEffect(() => {
+    const scroller = listRef.current?.getScrollableNode();
+    const scrollTop = timelineScrollTopByScopeKey.get(viewKey) ?? 0;
+    if (!scroller || scrollTop === 0) return;
+    restoringScroll.current = true;
+    stopHolding.current = holdScrollTop(scroller, scrollTop, () => {
+      restoringScroll.current = false;
+    });
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- restores once per mount
+  }, []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the hold observes DOM outside React and must end with the tab
+  useEffect(() => () => stopHolding.current?.(), []);
   const openLink = useOpenLink(threadRef);
   const openOnHost: OpenOnHost = (url, event) => {
     void openLink(url, { event }).catch(console.error);
@@ -599,7 +641,10 @@ export function PullRequestTimelineTab({
 
   return (
     <LegendList<PullRequestRailEntry>
-      ref={(list: LegendListRef | null) => scrollerRef?.(list?.getScrollableNode() ?? null)}
+      ref={(list: LegendListRef | null) => {
+        listRef.current = list;
+        scrollerRef?.(list?.getScrollableNode() ?? null);
+      }}
       data={ordered}
       extraData={{
         detail,
@@ -613,50 +658,61 @@ export function PullRequestTimelineTab({
         rows,
       }}
       keyExtractor={(entry) => `${entry.kind}:${entry.id}`}
-      renderItem={({ item: entry, index }) => (
-        <>
-          {index === dividerIndex && lastSeen !== null ? (
-            <div className="relative before:absolute before:inset-y-0 before:left-[11.5px] before:w-px before:bg-border">
-              <NewSinceDivider lastSeen={lastSeen} />
+      renderItem={({ item: entry, index }) => {
+        const key = `${entry.kind}:${entry.id}`;
+        return (
+          <>
+            {index === dividerIndex && lastSeen !== null ? (
+              <div className="relative before:absolute before:inset-y-0 before:left-[11.5px] before:w-px before:bg-border">
+                <NewSinceDivider lastSeen={lastSeen} />
+              </div>
+            ) : null}
+            <div
+              className={cn(
+                "relative before:absolute before:left-[11.5px] before:w-px before:bg-border",
+                index === 0 ? "before:top-2" : "before:top-0",
+                index === ordered.length - 1
+                  ? index === 0
+                    ? "before:h-1"
+                    : "before:h-3"
+                  : "before:bottom-0",
+              )}
+            >
+              <RailEntry
+                entry={entry}
+                detail={detail}
+                environmentId={environmentId}
+                threadRef={threadRef}
+                newestCommitAt={newestCommitAt}
+                onOpenCommit={onOpenCommit}
+                onOpenCode={onOpenCode}
+                onOpenHost={openOnHost}
+                onAddToChat={onAddToChat}
+                defaultOpen={defaultOpen}
+                open={rows[key]}
+                onOpenChange={(open) => {
+                  const saved =
+                    timelineDisclosureByScopeKey.get(disclosureKey) ?? new Map<string, boolean>();
+                  timelineDisclosureByScopeKey.set(disclosureKey, saved.set(key, open));
+                  setChoices((current) => ({
+                    key: disclosureKey,
+                    rows: {
+                      ...(current.key === disclosureKey ? current.rows : Object.fromEntries(saved)),
+                      [key]: open,
+                    },
+                  }));
+                }}
+              />
             </div>
-          ) : null}
-          <div
-            className={cn(
-              "relative before:absolute before:left-[11.5px] before:w-px before:bg-border",
-              index === 0 ? "before:top-2" : "before:top-0",
-              index === ordered.length - 1
-                ? index === 0
-                  ? "before:h-1"
-                  : "before:h-3"
-                : "before:bottom-0",
-            )}
-          >
-            <RailEntry
-              entry={entry}
-              detail={detail}
-              environmentId={environmentId}
-              threadRef={threadRef}
-              newestCommitAt={newestCommitAt}
-              onOpenCommit={onOpenCommit}
-              onOpenCode={onOpenCode}
-              onOpenHost={openOnHost}
-              onAddToChat={onAddToChat}
-              defaultOpen={defaultOpen}
-              open={rows[`${entry.kind}:${entry.id}`]}
-              onOpenChange={(open) =>
-                setChoices((current) => ({
-                  url: detail.url,
-                  rows: {
-                    ...(current.url === detail.url ? current.rows : {}),
-                    [`${entry.kind}:${entry.id}`]: open,
-                  },
-                }))
-              }
-            />
-          </div>
-        </>
-      )}
+          </>
+        );
+      }}
       estimatedItemSize={140}
+      onScroll={(event) => {
+        if (!restoringScroll.current) {
+          timelineScrollTopByScopeKey.set(viewKey, event.nativeEvent.contentOffset.y);
+        }
+      }}
       tabIndex={-1}
       data-workspace-focus-default
       className="h-full px-4 outline-none"

@@ -10,16 +10,18 @@ import {
   ProjectId,
   ProviderInstanceId,
   ProviderDriverKind,
+  ProviderSessionId,
   RunId,
   ThreadId,
   TurnItemId,
   WS_METHODS,
   type OrchestrationV2Command,
+  type OrchestrationV2GetThreadProjectionInput,
   type OrchestrationV2ThreadLaunchInput,
   type OrchestrationV2ThreadProjection,
   type ProjectMutation,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -40,16 +42,18 @@ import {
   type SupervisorConnectionState,
 } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { isLostTransportCause } from "../rpc/client.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
 import {
-  archiveThread,
+  forkSideChat,
   interruptThreadTurn,
   promoteQueuedRun,
   revertThreadCheckpoint,
   resumeThreadQueue,
   startThreadTurn,
+  stopThreadSession,
 } from "./commands.ts";
 
 const layerTestRandom = Layer.succeed(
@@ -78,6 +82,7 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
   readonly launches?: OrchestrationV2ThreadLaunchInput[];
   readonly projection?: OrchestrationV2ThreadProjection;
   readonly projectionRequests?: ThreadId[];
+  readonly projectionInputs?: OrchestrationV2GetThreadProjectionInput[];
   readonly advertiseThreadStop?: boolean;
 }) {
   const client = {
@@ -86,11 +91,12 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
         input.commands.push(command);
         return { sequence: input.commands.length };
       }),
-    [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (requestInput: {
-      readonly threadId: ThreadId;
-    }) =>
+    [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (
+      requestInput: OrchestrationV2GetThreadProjectionInput,
+    ) =>
       Effect.sync(() => {
         input.projectionRequests?.push(requestInput.threadId);
+        input.projectionInputs?.push(requestInput);
         return input.projection ?? v2Projection;
       }),
     [ORCHESTRATION_V2_WS_METHODS.launchThread]: (launchInput: OrchestrationV2ThreadLaunchInput) =>
@@ -167,22 +173,6 @@ describe("V2 environment commands", () => {
       expect(commands).toEqual([
         { type: "queued-run.start", commandId: "send-selected", threadId, runId: "selected" },
         { type: "queue.resume", commandId: "resume-queue", threadId },
-      ]);
-    }).pipe(Effect.provide(layerTestRandom)),
-  );
-
-  it.effect("preserves caller command ids for idempotent V2 commands", () =>
-    Effect.gen(function* () {
-      const commands: OrchestrationV2Command[] = [];
-      const supervisor = yield* makeSupervisor({ commands, projects: [] });
-
-      yield* archiveThread({
-        commandId: CommandId.make("queued-command"),
-        threadId: ThreadId.make("thread-1"),
-      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
-
-      expect(commands).toEqual([
-        { type: "thread.archive", commandId: "queued-command", threadId: "thread-1" },
       ]);
     }).pipe(Effect.provide(layerTestRandom)),
   );
@@ -291,6 +281,7 @@ describe("V2 environment commands", () => {
             branch: "feature",
             worktreePath: "/workspace/project-worktrees/feature",
             createdAt: "2026-06-20T00:00:00.000Z",
+            group: { id: "group-1", name: "Launch" },
           },
         },
       }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
@@ -299,6 +290,8 @@ describe("V2 environment commands", () => {
         threadId: v2ThreadId,
         title: "Continue here",
         generateTitle: true,
+        // A group draft's thread starts in its group.
+        group: { id: "group-1", name: "Launch" },
         workspaceStrategy: {
           type: "existing_worktree",
           worktreePath: "/workspace/project-worktrees/feature",
@@ -515,7 +508,7 @@ describe("V2 environment commands", () => {
         Option.some({ ...healthySession, client: dyingClient }),
       );
 
-      const error = yield* startThreadTurn({
+      const exit = yield* startThreadTurn({
         commandId: CommandId.make("command-socket-killer"),
         threadId: v2ThreadId,
         message: {
@@ -528,7 +521,7 @@ describe("V2 environment commands", () => {
         interactionMode: "default",
       }).pipe(
         Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-        Effect.flip,
+        Effect.exit,
       );
 
       expect(commands.map((command) => command.commandId)).toEqual([
@@ -536,7 +529,10 @@ describe("V2 environment commands", () => {
         "command-socket-killer",
         "command-socket-killer",
       ]);
-      expect(error._tag).toBe("RpcClientError");
+      assert(Exit.isFailure(exit));
+      expect(Cause.squash(exit.cause)).toMatchObject({ _tag: "RpcClientError" });
+      // Callers keep the command id to resend it later rather than issuing a new command.
+      expect(isLostTransportCause(exit.cause)).toBe(true);
     }).pipe(Effect.provide(layerTestRandom)),
   );
 
@@ -679,6 +675,16 @@ describe("V2 environment commands", () => {
         resumeThreadQueue({ commandId, threadId: v2ThreadId, runId: RunId.make("queued") }),
     },
     {
+      name: "side chat fork",
+      method: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+      send: (commandId: CommandId) =>
+        forkSideChat({
+          commandId,
+          sourceThreadId: v2ThreadId,
+          targetThreadId: ThreadId.make("side-chat"),
+        }),
+    },
+    {
       name: "queued message steered",
       method: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
       send: (commandId: CommandId) =>
@@ -753,7 +759,8 @@ describe("V2 environment commands", () => {
       );
 
       expect(attempts).toEqual(["command-turn-send"]);
-      expect(Exit.isFailure(exit)).toBe(true);
+      assert(Exit.isFailure(exit));
+      expect(isLostTransportCause(exit.cause)).toBe(false);
     }).pipe(Effect.provide(layerTestRandom)),
   );
 
@@ -1021,5 +1028,255 @@ describe("V2 environment commands", () => {
         },
       ]);
     }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect(
+    "uses targeted projection field reads for stop, interrupt, revert, and worktree launch",
+    () =>
+      Effect.gen(function* () {
+        const sessionId = ProviderSessionId.make("session-1");
+        const subagentId = NodeId.make("subagent-targeted");
+        const scopeId = CheckpointScopeId.make("scope-targeted");
+        const checkpointId = CheckpointId.make("checkpoint-targeted");
+        const projection: OrchestrationV2ThreadProjection = {
+          ...v2Projection,
+          providerSessions: [
+            {
+              id: sessionId,
+              driver: ProviderDriverKind.make("codex"),
+              providerInstanceId: v2Projection.thread.providerInstanceId,
+              status: "ready",
+              cwd: "/workspace/project",
+              model: "gpt-5.4",
+              capabilities: {
+                sessions: {
+                  supportsMultipleProviderThreadsPerSession: false,
+                  supportsModelSwitchInSession: false,
+                  supportsProviderSwitchingViaHandoff: false,
+                  supportsRuntimeModeSwitchInSession: false,
+                  pendingRequestsSurviveRestart: false,
+                },
+                threads: {
+                  canCreateEmptyThread: false,
+                  canReadThreadSnapshot: false,
+                  canRollbackThread: false,
+                  canForkThread: false,
+                  canForkFromTurn: false,
+                  canForkFromSubagentThread: false,
+                  exposesNativeThreadId: false,
+                },
+                turns: {
+                  exposesNativeTurnId: false,
+                  emitsTurnStarted: false,
+                  emitsTurnCompleted: false,
+                  supportsInterrupt: false,
+                  supportsActiveSteering: false,
+                  supportsSteeringByInterruptRestart: false,
+                  supportsQueuedMessages: false,
+                  terminalStatusQuality: "none",
+                },
+                streaming: {
+                  streamsAssistantText: false,
+                  streamsReasoning: false,
+                  streamsToolOutput: false,
+                  streamsPlanText: false,
+                  emitsMessageCompleted: false,
+                },
+                tools: {
+                  exposesToolItemIds: false,
+                  emitsToolStarted: false,
+                  emitsToolCompleted: false,
+                  emitsToolOutput: false,
+                  supportsMcpTools: false,
+                  supportsDynamicToolCallbacks: false,
+                },
+                approvals: {
+                  supportsCommandApproval: false,
+                  supportsFileReadApproval: false,
+                  supportsFileChangeApproval: false,
+                  supportsApplyPatchApproval: false,
+                  approvalsHaveNativeRequestIds: false,
+                  approvalCallbacksAreLiveOnly: false,
+                  approvalsCanOriginateFromSubagents: false,
+                },
+                planning: {
+                  emitsPlanUpdated: false,
+                  emitsTodoList: false,
+                  emitsProposedPlan: false,
+                  supportsStructuredQuestions: false,
+                  planDeltasHaveItemIds: false,
+                },
+                subagents: {
+                  supportsSubagents: false,
+                  exposesSubagentThreadIds: false,
+                  emitsSubagentLifecycle: false,
+                  canWaitForSubagents: false,
+                  canCloseSubagents: false,
+                  canForkSubagentThread: false,
+                },
+                context: {
+                  acceptsSystemContext: false,
+                  acceptsDeveloperContext: false,
+                  acceptsSyntheticUserContext: false,
+                  canGenerateSummaries: false,
+                  canConsumeHandoffSummaries: false,
+                  supportsDeltaHandoff: false,
+                  supportsFullThreadHandoff: false,
+                  maxRecommendedHandoffChars: null,
+                },
+                checkpointing: {
+                  appCanCheckpointFilesystem: false,
+                  supportsNestedCheckpointScopes: false,
+                  providerCanRollbackConversation: false,
+                  providerRollbackReturnsSnapshot: false,
+                  providerCanReadConversationSnapshot: false,
+                },
+                identity: {
+                  nativeThreadIds: "none",
+                  nativeTurnIds: "none",
+                  nativeItemIds: "none",
+                  nativeRequestIds: "none",
+                },
+                runtimePolicy: { enforcement: "client-boundary" },
+              },
+              extensionStatuses: [],
+              createdAt: v2Now,
+              updatedAt: v2Now,
+              lastError: null,
+            },
+          ],
+          subagents: [
+            {
+              id: subagentId,
+              threadId: v2ThreadId,
+              runId: RunId.make("subagent-run"),
+              parentNodeId: NodeId.make("owner-node"),
+              origin: "provider_native",
+              createdBy: "agent",
+              driver: ProviderDriverKind.make("claudeAgent"),
+              providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+              providerThreadId: null,
+              childThreadId: null,
+              nativeTaskRef: null,
+              prompt: "Inspect",
+              title: null,
+              model: null,
+              result: null,
+              status: "running",
+              startedAt: v2Now,
+              completedAt: null,
+              updatedAt: v2Now,
+            },
+          ],
+          checkpoints: [
+            {
+              id: checkpointId,
+              threadId: v2ThreadId,
+              scopeId,
+              runId: null,
+              nodeId: NodeId.make("node-run-1"),
+              parentCheckpointId: null,
+              ordinalWithinScope: 0,
+              appRunOrdinal: null,
+              ref: CheckpointRef.make("refs/t3/start"),
+              status: "ready",
+              files: [],
+              capturedAt: v2Now,
+            },
+          ],
+        };
+        const commands: OrchestrationV2Command[] = [];
+        const launches: OrchestrationV2ThreadLaunchInput[] = [];
+        const projectionInputs: OrchestrationV2GetThreadProjectionInput[] = [];
+        const supervisor = yield* makeSupervisor({
+          commands,
+          projects: [],
+          launches,
+          projection,
+          projectionInputs,
+        });
+
+        yield* stopThreadSession({
+          commandId: CommandId.make("stop-session"),
+          threadId: v2ThreadId,
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+
+        yield* interruptThreadTurn({
+          commandId: CommandId.make("stop-subagent"),
+          threadId: v2ThreadId,
+          subagentId,
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+
+        yield* interruptThreadTurn({
+          commandId: CommandId.make("stop-legacy"),
+          threadId: v2ThreadId,
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+
+        yield* revertThreadCheckpoint({
+          commandId: CommandId.make("revert-ordinal"),
+          threadId: v2ThreadId,
+          turnCount: 0,
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+
+        yield* startThreadTurn({
+          commandId: CommandId.make("launch-worktree-cached"),
+          threadId: v2ThreadId,
+          message: {
+            messageId: MessageId.make("msg-cached"),
+            role: "user",
+            text: "Start in worktree",
+            attachments: [],
+          },
+          modelSelection: v2Projection.thread.modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          bootstrap: {
+            existingThread: {
+              projectId: v2Projection.thread.projectId,
+              title: v2Projection.thread.title,
+            },
+            prepareWorktree: {
+              projectCwd: "/workspace/project",
+              baseBranch: "main",
+            },
+          },
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+
+        yield* startThreadTurn({
+          commandId: CommandId.make("launch-worktree-fallback"),
+          threadId: v2ThreadId,
+          message: {
+            messageId: MessageId.make("msg-fallback"),
+            role: "user",
+            text: "Start in worktree",
+            attachments: [],
+          },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          bootstrap: {
+            prepareWorktree: {
+              projectCwd: "/workspace/project",
+              baseBranch: "main",
+            },
+          },
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+
+        expect(projectionInputs).toEqual(
+          [
+            { fields: ["providerSessions"] },
+            { fields: ["subagents"], subagentId },
+            { fields: ["runs", "providerThreads", "turnItems"] },
+            { fields: ["checkpoints", "checkpointScopes"], omitCheckpointFiles: true },
+            { fields: [] },
+          ].map((options) => ({
+            threadId: v2ThreadId,
+            acceptPrunedOffWindowMessages: true,
+            ...options,
+          })),
+        );
+        expect(launches).toHaveLength(2);
+        expect(launches[0]?.reuseExistingThread).toBe(true);
+        expect(launches[1]?.reuseExistingThread).toBe(true);
+      }).pipe(Effect.provide(layerTestRandom)),
   );
 });

@@ -70,7 +70,7 @@ export function SettingsTabNotch({
             {children}
           </div>
           {tabId !== null ? (
-            <LayoutTabCloseButton tabId={tabId} title={title ?? gt("Settings")} />
+            <LayoutTabCloseButton tabId={tabId} title={title ?? gt`Settings`} />
           ) : null}
         </span>
         {siblingTabs.after.map((tab) => (
@@ -91,11 +91,14 @@ export function SettingsTabNotch({
 export function SettingsPaneHeader({
   trailingEdge: trailingEdgeOverride,
   transparent = false,
+  navLabel,
   className,
   children,
 }: {
   trailingEdge?: boolean | undefined;
   transparent?: boolean;
+  /** Names the row a navigation landmark, as main's page breadcrumbs were. */
+  navLabel?: string | undefined;
   className?: string;
   children: ReactNode;
 }) {
@@ -111,7 +114,13 @@ export function SettingsPaneHeader({
       data-pane-header=""
       data-floating-pane-header={transparent ? undefined : ""}
     >
-      <div className="flex w-full min-w-0 items-center gap-3 self-stretch">{children}</div>
+      {navLabel ? (
+        <nav aria-label={navLabel} className="flex w-full min-w-0 items-center gap-3 self-stretch">
+          {children}
+        </nav>
+      ) : (
+        <div className="flex w-full min-w-0 items-center gap-3 self-stretch">{children}</div>
+      )}
     </WorkspacePageHeader>
   );
 }

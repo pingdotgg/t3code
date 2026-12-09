@@ -61,15 +61,13 @@ export function UsageProviderSettings({
           <div className="py-8">
             <SettingsEmptyState
               icon={<GaugeIcon />}
-              title={gt("No usage sources configured.")}
-              description={gt(
-                "Add a CLIProxyAPI hub or HTTP quota source to show extra quota next to your providers.",
-              )}
+              title={gt`No usage sources configured.`}
+              description={gt`Add a CLIProxyAPI hub or HTTP quota source to show extra quota next to your providers.`}
             />
           </div>
         ) : (
           entries.map(([id, source]) => {
-            const kindLabel = source.kind === "http" ? gt("HTTP quota source") : CLI_PROXY_NAME;
+            const kindLabel = source.kind === "http" ? gt`HTTP quota source` : CLI_PROXY_NAME;
             const label = source.label?.trim() || source.url;
             return (
               <SettingsRow
@@ -84,7 +82,7 @@ export function UsageProviderSettings({
                   </Tooltip>
                 }
                 description={
-                  source.enabled ? kindLabel : gt("Disabled", { $context: "provider status" })
+                  source.enabled ? kindLabel : gt({ context: "provider status" })`Disabled`
                 }
                 control={
                   !readOnly ? (

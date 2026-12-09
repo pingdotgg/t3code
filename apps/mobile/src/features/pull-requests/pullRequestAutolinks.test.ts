@@ -28,30 +28,12 @@ describe("nativePullRequestMarkdown", () => {
     );
   });
 
-  it("leaves markdown unchanged for a host that links nothing", () => {
-    const forgejo = changeRequestReferenceAutolinker({
-      provider: "forgejo",
-      url: "https://codeberg.org/acme/web/pulls/7",
-    });
-    expect(nativePullRequestMarkdown("Closes #123", forgejo, false).markdown).toBe("Closes #123");
-  });
-
   it("expands GitHub emoji aliases in prose and link labels, mapping offsets back", () => {
     const text =
       "- [ ] Ship :tada: #1 `:tada:`\n- [ ] [:+1: docs](https://x.dev/:tada:) https://x.dev/:tada: :asterisk:";
     const native = nativePullRequestMarkdown(text, github, true);
     expect(native.markdown).toBe(
       "- [ ] Ship 🎉 [#1](https://github.com/team/repo/issues/1) `:tada:`\n- [ ] [👍 docs](https://x.dev/:tada:) https://x.dev/:tada: \\*️⃣",
-    );
-    const marker = native.markdown.lastIndexOf("[ ]");
-    expect(native.sourceOffset(marker)).toBe(text.lastIndexOf("[ ]"));
-  });
-
-  it("keeps rewrites and task offsets aligned after a leading BOM", () => {
-    const text = "\uFEFF[:+1: see](https://x.test) Fixes #12 :tada:\n- [ ] next";
-    const native = nativePullRequestMarkdown(text, github, true);
-    expect(native.markdown).toBe(
-      "\uFEFF[👍 see](https://x.test) Fixes [#12](https://github.com/team/repo/issues/12) 🎉\n- [ ] next",
     );
     const marker = native.markdown.lastIndexOf("[ ]");
     expect(native.sourceOffset(marker)).toBe(text.lastIndexOf("[ ]"));

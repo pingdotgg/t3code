@@ -23,34 +23,34 @@ import { useLayoutOverlayStore } from "./layoutOverlayStore";
 const TOUR_KEY = "t3code:layout-tour:v1";
 const LEARNED_KEY = "t3code:layout-learned:v1";
 const learnedSchema = Schema.Array(Schema.String);
+const EMPTY_LEARNED: ReadonlyArray<string> = [];
+
+const selectHasMultipleTabs = (state: ReturnType<typeof useLayoutStore.getState>) =>
+  state.layout.workspaces.some((workspace) =>
+    workspace.columns.some((column) => column.panes.some((pane) => pane.tabs.length > 1)),
+  );
+
+const selectHasSplit = (state: ReturnType<typeof useLayoutStore.getState>) =>
+  state.layout.workspaces.some(
+    (workspace) =>
+      workspace.columns.length > 1 || workspace.columns.some((column) => column.panes.length > 1),
+  );
 
 function useLayoutLessons() {
-  const [learned, setLearned] = useLocalStorage(LEARNED_KEY, [], learnedSchema);
-  const layout = useLayoutStore((state) => state.layout);
+  const [learned, setLearned] = useLocalStorage(LEARNED_KEY, EMPTY_LEARNED, learnedSchema);
+  const hasMultipleTabs = useLayoutStore(selectHasMultipleTabs);
+  const hasSplit = useLayoutStore(selectHasSplit);
   const overview = useLayoutStore((state) => state.overviewOpen);
   const overlay = useLayoutOverlayStore((state) => state.mode);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persists lessons only after the real layout or shortcut overlay demonstrates each action
   useEffect(() => {
     const next = new Set(learned);
-    const workspaces = layout.workspaces;
-    if (
-      workspaces.some((workspace) =>
-        workspace.columns.some((column) => column.panes.some((pane) => pane.tabs.length > 1)),
-      )
-    )
-      next.add("tabs");
-    if (
-      workspaces.some(
-        (workspace) =>
-          workspace.columns.length > 1 ||
-          workspace.columns.some((column) => column.panes.length > 1),
-      )
-    )
-      next.add("split");
+    if (hasMultipleTabs) next.add("tabs");
+    if (hasSplit) next.add("split");
     if (overview) next.add("overview");
     if (overlay === "hold") next.add("keys");
     if (next.size !== learned.length) setLearned([...next]);
-  }, [layout, overview, overlay, learned, setLearned]);
+  }, [hasMultipleTabs, hasSplit, overview, overlay, learned, setLearned]);
   return learned;
 }
 
@@ -61,14 +61,14 @@ export function LayoutLearningTips() {
   const scrollingWorkspaces = useScrollingWorkspacesEnabled();
   const keys = isMacPlatform(navigator.platform) ? "⌥⌘" : "Ctrl+Alt";
   const tips = [
-    { key: "split", Icon: GripHorizontalIcon, text: gt("Drag a tab to the right edge") },
-    { key: "keys", Icon: KeyboardIcon, text: gt("Hold {keys} to see the layout keys", { keys }) },
+    { key: "split", Icon: GripHorizontalIcon, text: gt`Drag a tab to the right edge` },
+    { key: "keys", Icon: KeyboardIcon, text: gt`Hold ${{ keys }} to see the layout keys` },
   ].filter((tip) => !learned.includes(tip.key));
   if (!scrollingWorkspaces || tips.length === 0) return null;
   return (
     <div
       className="mt-5 flex flex-col gap-2 border-t border-border pt-4 text-muted-foreground"
-      aria-label={gt("Try the layout")}
+      aria-label={gt`Try the layout`}
     >
       <span className="text-meta">
         <T>Try the layout</T>
@@ -93,42 +93,32 @@ export function LayoutOnboarding() {
   const keys = isMacPlatform(navigator.platform) ? "⌥⌘" : "Ctrl+Alt";
   const steps = [
     {
-      title: gt("New tab"),
-      text: gt("Opens a new chat, terminal, browser or files in this pane."),
+      title: gt`New tab`,
+      text: gt`Opens a new chat, terminal, browser or files in this pane.`,
       selector: '[data-layout-pane-focused="true"] [data-layout-new-tab]',
       Icon: PlusIcon,
     },
     {
-      title: gt("Drag a tab to make a pane"),
-      text: gt(
-        "Drop a tab at an edge to put it beside another pane. Drop it on a tab bar to group them again.",
-      ),
+      title: gt`Drag a tab to make a pane`,
+      text: gt`Drop a tab at an edge to put it beside another pane. Drop it on a tab bar to group them again.`,
       selector: '[data-layout-pane-focused="true"] [data-layout-pane-tab]',
       Icon: GripHorizontalIcon,
     },
     {
-      title: gt("More panes live off to the side"),
-      text: gt(
-        "Swipe sideways with two fingers on a tab bar, or hold {keys} and scroll anywhere. Click a peeking pane to bring it in.",
-        { keys },
-      ),
+      title: gt`More panes live off to the side`,
+      text: gt`Swipe sideways with two fingers on a tab bar, or hold ${{ keys }} and scroll anywhere. Click a peeking pane to bring it in.`,
       selector: '[data-layout-pane-focused="true"] [data-layout-tab-strip]',
       Icon: ArrowLeftRightIcon,
     },
     {
-      title: gt("See the whole workspace"),
-      text: gt(
-        "Pinch to zoom out, or move to the bottom-left corner. Pick a pane to return to it.",
-      ),
+      title: gt`See the whole workspace`,
+      text: gt`Pinch to zoom out, or move to the bottom-left corner. Pick a pane to return to it.`,
       selector: "[data-layout-hot-corner]",
       Icon: Columns2Icon,
     },
     {
-      title: gt("Layout keys"),
-      text: gt(
-        "Hold {keys} to see every layout shortcut. Release the keys to return to your work.",
-        { keys },
-      ),
+      title: gt`Layout keys`,
+      text: gt`Hold ${{ keys }} to see every layout shortcut. Release the keys to return to your work.`,
       selector: '[data-layout-pane-focused="true"] [data-layout-tab-strip]',
       Icon: KeyboardIcon,
     },
@@ -171,25 +161,19 @@ export function LayoutOnboarding() {
             <div className="grid grid-cols-1 gap-4 min-[480px]:grid-cols-2 md:grid-cols-4">
               {(
                 [
-                  ["tabs", gt("Everything is a tab"), gt("Chat, terminal, diff, browser.")],
-                  ["split", gt("Drag to split"), gt("Drop a tab on an edge to put it beside.")],
+                  ["tabs", gt`Everything is a tab`, gt`Chat, terminal, diff, browser.`],
+                  ["split", gt`Drag to split`, gt`Drop a tab on an edge to put it beside.`],
                   [
                     "overview",
-                    gt("Scroll and zoom out"),
-                    gt("Swipe sideways for more panes. Pinch to see everything."),
+                    gt`Scroll and zoom out`,
+                    gt`Swipe sideways for more panes. Pinch to see everything.`,
                   ],
                   [
                     "keys",
-                    gt("Same keys as before"),
+                    gt`Same keys as before`,
                     isMacPlatform(navigator.platform)
-                      ? gt("{terminalKey} for a terminal, {diffKey} for the diff.", {
-                          terminalKey: "⌘J",
-                          diffKey: "⌘D",
-                        })
-                      : gt("{terminalKey} for a terminal, {diffKey} for the diff.", {
-                          terminalKey: "Ctrl+J",
-                          diffKey: "Ctrl+D",
-                        }),
+                      ? gt`${{ terminalKey: "⌘J" }} for a terminal, ${{ diffKey: "⌘D" }} for the diff.`
+                      : gt`${{ terminalKey: "Ctrl+J" }} for a terminal, ${{ diffKey: "Ctrl+D" }} for the diff.`,
                   ],
                 ] satisfies ReadonlyArray<readonly [LayoutTourLesson, string, string]>
               ).map(([lesson, title, description]) => (
@@ -241,7 +225,7 @@ export function LayoutOnboarding() {
         collisionAvoidance={{ side: "shift", align: "shift" }}
         initialFocus={nextRef}
       >
-        <div className="flex flex-col gap-2" role="region" aria-label={gt("Layout tour")}>
+        <div className="flex flex-col gap-2" role="region" aria-label={gt`Layout tour`}>
           {step === 0 ? (
             <current.Icon className="size-6 text-muted-foreground" aria-hidden />
           ) : (

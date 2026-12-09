@@ -1,7 +1,7 @@
 import { mergeProps } from "@base-ui/react/merge-props";
 import { useRender } from "@base-ui/react/use-render";
 import { T, Var } from "gt-react";
-import type { ComponentProps } from "react";
+import type { ComponentProps, Ref } from "react";
 
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
@@ -18,7 +18,7 @@ const parts = {
   row: THREAD_DETAILS_PANEL_ROW_CLASS,
   heading:
     // oxlint-disable-next-line t3code/no-untranslated-copy -- class names, not copy
-    "flex min-w-0 flex-1 items-center gap-2 rounded-md text-left text-caption text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+    "flex min-w-0 flex-1 items-center gap-1.5 rounded-md text-left text-caption text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
   usage:
     "col-span-full col-start-1 row-start-1 grid min-w-0 grid-cols-subgrid items-center rounded-md text-left text-meta text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
   choice: THREAD_DETAILS_PANEL_CHOICE_ROW_CLASS,
@@ -99,10 +99,12 @@ export function ThreadDetailsControl({
 }
 
 export function ThreadDetailsMoreButton({
+  ref,
   expanded,
   remaining,
   onToggle,
 }: {
+  ref?: Ref<HTMLButtonElement>;
   expanded: boolean;
   remaining: number;
   onToggle: () => void;
@@ -110,6 +112,7 @@ export function ThreadDetailsMoreButton({
   const Icon = expanded ? ChevronUpIcon : ChevronDownIcon;
   return (
     <ThreadDetailsControl
+      ref={ref}
       variant="ghost"
       size="sm"
       aria-expanded={expanded}

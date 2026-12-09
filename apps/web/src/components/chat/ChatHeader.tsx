@@ -6,6 +6,10 @@ import {
 } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "~/contextMenuSource";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  resolveProjectDisplayTitle,
+  selectProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
@@ -21,6 +25,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
+import { flushSync } from "react-dom";
 import { isTrailingDoubleClick } from "../Sidebar.logic";
 import { Badge } from "../ui/badge";
 import { Separator } from "../ui/separator";
@@ -32,6 +37,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { beginLayoutContentDrag, beginLayoutTabDrag } from "../../layout/layoutDrag";
 import { THREAD_TERMINAL_SURFACE_ID } from "../../layout/layoutModel";
+import { useClientSettings } from "../../hooks/useSettings";
+import { useProjects, useQuietThreadShell } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { canShareWithGuestAtom } from "./guestShareAvailability";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -69,7 +76,6 @@ import {
   useLayoutTabGhostShown,
   useLayoutTabRenameRequested,
 } from "../../layout/PaneTabs";
-import { useQuietThreadShell } from "../../state/entities";
 import { useLayoutStore } from "../../layout/layoutStore";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -147,7 +153,13 @@ export const ChatHeader = memo(function ChatHeader({
   const runLayoutMenuAction = (id: string) => {
     if (layoutTabId !== null && isLayoutTabMenuId(id)) runLayoutTabMenuAction(id, layoutTabId);
   };
-  const activeProjectName = activeProject?.isScratch ? gt("No project") : activeProject?.title;
+  const projects = useProjects();
+  const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const activeProjectName = activeProject
+    ? activeProject.isScratch
+      ? gt`No project`
+      : resolveProjectDisplayTitle(activeProject, projects, projectGroupingSettings)
+    : undefined;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const activeThreadRef = scopeThreadRef(activeThreadEnvironmentId, activeThreadId);
   const canOperateThread = useEnvironmentScope(
@@ -190,6 +202,7 @@ export const ChatHeader = memo(function ChatHeader({
     finishLayoutTabRename(layoutTabId);
   };
   const renameCommittedRef = useRef(false);
+  const titleButtonRef = useRef<HTMLButtonElement>(null);
   const startRename = () => {
     if (
       !isServerThread ||
@@ -203,6 +216,10 @@ export const ChatHeader = memo(function ChatHeader({
       title: activeThreadTitle,
     });
   };
+  const closeRename = () => {
+    flushSync(() => stopRenaming());
+    titleButtonRef.current?.focus({ preventScroll: true });
+  };
   const commitRename = (title: string) => {
     stopRenaming();
     if (!readEnvironmentScope(activeThreadEnvironmentId, AuthOrchestrationOperateScope)) return;
@@ -211,7 +228,7 @@ export const ChatHeader = memo(function ChatHeader({
       originalTitle: renamingTitle ?? activeThreadTitle,
     });
     if (resolution.action === "reject-empty") {
-      toastManager.add({ type: "warning", title: gt("Thread title cannot be empty") });
+      toastManager.add({ type: "warning", title: gt`Thread title cannot be empty` });
       return;
     }
     if (resolution.action === "noop") return;
@@ -223,8 +240,8 @@ export const ChatHeader = memo(function ChatHeader({
         const error = squashAtomCommandFailure(result);
         toastManager.add({
           type: "error",
-          title: gt("Failed to rename thread"),
-          description: error instanceof Error ? error.message : gt("An error occurred."),
+          title: gt`Failed to rename thread`,
+          description: error instanceof Error ? error.message : gt`An error occurred.`,
         });
       }
     });
@@ -272,7 +289,7 @@ export const ChatHeader = memo(function ChatHeader({
               ? [
                   {
                     id: "project-settings",
-                    label: gt("Project settings"),
+                    label: gt`Project settings`,
                     icon: "settings",
                     separatorBefore: layoutItems.length > 0,
                   },
@@ -298,12 +315,14 @@ export const ChatHeader = memo(function ChatHeader({
   const handleRenameKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter") {
+      event.preventDefault();
       renameCommittedRef.current = true;
       commitRename(event.currentTarget.value);
+      closeRename();
     } else if (event.key === "Escape") {
       event.preventDefault();
       renameCommittedRef.current = true;
-      stopRenaming();
+      closeRename();
     }
   };
   // `parentThreadLink` is set only for a subagent, however its tab was opened.
@@ -377,7 +396,7 @@ export const ChatHeader = memo(function ChatHeader({
               <input
                 autoFocus
                 dir="auto"
-                aria-label={gt("Thread title")}
+                aria-label={gt`Thread title`}
                 className="min-w-24 max-w-full bg-transparent outline-none [field-sizing:content]"
                 defaultValue={renamingTitle}
                 onBlur={(event) => {
@@ -404,11 +423,12 @@ export const ChatHeader = memo(function ChatHeader({
                 render={
                   isServerThread ? (
                     <PaneTabButton
+                      ref={titleButtonRef}
                       data-layout-pane-tab={layoutTabId ?? undefined}
                       data-selected-tab={layoutTabSelected ? "" : undefined}
                       type="button"
                       aria-pressed={true}
-                      aria-label={gt("Thread actions for {title}", { title: activeThreadTitle })}
+                      aria-label={gt`Thread actions for ${{ title: activeThreadTitle }}`}
                       aria-haspopup="menu"
                       onClick={(event) => {
                         if (
@@ -487,14 +507,12 @@ export const ChatHeader = memo(function ChatHeader({
                 label={
                   <>
                     {hiddenTerminal.shortcutLabel
-                      ? gt("Show the terminal ({shortcut})", {
-                          shortcut: hiddenTerminal.shortcutLabel,
-                        })
-                      : gt("Show the terminal")}
+                      ? gt`Show the terminal (${{ shortcut: hiddenTerminal.shortcutLabel }})`
+                      : gt`Show the terminal`}
                     <br />
                     {activeThreadTitle}
                     <br />
-                    {hiddenTerminal.running ? gt("Process running") : gt("Idle")}
+                    {hiddenTerminal.running ? gt`Process running` : gt`Idle`}
                   </>
                 }
                 side="bottom"
@@ -561,7 +579,7 @@ function ParentThreadLink({
             <ContentButton
               variant="tab"
               type="button"
-              aria-label={gt("Open parent thread: {title}", { title: link.title })}
+              aria-label={gt`Open parent thread: ${{ title: link.title }}`}
               onClick={() => onOpenThread(link.threadId)}
               onPointerDown={(event) =>
                 beginLayoutContentDrag(event, {
@@ -575,7 +593,7 @@ function ParentThreadLink({
           <ParentThreadLinkLabel title={link.title} />
         </TooltipTrigger>
         <TooltipPopup side="bottom" className="whitespace-pre-line">
-          {`${link.title}\n${gt("Parent thread")}`}
+          {`${link.title}\n${gt`Parent thread`}`}
         </TooltipPopup>
       </Tooltip>
     </span>

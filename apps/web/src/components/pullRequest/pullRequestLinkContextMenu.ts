@@ -20,14 +20,14 @@ export const openOnHostLabel = (
 ): string =>
   host === UNKNOWN_SOURCE_CONTROL_CLIENT
     ? resolve(msg("Open on host"))
-    : resolve(msg("Open on {host}", { host: host.label }));
+    : resolve(msg`Open on ${{ host: host.label }}`);
 
 function pullRequestLinkContextMenuItems(
   openLabel: string,
 ): readonly ContextMenuItem<PullRequestLinkContextMenuAction>[] {
   return [
     { id: "copy-link", label: m(msg("Copy link")), icon: "copy" },
-    { id: "open-external", label: openLabel },
+    { id: "open-external", label: openLabel, icon: "external-link" },
   ];
 }
 
