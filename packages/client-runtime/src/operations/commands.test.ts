@@ -12,6 +12,7 @@ import {
   ProviderDriverKind,
   ProviderSessionId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
   WS_METHODS,
@@ -52,6 +53,7 @@ import {
   promoteQueuedRun,
   revertThreadCheckpoint,
   resumeThreadQueue,
+  settleThreadStoppingWork,
   startThreadTurn,
   stopThreadSession,
 } from "./commands.ts";
@@ -81,6 +83,7 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
   readonly projects: ProjectMutation[];
   readonly launches?: OrchestrationV2ThreadLaunchInput[];
   readonly projection?: OrchestrationV2ThreadProjection;
+  readonly readProjection?: () => OrchestrationV2ThreadProjection;
   readonly projectionRequests?: ThreadId[];
   readonly projectionInputs?: OrchestrationV2GetThreadProjectionInput[];
   readonly advertiseThreadStop?: boolean;
@@ -97,7 +100,7 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
       Effect.sync(() => {
         input.projectionRequests?.push(requestInput.threadId);
         input.projectionInputs?.push(requestInput);
-        return input.projection ?? v2Projection;
+        return input.readProjection?.() ?? input.projection ?? v2Projection;
       }),
     [ORCHESTRATION_V2_WS_METHODS.launchThread]: (launchInput: OrchestrationV2ThreadLaunchInput) =>
       Effect.sync(() => {
@@ -155,6 +158,60 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
 });
 
 describe("V2 environment commands", () => {
+  it.effect("settles after stopping work and cancelling pending requests and queued sends", () =>
+    Effect.gen(function* () {
+      const commands: OrchestrationV2Command[] = [];
+      const requestId = RuntimeRequestId.make("pending-input");
+      const runningId = RunId.make("running");
+      const queuedId = RunId.make("queued");
+      const readProjection = (): OrchestrationV2ThreadProjection => ({
+        ...v2Projection,
+        runs: [runningId, queuedId].map((id, index) => ({
+          id,
+          threadId: v2ThreadId,
+          ordinal: index + 1,
+          providerInstanceId: v2Projection.thread.providerInstanceId,
+          modelSelection: v2Projection.thread.modelSelection,
+          providerThreadId: null,
+          userMessageId: MessageId.make(`message-${id}`),
+          rootNodeId: null,
+          activeAttemptId: null,
+          status: id === queuedId ? "queued" : commands.length === 0 ? "running" : "interrupted",
+          requestedAt: v2Now,
+          startedAt: v2Now,
+          completedAt: null,
+          checkpointId: null,
+          contextHandoffId: null,
+        })),
+        runtimeRequests: [
+          {
+            id: requestId,
+            nodeId: NodeId.make("request-node"),
+            providerTurnId: null,
+            nativeRequestRef: null,
+            kind: "user_input",
+            status: commands.some(({ type }) => type === "runtime-request.respond")
+              ? "cancelled"
+              : "pending",
+            responseCapability: { type: "message" },
+            createdAt: v2Now,
+            resolvedAt: null,
+          },
+        ],
+      });
+      const supervisor = yield* makeSupervisor({ commands, projects: [], readProjection });
+      yield* settleThreadStoppingWork({ threadId: v2ThreadId }).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      );
+      expect(commands).toMatchObject([
+        { type: "thread.stop", stopDelegatedTasks: false, threadId: v2ThreadId },
+        { type: "runtime-request.respond", requestId, decision: "cancel" },
+        { type: "queued-run.cancel", runId: queuedId },
+        { type: "thread.settle", threadId: v2ThreadId, expectedLatestRunId: queuedId },
+      ]);
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
   it.effect("distinguishes sending a selected queued message from resuming queue order", () =>
     Effect.gen(function* () {
       const commands: OrchestrationV2Command[] = [];

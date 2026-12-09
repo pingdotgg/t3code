@@ -88,6 +88,7 @@ import {
   formatSearchToolLabel,
 } from "@t3tools/shared/toolActivityCopy";
 import { isHostPath } from "@t3tools/shared/path";
+import { hookNoteFollowsCompaction, type HookNote } from "../../lib/hookNotes";
 
 export function timelineEntryRunId(entry: TimelineEntry): RunId | null {
   if (entry.kind === "message") {
@@ -664,6 +665,8 @@ type MessagesTimelineRowContent =
       failed?: true;
       /** The provider's reason, when a failed compaction gave one. */
       failure?: string;
+      /** Informational hook messages that ran right after this compaction. */
+      hookNotes?: ReadonlyArray<HookNote>;
     }
   | {
       kind: "message";
@@ -2663,8 +2666,10 @@ export function deriveMessagesTimelineRows(
     }
   }
 
-  const result = attachTrailingToolGroupsToAssistant(
-    attachCreatedThreadSummaries(nextRows, timelineEntries, collapsedFoldMemberIds),
+  const result = attachCompactionHookNotes(
+    attachTrailingToolGroupsToAssistant(
+      attachCreatedThreadSummaries(nextRows, timelineEntries, collapsedFoldMemberIds),
+    ),
   );
   return result.map((row, index) => {
     if (timelineRowIsWorkLog(row) && timelineRowIsWorkLog(result[index + 1])) {
@@ -2703,6 +2708,47 @@ function timelineRowIsWorkLog(row: MessagesTimelineRow | undefined): boolean {
       row.kind === "work-live" ||
       row.kind === "thinking")
   );
+}
+
+function rowHookNote(row: MessagesTimelineRow | undefined): HookNote | undefined {
+  if (row?.kind !== "work" || row.groupedEntries.length !== 1) return undefined;
+  return row.groupedEntries[0]!.hookNote;
+}
+
+/** Folds the compact hook's notes into the divider they follow, so they read as one event. */
+function attachCompactionHookNotes(
+  rows: ReadonlyArray<MessagesTimelineRow>,
+): MessagesTimelineRow[] {
+  const result: MessagesTimelineRow[] = [];
+  for (const row of rows) {
+    const note = rowHookNote(row);
+    const previous = result.at(-1);
+    if (note && previous?.kind === "context-compaction" && hookNoteFollowsCompaction(note)) {
+      result[result.length - 1] = {
+        ...previous,
+        hookNotes: [...(previous.hookNotes ?? []), note],
+      };
+      continue;
+    }
+    result.push(row);
+  }
+  return result;
+}
+
+function hookNotesEqual(
+  a: ReadonlyArray<HookNote> | undefined,
+  b: ReadonlyArray<HookNote> | undefined,
+): boolean {
+  if ((a?.length ?? 0) !== (b?.length ?? 0)) return false;
+  return (a ?? []).every((note, index) => {
+    const other = b![index]!;
+    return (
+      note.id === other.id &&
+      note.hook === other.hook &&
+      note.source === other.source &&
+      note.text === other.text
+    );
+  });
 }
 
 function attachCreatedThreadSummaries(
@@ -3064,7 +3110,8 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.active === bc.active &&
         a.title === bc.title &&
         a.failed === bc.failed &&
-        a.failure === bc.failure
+        a.failure === bc.failure &&
+        hookNotesEqual(a.hookNotes, bc.hookNotes)
       );
     }
 

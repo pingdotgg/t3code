@@ -2,7 +2,7 @@ import { readAloudController } from "../../speech/readAloud";
 import { setReadAloudRevealer } from "../../speech/readAloudHighlight";
 import { readAloudSourceAt } from "../../speech/readAloudHighlight";
 import { toastReadAloudError } from "./ReadAloudButton";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/models";
 import {
@@ -52,6 +52,8 @@ const NOOP_OPEN_ATTACHMENT = (_attachment: ChatFileAttachment) => {};
 
 import { resolveChatListAnchoredEndSpace } from "@t3tools/shared/chatList";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
+import type { HookNote } from "../../lib/hookNotes";
+import { HookNotesBody, HookNotesToggle, useHookNotesDisclosure } from "./HookNotes";
 import {
   memo,
   use,
@@ -59,6 +61,7 @@ import {
   useLayoutEffect,
   useEffect,
   useEffectEvent,
+  useId,
   useRef,
   useState,
   type ReactNode,
@@ -2088,24 +2091,87 @@ function ContextCompactionTimelineRow({
       ) : null}
     </span>
   );
-  return (
-    <div
-      role="separator"
-      aria-label={row.failure ? `${label}: ${row.failure}` : label}
-      className={cn(
-        "mx-auto flex w-full max-w-(--chat-content-max-width) items-center gap-3 py-1 text-xs",
-        row.failed ? "text-destructive" : "text-muted-foreground",
-      )}
+  const accessibleLabel = row.failure ? `${label}: ${row.failure}` : label;
+  const lineClassName = cn("h-px flex-1", row.failed ? "bg-destructive/30" : "bg-border/70");
+  const divider = (
+    <span
+      ref={row.active ? observeVisibleAnimation : undefined}
+      className="relative min-w-0 overflow-hidden"
     >
-      <span className={cn("h-px flex-1", row.failed ? "bg-destructive/30" : "bg-border/70")} />
-      <span
-        ref={row.active ? observeVisibleAnimation : undefined}
-        className="relative min-w-0 overflow-hidden"
-      >
-        {content}
-        {row.active ? <ActivityShimmerOverlay>{content}</ActivityShimmerOverlay> : null}
-      </span>
-      <span className={cn("h-px flex-1", row.failed ? "bg-destructive/30" : "bg-border/70")} />
+      {content}
+      {row.active ? <ActivityShimmerOverlay>{content}</ActivityShimmerOverlay> : null}
+    </span>
+  );
+  const className = cn(
+    "mx-auto flex w-full max-w-(--chat-content-max-width) items-center gap-3 py-1 text-xs",
+    row.failed ? "text-destructive" : "text-muted-foreground",
+  );
+  if (!row.hookNotes?.length) {
+    return (
+      <div role="separator" aria-label={accessibleLabel} className={className}>
+        <span className={lineClassName} />
+        {divider}
+        <span className={lineClassName} />
+      </div>
+    );
+  }
+  return (
+    <CompactionWithHookNotes
+      rowId={row.id}
+      notes={row.hookNotes}
+      className={className}
+      lineClassName={lineClassName}
+      accessibleLabel={accessibleLabel}
+    >
+      {divider}
+    </CompactionWithHookNotes>
+  );
+}
+
+// A separator's children are presentational, so the notes toggle sits beside it.
+function CompactionWithHookNotes({
+  rowId,
+  notes,
+  className,
+  lineClassName,
+  accessibleLabel,
+  children,
+}: {
+  rowId: string;
+  notes: ReadonlyArray<HookNote>;
+  className: string;
+  lineClassName: string;
+  accessibleLabel: string;
+  children: ReactNode;
+}) {
+  const gt = useGT();
+  const ctx = use(TimelineRowCtx);
+  const bodyId = useId();
+  const { expanded, toggle, onBodyMounted } = useHookNotesDisclosure(
+    rowId,
+    () => ctx.onToggleWorkEntry(rowId),
+    undefined,
+  );
+  return (
+    <div className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col">
+      <div className={className}>
+        <span aria-hidden="true" className={lineClassName} />
+        <span role="separator" aria-label={accessibleLabel} className="min-w-0">
+          {children}
+        </span>
+        <HookNotesToggle
+          expanded={expanded}
+          controls={bodyId}
+          onToggle={toggle}
+          label={gt`${plural({ count: notes.length }, { one: part`Hook notes, ${{ count: notes.length }} item`, other: part`Hook notes, ${{ count: notes.length }} items` })}`}
+        >
+          {gt`Hook notes (${{ count: notes.length }})`}
+        </HookNotesToggle>
+        <span aria-hidden="true" className={lineClassName} />
+      </div>
+      {expanded ? (
+        <HookNotesBody id={bodyId} notes={notes} onMounted={onBodyMounted} className="mt-1 mb-1" />
+      ) : null}
     </div>
   );
 }

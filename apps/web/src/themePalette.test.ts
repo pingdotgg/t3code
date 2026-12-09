@@ -1,4 +1,15 @@
 import { describe, expect, it, vi } from "vite-plus/test";
+import { converter } from "culori/fn";
+import { THEME_CSS_MAX_LENGTH } from "@t3tools/contracts";
+import { themeCssLoadsRemoteFiles } from "@t3tools/shared/themeCss";
+import {
+  BUILT_IN_THEME_IDS,
+  BUILT_IN_THEMES,
+  RESERVED_THEME_IDS,
+} from "@t3tools/shared/themePalettes";
+
+import { CONTEXT_CHIP_ACCENTS, contextChipColorVariable } from "./lib/contextChipAccents";
+import { appAtomRegistry } from "./rpc/atomRegistry";
 
 import {
   getThemeColorsForMode,
@@ -14,13 +25,27 @@ import {
   resolveThemeAppearance,
   serializeThemeFile,
   T3_CHAT_THEME,
+  GROVE_THEME,
+  SLATE_THEME,
   updateCustomTheme,
   CUSTOM_THEMES_STORAGE_KEY,
   createVividThemeColors,
   themeColorToHex,
   toCanonicalThemeColor,
+  THEME_COLOR_ROLES,
   THEME_FILE_VERSION,
+  type ThemeColorRole,
   themeIdFromName,
+} from "./themePalette";
+import {
+  applyThemePalette,
+  canonicalThemePreference,
+  contextChipVariables,
+  getThemeDefinition,
+  getStandardThemeColors,
+  parseThemeHalves,
+  publishedThemeDefinitions,
+  getDefaultThemeColors,
 } from "./themePalette";
 
 function asHex(value: string): string {
@@ -334,5 +359,307 @@ describe("theme files", () => {
 
     vi.unstubAllGlobals();
     invalidateCustomThemes();
+  });
+});
+
+describe("context chip colors", () => {
+  it.each([
+    ["#ffffff", 5],
+    ["#777777", 4.5],
+  ] as const)(
+    "chooses readable chip lightness on %s when the text is medium gray",
+    (surface, minimum) => {
+      const colors = {
+        ...getStandardThemeColors("light"),
+        canvas: surface,
+        surface,
+        surfaceRaised: surface,
+        messageSurface: surface,
+        text: "#767676",
+        messageForeground: "#767676",
+      };
+      for (const color of Object.values(contextChipVariables(colors))) {
+        expect(contrastRatio(color, surface)).toBeGreaterThanOrEqual(minimum);
+      }
+    },
+  );
+
+  const toOklch = converter("oklch");
+  const toRgb = converter("rgb");
+  // Surfaces stay unrounded, as CSS paints them; the chip is the 8-bit hex the solver returns.
+  const paintedContrastRatio = (chip: string, surface: string, canvas: string) => {
+    const channels = (value: string) => {
+      const rgb = toRgb(value)!;
+      return [rgb.r, rgb.g, rgb.b].map((channel) => Math.min(1, Math.max(0, channel)));
+    };
+    const back = channels(canvas);
+    const alpha = toRgb(surface)!.alpha ?? 1;
+    const painted = channels(surface).map(
+      (channel, index) => back[index]! * (1 - alpha) + channel * alpha,
+    );
+    const luminance = (rgb: number[]) =>
+      rgb
+        .map((channel) =>
+          channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4,
+        )
+        .reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index]!, 0);
+    const first = luminance(channels(asHex(chip)));
+    const second = luminance(painted);
+    return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+  };
+  const palettes = [
+    getStandardThemeColors("light"),
+    getStandardThemeColors("dark"),
+    ...BUILT_IN_THEMES.flatMap((theme) =>
+      getThemeModes(theme).map((mode) => getThemeColorsForMode(theme, mode)!),
+    ),
+  ];
+
+  it("reads at 5:1 on every chip surface of every built-in theme and keeps each hue", () => {
+    for (const colors of palettes) {
+      const variables = contextChipVariables(colors);
+      expect(variables["--context-chip-message"]).toBeUndefined();
+      for (const [kind, accent] of Object.entries(CONTEXT_CHIP_ACCENTS)) {
+        const chip =
+          variables[contextChipColorVariable(kind as keyof typeof CONTEXT_CHIP_ACCENTS)]!;
+        for (const surface of [
+          colors.canvas,
+          colors.surface,
+          colors.surfaceRaised,
+          colors.messageSurface,
+        ]) {
+          expect(paintedContrastRatio(chip, surface, colors.canvas)).toBeGreaterThanOrEqual(5);
+        }
+        const solved = toOklch(chip)!;
+        if ((solved.c ?? 0) > 0.04) {
+          const drift = Math.abs((((solved.h ?? 0) - toOklch(accent)!.h! + 540) % 360) - 180);
+          expect(drift).toBeLessThan(4);
+        }
+      }
+    }
+  });
+
+  it("reads at 5:1 on the standard surfaces as index.css paints them", () => {
+    const painted = {
+      light: ["#fcfcfc", "#ffffff", "#ebebed"],
+      dark: ["#000000", "#0a0a0a", "#111111", "#141414", "#1e1e1e"],
+    } as const;
+    const properties = new Map<string, string>();
+    vi.stubGlobal("window", { localStorage: { getItem: () => null } });
+    vi.stubGlobal("document", {
+      documentElement: {
+        dataset: {},
+        style: {
+          setProperty: (name: string, value: string) => properties.set(name, value),
+          removeProperty: (name: string) => properties.delete(name),
+        },
+      },
+    });
+    invalidateCustomThemes();
+    try {
+      for (const appearance of ["light", "dark"] as const) {
+        applyThemePalette("system", appearance);
+        for (const kind of Object.keys(CONTEXT_CHIP_ACCENTS) as Array<
+          keyof typeof CONTEXT_CHIP_ACCENTS
+        >) {
+          for (const surface of painted[appearance]) {
+            expect(
+              contrastRatio(properties.get(contextChipColorVariable(kind))!, surface),
+            ).toBeGreaterThanOrEqual(5);
+          }
+        }
+      }
+    } finally {
+      vi.unstubAllGlobals();
+      invalidateCustomThemes();
+    }
+  });
+
+  it("solves the invalid state's error color to 5:1 on every chip surface", () => {
+    for (const colors of palettes) {
+      const invalid = contextChipVariables(colors)["--context-chip-invalid"];
+      expect(invalid).toBeDefined();
+      for (const surface of [
+        colors.canvas,
+        colors.surface,
+        colors.surfaceRaised,
+        colors.messageSurface,
+      ]) {
+        expect(paintedContrastRatio(invalid!, surface, colors.canvas)).toBeGreaterThanOrEqual(5);
+      }
+    }
+  });
+
+  it("leaves a bubble with opposite-shade text out of the shared solve", () => {
+    const colors = {
+      ...getStandardThemeColors("light"),
+      messageSurface: "#1b4ed8",
+      messageForeground: "#ffffff",
+    };
+    const variables = contextChipVariables(colors);
+    expect(variables["--context-chip-message"]).toBe("#ffffff");
+    for (const kind of Object.keys(CONTEXT_CHIP_ACCENTS) as Array<
+      keyof typeof CONTEXT_CHIP_ACCENTS
+    >) {
+      expect(
+        contrastRatio(variables[contextChipColorVariable(kind)]!, colors.canvas),
+      ).toBeGreaterThanOrEqual(5);
+    }
+    expect(toOklch(variables[contextChipColorVariable("file")])!.c).toBeGreaterThan(0.08);
+  });
+});
+
+describe("stored theme preferences", () => {
+  it("lets built-in and published halves unlock an appearance the base theme lacks", () => {
+    const lightOnly = parseThemeFile({
+      version: THEME_FILE_VERSION,
+      id: "paper",
+      name: "Paper",
+      appearance: "light",
+      colors: { canvas: "#f8fbff" },
+    });
+    const [publishedTheme] = publishedThemeDefinitions([
+      {
+        id: "constructor",
+        name: "Constructor",
+        appearance: "dark",
+        canvas: "#1a1b26",
+        accent: "#7aa2f7",
+      },
+    ]);
+    expect(publishedTheme).toBeDefined();
+    using _environmentThemes = vi.spyOn(appAtomRegistry, "get").mockReturnValue([publishedTheme]);
+    vi.stubGlobal("window", {
+      localStorage: {
+        getItem: (key: string) =>
+          key === CUSTOM_THEMES_STORAGE_KEY ? JSON.stringify([lightOnly]) : null,
+      },
+    });
+    invalidateCustomThemes();
+    try {
+      expect(resolveThemeAppearance("paper", true, true)).toBe("light");
+      const halves = { dark: GROVE_THEME.id };
+      expect(resolveThemeAppearance("paper", true, true, undefined, halves)).toBe("dark");
+      expect(resolveThemeAppearance("paper", false, false, "dark", halves)).toBe("dark");
+      expect(resolveDesktopTheme("paper", true, undefined, halves)).toBe("system");
+
+      expect(getThemeDefinition("constructor")).toEqual(publishedTheme);
+      expect(canonicalThemePreference("constructor")).toBe("constructor");
+      const publishedHalves = parseThemeHalves(JSON.stringify({ dark: "constructor" }));
+      expect(publishedHalves).toEqual({ dark: "constructor" });
+      expect(resolveThemeAppearance("paper", true, true, undefined, publishedHalves)).toBe("dark");
+    } finally {
+      vi.unstubAllGlobals();
+      invalidateCustomThemes();
+    }
+  });
+
+  it("decodes stored colors in memory without writing during reads", () => {
+    const storedThemes = JSON.stringify([
+      {
+        id: "aurora",
+        label: "Aurora",
+        appearance: "light",
+        colors: { canvas: "#f8fbff", futureRole: "#123456", accent: "not-a-color" },
+        variants: { dark: { canvas: "rgb(16 24 39)" } },
+      },
+      { id: "light", label: "Reserved", appearance: "light", colors: {} },
+      { id: "aurora", label: "Duplicate", appearance: "dark", colors: {} },
+    ]);
+    const setItem = vi.fn();
+    vi.stubGlobal("window", {
+      localStorage: {
+        getItem: (key: string) => (key === CUSTOM_THEMES_STORAGE_KEY ? storedThemes : null),
+        setItem,
+      },
+    });
+    invalidateCustomThemes();
+
+    const themes = getCustomThemes();
+    expect(themes).toHaveLength(1);
+    expect(themes[0]).toMatchObject({
+      id: "aurora",
+      colors: { canvas: canonical("#f8fbff"), accent: getDefaultThemeColors("light").accent },
+    });
+    expect(getThemeModes(themes[0]!)).toEqual(["light", "dark"]);
+    expect(getThemeColorsForMode(themes[0]!, "dark")?.canvas).toBe(canonical("rgb(16 24 39)"));
+    expect(setItem).not.toHaveBeenCalled();
+    expect(JSON.parse(storedThemes)[0].colors).toEqual({
+      canvas: "#f8fbff",
+      futureRole: "#123456",
+      accent: "not-a-color",
+    });
+
+    vi.unstubAllGlobals();
+    invalidateCustomThemes();
+  });
+});
+
+describe("Slate theme", () => {
+  it("is a reserved built-in that resolves by id", () => {
+    expect(BUILT_IN_THEME_IDS).toContain("slate");
+    expect(RESERVED_THEME_IDS.has("slate")).toBe(true);
+    expect(BUILT_IN_THEMES).toContain(SLATE_THEME);
+    expect(getThemeDefinition("slate")).toBe(SLATE_THEME);
+    expect(SLATE_THEME.appearance).toBe("dark");
+    expect(getThemeModes(SLATE_THEME)).toEqual(["light", "dark"]);
+  });
+
+  it("defines every role with a valid color in both modes", () => {
+    for (const mode of ["light", "dark"] as const) {
+      const colors = getThemeColorsForMode(SLATE_THEME, mode)!;
+      for (const role of THEME_COLOR_ROLES) {
+        expect(toCanonicalThemeColor(colors[role]), `${mode} ${role}`).not.toBeNull();
+      }
+    }
+  });
+
+  it("keeps the dark canvas near-black slate", () => {
+    const canvas = asHex(SLATE_THEME.colors.canvas);
+    const channels = [1, 3, 5].map((index) => Number.parseInt(canvas.slice(index, index + 2), 16));
+    expect(Math.max(...channels)).toBeLessThanOrEqual(0x1a);
+    // Slate leans blue, not tinted toward the accent.
+    expect(channels[2]).toBeGreaterThan(channels[0]!);
+  });
+
+  it("meets WCAG AA for text and controls in both modes", () => {
+    for (const mode of ["light", "dark"] as const) {
+      const colors = getThemeColorsForMode(SLATE_THEME, mode)!;
+      const pairs: ReadonlyArray<readonly [ThemeColorRole, ThemeColorRole]> = [
+        ["text", "canvas"],
+        ["text", "surfaceRaised"],
+        ["text", "surfaceOverlay"],
+        ["textMuted", "canvas"],
+        ["textMuted", "surfaceRaised"],
+        ["mutedForeground", "muted"],
+        ["placeholder", "muted"],
+        ["sidebarForeground", "sidebar"],
+        ["sidebarMutedForeground", "sidebar"],
+        ["sidebarForeground", "sidebarRowSelected"],
+        ["accentForeground", "accent"],
+        ["accentSurfaceForeground", "accentSurface"],
+        ["messageForeground", "messageSurface"],
+        ["messageActionForeground", "messageAction"],
+        ["codeForeground", "codeBackground"],
+        ["terminalForeground", "terminalBackground"],
+        ["toolbarForeground", "toolbar"],
+      ];
+      for (const [foreground, background] of pairs) {
+        expect(
+          contrastRatio(colors[foreground], colors[background]),
+          `${mode} ${foreground} on ${background}`,
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it("ships a local wallpaper that the theme CSS sanitizer keeps", () => {
+    const css = SLATE_THEME.css ?? "";
+    expect(css).toContain('.dark [data-workspace-area="conversation"]');
+    expect(css).toContain("radial-gradient(");
+    expect(css).toContain("data:image/svg+xml,");
+    expect(css).not.toContain("\\");
+    expect(themeCssLoadsRemoteFiles(css)).toBe(false);
+    expect(css.length).toBeLessThanOrEqual(THEME_CSS_MAX_LENGTH);
   });
 });

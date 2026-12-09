@@ -97,6 +97,21 @@ export const SidebarThreadSortOrder = Schema.Literals(["updated_at", "created_at
 export type SidebarThreadSortOrder = typeof SidebarThreadSortOrder.Type;
 const DEFAULT_SIDEBAR_THREAD_SORT_ORDER: SidebarThreadSortOrder = "updated_at";
 
+// A sidebar view's status filter. Mirrors threadStatusFilterOf in apps/web
+// (sidebar/threadListLens.ts).
+export const SidebarThreadStatusFilter = Schema.Literals([
+  "working",
+  "needs-input",
+  "blocked",
+  "done",
+  "idle",
+]);
+export type SidebarThreadStatusFilter = typeof SidebarThreadStatusFilter.Type;
+
+// The order a sidebar view lists Active threads in; "manual" keeps the sidebar's default order.
+export const SidebarThreadListOrder = Schema.Literals(["manual", "created", "activity"]);
+export type SidebarThreadListOrder = typeof SidebarThreadListOrder.Type;
+
 export const SidebarProjectGroupingMode = Schema.Literals([
   "repository",
   "repository_path",
@@ -337,6 +352,9 @@ export const DEFAULT_BROWSER_LINK_TARGET: BrowserLinkTarget = "system";
  * thread you are in, or in its place. A modified click opens it in the other one.
  */
 export const SideThreadOpenTarget = Schema.Literals(["panel", "main"]);
+
+export const DayBarPosition = Schema.Literals(["top", "bottom", "left", "right", "hidden"]);
+export type DayBarPosition = typeof DayBarPosition.Type;
 export type SideThreadOpenTarget = typeof SideThreadOpenTarget.Type;
 const DEFAULT_SIDE_THREAD_OPEN_TARGET: SideThreadOpenTarget = "panel";
 /**
@@ -430,7 +448,33 @@ export const VoiceTranscriptionDestination = Schema.Union([
 ]);
 export type VoiceTranscriptionDestination = typeof VoiceTranscriptionDestination.Type;
 
+export const SidebarSavedView = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+  kind: Schema.Literals(["threads", "ado"]),
+  // Mirrors NeedsYouFilter in apps/web (sidebar/needsYou.logic.ts).
+  filter: Schema.Literals(["all", "blocked", "waiting", "done"]),
+  // Superseded by projectIds; still written for a one-project view, so older builds keep it.
+  projectId: Schema.optionalKey(TrimmedNonEmptyString),
+  adoViewId: Schema.optionalKey(TrimmedNonEmptyString),
+  // When present these supersede filter and projectId (an empty list means any).
+  statuses: Schema.optionalKey(Schema.Array(SidebarThreadStatusFilter)),
+  projectIds: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+  order: Schema.optionalKey(SidebarThreadListOrder),
+});
+export type SidebarSavedView = typeof SidebarSavedView.Type;
+
 export const ClientSettingsSchema = Schema.Struct({
+  sidebarSavedViews: Schema.Array(SidebarSavedView).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+  sidebarPinnedViewIds: Schema.Array(TrimmedNonEmptyString).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+  // The thread list's order outside a saved view; "manual" is the drag-and-drop order.
+  sidebarThreadListOrder: SidebarThreadListOrder.pipe(
+    Schema.withDecodingDefault(Effect.succeed("manual" as const)),
+  ),
   notificationMode: NotificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("off" as const)),
   ),
@@ -564,6 +608,26 @@ export const ClientSettingsSchema = Schema.Struct({
   proactivePanelsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   showSkillsInSlashMenu: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   boringSidebarEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  sidebarSubagentTreeEnabled: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
+  dayBarPosition: DayBarPosition.pipe(
+    Schema.withDecodingDefault(Effect.succeed("bottom" as const)),
+  ),
+  dayBarWorkStartHour: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 23 })).pipe(
+    Schema.withDecodingDefault(Effect.succeed(9)),
+  ),
+  dayBarWorkEndHour: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 24 })).pipe(
+    Schema.withDecodingDefault(Effect.succeed(19)),
+  ),
+  dayBarShowOnly: Schema.String.check(Schema.isMaxLength(500)).pipe(
+    Schema.withDecodingDefault(Effect.succeed("")),
+  ),
+  dayBarHide: Schema.String.check(Schema.isMaxLength(500)).pipe(
+    Schema.withDecodingDefault(Effect.succeed("")),
+  ),
+  dayBarHideCanceled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  dayBarShowPercent: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   boringSidebarMultilineRows: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
@@ -2432,6 +2496,9 @@ export function requiredScopesForProjectMutation(
 }
 
 export const ClientSettingsPatch = Schema.Struct({
+  sidebarSavedViews: Schema.optionalKey(Schema.Array(SidebarSavedView)),
+  sidebarPinnedViewIds: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+  sidebarThreadListOrder: Schema.optionalKey(SidebarThreadListOrder),
   notificationMode: Schema.optionalKey(NotificationMode),
   inAppNotificationsEnabled: Schema.optionalKey(Schema.Boolean),
   diffColorScheme: Schema.optionalKey(DiffColorScheme),
@@ -2489,6 +2556,18 @@ export const ClientSettingsPatch = Schema.Struct({
   proactivePanelsEnabled: Schema.optionalKey(Schema.Boolean),
   showSkillsInSlashMenu: Schema.optionalKey(Schema.Boolean),
   boringSidebarEnabled: Schema.optionalKey(Schema.Boolean),
+  sidebarSubagentTreeEnabled: Schema.optionalKey(Schema.Boolean),
+  dayBarPosition: Schema.optionalKey(DayBarPosition),
+  dayBarWorkStartHour: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 23 })),
+  ),
+  dayBarWorkEndHour: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 24 })),
+  ),
+  dayBarShowOnly: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(500))),
+  dayBarHide: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(500))),
+  dayBarHideCanceled: Schema.optionalKey(Schema.Boolean),
+  dayBarShowPercent: Schema.optionalKey(Schema.Boolean),
   boringSidebarMultilineRows: Schema.optionalKey(Schema.Boolean),
   toolCallVisibility: Schema.optionalKey(ToolCallVisibility),
   screenReaderAnnouncements: Schema.optionalKey(ScreenReaderAnnouncements),

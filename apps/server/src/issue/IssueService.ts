@@ -17,6 +17,12 @@ import {
   type IssueTrackerAccountId,
   SourceControlProviderKind,
   type IssueCandidates,
+  type IssueBoard,
+  type IssueBoardInput,
+  type IssueChildren,
+  type IssueChildrenInput,
+  type IssueHistoryInput,
+  type IssueHistoryResult,
   type IssueCandidatesInput,
   type IssueCommentInput,
   type IssueCommentsPage,
@@ -53,6 +59,7 @@ import {
   type TrackerIssueLink,
 } from "@t3tools/source-control-core/server/IssueTracker";
 import { asIssueTrackerAccount } from "@t3tools/source-control-core/server/IssueTrackerHost";
+import { adoFreshnessWindowMs } from "@t3tools/shared/adoFreshness";
 import { parseUrl } from "@t3tools/shared/url";
 
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
@@ -63,8 +70,11 @@ import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
 const DEFAULT_LIST_LIMIT = 50;
 const SCOPE_CONCURRENCY = 4;
-// Every client polls linked issues; one shared read per window keeps them off the tracker's quota.
-const DETAIL_CACHE_TTL = Duration.seconds(30);
+// Every client polls linked issues; one shared read per freshness window (a minute in working
+// hours, an hour outside them) keeps them off the tracker's quota. `refresh` skips it.
+const detailCacheTtl = () =>
+  // @effect-diagnostics-next-line globalDate:off - `Cache` asks for a TTL synchronously, outside an Effect.
+  Duration.millis(adoFreshnessWindowMs("live", Date.now()));
 const DETAIL_CACHE_CAPACITY = 512;
 
 /** Equal by `key` alone, so the cache can run the read it carries on a miss. */
@@ -206,6 +216,14 @@ export class IssueService extends Context.Service<
     readonly candidates: (
       input: IssueCandidatesInput,
     ) => Effect.Effect<IssueCandidates, IssueError>;
+    /** Sub-tasks of the given parents; none for a tracker that cannot list them. */
+    readonly listChildren: (
+      input: IssueChildrenInput,
+    ) => Effect.Effect<ReadonlyArray<IssueChildren>, IssueError>;
+    /** State and board-column history of a board's items; none for a tracker without it. */
+    readonly history: (input: IssueHistoryInput) => Effect.Effect<IssueHistoryResult, IssueError>;
+    /** Board columns and workflow states; empty for a tracker with no board. */
+    readonly board: (input: IssueBoardInput) => Effect.Effect<IssueBoard, IssueError>;
     readonly create: (input: IssueCreateInput) => Effect.Effect<IssueCreateResult, IssueError>;
     readonly comment: (input: IssueCommentInput) => Effect.Effect<void, IssueError>;
     readonly update: (input: IssueUpdateInput) => Effect.Effect<void, IssueError>;
@@ -246,7 +264,7 @@ const make = Effect.gen(function* () {
   const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
   const details = yield* Cache.makeWith((read: DetailRead) => read.lookup, {
     capacity: DETAIL_CACHE_CAPACITY,
-    timeToLive: (exit) => (Exit.isSuccess(exit) ? DETAIL_CACHE_TTL : Duration.zero),
+    timeToLive: (exit) => (Exit.isSuccess(exit) ? detailCacheTtl() : Duration.zero),
   });
   /** After a write, the next read must see it. */
   const invalidateDetail = (project: ProjectTrackerBinding, key: string) =>
@@ -520,6 +538,14 @@ const make = Effect.gen(function* () {
       scopes.values(),
       (project) =>
         Effect.gen(function* () {
+          const iterationTeam = input.azureDevOps?.currentIterationTeam;
+          if (
+            iterationTeam &&
+            (project.tracker !== "azure-devops" ||
+              project.host !== iterationTeam.host.toLowerCase() ||
+              project.scope.toLowerCase() !== iterationTeam.scope.toLowerCase())
+          )
+            return;
           const key = listCursorKey(project);
           // A continuation names the scopes it wants; one not named has nothing to add.
           if (continuing !== undefined && continuing[key] === undefined) return;
@@ -542,6 +568,7 @@ const make = Effect.gen(function* () {
                 query: input.query,
                 labels: input.labels,
                 assignee: input.assignee,
+                azureDevOps: input.azureDevOps,
                 sort,
                 cursor,
                 refresh: input.refresh,
@@ -718,8 +745,57 @@ const make = Effect.gen(function* () {
                 host: project.host,
                 scope: project.scope,
                 ...(input.query?.trim() ? { query: input.query.trim() } : {}),
+                ...(input.refresh === true ? { refresh: true } : {}),
               })
               .pipe(Effect.mapError(toIssueError("candidates"))),
+      ),
+    );
+
+  const listChildren: IssueService["Service"]["listChildren"] = (input) =>
+    requireProject(input).pipe(
+      Effect.flatMap((project) =>
+        project.api.listChildren === undefined
+          ? Effect.succeed([])
+          : project.api
+              .listChildren({
+                cwd: project.project.workspaceRoot,
+                host: project.host,
+                scope: project.scope,
+                parentKeys: input.parentKeys,
+              })
+              .pipe(Effect.mapError(toIssueError("listChildren"))),
+      ),
+    );
+
+  const history: IssueService["Service"]["history"] = (input) =>
+    requireProject(input).pipe(
+      Effect.flatMap((project) =>
+        project.api.getHistory === undefined
+          ? Effect.succeed({ items: [], unavailable: [] })
+          : project.api
+              .getHistory({
+                cwd: project.project.workspaceRoot,
+                host: project.host,
+                scope: project.scope,
+                items: input.items,
+              })
+              .pipe(Effect.mapError(toIssueError("history"))),
+      ),
+    );
+
+  const board: IssueService["Service"]["board"] = (input) =>
+    requireProject(input).pipe(
+      Effect.flatMap((project) =>
+        project.api.getBoard === undefined
+          ? Effect.succeed({ teams: [], types: [] })
+          : project.api
+              .getBoard({
+                cwd: project.project.workspaceRoot,
+                host: project.host,
+                scope: project.scope,
+                ...(input.refresh === true ? { refresh: true } : {}),
+              })
+              .pipe(Effect.mapError(toIssueError("board"))),
       ),
     );
 
@@ -1040,6 +1116,9 @@ const make = Effect.gen(function* () {
     comments: traced("comments", comments),
     templates: traced("templates", templates),
     candidates: interactive(traced("candidates", candidates)),
+    listChildren: traced("listChildren", listChildren),
+    board: traced("board", board),
+    history: traced("history", history),
     create: interactive(traced("create", create)),
     comment: interactive(traced("comment", comment)),
     update: interactive(traced("update", update)),

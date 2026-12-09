@@ -140,6 +140,13 @@ import {
   AgentSessionScanError,
 } from "./agentSessions.ts";
 import {
+  DailyUpdatesInput,
+  DailyUpdatesResult,
+  WorkSignalsError,
+  WorkSignalsGit,
+  WorkSignalsInput,
+} from "./workSignals.ts";
+import {
   AssetAccessError,
   AssetCreateUrlInput,
   AssetCreateUrlResult,
@@ -217,8 +224,13 @@ import {
   ProviderUploadFeedbackResult,
 } from "./provider.ts";
 import { ProviderInstanceId, ProviderInstanceMutation } from "./providerInstance.ts";
+import { IssueHistoryInput, IssueHistoryResult } from "./issueHistory.ts";
 import {
+  IssueBoard,
+  IssueBoardInput,
   IssueCandidates,
+  IssueChildren,
+  IssueChildrenInput,
   IssueCandidatesInput,
   IssueCommentInput,
   IssueCommentsPage,
@@ -541,6 +553,8 @@ export const WS_METHODS = {
   filesystemGetMetadata: "filesystem.getMetadata",
   agentSessionsScan: "agentSessions.scan",
   agentSessionsImport: "agentSessions.import",
+  workSignalsGit: "workSignals.git",
+  workSignalsDailyUpdates: "workSignals.dailyUpdates",
   assetsCreateUrl: "assets.createUrl",
   assetsPersistChatAttachments: "assets.persistChatAttachments",
   attachmentsCreateUploadUrl: "attachments.createUploadUrl",
@@ -749,6 +763,9 @@ export const WS_METHODS = {
   issuesComments: "issues.comments",
   issuesTemplates: "issues.templates",
   issuesCandidates: "issues.candidates",
+  issuesChildren: "issues.children",
+  issuesBoard: "issues.board",
+  issuesHistory: "issues.history",
   issuesCreate: "issues.create",
   issuesComment: "issues.comment",
   issuesUpdate: "issues.update",
@@ -1608,6 +1625,27 @@ const WsIssuesCandidatesRpc = Rpc.make(WS_METHODS.issuesCandidates, {
   error: IssueRpcError,
 });
 
+/** Sub-tasks of a page of parents, in one request. */
+const WsIssuesChildrenRpc = Rpc.make(WS_METHODS.issuesChildren, {
+  payload: IssueChildrenInput,
+  success: Schema.Array(IssueChildren),
+  error: IssueRpcError,
+});
+
+/** State and board-column history of a board's items, read-only, for sprint health and replay. */
+const WsIssuesHistoryRpc = Rpc.make(WS_METHODS.issuesHistory, {
+  payload: IssueHistoryInput,
+  success: IssueHistoryResult,
+  error: IssueRpcError,
+});
+
+/** A scope's board columns and workflow states, read-only, for the work-item board. */
+const WsIssuesBoardRpc = Rpc.make(WS_METHODS.issuesBoard, {
+  payload: IssueBoardInput,
+  success: IssueBoard,
+  error: IssueRpcError,
+});
+
 const WsIssuesCreateRpc = Rpc.make(WS_METHODS.issuesCreate, {
   payload: IssueCreateInput,
   success: IssueCreateResult,
@@ -1892,6 +1930,20 @@ const WsAgentSessionsScanRpc = Rpc.make(WS_METHODS.agentSessionsScan, {
   payload: AgentSessionScanInput,
   success: AgentSessionScanResult,
   error: Schema.Union([AgentSessionScanError, EnvironmentAuthorizationError]),
+});
+
+/** Read-only git facts for a project's checkout: recent and unpushed commits, local changes. */
+const WsWorkSignalsGitRpc = Rpc.make(WS_METHODS.workSignalsGit, {
+  payload: WorkSignalsInput,
+  success: WorkSignalsGit,
+  error: Schema.Union([WorkSignalsError, EnvironmentAuthorizationError]),
+});
+
+/** The daily-update skill's saved summaries, read-only, from its configured output folder. */
+const WsWorkSignalsDailyUpdatesRpc = Rpc.make(WS_METHODS.workSignalsDailyUpdates, {
+  payload: DailyUpdatesInput,
+  success: DailyUpdatesResult,
+  error: Schema.Union([WorkSignalsError, EnvironmentAuthorizationError]),
 });
 
 const WsAgentSessionsImportRpc = Rpc.make(WS_METHODS.agentSessionsImport, {
@@ -2693,6 +2745,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsIssuesCommentsRpc,
   WsIssuesTemplatesRpc,
   WsIssuesCandidatesRpc,
+  WsIssuesChildrenRpc,
+  WsIssuesBoardRpc,
+  WsIssuesHistoryRpc,
   WsIssuesLinkedThreadsRpc,
   WsIssuesCreateRpc,
   WsIssuesCommentRpc,
@@ -2869,6 +2924,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsFilesystemGetMetadataRpc,
   WsAgentSessionsScanRpc,
   WsAgentSessionsImportRpc,
+  WsWorkSignalsGitRpc,
+  WsWorkSignalsDailyUpdatesRpc,
   WsAssetsCreateUrlRpc,
   WsAssetsPersistChatAttachmentsRpc,
   WsAttachmentsCreateUploadUrlRpc,

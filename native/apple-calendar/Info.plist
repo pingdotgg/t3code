@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Embedded in the helper's __TEXT,__info_plist section. Inside the app, macOS shows the app's own
+     usage strings instead, as the app is the responsible process; these cover a run on its own. -->
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>com.t3tools.t3code.apple-calendar</string>
+  <key>CFBundleName</key>
+  <string>t3-apple-calendar</string>
+  <key>NSCalendarsFullAccessUsageDescription</key>
+  <string>Raj's Code reads today's meetings to show them on your day bar.</string>
+  <key>NSCalendarsUsageDescription</key>
+  <string>Raj's Code reads today's meetings to show them on your day bar.</string>
+</dict>
+</plist>

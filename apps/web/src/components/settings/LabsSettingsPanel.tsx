@@ -15,6 +15,7 @@ import { Button } from "../ui/button";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
+import { DayBarSettingsSection } from "./DayBarSettings";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { ScopedSwitch } from "./ScopedSwitch";
 import {
@@ -39,6 +40,7 @@ export function LabsSettingsPanel() {
     <SettingsPageContainer>
       <SettingsSection id="beta" title={gt`Beta`}>
         <BoringSidebarRow />
+        <SidebarSubagentTreeRow />
         {/* Clerk is only mounted when this build has T3 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <LinkedEnvironmentsRow />
@@ -50,7 +52,31 @@ export function LabsSettingsPanel() {
         <FastWorktreeCheckoutRow />
         <AgentFeedbackRow />
       </SettingsSection>
+      <DayBarSettingsSection />
     </SettingsPageContainer>
+  );
+}
+
+function SidebarSubagentTreeRow() {
+  const searchableSetting = useSearchableSetting();
+  const enabled = useScopedSettings((settings) => settings.sidebarSubagentTreeEnabled);
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("sidebar-subagent-tree")}
+      devicePreference
+      description={gt`Show subagents under their parent thread. Branches start collapsed.`}
+      control={
+        <Switch
+          checked={enabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ sidebarSubagentTreeEnabled: Boolean(checked) })
+          }
+          aria-label={gt`Subagent tree`}
+        />
+      }
+    />
   );
 }
 

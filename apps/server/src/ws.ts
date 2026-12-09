@@ -135,6 +135,7 @@ import {
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
   WS_METHODS,
+  WorkSignalsError,
   WsRpcGroup,
 } from "@t3tools/contracts";
 import {
@@ -276,6 +277,9 @@ import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
+import * as VcsProcess from "./vcs/VcsProcess.ts";
+import { readDailyUpdates } from "./workSignals/dailyUpdates.ts";
+import { readGitSignals } from "./workSignals/gitSignals.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as ThreadWorkspaceService from "./project/ThreadWorkspaceService.ts";
@@ -2097,6 +2101,7 @@ export const layerWsRpc = (
       const remoteOpenTargets = yield* RemoteOpenTargets.RemoteOpenTargets;
       const directEndpoints = yield* DirectEndpoints.DirectEndpoints;
       const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
+      const vcsProcess = yield* VcsProcess.VcsProcess;
       const review = yield* ReviewService.ReviewService;
       const vcsProvisioning = yield* VcsProvisioningService.VcsProvisioningService;
       const vcsStatusBroadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
@@ -2643,6 +2648,9 @@ export const layerWsRpc = (
         [WS_METHODS.issuesComments]: (input) => issues.comments(input),
         [WS_METHODS.issuesTemplates]: (input) => issues.templates(input),
         [WS_METHODS.issuesCandidates]: (input) => issues.candidates(input),
+        [WS_METHODS.issuesChildren]: (input) => issues.listChildren(input),
+        [WS_METHODS.issuesBoard]: (input) => issues.board(input),
+        [WS_METHODS.issuesHistory]: (input) => issues.history(input),
         [WS_METHODS.issuesLinkedThreads]: (input) => threadIssues.linkedThreads(input),
         [WS_METHODS.issuesCreate]: (input) => issues.create(input),
         [WS_METHODS.issuesComment]: (input) => issues.comment(input),
@@ -4038,6 +4046,23 @@ export const layerWsRpc = (
         [WS_METHODS.attachmentsCreateUploadUrl]: (input) => issueAttachmentUploadUrl(input),
         [WS_METHODS.attachmentsDelete]: (input) => deletePendingAttachment(input.attachmentId),
         [WS_METHODS.agentSessionsScan]: () => agentSessionScanner.scan,
+        [WS_METHODS.workSignalsDailyUpdates]: (input) => readDailyUpdates(input),
+        [WS_METHODS.workSignalsGit]: (input) =>
+          Effect.gen(function* () {
+            const project = yield* projectService
+              .getById(input.projectId)
+              .pipe(
+                Effect.mapError(
+                  () => new WorkSignalsError({ detail: "The project could not be read." }),
+                ),
+              );
+            if (Option.isNone(project)) {
+              return yield* new WorkSignalsError({ detail: "The project was not found." });
+            }
+            return yield* readGitSignals(project.value.workspaceRoot).pipe(
+              Effect.provideService(VcsProcess.VcsProcess, vcsProcess),
+            );
+          }),
         [WS_METHODS.agentSessionsImport]: (input) =>
           agentSessionImporter.importRecentAgentThreads(input),
         [WS_METHODS.assetsCreateUrl]:

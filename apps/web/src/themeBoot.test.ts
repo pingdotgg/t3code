@@ -12,10 +12,12 @@ import {
   GROVE_THEME,
   IRIS_THEME,
   OCEAN_THEME,
+  SLATE_THEME,
   THEME_APPEARANCE_MODE_STORAGE_KEY,
   THEME_FOLLOW_SYSTEM_STORAGE_KEY,
   toCanonicalThemeColor,
 } from "./themePalette";
+import { ENVIRONMENT_THEMES_STORAGE_KEY, publishedThemeDefinitions } from "./themePalette";
 
 const THEME_STORAGE_KEY = "t3code:theme";
 
@@ -165,6 +167,46 @@ describe("index.html boot script", () => {
       prefersDark: false,
     },
     {
+      name: "Grove follows a dark OS",
+      storage: { [THEME_STORAGE_KEY]: "grove", [THEME_FOLLOW_SYSTEM_STORAGE_KEY]: "true" },
+      prefersDark: true,
+    },
+    {
+      name: "Ocean follows a dark OS",
+      storage: { [THEME_STORAGE_KEY]: "ocean", [THEME_FOLLOW_SYSTEM_STORAGE_KEY]: "true" },
+      prefersDark: true,
+    },
+    {
+      name: "Ember follows a dark OS",
+      storage: { [THEME_STORAGE_KEY]: "ember", [THEME_FOLLOW_SYSTEM_STORAGE_KEY]: "true" },
+      prefersDark: true,
+    },
+    {
+      name: "Iris follows a dark OS",
+      storage: { [THEME_STORAGE_KEY]: "iris", [THEME_FOLLOW_SYSTEM_STORAGE_KEY]: "true" },
+      prefersDark: true,
+    },
+    {
+      name: "Slate with no stored mode starts in its dark base on a light OS",
+      storage: { [THEME_STORAGE_KEY]: "slate" },
+      prefersDark: false,
+    },
+    {
+      name: "Slate follows a light OS into its light variant",
+      storage: { [THEME_STORAGE_KEY]: "slate", [THEME_FOLLOW_SYSTEM_STORAGE_KEY]: "true" },
+      prefersDark: false,
+    },
+    {
+      name: "a legacy t3-grove preference resolves through the alias",
+      storage: { [THEME_STORAGE_KEY]: "t3-grove", [THEME_FOLLOW_SYSTEM_STORAGE_KEY]: "true" },
+      prefersDark: true,
+    },
+    {
+      name: "legacy t3-chat-dark resolves to dark T3 Chat",
+      storage: { [THEME_STORAGE_KEY]: "t3-chat-dark" },
+      prefersDark: true,
+    },
+    {
       name: "a dual-mode custom theme follows the OS",
       storage: {
         [THEME_STORAGE_KEY]: "rosewood",
@@ -199,9 +241,76 @@ describe("index.html boot script", () => {
     expect(boot.isDark).toBe(runtimeResolvedAppearance(storage, prefersDark) === "dark");
   });
 
+  it("starts Slate dark when no appearance mode is stored, even on a light OS", () => {
+    const boot = runBootScript({ storage: { [THEME_STORAGE_KEY]: "slate" }, prefersDark: false });
+    expect(boot.themeId).toBe("slate");
+    expect(boot.isDark).toBe(true);
+    expect(boot.bootVariables["--boot-background"]).toBe(SLATE_THEME.colors.canvas);
+  });
+
+  it("accepts exponent-form OKLCH before the runtime mounts", () => {
+    const colors = {
+      canvas: "oklch(9.5e-1 1e-2 2.8e2)",
+      chrome: "oklch(9.4e-1 1e-2 2.8e2)",
+      text: "oklch(2e-1 0 0 / 9e-1)",
+      accent: "oklch(6.2e-1 0.2 2.8e2)",
+    };
+    const boot = runBootScript({
+      storage: {
+        [THEME_STORAGE_KEY]: "scientific",
+        [CUSTOM_THEMES_STORAGE_KEY]: JSON.stringify([
+          {
+            id: "scientific",
+            label: "Scientific",
+            appearance: "light",
+            colors,
+          },
+        ]),
+      },
+      prefersDark: false,
+    });
+
+    expect(boot.bootVariables["--boot-background"]).toBe(colors.canvas);
+    expect(boot.bootVariables["--boot-foreground"]).toBe(colors.text);
+    expect(boot.bootVariables["--boot-accent"]).toBe(colors.accent);
+    expect(boot.backgroundColor).toBe(colors.chrome);
+    expect(boot.metaContent).toBe(colors.chrome);
+  });
+
+  it("paints a published theme from its stored copy before the server connects", () => {
+    const [published] = publishedThemeDefinitions([
+      {
+        id: "nightfall",
+        name: "Nightfall",
+        appearance: "dark",
+        canvas: "#1a1b26",
+        accent: "#7aa2f7",
+      },
+    ]);
+    if (!published) throw new Error("expected the published theme");
+    const boot = runBootScript({
+      storage: {
+        [THEME_STORAGE_KEY]: "nightfall",
+        [ENVIRONMENT_THEMES_STORAGE_KEY]: JSON.stringify([published]),
+      },
+      prefersDark: true,
+    });
+
+    expect(boot.themeId).toBe("nightfall");
+    expect(boot.bootVariables["--boot-background"]).toBe(published.colors.canvas);
+    expect(boot.backgroundColor).toBe(published.colors.chrome);
+  });
+
   it("keeps every built-in boot splash in sync with the real palettes", () => {
-    for (const theme of [T3_CHAT_THEME, GROVE_THEME, OCEAN_THEME, EMBER_THEME, IRIS_THEME]) {
-      expect(theme.appearance).toBe("light");
+    for (const theme of [
+      T3_CHAT_THEME,
+      GROVE_THEME,
+      OCEAN_THEME,
+      EMBER_THEME,
+      IRIS_THEME,
+      SLATE_THEME,
+    ]) {
+      expect(theme.appearance).toBe(theme === SLATE_THEME ? "dark" : "light");
       for (const mode of ["light", "dark"] as const) {
         const colors = getThemeColorsForMode(theme, mode);
         expect(colors).not.toBeNull();

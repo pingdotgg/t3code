@@ -1120,6 +1120,34 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
   pcm: Schema.Uint8Array,
 });
 
+/** One of today's or tomorrow's calendar events, as the macOS Calendar helper reads it. */
+export const DesktopCalendarEventSchema = Schema.Struct({
+  title: Schema.String,
+  startMs: Schema.Number,
+  endMs: Schema.Number,
+  allDay: Schema.Boolean,
+  /** The calendar's name and colour (#rrggbb). */
+  calendar: Schema.String,
+  color: Schema.optional(Schema.String),
+  /** The meeting's join link, when one was found; never the event's notes. */
+  url: Schema.optional(Schema.String),
+});
+export type DesktopCalendarEvent = typeof DesktopCalendarEventSchema.Type;
+
+/** `unavailable`: no helper (not macOS, a dev build without Xcode) or it failed to run. */
+export const DesktopCalendarEventsSchema = Schema.Struct({
+  access: Schema.Literals([
+    "granted",
+    "notDetermined",
+    "denied",
+    "restricted",
+    "writeOnly",
+    "unavailable",
+  ]),
+  events: Schema.Array(DesktopCalendarEventSchema),
+});
+export type DesktopCalendarEvents = typeof DesktopCalendarEventsSchema.Type;
+
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
@@ -1267,6 +1295,10 @@ export interface DesktopBridge {
     supportedLocales: () => Promise<readonly string[]>;
     prepare: (locale: string) => Promise<DesktopAppleSpeechResult>;
     transcribe: (input: { locale: string; pcm: Uint8Array }) => Promise<DesktopAppleSpeechResult>;
+  };
+  /** Today's and tomorrow's macOS Calendar events, read-only; absent in older desktop builds. */
+  appleCalendar?: {
+    events: () => Promise<DesktopCalendarEvents>;
   };
 }
 

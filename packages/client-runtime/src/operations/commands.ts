@@ -15,6 +15,7 @@ import {
   type NodeId,
   type OrchestrationV2Command,
   type OrchestrationV2CreationSource,
+  type OrchestrationV2ThreadProjection,
   type OrchestrationV2GetThreadProjectionInput,
   type PlanId,
   type ProjectId,
@@ -33,9 +34,13 @@ import {
   type UploadChatAttachment,
   type GuestMessageId,
 } from "@t3tools/contracts";
-import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import {
+  backgroundWorkHoldsCompletion,
+  derivePendingBackgroundWork,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";
 import * as Exit from "effect/Exit";
@@ -650,6 +655,94 @@ export const settleThread = Effect.fn("EnvironmentCommands.settleThread")(functi
 ) {
   return yield* simpleThreadCommand("thread.settle", input);
 });
+
+class ThreadSettlementPreparationError extends Schema.TaggedError<ThreadSettlementPreparationError>()(
+  "ThreadSettlementPreparationError",
+  { message: Schema.String },
+) {}
+
+function threadHasWorkToStop(projection: OrchestrationV2ThreadProjection) {
+  return (
+    projection.runs.some(
+      ({ status }) =>
+        status === "preparing" ||
+        status === "starting" ||
+        status === "running" ||
+        status === "waiting",
+    ) ||
+    backgroundWorkHoldsCompletion(
+      derivePendingBackgroundWork({
+        latestRun: projection.runs.findLast(({ status }) => status !== "queued"),
+        providerThreads: projection.providerThreads,
+        turnItems: projection.turnItems,
+        activeProviderThreadId: projection.thread.activeProviderThreadId,
+        runs: projection.runs,
+      }),
+    )
+  );
+}
+
+/** Stop only reviewed work, then let the server enforce its normal settle rules. */
+export const settleThreadStoppingWork = Effect.fn("EnvironmentCommands.settleThreadStoppingWork")(
+  function* ({ threadId }: ThreadCommandInput) {
+    const initial = yield* getProjection(threadId);
+    if (initial.thread.settledOverride === "settled") return { sequence: 0 };
+    const runIds = new Set(initial.runs.map(({ id }) => id));
+    const pending = initial.runtimeRequests.filter(({ status }) => status === "pending");
+    let current = initial;
+    if (threadHasWorkToStop(current) || current.runs.some(({ status }) => status === "queued")) {
+      yield* dispatch({
+        type: "thread.stop",
+        commandId: yield* allocateCommandId({}),
+        threadId,
+        stopDelegatedTasks: false,
+      });
+      current = yield* getProjection(threadId);
+    }
+
+    for (const request of pending) {
+      if (
+        !current.runtimeRequests.some(({ id, status }) => id === request.id && status === "pending")
+      )
+        continue;
+      yield* dispatch({
+        type: "runtime-request.respond",
+        commandId: yield* allocateCommandId({}),
+        threadId,
+        requestId: request.id,
+        decision: "cancel",
+      });
+      current = yield* getProjection(threadId);
+    }
+
+    for (let wait = 0; threadHasWorkToStop(current); wait++) {
+      if (wait === 20) {
+        return yield* new ThreadSettlementPreparationError({
+          message: "Thread work did not stop in time.",
+        });
+      }
+      yield* Effect.sleep("500 millis");
+      current = yield* getProjection(threadId);
+    }
+    for (const run of current.runs) {
+      if (run.status === "queued" && runIds.has(run.id)) {
+        yield* cancelQueuedRun({ threadId, runId: run.id });
+      }
+    }
+    const latestRunId = current.runs.at(-1)?.id;
+    if (latestRunId !== undefined && !runIds.has(latestRunId)) {
+      return yield* new ThreadSettlementPreparationError({
+        message: "The thread received new work. Review it before settling.",
+      });
+    }
+    return yield* dispatch({
+      type: "thread.settle",
+      commandId: yield* allocateCommandId({}),
+      threadId,
+      ...(latestRunId === undefined ? {} : { expectedLatestRunId: latestRunId }),
+    });
+  },
+);
 
 export const pinThread = Effect.fn("EnvironmentCommands.pinThread")(function* (
   input: PinThreadInput,

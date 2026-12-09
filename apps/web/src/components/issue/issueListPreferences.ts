@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import {
+  AzureDevOpsIssueFilters,
   EnvironmentId,
   ISSUE_LIST_MAX_EXCLUDED_PROJECTS,
   IssueInvolvement,
@@ -8,6 +9,8 @@ import {
   ProjectId,
 } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+
+import { upgradeAzureDevOpsFilters } from "./issuesSearch.logic";
 
 /**
  * What the issues page remembers between visits; the selection in the URL is not part of it.
@@ -25,6 +28,7 @@ export interface IssueListPreferences {
   /** `label`, `assignee` and `order` for the same reason: the pull-request page has `labels` and `sort`. */
   readonly label?: ReadonlyArray<string> | undefined;
   readonly assignee?: string | undefined;
+  readonly azureDevOps?: AzureDevOpsIssueFilters | undefined;
   readonly order?: "created" | undefined;
 }
 
@@ -52,6 +56,7 @@ export const IssueListPreferencesSchema = Schema.Struct({
   q: Schema.optional(BoundedPreference),
   label: Schema.optional(Schema.Array(BoundedPreference).check(Schema.isMaxLength(LABELS_MAX))),
   assignee: Schema.optional(BoundedPreference),
+  azureDevOps: Schema.optional(AzureDevOpsIssueFilters),
   order: Schema.optional(Schema.Literal("created")),
 });
 const decodePreferences = Schema.decodeUnknownOption(IssueListPreferencesSchema);
@@ -71,6 +76,7 @@ export function issueListPreferences(search: {
   readonly q?: string | undefined;
   readonly label?: ReadonlyArray<string> | undefined;
   readonly assignee?: string | undefined;
+  readonly azureDevOps?: AzureDevOpsIssueFilters | undefined;
   readonly order?: "created" | undefined;
 }): IssueListPreferences {
   return {
@@ -83,6 +89,7 @@ export function issueListPreferences(search: {
     ...(search.q ? { q: bounded(search.q) } : {}),
     ...(search.label?.length ? { label: search.label.slice(0, LABELS_MAX).map(bounded) } : {}),
     ...(search.assignee ? { assignee: bounded(search.assignee) } : {}),
+    ...(search.azureDevOps ? { azureDevOps: search.azureDevOps } : {}),
     ...(search.order ? { order: search.order } : {}),
   };
 }
@@ -91,7 +98,12 @@ export function readIssueListPreferences(): IssueListPreferences {
   try {
     const raw = storage()?.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_ISSUE_LIST_PREFERENCES;
-    const decoded = decodePreferences(JSON.parse(raw));
+    const stored: unknown = JSON.parse(raw);
+    const decoded = decodePreferences(
+      typeof stored === "object" && stored !== null && "azureDevOps" in stored
+        ? { ...stored, azureDevOps: upgradeAzureDevOpsFilters(stored.azureDevOps) }
+        : stored,
+    );
     return decoded._tag === "Some"
       ? issueListPreferences(decoded.value)
       : DEFAULT_ISSUE_LIST_PREFERENCES;

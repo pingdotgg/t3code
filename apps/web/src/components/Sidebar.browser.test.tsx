@@ -52,12 +52,21 @@ import { useEnvironmentIdentities } from "../state/environments";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
+import { threadEnvironment } from "../state/threads";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { liveShellEnvironmentIdsAtom } from "../state/shell";
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
+import {
+  applyNeedsYouFilter,
+  clearNeedsYouFilter,
+  useNeedsYouFilterStore,
+} from "./sidebar/needsYouFilterStore";
 import { SidebarProvider } from "./ui/sidebar";
+import { workspaceAreaProps } from "../lib/workspaceFocus";
 
 vi.mock(import("../state/olderSettledShelf"), async (original) => {
   const actual = await original();
@@ -1046,5 +1055,551 @@ describe("sidebar thread card layout", () => {
     expect(badge).not.toBeNull();
     expect(badge?.textContent).toBe("4");
     expect(withoutBadgeRow.querySelector('[role="img"][aria-label*="subagent"]')).toBeNull();
+  });
+});
+
+it("keeps subagent branches collapsed and opens conversations independently of expansion", async () => {
+  using stack = new DisposableStack();
+  const previousSettings = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(previousSettings));
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarSubagentTreeEnabled: true });
+
+  const activeProject = project("Vantage");
+  const parent = { ...threadShell(activeProject.id, 0), title: "Improve release checks" };
+  const child = {
+    ...threadShell(activeProject.id, 1),
+    title: "Review CI workflow",
+    lineage: {
+      ...parent.lineage,
+      parentThreadId: parent.id,
+      relationshipToParent: "subagent" as const,
+    },
+    worktreePath: "/worktrees/review-ci",
+  };
+  const grandchild = {
+    ...threadShell(activeProject.id, 2),
+    title: "Check retry behavior",
+    lineage: { ...child.lineage, parentThreadId: child.id },
+    worktreePath: child.worktreePath,
+  };
+  vi.mocked(useProjects).mockReturnValue([activeProject]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([parent, child, grandchild]);
+  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+  vi.mocked(useHandleNewThread).mockReturnValue({
+    activeDraftThread: null,
+    activeThread: null,
+    defaultProjectRef: null,
+    defaultProjectFallbackReady: true,
+    handleNewThread: vi.fn(),
+    routeDraftId: null,
+    routeThreadRef: null,
+  });
+  const sidebar = () => (
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>
+  );
+  await using screen = await render(sidebar());
+  using navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+  const expand = screen.getByRole("button", { name: /^Expand subagents/ });
+  const collapse = screen.getByRole("button", { name: /^Collapse subagents/ });
+  await expect.element(expand).toHaveAttribute("aria-expanded", "false");
+  await expect.element(screen.getByText(child.title)).not.toBeInTheDocument();
+  await userEvent.click(screen.getByText(parent.title));
+  expect(navigate).toHaveBeenCalledOnce();
+  (screen.getByTestId("sidebar-row-card").element() as HTMLElement).focus();
+  await userEvent.keyboard("{ArrowRight}");
+  const idle = screen.getByRole("button", { name: "Idle (1)", exact: true });
+  await expect.element(idle).toBeVisible();
+  await expect.element(screen.getByText(child.title)).not.toBeInTheDocument();
+  await userEvent.keyboard("{ArrowRight}{ArrowRight}{ArrowRight}");
+  await expect.element(screen.getByText(child.title)).toBeVisible();
+  await expect.element(screen.getByText("Separate worktree")).toBeInTheDocument();
+  await expect.element(screen.getByText(grandchild.title)).not.toBeInTheDocument();
+  expect(navigate).toHaveBeenCalledOnce();
+  await expect.element(screen.getByRole("button", { name: /Review CI workflow/ })).toHaveFocus();
+  await userEvent.keyboard("{ArrowRight}{ArrowRight}{ArrowRight}");
+  await expect.element(screen.getByText(grandchild.title)).toBeVisible();
+  await userEvent.click(screen.getByText(grandchild.title));
+  expect(navigate).toHaveBeenLastCalledWith(
+    expect.objectContaining({ params: expect.objectContaining({ threadId: grandchild.id }) }),
+  );
+  await userEvent.click(collapse.first());
+  await expect.element(screen.getByText(child.title)).not.toBeInTheDocument();
+
+  const newChild = {
+    ...child,
+    id: ThreadId.make("new-child"),
+    title: "Check release notes",
+    worktreePath: null,
+  };
+  vi.mocked(useQuietThreadShells).mockReturnValue([parent, child, grandchild, newChild]);
+  await screen.rerender(sidebar());
+  await userEvent.click(expand);
+  await userEvent.click(screen.getByRole("button", { name: "Idle (2)", exact: true }));
+  await expect.element(screen.getByText(newChild.title)).toBeVisible();
+
+  await userEvent.click(collapse.first());
+  const grandchildRef = scopeThreadRef(grandchild.environmentId, grandchild.id);
+  vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: grandchildRef });
+  vi.mocked(useHandleNewThread).mockReturnValue({
+    activeDraftThread: null,
+    activeThread: null,
+    defaultProjectRef: null,
+    defaultProjectFallbackReady: true,
+    handleNewThread: vi.fn(),
+    routeDraftId: null,
+    routeThreadRef: grandchildRef,
+  });
+  await screen.rerender(sidebar());
+  await expect.element(screen.getByText(grandchild.title)).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: grandchild.title }))
+    .toHaveAttribute("aria-current", "page");
+  expect(screen.container.querySelectorAll("[aria-current]")).toHaveLength(1);
+
+  const parentRef = scopeThreadRef(parent.environmentId, parent.id);
+  vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: parentRef });
+  await screen.rerender(sidebar());
+  await expect.element(expand).toBeVisible();
+  const navigationCount = navigate.mock.calls.length;
+  await userEvent.click(screen.getByText(parent.title));
+  await expect.element(collapse).toBeVisible();
+  await userEvent.click(screen.getByText(parent.title));
+  await expect.element(expand).toBeVisible();
+  expect(navigate).toHaveBeenCalledTimes(navigationCount);
+
+  const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+  {
+    using _timers = fakeTimers();
+    await userEvent.keyboard(`{${modifier}>}`);
+    await act(() => vi.advanceTimersByTime(THREAD_JUMP_HINT_SHOW_DELAY_MS));
+    expect(
+      screen.getByTestId("sidebar-row-card").element().querySelector("[data-jump-hint]"),
+    ).not.toBeNull();
+    await expect.element(expand).not.toBeInTheDocument();
+    await userEvent.keyboard(`{/${modifier}}`);
+    await expect.element(expand).toBeVisible();
+  }
+
+  __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+  await screen.rerender(sidebar());
+  await expect.element(screen.getByText(newChild.title)).not.toBeInTheDocument();
+  await expect.element(expand).not.toBeInTheDocument();
+});
+
+it("warns in the sidebar and settles descendants before the parent after confirmation", async () => {
+  using stack = new DisposableStack();
+  const previousSettings = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(previousSettings));
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarSubagentTreeEnabled: true });
+
+  const activeProject = project("active");
+  const parent = threadShell(activeProject.id, 0);
+  const child = {
+    ...threadShell(activeProject.id, 1),
+    lineage: {
+      ...parent.lineage,
+      parentThreadId: parent.id,
+      relationshipToParent: "subagent" as const,
+    },
+    hasPendingUserInput: true,
+  };
+  const descendant = {
+    ...threadShell(activeProject.id, 2),
+    lineage: { ...child.lineage, parentThreadId: child.id },
+  };
+  const entities = await import("../state/entities");
+  using _loaded = vi.spyOn(entities, "readEnvironmentServerConfigLoaded").mockReturnValue(true);
+  using _configs = vi
+    .spyOn(entities, "useServerConfigs")
+    .mockReturnValue(
+      new Map([[parent.environmentId, { shellThreadFamilies: true } as EnvironmentServerConfig]]),
+    );
+  using _access = vi
+    .spyOn(await import("../state/session"), "readEnvironmentScope")
+    .mockReturnValue(true);
+  const get = appAtomRegistry.get.bind(appAtomRegistry);
+  using _live = vi
+    .spyOn(appAtomRegistry, "get")
+    .mockImplementation(((atom) =>
+      atom === liveShellEnvironmentIdsAtom
+        ? new Set([parent.environmentId])
+        : get(atom)) as typeof get);
+  const settle = vi.fn().mockResolvedValue({ _tag: "Success" });
+  using _command = vi
+    .spyOn(await import("../state/use-orchestration-command"), "useOrchestrationCommand")
+    .mockImplementation((atom) =>
+      atom === threadEnvironment.settleStoppingWork ? settle : vi.fn(),
+    );
+  vi.mocked(useProjects).mockReturnValue([activeProject]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([parent, child, descendant]);
+  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+  await userEvent.hover(screen.getByText(parent.title));
+  const action = screen.getByRole("button", { name: "Settle thread", exact: true });
+  await userEvent.click(action.first());
+  const warning = screen.getByRole("region", { name: "Settle this thread group?" });
+  await expect.element(warning).toBeVisible();
+  await expect.element(warning.getByText("Waiting for input (1)")).toBeVisible();
+  expect(settle).not.toHaveBeenCalled();
+  await userEvent.click(warning.getByRole("button", { name: "Cancel" }));
+  expect(settle).not.toHaveBeenCalled();
+  await userEvent.hover(screen.getByText(parent.title));
+  await userEvent.click(action.first());
+  await userEvent.click(warning.getByRole("button", { name: "Settle all" }));
+  await expect.element(warning).not.toBeInTheDocument();
+  expect(settle.mock.calls.map(([{ input }]) => input.threadId)).toEqual([
+    descendant.id,
+    child.id,
+    parent.id,
+  ]);
+});
+
+it("clicking a threads view applies its filter and expands collapsed parents", async () => {
+  using stack = new DisposableStack();
+  const previousSettings = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(previousSettings));
+  stack.defer(clearNeedsYouFilter);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    sidebarSubagentTreeEnabled: true,
+    sidebarSavedViews: [
+      { id: "view-waiting", name: "Needs me", kind: "threads", filter: "waiting" },
+    ],
+    sidebarPinnedViewIds: ["view-waiting"],
+  });
+
+  const activeProject = project("Vantage");
+  const parent = { ...threadShell(activeProject.id, 0), title: "Improve release checks" };
+  const child = {
+    ...threadShell(activeProject.id, 1),
+    title: "Approve the CI change",
+    lineage: {
+      ...parent.lineage,
+      parentThreadId: parent.id,
+      relationshipToParent: "subagent" as const,
+    },
+    hasPendingUserInput: true,
+  };
+  const unrelated = { ...threadShell(activeProject.id, 2), title: "Tidy the changelog" };
+  vi.mocked(useProjects).mockReturnValue([activeProject]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([parent, child, unrelated]);
+  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+  vi.mocked(useHandleNewThread).mockReturnValue({
+    activeDraftThread: null,
+    activeThread: null,
+    defaultProjectRef: null,
+    defaultProjectFallbackReady: true,
+    handleNewThread: vi.fn(),
+    routeDraftId: null,
+    routeThreadRef: null,
+  });
+
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+  await expect.element(screen.getByText(unrelated.title)).toBeVisible();
+  await expect.element(screen.getByText(child.title)).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("button", { name: /^Expand subagents/ }))
+    .toHaveAttribute("aria-expanded", "false");
+
+  // Saved views live in the filter panel.
+  await userEvent.click(screen.getByTestId("sidebar-list-lens-trigger"));
+  const view = page
+    .getByRole("list", { name: "Saved views" })
+    .getByRole("button", { name: "Needs me", exact: true });
+  await userEvent.click(view);
+
+  expect(useNeedsYouFilterStore.getState()).toMatchObject({
+    statuses: ["needs-input"],
+    viewId: "view-waiting",
+  });
+  await expect.element(view).toHaveAttribute("aria-pressed", "true");
+  await userEvent.keyboard("{Escape}");
+  await expect
+    .element(screen.getByRole("button", { name: "Clear the Needs me view" }))
+    .toBeVisible();
+  // The parent opens to show its waiting subagent; the thread that needs nothing is hidden.
+  await expect.element(screen.getByText(child.title)).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: /^Collapse subagents/ }))
+    .toHaveAttribute("aria-expanded", "true");
+  await expect.element(screen.getByText(unrelated.title)).not.toBeInTheDocument();
+
+  // The user can still close a branch the filter opened.
+  await userEvent.click(screen.getByRole("button", { name: /^Collapse subagents/ }));
+  await expect.element(screen.getByText(child.title)).not.toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole("button", { name: "Clear the Needs me view" }));
+  await expect.element(screen.getByText(unrelated.title)).toBeVisible();
+});
+
+it("a view with projects and an order lists only those projects' threads, newest first", async () => {
+  using stack = new DisposableStack();
+  const previousSettings = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(previousSettings));
+  stack.defer(clearNeedsYouFilter);
+  const vantage = project("Vantage");
+  const tools = project("Tools");
+  const other = project("Other");
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    // Off, the Active list keeps the user's dragged order, which differs from newest first.
+    sidebarWorkingShelfEnabled: false,
+    sidebarSavedViews: [
+      {
+        id: "view-recent",
+        name: "Recent work",
+        kind: "threads",
+        filter: "all",
+        statuses: [],
+        projectIds: [vantage.id, tools.id],
+        order: "created",
+      },
+    ],
+    sidebarPinnedViewIds: ["view-recent"],
+  });
+  const at = (day: string) => `2026-03-${day}T00:00:00.000Z`;
+  // The user arranged them oldest first, so their own order differs from newest first.
+  const arranged = (index: number, projectId: ProjectId, title: string, day: string) => ({
+    ...threadShell(projectId, index),
+    title,
+    createdAt: at(day),
+    activeOrderKey: `a${index}`,
+  });
+  const oldest = arranged(0, vantage.id, "Oldest in Vantage", "01");
+  const middle = arranged(1, vantage.id, "Middle in Vantage", "05");
+  const newest = arranged(2, tools.id, "Newest in Tools", "09");
+  const elsewhere = arranged(3, other.id, "Elsewhere", "10");
+  vi.mocked(useProjects).mockReturnValue([vantage, tools, other]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([oldest, newest, middle, elsewhere]);
+  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+  vi.mocked(useHandleNewThread).mockReturnValue({
+    activeDraftThread: null,
+    activeThread: null,
+    defaultProjectRef: null,
+    defaultProjectFallbackReady: true,
+    handleNewThread: vi.fn(),
+    routeDraftId: null,
+    routeThreadRef: null,
+  });
+
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+  await expect.element(screen.getByText(elsewhere.title)).toBeVisible();
+  const rowOrder = () =>
+    [newest, middle, oldest].map((thread) => screen.getByText(thread.title).element());
+  const follows = (before: Element, after: Element) =>
+    Boolean(before.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(follows(rowOrder()[2]!, rowOrder()[0]!)).toBe(true);
+
+  await userEvent.click(screen.getByTestId("sidebar-list-lens-trigger"));
+  const view = page
+    .getByRole("list", { name: "Saved views" })
+    .getByRole("button", { name: "Recent work", exact: true });
+  await userEvent.click(view);
+
+  expect(useNeedsYouFilterStore.getState()).toEqual({
+    statuses: [],
+    projectIds: [vantage.id, tools.id],
+    order: "created",
+    viewId: "view-recent",
+  });
+  await expect.element(view).toHaveAttribute("aria-pressed", "true");
+  await expect
+    .element(screen.getByRole("button", { name: "Clear the Recent work view" }))
+    .toBeInTheDocument();
+  await expect
+    .element(page.getByRole("radio", { name: "Created" }))
+    .toHaveAttribute("aria-checked", "true");
+  await expect.element(screen.getByText(elsewhere.title)).not.toBeInTheDocument();
+  await expect
+    .poll(() => {
+      const [first, second, third] = rowOrder();
+      return follows(first!, second!) && follows(second!, third!);
+    })
+    .toBe(true);
+
+  // Choosing the manual sort leaves the projects filtered, as a bare filter with a chip each.
+  await userEvent.click(page.getByRole("radio", { name: /^Manual/ }));
+  await expect.poll(() => follows(rowOrder()[2]!, rowOrder()[0]!)).toBe(true);
+  await expect.element(view).toHaveAttribute("aria-pressed", "false");
+  await userEvent.keyboard("{Escape}");
+  const chips = screen.getByRole("list", { name: "Active filters" });
+  await expect.element(chips.getByText("Tools", { exact: true })).toBeVisible();
+  await expect.element(chips.getByText("Vantage", { exact: true })).toBeVisible();
+
+  await userEvent.click(screen.getByRole("button", { name: "Clear all" }));
+  await expect.element(screen.getByText(elsewhere.title)).toBeVisible();
+});
+
+// regression: the rail's needs-you count said 48 matches while the filtered list showed no row
+describe("sidebar needs-you filter rows", () => {
+  const completedRun = {
+    id: "run-1",
+    status: "completed",
+    requestedAt: "2026-03-09T10:00:00.000Z",
+    startedAt: "2026-03-09T10:00:01.000Z",
+    completedAt: "2026-03-09T10:05:00.000Z",
+  } as unknown as NonNullable<EnvironmentThreadShell["latestRun"]>;
+  const failedRuntime = {
+    status: "failed",
+    activeRunId: null,
+    providerInstanceId: "codex",
+    providerName: "Codex",
+    lastError: "Provider turn failed.",
+    updatedAt: "2026-03-09T10:05:00.000Z",
+  } as unknown as NonNullable<EnvironmentThreadShell["runtime"]>;
+  const done = { latestRun: completedRun, lastVisitedAt: "2026-03-09T10:00:00.000Z" };
+  const settled = { settledOverride: "settled", settledAt: "2026-03-09T11:00:00.000Z" } as const;
+  const vantage = project("Vantage");
+  const make = (index: number, title: string, overrides: object = {}) => ({
+    ...threadShell(vantage.id, index),
+    title,
+    ...overrides,
+  });
+  const subagentOf = (
+    parent: EnvironmentThreadShell,
+    index: number,
+    title: string,
+    overrides: object,
+  ) =>
+    make(index, title, {
+      lineage: { ...parent.lineage, parentThreadId: parent.id, relationshipToParent: "subagent" },
+      ...overrides,
+    });
+
+  async function renderSidebar(
+    threads: EnvironmentThreadShell[],
+    settings: Partial<typeof DEFAULT_CLIENT_SETTINGS>,
+    stack: DisposableStack,
+  ) {
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    stack.defer(clearNeedsYouFilter);
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, ...settings });
+    vi.mocked(useProjects).mockReturnValue([vantage]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: null,
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn(),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    const configs = vi
+      .spyOn(await import("../state/entities"), "useServerConfigs")
+      .mockReturnValue(
+        new Map([
+          [vantage.environmentId, { shellThreadFamilies: true } as EnvironmentServerConfig],
+        ]),
+      );
+    stack.defer(() => configs.mockRestore());
+    return render(
+      <SidebarProvider
+        {...workspaceAreaProps("sidebar", 0, "Threads")}
+        style={{ height: 600, minHeight: 600 }}
+      >
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+  }
+
+  /** Rows a person can see, or scroll to with `inViewport` false: painted, not a fading clone. */
+  function seenRowTitles(container: HTMLElement, pattern: RegExp, inViewport = true): string[] {
+    const viewport = container
+      .querySelector<HTMLElement>("[data-slot=scroll-area-viewport]")!
+      .getBoundingClientRect();
+    return [...container.querySelectorAll<HTMLElement>("[data-sidebar-row]")]
+      .filter((row) => !row.closest("[aria-hidden=true],[inert]"))
+      .filter((row) => {
+        const box = row.getBoundingClientRect();
+        return (
+          box.height > 0 &&
+          (!inViewport || (box.bottom > viewport.top && box.top < viewport.bottom))
+        );
+      })
+      .flatMap((row) => row.textContent?.match(pattern)?.[0] ?? [])
+      .filter((title, index, titles) => titles.indexOf(title) === index);
+  }
+
+  it("lists exactly the threads each rail filter counts, and all of them again on clear", async () => {
+    using stack = new DisposableStack();
+    const threads = [
+      ...Array.from({ length: 80 }, (_, i) => make(400 + i, `Idle ${i}`)),
+      ...Array.from({ length: 9 }, (_, i) => make(i, `Blocked ${i}`, { runtime: failedRuntime })),
+      ...Array.from({ length: 39 }, (_, i) => make(100 + i, `Done ${i}`, done)),
+      ...Array.from({ length: 12 }, (_, i) =>
+        make(200 + i, `Shelved ${i}`, { ...done, ...settled }),
+      ),
+    ];
+    await using screen = await renderSidebar(threads, {}, stack);
+    for (const [filter, count, first] of [
+      ["all", 48, /Blocked \d+|Done \d+/],
+      ["blocked", 9, /Blocked \d+/],
+      ["done", 39, /Done \d+/],
+    ] as const) {
+      await expect.element(screen.getByText("Idle 0", { exact: true })).toBeInTheDocument();
+      await act(() => applyNeedsYouFilter(filter));
+      await expect
+        .element(screen.getByTestId("sidebar-active-filter").getByText(`${count} matches`))
+        .toBeVisible();
+      await expect.poll(() => document.getAnimations().length).toBe(0);
+      await expect.poll(() => seenRowTitles(screen.container, first, false).length).toBe(count);
+      expect(seenRowTitles(screen.container, /Idle \d+|Shelved \d+/, false)).toEqual([]);
+      await act(() => clearNeedsYouFilter());
+    }
+    await expect.element(screen.getByText("Idle 0", { exact: true })).toBeInTheDocument();
+  });
+
+  it("shows every counted subagent match and counts none it cannot show", async () => {
+    using stack = new DisposableStack();
+    const parent = make(0, "Sprint planning");
+    const settledParent = make(1, "Old sprint", settled);
+    const settledChild = subagentOf(parent, 2, "Settled helper", settled);
+    const threads = [
+      parent,
+      settledParent,
+      settledChild,
+      ...Array.from({ length: 5 }, (_, i) => subagentOf(parent, 10 + i, `Done agent ${i}`, done)),
+      ...Array.from({ length: 3 }, (_, i) =>
+        subagentOf(parent, 20 + i, `Blocked agent ${i}`, { runtime: failedRuntime }),
+      ),
+      // Folded away under a settled subagent or parent: neither shown nor counted.
+      ...Array.from({ length: 4 }, (_, i) =>
+        subagentOf(settledChild, 30 + i, `Hidden agent ${i}`, done),
+      ),
+      subagentOf(settledParent, 40, "Hidden under old", done),
+      make(50, "Unrelated"),
+    ];
+    await using screen = await renderSidebar(threads, { sidebarSubagentTreeEnabled: true }, stack);
+    await expect.element(screen.getByText("Unrelated", { exact: true })).toBeInTheDocument();
+    await act(() => applyNeedsYouFilter("all"));
+    await expect
+      .element(screen.getByTestId("sidebar-active-filter").getByText("8 matches"))
+      .toBeVisible();
+    await expect
+      .poll(() => seenRowTitles(screen.container, /(Done|Blocked) agent \d+/).length)
+      .toBe(8);
+    expect(seenRowTitles(screen.container, /Hidden (agent \d+|under old)|Unrelated/)).toEqual([]);
   });
 });

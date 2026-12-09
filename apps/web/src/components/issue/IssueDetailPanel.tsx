@@ -14,15 +14,16 @@ import {
 import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
 import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type {
+  IssueAttachment,
   EnvironmentId,
   IssueAssigneeCandidate,
-  IssueComment,
   IssueDetail,
   IssueEvent,
   IssueEventReference,
   IssueLabelCandidate,
   IssueLinkedPullRequest,
   IssueListEntry,
+  IssueParent,
   IssueReaction,
   IssueRef,
   PullRequestRef,
@@ -31,6 +32,7 @@ import type {
 import {
   CheckIcon,
   ChevronDownIcon,
+  CornerLeftUpIcon,
   ExternalLinkIcon,
   TagIcon,
   UserPlusIcon,
@@ -42,21 +44,31 @@ import { flushSync } from "react-dom";
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { m } from "~/i18n/messages";
-import { issueEnvironment, refreshIssueLists } from "~/state/issues";
+import {
+  issueEnvironment,
+  refreshIssueLists,
+  useIssueChildren,
+  useIssueFilterCandidates,
+} from "~/state/issues";
 import { useProjects } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useDebouncedValue } from "~/state/queries";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { formatFullTimestamp, formatRelativeTimeLabel } from "~/timestampFormat";
+import { useClientSettings } from "~/hooks/useSettings";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Button, InlineButton } from "../ui/button";
+import { offersIssueThreadRecipe, useIssueThreadRecipe } from "../recipes/useIssueThreadRecipe";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { cn } from "~/lib/utils";
 import { LRUCache } from "~/lib/lruCache";
+import { formatBytes } from "~/lib/formatBytes";
 import { PullRequestMetaRow, PullRequestSection } from "../pullRequest/PullRequestSummaryTab";
 import { holdScrollTop } from "../pullRequest/holdLinkedNodeInView";
 import { toastManager } from "../ui/toast";
@@ -77,13 +89,41 @@ import {
   PullRequestMetaLine,
   PullRequestStateGlyph,
 } from "../pullRequest/pullRequestPresentation";
+import { readablePerson } from "./issueBoard.logic";
+import { sprintDates, sprintOfRuns } from "./issueChangeLines.logic";
+import { IssueChangeRun } from "./IssueChangeRun";
+import { issueActivity, type IssueActivityFilter } from "./issueActivity.logic";
+import { IssueChildTasks } from "./IssueChildTasks";
 import { IssueCommentComposer } from "./IssueCommentComposer";
 import { IssueDetailGhost } from "./IssueDetailGhost";
 import { IssueThreadLinks } from "./IssueThreadLinks";
+import { IssueWorkOnButton } from "./IssueWorkOnButton";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
 import { ReactionBar } from "../pullRequest/PullRequestReactions";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
-import { issueTrackerPresentation, issueStatePresentation } from "./issuePresentation";
+import {
+  IssueStateGlyph,
+  issueTrackerPresentation,
+  issueStatePresentation,
+} from "./issuePresentation";
+
+const IMAGE_ATTACHMENT = /\.(?:png|jpe?g|gif|webp|bmp|svg)$/iu;
+
+/**
+ * An issue's attachments as Markdown: a link to each, with its size, and the pictures shown
+ * small, so they load through the same server read as the body's images.
+ */
+function attachmentsMarkdown(attachments: ReadonlyArray<IssueAttachment>): string {
+  const label = (name: string) => name.replace(/[\\[\]()*_`<>!]/gu, (char) => `\\${char}`);
+  const links = attachments.map(
+    (file) =>
+      `- [${label(file.name)}](<${file.url}>)${file.size === undefined ? "" : ` (${formatBytes(file.size)})`}`,
+  );
+  const pictures = attachments
+    .filter((file) => IMAGE_ATTACHMENT.test(file.name))
+    .map((file) => `![${label(file.name)}](<${file.url}>)`);
+  return [links.join("\n"), ...pictures].join("\n\n");
+}
 
 function IssueReactionBar({
   reactions,
@@ -340,7 +380,12 @@ function IssueAssigneePicker({
     >
       {(candidate) => (
         <>
-          <PullRequestActorLabel actor={candidate} tooltip={false} className="min-w-0 flex-1" />
+          <PullRequestActorLabel
+            actor={candidate}
+            person={readablePerson(candidate)}
+            tooltip={false}
+            className="min-w-0 flex-1"
+          />
           {isSelected(draft, candidate.id, issueAssigneeHeld(detail, candidate)) ? (
             <CheckIcon
               aria-label={gt({ context: "person is assigned to the issue" })`Assigned`}
@@ -353,9 +398,42 @@ function IssueAssigneePicker({
   );
 }
 
-type TimelineItem =
-  | { kind: "comment"; at: string; comment: IssueComment }
-  | { kind: "event"; at: string; event: IssueEvent };
+type ActivityFilter = IssueActivityFilter;
+/** Links of one kind a change row names before the rest read as "+N more". */
+const EVENT_LINKS_SHOWN = 4;
+const ACTIVITY_FILTERS: ReadonlyArray<ActivityFilter> = ["all", "comments", "changes"];
+
+/** The issue this one sits under, opened beside it where the surface can, else on the host. */
+function IssueParentLink({
+  parent,
+  onOpen,
+}: {
+  parent: IssueParent;
+  onOpen: ((click: { metaKey: boolean; ctrlKey: boolean }) => boolean) | null;
+}) {
+  const gt = useGT();
+  return (
+    <p className="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+      <CornerLeftUpIcon aria-hidden className="size-3 shrink-0" />
+      <span className="shrink-0">
+        {parent.workItemType ? gt`Parent ${{ type: parent.workItemType }}:` : gt`Parent:`}
+      </span>
+      <InlineButton
+        tone="muted"
+        className="min-w-0"
+        aria-label={gt`Open parent ${{ issue: parent.displayKey }} ${{ title: parent.title }}`}
+        render={<a href={parent.url} target="_blank" rel="noopener noreferrer" />}
+        onClick={(click) => {
+          if (onOpen?.(click)) click.preventDefault();
+        }}
+      >
+        <IssueStateGlyph state={parent.state} />
+        <span className="shrink-0 tabular-nums">{parent.displayKey}</span>
+        <span className="truncate">{parent.title}</span>
+      </InlineButton>
+    </p>
+  );
+}
 
 function LinkedPullRequestRow({
   link,
@@ -451,11 +529,33 @@ export function IssueDetailPanel({
   const gt = useGT();
   const messages = useMessages();
   const detailAtom = issueEnvironment.detail({ environmentId, input: reference });
+  const issueThreadRecipe = useIssueThreadRecipe();
   const detailQuery = useEnvironmentQuery(detailAtom);
   const registry = useContext(RegistryContext);
   const [pager] = useState(() => createIssueCommentPager(detailAtom));
   const { comments, nextCursor, loadingOlder, canLoadOlder } = useAtomValue(pager.view);
   const detail = detailQuery.data;
+  // Only Azure DevOps has sub-tasks; asking any other tracker would be a failed read.
+  const { byParent: childrenByParent } = useIssueChildren(
+    {
+      environmentId,
+      projectId: reference.projectId,
+      tracker: reference.tracker,
+      ...(reference.host === undefined ? {} : { host: reference.host }),
+      scope: reference.scope,
+    },
+    reference.tracker === "azure-devops" ? [reference.key] : [],
+  );
+  const tasks = childrenByParent.get(reference.key);
+  const taskList = tasks && {
+    ...tasks,
+    tasks: tasks.tasks.filter((child) => child.kind !== "test"),
+  };
+  const testList = tasks && {
+    ...tasks,
+    tasks: tasks.tasks.filter((child) => child.kind === "test"),
+    hiddenCount: 0,
+  };
   const canWrite = useAtomValue(issueEnvironment.comment.permissionAtom(environmentId));
   const projects = useProjects();
   const cwd =
@@ -470,6 +570,8 @@ export function IssueDetailPanel({
   const [titleDraft, setTitleDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const [changingState, setChangingState] = useState(false);
+  const [activityFilter, setActivityFilter] = useState<ActivityFilter>("all");
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const listPanelRef = useContext(PullRequestMarkdownPanelContext);
   const panelRef = threadRef ?? listPanelRef;
   const scrollKey =
@@ -512,10 +614,36 @@ export function IssueDetailPanel({
     return <IssueDetailGhost seed={listEntry} />;
   }
 
-  const timeline: ReadonlyArray<TimelineItem> = [
-    ...comments.map((c): TimelineItem => ({ kind: "comment", at: c.createdAt, comment: c })),
-    ...detail.events.map((e): TimelineItem => ({ kind: "event", at: e.createdAt, event: e })),
-  ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const timeline = issueActivity(comments, detail.events, activityFilter);
+  const adoCandidates = useIssueFilterCandidates(
+    reference.tracker === "azure-devops"
+      ? [
+          {
+            environmentId,
+            input: {
+              projectId: reference.projectId,
+              tracker: reference.tracker,
+              ...(reference.host === undefined ? {} : { host: reference.host }),
+              scope: reference.scope,
+            },
+          },
+        ]
+      : [],
+  );
+  const sprintSchedules = Object.values(adoCandidates.azureDevOps?.teamIterations ?? {}).flat();
+  const sprints = sprintOfRuns(timeline.map((item) => (item.kind === "events" ? item.events : [])));
+  // Every change row, whatever the filter shows, beside every comment the tracker counts.
+  const activityCount = detail.commentCount + issueActivity([], detail.events, "changes").length;
+  const updatedBy =
+    detail.updatedBy !== undefined && detail.updatedAt !== detail.createdAt
+      ? detail.updatedBy
+      : null;
+  const filterLabels: Record<ActivityFilter, string> = {
+    all: gt({ context: "activity filter: comments and changes" })`All`,
+    comments: gt`Comments`,
+    changes: gt({ context: "activity filter: state, label and assignee changes" })`Changes`,
+  };
+  const parent = detail.parent;
 
   const access = issueWriteAccess(detail, canWrite, messages);
   const { blocked } = access;
@@ -706,6 +834,14 @@ export function IssueDetailPanel({
               issue={detail}
               threadRef={threadRef}
             />
+            {offersIssueThreadRecipe(detail.tracker) ? (
+              <IssueWorkOnButton
+                environmentId={environmentId}
+                reference={{ ...reference, host: reference.host ?? detail.host }}
+                busy={issueThreadRecipe.busyKey !== null}
+                onWorkOn={(target) => void issueThreadRecipe.workOn(target)}
+              />
+            ) : null}
             <Button
               size="icon-xs"
               variant="ghost"
@@ -733,6 +869,21 @@ export function IssueDetailPanel({
               </Alert>
             </div>
           ) : null}
+
+          {parent === undefined ? null : (
+            <IssueParentLink
+              parent={parent}
+              onOpen={
+                onSelectIssue
+                  ? (click) => {
+                      if (click.metaKey || click.ctrlKey) return false;
+                      onSelectIssue({ ...reference, key: parent.key, url: parent.url });
+                      return true;
+                    }
+                  : null
+              }
+            />
+          )}
 
           {editing === "title" ? (
             <form
@@ -790,12 +941,21 @@ export function IssueDetailPanel({
           )}
 
           <PullRequestMetaLine className="mt-2 min-h-5 text-xs text-muted-foreground">
-            <PullRequestActorLabel actor={detail.author} />
+            <PullRequestActorLabel actor={detail.author} person={readablePerson(detail.author)} />
             <span>
               <T>
                 opened <Var>{formatRelativeTimeLabel(detail.createdAt, undefined, messages)}</Var>
               </T>
             </span>
+            {updatedBy ? (
+              <span>
+                <T>
+                  updated{" "}
+                  <Var>{formatRelativeTimeLabel(detail.updatedAt, undefined, messages)}</Var> by{" "}
+                  <Var>{readablePerson(updatedBy)?.name ?? updatedBy.name ?? updatedBy.login}</Var>
+                </T>
+              </span>
+            ) : null}
             {detail.closedAt ? (
               <span>
                 <T>
@@ -856,7 +1016,11 @@ export function IssueDetailPanel({
                   </span>
                 ) : (
                   detail.assignees.map((actor) => (
-                    <PullRequestActorLabel key={actor.login} actor={actor} />
+                    <PullRequestActorLabel
+                      key={actor.login}
+                      actor={actor}
+                      person={readablePerson(actor)}
+                    />
                   ))
                 )}
                 {detail.capabilities.assignees ? (
@@ -923,6 +1087,38 @@ export function IssueDetailPanel({
           </div>
         </PullRequestSection>
 
+        {detail.acceptanceCriteria !== undefined ? (
+          <PullRequestSection
+            key={`criteria:${detail.url}`}
+            openKey={`${scrollKey}:criteria`}
+            title={gt`Acceptance criteria`}
+          >
+            <PullRequestMarkdown
+              text={detail.acceptanceCriteria}
+              cwd={cwd}
+              environmentId={environmentId}
+              threadRef={threadRef}
+            />
+          </PullRequestSection>
+        ) : null}
+
+        {detail.attachments !== undefined && detail.attachments.length > 0 ? (
+          <PullRequestSection
+            key={`attachments:${detail.url}`}
+            openKey={`${scrollKey}:attachments`}
+            title={gt`Attachments (${{ count: detail.attachments.length }})`}
+          >
+            <div className="[&_img]:max-h-48 [&_img]:w-auto [&_p]:max-w-xs">
+              <PullRequestMarkdown
+                text={attachmentsMarkdown(detail.attachments)}
+                cwd={cwd}
+                environmentId={environmentId}
+                threadRef={threadRef}
+              />
+            </div>
+          </PullRequestSection>
+        ) : null}
+
         {detail.linkedPullRequests.length > 0 ? (
           <PullRequestSection
             key={`linked:${detail.url}`}
@@ -952,17 +1148,45 @@ export function IssueDetailPanel({
           </PullRequestSection>
         ) : null}
 
+        {[
+          { key: "tasks", title: gt`Tasks`, list: taskList },
+          { key: "tests", title: gt`Tests`, list: testList },
+        ].map(({ key, title, list }) =>
+          list !== undefined && list.tasks.length + list.hiddenCount > 0 ? (
+            <PullRequestSection key={`${key}:${detail.url}`} title={title}>
+              <IssueChildTasks
+                children={list}
+                context={{ environmentId, cwd }}
+                onOpen={(taskKey) => {
+                  const task = list.tasks.find((item) => item.key === taskKey);
+                  if (task) onSelectIssue?.({ ...reference, key: task.key, url: task.url });
+                }}
+              />
+            </PullRequestSection>
+          ) : null,
+        )}
+
         <PullRequestSection
           key={`activity:${detail.url}`}
           openKey={`${scrollKey}:activity`}
-          title={
-            detail.commentCount > 0
-              ? gt`Activity (${{ count: detail.commentCount }})`
-              : gt`Activity`
-          }
+          title={activityCount > 0 ? gt`Activity (${{ count: activityCount }})` : gt`Activity`}
         >
           <div className="flex flex-col gap-3">
-            {nextCursor !== null ? (
+            <ToggleGroup
+              aria-label={gt`Show activity`}
+              value={[activityFilter]}
+              onValueChange={(next) => {
+                const picked = ACTIVITY_FILTERS.find((filter) => filter === next[0]);
+                if (picked !== undefined) setActivityFilter(picked);
+              }}
+            >
+              {ACTIVITY_FILTERS.map((filter) => (
+                <Toggle key={filter} value={filter}>
+                  {filterLabels[filter]}
+                </Toggle>
+              ))}
+            </ToggleGroup>
+            {nextCursor !== null && activityFilter !== "changes" ? (
               <Button
                 size="sm"
                 variant="outline"
@@ -979,10 +1203,16 @@ export function IssueDetailPanel({
               </p>
             ) : timeline.length === 0 ? (
               <p className="text-sm text-muted-foreground">
-                <T>Nothing has happened here yet.</T>
+                {activityFilter === "comments" ? (
+                  <T>No comments yet.</T>
+                ) : activityFilter === "changes" ? (
+                  <T>No changes recorded.</T>
+                ) : (
+                  <T>Nothing has happened here yet.</T>
+                )}
               </p>
             ) : null}
-            {timeline.map((item) =>
+            {timeline.map((item, index) =>
               item.kind === "comment" ? (
                 <article
                   key={`c:${item.comment.id}`}
@@ -993,7 +1223,10 @@ export function IssueDetailPanel({
                 >
                   <h3>
                     <PullRequestMetaLine className="text-xs text-muted-foreground">
-                      <PullRequestActorLabel actor={item.comment.author} />
+                      <PullRequestActorLabel
+                        actor={item.comment.author}
+                        person={readablePerson(item.comment.author)}
+                      />
                       {item.comment.internal ? (
                         <Badge size="sm" variant="warning">
                           {gt`Internal note`}
@@ -1037,18 +1270,39 @@ export function IssueDetailPanel({
                   ) : null}
                 </article>
               ) : (
-                <PullRequestMetaLine
-                  key={`e:${item.event.id}`}
-                  className="px-1 text-xs text-muted-foreground"
-                >
-                  <PullRequestActorLabel actor={item.event.actor} />
-                  <IssueEventText
-                    event={item.event}
-                    sentence={issueEventSentence(item.event, messages)}
-                    onOpen={openEventSource}
-                  />
-                  <span>{formatRelativeTimeLabel(item.event.createdAt, undefined, messages)}</span>
-                </PullRequestMetaLine>
+                <IssueChangeRun
+                  sprint={sprints[index] ?? null}
+                  dates={sprints[index] ? sprintDates(sprintSchedules, sprints[index]!) : null}
+                  key={`e:${item.events[0]!.id}`}
+                  item={item}
+                  actor={
+                    <PullRequestActorLabel
+                      actor={item.events[0]!.actor}
+                      person={readablePerson(item.events[0]!.actor)}
+                    />
+                  }
+                  time={
+                    <SharedTooltipTrigger
+                      render={<span />}
+                      label={
+                        item.until === item.at
+                          ? formatFullTimestamp(item.at, timestampFormat)
+                          : `${formatFullTimestamp(item.at, timestampFormat)} – ${formatFullTimestamp(item.until, timestampFormat)}`
+                      }
+                    >
+                      <time dateTime={item.at} className="whitespace-nowrap">
+                        {formatRelativeTimeLabel(item.at, undefined, messages)}
+                      </time>
+                    </SharedTooltipTrigger>
+                  }
+                  sentence={(line) => (
+                    <IssueEventText
+                      event={line.event}
+                      sentence={issueEventSentence(line.event, messages)}
+                      onOpen={openEventSource}
+                    />
+                  )}
+                />
               ),
             )}
           </div>

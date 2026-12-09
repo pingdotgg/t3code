@@ -107,8 +107,17 @@ export const IssueCandidatesInput = Schema.Struct({
   ...IssueScopeRef.fields,
   /** A name or email to search people for, where the candidates offer `assigneeSearch`. */
   query: Schema.optional(Schema.String.check(Schema.isMaxLength(320))),
+  /** An explicit refresh reads the tracker instead of the teams and sprints it keeps for hours. */
+  refresh: Schema.optional(Schema.Boolean),
 });
 export type IssueCandidatesInput = typeof IssueCandidatesInput.Type;
+
+export const IssueBoardInput = Schema.Struct({
+  ...IssueScopeRef.fields,
+  /** An explicit refresh reads the tracker instead of the layout it keeps for hours. */
+  refresh: Schema.optional(Schema.Boolean),
+});
+export type IssueBoardInput = typeof IssueBoardInput.Type;
 
 /** One row of a listing. Carries everything a list needs and nothing a detail needs. */
 export const IssueSummary = Schema.Struct({
@@ -128,8 +137,100 @@ export const IssueSummary = Schema.Struct({
   assignees: Schema.Array(IssueActor),
   labels: Schema.Array(IssueLabel),
   commentCount: NonNegativeInt,
+  /** The tracker's own priority number, 1 the most urgent, where it has one (Azure DevOps). */
+  priority: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1_000 }))),
+  /** The tracker's own kind of item, such as `User Story`, where it has kinds. */
+  workItemType: Schema.optional(TrimmedNonEmptyString),
+  /** The key of the issue this one sits under, where the listing reads it cheaply. */
+  parentKey: Schema.optional(TrimmedNonEmptyString),
+  /** The title of that parent, read for bugs and tasks so a card can say what they belong to. */
+  parentTitle: Schema.optional(TrimmedNonEmptyString),
+  /** The sprint the item is in (the last part of Azure DevOps `System.IterationPath`). */
+  iteration: Schema.optional(TrimmedNonEmptyString),
+  /** The column of the team board the item sits in (Azure DevOps `System.BoardColumn`). */
+  boardColumn: Schema.optional(TrimmedNonEmptyString),
+  /** The item's area path (Azure DevOps `System.AreaPath`), which names the team that owns it. */
+  areaPath: Schema.optional(TrimmedNonEmptyString),
 });
 export type IssueSummary = typeof IssueSummary.Type;
+
+/** A sub-task of an issue, with just what a row under its parent shows. */
+export const IssueChildTask = Schema.Struct({
+  key: TrimmedNonEmptyString,
+  displayKey: TrimmedNonEmptyString,
+  title: TrimmedNonEmptyString,
+  url: TrimmedNonEmptyString,
+  state: IssueState,
+  assignees: Schema.Array(IssueActor),
+  /** The task's text as the tracker keeps it (HTML on Azure DevOps), absent where it has none. */
+  description: Schema.optional(Schema.String),
+  /** The description was cut short to keep a page of children small; the task has the rest. */
+  descriptionTruncated: Schema.optional(Schema.Boolean),
+  /** A test case linked by "Tested by" rather than a task under the parent; absent means a task. */
+  kind: Schema.optional(Schema.Literals(["task", "test"])),
+});
+export type IssueChildTask = typeof IssueChildTask.Type;
+
+/** The sub-tasks of one parent. `hiddenCount` is children the tracker named but could not be read. */
+export const IssueChildren = Schema.Struct({
+  parentKey: TrimmedNonEmptyString,
+  tasks: Schema.Array(IssueChildTask),
+  hiddenCount: NonNegativeInt,
+});
+export type IssueChildren = typeof IssueChildren.Type;
+
+/** Child tasks of the listed parents, read for one page of a listing at a time. */
+export const IssueChildrenInput = Schema.Struct({
+  ...IssueScopeRef.fields,
+  parentKeys: Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(200)),
+});
+export type IssueChildrenInput = typeof IssueChildrenInput.Type;
+
+/**
+ * Where a state sits in a tracker's workflow, as Azure DevOps categorizes every state of every
+ * work item type, whatever the process calls it.
+ */
+export const IssueWorkflowCategory = Schema.Literals([
+  "proposed",
+  "in-progress",
+  "resolved",
+  "completed",
+  "removed",
+]);
+export type IssueWorkflowCategory = typeof IssueWorkflowCategory.Type;
+
+/** One column of a team's board, in the board's left-to-right order. */
+export const IssueBoardColumn = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  kind: Schema.Literals(["incoming", "in-progress", "outgoing"]),
+  /** Work item type to the state an item of that type has while it sits in this column. */
+  stateMappings: Schema.Record(TrimmedNonEmptyString, TrimmedNonEmptyString),
+});
+export type IssueBoardColumn = typeof IssueBoardColumn.Type;
+
+/**
+ * The read-only layout a board view needs: each team's columns on its requirement board, and
+ * every work item type's states in workflow order. Either is empty where it cannot be read.
+ */
+export const IssueBoard = Schema.Struct({
+  teams: Schema.Array(
+    Schema.Struct({ name: TrimmedNonEmptyString, columns: Schema.Array(IssueBoardColumn) }),
+  ),
+  types: Schema.Array(
+    Schema.Struct({
+      name: TrimmedNonEmptyString,
+      states: Schema.Array(
+        Schema.Struct({ name: TrimmedNonEmptyString, category: IssueWorkflowCategory }),
+      ),
+    }),
+  ),
+  /**
+   * The signed-in account as this tracker's assignees name it (an Azure DevOps unique name), so
+   * a board can mark the viewer's own cards. Absent where it cannot be read, and from older servers.
+   */
+  viewer: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type IssueBoard = typeof IssueBoard.Type;
 
 export const IssueListEntry = Schema.Struct({
   ...IssueSummary.fields,
@@ -170,6 +271,10 @@ export const IssueEventKind = Schema.Literals([
   "renamed",
   "referenced",
   "state-changed",
+  /** The issue came into being; `detail` is the state it started in, where the tracker says. */
+  "created",
+  /** Other fields or links changed together, listed in `changes`. */
+  "edited",
 ]);
 export type IssueEventKind = typeof IssueEventKind.Type;
 
@@ -181,6 +286,20 @@ export const IssueEventReference = Schema.Struct({
 });
 export type IssueEventReference = typeof IssueEventReference.Type;
 
+/**
+ * One field or link an `edited` event changed. Both ends set reads `previous → value`; only
+ * `value` is a value set or a link added; only `previous` is one cleared or removed; neither is
+ * text edited where a before-and-after would not fit, such as a description.
+ */
+export const IssueEventChange = Schema.Struct({
+  field: TrimmedNonEmptyString,
+  previous: Schema.optional(TrimmedNonEmptyString),
+  value: Schema.optional(TrimmedNonEmptyString),
+  /** The change added or removed a link to another item rather than setting a field. */
+  link: Schema.optional(Schema.Boolean),
+});
+export type IssueEventChange = typeof IssueEventChange.Type;
+
 export const IssueEvent = Schema.Struct({
   id: TrimmedNonEmptyString,
   kind: IssueEventKind,
@@ -190,6 +309,10 @@ export const IssueEvent = Schema.Struct({
   detail: Schema.NullOr(TrimmedNonEmptyString),
   /** The issue or change request a `referenced` event came from, so a surface can open it. */
   reference: Schema.optional(IssueEventReference),
+  /** What `detail` replaced, where the tracker says: the state a state change left. */
+  previous: Schema.optional(TrimmedNonEmptyString),
+  /** What an `edited` event changed, in the tracker's order. */
+  changes: Schema.optional(Schema.Array(IssueEventChange)),
 });
 export type IssueEvent = typeof IssueEvent.Type;
 
@@ -246,6 +369,29 @@ export const IssueViewerPermissions = Schema.Struct({
 });
 export type IssueViewerPermissions = typeof IssueViewerPermissions.Type;
 
+/** The issue one sits under in the tracker's hierarchy, such as a task's user story. */
+export const IssueParent = Schema.Struct({
+  key: TrimmedNonEmptyString,
+  displayKey: TrimmedNonEmptyString,
+  title: TrimmedNonEmptyString,
+  url: TrimmedNonEmptyString,
+  state: IssueState,
+  /** The tracker's own kind of item, such as `User Story`, where it has kinds. */
+  workItemType: Schema.optional(TrimmedNonEmptyString),
+});
+export type IssueParent = typeof IssueParent.Type;
+
+/** A file attached to an issue, such as an Azure DevOps work item's attachment. */
+export const IssueAttachment = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  url: TrimmedNonEmptyString,
+  /** In bytes, where the tracker says. */
+  size: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })),
+  ),
+});
+export type IssueAttachment = typeof IssueAttachment.Type;
+
 export const IssueDetail = Schema.Struct({
   ...IssueSummary.fields,
   projectId: ProjectId,
@@ -271,7 +417,14 @@ export const IssueDetail = Schema.Struct({
   /** The issue was read but its comments were not, so `comments` is not the conversation. */
   commentsUnavailable: Schema.optionalKey(Schema.Boolean),
   events: Schema.Array(IssueEvent),
+  /** Who made the latest change, where the tracker names them without another read. */
+  updatedBy: Schema.optional(IssueActor),
   linkedPullRequests: Schema.Array(IssueLinkedPullRequest),
+  /** Absent where the issue has no parent or the tracker could not read it. */
+  parent: Schema.optional(IssueParent),
+  /** Tracker text kept apart from the body, such as an Azure DevOps item's Acceptance Criteria. */
+  acceptanceCriteria: Schema.optional(Schema.String),
+  attachments: Schema.optional(Schema.Array(IssueAttachment)),
 });
 export type IssueDetail = typeof IssueDetail.Type;
 
@@ -304,6 +457,61 @@ export type IssueListCursors = typeof IssueListCursors.Type;
 
 export const ISSUE_LIST_MAX_EXCLUDED_PROJECTS = 1_000;
 
+const AzureDevOpsFilterValue = TrimmedNonEmptyString.check(Schema.isMaxLength(512));
+const AzureDevOpsIterationTeam = Schema.Struct({
+  id: Schema.String.check(Schema.isPattern(/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i)),
+  name: AzureDevOpsFilterValue,
+  host: AzureDevOpsFilterValue,
+  scope: AzureDevOpsFilterValue,
+  /** The iteration Azure DevOps reports as current; it can be stale once its finish date has passed. */
+  currentIteration: Schema.optional(
+    Schema.Struct({
+      name: AzureDevOpsFilterValue,
+      finishDate: Schema.optional(Schema.String),
+    }),
+  ),
+});
+export type AzureDevOpsIterationTeam = typeof AzureDevOpsIterationTeam.Type;
+
+export const AzureDevOpsIssueFilters = Schema.Struct({
+  iterationPath: Schema.optional(AzureDevOpsFilterValue),
+  currentIterationTeam: Schema.optional(AzureDevOpsIterationTeam),
+  /** Any of these; empty means every type, which is not the same as leaving it unset on a board. */
+  workItemType: Schema.optional(Schema.Array(AzureDevOpsFilterValue).check(Schema.isMaxLength(20))),
+  areaPath: Schema.optional(Schema.Array(AzureDevOpsFilterValue).check(Schema.isMaxLength(20))),
+  /** Mine in any of these ways; empty is everyone's. Replaces the single `involvement` for Azure DevOps. */
+  involvement: Schema.optional(
+    Schema.Array(Schema.Literals(["assigned", "authored"])).check(Schema.isMaxLength(2)),
+  ),
+  /**
+   * Under the open state, also list items in a Resolved-category state, which stay closed
+   * everywhere else. The board asks for it, so work waiting to be tested has a column.
+   */
+  openIncludesResolved: Schema.optional(Schema.Boolean),
+});
+export type AzureDevOpsIssueFilters = typeof AzureDevOpsIssueFilters.Type;
+
+/** One of a team's sprints, as its iteration settings list them. */
+export const AzureDevOpsTeamIteration = Schema.Struct({
+  name: AzureDevOpsFilterValue,
+  path: AzureDevOpsFilterValue,
+  startDate: Schema.optional(Schema.String),
+  finishDate: Schema.optional(Schema.String),
+});
+export type AzureDevOpsTeamIteration = typeof AzureDevOpsTeamIteration.Type;
+
+export const AzureDevOpsIssueFilterChoices = Schema.Struct({
+  iterationPath: Schema.Array(AzureDevOpsFilterValue),
+  iterationTeams: Schema.optional(Schema.Array(AzureDevOpsIterationTeam)),
+  /** Each team's sprints by team id, kept apart from the team so a saved filter stays small. */
+  teamIterations: Schema.optional(
+    Schema.Record(Schema.String, Schema.Array(AzureDevOpsTeamIteration)),
+  ),
+  workItemType: Schema.Array(AzureDevOpsFilterValue),
+  areaPath: Schema.Array(AzureDevOpsFilterValue),
+});
+export type AzureDevOpsIssueFilterChoices = typeof AzureDevOpsIssueFilterChoices.Type;
+
 export const IssueListInput = Schema.Struct({
   state: IssueListState,
   involvement: Schema.optional(IssueInvolvement),
@@ -330,6 +538,7 @@ export const IssueListInput = Schema.Struct({
   ),
   /** An assignee's `login`, as an issue of that tracker names them. */
   assignee: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(320))),
+  azureDevOps: Schema.optional(AzureDevOpsIssueFilters),
   /** Absent means `updated`. */
   sort: Schema.optional(IssueListSort),
 });
@@ -484,6 +693,7 @@ export type IssueAssigneeCandidate = typeof IssueAssigneeCandidate.Type;
 export const IssueCandidates = Schema.Struct({
   labels: Schema.Array(IssueLabelCandidate),
   assignees: Schema.Array(IssueAssigneeCandidate),
+  azureDevOps: Schema.optional(AzureDevOpsIssueFilterChoices),
   /** `assignees` is incomplete, and the tracker searches the rest by `IssueCandidatesInput.query`. */
   assigneeSearch: Schema.optional(Schema.Boolean),
   /** The tracker has more than were read, so somebody missing is not necessarily ineligible. */

@@ -1,4 +1,4 @@
-export const BUILT_IN_THEME_IDS = ["t3-chat", "grove", "ocean", "ember", "iris"] as const;
+export const BUILT_IN_THEME_IDS = ["t3-chat", "grove", "ocean", "ember", "iris", "slate"] as const;
 
 export const MOBILE_DEFAULT_THEME_ID = "t3-code";
 
@@ -918,12 +918,167 @@ export const IRIS_THEME: ThemeDefinition = {
   sidebarArtwork: true,
 };
 
+// Grain: an inline SVG noise tile at 3% white. A data: URL, so the theme CSS sanitizer keeps it.
+const SLATE_GRAIN =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.03 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E";
+
+/**
+ * Slate wallpaper: soft accent and slate glows plus faint grain, generated in CSS so nothing is
+ * downloaded. It paints only the chat area (dark only); the sidebar, composer and cards keep their
+ * opaque surfaces, so text never sits directly on the glow.
+ */
+const SLATE_WALLPAPER_CSS = `.dark [data-workspace-area="conversation"] {
+  background-color: var(--background);
+  background-image:
+    url("${SLATE_GRAIN}"),
+    radial-gradient(56rem 38rem at 88% -8%, oklch(0.72 0.097 190 / 0.075), transparent 70%),
+    radial-gradient(48rem 34rem at -6% 108%, oklch(0.55 0.08 262 / 0.1), transparent 70%),
+    radial-gradient(36rem 28rem at 52% 58%, oklch(0.62 0.06 220 / 0.035), transparent 72%);
+  background-repeat: repeat, no-repeat, no-repeat, no-repeat;
+}`;
+
+export const SLATE_THEME: ThemeDefinition = {
+  id: "slate",
+  label: "Slate",
+  appearance: "dark",
+  colors: {
+    canvas: "oklch(0.175 0.012 262)",
+    chrome: "oklch(0.175 0.012 262)",
+    toolbar: "oklch(0.175 0.012 262)",
+    toolbarForeground: "oklch(0.93 0.008 262)",
+    toolbarBorder: "oklch(0.29 0.014 262)",
+    toolbarControl: "oklch(0.225 0.013 262)",
+    toolbarControlForeground: "oklch(0.93 0.008 262)",
+    toolbarControlHover: "oklch(0.265 0.014 262)",
+    surface: "oklch(0.175 0.012 262)",
+    surfaceRaised: "oklch(0.215 0.013 262)",
+    surfaceOverlay: "oklch(0.245 0.014 262)",
+    text: "oklch(0.93 0.008 262)",
+    textMuted: "oklch(0.7 0.015 262)",
+    border: "oklch(0.29 0.014 262)",
+    input: "oklch(0.34 0.016 262)",
+    focus: "oklch(0.72 0.097 190)",
+    accent: "oklch(0.72 0.097 190)",
+    accentForeground: "oklch(0.18 0.03 195)",
+    secondary: "oklch(0.245 0.014 262)",
+    secondaryForeground: "oklch(0.93 0.008 262)",
+    muted: "oklch(0.215 0.013 262)",
+    mutedForeground: "oklch(0.7 0.015 262)",
+    placeholder: "oklch(0.64 0.014 262)",
+    secondaryLabel: "oklch(0.7 0.015 262)",
+    iconMuted: "oklch(0.7 0.015 262)",
+    error: "oklch(0.655108 0.221148 23.473)",
+    errorForeground: "oklch(0.702184 0.189226 22.228)",
+    errorSurface: "oklch(0.252783 0.044258 5.493)",
+    warning: "oklch(0.772406 0.172798 65.367)",
+    warningForeground: "oklch(0.829017 0.171221 81.038)",
+    warningSurface: "oklch(0.282926 0.037682 75.583)",
+    update: "oklch(0.72 0.097 190)",
+    updateForeground: "oklch(0.86 0.06 190)",
+    updateSurface: "oklch(0.28 0.04 192)",
+    accentSurface: "oklch(0.28 0.04 192)",
+    accentSurfaceForeground: "oklch(0.95 0.02 190)",
+    messageSurface: "oklch(0.255 0.016 262)",
+    messageForeground: "oklch(0.93 0.008 262)",
+    messageAction: "oklch(0.72 0.097 190)",
+    messageActionForeground: "oklch(0.18 0.03 195)",
+    messageActionHover: "oklch(0.78 0.09 190)",
+    codeBackground: "oklch(0.2 0.012 262)",
+    codeForeground: "oklch(0.93 0.008 262)",
+    searchMatchBackground: "oklch(0.55 0.1 85)",
+    searchMatchForeground: "oklch(0.970151 0 0)",
+    searchMatchActiveBackground: "oklch(0.774202 0.151946 74.331)",
+    searchMatchActiveForeground: "oklch(0.216164 0.028283 77.423)",
+    sidebar: "oklch(0.155 0.011 262)",
+    sidebarForeground: "oklch(0.93 0.008 262)",
+    sidebarMutedForeground: "oklch(0.68 0.015 262)",
+    sidebarControlSurface: "oklch(0.225 0.013 262)",
+    sidebarRowHover: "oklch(0.215 0.013 262)",
+    sidebarRowActive: "oklch(0.25 0.016 262)",
+    sidebarRowSelected: "oklch(0.28 0.035 195)",
+    sidebarBorder: "oklch(0.25 0.013 262)",
+    terminalBackground: "oklch(0.175 0.012 262)",
+    terminalForeground: "oklch(0.93 0.008 262)",
+    terminalCursor: "oklch(0.72 0.097 190)",
+    terminalSelection: "oklch(0.32 0.03 220)",
+    terminalScrollbar: "oklch(0.4 0.014 262)",
+    terminalScrollbarHover: "oklch(0.5 0.015 262)",
+  },
+  variants: {
+    light: {
+      canvas: "oklch(0.975 0.004 262)",
+      chrome: "oklch(0.975 0.004 262)",
+      toolbar: "oklch(0.975 0.004 262)",
+      toolbarForeground: "oklch(0.22 0.015 262)",
+      toolbarBorder: "oklch(0.89 0.008 262)",
+      toolbarControl: "oklch(0.94 0.006 262)",
+      toolbarControlForeground: "oklch(0.22 0.015 262)",
+      toolbarControlHover: "oklch(0.9 0.008 262)",
+      surface: "oklch(0.975 0.004 262)",
+      surfaceRaised: "oklch(0.955 0.005 262)",
+      surfaceOverlay: "oklch(0.935 0.006 262)",
+      text: "oklch(0.22 0.015 262)",
+      textMuted: "oklch(0.5 0.015 262)",
+      border: "oklch(0.88 0.008 262)",
+      input: "oklch(0.84 0.01 262)",
+      focus: "oklch(0.52 0.09 192)",
+      accent: "oklch(0.52 0.09 192)",
+      accentForeground: "oklch(0.99 0.004 190)",
+      secondary: "oklch(0.94 0.006 262)",
+      secondaryForeground: "oklch(0.22 0.015 262)",
+      muted: "oklch(0.95 0.005 262)",
+      mutedForeground: "oklch(0.5 0.015 262)",
+      placeholder: "oklch(0.52 0.014 262)",
+      secondaryLabel: "oklch(0.5 0.015 262)",
+      iconMuted: "oklch(0.5 0.015 262)",
+      error: "oklch(0.637823 0.237287 25.436)",
+      errorForeground: "oklch(0.509494 0.208583 28.513)",
+      errorSurface: "oklch(0.940403 0.017358 5.78)",
+      warning: "oklch(0.772406 0.172798 65.367)",
+      warningForeground: "oklch(0.546927 0.155556 45.359)",
+      warningSurface: "oklch(0.95647 0.015884 77.933)",
+      update: "oklch(0.52 0.09 192)",
+      updateForeground: "oklch(0.4 0.07 192)",
+      updateSurface: "oklch(0.91 0.035 192)",
+      accentSurface: "oklch(0.92 0.03 192)",
+      accentSurfaceForeground: "oklch(0.22 0.015 262)",
+      messageSurface: "oklch(0.925 0.008 262)",
+      messageForeground: "oklch(0.22 0.015 262)",
+      messageAction: "oklch(0.52 0.09 192)",
+      messageActionForeground: "oklch(0.99 0.004 190)",
+      messageActionHover: "oklch(0.47 0.085 192)",
+      codeBackground: "oklch(0.955 0.005 262)",
+      codeForeground: "oklch(0.22 0.015 262)",
+      searchMatchBackground: "oklch(0.915 0.11 85)",
+      searchMatchForeground: "oklch(0.216164 0.028283 77.423)",
+      searchMatchActiveBackground: "oklch(0.774202 0.151946 74.331)",
+      searchMatchActiveForeground: "oklch(0.216164 0.028283 77.423)",
+      sidebar: "oklch(0.955 0.005 262)",
+      sidebarForeground: "oklch(0.22 0.015 262)",
+      sidebarMutedForeground: "oklch(0.5 0.015 262)",
+      sidebarControlSurface: "oklch(0.91 0.007 262)",
+      sidebarRowHover: "oklch(0.925 0.007 262)",
+      sidebarRowActive: "oklch(0.9 0.009 262)",
+      sidebarRowSelected: "oklch(0.9 0.035 192)",
+      sidebarBorder: "oklch(0.89 0.008 262)",
+      terminalBackground: "oklch(0.975 0.004 262)",
+      terminalForeground: "oklch(0.22 0.015 262)",
+      terminalCursor: "oklch(0.52 0.09 192)",
+      terminalSelection: "oklch(0.9 0.03 210)",
+      terminalScrollbar: "oklch(0.82 0.008 262)",
+      terminalScrollbarHover: "oklch(0.74 0.01 262)",
+    },
+  },
+  css: SLATE_WALLPAPER_CSS,
+};
+
 export const BUILT_IN_THEMES: ReadonlyArray<ThemeDefinition> = [
   T3_CHAT_THEME,
   GROVE_THEME,
   OCEAN_THEME,
   EMBER_THEME,
   IRIS_THEME,
+  SLATE_THEME,
 ];
 
 export function getThemeColorsForAppearance(

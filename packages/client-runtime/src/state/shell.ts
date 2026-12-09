@@ -181,14 +181,14 @@ interface ShellSubscription {
 function shellIdentity(
   environment: Pick<ExecutionEnvironmentDescriptor, "serverVersion" | "databaseMigration">,
   flags: { readonly shellThreadFamilies?: boolean; readonly shellOlderSettled?: boolean },
+  includeIdleSubagents: boolean,
 ): ShellOriginIdentity {
-  const omitIdleSubagents = flags.shellThreadFamilies === true;
   return {
     serverVersion: environment.serverVersion,
     // Migrations rewrite projections without events, so a migrated server reloads.
     databaseMigration: environment.databaseMigration ?? null,
-    omitIdleSubagents,
-    omitOlderSettled: flags.shellOlderSettled === true && omitIdleSubagents,
+    omitIdleSubagents: flags.shellThreadFamilies === true && !includeIdleSubagents,
+    omitOlderSettled: flags.shellOlderSettled === true && flags.shellThreadFamilies === true,
   };
 }
 
@@ -200,9 +200,10 @@ function sameConnection(left: PreparedConnection, right: PreparedConnection): bo
 /** Null for a server whose descriptor does not name its shell flags; only its config does. */
 function descriptorShellIdentity(
   descriptor: ExecutionEnvironmentDescriptor | undefined,
+  includeIdleSubagents: boolean,
 ): ShellOriginIdentity | null {
   if (descriptor?.capabilities.shellThreadFamilies === undefined) return null;
-  return shellIdentity(descriptor, descriptor.capabilities);
+  return shellIdentity(descriptor, descriptor.capabilities, includeIdleSubagents);
 }
 
 function sameShellIdentity(left: ShellOriginIdentity, right: ShellOriginIdentity): boolean {
@@ -244,7 +245,9 @@ interface LiveShell {
   readonly origin: Persistence.ShellCacheOrigin | undefined;
 }
 
-export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")(function* () {
+export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")(function* (
+  includeIdleSubagents = false,
+) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const cache = yield* Persistence.EnvironmentCacheStore;
   const snapshotLoader = yield* ShellSnapshotLoader.ShellSnapshotLoader;
@@ -894,7 +897,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     supervisor.openingSession !== undefined &&
     prepared !== null &&
     prepared.target._tag !== "RelayConnectionTarget" &&
-    descriptorShellIdentity(prepared.descriptor) !== null;
+    descriptorShellIdentity(prepared.descriptor, includeIdleSubagents) !== null;
   const earlyLoad = yield* SynchronizedRef.make<EarlyShellLoad | null>(null);
   const useEarlyLoad = (prepared: PreparedConnection | null, claim?: RpcSession) =>
     SynchronizedRef.modifyEffect(
@@ -911,7 +914,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           return [claimed !== undefined && done ? null : current, next] as const;
         }
         if (current !== null) yield* Fiber.interrupt(current.fiber);
-        const identity = descriptorShellIdentity(prepared?.descriptor);
+        const identity = descriptorShellIdentity(prepared?.descriptor, includeIdleSubagents);
         if (prepared === null || identity === null || canPipelineDirectSocket(prepared)) {
           return [null, null] as const;
         }
@@ -992,7 +995,10 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           yield* Deferred.succeed(previousSubscription.verification, { kind: "rejected" });
         }
         const currentPrepared = Option.getOrNull(yield* SubscriptionRef.get(supervisor.prepared));
-        const descriptorIdentity = descriptorShellIdentity(currentPrepared?.descriptor);
+        const descriptorIdentity = descriptorShellIdentity(
+          currentPrepared?.descriptor,
+          includeIdleSubagents,
+        );
         let identity: ShellOriginIdentity | null;
         let verification: Deferred.Deferred<OpeningVerification> | undefined;
         let reloadQueued = false;
@@ -1039,7 +1045,11 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
                     Effect.asVoid,
                   );
                 }
-                const liveIdentity = shellIdentity(config.environment, config);
+                const liveIdentity = shellIdentity(
+                  config.environment,
+                  config,
+                  includeIdleSubagents,
+                );
                 verifiedConfigIdentity.set(session, liveIdentity);
                 if (sameShellIdentity(descriptorIdentity, liveIdentity)) {
                   return Deferred.succeed(currentVerification, {
@@ -1073,7 +1083,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           );
         } else {
           identity = yield* session.initialConfig.pipe(
-            Effect.map((config) => shellIdentity(config.environment, config)),
+            Effect.map((config) => shellIdentity(config.environment, config, includeIdleSubagents)),
             Effect.orElseSucceed(() => null),
           );
           verifiedConfigIdentity.set(session, identity);
@@ -1095,7 +1105,9 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
               Option.getOrNull(yield* SubscriptionRef.get(supervisor.session)) === session
             ) {
               identity = yield* session.initialConfig.pipe(
-                Effect.map((config) => shellIdentity(config.environment, config)),
+                Effect.map((config) =>
+                  shellIdentity(config.environment, config, includeIdleSubagents),
+                ),
                 Effect.orElseSucceed(() => null),
               );
               verifiedConfigIdentity.set(session, identity);
@@ -1289,10 +1301,12 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   return state;
 });
 
-function shellStateChanges(environmentId: EnvironmentId) {
+function shellStateChanges(environmentId: EnvironmentId, includeIdleSubagents: boolean) {
   return followStreamInEnvironment(
     environmentId,
-    Stream.unwrap(makeEnvironmentShellState().pipe(Effect.map(SubscriptionRef.changes))),
+    Stream.unwrap(
+      makeEnvironmentShellState(includeIdleSubagents).pipe(Effect.map(SubscriptionRef.changes)),
+    ),
   );
 }
 
@@ -1424,11 +1438,17 @@ export function createEnvironmentShellAtoms<R, E>(
     | R,
     E
   >,
+  includeIdleSubagentsAtom?: Atom.Atom<boolean>,
 ) {
   const stateAtom = Atom.family((environmentId: EnvironmentId) =>
-    runtime.atom(shellStateChanges(environmentId), {
-      initialValue: EMPTY_SHELL_STATE,
-    }),
+    runtime.atom(
+      (get) =>
+        shellStateChanges(
+          environmentId,
+          includeIdleSubagentsAtom ? get(includeIdleSubagentsAtom) : false,
+        ),
+      { initialValue: EMPTY_SHELL_STATE },
+    ),
   );
 
   const stateValueAtom = Atom.family((environmentId: EnvironmentId) =>

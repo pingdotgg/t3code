@@ -314,6 +314,8 @@ interface ComposerSendInput {
   }) => Promise<AtomCommandResult<void, unknown>>;
   /** Links a checked-out pull request to its thread; best effort, failures only logged. */
   readonly linkCheckoutPullRequest: (threadRef: ScopedThreadRef, url: string) => void;
+  /** Finishes a recipe's binding once the thread it prepared has its first turn. */
+  readonly completeRecipe?: ((threadRef: ScopedThreadRef) => void) | undefined;
 }
 
 /**
@@ -398,6 +400,7 @@ export function useComposerSend(input: ComposerSendInput) {
     handleNewThreadInActiveProject,
     persistThreadSettingsForNextTurn,
     linkCheckoutPullRequest,
+    completeRecipe,
   } = input;
   const linkedEnvironments = useLinkedEnvironments(environmentId);
   const handleNewThread = useNewThreadHandler();
@@ -1700,6 +1703,7 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
+        completeRecipe?.(scopeThreadRef(environmentId, threadIdForSend));
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({
             environmentId,

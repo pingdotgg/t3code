@@ -24,6 +24,10 @@
       "types": "./src/pullRequestAnchor.ts",
       "import": "./src/pullRequestAnchor.ts"
     },
+    "./adoFreshness": {
+      "types": "./src/adoFreshness.ts",
+      "import": "./src/adoFreshness.ts"
+    },
     "./changedFileKind": {
       "types": "./src/changedFileKind.ts",
       "import": "./src/changedFileKind.ts"

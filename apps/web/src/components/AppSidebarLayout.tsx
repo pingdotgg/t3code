@@ -10,6 +10,7 @@ import {
 } from "react";
 import { useLocation, useMatches, useRouter, type AnyRouter } from "@tanstack/react-router";
 
+import { DayBar } from "./dayBar/DayBar";
 import { moveWorkspaceFocus, workspaceAreaProps } from "../lib/workspaceFocus";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { isElectron } from "../env";
@@ -43,6 +44,7 @@ import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
+import { AppPersistentRail } from "./sidebar/PersistentRail";
 import { isAppModalPage } from "./sidebar/mainAppLocation";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
 import { useSidebarStageBackdropVariant } from "./SidebarStageBackdrop";
@@ -69,6 +71,8 @@ import { resolveThreadRouteRef } from "../threadRoutes";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 90px)";
+// The persistent rail's width, which the provider's classes set as `--app-rail-width`.
+const APP_RAIL_WIDTH_PX = 48;
 
 function subscribeToViewportWidth(onChange: () => void): () => void {
   window.addEventListener("resize", onChange);
@@ -448,8 +452,13 @@ export function AppSidebarLayout({
   const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
   const [brandWidth, setBrandWidth] = useState(0);
   const interfaceFontSize = useClientSettings((settings) => settings.fontSizeInterface);
+  const dayBarPosition = useClientSettings((settings) => settings.dayBarPosition);
   const sidebarMinimumWidth = resolveThreadSidebarMinimumWidth(brandWidth, interfaceFontSize);
-  const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(viewportWidth, sidebarMinimumWidth);
+  // The rail sits beside the sidebar, so the sidebar and the main content share what is left.
+  const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(
+    viewportWidth - APP_RAIL_WIDTH_PX,
+    sidebarMinimumWidth,
+  );
   const resetSidebarWidth = () => {
     try {
       removeLocalStorageItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY);
@@ -470,49 +479,82 @@ export function AppSidebarLayout({
   const sidebarProviderStyle = {
     "--sidebar-width": `${clampThreadSidebarWidth(sidebarWidth, sidebarMinimumWidth, sidebarMaximumWidth)}px`,
     "--panel-animation-duration": `${panelAnimationDurationMs}ms`,
+    // Titlebar content is offset from the start of the sidebar or the main content, which
+    // now begin after the rail; the floating toggle stays measured from the window edge. A small
+    // window-controls inset (macOS full screen) would make it negative, so it stops at zero.
+    "--workspace-titlebar-content-left":
+      "max(0px, var(--workspace-controls-left) + var(--workspace-titlebar-control-size) + var(--workspace-titlebar-control-gap) - var(--app-rail-width, 0px))",
     ...windowControlsInsetStyle,
   } as CSSProperties;
 
   return (
     <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
-      <SidebarProvider
-        className="h-dvh! min-h-0!"
-        data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
-        storageKey="chat_thread_sidebar_open"
-        style={sidebarProviderStyle}
+      <div
+        className={cn(
+          "flex h-[100dvh] w-full",
+          {
+            top: "flex-col",
+            bottom: "flex-col-reverse",
+            left: "flex-row",
+            right: "flex-row-reverse",
+            hidden: "flex-col",
+          }[dayBarPosition],
+        )}
+        style={
+          {
+            "--day-bar-height":
+              dayBarPosition === "top" || dayBarPosition === "bottom" ? "1.25rem" : "0px",
+          } as CSSProperties
+        }
       >
-        {showSidebar ? (
-          <>
-            <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
-            <Sidebar
-              side="left"
-              collapsible="offcanvas"
-              data-app-sidebar=""
-              {...sidebarArea}
-              role="navigation"
-              aria-label={gt`Threads`}
-              resizable={{
-                collapseOnResize: true,
-                maxWidth: sidebarMaximumWidth,
-                minWidth: sidebarMinimumWidth,
-                shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
-                  nextWidth <= currentWidth ||
-                  wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
-                storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
-                onResize: setSidebarWidth,
-              }}
-              style={windowControlsInsetStyle}
-            >
-              <ThreadSidebar routeReveal={sidebarRouteReveal} />
-              <SidebarRail onDoubleClick={resetSidebarWidth} />
-            </Sidebar>
-          </>
-        ) : null}
-        {children}
-        <BackgroundThreadAnnouncer />
-        <SidebarControl showSidebar={showSidebar} />
-        {isElectron ? <HistorySwipeNavigation /> : null}
-      </SidebarProvider>
+        <DayBar />
+        <div className="relative min-h-0 min-w-0 flex-1 [contain:layout]">
+          <SidebarProvider
+            // The rail is 3rem wide beside a desktop sidebar and absent on phones, where the sidebar
+            // is a sheet. The fixed sidebar panel and its restore edge start after it; a translate,
+            // not a left offset, moves the panel because resize drags write its left inline.
+            className="h-full! min-h-0! [--app-rail-width:0px] md:data-app-rail:[--app-rail-width:3rem] [&_[data-slot=sidebar-container]]:translate-x-(--app-rail-width) [&_[data-slot=sidebar-restore-edge]]:left-(--app-rail-width)"
+            data-app-rail={showSidebar ? "" : undefined}
+            data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
+            storageKey="chat_thread_sidebar_open"
+            style={sidebarProviderStyle}
+          >
+            {showSidebar ? (
+              <>
+                <AppPersistentRail />
+                <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
+                <Sidebar
+                  side="left"
+                  collapsible="offcanvas"
+                  data-app-sidebar=""
+                  {...sidebarArea}
+                  role="navigation"
+                  aria-label={gt`Threads`}
+                  resizable={{
+                    collapseOnResize: true,
+                    maxWidth: sidebarMaximumWidth,
+                    minWidth: sidebarMinimumWidth,
+                    shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
+                      nextWidth <= currentWidth ||
+                      wrapper.clientWidth - APP_RAIL_WIDTH_PX - nextWidth >=
+                        THREAD_MAIN_CONTENT_MIN_WIDTH,
+                    storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
+                    onResize: setSidebarWidth,
+                  }}
+                  style={windowControlsInsetStyle}
+                >
+                  <ThreadSidebar routeReveal={sidebarRouteReveal} />
+                  <SidebarRail onDoubleClick={resetSidebarWidth} />
+                </Sidebar>
+              </>
+            ) : null}
+            {children}
+            <BackgroundThreadAnnouncer />
+            <SidebarControl showSidebar={showSidebar} />
+            {isElectron ? <HistorySwipeNavigation /> : null}
+          </SidebarProvider>
+        </div>
+      </div>
     </PanelAnimationSuppressionProvider>
   );
 }

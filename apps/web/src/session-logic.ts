@@ -53,6 +53,7 @@ import {
   type TurnDiffSummary,
 } from "./types";
 import { m, type MessageResolver } from "./i18n/messages";
+import { parseHookNote, type HookNote } from "./lib/hookNotes";
 import * as DateTime from "effect/DateTime";
 import * as Equal from "effect/Equal";
 import { shallow } from "zustand/vanilla/shallow";
@@ -94,6 +95,8 @@ export interface WorkLogEntry {
   readonly structuredPayload?: OrchestrationV2TurnItem;
   readonly sourceItemType?: OrchestrationV2TurnItem["type"];
   readonly projectedItem?: OrchestrationV2ProjectedTurnItem;
+  /** Set when a system notice is a hook's informational message. */
+  readonly hookNote?: HookNote;
 }
 
 export type PendingApproval = ThreadPendingApproval;
@@ -489,12 +492,18 @@ function projectedWorkEntry(
         changedFiles: item.files.map((file) => file.path),
         toolData: item,
       };
-    case "system_notice":
+    case "system_notice": {
+      const hookNote = parseHookNote(item.id, item.message, item.level);
       return {
         ...common,
         label: item.message,
-        ...(item.level === "info" ? {} : { sourceActivityKind: "runtime.warning" }),
+        ...(hookNote
+          ? { hookNote }
+          : item.level === "info"
+            ? {}
+            : { sourceActivityKind: "runtime.warning" }),
       };
+    }
     case "error": {
       const presentation = providerErrorPresentation(item, resolve);
       return {

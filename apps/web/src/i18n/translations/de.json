@@ -215,6 +215,14 @@
   "883d489d2c10e9c0": ["Für ", ["machine"], " angenommen"],
   "9438f05ee269d191": "Abgelehnt",
   "d507ee6caf81d7fd": "Geschlossen",
+  "3b25e3b53d761890": [["shown"], " +", ["hidden"], " more"],
+  "e0ef2240b52d9c8c": ["linked ", ["field"], " ", ["target"]],
+  "a289607b66b7599d": ["unlinked ", ["field"], " ", ["target"]],
+  "bd661b3f0690286e": ["set ", ["field"], " to ", ["value"]],
+  "6d0adeada9c694e9": ["cleared ", ["field"]],
+  "4c9f92ff11151d7b": ["edited the ", ["field"]],
+  "e923a7ada0f4271c": ["updated ", ["changes"]],
+  "13e0d5f1cc92e3fe": ["State: ", ["from"], " → ", ["to"]],
   "cd1f04ec5213bc69": ["hat dies als ", ["reason"], " geschlossen"],
   "37e7b53aa3d58048": "hat dies geschlossen",
   "1dde5015333c008e": "hat dies wieder geöffnet",
@@ -232,6 +240,9 @@
   "3a5a0fec59ad0d3d": "hat hierauf verwiesen",
   "89925bf629ed0b61": ["hat dies nach ", ["state"], " verschoben"],
   "1436d705d1050f37": "hat den Status geändert",
+  "d8bd3dc5bc4dc637": ["created this in ", ["state"]],
+  "4abe0377679efe01": "created this",
+  "6e3449f6183f3866": "edited this",
   "1076a1951e6b3b7a": "Zum Schreiben in diesen Tracker ist die Schreibberechtigung für die Versionskontrolle nötig.",
   "926484cbb3c88023": "Dieses Issue liegt außerhalb des Bereichs aller Projekte und ist hier daher schreibgeschützt.",
   "9cc3c721b0c8d818": "Noch nicht bekannt, ob er verknüpft ist",
@@ -435,6 +446,8 @@
     ]
   ],
   "fdd298e5952bda51": "Beantworte die Frage, um Nachrichten in der Warteschlange zu bearbeiten",
+  "efe351f7ec99eea8": "Diese Antwort konnte nicht vorgelesen werden.",
+  "15dd6ee655517763": "Wiedergabe konnte nicht fortgesetzt werden.",
   "84207cfdd492fd97": "Kontext, kein Code",
   "79ffc779b271fe0b": [
     [
@@ -3039,6 +3052,11 @@
     ["reason"],
     ")."
   ],
+  "60b223a4ed49fb07": "Der Schlüssel dieses Rechners hat sich geändert. Aktualisiere und vergleiche den Code erneut.",
+  "93cd1976850fed52": ["Relay hat die Rechneranfrage abgelehnt (", ["reason"], ")."],
+  "2bd26446508bc312": "Diese Rechneranfrage existiert nicht mehr.",
+  "c68e969fff89a16e": "Diese Rechneranfrage wurde bereits bearbeitet.",
+  "6fc38d4f0413a5d5": "Für diese Adresse warten zu viele Rechner.",
   "95690dfe04bff138": ["Im Relay ist ein interner Fehler aufgetreten (", ["reason"], ")."],
   "451052f59781a678": "Zeitüberschreitung des Relays vor Abschluss der Anfrage (HTTP 504). Versuche es in ein paar Minuten erneut. Wenn es weiter fehlschlägt, kopiere beim Melden die Trace-ID.",
   "cd1b7f7fe4209f60": ["Das Relay hat unerwartet HTTP ", ["status"], " zurückgegeben."],
@@ -3059,6 +3077,9 @@
   "aac81e62cf8cd19b": "Zeitüberschreitung bei der Suche nach der T3-Chat-Verknüpfung über das Relay.",
   "fd16edb8e14be650": "Zeitüberschreitung bei der T3-Chat-Verknüpfungsanfrage über das Relay.",
   "3757a7e7e6614061": "Zeitüberschreitung beim Trennen von T3 Chat über das Relay.",
+  "ee5ae0984a30bebf": "Zeitüberschreitung beim Laden der Rechneranfragen.",
+  "d9496b9763a7f3b3": "Zeitüberschreitung beim Hinzufügen des Rechners.",
+  "54466884913fc9fd": "Zeitüberschreitung beim Ablehnen des Rechners.",
   "3972e190f347696f": "Die Relay-URL muss ein sicherer, absoluter HTTPS-Origin sein.",
   "ea5ada135b0ccf17": "Das DPoP-Zugriffstoken des Relays konnte nicht ausgetauscht werden.",
   "737d3906ffff5cc6": "Das DPoP-Zugriffstoken des Relays konnte nicht ausgetauscht werden:",
@@ -3090,6 +3111,12 @@
   "2a84feba2a5a0f50": "Die Verknüpfung mit T3 Chat konnte nicht gestartet werden:",
   "2574c185a04794cc": "Das T3-Chat-Konto konnte nicht getrennt werden.",
   "9aede2e3f482a399": "Das T3-Chat-Konto konnte nicht getrennt werden:",
+  "3fee85a44fb6e14e": "Rechneranfragen konnten nicht geladen werden.",
+  "56aab9a5adf8bd92": "Rechneranfragen konnten nicht geladen werden:",
+  "64d07c90396d11ae": "Der Rechner konnte nicht hinzugefügt werden.",
+  "d94081fe7365f85b": "Der Rechner konnte nicht hinzugefügt werden:",
+  "a91876ba6f77c9da": "Der Rechner konnte nicht abgelehnt werden.",
+  "9d4f6d521e23b390": "Der Rechner konnte nicht abgelehnt werden:",
   "732a89aba392f0e2": "Das Relay hat unerwartete Berechtigungen für das DPoP-Zugriffstoken gewährt.",
   "5f452876d6f22e93": "Der DPoP-Nachweis für das Relay-Token konnte nicht erstellt werden.",
   "5ccb5d6ac62fb4c4": "Der DPoP-Nachweis für die Relay-Anfrage konnte nicht erstellt werden.",
@@ -3099,6 +3126,7 @@
   "5dcd1920bf4390e5": "Melde dich bei T3 Connect an, bevor du eine Umgebung abmeldest.",
   "90eecee7de5a621f": "Melde dich bei T3 Connect an, bevor du T3 Chat verknüpfst.",
   "165d0f587b040a74": "Melde dich bei T3 Connect an, bevor du T3 Chat trennst.",
+  "92ec6fee3f2afee1": "Melde dich bei T3 Connect an, bevor du einen Rechner hinzufügst oder ablehnst.",
   "4ab74e5b04bcbbdb": "Melde dich bei T3 Connect an, bevor du Relay-Daten lädst.",
   "f50c2c167df8c59e": "T3-Connect-Daten konnten nicht geladen werden.",
   "3d04fa76db44a4c8": ["Diese Verbindung erfordert ", ["scope"], "."],
@@ -7381,6 +7409,7 @@
   "105f99a4e5b6c362": "Dateien",
   "72c74536ea4cbbb4": "Fertig",
   "b0d6a54da63aa886": "Bearbeiten",
+  "9bbecec926c3b695": "Wiederholen",
   "f780864e3218484a": "keine",
   "df6dad594cd78417": "Ausgeschlossen",
   "983426d3b3735ae3": "Commit-Nachricht (optional)",
@@ -7958,7 +7987,8 @@
   "5e26a7ec14a66804": ["Thread „", ["title"], "“ löschen?"],
   "58be89b53188dea6": "Dadurch wird der Gesprächsverlauf dieses Threads dauerhaft gelöscht.",
   "2713f967f437f01d": "Thread konnte nicht gelöscht werden",
-  "2a75a0477e58f02c": ["Projekte: ", ["projects"]],
+  "691c00a057d616fb": ["Focused on ", ["projects"]],
+  "8cd574e8dd1b5171": "Focus projects",
   "985e9f1dac7c604e": "Projekte durchsuchen",
   "c5411f9b4e5753a8": "Projekte durchsuchen...",
   "a39800db88f2d5c6": ["Projekteinstellungen für ", ["project"]],
@@ -8071,8 +8101,8 @@
   "3cfff9baf0809826": "Gastanfrage",
   "fdfb7966ab932a7c": "Eingabe nötig",
   "c14ef1651db95d7f": "Thread öffnen",
-  "70bdebaa3d291d3b": "Thread nicht verfügbar",
   "f3de0e2fedbaace6": "Dieser Thread konnte nicht geladen werden",
+  "70bdebaa3d291d3b": "Thread nicht verfügbar",
   "a351ebbdcf1a3f7a": "Dieser Thread liegt in einer Umgebung, mit der diese App nicht verbunden ist.",
   "54fccb6e1ebbd42a": [["label"], ":"],
   "3e597ec938e7551b": "Du:",
@@ -8747,10 +8777,12 @@
   ],
   "48a27989d7021873": ["Ziele konnten nicht aufgelistet werden: ", ["cause"]],
   "973e4a358c53313f": ["Deaktivierte Ziele konnten nicht aufgelistet werden: ", ["cause"]],
+  "90dc1a10c5f91071": ["Angeheftete Ziele konnten nicht aufgelistet werden: ", ["cause"]],
   "85597037a07d509b": ["Verbindung konnte nicht registriert werden: ", ["cause"]],
   "23deac1c3ab0c1ab": ["Verbindungsrouten konnten nicht festgelegt werden: ", ["cause"]],
   "a16c00b0b70123d2": ["Verbindung konnte nicht entfernt werden: ", ["cause"]],
   "0aec0587f838a979": ["Verbindung konnte nicht aktiviert werden: ", ["cause"]],
+  "a76c815f75905b7c": ["Anheftstatus der Verbindung konnte nicht festgelegt werden: ", ["cause"]],
   "a07cfe14a1b67ee4": ["Shell konnte nicht geladen werden: ", ["cause"]],
   "63ad088bf0d29f54": ["Shell konnte nicht gespeichert werden: ", ["cause"]],
   "dca14d90e7fef651": ["Thread konnte nicht geladen werden: ", ["cause"]],
@@ -8898,6 +8930,10 @@
   "609cb65aa4b24ee9": "Der Text konnte nicht in die Zwischenablage kopiert werden.",
   "a2e88c6000ce259f": "Die Zwischenablage-API ist beim Lesen des Textes nicht verfügbar.",
   "29e03bbf849d87e3": "Der Text konnte nicht aus der Zwischenablage gelesen werden.",
+  "2738331b829934c0": "Umgebung konnte nicht angeheftet werden",
+  "97f8c83ea826b655": "Umgebung konnte nicht losgelöst werden",
+  "fd9d8d170c75cbb5": "Die Umgebung konnte nicht angeheftet werden.",
+  "4836930a469c8a9c": "Die Umgebung konnte nicht losgelöst werden.",
   "d0615e8d78797816": ["Das ", ["label"], "-Repository konnte nicht erstellt werden"],
   "5c159f439485e134": [
     ["error"],
@@ -9446,10 +9482,12 @@
   "9589508432b3f913": "Klicke auf das Zitat, um es erneut zu versuchen.",
   "6d81f52fa8882a54": "Der zitierte Text hat sich geändert",
   "e6314752a98ebf43": "Die Quellantwort wird angezeigt. Das gespeicherte Zitat bleibt unverändert.",
+  "f6b33f6c6ccc404d": "Auswahlaktionen",
   "ffabe82493bb2edc": "Die Auswahl ist zu lang zum Zitieren",
   "9e1e62e0dcb6c4a6": "Auswahl im Eingabefeld zitieren",
   "3f14c9a413fb5094": "Auswahl kürzen",
   "66181bbbc33b88fc": "Zitieren",
+  "a64fc1719e73c34e": "Ab hier vorlesen",
   "b4e94c16db1d9373": "Subagent",
   "a296bc3c238859b9": "Befehl",
   "b6ef047cb7b6c0dd": "Monitor",
@@ -9930,6 +9968,8 @@
   "21d0ab2cb7685f9c": "Nicht jetzt",
   "599ad83173ef7607": "Verschieben",
   "8d565e4ae2a09706": "Verknüpfen und verschieben",
+  "f3c37219357155d9": ["Hook note from ", ["hook"]],
+  "c01b16ed188ecee2": ["Hook note · ", ["hook"]],
   "7a8be2a02eeeb420": ["Vergrößerte Vorschau von ", ["title"]],
   "d14a69aabac45068": "Verkleinern",
   "f4dee37d2c7da429": "Zoom zurücksetzen",
@@ -9963,6 +10003,29 @@
   "39aaa5d9fd739713": "Radieren",
   "ad422c0ee1a91555": "Strichfarbe",
   "e1f48e1e3fde408a": "Die Zeichnung konnte nicht gespeichert werden. Versuche es erneut oder brich ab.",
+  "42590b504b57b0c3": [["count"], " more can resume later"],
+  "213b83d377c3ea18": [["count"], " more can resume after ", ["time"]],
+  "326e9c2896413fa8": [["count"], " queued to resume"],
+  "881036e50957f014": [["count"], " need a manual retry"],
+  "0c4ef513e6a5d748": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread stopped by usage limit"],
+        "other": [["count"], " threads stopped by usage limit"]
+      }
+    ]
+  ],
+  "ccc63ada95b46a4d": ["Could not resume ", ["title"]],
+  "2d64f24a4acfac61": "No reset time was reported.",
+  "0ce6caefbe937a90": "Nothing to resume yet",
+  "a6d0630a3651a0ea": ["Available after ", ["time"]],
+  "3b7348172aec7cc2": ["Queued ", ["queued"], " of ", ["total"]],
+  "744efecae462becf": ["Stopped after ", ["queued"], " of ", ["total"], "; those still resume"],
+  "050b87d7ef6e84e5": ["Queued ", ["queued"], " of ", ["total"], "; ", ["failed"], " failed"],
+  "7c519da0ed68b27e": ["Resume all (", ["count"], ")"],
+  "3a1689835035219c": "Resume all",
   "a6acbdd310cb0a6e": "Einen Rechner mit dieser Umgebung verknüpfen",
   "3b9e74970ae903b3": [["target"], " mit dieser Umgebung verknüpfen"],
   "6f9afd26b0a99540": "Rechner wählen…",
@@ -10122,7 +10185,6 @@
       "v": "v"
     }
   ],
-  "9bbecec926c3b695": "Wiederholen",
   "de5331276861cb54": "Nachricht kopieren",
   "4e61e6a74e395adc": [
     [
@@ -10136,6 +10198,7 @@
   ],
   "42b5d2e261922d73": "Ersetzter Versuch",
   "c2cd1abeed1da46d": "Kontextkomprimierung",
+  "96596a9c1cf43dcc": "Vorlesen fehlgeschlagen",
   "b155a9a21242207e": "Kontext aus",
   "fe3b3460786d3529": "Subagent von",
   "06eaa31e4413f4f0": "Übergeordneten Thread öffnen",
@@ -10144,6 +10207,17 @@
   "d4f75b155683fe16": "Übersprungene Runden werden geladen…",
   "d97ed11658559960": "Übersprungene Runden laden",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " Tokens"],
+  "5f55a77dd2e87ff7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Hook notes, ", ["count"], " item"],
+        "other": ["Hook notes, ", ["count"], " items"]
+      }
+    ]
+  ],
+  "57db86f8d74262f2": ["Hook notes (", ["count"], ")"],
   "be8f34b3eb795bd9": "Arbeit konnte nicht geladen werden. Klicke zum Wiederholen.",
   "af6bc7ae73374c91": "Arbeitsverlauf wird geladen",
   "70267e0b78c1df51": "Sende eine Nachricht, um die Unterhaltung zu beginnen.",
@@ -10415,6 +10489,16 @@
   "de5c52c3f47ff209": "Von T3 Code gesendet",
   "ded43a280aed9f20": "Thread öffnen",
   "7635dd64bbbe10ec": "Automatisierung öffnen",
+  "a5f0bcfda41e0b8c": "Vorlesen fortsetzen",
+  "945aec5c9eb93728": "Vorlesen pausieren",
+  "e8390228d598643b": "Vorlesen",
+  "da71f3e542e592d1": "Vorlesen wird vorbereitet",
+  "93efe2d31392f93f": "Pausiert",
+  "1651b2b4470b3502": "Wird vorgelesen",
+  "ee5965c6551e270b": "Zur aktuellen Stelle",
+  "3156457de567e2e3": "Vorlesegeschwindigkeit",
+  "88e63f144acff25e": "Vorlesen beenden",
+  "912fdb97fe4427d7": "Sprachausgabe abbrechen",
   "6f0e108a57a89d78": "Pull Requests nicht verfügbar",
   "41a63028636d3638": "Aktualisiere den T3-Code-Server dieser Umgebung, um Pull Requests zu durchsuchen.",
   "9d4dd7d1d3c2c1bf": "Issues nicht verfügbar",
@@ -10574,6 +10658,27 @@
   "0d10fae8b000d03a": ["Zugewiesene Personen: ", ["names"]],
   "42f634397f3960aa": "In Thread-Details anzeigen",
   "e3738ef0423ddfe7": "Auf Standard zurücksetzen",
+  "378baf0052fef265": [
+    ["free"],
+    " frei auf ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Festplatte"],
+        "other": [["count"], " Festplatten"]
+      }
+    ]
+  ],
+  "0ac46648469c172c": [["used"], " / ", ["total"], " belegt (", ["percent"], "%)"],
+  "dad537d19fd2b20d": [["free"], " frei von ", ["total"]],
+  "db135655b9ec1f23": [["percent"], "% belegt · 1 Festplatte · ", ["name"]],
+  "5e392fe6184a9cfd": [["percent"], "% belegt"],
+  "6e3c8364346c2462": ["Speicherplatz fast voll · ", ["free"], " frei"],
+  "73c1c19ec2b2398d": "Speicherplatz fast voll",
+  "dc7dde9e5aa8c55e": "Agents schlagen fehl, sobald die Festplatte voll ist. Schaffe freien Speicherplatz oder entferne ungenutzte Worktrees.",
+  "58a95270c996a4c9": ["Wenig Speicherplatz · ", ["free"], " frei"],
+  "8c4d63afc3ec27fc": "Wenig Speicherplatz",
   "6db1a671fe0d556c": "Rechnerauslastung",
   "a249c54a2e2de3b4": "CPU",
   "15166c1be00d83be": "Nicht verfügbar",
@@ -10592,6 +10697,7 @@
   "1c528b5b00db717f": [["available"], " verfügbar"],
   "2a38ecc77815d9a8": "Agents warten immer wieder, während das System Arbeitsspeicher freigibt.",
   "b4d3e3d43fd03323": "Festplatte",
+  "41301931ddd142c7": [["used"], " von ", ["total"], " belegt, ", ["free"], " frei"],
   "8ab1235557b08956": "Wähle, was angezeigt wird",
   "f3e7ef7251a8e6f4": "Zum Eingabefeld hinzugefügt",
   "14f9582ca9470f21": "Die Aufgabe steht im Eingabefeld. Lies sie durch und sende sie dann.",
@@ -11479,12 +11585,13 @@
   "d20f79d41609a48e": "Codeblock im Chat",
   "31b60d3150b19482": "Diese Frage kann keine Anhänge annehmen.",
   "ae7c801438d57a3c": ["„", ["name"], "“ konnte nicht als Bild gelesen werden."],
-  "422734bb99eac85f": ["Du kannst bis zu ", ["max"], " Dateien pro Nachricht anhängen."],
   "e6fe89c225496515": [
     "'",
     ["name"],
     "' ist kein unterstützter Bildtyp. Hänge GIF-, HEIC-, HEIF-, JPEG-, PNG- oder WebP-Bilder an."
   ],
+  "019717b4c58809c6": ["„", ["name"], "“ ist zu groß zum Anhängen, selbst nach der Komprimierung."],
+  "422734bb99eac85f": ["Du kannst bis zu ", ["max"], " Dateien pro Nachricht anhängen."],
   "d4e09351930b6f94": ["'", ["name"], "' ist leer oder konnte nicht gelesen werden."],
   "c6ccb0295c76cfbb": ["Großer eingefügter Text als ", ["name"], " angehängt"],
   "e21de5544877528d": [
@@ -11493,7 +11600,6 @@
     ["shortcut"],
     " bleibt großer eingefügter Text im Text."
   ],
-  "019717b4c58809c6": ["„", ["name"], "“ ist zu groß zum Anhängen, selbst nach der Komprimierung."],
   "0fcedfe017ea763a": [
     ["names"],
     " konnte nicht wiederhergestellt werden: Das Eingabefeld hat sein Limit von ",
@@ -11943,6 +12049,46 @@
   "caaf2ca5395728f5": "Nicht mehr anzeigen",
   "fb4516dffeebe159": "Fertig",
   "a4461ecfdea68985": "In deinem Konto sind noch keine anderen Umgebungen veröffentlicht. Veröffentliche eine von einem anderen Gerät, dann erscheint sie hier.",
+  "f86e7e678621647e": "Rechner konnte nicht hinzugefügt werden",
+  "8b883c038d6b98a6": "Rechner konnte nicht abgelehnt werden",
+  "d87189f4efe88d9a": "Versuche es gleich noch einmal.",
+  "cd54512f1e4f9f95": "Rechner, die beitreten möchten",
+  "d0f0ffdbc8828415": [
+    "Gemeldet: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ", T3 Code ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "e68641b96cc3941d": [
+    "Gesehen aus ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b8993e80e33c44b6": [
+    "Angefragt ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b8cdfff5c128f754": "Ablehnen",
+  "826346d0d6895dd7": "Rechner hinzufügen",
+  "60886391b6fa0380": "Der Schlüssel dieser Anfrage passt nicht. Lehne sie ab.",
+  "53d86c6c1d6bd54c": "Füge ihn nur hinzu, wenn der Rechner diesen Code anzeigt.",
+  "ed5a32eddd489a9d": "Warten auf die Verbindung des Rechners",
   "1a8f76b3aee18b3c": "Aktuelle Installation wird geprüft",
   "eff1b91c43c2b398": "Warte auf das Installationsprogramm",
   "5e9af86ca862bfd6": "Relay-Client wird heruntergeladen",
@@ -11993,6 +12139,50 @@
   "923433741e1c10a2": "Verbunden",
   "55deb73d09aefc3a": "Warte auf Genehmigung…",
   "54749e4dbf685fcb": "Verbinde neu…",
+  "9f6c523d5c8281ea": "In progress",
+  "0475363ab0dea4b0": "New",
+  "e2409a74e480d0c1": "Blocked",
+  "ba63b197bfa2c87b": "Install the daily-update skill in ~/.agents/skills/daily-update to see your daily summary here.",
+  "1a7df72049a36fce": "Copy the daily-update skill's config.example.json to config.json and fill it in to see your daily summary here.",
+  "22050ad92fd13ad0": "Set output.directory in the daily-update skill's config.json to see your daily summary here.",
+  "d2b3edfa3d5fa305": "Nothing here.",
+  "c0dc7aadc7637c26": ["Open item ", ["id"]],
+  "1aba15d288267a0f": "Daily",
+  "51f8262ea660260a": "No Azure DevOps project",
+  "7635ee28084d5945": "Open a thread in a project on Azure DevOps to see its daily update.",
+  "e018a48ba3739786": "Standup",
+  "452dd6e6314bc1e6": "Set up the daily-update skill",
+  "03860a36fcf07dfc": "The saved updates could not be read.",
+  "9b4422f74b03866b": "Reading saved updates…",
+  "5dd2868bb0c5c10e": "No daily update saved yet",
+  "a3fc76c2407073b9": ["No update was saved for ", ["date"]],
+  "b654af21cf4b5de1": "Refresh to write today's.",
+  "1d3d56b0b5b33808": "Daily update",
+  "31c2fbb40e9a60e5": ["Generated ", ["when"]],
+  "4af215f8f9391ec4": ["Saved for ", ["day"]],
+  "3d53f04dd24804c5": "Press Escape to leave standup.",
+  "08bd9daea36cf68a": "Earlier days",
+  "8dcb6743dc763353": "Latest",
+  "556ebf2115852bb3": "Could not open a thread for the daily update",
+  "5efcbe0d0fd5bf39": "Try again from the project.",
+  "fab6549f10028397": "Daily update is ready to run",
+  "a2438e35dcbe3e27": "Send the message in the composer to run your daily-update skill. Nothing is posted anywhere.",
+  "01584229e9e15c58": ["Next: ", ["title"], " in ", ["duration"]],
+  "52ea3d0052091392": ["Now: ", ["title"], ", ", ["duration"], " left"],
+  "944736afec3dc733": "Weekend",
+  "c886486da2724075": ["Working day over · ", ["duration"], " over (+", ["percent"], "%)"],
+  "9a933042dd357998": ["Starts at ", ["time"]],
+  "790510e46d281908": [["percent"], "% done · ", ["duration"], " left"],
+  "787ed11e437d044e": [["time"], ", weekend"],
+  "7e8494881abdb81f": [["time"], ", ", ["percent"], "% of the working day"],
+  "d6842e9761de60bc": ["next meeting ", ["title"], " at ", ["at"]],
+  "f6f29a153344fe80": "Working day",
+  "1048e4aadc6386d4": [["title"], ", ", ["range"]],
+  "2bb7bdedcbc8d3c8": "now",
+  "7ed257a17b4f0f13": "Join",
+  "00968fb154d58e55": "Calendar access not granted yet: allow it when macOS asks",
+  "5e1bddec2c0b0b02": "Calendar unavailable: meetings show in the Mac desktop app",
+  "8d96893964282c37": "Calendar access off: enable in System Settings → Privacy & Security → Calendars",
   "98d972592024c01a": "Der Link konnte nicht geöffnet werden",
   "66c2203e8ec53f5e": "Backend konnte nicht hinzugefügt werden",
   "54012076139dd46f": "Backend konnte nicht hinzugefügt werden.",
@@ -12303,6 +12493,7 @@
   "5795a0816a769bb2": "HTML-Quelltext anzeigen",
   "e72b61666a3eb635": "Gerenderte Seite anzeigen",
   "66251caf5c62b282": "Diese Datei konnte nicht geladen werden.",
+  "13d102953829974d": "Datei konnte nicht kopiert werden",
   "17152036324b3d69": "Die Datei konnte nicht geladen werden. Versuche es erneut.",
   "844e7289a3f27db4": "Datei konnte nicht gespeichert werden",
   "6c987c36a20ce867": "Bitte versuche es erneut.",
@@ -12313,7 +12504,6 @@
   "cd5b9b44450869c0": "Zeilenumbruch aktivieren",
   "ee361b7450085f83": "Vorschau kopieren",
   "537ec701af9e7cd6": "Inhalt kopieren",
-  "13d102953829974d": "Datei konnte nicht kopiert werden",
   "54367c72c33f08aa": "Warte, bis die Datei geladen ist, bevor du kopierst.",
   "194297f5a3784c22": "Datei wird vorbereitet…",
   "875b2caa1031dd9a": "Datei speichern",
@@ -12399,7 +12589,6 @@
   "8fb4451717425201": "Videovorschau",
   "2d65ecab1d4b2e9e": "Audiovorschau",
   "6b15826a94660c9d": "Vorlesen pausieren",
-  "e8390228d598643b": "Vorlesen",
   "db2ceba8607de735": "Die Vertonung konnte nicht abgespielt werden.",
   "23bbde5000dbfcac": ["Kapitel ", ["number"]],
   "2eadad21918d4f2e": "Vorheriges Kapitel",
@@ -12775,6 +12964,56 @@
   "c82c2e3732669c2f": "Angehängte Dateien dürfen insgesamt bis zu 10 MB pro Nachricht groß sein.",
   "b8fa79bd3694a4d5": "Diese Datei kann nicht angehängt werden. Bilder müssen PNG, JPEG, GIF oder WebP sein.",
   "4ac4425e9c5460e8": "Dieses Element konnte nicht geladen werden.",
+  "7dac790394507558": "What's blocking this sprint?",
+  "549f0ac0cd37da98": "What did I touch yesterday?",
+  "5f5bb2317376dbc9": "What's at risk?",
+  "6be6df11e6c2f25c": "What should I pick up next?",
+  "059bdb5f3d856a1c": "Could not open a thread for the question",
+  "633b7a079f81d0be": "Question ready",
+  "4326fb0d041acb2f": "Send it from the composer; the answer streams in this thread. The agent only reads.",
+  "1e56951398e1d09a": "Ask the board",
+  "4b279d58e744a02f": "Ask the board…",
+  "f8962773eb6a6afc": "Ask",
+  "932bce99b45dad2d": "No column ages yet",
+  "98fefe4a17569ee1": ["Average ", ["average"], " days in column, oldest ", ["oldest"], " days"],
+  "f489200bad215c56": [["column"], " flow: ", ["summary"]],
+  "a08c9b2c2371d5b8": "Bottleneck: the most waiting work of any in-progress column",
+  "d5918fe25703acd6": "Sorted oldest first; press to restore the board's order",
+  "52a8403eea7abd9b": "Press to sort oldest first",
+  "183e53496259adf8": "no ages yet",
+  "a58d039ac7e3c132": ["avg ", ["average"], "d · oldest ", ["oldest"], "d"],
+  "9255e4230b4a2594": "Bottleneck",
+  "a374a8d215fa8f4e": "Work item history couldn't be read, so sprint health and column ages are hidden.",
+  "b6922c3f03245fa4": ["Viewing ", ["day"], ": the board as it stood at the end of that day."],
+  "f3489ca62805836e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " item without history is shown as it is now."],
+        "other": [["count"], " items without history are shown as they are now."]
+      }
+    ]
+  ],
+  "26ea1bc60a71e117": "Waiting on you",
+  "df7e02c13d23d80d": "Agent running",
+  "7988a475274a32bd": "Agent done",
+  "6522807e51cb29f1": "State",
+  "4ca6604763ab9ec4": "Assignee",
+  "cd31ebcb15054d4a": "Label",
+  "f6e01c0c40daabb6": ["Linked ", ["field"]],
+  "539bee25a32a2678": ["Unlinked ", ["field"]],
+  "3416620ac8caa14e": [" +", ["count"], " more"],
+  "2bb7b38724e0c4a3": "removed",
+  "064d12abb6416ef8": ["Details of ", ["task"]],
+  "5ec9fc54cd8d14a3": ["Open ", ["task"]],
+  "a8ea2874f335c54b": ["Hide details of ", ["task"]],
+  "e0855c408e92c776": ["Show details of ", ["task"]],
+  "e8f157086d2c344c": [["count"], " hidden"],
+  "85308c9317c0d751": "No description provided.",
+  "86e6cee564f6320b": "Description shortened. Open the task for the full text.",
+  "d27f13e1e62caffb": "Unassigned",
+  "115c69de3202f664": "Öffnen",
   "bbb158c9f8808458": "Der Kommentar konnte nicht gepostet werden",
   "c0a2d58ea50122a3": "Der Tracker hat es abgelehnt.",
   "687d9e0b04e5d23e": "Kommentar hinzufügen",
@@ -12822,7 +13061,13 @@
   "07e4b3fa9dab4118": "Die Personen konnten nicht gelesen werden.",
   "f68c98020a1dcb99": "Es gibt mehr Personen, als hier aufgeführt sind.",
   "44f66a3d0b227aa6": "Zugewiesen",
+  "485ef28b13b3b79f": ["Parent ", ["type"], ":"],
+  "8a702b061265a3c5": "Parent:",
+  "319288a694919f08": ["Open parent ", ["issue"], " ", ["title"]],
   "483ba9a20f8226cc": "Dieses Issue konnte nicht geladen werden",
+  "1caa43d5ac978154": "All",
+  "9fee73fef652b246": "Comments",
+  "773d01d83b108ef1": "Changes",
   "49e9fd60a80f16b4": ["Issue-Status, ", ["state"]],
   "03d3f7ee253e43a3": [["issue"], " auf ", ["provider"], " öffnen"],
   "a246ca71ed45239b": "Issue aktualisieren",
@@ -12836,17 +13081,38 @@
   "43fd78982dfdb01f": "Beschreibung",
   "5409427d66947407": "Beschreibung bearbeiten",
   "0b1272e86761a7d9": "_Keine Beschreibung angegeben._",
+  "200832540cbf78cf": "Acceptance criteria",
+  "4a72ee3ae0cee5eb": ["Attachments (", ["count"], ")"],
+  "b8a0c02f35d8ca60": "Tests",
   "7a35b2050efbd057": ["Aktivität (", ["count"], ")"],
+  "6a49c22382097a03": "Show activity",
   "7bab2b82defa0500": "Du kannst hier nicht kommentieren.",
   "516def6f5a881e00": "Schließt dieses Issue",
+  "97cfcd2102bee3a9": [
+    "updated",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " by",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "fd93f4720ff70aaf": "Keine",
   "b6a29fff7c7c0808": "Niemand",
   "54420465784bb1bd": "Ältere Kommentare laden",
   "a315f1af55e1949b": "Kommentare konnten nicht geladen werden.",
+  "98707f319f98bb28": "Noch keine Kommentare.",
+  "c323e261898da8df": "No changes recorded.",
   "9d82ebf35bfb4043": "Hier ist noch nichts passiert.",
   "72676bb6ee0259c2": "Status",
   "b41dac24853bef0c": "Beteiligung",
   "5bcb1854d06fdb27": [["hidden"], " ausgeblendet"],
+  "a9c744b211a180ea": "Tags",
   "e339f34bb2e4ad66": "Beliebig",
   "2b234896c0ffea22": [
     [
@@ -12858,9 +13124,20 @@
       }
     ]
   ],
-  "c6cd4fa0f73cfbee": "Beliebig",
   "74f2a3cac928b01b": "Alle anzeigen",
   "012b7628608bc604": "Keine passenden Projekte.",
+  "ab34280b62891802": "Iteration",
+  "eda4192a7e2da730": "Work item type",
+  "2185d7f42b0f109a": "Area path",
+  "0b874ead8c35b48d": [["sprint"], " (ended ", ["date"], ") · ", ["team"]],
+  "e659776851d7efa8": ["Current iteration · ", ["team"]],
+  "a362aad61a8d65a2": "Any",
+  "f73cafb0c66c7b0e": "Mir zugewiesen",
+  "ad695bcabf50c396": "Von mir eröffnet",
+  "c2e2e420465925fb": "Alle Personen",
+  "3d4100a88648be13": [["count"], " selected"],
+  "0c8fe2ff0991841a": ["Search ", ["label"]],
+  "65537f89fe367cf0": "No choices found",
   "af7eb4f9c7f0f575": "Filter",
   "08247dd39b0c85ff": "Zugewiesene Person",
   "5cad5a7879c8d38c": "Keine Labels gefunden",
@@ -12869,6 +13146,25 @@
   "309a68dc21af399d": "Beliebig",
   "4dc86e84bb5ece63": "Die Personen konnten nicht gelesen werden",
   "4103b6b8e0ff3f46": "Es gibt mehr Personen, als hier aufgeführt sind.",
+  "09519b4499deb16f": [
+    "Read from the tracker ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "8d1b5f1831672ff4": [
+    "Updated",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "6a656536ad95880f": "Collapse tasks",
+  "5132234def7f2348": "Expand tasks",
+  "50e79106afadab51": ["Start a thread from ", ["item"]],
+  "730fc556bacad1fc": "Open in right panel",
   "85da5e5141fa2893": "Die Verknüpfung des Issues konnte nicht aufgehoben werden",
   "8b025c5face1b204": "Das Issue konnte nicht verknüpft werden",
   "6d96e652810e6b8d": "Der Server hat es abgelehnt.",
@@ -12887,16 +13183,123 @@
   "1d1268c1a332a292": "Verknüpfung mit diesem Thread aufheben",
   "882a7614e3caa566": "Mit diesem Thread verknüpfen",
   "bdb2f1444e74c895": "Issue mit einem Thread verknüpfen",
+  "9ee0d5485fe76aad": "Work on this",
+  "a7fa3bb3284419c4": "Nicht zugewiesen",
+  "e90eb1e1e6dc6210": "Assigned to you",
+  "261cc2e27e070355": ["Assigned to ", ["name"]],
+  "84380f5388834010": [["name"], " (you)"],
+  "a4627c1533e29c7d": "Priority",
+  "e99415bce01b1962": "Created",
+  "0fb52e6957480895": "Recently changed",
+  "aaea5bc9091fb108": [
+    "Expand column ",
+    ["column"],
+    ", ",
+    ["count"],
+    " items, ",
+    ["idle"],
+    " with no change in a week"
+  ],
+  "222fc0b23d341344": [
+    "Collapse column ",
+    ["column"],
+    ", ",
+    ["count"],
+    " items, ",
+    ["idle"],
+    " with no change in a week"
+  ],
+  "a82e06da4ecce2a9": ["Expand column ", ["column"], ", ", ["count"], " items"],
+  "5742cb691b066d69": ["Collapse column ", ["column"], ", ", ["count"], " items"],
+  "c4dc6835c35ac5a2": ["Board team: ", ["team"]],
+  "6546888f0ecb18c5": ["Sort: ", ["sort"]],
+  "95d4121d963603f8": "Priority, then newest",
+  "a47152722ec64215": "Created, newest first",
+  "32d96137c3b08db5": "Tasks: Hidden",
+  "a9294af45b5848f5": "Tasks: Shown",
+  "b66504d63c31a05e": "Tests: Hidden",
+  "e4df0279403e7699": "Tests: Shown",
+  "d88b7bf93524fdcf": "Assignee: Anyone",
+  "6d89389bb7adc827": "Assignee: Unassigned",
+  "1802ca7db2b990f8": "Assignee: Only mine",
+  "0bd0e88eca0e31f2": ["Assignee: ", ["name"]],
+  "1050031d78f6d691": "Only mine",
+  "fa565d475adda9b8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " of ", ["count"], " item"],
+        "other": [["shown"], " of ", ["count"], " items"]
+      }
+    ]
+  ],
+  "3227d7bb659d487b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " item loaded, more available"],
+        "other": [["count"], " items loaded, more available"]
+      }
+    ]
+  ],
+  "de3f2fa2c1500ee8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Element"],
+        "other": [["count"], " Elemente"]
+      }
+    ]
+  ],
+  "e4e32d755a48a074": "Folded columns",
+  "ff52ccccc826194b": "Work items board",
+  "f554ef76af63d9cf": [["idle"], " with no change in a week"],
+  "50c8d16fe223e3a2": "No priority",
+  "79e1e315bf9af111": ["Priority ", ["priority"]],
+  "7758bfe870f5d7b5": ["Expand ", ["lane"], ", ", ["count"], " items"],
+  "cebb1bdc856e957e": ["Collapse ", ["lane"], ", ", ["count"], " items"],
+  "6b45efeadee29230": [["lane"], ", ", ["column"], ", ", ["count"], " items"],
+  "a145045587f8d689": [["column"], ", ", ["count"], " items"],
+  "5861e5478ffeb929": "Work item",
+  "1e5a9cd27fcfa59d": "State:",
+  "7974314a8f53c841": "Parent",
+  "7023071af36477dd": "Tasks done:",
+  "b43d6ff3b5f3d5e5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["No change in ", ["count"], " day"],
+        "other": ["No change in ", ["count"], " days"]
+      }
+    ]
+  ],
+  "cea9408a178e3019": [["count"], "d"],
+  "b6afa02dd919dbd4": "Rows: Priority",
+  "17bdc1de45887e6f": "Group by priority",
+  "fa1abb115392ea1b": "Sort cards in each column",
+  "be82c3e203203181": "Beliebig",
+  "c9cae7bac5f42342": "Mehr laden",
+  "e0c27408b698c3da": "Reading board columns…",
+  "61f9cef41c78e48a": "Board columns couldn't be read, so columns are states.",
+  "78418a49c61e7099": "No work items under these filters",
+  "023d05cb8d8b413e": "Clear the filters to see the rest of the board.",
+  "43a408656f62a65b": "Nothing here matches the state, sprint and people chosen.",
+  "3fe9728594a7340c": "Clear filters",
+  "db89367b182189de": "Priority",
+  "de71e37e69da21fe": "No priority",
+  "1dcd6da756d067ff": "Finished items are not loaded under the Open filter; choose All to see them.",
   "0b5fd614f5e2d41c": "Offen",
   "aafd11c2573b140b": "Geschlossen",
   "80934a4c6acdae70": "Alle",
-  "c2e2e420465925fb": "Alle Personen",
-  "f73cafb0c66c7b0e": "Mir zugewiesen",
-  "ad695bcabf50c396": "Von mir eröffnet",
   "8da8a448c6efc2b2": "Erwähnt mich",
   "29d8b88c443dab1f": "Kürzlich aktualisiert",
   "b09ad1ea73a1d76c": "Neueste",
   "ee07a37a7d4fa36f": "Die nächste Seite konnte nicht geladen werden.",
+  "66f919cd9fe92841": "Dieser Tracker kann gerade nicht gelesen werden.",
   "2efc3a752cd1f1d3": [
     [
       "count",
@@ -12907,13 +13310,18 @@
       }
     ]
   ],
-  "66f919cd9fe92841": "Dieser Tracker kann gerade nicht gelesen werden.",
   "487e4bdd845ad99f": "Issue-Pfad",
   "d1e2a4e443e39c86": "Wähle zuerst ein Issue aus",
   "e680f3baa388d993": "Issues durchsuchen",
   "259ecde6f0782070": "Issues sortieren",
   "690ededdfdb226e2": "Sortieren",
   "05853523f71247da": "Nach Tracker filtern",
+  "b22da78a69e731cb": "Issues layout",
+  "8542eed2eb4b7c54": "List",
+  "20fbd4b8a15c26f4": "Kanban (needs a wider window)",
+  "48090111cdbecf3b": "Kanban",
+  "e066d4c215b12d78": "People (needs a wider window)",
+  "9322350663ff1535": "People",
   "bae60e3f04d27020": "Issues aktualisieren",
   "df23678c28c56593": "Alle Projekte sind ausgeblendet",
   "2ccf231996dc89c2": "Keine Tracker zum Lesen",
@@ -12925,10 +13333,145 @@
     },
     " Die geladenen Issues werden angezeigt."
   ],
+  "6461e907908969ba": "Tasks couldn't be loaded for some stories, so they show no task count.",
   "952ef13679903db1": "Nichts passt dazu.",
   "50d0eefcbc70f840": "Keine Issues mit diesen Filtern.",
-  "c9cae7bac5f42342": "Mehr laden",
   "54f59582f641cbaf": "Issues",
+  "e2f747545936f913": "Team load",
+  "8771b94111462b0f": ["· ", ["count"], " people"],
+  "abd113a8ce024298": "Too few people to compare loads.",
+  "02c54f56ecc1d84f": [
+    "Heavy and Light compare open items with the team median of ",
+    ["median"],
+    "."
+  ],
+  "ec691bd27c681a37": "Point of view",
+  "bf1eaad21319e24e": "Team",
+  "937e7df9cb4547ff": "Sort people",
+  "a03c70b7cd9b6b9b": "By load",
+  "6d3f37d2601b13a6": "By name",
+  "e99c4c554297a0e3": "The Open filter leaves finished work unread, so Done counts none; pick All to include it.",
+  "663348443976b6d9": ["Counts cover the ", ["count"], " items loaded so far."],
+  "d39f4427827563b3": "Mehr laden",
+  "61daa9c3d080f67d": "No work items in this sprint.",
+  "376099f3c82a5781": "Finding your account…",
+  "a7912a00ec5be82e": "Couldn't tell which account is yours.",
+  "09a8a8a4d0b6b447": "Nothing in this sprint is assigned to you.",
+  "358e9e2efda24184": [["toDo"], " to do, ", ["doing"], " doing, ", ["done"], " done"],
+  "2ee12b23d24d9c71": [["items"], ": ", ["stages"]],
+  "d383c658aacf2a9e": [["items"], " · ", ["points"], " pts: ", ["stages"]],
+  "fd0a7c2b18ce228b": "Not started",
+  "afd70aa9d84c12d1": [["count"], " idle 7+ days"],
+  "954e8dc6b1406468": [["count"], " P1–2 not started"],
+  "23bff49dea7b0aba": [["count"], " waiting on review or testing"],
+  "26d1586f666ded02": "(You)",
+  "1e12c43d2ce1f42e": "Heavy",
+  "ad9d5cc15dcd4246": ["Show ", ["name"], " on board"],
+  "c9a835e557822c5a": "Show on board",
+  "69341a401c0bf636": [["name"], "'s items"],
+  "700eddf7bf20a892": ["Not started · starts ", ["day"]],
+  "fc9dcd5b678ca780": ["Ended ", ["day"]],
+  "af203674ad2408eb": ["Day ", ["day"], "/", ["total"]],
+  "5cb055444d48aa54": "Sprint working days",
+  "92b0576098391bcf": ["Sprint health needs start and finish dates for ", ["sprint"], "."],
+  "39556b5c87fe5518": "Sprint ended",
+  "802b93879f36f118": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Not started, ", ["count"], " working day"],
+        "other": ["Not started, ", ["count"], " working days"]
+      }
+    ]
+  ],
+  "096f064da814190b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " working day left"],
+        "other": [["count"], " working days left"]
+      }
+    ]
+  ],
+  "6f623150ba1abe61": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " point"],
+        "other": [["count"], " points"]
+      }
+    ]
+  ],
+  "7950a4a2e0bfc252": [["items"], ", ", ["points"]],
+  "458df3e5aa1d061f": ["Sprint health for ", ["sprint"]],
+  "f08131726ca62cc9": "Sprint health",
+  "5fd39e1db03968cc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " at risk"],
+        "other": [["count"], " at risk"]
+      }
+    ]
+  ],
+  "e80fb1cc8a354a09": "Reading sprint history…",
+  "4c4b2e41db0113f9": "Items remaining",
+  "5de57e50e37b5921": "Points remaining",
+  "2b4d993ebea4517f": "Scope added",
+  "5fea706773265fdf": ["Carried over from ", ["sprint"]],
+  "10bd0068e69f3ebf": "Carried over",
+  "0328c53c6454ce91": "At risk",
+  "eb783079acf69028": "Priority 1–2, not started, 3 or fewer working days left.",
+  "b71d46142a6309c4": ["Open ", ["key"], " ", ["title"], ", priority ", ["priority"]],
+  "81e8007e54bdc219": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["History couldn't be read for ", ["count"], " item; it counts as it is now."],
+        "other": ["History couldn't be read for ", ["count"], " items; they count as they are now."]
+      }
+    ]
+  ],
+  "f3b0caec2c82f660": "Finished items aren't loaded under the Open filter, so the burndown leaves them out. Choose All for the full sprint.",
+  "9fad0fd6db083bc4": [["label"], ": ", ["start"], " on ", ["from"], ", ", ["end"], " on ", ["to"]],
+  "7b9683908881f9de": "Showing all work",
+  "081f2af6f9d8cc4c": ["Showing the current sprint, ", ["sprint"]],
+  "5edd3d4d748a4102": ["Showing ", ["sprint"]],
+  "7d6d785bc0dece77": "Showing the current sprint",
+  "91511f511d3a54f1": "All work",
+  "25f0a986670a5f04": "current",
+  "870b0c8430d86a4b": ["ended ", ["day"]],
+  "a75a3dd0a3a7b5e8": ["ends ", ["day"]],
+  "613da7fa34f1ed4d": "Sprint board",
+  "4aba724f0ec21f13": "Back to current sprint",
+  "f8e4215adf8c26f7": ["Back to ", ["sprint"]],
+  "ef96e3c4d3392a59": "1 item",
+  "95a62d901ecf06d7": [["n"], " items"],
+  "2b1c59d9ce45da90": [["sprint"], " (current)"],
+  "61dcec4383fb38e7": ["Peek at ", ["sprint"]],
+  "d48b689e6f5ed285": ["Peek at ", ["sprint"], ", ", ["items"]],
+  "fa8b82a342f63f95": "Current",
+  "0b88e35c02539662": "No next sprint yet",
+  "996b38fca514cfd9": "Sprint switcher unavailable: Azure DevOps sent no sprint schedules",
+  "6a3292aa94ba9053": "Sprint switcher unavailable: no team with a current sprint",
+  "9848abb6edfd0d04": ["Sprint switcher unavailable: team ", ["team"], " not found"],
+  "e91d287ad638703b": ["Sprint switcher unavailable: no sprint schedule for team ", ["team"]],
+  "b5c213516ccea823": ["Sprint switcher unavailable: no current sprint for team ", ["team"]],
+  "40be7e5734ea8de3": ["Sprint switcher unavailable: ", ["sprint"], " is in no team's schedule"],
+  "449d7c48b8113f6a": "Heute",
+  "85bc2142d8e04edb": "Time travel",
+  "434e56cd74e98446": "Pause",
+  "d74dc27156c3fa14": "Play the sprint day by day",
+  "c8f628c10dd40f1c": "Play",
+  "1a0bf0162853daed": "Tag",
+  "fac4170a8563c1cb": ["Today, ", ["day"]],
+  "83f8d46d64c69e75": "Day of the sprint to show",
+  "5f3880f247ea5110": "Finished items aren't loaded under the Open filter, so the replay leaves them out.",
   "5e187b57c02408b8": "Mir zugewiesene Issues",
   "d10b9053652c352a": "App",
   "e97ae06dbdd1bb66": "Zugriff",
@@ -13103,7 +13646,9 @@
   "cc423ba542c74378": "Neu laden",
   "148cf2b3cf1dc68a": "Die Zwischenablage-API ist beim Kopieren des Anmeldecodes nicht verfügbar.",
   "462408c0af7ee994": "Der Anmeldecode konnte nicht in die Zwischenablage kopiert werden.",
+  "b9c52595a28114dd": "Installation fehlgeschlagen.",
   "9b69b797e414b981": ["Anmeldung bei ", ["agent"], " konnte nicht gestartet werden."],
+  "c870f332717d2183": "Anmeldung fehlgeschlagen. Versuche es erneut.",
   "4591b4cd227d043e": "Installiert · als Nächstes",
   "0275eb1124b6ad4a": "Als Nächstes",
   "8eacea665a81477b": "Nicht eingerichtet",
@@ -13113,12 +13658,10 @@
   "263bbf1f89b24081": ["Wird installiert · ", ["downloaded"], " von ", ["total"], " MB"],
   "dda722035074c27b": ["Schritt ", ["step"], " von ", ["total"]],
   "b7a51955fca275ca": ["Einrichtung abbrechen: ", ["agent"]],
-  "c870f332717d2183": "Anmeldung fehlgeschlagen. Versuche es erneut.",
   "8301f8ff80b05204": "Die Anmeldeseite konnte nicht geöffnet werden. Kopiere den Link und öffne ihn in deinem Browser.",
   "fca4fee455eb9f83": ["Installiert · ", ["version"]],
   "621605b2a21e3ef5": "Installiert",
   "f05e14274ba999ff": [["agent"], " installieren"],
-  "b9c52595a28114dd": "Installation fehlgeschlagen.",
   "3cb18bcc0f51cfd2": "Offizielles Installationsprogramm wird gestartet…",
   "fafa2027faa4bc6f": "Installiert mit dem offiziellen Installationsprogramm.",
   "1f9bc880de61009e": "Installieren",
@@ -13130,8 +13673,8 @@
   "30e0e6c6c14637ab": "Anmeldung gestoppt.",
   "1dc0940634d324a9": "Anmeldeseite wird vorbereitet…",
   "7b87ecd5d1497d56": "die Anmeldeseite",
-  "e960190b2d7ffefd": [["host"], " geöffnet"],
   "32f61b4fa30d9d3e": ["Bei ", ["host"], " anmelden"],
+  "e960190b2d7ffefd": [["host"], " geöffnet"],
   "f1163af4ee00a757": [
     "Schließe die Anmeldung bei ",
     ["host"],
@@ -13734,6 +14277,7 @@
       }
     ]
   ],
+  "ba4cdcdbdfbb8963": "Review in a thread",
   "af9995aeed81e353": "Leitfaden wird geschrieben...",
   "c91c01fe3601b4bb": "Leitfaden schreiben",
   "809ad4bcb44ffae0": "Leitfaden neu schreiben",
@@ -13763,6 +14307,7 @@
   "7cbc47dbf1db8280": "Verbinde dich neu, um diesen Branch zu löschen",
   "1a573846e5637317": "Aktualisieren",
   "15eb78d09462585e": "Ein Rundgang durch den Diff und was du genau lesen solltest.",
+  "41432de9dbaf7405": "Findings stay in the thread; nothing is posted.",
   "8b4eec0d51aba17c": "Änderungen durch Maintainer erlauben",
   "536e6b51857fe979": "Maintainer können auf diesen Branch pushen. Wenn dein Fork Workflows hat, kann das auch Zugriff auf seine Geheimnisse geben.",
   "23ffc2d4097c7026": "Auto-Merge deaktivieren",
@@ -14272,6 +14817,19 @@
     ]
   ],
   "8c5f332ff347a550": "Checkout bereit",
+  "34bb5bc6948a02bf": [
+    "Aktivität für ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "Änderungsanfrage",
+        "mr": "Merge Request",
+        "other": "Pull Request"
+      }
+    ],
+    " konnte nicht geladen werden"
+  ],
   "1517e82329a0bdd1": ["Branch ", ["branch"], " löschen?"],
   "c4d6af780a065085": [
     "Dadurch wird ",
@@ -14547,7 +15105,6 @@
   "7ae07df831e1bf38": "Host",
   "600af0916cb5b73a": "Server",
   "3f3beaaa9958fb00": "Projekt",
-  "be82c3e203203181": "Beliebig",
   "fcc675dbe55a5611": "Autor",
   "a11d1a8b55c4f3d4": "Pull-Request-Video",
   "308e55392bd026ba": [
@@ -14650,6 +15207,7 @@
   "4b06ecc433d44388": "Niemand mit Zugriff passt dazu.",
   "5b111d965d62ac52": "Die Personen mit Zugriff konnten nicht gelesen werden.",
   "6f3a7b3922cc79e5": "Bereits angefragt",
+  "8b7978d8de72b00d": ["Review #", ["number"], " in a thread"],
   "3625557b4fc8ba68": "In der Beschreibung gefunden",
   "ad822604a0059e71": "in der Beschreibung gefunden",
   "e11c623ba869d152": "Für dieses Repository ist keine Merge-Methode verfügbar.",
@@ -15047,7 +15605,6 @@
   "f939b7f9017d62b6": "Anzeigen",
   "2e3383ea80b314bd": "Bot-Kommentare",
   "5d74e0f8203d214e": "Gelöst oder verworfen",
-  "98707f319f98bb28": "Noch keine Kommentare.",
   "3c9a17a702c9f5e4": [
     "Nur ",
     {
@@ -15518,6 +16075,61 @@
     ]
   ],
   "095a31bac63ac346": "Der Pull Request des Threads kann nicht aktualisiert werden",
+  "9fa775b556d89172": "Could not read the work item",
+  "18d1e13556794122": "Try again once it loads.",
+  "2622333d453d45a8": "Thread ready",
+  "efe969e3ae98a124": "The work item is in the composer. Read it over, then send. Nothing is written to Azure DevOps.",
+  "dc3c07daf826ba9a": "Opened the item's thread",
+  "17bb5214eabd4107": "This item already has a linked thread, so no new one was started.",
+  "dbc2d08120aa41c5": "Review ready",
+  "0ef89b1f7efae68f": "The review prompt is in the composer. Read it over, then send.",
+  "9c69ba497e61e9a7": "Follow-up review ready",
+  "668eaa5f54e90685": "The prompt is in the earlier review's composer. Read it over, then send.",
+  "9cd2353a847775b5": "Could not read the pull request",
+  "aa0bf3acf128f8b3": [
+    "No new commits since the last review, which covered ",
+    ["sha"],
+    " on ",
+    ["date"],
+    "."
+  ],
+  "9961d183852c8fd6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " new commit"],
+        "other": [["count"], " new commits"]
+      }
+    ],
+    " since the last review, which covered ",
+    ["previous"],
+    ". The head is now ",
+    ["current"],
+    "."
+  ],
+  "76b39066f60154a7": [
+    "History was rewritten (force-pushed) since the last review: ",
+    ["previous"],
+    " is no longer in this pull request. The head is now ",
+    ["current"],
+    ". A follow-up would compare against code that is gone, so review it in full."
+  ],
+  "715ce2434672908b": [
+    "The head moved from ",
+    ["previous"],
+    " to ",
+    ["current"],
+    ", but it could not be confirmed that ",
+    ["previous"],
+    " is still in the history. A follow-up checks that first and stops if the history was rewritten."
+  ],
+  "b71156da45d69682": "Open the review thread",
+  "44958e90eaa3cd18": ["Review #", ["number"], " again"],
+  "0e52e8cd655a3b52": "The earlier review's thread is archived, so a new thread is used.",
+  "1be45517068789c9": "Review again in full",
+  "a21e2b94735e4221": "Full review",
+  "ebb5586d1f376b8f": "Review changes since last pass",
   "8ea93270a64cab1d": "Projektinhalte durchsuchen…",
   "3a69e037cacc240b": ["Dateiinhalte in ", ["project"], " durchsuchen"],
   "add8167a1410648f": "Groß-/Kleinschreibung beachten",
@@ -15637,7 +16249,6 @@
   "d732f806391636c1": "Importieren",
   "fb985d2dcf1206af": "Wird gelöscht",
   "c6ab5df45811c818": "Löschen",
-  "d39f4427827563b3": "Mehr laden",
   "cf976c825778a4fd": "Anbieter auflisten",
   "4e039697e2ab9f67": "Projekt für ACP-Anbieter",
   "6d408ae8f8b413c5": "Deaktiviert",
@@ -16284,7 +16895,6 @@
     ", um OpenRouter-Diktat zu nutzen."
   ],
   "d7acad5dde4c1d1b": "Es wird nach einem API-Schlüssel gesucht…",
-  "8257030da7a4ad4e": "Modell",
   "e3202f9db28aaf1c": [
     "Bitte einen Administrator auf ",
     {
@@ -16530,6 +17140,8 @@
   "4014c9f0505a6337": "Informationen zur Netzwerkfreigabe sind nicht verfügbar.",
   "49811d498a77ce28": "Primäre Umgebung",
   "7174ec78d27b54d4": "Weitere Aktionen für diesen Rechner",
+  "70cf445fcddd0a13": "Loslösen",
+  "a0264063c718257f": "Anheften",
   "32f50e2de26da758": "Version",
   "7bc4713b617218c1": "Server",
   "a6fb12d3c1a0859c": "Update wiederholen",
@@ -16591,6 +17203,8 @@
   "2a0148ea9068a814": "HTTPS-Port",
   "7f4f2ba57d3d1c76": "Gib einen Port von 1 bis 65535 ein.",
   "82af9c66caf2f40c": "HTTPS-Endpunkt",
+  "3f48a92617b7e6ce": "Angeheftet",
+  "f505b62311ba6476": "Andere Umgebungen",
   "7925ae502ce5cf55": "Wert",
   "ed9c8f4da4edf8e3": "Auswahlwert",
   "05464c1206795a4e": "Auswahlbezeichnung",
@@ -16655,6 +17269,25 @@
     " Min. offline. Laufende Agenten werden beim Neustart beendet."
   ],
   "c56b618d212bf018": "Neu starten und zurückgewinnen",
+  "fed37089b2581dcc": "Day bar",
+  "95a4ed72701c8aca": "Show only meetings whose title or calendar holds one of these words. Separate words with commas; leave empty to show all.",
+  "9abfb9528345e10d": "Only these meetings",
+  "7bc56635956e6411": "Leave out meetings whose title or calendar holds one of these words, such as lunch or focus.",
+  "6b44b4d2e880defb": "Hide these meetings",
+  "c32a8b6043c04a1e": "Leave canceled meetings off the bar.",
+  "0512651734a58fd4": "Hide canceled meetings",
+  "92a714ad4c7474d0": "Write the share of the working day gone inside the bar.",
+  "0ac60e32117b1808": "Show percentage",
+  "69e96dad1074204d": "Top",
+  "b266af5ba2f74dba": "Bottom",
+  "f5fbdebd9d0cfc73": "Left",
+  "74e5d6f67adddcb2": "Right",
+  "7929f030d5ef0bef": "Hidden",
+  "3409b7b4663021bf": "Where the working-day strip sits. Left and right draw it vertically.",
+  "cc1970f565cdeb1d": "Day bar position",
+  "256f83493dc1c41d": "The hours the bar counts as your working day, from 0 to 24. After the end it shows the extra time in red.",
+  "67323ee26282157c": "Day starts at hour",
+  "1a080d47483cb0aa": "Day ends at hour",
   "2f712bd044f73b7d": "Umgebungen werden geprüft…",
   "3da1c6c4ef6f1238": [["failed"], " von ", ["total"], " fehlgeschlagen"],
   "9687446be04c134d": "Verbindungsprüfungen erfolgreich",
@@ -17372,6 +18005,9 @@
   "f86dc7ceaa1160a9": "Warteschlange: Letzte eingereihte Nachricht bearbeiten",
   "e0d3d1518b158237": "Pull Request: Link oder Thread kopieren",
   "7becdc6f3255bcdb": "Seitenleiste: Umschalten",
+  "9fb24ecfd402db5e": "Sidebar: Filter & Sort",
+  "14e58e3c92ee0ea2": "Sidebar: Next Saved View",
+  "9d62fc6f59535f26": "Sidebar: Standup Mode",
   "1f7a97cb2d7aeefd": "Navigation: Zurück",
   "c772c85d5f2f8eea": "Navigation: Vorwärts",
   "4cedf35251137750": "Terminal: Umschalten",
@@ -17421,6 +18057,8 @@
   "7e162f5e585f704e": "Thread: Stoppen",
   "fc6b079f314157b8": "Thread: Vorheriger",
   "1c49865d3474a6fc": "Thread: Nächster",
+  "65b4ef6f091823bf": "Thread: Previous Needing You",
+  "7c51f24eaefff8cf": "Thread: Next Needing You",
   "f3d8f81de0f3f663": "Thread: Erledigen",
   "81af34b9e2bb4ed7": "Thread: Anheften",
   "8298dd9ebe225f36": "Thread: Titel neu erzeugen",
@@ -17458,7 +18096,6 @@
   "9ccdc3db777ed5db": ["Tastenkürzel für ", ["command"], " bearbeiten: ", ["shortcut"]],
   "5cc061b32f25fe0a": "Nicht zugewiesen",
   "8ef4d5c2e49aae58": ["Tastenkürzel für ", ["command"]],
-  "a7fa3bb3284419c4": "Nicht zugewiesen",
   "4f66e4567e415898": ["Aktionen für ", ["command"]],
   "d5c70a1cfaa5abc5": "Zuweisung aufheben",
   "86f7e91122095bfc": "Entfernen",
@@ -17493,6 +18130,8 @@
   "a5660eb857f3a3e2": "Wenn du darum bittest, zeigen Agenten dir einen kurzen Bericht über T3 Code und senden ihn mit deiner Zustimmung an das T3-Team.",
   "f3bab99c3035d8e4": "Agenten melden auch selbstständig Probleme mit T3 Code, auf die sie stoßen, etwa ein fehlgeschlagenes T3-Tool.",
   "9d32746c0e493ffb": "Beta",
+  "c6cef8264ca63b09": "Show subagents under their parent thread. Branches start collapsed.",
+  "417e0f0c2d58d136": "Subagent tree",
   "305873990baf4738": "Threads in der Seitenleiste in Projektordnern gruppieren. Angeheftete Threads bleiben oben, Zurückgestellte und Erledigte bleiben unter den Ordnern.",
   "ccc1e5c173b087a2": "Schlichte Seitenleiste (nach Projekt gruppieren)",
   "d15c3375b72fa1de": "Ordner-Threads in zwei Zeilen anzeigen: der Titel, darunter die Elemente, die du in „Darstellung“ auf der Thread-Karte der Seitenleiste platzierst.",
@@ -17779,6 +18418,17 @@
   "9c44d877725e13a7": "Verbinde dich von deinem Smartphone oder Tablet mit deinem Server.",
   "a70037f5ab490816": [["store"], "-Link"],
   "cdcdc54a444a3636": "Mit der Kamera deines Smartphones scannen.",
+  "4d8e39af5dac3ee2": "Alle Sprachen",
+  "a08041ce01ad26cd": "Modelle suchen",
+  "09239b357ef4f844": ["Nach Sprache filtern: ", ["languagesLabel"]],
+  "8718916fbebbc891": "Sprachen durchsuchen",
+  "77dce8bc4cb85009": "Modelle nach Sprache durchsuchen",
+  "ef01f3dbff322a51": ["Modelle sortieren und filtern: ", ["sort"], ", nur heruntergeladene"],
+  "4b3d0128311d3d2f": ["Modelle sortieren und filtern: ", ["sort"]],
+  "dc4980666a27677e": "Alle Sprachen",
+  "111dbc8f88feacff": "Keine passenden Sprachen.",
+  "003aa9115365f752": "Sortieren nach",
+  "736406a96ddadcd8": "Nur heruntergeladene",
   "3f2d35c74165d3fb": [
     "Wir raten davon ab, mehrere ",
     {
@@ -17798,6 +18448,16 @@
   "ef17f1556922239b": "Benachrichtigungen sind in diesem Browser nicht verfügbar. Nur Ton ist weiterhin verfügbar.",
   "9ee6f063bf6f5ed6": "Erlaube Benachrichtigungen in deinen Browser- oder Systemeinstellungen und wähle diese Option dann erneut. Nur Ton ist weiterhin verfügbar.",
   "492e983fffbd2d95": "Thread-Benachrichtigungen",
+  "09b131a81b2a523b": "Die Anmeldung bei OpenRouter konnte nicht gestartet werden. Versuche es erneut.",
+  "02157f2744ed96c4": "OpenRouter hat diese Anmeldung nicht akzeptiert. Melde dich erneut an.",
+  "293d38ac52586556": "OpenRouter ist nicht erreichbar. Versuche es erneut.",
+  "e395a22746810e5d": "Diese OpenRouter-Anmeldung ist abgelaufen. Melde dich erneut an.",
+  "f4abbd30baa9742f": "OpenRouter hat diesen Code nicht akzeptiert. Melde dich erneut an.",
+  "3b93e2367d454a12": "Code von OpenRouter",
+  "efe494823426a7f9": "Erneut anmelden",
+  "fa06965dfd9ea0d0": "Mit OpenRouter anmelden",
+  "afbadb4e8f9cf280": "Schließe die Anmeldung bei OpenRouter ab und komm dann hierher zurück.",
+  "394673f8222519ae": "oder füge einen API-Schlüssel ein",
   "6fecb28c9edcca49": [
     "Die Anfrage für das Lizenzmanifest ist mit Status ",
     ["status"],
@@ -18375,6 +19035,168 @@
   "db1e3734340dd332": "Berechtigung für Pull-Request-Routing konnte nicht gespeichert werden",
   "e91d7f236678f00d": ["Pull-Request-Routing für ", ["environment"]],
   "ae4761ddc038b102": "Rechner, denen du hier vertraust, können PR-Daten über den Versionskontrollzugriff des jeweils anderen lesen. Aktiviere es auf beiden Rechnern. „Lesen und handeln“ kann weitergehende Berechtigungen nutzen als der Rechner, dem sie gehören. Gilt nur für dieses Gerät.",
+  "06b1ecea7b15828d": ["Antworten mit ", ["name"], " vorlesen?"],
+  "bee4ec4cd3cfddf7": "Wenn Sie den Schlüssel aktualisieren, bleibt Vorlesen aktiviert.",
+  "d714166664a03cf0": [
+    "Alle, die ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " auf ",
+    {
+      "c": {
+        "i": 3,
+        "v": "v"
+      },
+      "i": 2,
+      "t": "strong"
+    },
+    " zum Diktieren oder Vorlesen nutzen, verlieren den Zugriff."
+  ],
+  "6a2aa7285096e11d": [
+    "Antworten, die Sie abspielen, werden über ",
+    {
+      "c": {
+        "i": 3,
+        "v": "v"
+      },
+      "i": 2,
+      "t": "strong"
+    },
+    " an ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " gesendet und über dessen API-Schlüssel abgerechnet. Der Schlüssel wird mit dem Diktat geteilt."
+  ],
+  "82c3fa468dc6423c": [
+    "Verbinden Sie sich mit ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", um fortzufahren."
+  ],
+  "b0900f4938210634": "API-Schlüssel",
+  "0387aace40c65bee": [
+    "Deine Datei ",
+    ["name"],
+    " nicht mehr verwenden; die Datei bleibt auf der Festplatte"
+  ],
+  "d810ec7c6078968a": [["name"], " löschen"],
+  "d36051f565e7adbe": "Das Modell konnte nicht heruntergeladen werden. Prüfen Sie die Verbindung und den Speicherplatz der Umgebung.",
+  "0a75e07822f0a9dc": "Das Modell konnte nicht geändert werden. Versuchen Sie es erneut.",
+  "b04636a77e7686a9": "Empfohlen",
+  "d7a188a723ac7d5a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Sprache"],
+        "other": [["count"], " Sprachen"]
+      }
+    ]
+  ],
+  "382b5d1725db7488": ["Downloadfortschritt von ", ["name"]],
+  "43585b71a2f6edd2": "Download wird verifiziert…",
+  "f3df412f1662e110": [["percent"], " % heruntergeladen"],
+  "635dac88b4f0e978": ["Download von ", ["name"], " abbrechen"],
+  "71c234bec79ffadf": "Wort-Timing",
+  "3c7e71927fd34fac": "Folgt jedem gesprochenen Wort genau und beginnt das Vorlesen direkt bei dem Wort, das du auswählst. Ohne Wort-Timing wird die Hervorhebung geschätzt. Das Modell ist nur für die nicht-kommerzielle Nutzung bestimmt.",
+  "6824eba4ad58e35a": "Download des Wort-Timings abbrechen",
+  "6914a3bab90407f8": "Wort-Timing-Modell löschen",
+  "28b12cbfd2d8ff59": [["size"], " herunterladen"],
+  "5980af7915ca477f": "Unter diesem Pfad wurde keine Sprachmodelldatei gefunden.",
+  "f604a0ac7b8d5637": "Pfad zu einer Modelldatei oder einem Modellordner, der bereits in dieser Umgebung liegt",
+  "18cdcfdb859e8bde": "Bereits anderswo heruntergeladen? Füge den Pfad der Modelldatei oder des Modellordners ein",
+  "4c322a734555389a": "Kleinste",
+  "7cf85962765685ae": "Wird einmal in die ausgewählte Umgebung heruntergeladen, die Antworten vorliest, ohne dass der Text sie verlässt.",
+  "5022f68899d7f68b": "Sprachmodelle suchen",
+  "a895ce2cca36dcc5": "Vorlese-Modelle",
+  "885e0aee8c35a656": "Sprachmodelle konnten nicht geladen werden. Prüfen Sie die ausgewählte Umgebung und die Anbieterkonfiguration.",
+  "261386581f512a13": "Sprachanbieter",
+  "9ed2e7d282523c0e": [
+    ["environment"],
+    " hat keinen ",
+    ["company"],
+    "-API-Schlüssel. Fügen Sie über die Schlüssel-Schaltfläche einen hinzu."
+  ],
+  "effc8d20d853fff8": [
+    "Diese Umgebung hat keinen ",
+    ["company"],
+    "-API-Schlüssel. Fügen Sie über die Schlüssel-Schaltfläche einen hinzu."
+  ],
+  "281d3070965b1ad3": "Lesen Sie fertige Antworten mit der Wiedergabe-Schaltfläche neben „Kopieren“ vor. Gehostete Anbieter erhalten den Antworttext über die ausgewählte Umgebung; ein lokales Modell läuft darauf.",
+  "6245b7bc0bbe2c25": "Vorlese-Anbieter",
+  "2852779774344558": "Gewählte Umgebung (nicht verfügbar)",
+  "53e6bb4bce806746": "nicht verfügbare Umgebung",
+  "16686b85fec51704": "Systemstimmen",
+  "dae732e30148d98c": "Aus",
+  "d5d3f2346f187a20": "Vorlese-Schlüssel verwalten",
+  "b4ce3aedbbaf7da7": "Modell",
+  "22ad648f364e866c": ["Das ", ["company"], "-Modell, das Antworten vorliest."],
+  "46358e5ef2c56554": "Vorlese-Modell",
+  "19e2a9ff13a49122": "Stimme",
+  "eebf4c72cea52c81": "Ohne Angabe wird die Standardstimme des Anbieters verwendet.",
+  "3a00471c7a24c9ca": "Standard",
+  "191adbb054026bc0": "Vorlese-Stimme",
+  "97f5396b2104de65": "Stimmen suchen",
+  "95392c8b9041ca83": "Standardstimme",
+  "b971c34c2a6001c1": "Geschwindigkeit",
+  "b406fdff78ca6204": "Wiedergabegeschwindigkeit.",
+  "06159fe223ae0433": "Codeblöcke überspringen",
+  "8e581086faee8a75": "Liest Fließtext und Inline-Bezeichner, ohne Codeblöcke vorzulesen.",
+  "a7ed9f047a895afc": "Codeblöcke beim Vorlesen überspringen",
+  "c4bc14284dfb850e": "Vorschau",
+  "327315889483ee44": "Spielt ein kurzes Beispiel mit dem ausgewählten Sprachanbieter ab.",
+  "184c28e16922152d": "Das ist T3 Code. Die Antwort Ihres Agenten kann jetzt vorgelesen werden.",
+  "95be9183d2878d55": "Vorschau beenden",
+  "92d17671e6a4dff8": "Vorschau abspielen",
+  "41713934f94f2521": [
+    "Deine Datei unter ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wird verwendet"
+  ],
+  "bff944189ba9c100": "Herunterladen",
+  "b3976c9787134fd1": "Ausgewählt",
+  "f4c5cba0cd5dbb68": "Modell verwenden",
+  "0b5ab0399461fdbd": "Vorhandenes verwenden",
+  "b2ae5ae37b088f1b": "Keine passenden Modelle.",
+  "3b7e02db063aee0c": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "c": [
+        "über ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ],
+      "i": 2,
+      "t": "span"
+    }
+  ],
+  "26aafec418058787": "Auf diesem Gerät",
+  "23196cabaa71f1da": "In einer Umgebung",
+  "0380a55af2abd035": [
+    "Cloud über ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "6793112a0a873441": "Schlüssel verwalten",
+  "172bd168010e1783": "Kein Sprachmodell passt.",
+  "15cf1e5f6faf65ee": "Keine Stimme passt.",
   "add9fe899cdbb545": "Verbinde dich mit dieser Umgebung, um sie umzubenennen.",
   "b628f596e7e9e45d": "Aktualisiere T3 Code in dieser Umgebung, um sie umzubenennen.",
   "d9b307729a2ddeaf": "Rechnername",
@@ -18567,6 +19389,8 @@
   ],
   "356a351409aa54b5": ["Server ", ["label"]],
   "7c16da895b8f6c2a": "Aktualisieren",
+  "36fe056f9e13d36f": [["label"], " loslösen"],
+  "b71568956ab7ff02": [["label"], " anheften"],
   "b0c86b3130480d20": [["label"], " ausschalten"],
   "84cc62623bcaa084": [["label"], " einschalten"],
   "9e36adf4dc5897ed": "Ausschalten",
@@ -18637,11 +19461,6 @@
   "0f484a0f0e6fd385": ["Geplante Aufgaben auf ", ["environments"], " werden geladen"],
   "b8a4f85c2d1fe38e": ["Geplante Aufgaben konnten nicht geladen werden: ", ["environments"]],
   "8e9ec7138b378b59": ["Keine Aufgaben auf ", ["environments"]],
-  "ee29435a561b86a5": "Nicht geplant",
-  "91c0fe1419e4a850": "in weniger als einer Minute",
-  "7137f6f0bd5b92f5": ["in ", ["minutes"], " Min."],
-  "6a7f69bef2f46ade": ["in ", ["hours"], " Std."],
-  "1f2255cd761b5a11": ["in ", ["days"], " T."],
   "c234d189cb320d47": "Nie ausgeführt",
   "fc52382a95ac165d": "Läuft",
   "5ff891d376a6312e": "Erfolgreich",
@@ -18666,8 +19485,8 @@
   "5c31830a0107114a": ["„", ["title"], "“ löschen?"],
   "916cac37cfe13e64": "Das kann nicht rückgängig gemacht werden.",
   "b0526919863fa87e": "Geplante Aufgabe konnte nicht aktualisiert werden",
-  "93efe2d31392f93f": "Pausiert",
   "1c4e8f979f5fe1f0": "Lauscht",
+  "ee29435a561b86a5": "Nicht geplant",
   "9eef6c4b1c023fee": [["title"], " aktivieren"],
   "8e922e5211799412": ["Aktionen für ", ["title"]],
   "8b56e0605e19e3dc": "Geplante Ausführung",
@@ -18916,16 +19735,6 @@
     ]
   ],
   "414e3f6e0e5b0df9": "Leer",
-  "de3f2fa2c1500ee8": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Element"],
-        "other": [["count"], " Elemente"]
-      }
-    ]
-  ],
   "d75009ff8e9d41d5": "Benutzerdefiniert",
   "636bd8a40cf879c5": "Übernimmt",
   "3c99f6570374198e": "Standard",
@@ -19679,7 +20488,6 @@
     ]
   ],
   "14c0cbf099871015": "In",
-  "449d7c48b8113f6a": "Heute",
   "e5ff1b8fe8ba62ee": "Auswahlmöglichkeiten in jedem Zurückstellen-Menü, die nächste zuerst. Wochentage meinen den nächsten nach heute.",
   "afdaed9cb0f89a4b": "Optionen zum Zurückstellen auf Standard zurücksetzen",
   "66a753ad66627601": "Für heute vorbei",
@@ -20267,7 +21075,6 @@
     ]
   ],
   "62ed9af1f3e53073": "Speichern und fortfahren",
-  "a08041ce01ad26cd": "Modelle suchen",
   "9ad488fdfbc6d6b0": [["name"], "-Modelle konnten nicht geladen werden"],
   "58515932773d9d0e": [["name"], "-Modelle"],
   "b396d0685d40620a": "Die Modellliste konnte nicht geladen werden.",
@@ -20317,7 +21124,6 @@
     " hat geantwortet. Es funktioniert."
   ],
   "74718b8533319acb": "Folgt dem Modell für Textgenerierung",
-  "b2ae5ae37b088f1b": "Keine passenden Modelle.",
   "726e44c1a56e4a44": "Hintergrund",
   "89d6e86f80c8fc6b": "Hintergrund der Werkzeugleiste",
   "27fa2e889df0f1ce": "Text der Werkzeugleiste",
@@ -20733,7 +21539,6 @@
   "c40923cf1430cbfe": "Nach 10 Minuten",
   "4bd1a474bd649f6f": "Nach 15 Minuten",
   "cbf46839bd191a3b": "Nach 1 Stunde",
-  "b04636a77e7686a9": "Empfohlen",
   "2f66d69eba48ff4c": "Schneller",
   "f354124cf85736d0": "Genauer",
   "d6680863aecd5aad": "Ausgewogene Genauigkeit und Geschwindigkeit für deine ausgewählten Sprachen in Handys Referenz-Benchmarks.",
@@ -20743,26 +21548,6 @@
   "a7e74fc6f2e96237": "Zeigt Wörter beim Sprechen in deinem Entwurf an, bevor die Aufnahme endet.",
   "0e49a875f4e8853c": "Übersetzen",
   "e8ec4ed1bb30bb41": "Kann aus Sprache in einer anderen Sprache englischen Text schreiben. Schalte „Ins Englische übersetzen“ ein, um das zu nutzen.",
-  "d7a188a723ac7d5a": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Sprache"],
-        "other": [["count"], " Sprachen"]
-      }
-    ]
-  ],
-  "382b5d1725db7488": ["Downloadfortschritt von ", ["name"]],
-  "43585b71a2f6edd2": "Download wird verifiziert…",
-  "f3df412f1662e110": [["percent"], " % heruntergeladen"],
-  "635dac88b4f0e978": ["Download von ", ["name"], " abbrechen"],
-  "0387aace40c65bee": [
-    "Deine Datei ",
-    ["name"],
-    " nicht mehr verwenden; die Datei bleibt auf der Festplatte"
-  ],
-  "d810ec7c6078968a": [["name"], " löschen"],
   "07eef13e9bd59a25": "Wörter hinzufügen, durch Kommas getrennt",
   "79bd76f73cb78738": ["Ein Wort oder eine Phrase zu ", ["label"], " hinzufügen"],
   "77c7740b0f77268b": ["Alias für ", ["term"]],
@@ -20798,21 +21583,14 @@
   "41672160686ac197": "Modell entladen",
   "df473787d3255703": "Den Speicher des Modells in der Umgebung freigeben, nachdem es inaktiv war.",
   "8b1eae2b2d097c84": "Zeitpunkt zum Entladen des Modells konnte nicht geändert werden",
-  "4c322a734555389a": "Kleinste",
   "7093490e3e3d7f13": "Genaueste",
   "b0666712d61dddd1": "Schnellste",
-  "4d8e39af5dac3ee2": "Alle Sprachen",
   "49948e775d2c43a0": ["Diese Umgebung kann kein Audio transkribieren: ", ["reason"], "."],
   "5dfc522fe7e3f728": [
     "Noten und Sekunden pro 30 s beruhen auf Handys Referenz-",
     ["tier"],
     ", nicht auf deiner Hardware. Wähle Sprachen aus, um ausgewogene Empfehlungen zu erhalten."
   ],
-  "09239b357ef4f844": ["Nach Sprache filtern: ", ["languagesLabel"]],
-  "8718916fbebbc891": "Sprachen durchsuchen",
-  "77dce8bc4cb85009": "Modelle nach Sprache durchsuchen",
-  "ef01f3dbff322a51": ["Modelle sortieren und filtern: ", ["sort"], ", nur heruntergeladene"],
-  "4b3d0128311d3d2f": ["Modelle sortieren und filtern: ", ["sort"]],
   "23604cafef636979": ["Am genauesten auf ", ["language"]],
   "fe315230bfb476ef": "Transkriptionsmodelle",
   "75aebd806f505fd2": "Das Modell konnte nicht heruntergeladen werden",
@@ -20820,8 +21598,6 @@
   "d3d4ee48c1a1c271": "Der Download konnte nicht abgebrochen werden",
   "61dcc4eb4e4ea337": "Das Modell konnte nicht gelöscht werden",
   "fcd0d677469f083a": "Ein Modell aus diesem Pfad konnte nicht verwendet werden",
-  "f604a0ac7b8d5637": "Pfad zu einer Modelldatei oder einem Modellordner, der bereits in dieser Umgebung liegt",
-  "18cdcfdb859e8bde": "Bereits anderswo heruntergeladen? Füge den Pfad der Modelldatei oder des Modellordners ein",
   "798b900ac3d8496c": "Warte auf die Verbindung der Umgebung",
   "87f5a4a50c13781c": "Testtranskript",
   "8315d9aff8b15b04": "Keine Sprache erkannt. Versuch es erneut.",
@@ -20839,8 +21615,8 @@
     " kann Audio nicht lokal transkribieren. Wähle ein anderes Ziel."
   ],
   "74f386d545336418": "Wo deine Sprache in Text umgewandelt wird.",
-  "2852779774344558": "Gewählte Umgebung (nicht verfügbar)",
-  "53e6bb4bce806746": "nicht verfügbare Umgebung",
+  "466fedece1f482ae": "Modell",
+  "b04d07a7e53f477b": "Das OpenRouter-Modell, das dein Diktat transkribiert.",
   "5e9c9a38a3605adb": "Prüfe, welche Sprachen das Modell unterstützt…",
   "93fbea9e08d34925": "„Automatisch“ verwendet die Sprache deines Mac. Bei der ersten Verwendung einer Sprache wird sie geladen.",
   "366c2e196d62d437": "Der Anbieter erkennt deine Sprache automatisch.",
@@ -20869,38 +21645,14 @@
   "c0669001abafbec7": "Eigene Bereinigungsanweisungen",
   "aee29150e98ad30c": "Korrektursignal",
   "a828c1aab4c856c6": "Die Phrase, die du sagst, um einen Fehler zu korrigieren, etwa „streich das“.",
-  "41713934f94f2521": [
-    "Deine Datei unter ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " wird verwendet"
-  ],
-  "bff944189ba9c100": "Herunterladen",
-  "b3976c9787134fd1": "Ausgewählt",
-  "f4c5cba0cd5dbb68": "Modell verwenden",
   "38b344bfa7d50343": "Alias",
   "c893707203cb6aee": "Verbinde zuerst eine Umgebung.",
   "adbdddea9a7ee3ec": "Jetzt entladen",
   "a4f43ec3d6dbdef6": "Automatisch",
-  "dc4980666a27677e": "Alle Sprachen",
-  "111dbc8f88feacff": "Keine passenden Sprachen.",
-  "003aa9115365f752": "Sortieren nach",
-  "736406a96ddadcd8": "Nur heruntergeladene",
-  "0b5ab0399461fdbd": "Vorhandenes verwenden",
   "790951b4fc82052f": "Modell testen",
   "a3eda37e8d337ebb": "Sprich einen Satz. Die Bereinigung wird übersprungen, damit du genau siehst, was das Modell gehört hat.",
   "c613b9c5d54f3c91": "Mikrofone aktualisieren",
   "1119a2b45988a069": "Auf diesem Mac",
-  "23196cabaa71f1da": "In einer Umgebung",
-  "0380a55af2abd035": [
-    "Cloud über ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "625f25278bc683ba": "Gewählte Umgebung (nicht verfügbar)",
   "e69e34d4f44d4136": "Integriert",
   "cddc988a3dec56bf": "Verwendet den neuesten Commit des verfolgten Remote-Branches des Basis-Branches, auch wenn der Name abweicht. Andernfalls den gleichnamigen Branch auf origin. Fehlt dieser Remote-Branch, wird dein lokaler Branch verwendet.",
@@ -21013,6 +21765,10 @@
   "422484200eafc3e7": "Zu alt",
   "f7dd19c838cedc00": "Zeitfenster geöffnet",
   "501f7cad16bb6365": "Ausgeführt",
+  "91c0fe1419e4a850": "in weniger als einer Minute",
+  "7137f6f0bd5b92f5": ["in ", ["minutes"], " Min."],
+  "6a7f69bef2f46ade": ["in ", ["hours"], " Std."],
+  "1f2255cd761b5a11": ["in ", ["days"], " T."],
   "78f1a93496fc08c7": "Diese Einstellung gilt umgebungsweit und kann nicht von einem Projekt überschrieben werden.",
   "2cd5344147152fed": "Verbinde die ausgewählten Checkouts oder aktualisiere ihre Umgebungen, um eine Projektüberschreibung zu speichern.",
   "7adfab5b775b2fbe": ["Verbinde ", ["environment"], ", um diese Einstellung zu speichern."],
@@ -21103,6 +21859,18 @@
   "97159b8f9c3349a4": "nutzung kontingent rate limit zurücksetzen wiederherstellen fortsetzen",
   "cac7d70a0cd22347": "ausblenden einklappen laufende überwachende threads posteingang seitenleiste in arbeit ablage",
   "743dda5e37bdd614": "beta ordner projektbaum klassische seitenleiste",
+  "ac83e7ccd5fb8bc9": "subagents parent children nested sidebar",
+  "d7bc68eba0c053dd": "calendar working day progress meetings top bottom left right hide",
+  "676cd692cd946fd3": "Day bar working hours",
+  "ff4aa992e83a89dc": "calendar workday start end hours",
+  "f4ff243244424b72": "Day bar: only these meetings",
+  "661ad850cb6c37b7": "calendar meetings keywords filter show",
+  "7b4db366dd3bc326": "Day bar: hide these meetings",
+  "7dc0d1527acadae7": "calendar meetings keywords filter hide",
+  "9c1bec2234be3ea8": "Day bar: hide canceled meetings",
+  "23a1de8feb580f88": "calendar meetings canceled declined",
+  "8abb102620e6f120": "Day bar: show percentage",
+  "0f3c8ed2eaeae1dd": "calendar working day progress percent",
   "43eeee8c6cc810b8": "beta schlichte seitenleiste ordner zeilen mehrzeilig branch pull request details",
   "87826b0c9c56666e": "tool-aufrufe ausblenden befehle bearbeitungen suchen arbeitsprotokoll aktivität ruhiger chat zen nur endgültige antworten",
   "c5fe746ec731243f": "barrierefreiheit a11y screenreader nvda jaws voiceover orca sprachausgabe ansagen vorlesen nachrichten aktivität schritte",
@@ -21117,6 +21885,7 @@
   "f64cfb78d6194173": "beta alpha simlock callstack simulator emulator ios android pool lease gateway",
   "53893f6abff70b43": "beta schneller worktree checkout klonen apfs copy-on-write cache macos geschwindigkeit",
   "7980d0b2268783f3": "mikrofon audio senden diktat ziel sprache spracheingabe stt transkription umgebung rechner einwilligung datenschutz cloud OpenAI Grok OpenRouter",
+  "e7099a2abf7a2773": "tts text to speech sprachausgabe vorlesen sprechen stimme wiedergabe Grok OpenRouter ElevenLabs",
   "3645943f4c91d7ff": "mikrofon eingabe audio gerät reihenfolge priorität bevorzugt",
   "a2fbf8687257120c": "sprache spracheingabe tastatur hotkey halten umschalten auto",
   "4313846f0ecda368": "sprache spracheingabe übersetzen englisch automatisch erkennen",
@@ -21333,6 +22102,73 @@
   "a294d1740aa48375": "Tastenkürzel drücken…",
   "9648647691fbd9e4": "Tastenkürzel ändern",
   "5d79960ab601b701": "Tastenkürzel wählen",
+  "207ad9b43d883e4d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " blocked thread"],
+        "other": [["count"], " blocked threads"]
+      }
+    ]
+  ],
+  "7c800a835f281fe0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread waiting on you"],
+        "other": [["count"], " threads waiting on you"]
+      }
+    ]
+  ],
+  "35ed9ba106e2637f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " done thread not yet seen"],
+        "other": [["count"], " done threads not yet seen"]
+      }
+    ]
+  ],
+  "d7fd5405856262ab": "Inbox",
+  "7806019415edaa60": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread needs you"],
+        "other": [["count"], " threads need you"]
+      }
+    ]
+  ],
+  "4b4f593ade403c31": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " needs you but has no row in the list (its parent is archived or not loaded), across all projects"
+        ],
+        "other": [
+          ["count"],
+          " need you but have no row in the list (their parents are archived or not loaded), across all projects"
+        ]
+      }
+    ]
+  ],
+  "66f913e97eedb754": "Clear filter",
+  "0a8b7c75526dd177": "Pinned views",
+  "ad4e690bdf667e53": [["name"], " in Work items"],
+  "47f7914370b8a561": ["Apply ", ["name"]],
+  "5c2e61c31887cfe3": [["label"], " (next thread: ", ["shortcut"], ")"],
+  "8bd7c4a230951341": "Board",
+  "957f336e59850b94": "PRs",
+  "05bd95459652a652": "App controls",
+  "a959d634705a5dc5": "New chat",
+  "8529c956430d9a3d": "Work tracking",
   "2fbd421139ce3c29": "Zurück",
   "c4828c33d09ed09c": "Vorwärts",
   "18600b36873c0a35": "T3-Code-Startseite",
@@ -21365,7 +22201,6 @@
   "363c45212a7c270b": [["count"], " Rechner sind überlastet"],
   "a5f1381358ff85c4": "Wenig Arbeitsspeicher",
   "17cd422cc04c96ad": [["name"], " hat wenig Arbeitsspeicher"],
-  "73c1c19ec2b2398d": "Speicherplatz fast voll",
   "ac73cf5a2fe2e009": [["name"], ": Speicherplatz fast voll"],
   "d931ea4a823c5243": "Rechner überlastet",
   "20de429f218cecde": [["name"], " ist überlastet"],
@@ -21392,12 +22227,77 @@
   "4845d80ee1fe19a3": "Bis es behoben ist",
   "8ecce321b138f497": "Für 1 Stunde",
   "ade891d044b9530c": "Bis morgen",
+  "1994cedc5bc3cea2": "Working",
+  "f46ab79260fffe8c": "Waiting on you",
+  "7b92feaf025f948a": "Blocked",
+  "69ed30572acb485e": "Done",
+  "2152a0a21ebf408c": "Idle",
+  "d17544ae7d58572c": "Manual",
+  "3e4aac4a1ec5b1b1": "Created",
+  "8fa9a6990c996f2e": "Recent activity",
+  "377a87d516689c41": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " other project"],
+        "other": [["count"], " other projects"]
+      }
+    ]
+  ],
+  "7ae549ae9eb589b6": [["statuses"], " in ", ["projects"]],
+  "e5d6d57bcad14353": ["Filter and sort threads: ", ["summary"], "; sorted by ", ["order"]],
+  "330b081d48f555ce": ["Filter and sort threads: sorted by ", ["order"]],
+  "89837aaae22c7e64": [
+    "Filter & sort: ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " filter"],
+        "other": [["count"], " filters"]
+      }
+    ]
+  ],
+  "48545ac8b2ff139e": "Filter & sort",
+  "e00b3934c14e4e94": ["Filter & sort: ", ["order"]],
+  "3ab26b1115b7e982": "Filter and sort threads",
+  "69178131c0b9a8e7": "Status",
+  "a4f64b7e23fedd8e": "Project",
+  "9c9acca28d90618a": "Search projects…",
+  "9f2d8e82229a61e5": "Sort",
+  "d5df2330990cad1a": "Filter & sort",
+  "6bc7d41e095831d3": "Alle anzeigen",
+  "7299e21472c048ce": "No matching projects",
+  "916d2dee2d9fb504": "drag to reorder",
   "7737f15cc36390b8": ", braucht dich",
   "47b0ec14afc8d78e": ", fehlgeschlagen",
   "d65c42826207b5ea": ", fertig",
   "ed6d7d499e49f776": ", arbeitet",
   "e2d530b6975f1016": "Hinweis zum Anbieter-Update schließen",
   "3cef7762c22f5fb1": "Ausblenden, bis sich der Anbieterstatus ändert",
+  "126c6a92773b9aa9": "The thread group changed. Review the updated counts before confirming.",
+  "a75d0f5d3db30ae5": "Every thread needs a connected environment with permission to manage threads.",
+  "2e920eeee751dac0": ["Could not settle ", ["title"], ". Earlier threads may already be settled."],
+  "d88f51aa29d5fc9e": "Settle this thread group?",
+  "6b2872a0b30ea5ea": [
+    ["count"],
+    " threads will be settled, including the selected threads and their unsettled subagents."
+  ],
+  "3fce7c908bd7e83a": ["Waiting for input (", ["count"], ")"],
+  "f7c987666e974cf1": ["Running (", ["count"], ")"],
+  "3465a2cc8a731b1e": ["Idle (", ["count"], ")"],
+  "e64d0e82ac82a7db": ["Done (", ["count"], ")"],
+  "af73c54c3728d8b3": "Any running work will stop. Pending requests and queued messages will be cancelled.",
+  "76bd736f796d85c2": "Settling…",
+  "fd1eff10dc523b1a": "Settle all",
+  "d23cb77930dc180d": ["Collapse subagents (", ["count"], ")"],
+  "e855b2cc27324093": ["Expand subagents (", ["count"], ")"],
+  "c1929e28e8302cb1": "A subagent needs attention",
+  "ff0b4ca57e5262dd": [["title"], ": settled subagents (", ["count"], ")"],
+  "dace3c4984018e00": "Un-settle requires permission to manage threads.",
+  "d9d9a3d7a0cf8739": ["PR #", ["number"]],
+  "2ca0000fac885593": "Separate worktree",
   "689aaab6a2ebc383": ["Neuer Thread (", ["shortcut"], ")"],
   "ec7b0cdfbad3781b": "Letzte Suchanfragen",
   "864ca44018ff0359": "Suchverlauf löschen",
@@ -21581,6 +22481,69 @@
       "v": "v"
     }
   ],
+  "f3681db8e50a486c": [["name"], " is no longer in Work items"],
+  "316fb74c103b99dc": "Its saved view was deleted. Unpin it from the sidebar's views.",
+  "98c8b2abb07395ba": ["Couldn't save ", ["name"]],
+  "cc81e08f442340fe": "The filter is still applied. Try saving it again.",
+  "b82e7a44e4dbe966": "Saved views",
+  "cc990adae4a545d7": "Save filter as a view",
+  "f015aaa318d4d7e3": ["Name for ", ["label"]],
+  "1075dc3f4efb7632": "View name",
+  "0053595bab1f6a20": ["Unpin ", ["name"], " from the rail"],
+  "9bf64924b985795f": ["Pin ", ["name"], " to the rail"],
+  "35164a1cd270e98e": ["Clear the ", ["name"], " view"],
+  "f5939dea492068a7": ["Remove ", ["label"], " filter"],
+  "d0e5740e7e980da3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " more match is settled or snoozed, so it is not listed"],
+        "other": [["count"], " more matches are settled or snoozed, so they are not listed"]
+      }
+    ]
+  ],
+  "df290ef048fd9c63": "Active filters",
+  "be4db96cc81bd5a7": ["Focus: ", ["projects"]],
+  "330de14391a53d72": ["+", ["count"], " settled"],
+  "e67137b91705d688": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " match is outside the focused projects"],
+        "other": [["count"], " matches are outside the focused projects"]
+      }
+    ]
+  ],
+  "a46c6799ed8b0876": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " needs you but has no row in the list: its parent is archived or not loaded"
+        ],
+        "other": [
+          ["count"],
+          " need you but have no row in the list: their parents are archived or not loaded"
+        ]
+      }
+    ]
+  ],
+  "96abbfdec563e7ef": [["matches"], ", ", ["count"], " settled hidden"],
+  "2ac635e26c9c0436": "Filters cleared",
+  "3caa524854d3df11": [["name"], " view: ", ["summary"]],
+  "1077cde665971c0d": "Save current",
+  "33d570dcfa660a15": "Save the current filter to reuse it here and on the rail.",
+  "d66cb1ebeace3e85": "Choose a filter, then save it to reuse it here and on the rail.",
+  "a508919fe931ddc0": "Work items",
+  "9fa685851f646b64": "This view was deleted in Work items. Unpin it to remove it.",
+  "7f485d3cbfd284c9": "Clear all",
+  "8fb2d3b45c30407f": "Only settled or snoozed threads match",
+  "051a13c8179900fe": "No threads match these filters",
+  "9911092438c32ea6": "The open thread stays listed below.",
   "bd552766bcbbe3b3": "Desktop-App",
   "d34613bf880c6c24": "Nichts zu aktualisieren",
   "9f1635a2f4fa4dad": [
@@ -21929,7 +22892,32 @@
     ["version"],
     " erneut über die Update-Schaltfläche."
   ],
+  "37f268bce772a2f7": [["idle"], " idle"],
+  "ceb6790d2f7eef06": ["updated ", ["time"]],
+  "e0606f1a48e6cfc3": ["updated ", ["date"]],
+  "162b4dda317d092c": ["saved for ", ["day"]],
+  "e9c8024017bc1dec": "no update yet",
+  "7da61386b85770b1": [["blocked"], " blocked"],
   "9e415f0ae5ad30e1": "Anbieter-Update unterbrochen",
+  "ecf68495e67d6c97": [["title"], " breadcrumb"],
+  "b57ac2d8a4d8c3d1": "Open a thread in a project on Azure DevOps to see your sprint.",
+  "2961071aedc8f5d3": ["Sprint team: ", ["team"]],
+  "3cdcd16f55336e6c": "Reading sprints…",
+  "7717cf3841cdcd33": "No team sprint found for this project",
+  "c5b9aff821a8728f": "Sprints couldn't be read",
+  "17260db5170cb8eb": "My sprint couldn't be read",
+  "e8cebdb31b268f93": "Reading your sprint…",
+  "cd076ec8fc86a8a4": "Nothing assigned to you in this sprint",
+  "5d43dbd3c3bc4903": "Lanes",
+  "8b4754b940b21a7e": "Items:",
+  "f6bdb42c3262a58f": "More in Work items.",
+  "c09a47f6238cd8ff": [["sprint"], " (ended ", ["date"], ")"],
+  "2a255d62da4561c0": "Current sprint",
+  "e40ee21290473ca0": "Nothing pending today",
+  "22f257d19888e1d5": "Now",
+  "c4d9004ebf8158d9": "Thread:",
+  "8cc3518a6a52bb31": "Next up",
+  "7ee4010775a05dc3": "Going stale",
   "aed147971ae54e39": "Kopieren fehlgeschlagen",
   "6f1987ad33d55517": ["Sättigung und Helligkeit von ", ["label"]],
   "7370efcc114209eb": ["Sättigung von ", ["label"]],
@@ -22116,7 +23104,6 @@
   "3871b65032981a52": "Cache-Ersparnis",
   "d31a081b889a9bd7": "Nutzungsaufschlüsselung",
   "867635f7b1a0258b": "Stunde",
-  "1a0bf0162853daed": "Tag",
   "0aa37dcd9bafb7d8": "Nutzungsaufschlüsselung nach Zeit",
   "59e2cb8caa77614c": [
     "Einmal gezählt über Umgebungen mit gemeinsamem Transkriptverzeichnis: ",
@@ -22159,6 +23146,7 @@
   "6753deea17e91bf5": "Geteilte ChatGPT-Nutzung",
   "b3481abb98960bd9": "Summen",
   "8a86175b5560c0b4": "Aufschlüsselung",
+  "8257030da7a4ad4e": "Modell",
   "f144193ca84271f5": "Kosten",
   "fc41173bcd7495a4": "Anteil",
   "b4ae29a86f8a6ade": "Tokens",
@@ -22454,7 +23442,6 @@
   "1513a15edb785f58": "Zurück zum Lauf",
   "a9daa49a2cea608e": "Zurück zur Frage",
   "b46c8cabe10d10dc": "Was der Lauf getan hat",
-  "6bc7d41e095831d3": "Alle anzeigen",
   "fab2b840662befd1": "zurück zur Entscheidung",
   "10adc9b6e0f77f91": "zurück zum Lauf",
   "63b70a451c08e1aa": "zurück zur Liste",
@@ -22471,7 +23458,6 @@
   "e5f0a740f34abf81": "Lauf öffnen",
   "b64bad46b0393fcc": "Lauf lesen",
   "8779da9f65deb1b4": "filtern",
-  "115c69de3202f664": "Öffnen",
   "a7cada74ffde72c4": [
     [
       "count",
@@ -22859,247 +23845,5 @@
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
-  "60b223a4ed49fb07": "Der Schlüssel dieses Rechners hat sich geändert. Aktualisiere und vergleiche den Code erneut.",
-  "93cd1976850fed52": ["Relay hat die Rechneranfrage abgelehnt (", ["reason"], ")."],
-  "2bd26446508bc312": "Diese Rechneranfrage existiert nicht mehr.",
-  "c68e969fff89a16e": "Diese Rechneranfrage wurde bereits bearbeitet.",
-  "6fc38d4f0413a5d5": "Für diese Adresse warten zu viele Rechner.",
-  "ee5ae0984a30bebf": "Zeitüberschreitung beim Laden der Rechneranfragen.",
-  "d9496b9763a7f3b3": "Zeitüberschreitung beim Hinzufügen des Rechners.",
-  "54466884913fc9fd": "Zeitüberschreitung beim Ablehnen des Rechners.",
-  "3fee85a44fb6e14e": "Rechneranfragen konnten nicht geladen werden.",
-  "56aab9a5adf8bd92": "Rechneranfragen konnten nicht geladen werden:",
-  "64d07c90396d11ae": "Der Rechner konnte nicht hinzugefügt werden.",
-  "d94081fe7365f85b": "Der Rechner konnte nicht hinzugefügt werden:",
-  "a91876ba6f77c9da": "Der Rechner konnte nicht abgelehnt werden.",
-  "9d4f6d521e23b390": "Der Rechner konnte nicht abgelehnt werden:",
-  "92ec6fee3f2afee1": "Melde dich bei T3 Connect an, bevor du einen Rechner hinzufügst oder ablehnst.",
-  "f86e7e678621647e": "Rechner konnte nicht hinzugefügt werden",
-  "8b883c038d6b98a6": "Rechner konnte nicht abgelehnt werden",
-  "d87189f4efe88d9a": "Versuche es gleich noch einmal.",
-  "cd54512f1e4f9f95": "Rechner, die beitreten möchten",
-  "d0f0ffdbc8828415": [
-    "Gemeldet: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    ", T3 Code ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
-  "e68641b96cc3941d": [
-    "Gesehen aus ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b8993e80e33c44b6": [
-    "Angefragt ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b8cdfff5c128f754": "Ablehnen",
-  "826346d0d6895dd7": "Rechner hinzufügen",
-  "60886391b6fa0380": "Der Schlüssel dieser Anfrage passt nicht. Lehne sie ab.",
-  "53d86c6c1d6bd54c": "Füge ihn nur hinzu, wenn der Rechner diesen Code anzeigt.",
-  "ed5a32eddd489a9d": "Warten auf die Verbindung des Rechners",
-  "90dc1a10c5f91071": ["Angeheftete Ziele konnten nicht aufgelistet werden: ", ["cause"]],
-  "a76c815f75905b7c": ["Anheftstatus der Verbindung konnte nicht festgelegt werden: ", ["cause"]],
-  "2738331b829934c0": "Umgebung konnte nicht angeheftet werden",
-  "97f8c83ea826b655": "Umgebung konnte nicht losgelöst werden",
-  "fd9d8d170c75cbb5": "Die Umgebung konnte nicht angeheftet werden.",
-  "4836930a469c8a9c": "Die Umgebung konnte nicht losgelöst werden.",
-  "70cf445fcddd0a13": "Loslösen",
-  "a0264063c718257f": "Anheften",
-  "3f48a92617b7e6ce": "Angeheftet",
-  "f505b62311ba6476": "Andere Umgebungen",
-  "36fe056f9e13d36f": [["label"], " loslösen"],
-  "b71568956ab7ff02": [["label"], " anheften"],
-  "34bb5bc6948a02bf": [
-    "Aktivität für ",
-    [
-      "term",
-      "select",
-      {
-        "cr": "Änderungsanfrage",
-        "mr": "Merge Request",
-        "other": "Pull Request"
-      }
-    ],
-    " konnte nicht geladen werden"
-  ],
-  "6e3c8364346c2462": ["Speicherplatz fast voll · ", ["free"], " frei"],
-  "dc7dde9e5aa8c55e": "Agents schlagen fehl, sobald die Festplatte voll ist. Schaffe freien Speicherplatz oder entferne ungenutzte Worktrees.",
-  "58a95270c996a4c9": ["Wenig Speicherplatz · ", ["free"], " frei"],
-  "db135655b9ec1f23": [["percent"], "% belegt · 1 Festplatte · ", ["name"]],
-  "378baf0052fef265": [
-    ["free"],
-    " frei auf ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Festplatte"],
-        "other": [["count"], " Festplatten"]
-      }
-    ]
-  ],
-  "0ac46648469c172c": [["used"], " / ", ["total"], " belegt (", ["percent"], "%)"],
-  "dad537d19fd2b20d": [["free"], " frei von ", ["total"]],
-  "5e392fe6184a9cfd": [["percent"], "% belegt"],
-  "41301931ddd142c7": [["used"], " von ", ["total"], " belegt, ", ["free"], " frei"],
-  "8c4d63afc3ec27fc": "Wenig Speicherplatz",
-  "efe351f7ec99eea8": "Diese Antwort konnte nicht vorgelesen werden.",
-  "15dd6ee655517763": "Wiedergabe konnte nicht fortgesetzt werden.",
-  "f6b33f6c6ccc404d": "Auswahlaktionen",
-  "a64fc1719e73c34e": "Ab hier vorlesen",
-  "96596a9c1cf43dcc": "Vorlesen fehlgeschlagen",
-  "a5f0bcfda41e0b8c": "Vorlesen fortsetzen",
-  "945aec5c9eb93728": "Vorlesen pausieren",
-  "da71f3e542e592d1": "Vorlesen wird vorbereitet",
-  "1651b2b4470b3502": "Wird vorgelesen",
-  "ee5965c6551e270b": "Zur aktuellen Stelle",
-  "3156457de567e2e3": "Vorlesegeschwindigkeit",
-  "88e63f144acff25e": "Vorlesen beenden",
-  "912fdb97fe4427d7": "Sprachausgabe abbrechen",
-  "09b131a81b2a523b": "Die Anmeldung bei OpenRouter konnte nicht gestartet werden. Versuche es erneut.",
-  "02157f2744ed96c4": "OpenRouter hat diese Anmeldung nicht akzeptiert. Melde dich erneut an.",
-  "293d38ac52586556": "OpenRouter ist nicht erreichbar. Versuche es erneut.",
-  "e395a22746810e5d": "Diese OpenRouter-Anmeldung ist abgelaufen. Melde dich erneut an.",
-  "f4abbd30baa9742f": "OpenRouter hat diesen Code nicht akzeptiert. Melde dich erneut an.",
-  "3b93e2367d454a12": "Code von OpenRouter",
-  "efe494823426a7f9": "Erneut anmelden",
-  "fa06965dfd9ea0d0": "Mit OpenRouter anmelden",
-  "afbadb4e8f9cf280": "Schließe die Anmeldung bei OpenRouter ab und komm dann hierher zurück.",
-  "394673f8222519ae": "oder füge einen API-Schlüssel ein",
-  "06b1ecea7b15828d": ["Antworten mit ", ["name"], " vorlesen?"],
-  "bee4ec4cd3cfddf7": "Wenn Sie den Schlüssel aktualisieren, bleibt Vorlesen aktiviert.",
-  "d714166664a03cf0": [
-    "Alle, die ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " auf ",
-    {
-      "c": {
-        "i": 3,
-        "v": "v"
-      },
-      "i": 2,
-      "t": "strong"
-    },
-    " zum Diktieren oder Vorlesen nutzen, verlieren den Zugriff."
-  ],
-  "6a2aa7285096e11d": [
-    "Antworten, die Sie abspielen, werden über ",
-    {
-      "c": {
-        "i": 3,
-        "v": "v"
-      },
-      "i": 2,
-      "t": "strong"
-    },
-    " an ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " gesendet und über dessen API-Schlüssel abgerechnet. Der Schlüssel wird mit dem Diktat geteilt."
-  ],
-  "82c3fa468dc6423c": [
-    "Verbinden Sie sich mit ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ", um fortzufahren."
-  ],
-  "b0900f4938210634": "API-Schlüssel",
-  "d36051f565e7adbe": "Das Modell konnte nicht heruntergeladen werden. Prüfen Sie die Verbindung und den Speicherplatz der Umgebung.",
-  "0a75e07822f0a9dc": "Das Modell konnte nicht geändert werden. Versuchen Sie es erneut.",
-  "71c234bec79ffadf": "Wort-Timing",
-  "3c7e71927fd34fac": "Folgt jedem gesprochenen Wort genau und beginnt das Vorlesen direkt bei dem Wort, das du auswählst. Ohne Wort-Timing wird die Hervorhebung geschätzt. Das Modell ist nur für die nicht-kommerzielle Nutzung bestimmt.",
-  "6824eba4ad58e35a": "Download des Wort-Timings abbrechen",
-  "6914a3bab90407f8": "Wort-Timing-Modell löschen",
-  "28b12cbfd2d8ff59": [["size"], " herunterladen"],
-  "5980af7915ca477f": "Unter diesem Pfad wurde keine Sprachmodelldatei gefunden.",
-  "7cf85962765685ae": "Wird einmal in die ausgewählte Umgebung heruntergeladen, die Antworten vorliest, ohne dass der Text sie verlässt.",
-  "5022f68899d7f68b": "Sprachmodelle suchen",
-  "a895ce2cca36dcc5": "Vorlese-Modelle",
-  "885e0aee8c35a656": "Sprachmodelle konnten nicht geladen werden. Prüfen Sie die ausgewählte Umgebung und die Anbieterkonfiguration.",
-  "261386581f512a13": "Sprachanbieter",
-  "9ed2e7d282523c0e": [
-    ["environment"],
-    " hat keinen ",
-    ["company"],
-    "-API-Schlüssel. Fügen Sie über die Schlüssel-Schaltfläche einen hinzu."
-  ],
-  "effc8d20d853fff8": [
-    "Diese Umgebung hat keinen ",
-    ["company"],
-    "-API-Schlüssel. Fügen Sie über die Schlüssel-Schaltfläche einen hinzu."
-  ],
-  "281d3070965b1ad3": "Lesen Sie fertige Antworten mit der Wiedergabe-Schaltfläche neben „Kopieren“ vor. Gehostete Anbieter erhalten den Antworttext über die ausgewählte Umgebung; ein lokales Modell läuft darauf.",
-  "6245b7bc0bbe2c25": "Vorlese-Anbieter",
-  "16686b85fec51704": "Systemstimmen",
-  "dae732e30148d98c": "Aus",
-  "d5d3f2346f187a20": "Vorlese-Schlüssel verwalten",
-  "b4ce3aedbbaf7da7": "Modell",
-  "22ad648f364e866c": ["Das ", ["company"], "-Modell, das Antworten vorliest."],
-  "46358e5ef2c56554": "Vorlese-Modell",
-  "19e2a9ff13a49122": "Stimme",
-  "eebf4c72cea52c81": "Ohne Angabe wird die Standardstimme des Anbieters verwendet.",
-  "3a00471c7a24c9ca": "Standard",
-  "191adbb054026bc0": "Vorlese-Stimme",
-  "97f5396b2104de65": "Stimmen suchen",
-  "95392c8b9041ca83": "Standardstimme",
-  "b971c34c2a6001c1": "Geschwindigkeit",
-  "b406fdff78ca6204": "Wiedergabegeschwindigkeit.",
-  "06159fe223ae0433": "Codeblöcke überspringen",
-  "8e581086faee8a75": "Liest Fließtext und Inline-Bezeichner, ohne Codeblöcke vorzulesen.",
-  "a7ed9f047a895afc": "Codeblöcke beim Vorlesen überspringen",
-  "c4bc14284dfb850e": "Vorschau",
-  "327315889483ee44": "Spielt ein kurzes Beispiel mit dem ausgewählten Sprachanbieter ab.",
-  "184c28e16922152d": "Das ist T3 Code. Die Antwort Ihres Agenten kann jetzt vorgelesen werden.",
-  "95be9183d2878d55": "Vorschau beenden",
-  "92d17671e6a4dff8": "Vorschau abspielen",
-  "3b7e02db063aee0c": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "c": [
-        "über ",
-        {
-          "i": 3,
-          "v": "v"
-        }
-      ],
-      "i": 2,
-      "t": "span"
-    }
-  ],
-  "26aafec418058787": "Auf diesem Gerät",
-  "6793112a0a873441": "Schlüssel verwalten",
-  "172bd168010e1783": "Kein Sprachmodell passt.",
-  "15cf1e5f6faf65ee": "Keine Stimme passt.",
-  "466fedece1f482ae": "Modell",
-  "b04d07a7e53f477b": "Das OpenRouter-Modell, das dein Diktat transkribiert.",
-  "e7099a2abf7a2773": "tts text to speech sprachausgabe vorlesen sprechen stimme wiedergabe Grok OpenRouter ElevenLabs"
+  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
 }

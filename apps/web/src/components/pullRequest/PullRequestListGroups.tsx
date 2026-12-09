@@ -3,7 +3,9 @@ import { EyeIcon, LayersIcon, PenLineIcon, UsersIcon, type LucideIcon } from "lu
 import { useMessages } from "gt-react";
 import { useDeferredValue, type RefCallback } from "react";
 
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
+import { useReviewPullRequestRecipe } from "../recipes/useReviewPullRequestRecipe";
 import { Separator } from "../ui/separator";
 import {
   pullRequestEntryKey,
@@ -95,6 +97,18 @@ export function PullRequestListGroups({
   // opening the page from blocking on the whole list.
   const shownGroups = useDeferredValue(groups, firstPaintGroups(groups));
   const counts = new Map(groups.map((group) => [group.key, group.entries.length]));
+  const recipe = useReviewPullRequestRecipe();
+  const review = useStableCallback((entry: EnvironmentPullRequestEntry) => {
+    void recipe.review({
+      environmentId: entry.environmentId,
+      reference: {
+        projectId: entry.projectId,
+        host: entry.host,
+        repository: entry.repository,
+        number: entry.number,
+      },
+    });
+  });
   return (
     <PullRequestSpeedModeProvider>
       <div className={cn("space-y-3", sweepingKeys.size > 0 && "**:pointer-events-none")}>
@@ -135,12 +149,18 @@ export function PullRequestListGroups({
                   closing={closingKeys.has(entryKey)}
                   sweeping={sweepingKeys.has(entryKey)}
                   onCloseSweepStart={onCloseSweepStart}
+                  onReview={review}
+                  reviewBusy={
+                    recipe.busyKey ===
+                    recipe.targetKey({ environmentId: entry.environmentId, reference: entry })
+                  }
                 />
               );
             })}
           </div>
         ))}
       </div>
+      {recipe.dialog}
     </PullRequestSpeedModeProvider>
   );
 }

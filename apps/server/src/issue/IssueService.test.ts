@@ -342,6 +342,64 @@ describe("IssueService", () => {
     }),
   );
 
+  it.effect("lists child tasks through the tracker, or none when it has no such query", () =>
+    Effect.gen(function* () {
+      const asked: Array<unknown> = [];
+      const children = [{ parentKey: "7", tasks: [], hiddenCount: 2 }];
+      const scope = { projectId: "web" as ProjectId, tracker: GITHUB, scope: "acme/web" };
+      const withQuery = yield* makeService({
+        projects: [project({ id: "web", repository: "acme/web" })],
+        trackers: [
+          fakeTracker({
+            listChildren: (input) =>
+              Effect.sync(() => {
+                asked.push(input);
+                return children;
+              }),
+          }),
+        ],
+      });
+      expect(yield* withQuery.listChildren({ ...scope, parentKeys: ["7"] })).toEqual(children);
+      expect(asked).toEqual([
+        { cwd: "/w/web", host: "github.com", scope: "acme/web", parentKeys: ["7"] },
+      ]);
+
+      const without = yield* makeService({
+        projects: [project({ id: "web", repository: "acme/web" })],
+        trackers: [fakeTracker()],
+      });
+      expect(yield* without.listChildren({ ...scope, parentKeys: ["7"] })).toEqual([]);
+    }),
+  );
+
+  it.effect("reads a scope's board through its tracker, and none where it has no board", () =>
+    Effect.gen(function* () {
+      const asked: Array<unknown> = [];
+      const board = { teams: [{ name: "Web", columns: [] }], types: [] };
+      const scope = { projectId: "web" as ProjectId, tracker: GITHUB, scope: "acme/web" };
+      const withBoard = yield* makeService({
+        projects: [project({ id: "web", repository: "acme/web" })],
+        trackers: [
+          fakeTracker({
+            getBoard: (input) =>
+              Effect.sync(() => {
+                asked.push(input);
+                return board;
+              }),
+          }),
+        ],
+      });
+      expect(yield* withBoard.board(scope)).toEqual(board);
+      expect(asked).toEqual([{ cwd: "/w/web", host: "github.com", scope: "acme/web" }]);
+
+      const without = yield* makeService({
+        projects: [project({ id: "web", repository: "acme/web" })],
+        trackers: [fakeTracker()],
+      });
+      expect(yield* without.board(scope)).toEqual({ teams: [], types: [] });
+    }),
+  );
+
   it.effect("shares one tracker read of an issue until a write or an explicit refresh", () =>
     Effect.gen(function* () {
       let reads = 0;

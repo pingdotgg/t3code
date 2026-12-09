@@ -1,8 +1,8 @@
 import type { PullRequestAction } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { T } from "gt-react";
-import { SearchIcon } from "lucide-react";
+import { T, useGT } from "gt-react";
+import { ScanEyeIcon, SearchIcon } from "lucide-react";
 import { PullRequestChangeBreakdownStat } from "./PullRequestChangeBreakdownStat";
 import { PullRequestStackPopover } from "./PullRequestStackPopover";
 import {
@@ -87,6 +87,8 @@ function PullRequestRowImpl({
   closing = false,
   sweeping = false,
   onCloseSweepStart,
+  onReview,
+  reviewBusy = false,
 }: {
   entry: EnvironmentPullRequestEntry;
   selected: boolean;
@@ -105,7 +107,11 @@ function PullRequestRowImpl({
   closing?: boolean;
   sweeping?: boolean;
   onCloseSweepStart?: (entry: EnvironmentPullRequestEntry, event: PointerEvent) => void;
+  /** Starts the Review PR recipe; the review skill reads GitHub, so only GitHub rows offer it. */
+  onReview?: (entry: EnvironmentPullRequestEntry) => void;
+  reviewBusy?: boolean;
 }) {
+  const gt = useGT();
   const { Icon, providerName, terminology } = getSourceControlPresentationForKind(entry.provider);
   return (
     <div
@@ -113,7 +119,7 @@ function PullRequestRowImpl({
       data-pull-request-stats-key={statsKey}
       data-pull-request-key={statsKey}
       className={cn(
-        "flex items-center rounded-md [content-visibility:auto] [contain-intrinsic-block-size:56.5px]",
+        "group/pr-row flex items-center rounded-md [content-visibility:auto] [contain-intrinsic-block-size:56.5px]",
         selected ? "bg-accent" : "hover:bg-accent/60",
       )}
     >
@@ -254,6 +260,23 @@ function PullRequestRowImpl({
           updatedAt={entry.updatedAt}
         />
       </button>
+      {onReview && entry.state === "open" && entry.provider === "github" ? (
+        <SharedTooltipTrigger
+          render={
+            <button
+              type="button"
+              aria-label={gt`Review #${{ number: entry.number }} in a thread`}
+              aria-busy={reviewBusy || undefined}
+              disabled={reviewBusy}
+              onClick={() => onReview(entry)}
+              className="mr-2 inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 hover:bg-accent focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring group-hover/pr-row:opacity-100 group-focus-within/pr-row:opacity-100 disabled:opacity-50"
+            />
+          }
+          label={gt`Review in a thread`}
+        >
+          <ScanEyeIcon aria-hidden className="size-3.5" />
+        </SharedTooltipTrigger>
+      ) : null}
       {hostActions.size > 0 ? (
         <PullRequestSpeedActions
           entry={entry}

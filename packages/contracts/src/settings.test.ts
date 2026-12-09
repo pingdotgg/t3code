@@ -9,6 +9,7 @@ import {
   ProviderInstanceId,
 } from "./providerInstance.ts";
 import {
+  ClientServerSettingsPatch,
   ClientSettingsSchema,
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
@@ -24,6 +25,7 @@ import {
 const decodeClientSettings = Schema.decodeUnknownSync(ClientSettingsSchema);
 const encodeClientSettings = Schema.encodeSync(ClientSettingsSchema);
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
+const decodeClientServerSettingsPatch = Schema.decodeUnknownSync(ClientServerSettingsPatch);
 const encodeProviderInstanceEnvironment = Schema.encodeSync(ProviderInstanceEnvironment);
 const decodeProviderInstanceEnvironment = Schema.decodeSync(ProviderInstanceEnvironment);
 // The environment variable shape builds released before secret references decode.
@@ -36,6 +38,57 @@ const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
+
+it("drops theme defaults from a client's settings patch", () => {
+  expect(
+    decodeClientServerSettingsPatch({
+      newWorktreesStartFromOrigin: false,
+      defaultTheme: "grove",
+      defaultThemeSetAt: "2026-11-13T00:00:00.000Z",
+      defaultAppearance: "dark",
+      defaultAppearanceSetAt: "2026-11-13T00:00:00.000Z",
+    }),
+  ).toEqual({ newWorktreesStartFromOrigin: false });
+});
+
+describe("ClientSettings sidebar saved views", () => {
+  it("orders the thread list manually until a sort is chosen", () => {
+    expect(decodeClientSettings({}).sidebarThreadListOrder).toBe("manual");
+    expect(
+      decodeClientSettings({ sidebarThreadListOrder: "activity" }).sidebarThreadListOrder,
+    ).toBe("activity");
+  });
+
+  it("still decodes a view saved before status, project and order sets", () => {
+    const view = { id: "v1", name: "Blocked", kind: "threads", filter: "blocked", projectId: "p1" };
+    expect(decodeClientSettings({ sidebarSavedViews: [view] }).sidebarSavedViews).toEqual([view]);
+  });
+
+  it("round-trips a view's status set, project set and order", () => {
+    const view = {
+      id: "v1",
+      name: "Mine",
+      kind: "threads",
+      filter: "all",
+      statuses: ["working", "needs-input"],
+      projectIds: ["p1", "p2"],
+      order: "created",
+    } as const;
+    const decoded = decodeClientSettings({ sidebarSavedViews: [view] });
+    expect(decoded.sidebarSavedViews).toEqual([view]);
+    expect(encodeClientSettings(decoded).sidebarSavedViews).toEqual([view]);
+  });
+
+  it("rejects an unknown status or order", () => {
+    const view = { id: "v1", name: "Mine", kind: "threads", filter: "all" };
+    expect(() =>
+      decodeClientSettings({ sidebarSavedViews: [{ ...view, statuses: ["sleeping"] }] }),
+    ).toThrow();
+    expect(() =>
+      decodeClientSettings({ sidebarSavedViews: [{ ...view, order: "alphabetical" }] }),
+    ).toThrow();
+  });
+});
 
 describe("storage cleanup settings", () => {
   it("keeps cleanup disabled for existing installations", () => {

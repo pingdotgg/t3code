@@ -23,6 +23,7 @@ import {
   MessageCircleQuestionIcon,
   MoreHorizontalIcon,
   RotateCcwIcon,
+  ScanEyeIcon,
   ScrollTextIcon,
   Trash2Icon,
 } from "lucide-react";
@@ -81,6 +82,8 @@ export function PullRequestActionsMenu({
   attachesToComposer,
   askAboutPullRequest,
   explainPullRequest,
+  reviewPullRequest,
+  reviewing = false,
   canFixFindings,
   startFixFindings,
   handoffLabels,
@@ -135,6 +138,9 @@ export function PullRequestActionsMenu({
   attachesToComposer: boolean;
   askAboutPullRequest: () => void;
   explainPullRequest: () => void;
+  /** The Review PR recipe, offered where its review skill can read the host. */
+  reviewPullRequest?: (() => void) | undefined;
+  reviewing?: boolean;
   canFixFindings: boolean;
   startFixFindings: () => void;
   handoffLabels: { readonly fixFindings: string };
@@ -327,6 +333,17 @@ export function PullRequestActionsMenu({
             </span>
           </span>
         </MenuItem>
+        {reviewPullRequest ? (
+          <MenuItem disabled={reviewing} onClick={reviewPullRequest}>
+            <ScanEyeIcon className="mt-1 size-3.5 shrink-0 self-start" />
+            <span className="flex min-w-0 flex-col">
+              <span>{reviewing ? gt`Opening...` : gt`Review in a thread`}</span>
+              <span className="text-xs text-muted-foreground">
+                <T>Findings stay in the thread; nothing is posted.</T>
+              </span>
+            </span>
+          </MenuItem>
+        ) : null}
         <MenuItem disabled={handoff !== null || !canFixFindings} onClick={startFixFindings}>
           <HammerIcon className="size-3.5" />
           {handoff === "findings" ? gt`Preparing...` : handoffLabels.fixFindings}

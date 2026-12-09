@@ -108,6 +108,7 @@ import {
   pullRequestRefKey,
   usePullRequestDetail,
 } from "./usePullRequestDetail";
+import { useReviewPullRequestRecipe } from "../recipes/useReviewPullRequestRecipe";
 import { PullRequestActionsMenu } from "./PullRequestActionsMenu";
 import {
   PullRequestApproveWorkflowsButton,
@@ -1070,6 +1071,11 @@ export function PullRequestDetailPanel({
   const canPrepareWorktree = prepareThread.isAllowed && canOperateThread;
   const canFixFindings = attachTarget !== null || canPrepareWorktree;
   const handoffLabels = pullRequestHandoffLabels(attachTarget !== null, resolve);
+  const reviewRecipe = useReviewPullRequestRecipe();
+  const reviewPullRequest =
+    detail?.provider === "github" && detail.state === "open"
+      ? () => void reviewRecipe.review({ environmentId, reference })
+      : undefined;
   const guideWriter = useReviewGuideWriter({
     environmentId,
     reference,
@@ -1744,6 +1750,7 @@ export function PullRequestDetailPanel({
 
   return (
     <div className="relative flex h-full min-h-0 w-full flex-col bg-background">
+      {reviewRecipe.dialog}
       {threadPickerOpen && detail ? (
         <PullRequestThreadLinks
           key={`${environmentId}:${detail.url}`}
@@ -1850,6 +1857,8 @@ export function PullRequestDetailPanel({
                 attachesToComposer={attachTarget !== null}
                 askAboutPullRequest={askAboutPullRequest}
                 explainPullRequest={explainPullRequest}
+                reviewPullRequest={reviewPullRequest}
+                reviewing={reviewRecipe.busyKey !== null}
                 canFixFindings={canFixFindings}
                 startFixFindings={startFixFindings}
                 handoffLabels={handoffLabels}

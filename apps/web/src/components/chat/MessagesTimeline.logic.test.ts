@@ -35,6 +35,7 @@ import {
   workEntryDisplayLabel,
   workEntryIsVisibleInGroup,
 } from "./MessagesTimeline.logic";
+import { workEntryIconName } from "./TimelineWorkEntryRow.logic";
 
 describe("deriveMessagesTimelineRows", () => {
   it.each(["waiting"] as const)(
@@ -247,6 +248,122 @@ describe("deriveMessagesTimelineRows", () => {
       expect(row).toMatchObject({ kind: "work", groupedEntries: [notice.entry] });
     },
   );
+
+  it.each(["info", "warning", "error", undefined] as const)(
+    "renders %s notices with compatible severity",
+    (level) => {
+      const fixture = makeStreamingTimelineFixture();
+      const message = "TPS 227.1 tok/s · TTFT 3.4s";
+      const id = TurnItemId.make("info-notice");
+      const [notice] = deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [
+          {
+            ...fixture.visibleTurnItems[0]!,
+            sourceItemId: id,
+            item: {
+              id,
+              threadId: fixture.threadId,
+              runId: fixture.runId,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              startedAt: DateTime.makeUnsafe(fixture.time(1)),
+              completedAt: DateTime.makeUnsafe(fixture.time(1)),
+              updatedAt: DateTime.makeUnsafe(fixture.time(1)),
+              type: "system_notice",
+              message,
+              ...(level === undefined ? {} : { level }),
+              title: message,
+              status: "completed",
+            },
+          },
+        ],
+        optimisticMessages: [],
+      });
+      if (notice?.kind !== "work") throw new Error("Expected a notice work entry");
+      expect(notice.entry.sourceActivityKind).toBe(
+        level === "info" ? undefined : "runtime.warning",
+      );
+      expect(workEntryIconName(notice.entry)).toBe(level === "info" ? "zap" : "circle-alert");
+      expect(workEntryDisplayLabel(notice.entry, undefined)).toBe(message);
+    },
+  );
+
+  it("folds the compact hook's notes into the compaction divider and keeps other hook notes calm", () => {
+    const fixture = makeStreamingTimelineFixture();
+    const assistant = fixture.visibleTurnItems[5]!;
+    if (assistant.item.type !== "assistant_message") throw new Error("Expected assistant fixture");
+    const notice = (id: string, ordinal: number, message: string) => ({
+      ...assistant,
+      sourceItemId: id,
+      item: {
+        ...assistant.item,
+        id: TurnItemId.make(id),
+        ordinal,
+        type: "system_notice" as const,
+        title: message,
+        message,
+      },
+    });
+    const rows = (compactText: string) =>
+      deriveMessagesTimelineRows({
+        isWorking: false,
+        activeTurnStartedAt: null,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+        timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+          visibleTurnItems: [
+            fixture.visibleTurnItems[3]!,
+            {
+              ...assistant,
+              item: {
+                ...assistant.item,
+                id: TurnItemId.make("compaction"),
+                type: "compaction" as const,
+                status: "completed",
+                driver: null,
+                beforeTokenCount: 110_000,
+                afterTokenCount: 17_000,
+              },
+            },
+            notice("compact-note", 20, `SessionStart:compact says: [agentic-sdlc] ${compactText}`),
+            notice("startup-note", 30, "SessionStart:startup says: Loaded rules."),
+            notice("stop-note", 40, "Stop says: 2 checks failing"),
+          ] as never,
+          optimisticMessages: [],
+        }),
+      });
+    const first = rows("Alone: research.");
+    const compaction = first.find((row) => row.kind === "context-compaction");
+    expect(compaction).toMatchObject({
+      hookNotes: [
+        {
+          id: "compact-note",
+          hook: "SessionStart:compact",
+          source: "agentic-sdlc",
+          text: "Alone: research.",
+        },
+      ],
+    });
+    const notices = first.flatMap((row) =>
+      row.kind === "work" ? row.groupedEntries.map((entry) => entry.id) : [],
+    );
+    expect(notices).toEqual(["startup-note", "stop-note"]);
+    const workEntries = first.flatMap((row) => (row.kind === "work" ? row.groupedEntries : []));
+    expect(workEntries[0]).toMatchObject({ hookNote: { hook: "SessionStart:startup" } });
+    expect(workEntries[0]?.sourceActivityKind).toBeUndefined();
+    expect(workEntries[1]?.hookNote).toBeUndefined();
+    expect(workEntries[1]?.sourceActivityKind).toBe("runtime.warning");
+
+    const stable = computeStableMessagesTimelineRows(first, { result: [], byId: new Map() });
+    const updated = computeStableMessagesTimelineRows(rows("Alone: research, then PR."), stable);
+    expect(updated.result.find((row) => row.kind === "context-compaction")).toMatchObject({
+      hookNotes: [{ text: "Alone: research, then PR." }],
+    });
+  });
 
   it.each([false])(
     "gives live compaction the activity slot and restores Thinking (runless: %s)",

@@ -78,3 +78,27 @@ it("loads the body's host media in the pull request's repository, not the checko
     ),
   );
 });
+
+it("loads an Azure DevOps work item's inline image through the server, sanitized", async () => {
+  setup();
+  const image =
+    "https://dev.azure.com/acme/00000000-0000-4000-8000-000000000a03/_apis/wit/attachments/00000000-0000-4000-8000-000000000a02?fileName=image.png";
+  await using screen = await renderBody("azure-devops", {
+    text: `<div>Steps<br><img src="${image}" alt="Login screen" onerror="window.__adoXss = true"></div>`,
+  });
+  await vi.waitFor(() =>
+    expect(requested).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          cwd: "/repo",
+          // One spelling per attachment: the project is dropped.
+          url: "https://dev.azure.com/acme/_apis/wit/attachments/00000000-0000-4000-8000-000000000a02?fileName=image.png",
+        }),
+      ]),
+    ),
+  );
+  // The browser never asks Azure itself, and the handler is gone.
+  expect(screen.container.querySelector(`img[src^="https://dev.azure.com"]`)).toBeNull();
+  expect(screen.container.querySelector("[onerror]")).toBeNull();
+  expect((window as { __adoXss?: boolean }).__adoXss).toBeUndefined();
+});

@@ -5,8 +5,14 @@
 import * as Schema from "effect/Schema";
 import type * as Effect from "effect/Effect";
 import type {
+  AzureDevOpsIssueFilters,
+  IssueActor,
   IssueState,
   IssueCandidates,
+  IssueBoard,
+  IssueChildren,
+  IssueHistoryInput,
+  IssueHistoryResult,
   IssueCapabilities,
   IssueComment,
   IssueCommentAudience,
@@ -16,6 +22,8 @@ import type {
   IssueInvolvement,
   IssueListSort,
   IssueLinkedPullRequest,
+  IssueAttachment,
+  IssueParent,
   IssueListState,
   IssueReaction,
   IssueReactionContent,
@@ -96,7 +104,12 @@ export interface TrackerIssueDetail extends TrackerIssueSummary {
   /** The issue was read but its comments were not, so `comments` is not the conversation. */
   readonly commentsUnavailable?: boolean;
   readonly events: ReadonlyArray<IssueEvent>;
+  /** Who made the latest change, where the tracker names them without another read. */
+  readonly updatedBy?: IssueActor | undefined;
   readonly linkedPullRequests: ReadonlyArray<IssueLinkedPullRequest>;
+  readonly parent?: IssueParent | undefined;
+  readonly acceptanceCriteria?: string | undefined;
+  readonly attachments?: ReadonlyArray<IssueAttachment> | undefined;
 }
 
 /**
@@ -128,6 +141,7 @@ export interface IssueTrackerApi {
         readonly labels?: ReadonlyArray<string> | undefined;
         /** The `login` of an assignee, as this tracker's own issues name them. */
         readonly assignee?: string | undefined;
+        readonly azureDevOps?: AzureDevOpsIssueFilters | undefined;
         readonly sort: IssueListSort;
         /** A cursor this tracker handed back from an earlier page. Absent asks for the first. */
         readonly cursor?: string | undefined;
@@ -138,6 +152,24 @@ export interface IssueTrackerApi {
 
   /** The issue with its first page of conversation, in one read where the tracker allows. */
   readonly getIssue: (input: IssueTarget) => Effect.Effect<TrackerIssueDetail, IssueTrackerError>;
+
+  /** The sub-tasks of each parent key. A tracker with no parent-child hierarchy omits this. */
+  readonly listChildren?: (
+    input: IssueScopeTarget & { readonly parentKeys: ReadonlyArray<string> },
+  ) => Effect.Effect<ReadonlyArray<IssueChildren>, IssueTrackerError>;
+
+  /** State and board-column history of the given items. Read-only; absent where unsupported. */
+  readonly getHistory?: (
+    input: IssueScopeTarget & { readonly items: IssueHistoryInput["items"] },
+  ) => Effect.Effect<IssueHistoryResult, IssueTrackerError>;
+
+  /** The scope's board columns and workflow states. Read-only; absent for a tracker with no board. */
+  readonly getBoard?: (
+    input: IssueScopeTarget & {
+      /** Read the tracker instead of the layout it keeps between reads. */
+      readonly refresh?: boolean | undefined;
+    },
+  ) => Effect.Effect<IssueBoard, IssueTrackerError>;
 
   /** Confirms an issue exists and names it for a thread link. */
   readonly getIssueLink?: (
@@ -207,7 +239,11 @@ export interface IssueTrackerApi {
 
   /** Only called when `capabilities.labels` or `capabilities.assignees` is true. */
   readonly listCandidates?: (
-    input: IssueScopeTarget & { readonly query?: string | undefined },
+    input: IssueScopeTarget & {
+      readonly query?: string | undefined;
+      /** Read the tracker instead of the teams and sprints it keeps between reads. */
+      readonly refresh?: boolean | undefined;
+    },
   ) => Effect.Effect<IssueCandidates, IssueTrackerError>;
 }
 

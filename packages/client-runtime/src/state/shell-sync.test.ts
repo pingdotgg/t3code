@@ -618,6 +618,7 @@ describe("environment shell cold start", () => {
     // that applies its answer, which an interrupt has to wait for.
     early?: {
       readonly serverResumes: boolean;
+      readonly includeIdleSubagents?: boolean;
       readonly holdLoads?: boolean | "uninterruptible";
       readonly snapshotSequence?: number;
       readonly emptyCache?: boolean;
@@ -712,7 +713,7 @@ describe("environment shell cold start", () => {
           ),
         ),
     });
-    const shellState = yield* makeEnvironmentShellState().pipe(
+    const shellState = yield* makeEnvironmentShellState(early?.includeIdleSubagents).pipe(
       Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
       Effect.provideService(Persistence.EnvironmentCacheStore, cache),
       Effect.provideService(ShellSnapshotLoader.ShellSnapshotLoader, snapshotLoader),
@@ -768,6 +769,27 @@ describe("environment shell cold start", () => {
         ),
     };
   });
+
+  it.effect("requests idle subagent rows without dropping the older-settled cut", () =>
+    Effect.gen(function* () {
+      const h = yield* makeColdStart(
+        { ...RECENT_ORIGIN, ...FAMILY_FLAGS },
+        { serverResumes: true, includeIdleSubagents: true },
+      );
+      expect(yield* Queue.take(h.loadOptions)).toEqual({
+        omitIdleSubagents: false,
+        omitOlderSettled: true,
+      });
+      yield* h.connect(FAMILY_CONFIG);
+      const first = yield* Queue.take(h.subscriptions);
+      expect(first.input).toMatchObject({
+        afterSequence: HTTP_SEQUENCE,
+        omitOlderSettled: true,
+      });
+      expect(first.input).not.toHaveProperty("omitIdleSubagents");
+      expect(yield* Ref.get(h.httpLoads)).toBe(1);
+    }),
+  );
 
   it.effect.each([
     { label: "a recent matching origin", origin: RECENT_ORIGIN, resumes: true },

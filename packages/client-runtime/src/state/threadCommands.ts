@@ -60,6 +60,7 @@ import {
   reorderActiveThread,
   setThreadAutoSettle,
   settleThread,
+  settleThreadStoppingWork,
   snoozeThread,
   startThreadTurn,
   stopThreadSession,
@@ -309,6 +310,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     settle: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:settle",
       execute: withShellReceipt(settleThread),
+      scheduler,
+      concurrency,
+    }),
+    settleStoppingWork: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:settle-stopping-work",
+      execute: withShellReceipt(settleThreadStoppingWork),
       scheduler,
       concurrency,
     }),
@@ -657,6 +664,10 @@ export function createThreadEnvironmentAtoms<R, E>(
     // Queued inside the optimistic update, so it stays shown until the queued entry replaces it.
     settle: optimistic.wrap(
       triage.queueWhenOffline(commands.settle, () => ({ type: "settle" as const })),
+      (thread, _input, now, accepted) => applySettle(thread, now, accepted),
+    ),
+    settleStoppingWork: optimistic.wrap(
+      commands.settleStoppingWork,
       (thread, _input, now, accepted) => applySettle(thread, now, accepted),
     ),
     unsettle: triage.cancelQueued(

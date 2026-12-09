@@ -24,7 +24,33 @@ import { isHostedStaticApp } from "../hostedPairing";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 
 export const shellEnvironment = createShellEnvironmentAtoms(connectionAtomRuntime);
-export const environmentShell = createEnvironmentShellAtoms(connectionAtomRuntime);
+// Settings load lazily: a static import closes the cycle environments -> presentation -> shell ->
+// useSettings -> environments, which deadlocks tests that mock those modules over the original.
+// Until the module first loads this reads false, the setting's default before hydration.
+let settingsModule: typeof import("../hooks/useSettings") | null = null;
+const includeIdleSubagentsAtom = Atom.make((get) => {
+  let disposed = false;
+  let unsubscribe: (() => void) | null = null;
+  get.addFinalizer(() => {
+    disposed = true;
+    unsubscribe?.();
+  });
+  const follow = (settings: typeof import("../hooks/useSettings")) => {
+    const read = () => settings.getClientSettings().sidebarSubagentTreeEnabled;
+    unsubscribe = settings.subscribeClientSettings(() => get.setSelf(read()));
+    return read();
+  };
+  if (settingsModule !== null) return follow(settingsModule);
+  void import("../hooks/useSettings").then((settings) => {
+    settingsModule = settings;
+    if (!disposed) get.setSelf(follow(settings));
+  });
+  return false;
+});
+export const environmentShell = createEnvironmentShellAtoms(
+  connectionAtomRuntime,
+  includeIdleSubagentsAtom,
+);
 export const environmentSnapshotAtom = createEnvironmentSnapshotAtom(environmentShell.stateAtom);
 
 const NO_SHELL_STATUS_ATOM = Atom.make<EnvironmentShellStatus | null>(null).pipe(

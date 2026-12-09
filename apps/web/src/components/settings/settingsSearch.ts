@@ -553,6 +553,48 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta folders project tree classic sidebar")],
   },
   {
+    id: "sidebar-subagent-tree",
+    title: msg("Subagent tree"),
+    to: "/settings/labs",
+    searchTerms: [msg("subagents parent children nested sidebar")],
+  },
+  {
+    id: "day-bar-position",
+    title: msg("Day bar position"),
+    to: "/settings/labs",
+    searchTerms: [msg("calendar working day progress meetings top bottom left right hide")],
+  },
+  {
+    id: "day-bar-hours",
+    title: msg("Day bar working hours"),
+    to: "/settings/labs",
+    searchTerms: [msg("calendar workday start end hours")],
+  },
+  {
+    id: "day-bar-show-only",
+    title: msg("Day bar: only these meetings"),
+    to: "/settings/labs",
+    searchTerms: [msg("calendar meetings keywords filter show")],
+  },
+  {
+    id: "day-bar-hide",
+    title: msg("Day bar: hide these meetings"),
+    to: "/settings/labs",
+    searchTerms: [msg("calendar meetings keywords filter hide")],
+  },
+  {
+    id: "day-bar-hide-canceled",
+    title: msg("Day bar: hide canceled meetings"),
+    to: "/settings/labs",
+    searchTerms: [msg("calendar meetings canceled declined")],
+  },
+  {
+    id: "day-bar-percent",
+    title: msg("Day bar: show percentage"),
+    to: "/settings/labs",
+    searchTerms: [msg("calendar working day progress percent")],
+  },
+  {
     id: "boring-sidebar-multiline",
     title: msg("Two-line folder rows"),
     to: "/settings/labs",

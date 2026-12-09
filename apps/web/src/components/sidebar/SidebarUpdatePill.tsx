@@ -197,11 +197,21 @@ export async function installLocalUpdate(
   }
 }
 
-export function SidebarUpdatePill() {
-  return <SidebarUpdateControl />;
+/**
+ * The update check (a refresh icon that spins while checking) and its install flow. On wider
+ * windows it sits in the persistent rail; the phone sheet keeps it in the sidebar footer.
+ */
+export function SidebarUpdatePill({
+  placement = "footer",
+}: { readonly placement?: "footer" | "rail" } = {}) {
+  return <SidebarUpdateControl placement={placement} />;
 }
 
-function SidebarUpdateControl() {
+function SidebarUpdateControl({ placement }: { readonly placement: "footer" | "rail" }) {
+  const inRail = placement === "rail";
+  // The rail shows only on wider windows, where the footer copy hides.
+  const placementClassName = inRail ? "w-full justify-center" : "md:hidden";
+  const popupSide = inRail ? "right" : "top";
   const state = useDesktopUpdateState();
   const gt = useGT();
   const messages = useMessages();
@@ -458,7 +468,12 @@ function SidebarUpdateControl() {
             ? { status: "downloading", percent: state.downloadPercent }
             : { status: "waiting" };
       control = (
-        <SidebarMenuItem className="@container/sidebar-update ml-auto flex min-w-8 flex-1">
+        <SidebarMenuItem
+          className={cn(
+            "@container/sidebar-update flex min-w-8",
+            inRail ? placementClassName : cn("ml-auto flex-1", placementClassName),
+          )}
+        >
           <SidebarUpdateCapsule
             run={run}
             current={everything.machines}
@@ -535,7 +550,9 @@ function SidebarUpdateControl() {
       );
 
       control = (
-        <SidebarMenuItem className="ml-auto shrink-0">
+        <SidebarMenuItem
+          className={cn("shrink-0", inRail ? "flex" : "ml-auto", placementClassName)}
+        >
           <Popover
             handle={releaseNotesPopoverHandle}
             open={releaseNotesOpen && showReleaseNotesPopover}
@@ -572,7 +589,7 @@ function SidebarUpdateControl() {
               {!showReleaseNotesPopover ? (
                 <TooltipPopup
                   align="center"
-                  side="top"
+                  side={popupSide}
                   variant={showUpdateDetails ? "glass" : "default"}
                 >
                   {idleTooltip?.detail ? (
@@ -600,7 +617,7 @@ function SidebarUpdateControl() {
                   }
                 }}
                 ref={releaseNotesPopupRef}
-                side="top"
+                side={popupSide}
                 tooltipStyle
               >
                 <SidebarUpdateReleaseNotes shell={window.desktopBridge} state={state} />

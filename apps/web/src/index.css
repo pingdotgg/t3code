@@ -2841,3 +2841,74 @@ code {
 .messages-timeline-scroll:focus-visible {
   outline: none;
 }
+
+/* Sprint board: moving to another sprint deals the next card off a stack. The shown card slides
+   away and sinks; the other sprint rises from behind it, from the side it came from, and settles.
+   `data-sprint-slide` says that side ("left" or "right") only while the transition runs. */
+html[data-sprint-slide] [data-sprint-card] {
+  view-transition-name: t3-sprint-card;
+}
+
+html[data-sprint-slide]::view-transition-old(root),
+html[data-sprint-slide]::view-transition-new(root) {
+  animation: none;
+}
+
+html[data-sprint-slide]::view-transition-group(t3-sprint-card) {
+  animation-duration: 440ms;
+  animation-timing-function: cubic-bezier(0.3, 0.9, 0.35, 1);
+}
+
+html[data-sprint-slide]::view-transition-old(t3-sprint-card) {
+  animation: t3-sprint-card-out 260ms cubic-bezier(0.4, 0, 1, 1) both;
+  mix-blend-mode: normal;
+}
+
+html[data-sprint-slide]::view-transition-new(t3-sprint-card) {
+  /* Starts just after the old card begins to leave, and settles with a slight spring. */
+  animation: t3-sprint-card-in 400ms cubic-bezier(0.3, 0.9, 0.35, 1.08) 40ms both;
+  mix-blend-mode: normal;
+}
+
+html[data-sprint-slide="left"] {
+  --sprint-slide-from: -1;
+}
+html[data-sprint-slide="right"] {
+  --sprint-slide-from: 1;
+}
+
+@keyframes t3-sprint-card-out {
+  to {
+    opacity: 0;
+    transform: translateX(calc(var(--sprint-slide-from, 1) * -7%)) scale(0.94);
+  }
+}
+
+@keyframes t3-sprint-card-in {
+  from {
+    opacity: 0.2;
+    transform: translate(calc(var(--sprint-slide-from, 1) * 5%), 14px) scale(0.93);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Under the day bar the app area is shorter than the window: viewport-height pages follow it. */
+.h-dvh,
+.h-svh {
+  height: calc(100dvh - var(--day-bar-height, 0px));
+}
+.h-dvh\! {
+  height: calc(100dvh - var(--day-bar-height, 0px)) !important;
+}
+.min-h-svh,
+.min-h-dvh {
+  min-height: calc(100dvh - var(--day-bar-height, 0px));
+}
+@media (min-width: 48rem) {
+  .md\:h-dvh {
+    height: calc(100dvh - var(--day-bar-height, 0px));
+  }
+}

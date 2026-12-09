@@ -12860,6 +12860,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 ordinal: yield* resolveItemOrdinal(context, nativeItemId),
                 type: "system_notice",
                 status: "completed",
+                // Marks notices that stopped the turn or that Claude shows prominently.
+                ...(message.subtype === "informational" &&
+                (message.level === "warning" || message.prevent_continuation === true)
+                  ? { level: "warning" as const }
+                  : {}),
                 title: message.content,
                 message: message.content,
                 startedAt: now,

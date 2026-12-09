@@ -122,6 +122,20 @@
               chrome: "oklch(0.225975 0.031062 293.741)",
             },
           },
+          slate: {
+            dark: {
+              background: "oklch(0.175 0.012 262)",
+              foreground: "oklch(0.93 0.008 262)",
+              accent: "oklch(0.72 0.097 190)",
+              chrome: "oklch(0.175 0.012 262)",
+            },
+            light: {
+              background: "oklch(0.975 0.004 262)",
+              foreground: "oklch(0.22 0.015 262)",
+              accent: "oklch(0.52 0.09 192)",
+              chrome: "oklch(0.975 0.004 262)",
+            },
+          },
         };
         const BUILT_IN_THEME_MODES = Object.fromEntries(
           Object.entries(BUILT_IN_THEME_PALETTES).map(([id, palettes]) => [
@@ -138,6 +152,7 @@
           "ocean",
           "ember",
           "iris",
+          "slate",
           "t3-chat-dark",
           "t3-grove",
           "t3-ocean",
@@ -248,7 +263,10 @@
             themeModes !== null;
           const theme = isKnownTheme && storedTheme ? storedTheme : "system";
           const isThemed = isKnownTheme && themeModes !== null;
-          const baseAppearance = customTheme ? customTheme.appearance : "light";
+          // A built-in's first listed palette is its base appearance, as in the runtime definitions.
+          const baseAppearance = customTheme
+            ? customTheme.appearance
+            : (BUILT_IN_THEME_MODES[themeId]?.[0] ?? "light");
           const systemMode = prefersDark ? "dark" : "light";
           const storedAppearanceMode = window.localStorage.getItem(
             THEME_APPEARANCE_MODE_STORAGE_KEY,

@@ -1,6 +1,6 @@
 import { msg } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
-import type { QueryPersistence } from "./queryPersistence.ts";
+import type { QueryPersistence, StampedQueryValue } from "./queryPersistence.ts";
 import { createCommandPermissions } from "./commandPermissions.ts";
 import { followStreamInEnvironment } from "./environmentStreams.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
@@ -11,6 +11,7 @@ import {
   type EnvironmentId as EnvironmentIdType,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import type * as Exit from "effect/Exit";
@@ -101,6 +102,8 @@ interface EnvironmentQueryAtomOptions<Input, A, E, R> extends Omit<
   ) => Effect.Effect<A, E, R>;
   readonly persistence?: QueryPersistence<A>;
   readonly staleTimeMs?: number;
+  /** Replaces `staleTimeMs` and `persistence` with a freshness policy by read time. */
+  readonly freshness?: QueryFreshness<Input, A>;
   readonly idleTtlMs?: number;
   readonly refreshIntervalMs?: number;
   /** Each change of the returned signal refreshes the query; `query` is the data it refreshes. */
@@ -118,6 +121,22 @@ interface EnvironmentQueryAtomOptions<Input, A, E, R> extends Omit<
    * Cached and emitted provisional values are not answers.
    */
   readonly onAnswer?: QueryAnswerHandler<Input, A>;
+}
+
+/**
+ * Stale-while-revalidate by the time an answer was read. A held answer, in memory or on disk,
+ * shows at once with that time as its timestamp; a rebuild (mount, reconnect, a signal) asks the
+ * server again only once `isStale` says so or `isForced` owes an explicit refresh. A signal from
+ * `refreshTrigger` refreshes only stale answers.
+ */
+export interface QueryFreshness<Input, A> {
+  readonly isStale: (fetchedAt: number, now: number) => boolean;
+  readonly isForced?: (
+    target: { readonly environmentId: EnvironmentIdType; readonly input: Input },
+    registry: AtomRegistry.AtomRegistry,
+  ) => boolean;
+  /** Keeps each answer with its read time, so a restart shows it at once and knows its age. */
+  readonly persistence?: QueryPersistence<StampedQueryValue<A>>;
 }
 
 export type QueryAnswerHandler<Input, A> = (
@@ -619,13 +638,19 @@ const refreshEveryUntilFinal =
       { initialValueTarget: self },
     );
 
-const isStale = (result: AsyncResult.AsyncResult<unknown, unknown>, staleTimeMs: number) => {
+/** A fixed age in milliseconds, or a policy that judges an answer by when it was read. */
+type QueryStaleness = number | ((fetchedAt: number, now: number) => boolean);
+
+const isStale = (result: AsyncResult.AsyncResult<unknown, unknown>, staleness: QueryStaleness) => {
   if (result.waiting) return false;
   const success =
     result._tag === "Failure" ? Option.getOrUndefined(result.previousSuccess) : result;
   if (success?._tag !== "Success") return result._tag === "Failure";
   // @effect-diagnostics-next-line globalDate:off - `AsyncResult` timestamps come from `Date.now`.
-  return Date.now() - success.timestamp >= staleTimeMs;
+  const now = Date.now();
+  return typeof staleness === "number"
+    ? now - success.timestamp >= staleness
+    : staleness(success.timestamp, now);
 };
 
 /**
@@ -634,7 +659,7 @@ const isStale = (result: AsyncResult.AsyncResult<unknown, unknown>, staleTimeMs:
  * It reads `self` as a dependency, not a subscription, so `self` goes idle with its last reader.
  */
 export const revalidateOnMount =
-  (staleTimeMs: number) =>
+  (staleTimeMs: QueryStaleness) =>
   <A, E>(
     self: Atom.Atom<AsyncResult.AsyncResult<A, E>>,
   ): Atom.Atom<AsyncResult.AsyncResult<A, E>> =>
@@ -802,8 +827,15 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
             ),
             value,
           );
-        const emit = (value: A) =>
-          Effect.sync(() => get.setSelf(AsyncResult.success(share(value), { waiting: true }))).pipe(
+        const emit = (value: A, timestamp?: number) =>
+          Effect.sync(() =>
+            get.setSelf(
+              AsyncResult.success(share(value), {
+                waiting: true,
+                ...(timestamp === undefined ? {} : { timestamp }),
+              }),
+            ),
+          ).pipe(
             // A value set while the atom builds wins over the build's own
             // result, so a query that then settled synchronously would stay
             // waiting forever. Suspend on a promise (`yieldNow` is drained
@@ -881,6 +913,42 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
                 Effect.map(share),
                 Effect.tap((value) => onAnswer(target, value, get.registry)),
               );
+        const freshness = options.freshness;
+        if (freshness !== undefined) {
+          const self = get.self<AsyncResult.AsyncResult<A, unknown>>();
+          // A failure is read again: holding its earlier success would hide what went wrong.
+          const held = Option.filter(self, AsyncResult.isSuccess);
+          const stampedPersistence = freshness.persistence;
+          const cacheKey = queryPersistenceKey(options.label, target.input);
+          const connected = connection !== null && connection[0].phase === "connected";
+          return Effect.gen(function* () {
+            const stamped: Option.Option<StampedQueryValue<A>> = Option.isSome(held)
+              ? Option.some({ fetchedAt: held.value.timestamp, value: held.value.value })
+              : stampedPersistence === undefined
+                ? Option.none()
+                : yield* stampedPersistence.load(target.environmentId, cacheKey);
+            if (Option.isSome(stamped)) {
+              const { fetchedAt, value } = stamped.value;
+              const forced = freshness.isForced?.(target, get.registry) ?? false;
+              const now = yield* Clock.currentTimeMillis;
+              if (connected && !forced && !freshness.isStale(fetchedAt, now)) {
+                // Past the build, which shows the held answer as waiting: settle it as it was.
+                yield* Effect.promise(() => Promise.resolve());
+                get.setSelf(AsyncResult.success(share(value), { timestamp: fetchedAt }));
+                return yield* Effect.never;
+              }
+              if (Option.isNone(held)) yield* emit(value, fetchedAt);
+            }
+            const value = yield* answer();
+            if (stampedPersistence !== undefined) {
+              const fetchedAt = yield* Clock.currentTimeMillis;
+              yield* stampedPersistence
+                .save(target.environmentId, cacheKey, { fetchedAt, value })
+                .pipe(Effect.forkScoped);
+            }
+            return value;
+          });
+        }
         if (!options.persistence) return answer();
         const persistence = options.persistence;
         const cacheKey = queryPersistenceKey(options.label, target.input);
@@ -930,17 +998,24 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
           ? cache
           : cache.pipe(refreshEveryUntilFinal(options.refreshIntervalMs, isFinal));
       const refreshTrigger = options.refreshTrigger?.(target, cache);
+      const freshness = options.freshness;
+      // Under a freshness policy a signal re-reads only what has gone stale.
+      const settledOnSignal =
+        freshness === undefined
+          ? isFinal
+          : (result: AsyncResult.AsyncResult<A, unknown>) =>
+              isFinal(result) || !isStale(result, freshness.isStale);
       const active =
         refreshTrigger === undefined
           ? intervalQuery
-          : intervalQuery.pipe(refreshOnSignalWhileRead(refreshTrigger, isFinal));
+          : intervalQuery.pipe(refreshOnSignalWhileRead(refreshTrigger, settledOnSignal));
       entry = { active, members: new Map() };
       entriesByCache.set(cache, entry);
     }
     const existing = entry.members.get(mountScope);
     if (existing !== undefined) return existing;
     const member = entry.active.pipe(
-      revalidateOnMount(options.staleTimeMs ?? 30_000),
+      revalidateOnMount(options.freshness?.isStale ?? options.staleTimeMs ?? 30_000),
       Atom.withLabel(`${options.label}:${key}${mountScope === undefined ? "" : `:${mountScope}`}`),
     );
     entry.members.set(mountScope, member);

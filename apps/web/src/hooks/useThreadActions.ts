@@ -318,6 +318,10 @@ export function useThreadActions() {
     { reportFailure: false },
     threadTriagePermitted,
   );
+  const settleThreadStoppingWorkMutation = useOrchestrationCommand(
+    threadEnvironment.settleStoppingWork,
+    { reportFailure: false },
+  );
   const unsettleThreadMutation = useOrchestrationCommand(
     threadEnvironment.unsettle,
     { reportFailure: false },
@@ -885,7 +889,7 @@ export function useThreadActions() {
     return result;
   };
 
-  const settleThread = async (target: ScopedThreadRef) => {
+  const settleThread = async (target: ScopedThreadRef, stopWork = false) => {
     if (!readEnvironmentServerConfigLoaded(target.environmentId)) {
       return AsyncResult.failure(
         Cause.fail(
@@ -905,7 +909,8 @@ export function useThreadActions() {
     ThreadUndo.invalidate("pin", scopedThreadKey(target));
     ThreadUndo.invalidate("snooze", scopedThreadKey(target));
     const action = ThreadUndo.begin("settle", scopedThreadKey(target));
-    const result = await settleThreadMutation({
+    const mutate = stopWork ? settleThreadStoppingWorkMutation : settleThreadMutation;
+    const result = await mutate({
       environmentId: target.environmentId,
       input: { threadId: target.threadId },
     });

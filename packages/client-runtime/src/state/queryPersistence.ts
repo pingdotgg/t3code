@@ -47,3 +47,15 @@ export function persistQuery<A, I>(schema: Schema.Codec<A, I>): QueryPersistence
     ),
   };
 }
+
+/** An answer with the time it was read, so a restart knows how old what it shows is. */
+export interface StampedQueryValue<A> {
+  readonly fetchedAt: number;
+  readonly value: A;
+}
+
+export function persistStampedQuery<A, I>(
+  schema: Schema.Codec<A, I>,
+): QueryPersistence<StampedQueryValue<A>> {
+  return persistQuery(Schema.Struct({ fetchedAt: Schema.Number, value: schema }));
+}

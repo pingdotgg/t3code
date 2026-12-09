@@ -463,9 +463,12 @@ export function PullRequestReviewOutcomeBadge({
 export function PullRequestActorAvatar({
   actor,
   className,
+  initials,
 }: {
   actor: PullRequestActor | null;
   className?: string;
+  /** Letters to show when there is no picture, in place of the login's first letter. */
+  initials?: string | undefined;
 }) {
   const login = actor?.login ?? "ghost";
   const avatarUrl = actor?.avatarUrl ?? null;
@@ -474,11 +477,13 @@ export function PullRequestActorAvatar({
     <span
       aria-hidden
       className={cn(
-        "flex size-4 shrink-0 items-center justify-center rounded-full bg-muted text-3xs font-medium text-muted-foreground",
+        "flex size-4 shrink-0 items-center justify-center rounded-full bg-muted font-medium text-muted-foreground",
+        // Two letters fit a small circle only a size down.
+        initials !== undefined && initials.length > 1 ? "text-4xs" : "text-3xs",
         className,
       )}
     >
-      {[...login][0]?.toUpperCase()}
+      {initials ?? [...login][0]?.toUpperCase()}
     </span>
   ) : (
     <img
@@ -499,9 +504,12 @@ export function PullRequestActorLabel({
   tooltip = true,
   profileUrl,
   threadRef = null,
+  person = null,
 }: {
   actor: PullRequestActor | null;
   className?: string;
+  /** A name and initials to show in place of the login, where the login is an email. */
+  person?: { readonly name: string; readonly initials: string } | null;
   variant?: "label" | "avatar";
   tooltip?: boolean;
   profileUrl?: string | null;
@@ -512,9 +520,9 @@ export function PullRequestActorLabel({
   const login = actor?.login ?? "ghost";
   const label = (
     <span className={cn("flex min-w-0 items-baseline", variant === "label" && "gap-1.5")}>
-      <PullRequestActorAvatar actor={actor} className="self-center" />
+      <PullRequestActorAvatar actor={actor} className="self-center" initials={person?.initials} />
       <span className={variant === "label" ? "truncate font-medium text-foreground" : "sr-only"}>
-        {login}
+        {person?.name ?? login}
       </span>
     </span>
   );
@@ -545,7 +553,13 @@ export function PullRequestActorLabel({
       }
       label={
         <>
-          {actor?.name && actor.name !== login ? `${actor.name} (@${login})` : login}
+          {person !== null
+            ? person.name === login
+              ? login
+              : `${person.name} (${login})`
+            : actor?.name && actor.name !== login
+              ? `${actor.name} (@${login})`
+              : login}
           {profileUrl ? ` · ${gt`Open profile`}` : ""}
         </>
       }

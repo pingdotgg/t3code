@@ -1,5 +1,6 @@
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
+import { StandaloneHookNoteRow } from "./HookNotes";
 import {
   getQuestionAnswerPreview,
   getQuestionAnswerText,
@@ -455,6 +456,18 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     return observeResize(label, measure);
   }, [labelOnly, expanded, previewText]);
   const wrapLabel = expanded && labelOnly;
+  if (workEntry.hookNote) {
+    return (
+      <StandaloneHookNoteRow
+        note={workEntry.hookNote}
+        onToggle={() => {
+          if (groupView) groupView.onToggleEntry();
+          else if (groupAnchorKey !== undefined) ctx.onToggleWorkEntry(groupAnchorKey);
+          syncLayout();
+        }}
+      />
+    );
+  }
   const pendingApproval =
     item?.type === "approval_request" ? ctx.pendingApprovals.get(item.requestId) : undefined;
   if (pendingApproval) return <TimelinePendingApprovalRow approval={pendingApproval} />;

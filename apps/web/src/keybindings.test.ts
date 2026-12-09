@@ -24,6 +24,7 @@ import {
   terminalNavigationShortcutData,
   type ShortcutEventLike,
 } from "./keybindings";
+import { effectiveShortcutsForCommand } from "./keybindings";
 
 function event(overrides: Partial<ShortcutEventLike> = {}): ShortcutEventLike {
   return {
@@ -196,6 +197,75 @@ const DEFAULT_BINDINGS = compile([
     whenAst: whenIdentifier("modelPickerOpen"),
   },
 ]);
+
+describe("effectiveShortcutsForCommand", () => {
+  it("passes only effective preview shortcuts to the desktop bridge", () => {
+    const reopen = modShortcut("t", { shiftKey: true });
+    const second = modShortcut("y", { shiftKey: true });
+    const keybindings = compile([
+      { shortcut: reopen, command: "view.reopenClosed" },
+      {
+        shortcut: second,
+        command: "view.reopenClosed",
+        whenAst: whenIdentifier("previewFocus"),
+      },
+      {
+        shortcut: reopen,
+        command: "preview.toggle",
+        whenAst: whenIdentifier("previewFocus"),
+      },
+    ]);
+    assert.deepEqual(
+      effectiveShortcutsForCommand(keybindings, "view.reopenClosed", {
+        platform: "MacIntel",
+        context: { previewFocus: true, previewOpen: true },
+      }),
+      [second],
+    );
+    assert.deepEqual(
+      effectiveShortcutsForCommand(keybindings, "view.reopenClosed", {
+        platform: "MacIntel",
+        context: { previewFocus: false },
+      }),
+      [reopen],
+    );
+  });
+});
+
+describe("settle thread shortcut", () => {
+  it("does not intercept the terminal", () => {
+    assert.isNull(
+      resolveShortcutCommand(event({ key: "s", ctrlKey: true, shiftKey: true }), DEFAULT_BINDINGS, {
+        platform: "Win32",
+        context: { terminalFocus: true },
+      }),
+    );
+  });
+});
+
+describe("sidebar keyboard shortcuts", () => {
+  it("resolves each default to its own command, and leaves the terminal alone", () => {
+    const cases: ReadonlyArray<[Partial<ShortcutEventLike>, KeybindingCommand]> = [
+      [{ key: "{", code: "BracketLeft", shiftKey: true }, "thread.previousNeedsYou"],
+      [{ key: "}", code: "BracketRight", shiftKey: true }, "thread.nextNeedsYou"],
+      [{ key: "f", code: "KeyF" }, "sidebar.openFilter"],
+      [{ key: "v", code: "KeyV" }, "sidebar.nextView"],
+    ];
+    for (const [keys, command] of cases) {
+      const input = event({ ctrlKey: true, altKey: true, ...keys });
+      assert.strictEqual(
+        resolveShortcutCommand(input, DEFAULT_RESOLVED_KEYBINDINGS, { platform: "Win32" }),
+        command,
+      );
+      assert.isNull(
+        resolveShortcutCommand(input, DEFAULT_RESOLVED_KEYBINDINGS, {
+          platform: "Win32",
+          context: { terminalFocus: true },
+        }),
+      );
+    }
+  });
+});
 
 describe("thread undo shortcut", () => {
   it("leaves native undo alone inside text fields and terminals", () => {

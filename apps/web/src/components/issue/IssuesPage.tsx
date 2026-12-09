@@ -30,13 +30,17 @@ import {
   CalendarArrowDownIcon,
   CircleCheckIcon,
   ClockIcon,
+  KanbanIcon,
   LayersIcon,
+  ListIcon,
+  UsersRoundIcon,
   PenLineIcon,
   Plug2Icon,
   UserCheckIcon,
   UsersIcon,
 } from "lucide-react";
 import { Atom } from "effect/reactivity";
+import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import {
   Fragment,
@@ -50,6 +54,18 @@ import {
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { IssueDetailPanel } from "~/components/issue/IssueDetailPanel";
+import { issueChildrenKey, nestedTaskKeys } from "~/state/issueChildrenKey";
+import { doneCount, IssueChildTasks } from "~/components/issue/IssueChildTasks";
+import { HistoryBoard } from "~/components/issue/HistoryBoard";
+import { PeopleView } from "~/components/issue/PeopleView";
+import { agentBadgeIndex } from "~/components/issue/issueAgent.logic";
+import { AskBoardBox } from "~/components/issue/AskBoardBox";
+import { chooseBoardTeam, mergeBoards } from "~/components/issue/issueBoard.logic";
+import {
+  peekedFilters,
+  SprintPeekCarousel,
+  useSprintPeek,
+} from "~/components/issue/SprintPeekCarousel";
 import { IssueRow, type IssueRowTarget } from "~/components/issue/IssueRow";
 import {
   issuePanelReference,
@@ -72,8 +88,21 @@ import {
 } from "~/components/pullRequest/PullRequestListFilters";
 import { m, type MessageResolver, type Unresolved } from "~/i18n/messages";
 import { resolveFilterOptions } from "../pullRequest/pullRequestListOptions";
+import {
+  issueThreadTargetKey,
+  offersIssueThreadRecipe,
+  useIssueThreadRecipe,
+} from "../recipes/useIssueThreadRecipe";
 import { IssueFiltersMenu } from "./IssueListFilterPickers";
-import { issueFilterProjects, issueListTargets, issueProjectKeys } from "./issuesSearch.logic";
+import { IssueListUpdatedAt } from "./IssueListUpdatedAt";
+import {
+  BOARD_DEFAULT_TYPES,
+  boardTypeFilters,
+  clearedIssueFilters,
+  issueFilterProjects,
+  issueListTargets,
+  issueProjectKeys,
+} from "./issuesSearch.logic";
 import { ISSUE_SAVED_VIEWS } from "./issueSavedViews";
 import { SavedViewsMenu } from "~/components/SavedViewsMenu";
 import { PullRequestCompactFilterMenu } from "../pullRequest/PullRequestCompactFilterMenu";
@@ -84,6 +113,7 @@ import { WorkspacePageContainer } from "~/components/WorkspacePageContainer";
 import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
 import { PanelLayoutControls } from "~/components/chat/PanelLayoutControls";
 import { Button } from "~/components/ui/button";
+import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import {
   Empty,
   EmptyContent,
@@ -96,7 +126,9 @@ import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "~/c
 import { SidebarInset } from "~/components/ui/sidebar";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
-import { useLiveRefresh } from "~/hooks/useLiveRefresh";
+import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { useMediaQuery } from "~/hooks/useMediaQuery";
+import { cn } from "~/lib/utils";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
 import { isRightPanelShortcutBlockedByContextMenu } from "~/shortcuts/rightPanelShortcuts";
 import { isTerminalFocused } from "~/lib/terminalFocus";
@@ -113,9 +145,18 @@ import {
 } from "~/rightPanelStore";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { useProjects } from "~/state/entities";
+import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
+import { useStableCallback } from "~/hooks/useStableCallback";
+import { useProjects, useQuietThreadShells } from "~/state/entities";
 import { useEnvironments, useIssuesSupported } from "~/state/environments";
-import { issueEnvironment, useIssueList } from "~/state/issues";
+import {
+  type IssueChildrenScopeTarget,
+  type IssueBoardScope,
+  issueEnvironment,
+  useIssueBoards,
+  useIssueChildrenForScopes,
+  useIssueList,
+} from "~/state/issues";
 import { useDebouncedValue } from "~/state/queries";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "~/components/chat/composerFocusRedirect";
@@ -153,6 +194,10 @@ const SORT_OPTIONS = [
 ] as const satisfies ReadonlyArray<Unresolved<PullRequestFilterOption<IssueListSort>>>;
 
 const PAGE_SIZE = 50;
+const IssueLayout = Schema.Literals(["list", "board", "people"]);
+const BoardTeam = Schema.NullOr(Schema.String.check(Schema.isMaxLength(256)));
+const BoardGrouped = Schema.Boolean;
+const BoardSortChoice = Schema.Literals(["priority", "created", "changed"]);
 const EMPTY_SET: ReadonlySet<string> = new Set();
 const EMPTY_RECORD = {} as const;
 const EMPTY_MAP = new Map<string, string>();
@@ -217,6 +262,25 @@ export function IssuesPage() {
   const projects = useProjects();
   const issuesSupported = useIssuesSupported();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const [layoutChoice, setLayoutChoice] = useLocalStorage("t3.issues.layout", "list", IssueLayout);
+  const [boardTeam, setBoardTeam] = useLocalStorage("t3.issues.boardTeam", null, BoardTeam);
+  // The board's rows and its order within a column, remembered beside the layout.
+  const [boardGrouped, setBoardGrouped] = useLocalStorage(
+    "t3.issues.boardGrouped",
+    true,
+    BoardGrouped,
+  );
+  const [boardSort, setBoardSort] = useLocalStorage(
+    "t3.issues.boardSort",
+    "priority",
+    BoardSortChoice,
+  );
+  const [boardTasks, setBoardTasks] = useLocalStorage("t3.issues.boardTasks", true, BoardGrouped);
+  const [boardTests, setBoardTests] = useLocalStorage("t3.issues.boardTests", true, BoardGrouped);
+  // A phone-width window has no room for columns, so the board falls back to the list there.
+  const narrow = useMediaQuery("max-md");
+  // The people view reads the same sprint as the board, so it takes the board's listing too.
+  const boardLayout = layoutChoice !== "list" && !narrow;
 
   const capableEnvironments = environments.filter(
     (environment) => environment.serverConfig?.environment.capabilities.issues === true,
@@ -231,6 +295,15 @@ export function IssuesPage() {
   const hiddenProjects = issueProjectKeys(search.hideProjects);
 
   const debouncedQuery = useDebouncedValue(search.q ?? "", 300);
+  // The board may peek at another sprint than the current-sprint filter names, or, without that
+  // filter, at one of the board team's sprints.
+  const sprintPeek = useSprintPeek(
+    search.azureDevOps?.currentIterationTeam?.id,
+    search.azureDevOps?.iterationPath,
+  );
+  const azureDevOps = boardLayout
+    ? peekedFilters(boardTypeFilters(search.azureDevOps), sprintPeek)
+    : search.azureDevOps;
   const listInput: IssueListInput = {
     state: search.status,
     involvement: search.who,
@@ -239,6 +312,11 @@ export function IssuesPage() {
     ...(debouncedQuery ? { query: debouncedQuery } : {}),
     ...(search.label?.length ? { labels: search.label } : {}),
     ...(search.assignee ? { assignee: search.assignee } : {}),
+    ...(azureDevOps ? { azureDevOps } : {}),
+    // The board alone counts Resolved work as open, so "Ready for Testing" has its cards.
+    ...(boardLayout && search.status === "open"
+      ? { azureDevOps: { ...azureDevOps, openIncludesResolved: true } }
+      : {}),
     ...(search.order ? { sort: search.order } : {}),
   };
   const everyProjectHidden =
@@ -252,14 +330,8 @@ export function IssuesPage() {
         search.hideProjects,
         listInput,
       );
+  // Opening, focusing and the working-hours poll re-read only stale answers: see `adoFreshness`.
   const list = useIssueList(targets);
-  // Refreshing a list still loading would cancel it and start over, losing the scopes already read.
-  useLiveRefresh(
-    () => {
-      if (!list.isPending) list.reload();
-    },
-    { key: JSON.stringify(targets) },
-  );
 
   const [pagesAtom] = useState(() =>
     Atom.make<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map()),
@@ -354,6 +426,105 @@ export function IssuesPage() {
         )
       : held;
   const groups = groupIssues(shown, debouncedQuery, projects, search.order ?? "updated");
+  // Only Azure DevOps has sub-tasks; every other tracker's rows are asked nothing. Parents come
+  // from the held rows in the server's order, before the search box and the sort, so typing or
+  // re-sorting never moves a key into another batch and re-asks every batch.
+  const childTargets = new Map<
+    string,
+    { scope: IssueChildrenScopeTarget["scope"]; parentKeys: string[] }
+  >();
+  for (const [environmentId, page] of shown) {
+    for (const entry of page.entries) {
+      if (entry.tracker !== "azure-devops") continue;
+      const scopeKey = issueChildrenKey(environmentId, entry, "");
+      const target = childTargets.get(scopeKey);
+      if (target) target.parentKeys.push(entry.key);
+      else
+        childTargets.set(scopeKey, {
+          scope: {
+            environmentId,
+            projectId: entry.projectId,
+            tracker: entry.tracker,
+            host: entry.host,
+            scope: entry.scope,
+          },
+          parentKeys: [entry.key],
+        });
+    }
+  }
+  const { byParent: childrenByParent, failed: childrenFailed } = useIssueChildrenForScopes([
+    ...childTargets.values(),
+  ]);
+  // The board reads each Azure DevOps scope's columns, and only while it is shown.
+  const boardScopes = new Map<string, IssueBoardScope>();
+  if (boardLayout) {
+    for (const [environmentId, page] of shown) {
+      for (const entry of page.entries) {
+        if (entry.tracker !== "azure-devops") continue;
+        const key = JSON.stringify([environmentId, entry.host, entry.scope.toLowerCase()]);
+        if (!boardScopes.has(key) && boardScopes.size < 4) {
+          boardScopes.set(key, {
+            environmentId,
+            projectId: entry.projectId,
+            tracker: entry.tracker,
+            host: entry.host,
+            scope: entry.scope,
+          });
+        }
+      }
+    }
+  }
+  const boardReads = useIssueBoards([...boardScopes.values()]);
+  const boardRows = groups.flatMap((group) => group.rows);
+  // The team the board is laid out for, as IssuesBoard picks it, so its sprints are the ones
+  // peeked at without the current-sprint filter.
+  const boardTeamName = boardLayout
+    ? (chooseBoardTeam(
+        mergeBoards(boardReads.boards),
+        boardRows,
+        [boardTeam],
+        [search.azureDevOps?.currentIterationTeam?.name],
+        search.azureDevOps?.areaPath ?? [],
+      ) ?? boardTeam)
+    : null;
+  // A task listed under its story in the list is not also listed on its own.
+  const nestedKeys = nestedTaskKeys(childrenByParent);
+  const boardCardRows = boardRows.filter(
+    (row) => !nestedKeys.has(issueChildrenKey(row.environmentId, row, row.key)),
+  );
+  const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(new Set());
+  const expandedKeyOf = (entry: IssueRowTarget) =>
+    `${entry.environmentId}\u0000${issueEntryKey(entry)}`;
+  // Takes the row, so every row shares this one function and IssueRow's memo holds.
+  const issueThreadRecipe = useIssueThreadRecipe();
+  const startIssueThread = useStableCallback((entry: EnvironmentIssueEntry) => {
+    void issueThreadRecipe.start({
+      environmentId: entry.environmentId,
+      reference: {
+        projectId: entry.projectId,
+        tracker: entry.tracker,
+        host: entry.host,
+        scope: entry.scope,
+        key: entry.key,
+      },
+    });
+  });
+  const agentThreads = useQuietThreadShells();
+  const workOnEntry = useStableCallback((entry: EnvironmentIssueEntry) => {
+    const { environmentId, projectId, tracker, host, scope, key } = entry;
+    void issueThreadRecipe.workOn({
+      environmentId,
+      host,
+      reference: { projectId, tracker, host, scope, key },
+    });
+  });
+  const toggleExpanded = (entry: IssueRowTarget) =>
+    setExpandedKeys((current) => {
+      const next = new Set(current);
+      const key = expandedKeyOf(entry);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
   const filterScopes = issueFilterScopes(
     shown,
     projects.filter((project) => !hiddenProjects.has(pullRequestProjectKey(project))),
@@ -375,6 +546,7 @@ export function IssuesPage() {
       q: merged.q || undefined,
       ...(merged.label?.length ? { label: merged.label } : {}),
       ...(merged.assignee ? { assignee: merged.assignee } : {}),
+      ...(merged.azureDevOps ? { azureDevOps: merged.azureDevOps } : {}),
       ...(merged.order ? { order: merged.order } : {}),
       ...(merged.selectedEnvironmentId
         ? { selectedEnvironmentId: merged.selectedEnvironmentId }
@@ -438,6 +610,16 @@ export function IssuesPage() {
                   projectId: renderedSurface.projectId as ProjectId,
                 }),
           ) ?? null)
+      : null;
+
+  // The open issue as a row's environment-qualified key, for the selected row or task.
+  const selectedEntryKey =
+    renderedSurface?.kind === "issue"
+      ? `${renderedSurface.environmentId}\u0000${issueEntryKey({
+          ...renderedSurface,
+          host: renderedSurface.host ?? "",
+          projectId: renderedSurface.projectId as ProjectId,
+        })}`
       : null;
 
   const selectSurfaceInUrl = (surface: RightPanelSurface | null) =>
@@ -560,7 +742,17 @@ export function IssuesPage() {
   // Every writable scope the workspace has, for the composer.
 
   const showTracker = groups.length > 1;
+  const boardFiltersCleared = clearedIssueFilters(search);
   const noneAnswered = list.answers.length === 0;
+
+  const isBoardRowSelected = (row: EnvironmentIssueEntry) =>
+    row === panelListEntry ||
+    selectedEntryKey === `${row.environmentId}\u0000${issueEntryKey(row)}`;
+  const loadMoreOnBoard = () => {
+    const group = groups.find((candidate) => candidate.more.length > 0);
+    const environmentId = group?.more[0];
+    if (group && environmentId !== undefined) void loadMore(environmentId, group.tracker.host);
+  };
 
   const listBody: ReactNode = !issuesSupported ? (
     <PullRequestsUnavailableState
@@ -605,6 +797,148 @@ export function IssuesPage() {
         </EmptyDescription>
       </EmptyHeader>
     </Empty>
+  ) : boardLayout ? (
+    <SprintPeekCarousel
+      team={search.azureDevOps?.currentIterationTeam}
+      boardTeam={boardTeamName}
+      iterationPath={search.azureDevOps?.iterationPath}
+      scopes={filterScopes}
+      targets={targets}
+      peek={sprintPeek}
+    >
+      {list.error ? (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning-surface px-3 py-2 text-xs">
+          <span>
+            <T>
+              <Var>{list.error}</Var> Showing the issues that loaded.
+            </T>
+          </span>
+          <Button size="xs" variant="outline" onClick={list.retry}>
+            <T>Retry</T>
+          </Button>
+        </div>
+      ) : null}
+      {groups.flatMap((group) => [
+        ...(group.tracker.configured
+          ? []
+          : [
+              <p
+                key={`${issueTrackerKey(group.tracker)}:unavailable`}
+                className="px-1 text-sm text-muted-foreground"
+              >
+                {group.tracker.host}:{" "}
+                {group.tracker.detail === null
+                  ? gt`This tracker cannot be read right now.`
+                  : issueTrackerDetailText(group.tracker.detail, resolve)}
+              </p>,
+            ]),
+        ...group.errors.map((error) => (
+          <p
+            key={`${error.environmentId}:${error.projectTitle}`}
+            className="px-1 text-xs text-destructive"
+          >
+            {error.projectTitle}: {error.message}
+          </p>
+        )),
+      ])}
+      {layoutChoice === "people" ? (
+        <PeopleView
+          rows={boardRows}
+          boards={boardReads.boards}
+          boardsLoading={boardReads.isLoading}
+          iterationTeamFilter={search.azureDevOps?.currentIterationTeam}
+          status={search.status}
+          isSelected={isBoardRowSelected}
+          onSelect={selectEntry}
+          onIntent={prefetchEntry}
+          moreAvailable={groups.some((group) => group.more.length > 0)}
+          loadingMore={loadingMore !== null}
+          onLoadMore={loadMoreOnBoard}
+          onShowOnBoard={() => setLayoutChoice("board")}
+        />
+      ) : (
+        <HistoryBoard
+          iterationTeamFilter={search.azureDevOps?.currentIterationTeam}
+          scopes={filterScopes}
+          sprintPath={sprintPeek.path}
+          rows={boardCardRows}
+          boards={boardReads.boards}
+          boardsLoading={boardReads.isLoading}
+          boardsFailed={boardReads.failed}
+          team={boardTeam}
+          onTeam={(team) => {
+            setBoardTeam(team);
+            // An Area path naming a team would otherwise win over the pick.
+            const areaPaths = search.azureDevOps?.areaPath;
+            const teamNames = new Set(
+              (mergeBoards(boardReads.boards)?.teams ?? []).map((entry) =>
+                entry.name.toLowerCase(),
+              ),
+            );
+            const kept = areaPaths?.filter(
+              (path) => !teamNames.has(path.split("\\").at(-1)?.trim().toLowerCase() ?? ""),
+            );
+            if (kept && kept.length !== areaPaths?.length) {
+              const { areaPath: _, ...rest } = search.azureDevOps ?? {};
+              updateSearch({
+                azureDevOps: kept.length
+                  ? { ...rest, areaPath: kept }
+                  : Object.keys(rest).length
+                    ? rest
+                    : undefined,
+              });
+            }
+            // A sprint picked for the old team is not one of the new team's.
+            if (search.azureDevOps?.currentIterationTeam === undefined) {
+              sprintPeek.setPath(null, undefined);
+            }
+          }}
+          grouped={boardGrouped}
+          onGrouped={setBoardGrouped}
+          sort={boardSort}
+          onSort={setBoardSort}
+          showTasks={boardTasks}
+          onShowTasks={setBoardTasks}
+          showTests={boardTests}
+          onShowTests={setBoardTests}
+          iterationTeam={search.azureDevOps?.currentIterationTeam?.name ?? null}
+          areaPaths={search.azureDevOps?.areaPath ?? []}
+          isSelected={isBoardRowSelected}
+          onSelect={selectEntry}
+          onIntent={prefetchEntry}
+          progressOf={(row) => {
+            const children = childrenByParent.get(
+              issueChildrenKey(row.environmentId, row, row.key),
+            );
+            return children === undefined ? null : doneCount(children);
+          }}
+          tasksOf={(row) => childrenByParent.get(issueChildrenKey(row.environmentId, row, row.key))}
+          isTaskSelected={(row, task) =>
+            selectedEntryKey === expandedKeyOf({ ...row, key: task.key })
+          }
+          onOpenTask={(row, task) => selectEntry({ ...row, key: task.key, url: task.url })}
+          status={search.status}
+          agentBadgeOf={agentBadgeIndex(agentThreads)}
+          onWorkOn={workOnEntry}
+          toolbarEnd={
+            <AskBoardBox
+              rows={groups.flatMap((group) => group.rows)}
+              iteration={
+                search.azureDevOps?.iterationPath ??
+                search.azureDevOps?.currentIterationTeam?.currentIteration?.name ??
+                null
+              }
+            />
+          }
+          onClearFilters={
+            boardFiltersCleared === null ? undefined : () => updateSearch(boardFiltersCleared)
+          }
+          moreAvailable={groups.some((group) => group.more.length > 0)}
+          loadingMore={loadingMore !== null}
+          onLoadMore={loadMoreOnBoard}
+        />
+      )}
+    </SprintPeekCarousel>
   ) : (
     <div className="flex flex-col gap-6">
       {list.error ? (
@@ -618,6 +952,11 @@ export function IssuesPage() {
             <T>Retry</T>
           </Button>
         </div>
+      ) : null}
+      {childrenFailed ? (
+        <p className="px-3 text-xs text-muted-foreground" role="status">
+          <T>Tasks couldn't be loaded for some stories, so they show no task count.</T>
+        </p>
       ) : null}
       {groups.map((group) => {
         const presentation = issueTrackerPresentation(group.tracker.tracker);
@@ -666,19 +1005,65 @@ export function IssuesPage() {
               </p>
             ) : null}
             {group.rows.map((row) => {
+              const key = issueEntryKey(row);
+              const childrenKey = issueChildrenKey(row.environmentId, row, row.key);
+              if (nestedKeys.has(childrenKey)) return null;
+              const childTasks = childrenByParent.get(childrenKey);
+              const expanded = childTasks !== undefined && expandedKeys.has(expandedKeyOf(row));
+              const selected =
+                row === panelListEntry || selectedEntryKey === `${row.environmentId}\u0000${key}`;
               return (
-                <IssueRow
-                  key={`${row.environmentId}:${issueEntryKey(row)}`}
-                  entry={row}
-                  selected={row === panelListEntry}
-                  showScope={showScope}
-                  showTracker={showTracker}
-                  {...(capableEnvironments.length > 1 && environmentLabels.has(row.environmentId)
-                    ? { environmentLabel: environmentLabels.get(row.environmentId) }
-                    : {})}
-                  onSelect={selectEntry}
-                  onIntent={prefetchEntry}
-                />
+                <Fragment key={`${row.environmentId}:${key}`}>
+                  <IssueRow
+                    entry={row}
+                    selected={selected}
+                    showScope={showScope}
+                    showTracker={showTracker}
+                    {...(capableEnvironments.length > 1 && environmentLabels.has(row.environmentId)
+                      ? { environmentLabel: environmentLabels.get(row.environmentId) }
+                      : {})}
+                    childTasks={childTasks}
+                    expanded={expanded}
+                    onToggleExpand={toggleExpanded}
+                    onOpenInPanel={selectEntry}
+                    onSelect={selectEntry}
+                    onIntent={prefetchEntry}
+                    {...(offersIssueThreadRecipe(row.tracker)
+                      ? {
+                          onStartThread: startIssueThread,
+                          startingThread:
+                            issueThreadRecipe.busyKey ===
+                            issueThreadTargetKey({
+                              environmentId: row.environmentId,
+                              reference: row,
+                            }),
+                        }
+                      : {})}
+                  />
+                  {expanded ? (
+                    <div className="pl-8">
+                      <IssueChildTasks
+                        children={childTasks}
+                        context={{
+                          environmentId: row.environmentId,
+                          cwd:
+                            projects.find(
+                              (project) =>
+                                project.environmentId === row.environmentId &&
+                                project.id === row.projectId,
+                            )?.workspaceRoot ?? "",
+                        }}
+                        isSelected={(taskKey) =>
+                          selectedEntryKey === expandedKeyOf({ ...row, key: taskKey })
+                        }
+                        onOpen={(taskKey) => {
+                          const task = childTasks.tasks.find((item) => item.key === taskKey);
+                          if (task) selectEntry({ ...row, key: task.key, url: task.url });
+                        }}
+                      />
+                    </div>
+                  ) : null}
+                </Fragment>
               );
             })}
             {group.more.map((environmentId) => {
@@ -758,7 +1143,10 @@ export function IssuesPage() {
           </WorkspacePageHeader>
 
           <div className="topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
-            <WorkspacePageContainer width="expanded" className="min-h-full gap-4">
+            <WorkspacePageContainer
+              width="expanded"
+              className={cn("min-h-full gap-4", boardLayout && "max-w-none")}
+            >
               <div className="flex flex-wrap items-center gap-2">
                 <div className="min-w-0 basis-full @lg/issue-list:min-w-48 @lg/issue-list:basis-0 @lg/issue-list:flex-1">
                   <PullRequestSearchInput
@@ -773,17 +1161,19 @@ export function IssuesPage() {
                     onSubmit={(q) => updateSearch({ q: q || undefined })}
                   />
                 </div>
-                <PullRequestCompactFilterMenu
-                  label={gt`Sort issues`}
-                  triggerIcon={<ArrowDownUpIcon aria-hidden className="size-4" />}
-                  triggerLabel={gt({ context: "verb, button that sorts a list" })`Sort`}
-                  outlined
-                  value={search.order ?? "updated"}
-                  options={resolveFilterOptions(SORT_OPTIONS, resolve)}
-                  onChange={(order) =>
-                    updateSearch({ order: order === "created" ? "created" : undefined })
-                  }
-                />
+                {boardLayout ? null : (
+                  <PullRequestCompactFilterMenu
+                    label={gt`Sort issues`}
+                    triggerIcon={<ArrowDownUpIcon aria-hidden className="size-4" />}
+                    triggerLabel={gt({ context: "verb, button that sorts a list" })`Sort`}
+                    outlined
+                    value={search.order ?? "updated"}
+                    options={resolveFilterOptions(SORT_OPTIONS, resolve)}
+                    onChange={(order) =>
+                      updateSearch({ order: order === "created" ? "created" : undefined })
+                    }
+                  />
+                )}
                 <IssueFiltersMenu
                   state={search.status}
                   stateOptions={resolveFilterOptions(STATE_TABS, resolve)}
@@ -796,6 +1186,10 @@ export function IssuesPage() {
                   onLabels={(label) => updateSearch({ label })}
                   assignee={search.assignee}
                   onAssignee={(assignee) => updateSearch({ assignee })}
+                  boardAssignee={boardLayout}
+                  azureDevOps={search.azureDevOps}
+                  onAzureDevOps={(azureDevOps) => updateSearch({ azureDevOps })}
+                  defaultTypes={boardLayout ? BOARD_DEFAULT_TYPES : undefined}
                   projects={filterProjects}
                   hiddenProjects={hiddenProjects}
                   onHiddenProjects={(hideProjects) => updateSearch({ hideProjects })}
@@ -813,6 +1207,7 @@ export function IssuesPage() {
                       q: view.q,
                       label: view.label,
                       assignee: view.assignee,
+                      azureDevOps: view.azureDevOps,
                       order: view.order,
                     })
                   }
@@ -822,9 +1217,39 @@ export function IssuesPage() {
                     label={gt`Filter by tracker`}
                     value={search.host ?? ""}
                     options={hostOptions}
-                    onChange={(host) => updateSearch({ host: host || undefined })}
+                    onChange={(host) =>
+                      updateSearch({ host: host || undefined, azureDevOps: undefined })
+                    }
                   />
                 ) : null}
+                <ToggleGroup
+                  aria-label={gt`Issues layout`}
+                  value={[boardLayout ? layoutChoice : "list"]}
+                  onValueChange={(next) => {
+                    const picked = next[0];
+                    if (picked === "list" || picked === "board" || picked === "people")
+                      setLayoutChoice(picked);
+                  }}
+                >
+                  <Toggle value="list" aria-label={gt`List`}>
+                    <ListIcon aria-hidden className="size-4" />
+                  </Toggle>
+                  <Toggle
+                    value="board"
+                    disabled={narrow}
+                    aria-label={narrow ? gt`Kanban (needs a wider window)` : gt`Kanban`}
+                  >
+                    <KanbanIcon aria-hidden className="size-4" />
+                  </Toggle>
+                  <Toggle
+                    value="people"
+                    disabled={narrow}
+                    aria-label={narrow ? gt`People (needs a wider window)` : gt`People`}
+                  >
+                    <UsersRoundIcon aria-hidden className="size-4" />
+                  </Toggle>
+                </ToggleGroup>
+                <IssueListUpdatedAt fetchedAt={list.fetchedAt} />
                 <Button
                   size="icon"
                   variant="outline"

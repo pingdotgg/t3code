@@ -10,8 +10,10 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type {
   IssueActor,
+  IssueAttachment,
   IssueComment,
   IssueEvent,
+  IssueEventChange,
   IssueLabel,
   IssueReaction,
   IssueReactionContent,
@@ -20,17 +22,17 @@ import type {
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import type { TrackerIssueSummary } from "@t3tools/source-control-core/server/IssueTracker";
 
-/** Lowercased names of the states a project treats as finished, read by `closedStateNames`. */
-export type ClosedStates = ReadonlySet<string>;
+/**
+ * Lowercased names of the states a project treats as finished, read by `closedStateNames`;
+ * `resolved` names those among them in the Resolved category, which the board shows as open.
+ */
+export type ClosedStates = ReadonlySet<string> & { readonly resolved?: ReadonlySet<string> };
 
 /** The finished states of Azure's stock processes, for a project whose types report none. */
-const STOCK_CLOSED_STATES: ClosedStates = new Set([
-  "closed",
-  "done",
-  "removed",
-  "resolved",
-  "completed",
-]);
+const STOCK_CLOSED_STATES: ClosedStates = Object.assign(
+  new Set(["closed", "done", "removed", "resolved", "completed"]),
+  { resolved: new Set(["resolved"]) },
+);
 
 const FINISHED_CATEGORIES: ReadonlySet<string> = new Set(["Resolved", "Completed", "Removed"]);
 
@@ -61,7 +63,13 @@ export function closedStateNames(types: WorkItemTypes): ClosedStates {
       FINISHED_CATEGORIES.has(state.category) ? [state.name.toLowerCase()] : [],
     ),
   );
-  return names.length === 0 ? STOCK_CLOSED_STATES : new Set(names);
+  if (names.length === 0) return STOCK_CLOSED_STATES;
+  const resolved = types.flatMap((type) =>
+    (type.states ?? []).flatMap((state) =>
+      state.category === "Resolved" ? [state.name.toLowerCase()] : [],
+    ),
+  );
+  return Object.assign(new Set(names), { resolved: new Set(resolved) });
 }
 
 const Identity = Schema.Struct({
@@ -82,14 +90,33 @@ const Fields = Schema.Struct({
   "Microsoft.VSTS.Common.ClosedDate": Schema.optional(Schema.NullOr(Schema.String)),
   "System.Description": Schema.optional(Schema.NullOr(Schema.String)),
   "Microsoft.VSTS.TCM.ReproSteps": Schema.optional(Schema.NullOr(Schema.String)),
+  "Microsoft.VSTS.Common.AcceptanceCriteria": Schema.optional(Schema.NullOr(Schema.String)),
   "System.Tags": Schema.optional(Schema.NullOr(Schema.String)),
   "System.TeamProject": Schema.optional(Schema.NullOr(Schema.String)),
   "System.WorkItemType": Schema.optional(Schema.NullOr(Schema.String)),
+  // Read loosely: a process can redefine them, and one odd value must not drop the row.
+  "System.BoardColumn": Schema.optional(Schema.Unknown),
+  "System.AreaPath": Schema.optional(Schema.Unknown),
+  "System.Parent": Schema.optional(Schema.Unknown),
+  "System.IterationPath": Schema.optional(Schema.Unknown),
+  "Microsoft.VSTS.Common.Priority": Schema.optional(Schema.Unknown),
   "System.CreatedBy": Schema.optional(IdentityValue),
+  "System.ChangedBy": Schema.optional(IdentityValue),
   "System.AssignedTo": Schema.optional(IdentityValue),
 });
 
-const Relation = Schema.Struct({ rel: Schema.String, url: Schema.String });
+const Relation = Schema.Struct({
+  rel: Schema.String,
+  url: Schema.String,
+  attributes: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        name: Schema.optional(Schema.Unknown),
+        resourceSize: Schema.optional(Schema.Unknown),
+      }),
+    ),
+  ),
+});
 
 const WorkItem = Schema.Struct({
   id: Schema.Int,
@@ -167,13 +194,21 @@ export type BodyField = "System.Description" | "Microsoft.VSTS.TCM.ReproSteps";
 export interface AzureDevOpsWorkItem extends TrackerIssueSummary {
   readonly body: string;
   readonly bodyField: BodyField;
+  /** Only a type whose process has the field, and only when it holds text. */
+  readonly acceptanceCriteria?: string;
   readonly project: string | null;
-  readonly workItemType: string | null;
   readonly relations: ReadonlyArray<typeof Relation.Type>;
+  /** Who made the latest revision, where the read carried `System.ChangedBy`. */
+  readonly updatedBy?: IssueActor;
 }
 
 /** A Bug has Repro Steps where other types have a Description, and in Agile and CMMI no Description. */
-function bodyFieldOf(fields: typeof Fields.Type): BodyField {
+export function bodyFieldOf(
+  fields: Pick<
+    typeof Fields.Type,
+    "System.WorkItemType" | "System.Description" | "Microsoft.VSTS.TCM.ReproSteps"
+  >,
+): BodyField {
   const bug = trimmed(fields["System.WorkItemType"])?.toLowerCase() === "bug";
   return trimmed(fields["System.Description"]) === null &&
     (bug || trimmed(fields["Microsoft.VSTS.TCM.ReproSteps"]) !== null)
@@ -193,7 +228,20 @@ function toWorkItem(raw: typeof WorkItem.Type, closed: ClosedStates): AzureDevOp
     return null;
   }
   const assignee = toActor(fields["System.AssignedTo"]);
+  const updatedBy = toActor(fields["System.ChangedBy"]);
   const bodyField = bodyFieldOf(fields);
+  const acceptanceCriteria = trimmed(fields["Microsoft.VSTS.Common.AcceptanceCriteria"]);
+  const workItemType = trimmed(fields["System.WorkItemType"]);
+  const priority = wholeNumber(fields["Microsoft.VSTS.Common.Priority"], 1_000);
+  const parent = wholeNumber(fields["System.Parent"], 2_147_483_647);
+  const boardColumn =
+    typeof fields["System.BoardColumn"] === "string" ? trimmed(fields["System.BoardColumn"]) : null;
+  const areaPath =
+    typeof fields["System.AreaPath"] === "string" ? trimmed(fields["System.AreaPath"]) : null;
+  const iteration =
+    typeof fields["System.IterationPath"] === "string"
+      ? trimmed(fields["System.IterationPath"].split("\\").at(-1))
+      : null;
   return {
     key: String(raw.id),
     displayKey: `#${raw.id}`,
@@ -209,10 +257,24 @@ function toWorkItem(raw: typeof WorkItem.Type, closed: ClosedStates): AzureDevOp
     commentCount: Math.max(0, fields["System.CommentCount"] ?? 0),
     body: fields[bodyField] ?? "",
     bodyField,
+    ...(acceptanceCriteria === null ? {} : { acceptanceCriteria }),
     project,
-    workItemType: trimmed(fields["System.WorkItemType"]),
+    ...(workItemType === null ? {} : { workItemType }),
+    ...(priority === null ? {} : { priority }),
+    ...(parent === null || parent === 0 ? {} : { parentKey: String(parent) }),
+    ...(boardColumn === null ? {} : { boardColumn }),
+    ...(iteration === null ? {} : { iteration }),
+    ...(areaPath === null ? {} : { areaPath }),
     relations: raw.relations ?? [],
+    ...(updatedBy === null ? {} : { updatedBy }),
   };
+}
+
+/** A non-negative whole number no larger than `max`, or null for anything else. */
+function wholeNumber(value: unknown, max: number): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= max
+    ? value
+    : null;
 }
 
 /**
@@ -345,12 +407,114 @@ const FieldChange = Schema.Struct({
   newValue: Schema.optional(Schema.Unknown),
 });
 
+const RelationChanges = Schema.optional(Schema.NullOr(Schema.Array(Schema.Unknown)));
+
 const Update = Schema.Struct({
   id: Schema.Int,
   revisedDate: Schema.String,
   revisedBy: Schema.optional(Schema.NullOr(Identity)),
   fields: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, FieldChange))),
+  relations: Schema.optional(
+    Schema.NullOr(Schema.Struct({ added: RelationChanges, removed: RelationChanges })),
+  ),
 });
+const decodeRelationEntry = Schema.decodeUnknownExit(Relation);
+
+/** The last segment of an area or iteration path: `Vantage\Sprint 9` reads `Sprint 9`. */
+function pathLeaf(value: string): string {
+  return value.split("\\").at(-1) ?? value;
+}
+
+/**
+ * The fields an `edited` event reports, in the order it lists them, with how each value reads.
+ * Everything else a revision touches is bookkeeping (`System.Rev`, `Watermark`, `StackRank`, a
+ * board's `WEF_…` copies of its column) or is reported elsewhere: state, title, tags and assignee
+ * by their own events, and the parent by its link.
+ */
+const EDITED_FIELDS: ReadonlyArray<
+  readonly [field: string, label: string, read: "text" | "path" | "body"]
+> = [
+  ["System.Reason", "Reason", "text"],
+  ["System.BoardColumn", "Board column", "text"],
+  ["System.IterationPath", "Iteration", "path"],
+  ["System.AreaPath", "Area", "path"],
+  ["Microsoft.VSTS.Common.Priority", "Priority", "text"],
+  ["Microsoft.VSTS.Common.Severity", "Severity", "text"],
+  ["Microsoft.VSTS.Scheduling.StoryPoints", "Story Points", "text"],
+  ["Microsoft.VSTS.Scheduling.Effort", "Effort", "text"],
+  ["Microsoft.VSTS.Scheduling.OriginalEstimate", "Original estimate", "text"],
+  ["Microsoft.VSTS.Scheduling.RemainingWork", "Remaining work", "text"],
+  ["Microsoft.VSTS.Scheduling.CompletedWork", "Completed work", "text"],
+  ["System.Description", "Description", "body"],
+  ["Microsoft.VSTS.Common.AcceptanceCriteria", "Acceptance Criteria", "body"],
+  ["Microsoft.VSTS.TCM.ReproSteps", "Repro Steps", "body"],
+];
+
+function fieldText(value: unknown, read: "text" | "path" | "body"): string | undefined {
+  const text =
+    typeof value === "string"
+      ? trimmed(read === "path" ? pathLeaf(value) : value)
+      : typeof value === "number" && Number.isFinite(value)
+        ? String(value)
+        : null;
+  return text ?? undefined;
+}
+
+/** The field changes of one revision worth a reader's time, each with the ends it has. */
+function fieldChanges(
+  fields: Readonly<Record<string, typeof FieldChange.Type>>,
+): ReadonlyArray<IssueEventChange> {
+  return EDITED_FIELDS.flatMap(([name, field, read]) => {
+    const change = fields[name];
+    if (change === undefined) return [];
+    const previous = fieldText(change.oldValue, read);
+    const value = fieldText(change.newValue, read);
+    if (previous === value) return [];
+    // Rich text has no before-and-after that fits a line, only that it was edited.
+    if (read === "body") return [{ field }];
+    return [
+      {
+        field,
+        ...(previous === undefined ? {} : { previous }),
+        ...(value === undefined ? {} : { value }),
+      },
+    ];
+  });
+}
+
+/** What a link points at as people write it: `#123` for a work item, `!45` for a pull request. */
+function relationTarget(relation: typeof Relation.Type): string | null {
+  const pullRequest = pullRequestNumberOf(relation);
+  if (pullRequest !== null) return `!${pullRequest}`;
+  if (relation.rel === "AttachedFile") {
+    return typeof relation.attributes?.name === "string" ? trimmed(relation.attributes.name) : null;
+  }
+  const workItem = /\/workItems\/([1-9]\d{0,9})$/i.exec(relation.url);
+  return workItem === null ? null : `#${workItem[1]}`;
+}
+
+function relationLabel(relation: typeof Relation.Type): string {
+  if (pullRequestNumberOf(relation) !== null) return "Pull request";
+  if (relation.rel === "AttachedFile") return "Attachment";
+  const name = relation.attributes?.name;
+  return (typeof name === "string" ? trimmed(name) : null) ?? "Link";
+}
+
+/** The links one revision added and removed, those that point somewhere a reader can name. */
+function linkChanges(
+  relations: (typeof Update.Type)["relations"],
+): ReadonlyArray<IssueEventChange> {
+  const read = (entries: ReadonlyArray<unknown> | null | undefined, end: "value" | "previous") =>
+    (entries ?? []).flatMap((entry): IssueEventChange[] => {
+      const relation = decodeRelationEntry(entry);
+      if (Exit.isFailure(relation)) return [];
+      const target = relationTarget(relation.value);
+      return target === null
+        ? []
+        : [{ field: relationLabel(relation.value), [end]: target, link: true }];
+    });
+  return [...read(relations?.added, "value"), ...read(relations?.removed, "previous")];
+}
 
 const decodeUpdatesPage = decodeJsonResult(
   Schema.Struct({ value: Schema.optional(Schema.NullOr(Schema.Array(Schema.Unknown))) }),
@@ -358,7 +522,7 @@ const decodeUpdatesPage = decodeJsonResult(
 const decodeUpdateEntry = Schema.decodeUnknownExit(Update);
 const decodeIdentityValue = Schema.decodeUnknownExit(IdentityValue);
 
-function identityLogin(value: unknown): string | null {
+export function identityLogin(value: unknown): string | null {
   const decoded = decodeIdentityValue(value);
   return Exit.isSuccess(decoded) ? (toActor(decoded.value)?.login ?? null) : null;
 }
@@ -366,7 +530,8 @@ function identityLogin(value: unknown): string | null {
 /**
  * The timeline, read out of each revision's field changes, with how many updates the page held.
  * `revisedDate` is when a revision was superseded, `9999-01-01` on the newest, so an event is
- * dated by the revision's changed date where Azure states one.
+ * dated by the revision's changed date where Azure states one. An update that only adds or
+ * removes a link carries no fields, and its `revisedDate` is when that happened.
  */
 export function decodeUpdatesJson(
   raw: string,
@@ -379,20 +544,41 @@ export function decodeUpdatesJson(
     count: (page.value ?? []).length,
     events: (page.value ?? []).flatMap((entry) => {
       const update = decodeUpdateEntry(entry);
-      if (Exit.isFailure(update) || update.value.id === 1) return [];
+      if (Exit.isFailure(update)) return [];
       const { id, revisedBy, revisedDate } = update.value;
       const fields = update.value.fields ?? {};
       const changedDate = fields["System.ChangedDate"]?.newValue;
-      const createdAt = typeof changedDate === "string" ? changedDate : revisedDate;
+      let actor = toActor(revisedBy);
+      let at = typeof changedDate === "string" ? changedDate : revisedDate;
       const events: IssueEvent[] = [];
-      const add = (kind: IssueEvent["kind"], detail: string | null) =>
+      const add = (
+        kind: IssueEvent["kind"],
+        detail: string | null,
+        more: Pick<IssueEvent, "previous" | "changes"> = {},
+      ) =>
         events.push({
           id: `update-${id}-${events.length}`,
           kind,
-          actor: toActor(revisedBy),
-          createdAt,
+          actor,
+          createdAt: at,
           detail,
+          ...more,
         });
+      const addEdited = (changes: ReadonlyArray<IssueEventChange>) => {
+        if (changes.length > 0) add("edited", null, { changes });
+      };
+      if (id === 1) {
+        // The first revision sets every field at once; it reads as the item being created, by
+        // whoever created it, with the state it started in and the links it was made with.
+        const createdDate = fields["System.CreatedDate"]?.newValue;
+        if (typeof createdDate === "string") at = createdDate;
+        const creator = decodeIdentityValue(fields["System.CreatedBy"]?.newValue);
+        actor = (Exit.isSuccess(creator) ? toActor(creator.value) : null) ?? actor;
+        const state = fields["System.State"]?.newValue;
+        add("created", typeof state === "string" ? trimmed(state) : null);
+        addEdited(linkChanges(update.value.relations));
+        return events;
+      }
       const state = fields["System.State"];
       if (typeof state?.oldValue === "string" && typeof state.newValue === "string") {
         const was = toIssueState(state.oldValue, closed);
@@ -404,6 +590,7 @@ export function decodeUpdatesJson(
               ? "closed"
               : "reopened",
           now.name,
+          { previous: was.name },
         );
       }
       const title = fields["System.Title"];
@@ -428,6 +615,7 @@ export function decodeUpdatesJson(
           if (after !== null) add("assigned", after);
         }
       }
+      addEdited([...fieldChanges(fields), ...linkChanges(update.value.relations)]);
       return events;
     }),
   }));
@@ -440,4 +628,50 @@ export function pullRequestNumberOf(relation: typeof Relation.Type): number | nu
   if (match === null) return null;
   const number = decodeURIComponent(match[1]!).split("/").at(-1) ?? "";
   return /^[1-9]\d{0,9}$/.test(number) ? Number(number) : null;
+}
+
+/**
+ * The files attached to a work item, linked by the spelling its inline images use, so a picture
+ * among them renders through the same server read.
+ */
+export function attachmentsOf(
+  relations: ReadonlyArray<typeof Relation.Type>,
+): ReadonlyArray<IssueAttachment> {
+  return relations.flatMap((relation) => {
+    if (relation.rel !== "AttachedFile") return [];
+    const url = URL.parse(relation.url);
+    const name = trimmed(
+      typeof relation.attributes?.name === "string" ? relation.attributes.name : null,
+    );
+    if (url === null || url.protocol !== "https:" || name === null) return [];
+    url.search = "";
+    url.searchParams.set("fileName", name);
+    const size = wholeNumber(relation.attributes?.resourceSize, Number.MAX_SAFE_INTEGER);
+    return [{ name, url: url.href, ...(size === null ? {} : { size }) }];
+  });
+}
+
+/** The id of the work item a relation list names as this one's parent, if any. */
+export function parentIdOf(relations: ReadonlyArray<typeof Relation.Type>): number | null {
+  for (const relation of relations) {
+    if (relation.rel !== "System.LinkTypes.Hierarchy-Reverse") continue;
+    const match = /\/workItems\/([1-9]\d{0,9})$/i.exec(relation.url);
+    if (match !== null) return Number(match[1]);
+  }
+  return null;
+}
+
+/**
+ * A work item's text cut to `limit` characters, so a page of children stays small. A cut that
+ * lands inside a tag goes back to before the tag, so no half-written element reaches the page.
+ */
+export function truncatedText(
+  text: string,
+  limit: number,
+): { readonly text: string; readonly truncated: boolean } {
+  if (text.length <= limit) return { text, truncated: false };
+  let cut = text.slice(0, limit);
+  const open = cut.lastIndexOf("<");
+  if (open > cut.lastIndexOf(">")) cut = cut.slice(0, open);
+  return { text: `${cut.trimEnd()}…`, truncated: true };
 }

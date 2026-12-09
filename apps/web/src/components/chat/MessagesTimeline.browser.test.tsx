@@ -1798,6 +1798,97 @@ describe("compact reasoning math", () => {
   });
 });
 
+it("joins the compact hook's note to its divider, collapsed and calm, and keeps a blocking hook's warning", async () => {
+  setup();
+  const fixture = makeStreamingTimelineFixture();
+  const assistant = fixture.visibleTurnItems[5]!;
+  if (assistant.item.type !== "assistant_message") throw new Error("Expected assistant fixture");
+  const hookText = "Alone: research, brief, code + tests.\nI stop at: choices above 'project'.";
+  const notice = (id: string, ordinal: number, message: string) => ({
+    ...assistant,
+    item: {
+      ...assistant.item,
+      id: TurnItemId.make(id),
+      ordinal,
+      type: "system_notice" as const,
+      title: message,
+      message,
+    },
+  });
+  const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+    visibleTurnItems: [
+      fixture.visibleTurnItems[3]!,
+      {
+        ...assistant,
+        item: {
+          ...assistant.item,
+          id: TurnItemId.make("compaction"),
+          type: "compaction" as const,
+          status: "completed",
+          driver: null,
+          beforeTokenCount: 110_000,
+          afterTokenCount: 17_000,
+        },
+      },
+      notice("compact-note", 20, `SessionStart:compact says: [agentic-sdlc] ${hookText}`),
+      notice("stop-note", 30, "Stop says: 2 checks still failing"),
+    ] as never,
+    optimisticMessages: [],
+  });
+  await using screen = await renderTimeline(timelineEntries);
+  await expect
+    .element(screen.getByRole("separator", { name: "Context compacted 110K → 17K tokens" }))
+    .toBeVisible();
+  const toggle = screen.getByRole("button", { name: "Hook notes, 1 item" });
+  await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.text()).toContain("Hook notes (1)");
+  expect(screen.text()).not.toContain("Alone: research");
+  expect(screen.text()).not.toContain("SessionStart:compact says");
+
+  await userEvent.click(toggle);
+  await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+  const body = document.getElementById(toggle.element().getAttribute("aria-controls")!)!;
+  expect(body.textContent).toContain("SessionStart:compact");
+  expect(body.textContent).toContain("agentic-sdlc");
+  expect(body.querySelector("p")?.textContent).toBe(hookText);
+  expect(screen.text().split("Alone: research")).toHaveLength(2);
+  expect(screen.text()).not.toContain("SessionStart:compact says");
+
+  (toggle.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.text()).not.toContain("Alone: research");
+
+  const stop = [...document.querySelectorAll<HTMLElement>(".text-warning")].find((element) =>
+    element.textContent?.includes("Stop says: 2 checks still failing"),
+  );
+  expect(stop).toBeDefined();
+});
+
+it("shows another hook's note as a calm collapsed row named by its hook", async () => {
+  setup();
+  await using screen = await renderTimeline([
+    work("startup-note", {
+      label: "SessionStart:startup says: Loaded rules.",
+      tone: "info",
+      itemType: "system_notice",
+      hookNote: {
+        id: "startup-note",
+        hook: "SessionStart:startup",
+        source: null,
+        text: "Loaded rules.\nRun lint.",
+      },
+    }),
+  ]);
+  const toggle = screen.getByRole("button", { name: "Hook note from SessionStart:startup" });
+  await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.text()).not.toContain("Loaded rules");
+  expect(document.querySelector(".text-warning")).toBeNull();
+  await userEvent.click(toggle);
+  await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(screen.text().split("Loaded rules")).toHaveLength(2);
+});
+
 it("shows an approval's characters that a screen would not draw, and the beginning and end of one too long to show", async () => {
   setup();
   const fixture = makeStreamingTimelineFixture();
