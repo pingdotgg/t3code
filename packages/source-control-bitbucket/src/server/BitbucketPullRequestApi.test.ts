@@ -136,7 +136,7 @@ layer("BitbucketPullRequestApi.layer", (it) => {
     }),
   );
 
-  it.effect("narrows by author and draft state in the same query", () =>
+  it.effect("narrows by author, reviewer and draft state in the same query", () =>
     Effect.gen(function* () {
       mockedRequest.mockReturnValueOnce(Effect.succeed(response(page(0, 1))));
       const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
@@ -146,10 +146,13 @@ layer("BitbucketPullRequestApi.layer", (it) => {
         state: "open",
         limit: 50,
         author: 'ana"',
+        reviewer: "bo",
         draft: false,
       });
 
-      expect(filterOfCall(0)).toBe('author.nickname = "ana\\"" AND draft = false');
+      expect(filterOfCall(0)).toBe(
+        'author.nickname = "ana\\"" AND reviewers.nickname = "bo" AND draft = false',
+      );
     }),
   );
 
