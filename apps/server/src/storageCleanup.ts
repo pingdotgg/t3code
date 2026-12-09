@@ -468,8 +468,10 @@ const make = Effect.gen(function* () {
     const files: Array<{ readonly id: string; readonly file: string }> = [];
     // Without core.symlinks a tracked link is a regular file holding its target, compared unfiltered.
     const linkFiles: typeof files = [];
-    for (const entry of onDisk) {
-      if (entry === null) continue;
+    for (const [i, entry] of onDisk.entries()) {
+      // A flagged path missing from disk is a deletion git status did not report. Files outside a
+      // sparse checkout are tagged S and never reach this list.
+      if (entry === null) return reason(flagged[i]!.file);
       if (entry.type === "File") {
         // Hashing compares contents only. A changed executable bit is a change too where the
         // filesystem has one, even with core.fileMode off: keeping is the safe answer.
@@ -669,7 +671,9 @@ const make = Effect.gen(function* () {
         for (const line of remotes.stdout.split("\n")) {
           const space = line.indexOf(" ");
           if (space < 0) continue;
-          const name = line.slice(0, space);
+          // `config --get-regexp` returns the key, so the remote name has to be decoded from it.
+          const name = /^remote\.(.+)\.url$/u.exec(line.slice(0, space))?.[1];
+          if (name === undefined) continue;
           const configured = line.slice(space + 1).trim();
           if (configured === "") continue;
           if ((yield* readableLocalRemote(target, gitDir, configured)) !== undefined) continue;
@@ -722,6 +726,31 @@ const make = Effect.gen(function* () {
           !mirror.stdout.split("\n").some((line) => line.endsWith(" true"))
         )
           return false;
+        // A mirror can hold files of its own beside the Git data, and those are removed with it.
+        const mirrorEntries = yield* Effect.tryPromise({
+          try: () => NodeFSP.readdir(target),
+          catch: (cause) => new WorktreeDirectoryReadError({ cause }),
+        }).pipe(Effect.orElseSucceed(() => null));
+        if (mirrorEntries === null) return false;
+        const mirrorData = new Set([
+          "HEAD",
+          "ORIG_HEAD",
+          "FETCH_HEAD",
+          "config",
+          "description",
+          "hooks",
+          "info",
+          "objects",
+          "refs",
+          "packed-refs",
+          "branches",
+          "logs",
+          "shallow",
+          "worktrees",
+          "modules",
+          "index",
+        ]);
+        if (mirrorEntries.some((name) => !mirrorData.has(name))) return false;
         return !(yield* unpushedCommits(gitDir));
       }
       if (pathKey(toplevel.stdout.trim()) !== pathKey(target)) return false;
@@ -885,9 +914,20 @@ const make = Effect.gen(function* () {
               if (inspectRepositories !== true || !(yield* regenerableClone(root, result.target)))
                 return { bytes: null, reason: "contains a nested Git repository" };
               clones.push(result.target);
-              for (const name of names)
-                if (name.toLowerCase() === ".git")
-                  regenerableGitDirs.push(path.join(result.target, name));
+              // Only the directory Git resolves as this clone's Git data is covered by its check.
+              // A second marker such as `.GIT` stays in the walk and is validated on its own.
+              if (names.some((name) => name.toLowerCase() === ".git")) {
+                const resolvedGitDir = yield* git.execute({
+                  operation: "StorageCleanup.nestedRepositoryGitDir",
+                  cwd: result.target,
+                  args: ["rev-parse", "--absolute-git-dir"],
+                  allowNonZeroExit: true,
+                  maxOutputBytes: 4096,
+                });
+                if (resolvedGitDir.exitCode !== 0 || resolvedGitDir.stdoutTruncated)
+                  return { bytes: null, reason: "worktree could not be fully inspected" };
+                regenerableGitDirs.push(resolvedGitDir.stdout.trim());
+              }
             }
           }
           bytes += result.bytes;

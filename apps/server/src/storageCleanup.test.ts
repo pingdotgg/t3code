@@ -907,12 +907,15 @@ it.live.each([
   "reflog-only commit",
   "local tag",
   "assume-unchanged edit",
+  "assume-unchanged deletion",
   "executable bit",
   "dirty inner clone",
   "stored submodule",
   "uppercase marker",
+  "second git directory",
   "in-tree backup",
   "bare clone with extra file",
+  "fetch mirror with extra file",
   "edit after measuring",
 ] as const)("removes a worktree only when its ignored clone holds no work (%s)", (kind) =>
   runCleanupTest(
@@ -985,6 +988,11 @@ it.live.each([
         yield* command(checkout, ["update-index", "--assume-unchanged", "tracked.txt"]);
         yield* fs.writeFileString(`${checkout}/tracked.txt`, "irreplaceable work\n");
       }
+      if (kind === "assume-unchanged deletion") {
+        // git status omits the deletion of an assume-unchanged file.
+        yield* command(checkout, ["update-index", "--assume-unchanged", "tracked.txt"]);
+        yield* fs.remove(`${checkout}/tracked.txt`);
+      }
       if (kind === "executable bit") {
         yield* command(checkout, ["update-index", "--assume-unchanged", "tracked.txt"]);
         yield* fs.chmod(`${checkout}/tracked.txt`, 0o755);
@@ -1011,8 +1019,29 @@ it.live.each([
       }
       if (kind === "uppercase marker") {
         // On a case-sensitive disk Git does not read `.GIT` and finds the parent worktree instead.
+        // The parent's history is published by a surviving local remote, so the identity check is
+        // what keeps this worktree, not the publication check.
+        yield* command(worktree, ["remote", "add", "origin", repo]);
+        yield* command(worktree, ["update-ref", "refs/remotes/origin/main", "main"]);
         yield* commitLocally;
         yield* fs.rename(`${checkout}/.git`, `${checkout}/.GIT`);
+      }
+      if (kind === "second git directory") {
+        // A differently cased marker is not the clone's Git data, so its history is not covered
+        // by the clone's check. Git ignores it for status, so only the walk can protect it.
+        yield* fs.writeFileString(`${checkout}/.git/info/exclude`, ".GIT/\n");
+        const second = `${checkout}/.GIT`;
+        yield* command(repo, ["clone", "--bare", "--no-hardlinks", repo, second]);
+        const local = (yield* command(repo, [
+          `--git-dir=${second}`,
+          "commit-tree",
+          "HEAD^{tree}",
+          "-p",
+          "HEAD",
+          "-m",
+          "local only",
+        ])).stdout.trim();
+        yield* command(repo, [`--git-dir=${second}`, "update-ref", "refs/heads/local-work", local]);
       }
       if (kind === "in-tree backup") {
         // The commit's only copies are the clone and a backup inside it, both removed together.
@@ -1028,6 +1057,11 @@ it.live.each([
         const bare = `${checkouts}/bare`;
         yield* command(repo, ["clone", "--bare", "--no-hardlinks", repo, bare]);
         yield* fs.writeFileString(`${bare}/uncommitted.txt`, "irreplaceable work\n");
+      }
+      if (kind === "fetch mirror with extra file") {
+        // The mirror's commits are published, but the file beside them is not.
+        yield* command(repo, ["clone", "--mirror", "--no-hardlinks", repo, mirror]);
+        yield* fs.writeFileString(`${mirror}/uncommitted.txt`, "irreplaceable work\n");
       }
       if (kind === "edit after measuring") {
         let measured = false;
