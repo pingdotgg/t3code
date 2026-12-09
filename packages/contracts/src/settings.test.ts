@@ -199,6 +199,9 @@ describe("ServerSettingsPatch legacy fallback", () => {
     expect(globalFallbackModelSelections(both)).toEqual([other]);
     // Syncing mirrors the first entry back into the singular field older clients read.
     expect(syncFallbackModelSelections(both).fallbackModelSelection).toEqual(other);
+    const encoded = encodeServerSettings(syncFallbackModelSelections(both));
+    expect(encoded.fallbackModelSelection).toEqual(other);
+    expect(encoded.fallbackModelSelections).toEqual([other]);
     expect(syncFallbackModelSelections(singularOnly).fallbackModelSelections).toEqual([]);
   });
 });

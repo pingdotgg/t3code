@@ -1272,7 +1272,6 @@ describe("resolveAutomaticDraftFallbackSync", () => {
       resolveAutomaticDraftFallbackSync({
         draft: draftWith(fallbackB),
         fallbackSelection: fallbackC,
-        fallbackSelections: [fallbackB, fallbackC],
         previousResolutionSelection: fallbackB,
       }),
     ).toEqual(fallbackC);
@@ -1283,7 +1282,6 @@ describe("resolveAutomaticDraftFallbackSync", () => {
       resolveAutomaticDraftFallbackSync({
         draft: draftWith(defaultSelection),
         fallbackSelection: fallbackB,
-        fallbackSelections: [fallbackB, fallbackC],
         previousResolutionSelection: defaultSelection,
       }),
     ).toEqual(fallbackB);
@@ -1294,18 +1292,24 @@ describe("resolveAutomaticDraftFallbackSync", () => {
       resolveAutomaticDraftFallbackSync({
         draft: draftWith(fallbackB, true),
         fallbackSelection: fallbackC,
-        fallbackSelections: [fallbackB, fallbackC],
         previousResolutionSelection: fallbackB,
       }),
     ).toBeNull();
   });
 
-  it("preserves a carried selection resolution never produced", () => {
+  it("preserves a carried selection resolution never produced, even when it is also a fallback", () => {
     expect(
       resolveAutomaticDraftFallbackSync({
         draft: draftWith(carried),
         fallbackSelection: fallbackB,
-        fallbackSelections: [fallbackB, fallbackC],
+        previousResolutionSelection: defaultSelection,
+      }),
+    ).toBeNull();
+    // The carried model stays carried when it also appears later in the fallback list.
+    expect(
+      resolveAutomaticDraftFallbackSync({
+        draft: draftWith(fallbackB),
+        fallbackSelection: fallbackC,
         previousResolutionSelection: defaultSelection,
       }),
     ).toBeNull();
@@ -1316,14 +1320,12 @@ describe("resolveAutomaticDraftFallbackSync", () => {
       resolveAutomaticDraftFallbackSync({
         draft: draftWith(null),
         fallbackSelection: fallbackC,
-        fallbackSelections: [fallbackB, fallbackC],
       }),
     ).toEqual(fallbackC);
     expect(
       resolveAutomaticDraftFallbackSync({
         draft: draftWith(fallbackC),
         fallbackSelection: fallbackC,
-        fallbackSelections: [fallbackB, fallbackC],
         previousResolutionSelection: fallbackB,
       }),
     ).toBeNull();
