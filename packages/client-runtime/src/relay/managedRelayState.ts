@@ -227,15 +227,29 @@ function requireSessionClerkToken(
   return readSessionClerkToken(session);
 }
 
+/**
+ * Removes the environment from the T3 Connect account. `false` means the relay kept a link made
+ * again after `linkedAt`, or had none, so nothing was removed. A relay without that check
+ * ignores `linkedAt`.
+ */
 export const deregisterManagedRelayEnvironment = Effect.fn(
   "clientRuntime.managedRelaySession.deregisterEnvironment",
 )(function* (
   registry: AtomRegistry.AtomRegistry,
-  input: { readonly accountId: string; readonly environmentId: EnvironmentId },
+  input: {
+    readonly accountId: string;
+    readonly environmentId: EnvironmentId;
+    readonly linkedAt: string;
+  },
 ) {
   const clerkToken = yield* requireSessionClerkToken(registry, input.accountId, "deregister");
   const relay = yield* ManagedRelay.ManagedRelayClient;
-  yield* relay.unlinkEnvironment({ clerkToken, environmentId: input.environmentId });
+  const { ok } = yield* relay.unlinkEnvironment({
+    clerkToken,
+    environmentId: input.environmentId,
+    linkedAt: input.linkedAt,
+  });
+  return ok;
 });
 
 /** Returns the T3 Chat page URL where the signed-in user confirms the link. */

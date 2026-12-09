@@ -90,10 +90,20 @@ export function T3ConnectProfilePage() {
     const result = await deregisterEnvironment({
       accountId,
       environmentId: environment.environmentId,
+      linkedAt: environment.linkedAt,
     });
     mutationPendingRef.current = false;
     setDeregisteringEnvironmentId(null);
 
+    if (result._tag === "Success" && !result.value) {
+      environmentsState.refresh();
+      void refreshRelayEnvironments();
+      Dialog.alert(
+        gt`Nothing was removed`,
+        gt`${{ name: environment.label }} was linked to ${{ connect: "T3 Connect" }} again after this list loaded.`,
+      );
+      return;
+    }
     if (result._tag === "Success") {
       setRemovedEnvironments((current) => {
         const linkedAtById = new Map(current.accountId === accountId ? current.linkedAtById : []);

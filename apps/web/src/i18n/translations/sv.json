@@ -11626,37 +11626,6 @@
   "fe4e834cd36123fe": "Inga mobilklienter",
   "3260726e13a6882b": "Installera T3 Code på telefonen och logga in på T3 Connect för att få push-aviseringar och liveaktiviteter.",
   "de111af2fe5653a6": "Kunde inte läsa in mobilklienter",
-  "789f6d23627d33da": "T3 Connect-inställningar",
-  "095fd3460c161958": "Den finns inte längre på ditt T3 Connect-konto.",
-  "fba00de8e861f8c1": "T3 Connect-inställningar",
-  "9bcc27e193d36027": [
-    "Ta bort ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " från den här enheten?"
-  ],
-  "e4881cc289fa945c": "Det här glömmer dess parkoppling, autentiseringsuppgifter och cachade trådar här.",
-  "eb464eca3db75e1b": [
-    "Den finns kvar på ditt T3 Connect-konto och behåller sin värdplats. Avregistrera den under",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " för att frigöra den."
-  ],
-  "2addce828118b02b": [
-    "Det här ändrar inte ditt T3 Connect-konto. Använd",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " för att avregistrera den där."
-  ],
-  "3bd17825c03a079e": "Ta bort från den här enheten",
   "16a86ee8ddca9ea4": [
     "Länka ett betalt T3 Chat-konto för fler T3 Connect-tunnlar: upp till ",
     ["pro"],
@@ -23130,5 +23099,22 @@
     },
     " kan inte skapa parkopplingskoder."
   ],
-  "906ff163a619191c": "Använd en parkopplingskod i stället"
+  "906ff163a619191c": "Använd en parkopplingskod i stället",
+  "80fa6f533268c3d4": [["label"], " togs bort från T3 Connect"],
+  "af5d168b661e0cc5": "Inget togs bort",
+  "a22a69524d347019": [["label"], " länkades till T3 Connect igen efter att listan lästes in."],
+  "f960d1109854dc04": ["Det gick inte att ta bort ", ["label"], " från T3 Connect"],
+  "f2e0a94008d83874": "Inget ändrades på den här enheten.",
+  "de76b2dd9e6dd678": "Ta bort från T3 Connect",
+  "bf30207e8782e190": [
+    "Ta bort ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " från T3 Connect?"
+  ],
+  "6a6e78ed8e52e30b": "Det tas bort från alla enheter på ditt T3 Connect-konto. Andra vägar dit på den här enheten finns kvar.",
+  "1b3a43c4aa01dc3b": "Ta bort från T3 Connect…",
+  "02c06fa7379d914b": "Borttagning kräver ditt T3 Connect-konto"
 }

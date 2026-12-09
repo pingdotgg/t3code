@@ -298,9 +298,7 @@ describe("RelayEnvironmentDiscovery", () => {
         const listed = environments[0]!.environmentId;
         const deregistered = "deregistered-environment";
         const before = yield* SubscriptionRef.get(discovery.state);
-        expect(RelayEnvironmentDiscovery.relayEnvironmentRegistration(before, deregistered)).toBe(
-          "unknown",
-        );
+        expect(before.listed).toBe(false);
 
         const requests = yield* Ref.get(harness.statusRequests);
         for (const environment of environments) {
@@ -312,12 +310,8 @@ describe("RelayEnvironmentDiscovery", () => {
         yield* discovery.refresh;
 
         const after = yield* SubscriptionRef.get(discovery.state);
-        expect(RelayEnvironmentDiscovery.relayEnvironmentRegistration(after, listed)).toBe(
-          "registered",
-        );
-        expect(RelayEnvironmentDiscovery.relayEnvironmentRegistration(after, deregistered)).toBe(
-          "unregistered",
-        );
+        expect(after.environments.has(listed)).toBe(true);
+        expect(after.listed && !after.environments.has(deregistered)).toBe(true);
       }).pipe(Effect.provide(harness.layer));
     }),
   );
@@ -381,12 +375,7 @@ describe("RelayEnvironmentDiscovery", () => {
         const failed = yield* SubscriptionRef.get(discovery.state);
         expect(failed.environments.size).toBe(0);
         expect(Option.isSome(failed.error)).toBe(true);
-        expect(
-          RelayEnvironmentDiscovery.relayEnvironmentRegistration(
-            failed,
-            environments[0]!.environmentId,
-          ),
-        ).toBe("unknown");
+        expect(failed.listed).toBe(false);
       }).pipe(Effect.provide(harness.layer));
     }),
   );
@@ -572,12 +561,7 @@ describe("RelayEnvironmentDiscovery", () => {
         expect(state.environments.size).toBe(0);
         expect(state.refreshing).toBe(false);
         expect(Option.isNone(state.error)).toBe(true);
-        expect(
-          RelayEnvironmentDiscovery.relayEnvironmentRegistration(
-            state,
-            environments[0]!.environmentId,
-          ),
-        ).toBe("unknown");
+        expect(state.listed).toBe(false);
       }).pipe(Effect.provide(harness.layer));
     }),
   );
@@ -612,12 +596,7 @@ describe("RelayEnvironmentDiscovery", () => {
 
         const signedOut = yield* SubscriptionRef.get(discovery.state);
         expect(signedOut.environments.size).toBe(0);
-        expect(
-          RelayEnvironmentDiscovery.relayEnvironmentRegistration(
-            signedOut,
-            environments[0]!.environmentId,
-          ),
-        ).toBe("unknown");
+        expect(signedOut.listed).toBe(false);
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
     }),
   );

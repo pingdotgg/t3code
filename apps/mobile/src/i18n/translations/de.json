@@ -2274,31 +2274,7 @@
   "a7ddc2e3231f2462": "Umgebungen aktualisieren",
   "b7a9f45c51f95881": ["Melde dich bei deinem T3-Konto an, um ", ["product"], " einzurichten."],
   "ec88a8212d95fe67": "Nicht mehr anzeigen",
-  "f340e3b7ed882d90": [
-    "Er bleibt in deinem ",
-    ["connect"],
-    "-Konto und belegt weiterhin seinen Host-Platz. Melde ihn unter ",
-    ["account"],
-    " → ",
-    ["connect"],
-    " ab, um den Platz freizugeben."
-  ],
-  "69d9229628160937": ["Er ist nicht mehr in deinem ", ["connect"], "-Konto."],
-  "bc2ca92986f086c5": [
-    "Dein ",
-    ["connect"],
-    "-Konto wird dadurch nicht geändert. Um ihn dort abzumelden, verwende ",
-    ["account"],
-    " → ",
-    ["connect"],
-    "."
-  ],
   "819a868b666b7c22": "Von diesem Gerät entfernen?",
-  "76f6f402837b10f8": [
-    ["name"],
-    " und seine zwischengespeicherten Threads auf diesem Gerät vergessen."
-  ],
-  "c90db88f9421b5ae": [["account"], " öffnen"],
   "27e712cc626ee211": [
     ["name"],
     " und seine zwischengespeicherten Threads auf diesem Gerät vergessen. Schalte es stattdessen aus, um es gespeichert zu lassen."
@@ -14142,7 +14118,14 @@
     " % sollten jetzt verbraucht sein"
   ],
   "7a101aceb8045610": [
-    ["count", "plural", { "one": [["count"], " läuft"], "other": [["count"], " laufen"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " läuft"],
+        "other": [["count"], " laufen"]
+      }
+    ]
   ],
   "ed38905fcb789a13": [
     "Deine Sitzung auf ",
@@ -14157,5 +14140,29 @@
   "a225a064cdcfc41a": [["target"], " hat dieses Gerät noch nicht genehmigt."],
   "9a0dec0467a9d35e": ["Verbindung zu ", ["target"], " konnte nicht hergestellt werden."],
   "308d0f4d21435be5": [["target"], " ist in T3 Code nicht online."],
-  "8b02d3cdb4d6ac64": "Starte T3 Code dort und verbinde dich neu, um ohne Kopplungscode zu verknüpfen."
+  "8b02d3cdb4d6ac64": "Starte T3 Code dort und verbinde dich neu, um ohne Kopplungscode zu verknüpfen.",
+  "e7eff32c7dfaf382": [["name"], " kann gerade nicht entfernt werden"],
+  "fa871e428c2924c1": [
+    "Zum Entfernen wird dein ",
+    ["connect"],
+    "-Konto benötigt. Melde dich an oder verbinde dich erneut und versuche es dann noch einmal. Schalte es aus, um es hier nicht mehr zu verwenden."
+  ],
+  "9e36adf4dc5897ed": "Ausschalten",
+  "9c8c6811368395d5": [["name"], " aus ", ["connect"], " entfernen?"],
+  "a9321bd2ffb93bfd": [
+    "Dadurch wird es von jedem Gerät deines ",
+    ["connect"],
+    "-Kontos entfernt. Andere Routen dorthin auf diesem Gerät bleiben bestehen."
+  ],
+  "c58aa238eb28e2e4": "Von diesem Gerät entfernen",
+  "8fc22e8afc5e7338": ["Aus ", ["connect"], " entfernen"],
+  "af5d168b661e0cc5": "Nichts wurde entfernt",
+  "3ec3507fe3c702b2": [
+    ["name"],
+    " wurde erneut mit ",
+    ["connect"],
+    " verknüpft, nachdem diese Liste geladen wurde."
+  ],
+  "08188a216e5794db": [["name"], " konnte nicht aus ", ["connect"], " entfernt werden"],
+  "f2e0a94008d83874": "Auf diesem Gerät hat sich nichts geändert."
 }

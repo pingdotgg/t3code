@@ -10,8 +10,9 @@ import {
   type ConnectionRoute,
 } from "./catalog.ts";
 import { pullRequestRoutingConnectionKey } from "./pullRequestRoutingPermissions.ts";
-import { BearerConnectionTarget, RelayConnectionTarget } from "./model.ts";
+import { BearerConnectionTarget, ConnectionBlockedError, RelayConnectionTarget } from "./model.ts";
 import {
+  connectRemoval,
   connectionRouteId,
   connectionRouteKind,
   connectionRouteLabelText,
@@ -126,6 +127,74 @@ describe("connection routes", () => {
   it("puts a newly paired route ahead of saved routes of the same kind", () => {
     const pasted = direct("lan-2", "http://192.168.1.11:3773/");
     expect(upsertRoute([LAN, TAILNET], pasted)).toEqual([pasted, LAN, TAILNET]);
+  });
+});
+
+describe("connectRemoval", () => {
+  const entry = (...routes: ReadonlyArray<ConnectionRoute>) =>
+    entryWithRoutes({ target: RELAY.target, profile: Option.none(), enabled: true }, routes);
+  const listing = (
+    state: { readonly listed: boolean; readonly offline?: boolean; readonly failed?: boolean },
+    ids: ReadonlyArray<EnvironmentId> = [ENVIRONMENT_ID],
+  ) => ({
+    environments: new Map(
+      ids.map((environmentId) => [
+        environmentId,
+        {
+          environment: {
+            environmentId,
+            label: "Desk",
+            endpoint: {
+              httpBaseUrl: "https://desk.example.test",
+              wsBaseUrl: "wss://desk.example.test",
+              providerKind: "cloudflare_tunnel" as const,
+            },
+            linkedAt: "2026-01-01T00:00:00.000Z",
+          },
+          availability: "online" as const,
+          status: Option.none(),
+          error: Option.none(),
+        },
+      ]),
+    ),
+    listed: state.listed,
+    offline: state.offline ?? false,
+    error: state.failed
+      ? Option.some(new ConnectionBlockedError({ reason: "configuration", detail: "Failed." }))
+      : Option.none(),
+  });
+
+  it.each([
+    ["a direct-only machine with no listing", entry(LAN), listing({ listed: false }), "local"],
+    [
+      "a Connect machine the account lists",
+      entry(LAN, RELAY),
+      listing({ listed: true }),
+      "account",
+    ],
+    // Saved over its own route first, so it never got a Connect route.
+    ["a direct-only machine the account lists", entry(LAN), listing({ listed: true }), "account"],
+    ["a Connect machine before any listing", entry(RELAY), listing({ listed: false }), "unknown"],
+    [
+      "a Connect machine while offline",
+      entry(RELAY),
+      listing({ listed: true, offline: true }),
+      "unknown",
+    ],
+    [
+      "a Connect machine after a failed refresh",
+      entry(RELAY),
+      listing({ listed: true, failed: true }),
+      "unknown",
+    ],
+    [
+      "a Connect machine the account no longer lists",
+      entry(RELAY),
+      listing({ listed: true }, []),
+      "local",
+    ],
+  ] as const)("%s", (_name, saved, discovery, expected) => {
+    expect(connectRemoval(saved, discovery)).toBe(expected);
   });
 });
 

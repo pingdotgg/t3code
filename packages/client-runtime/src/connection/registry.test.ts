@@ -258,7 +258,9 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
     remove: (environmentId, removeOptions) =>
       Effect.gen(function* () {
         yield* options?.beforeRegistrationRemove?.(environmentId) ?? Effect.void;
-        yield* Ref.update(storedRemoved, (current) => new Set(current).add(environmentId));
+        if (removeOptions?.recordRemoval !== false) {
+          yield* Ref.update(storedRemoved, (current) => new Set(current).add(environmentId));
+        }
         const removed = (yield* Ref.get(storedTargets)).filter(
           (target) => target.environmentId === environmentId,
         );
@@ -533,6 +535,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
     storedCredentials,
     storedRemoteTokens,
     storedDisabled,
+    storedRemoved,
     storedPinned,
     disconnectedSshTargets,
     networkStatus,
@@ -884,6 +887,163 @@ describe("EnvironmentRegistry", () => {
           yield* list(discovered(first));
           yield* saved(first);
           expect(yield* entry(second)).toBeUndefined();
+        }).pipe(Effect.provide(harness.layer), Effect.scoped);
+      }),
+  );
+
+  it.effect(
+    "a current-account listing drops the T3 Connect routes of saved environments it lacks",
+    () =>
+      Effect.gen(function* () {
+        const connectOnly = RELAY_TARGET;
+        // Saved over a direct route too, switched off and pinned.
+        const withDirect = new RelayConnectionTarget({
+          environmentId: BEARER_TARGET.environmentId,
+          label: BEARER_TARGET.label,
+        });
+        const twin = (id: string) =>
+          new RelayConnectionTarget({ environmentId: EnvironmentId.make(id), label: "Twin" });
+        const [keptTwin, droppedTwin] = [twin("twin-kept"), twin("twin-dropped")];
+        const harness = yield* makeHarness(
+          [connectOnly, BEARER_TARGET, withDirect, keptTwin, droppedTwin],
+          [BEARER_PROFILE],
+          [[BEARER_TARGET.connectionId, BEARER_CREDENTIAL]],
+          {
+            initialDisabled: [BEARER_TARGET.environmentId],
+            initialPinned: [BEARER_TARGET.environmentId],
+          },
+        );
+        yield* Effect.gen(function* () {
+          const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+          const discovered = (environmentId: EnvironmentId) =>
+            [
+              environmentId,
+              {
+                environment: {
+                  environmentId,
+                  label: environmentId,
+                  endpoint: {
+                    httpBaseUrl: "https://relay.example.test",
+                    wsBaseUrl: "wss://relay.example.test",
+                    providerKind: "cloudflare_tunnel" as const,
+                  },
+                  linkedAt: "2026-09-15T00:00:00Z",
+                },
+                availability: "online" as const,
+                status: Option.none(),
+                error: Option.none(),
+              },
+            ] as const;
+          const state =
+            yield* SubscriptionRef.make<RelayEnvironmentDiscovery.RelayEnvironmentDiscoveryState>(
+              RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
+            );
+          const startListing = SubscriptionRef.set(state, {
+            ...RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
+            refreshing: true,
+          });
+          const listed = (
+            ids: ReadonlyArray<EnvironmentId>,
+            extra?: Partial<RelayEnvironmentDiscovery.RelayEnvironmentDiscoveryState>,
+          ) =>
+            SubscriptionRef.set(state, {
+              ...RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
+              listed: true,
+              environments: new Map(ids.map(discovered)),
+              ...extra,
+            });
+          // A listing that saves a new environment marks the ones before it as handled.
+          let marks = 0;
+          const listAndMark = (ids: ReadonlyArray<EnvironmentId>) => {
+            const mark = EnvironmentId.make(`mark-${++marks}`);
+            return startListing.pipe(
+              Effect.andThen(listed([...ids, mark])),
+              Effect.andThen(
+                SubscriptionRef.changes(registry.entries).pipe(
+                  Stream.filter((entries) => entries.has(mark)),
+                  Stream.runHead,
+                ),
+              ),
+            );
+          };
+          const routes = (environmentId: EnvironmentId) =>
+            SubscriptionRef.get(registry.entries).pipe(
+              Effect.map((entries) => {
+                const entry = entries.get(environmentId);
+                return entry === undefined
+                  ? undefined
+                  : connectionRoutes(entry).map((route) => route.target._tag);
+              }),
+            );
+          const subscribed = yield* Deferred.make<void>();
+          yield* adoptDiscoveredEnvironments().pipe(
+            Effect.provideService(
+              RelayEnvironmentDiscovery.RelayEnvironmentDiscovery,
+              RelayEnvironmentDiscovery.RelayEnvironmentDiscovery.of({
+                state,
+                refresh: Deferred.succeed(subscribed, undefined),
+              }),
+            ),
+            Effect.forkScoped,
+          );
+          yield* Deferred.await(subscribed);
+          const everySaved = [
+            connectOnly.environmentId,
+            BEARER_TARGET.environmentId,
+            keptTwin.environmentId,
+            droppedTwin.environmentId,
+          ];
+
+          // Refreshing, failed, and offline listings are no proof of absence.
+          yield* startListing;
+          yield* SubscriptionRef.set(state, {
+            ...RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
+            error: Option.some(
+              new ConnectionBlockedError({ reason: "configuration", detail: "Relay failed." }),
+            ),
+          });
+          yield* startListing;
+          yield* listed([], { offline: true });
+          yield* startListing;
+          yield* listed([], {
+            error: Option.some(
+              new ConnectionBlockedError({ reason: "configuration", detail: "Relay failed." }),
+            ),
+          });
+          yield* listAndMark(everySaved);
+          for (const environmentId of everySaved) {
+            expect(yield* routes(environmentId)).toBeDefined();
+          }
+
+          // A listing from before a sign-out cleanup does not drop what is saved after it.
+          yield* startListing;
+          yield* registry.removeRelayEnvironments();
+          yield* registry.register(new RelayConnectionRegistration({ target: connectOnly }));
+          yield* listed([]);
+          yield* listAndMark([connectOnly.environmentId]);
+          expect(yield* routes(connectOnly.environmentId)).toEqual(["RelayConnectionTarget"]);
+          yield* registry.register(new RelayConnectionRegistration({ target: withDirect }));
+          yield* registry.register(new RelayConnectionRegistration({ target: keptTwin }));
+          yield* registry.register(new RelayConnectionRegistration({ target: droppedTwin }));
+          yield* registry.setEnabled(BEARER_TARGET.environmentId, false);
+          yield* registry.setPinned(BEARER_TARGET.environmentId, true);
+          yield* Ref.set(harness.cacheClears, []);
+          yield* Ref.set(harness.ownedDataClears, []);
+
+          yield* listAndMark([keptTwin.environmentId]);
+          expect(yield* routes(connectOnly.environmentId)).toBeUndefined();
+          expect(yield* routes(droppedTwin.environmentId)).toBeUndefined();
+          expect(yield* routes(keptTwin.environmentId)).toEqual(["RelayConnectionTarget"]);
+          expect(yield* routes(BEARER_TARGET.environmentId)).toEqual(["BearerConnectionTarget"]);
+          expect(
+            (yield* SubscriptionRef.get(registry.entries)).get(BEARER_TARGET.environmentId),
+          ).toMatchObject({ enabled: false, pinned: true });
+          // Cached threads and drafts stay, and linking it again adds it back.
+          expect(yield* Ref.get(harness.cacheClears)).toEqual([]);
+          expect(yield* Ref.get(harness.ownedDataClears)).toEqual([]);
+          expect(yield* Ref.get(harness.storedRemoved)).toEqual(new Set());
+          yield* listAndMark([connectOnly.environmentId]);
+          expect(yield* routes(connectOnly.environmentId)).toEqual(["RelayConnectionTarget"]);
         }).pipe(Effect.provide(harness.layer), Effect.scoped);
       }),
   );

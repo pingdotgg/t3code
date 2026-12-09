@@ -248,9 +248,26 @@ function T3ConnectProfilePage() {
     const result = await runAtomCommand(appAtomRegistry, deregisterRelayEnvironment, {
       accountId,
       environmentId: environment.environmentId,
+      linkedAt: environment.linkedAt,
     });
     pending.current = false;
     setDeregisteringId(null);
+    if (result._tag === "Success" && !result.value) {
+      environmentsState.refresh();
+      void runAtomCommand(
+        appAtomRegistry,
+        relayEnvironmentDiscovery.refreshAfterMutation,
+        undefined,
+      );
+      await showAlert(
+        mNow(msg("Nothing was removed")),
+        mNow(
+          msg`${{ name: environment.label }} was linked to ${{ connect: "T3 Connect" }} again after this list loaded.`,
+        ),
+        [{ title: mNow(msg("OK")), style: "cancel" }],
+      );
+      return;
+    }
     if (result._tag === "Success") {
       setRemoved((current) => {
         const linkedAtById = new Map(current.accountId === accountId ? current.linkedAtById : []);

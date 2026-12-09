@@ -2319,28 +2319,7 @@
   "a7ddc2e3231f2462": "Actualiser les environnements",
   "b7a9f45c51f95881": ["Connectez-vous à votre compte T3 pour configurer ", ["product"], "."],
   "ec88a8212d95fe67": "Ne plus afficher",
-  "f340e3b7ed882d90": [
-    "Il reste sur votre compte ",
-    ["connect"],
-    " et conserve son emplacement d’hôte. Désinscrivez-le dans ",
-    ["account"],
-    " → ",
-    ["connect"],
-    " pour le libérer."
-  ],
-  "69d9229628160937": ["Il n’est plus sur votre compte ", ["connect"], "."],
-  "bc2ca92986f086c5": [
-    "Cela ne modifie pas votre compte ",
-    ["connect"],
-    ". Pour l’y désinscrire, utilisez ",
-    ["account"],
-    " → ",
-    ["connect"],
-    "."
-  ],
   "819a868b666b7c22": "Retirer de cet appareil ?",
-  "76f6f402837b10f8": ["Oublier ", ["name"], " et ses fils en cache sur cet appareil."],
-  "c90db88f9421b5ae": ["Ouvrir ", ["account"]],
   "27e712cc626ee211": [
     "Oublier ",
     ["name"],
@@ -14149,7 +14128,14 @@
     " % utilisé à ce stade"
   ],
   "7a101aceb8045610": [
-    ["count", "plural", { "one": [["count"], " en cours"], "other": [["count"], " en cours"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " en cours"],
+        "other": [["count"], " en cours"]
+      }
+    ]
   ],
   "ed38905fcb789a13": [
     "Votre session sur ",
@@ -14164,5 +14150,29 @@
   "a225a064cdcfc41a": [["target"], " n’a pas encore approuvé cet appareil."],
   "9a0dec0467a9d35e": ["Impossible de se connecter à ", ["target"], "."],
   "308d0f4d21435be5": [["target"], " n’est pas en ligne dans T3 Code."],
-  "8b02d3cdb4d6ac64": "Lancez T3 Code dessus, puis reconnectez-vous pour associer sans code d’appairage."
+  "8b02d3cdb4d6ac64": "Lancez T3 Code dessus, puis reconnectez-vous pour associer sans code d’appairage.",
+  "e7eff32c7dfaf382": ["Impossible de retirer ", ["name"], " pour le moment"],
+  "fa871e428c2924c1": [
+    "Le retrait nécessite votre compte ",
+    ["connect"],
+    ". Connectez-vous ou reconnectez-vous, puis réessayez. Désactivez-le pour ne plus l’utiliser ici."
+  ],
+  "9e36adf4dc5897ed": "Désactiver",
+  "9c8c6811368395d5": ["Retirer ", ["name"], " de ", ["connect"], " ?"],
+  "a9321bd2ffb93bfd": [
+    "Cela le retire de tous les appareils de votre compte ",
+    ["connect"],
+    ". Les autres routes vers lui sur cet appareil sont conservées."
+  ],
+  "c58aa238eb28e2e4": "Retirer de cet appareil",
+  "8fc22e8afc5e7338": ["Retirer de ", ["connect"]],
+  "af5d168b661e0cc5": "Rien n’a été retiré",
+  "3ec3507fe3c702b2": [
+    ["name"],
+    " a été de nouveau lié à ",
+    ["connect"],
+    " après le chargement de cette liste."
+  ],
+  "08188a216e5794db": ["Impossible de retirer ", ["name"], " de ", ["connect"]],
+  "f2e0a94008d83874": "Rien n’a changé sur cet appareil."
 }

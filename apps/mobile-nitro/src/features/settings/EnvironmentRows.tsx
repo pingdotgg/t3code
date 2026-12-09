@@ -5,21 +5,31 @@ import {
   type ConnectionDiagnosis,
   type EnvironmentConnectionPhase,
   type EnvironmentPresentation,
+  connectRemoval,
+  hasConnectOwnedRoute,
   hasRelayRoute,
   hasSavedBearerRoute,
   hostFreezeNotice,
   orchestrationProtocolCompatibilityError,
 } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { Discovery, relayOfflineReasonMessage } from "@t3tools/client-runtime/relay";
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  Discovery,
+  managedRelaySessionAtom,
+  relayOfflineReasonMessage,
+} from "@t3tools/client-runtime/relay";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   type EnvironmentId,
   type EnvironmentMachineKind,
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { msg, type Msg } from "gt-i18n";
+import { msg } from "gt-i18n";
 import { useState } from "react";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
@@ -29,6 +39,7 @@ import {
   availableRelayEnvironmentsAtom,
   cloudAccountAtom,
   connectRelayEnvironment,
+  deregisterRelayEnvironment,
   relayEnvironmentDiscovery,
 } from "../../state/cloud.ts";
 import {
@@ -48,7 +59,6 @@ import {
   environmentStatusText,
   phaseColor,
 } from "./environmentStatus.ts";
-import { openAccount } from "./T3ConnectProfilePage.tsx";
 
 export const MACHINE_SYMBOLS: Record<EnvironmentMachineKind, string> = {
   server: "server.rack",
@@ -93,54 +103,102 @@ export function setEnvironmentPinned(environmentId: EnvironmentId, pinned: boole
   void runAtomCommand(appAtomRegistry, environmentCatalog.setPinned, { environmentId, pinned });
 }
 
-const RELAY_REMOVAL_ACCOUNT_NOTE: Record<Discovery.RelayEnvironmentRegistration, string | Msg> = {
-  registered: msg`It stays on your ${{ connect: "T3 Connect" }} account and keeps its host space. Deregister it under ${{ account: "T3 Account" }} → ${{ connect: "T3 Connect" }} to free it.`,
-  unregistered: msg`It's no longer on your ${{ connect: "T3 Connect" }} account.`,
-  unknown: msg`This doesn't change your ${{ connect: "T3 Connect" }} account. To deregister it there, use ${{ account: "T3 Account" }} → ${{ connect: "T3 Connect" }}.`,
-};
-
-/** apps/mobile's onRemoveEnvironmentPress: confirms, and resolves whether it removed. */
+/**
+ * apps/mobile's onRemoveEnvironmentPress: confirms, and resolves whether this device forgot the
+ * environment. Removing it from T3 Connect resolves `false`: this device drops its T3 Connect
+ * route once the refreshed listing no longer has it.
+ */
 export async function removeEnvironment(environmentId: EnvironmentId): Promise<boolean> {
   const presentation = appAtomRegistry.get(
     environmentPresentations.presentationAtom(environmentId),
   );
   if (presentation === null) return false;
   const name = presentation.entry.target.label;
-  let removeIndex = 1;
-  let choice: number;
-  if (hasRelayRoute(presentation.entry)) {
-    const registration = Discovery.relayEnvironmentRegistration(
-      appAtomRegistry.get(relayEnvironmentDiscovery.stateValueAtom),
-      environmentId,
-    );
-    const withAccount = registration !== "unregistered";
-    removeIndex = withAccount ? 2 : 1;
-    choice = await showAlert(
-      mNow(msg("Remove from this device?")),
-      `${mNow(msg`Forget ${{ name }} and its cached threads on this device.`)}\n\n${mNow(RELAY_REMOVAL_ACCOUNT_NOTE[registration])}`,
-      [
-        { title: mNow(msg("Cancel")), style: "cancel" },
-        ...(withAccount ? [{ title: mNow(msg`Open ${{ account: "T3 Account" }}`) }] : []),
-        { title: mNow(msg("Remove")), style: "destructive" },
-      ],
-    );
-    if (withAccount && choice === 1) {
-      openAccount();
-      return false;
-    }
-  } else {
-    choice = await showAlert(
-      mNow(msg("Remove from this device?")),
+  const discovery = appAtomRegistry.get(relayEnvironmentDiscovery.stateValueAtom);
+  const removal = connectRemoval(presentation.entry, discovery);
+  const cancel = { title: mNow(msg("Cancel")), style: "cancel" } as const;
+  // Captured now, so a refresh while the alert is open cannot retarget the confirmation.
+  const accountId = appAtomRegistry.get(managedRelaySessionAtom)?.accountId;
+  const linkedAt = discovery.environments.get(environmentId)?.environment.linkedAt;
+  if (
+    removal === "unknown" ||
+    (removal === "account" && (accountId === undefined || linkedAt === undefined))
+  ) {
+    // A local removal would delete its data and stop the account from adding it back.
+    const choice = await showAlert(
+      mNow(msg`Can't remove ${{ name }} right now`),
       mNow(
-        msg`Forget ${{ name }} and its cached threads on this device. Switch it off instead to keep it saved.`,
+        msg`Removing it needs your ${{ connect: "T3 Connect" }} account. Sign in or reconnect, then try again. Switch it off to stop using it here.`,
+      ),
+      [cancel, { title: mNow(msg("Switch off")) }],
+    );
+    if (choice === 1) setEnvironmentEnabled(environmentId, false);
+    return false;
+  }
+  if (removal === "account" && accountId !== undefined && linkedAt !== undefined) {
+    // A machine saved over its own route can also be forgotten here, as before.
+    const withLocal = !hasConnectOwnedRoute(presentation.entry);
+    const choice = await showAlert(
+      mNow(msg`Remove ${{ name }} from ${{ connect: "T3 Connect" }}?`),
+      mNow(
+        msg`This removes it from every device on your ${{ connect: "T3 Connect" }} account. Other routes to it on this device stay.`,
       ),
       [
-        { title: mNow(msg("Cancel")), style: "cancel" },
-        { title: mNow(msg("Remove")), style: "destructive" },
+        cancel,
+        ...(withLocal
+          ? [{ title: mNow(msg("Remove from this device")), style: "destructive" as const }]
+          : []),
+        { title: mNow(msg`Remove from ${{ connect: "T3 Connect" }}`), style: "destructive" },
       ],
     );
+    if (withLocal && choice === 1) {
+      const result = await runAtomCommand(
+        appAtomRegistry,
+        environmentCatalog.remove,
+        environmentId,
+      );
+      return result._tag === "Success";
+    }
+    if (choice !== (withLocal ? 2 : 1)) return false;
+    const result = await runAtomCommand(appAtomRegistry, deregisterRelayEnvironment, {
+      accountId,
+      environmentId,
+      linkedAt,
+    });
+    if (result._tag === "Success") {
+      void runAtomCommand(
+        appAtomRegistry,
+        relayEnvironmentDiscovery.refreshAfterMutation,
+        undefined,
+      );
+      if (!result.value) {
+        await showAlert(
+          mNow(msg("Nothing was removed")),
+          mNow(
+            msg`${{ name }} was linked to ${{ connect: "T3 Connect" }} again after this list loaded.`,
+          ),
+          [{ title: mNow(msg("OK")), style: "cancel" }],
+        );
+      }
+      return false;
+    }
+    if (isAtomCommandInterrupted(result)) return false;
+    await showAlert(
+      mNow(msg`Could not remove ${{ name }} from ${{ connect: "T3 Connect" }}`),
+      errorDisplayMessage(squashAtomCommandFailure(result)) ??
+        mNow(msg("Nothing changed on this device.")),
+      [{ title: mNow(msg("OK")), style: "cancel" }],
+    );
+    return false;
   }
-  if (choice !== removeIndex) return false;
+  const choice = await showAlert(
+    mNow(msg("Remove from this device?")),
+    mNow(
+      msg`Forget ${{ name }} and its cached threads on this device. Switch it off instead to keep it saved.`,
+    ),
+    [cancel, { title: mNow(msg("Remove")), style: "destructive" }],
+  );
+  if (choice !== 1) return false;
   const result = await runAtomCommand(appAtomRegistry, environmentCatalog.remove, environmentId);
   return result._tag === "Success";
 }

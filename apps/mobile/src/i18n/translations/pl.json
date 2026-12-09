@@ -2411,32 +2411,7 @@
   "a7ddc2e3231f2462": "Odśwież środowiska",
   "b7a9f45c51f95881": ["Zaloguj się do swojego konta T3, aby skonfigurować ", ["product"], "."],
   "ec88a8212d95fe67": "Nie pokazuj tego ponownie",
-  "f340e3b7ed882d90": [
-    "Pozostaje na Twoim koncie ",
-    ["connect"],
-    " i zachowuje swoje miejsce na hoście. Wyrejestruj je w ",
-    ["account"],
-    " → ",
-    ["connect"],
-    ", aby je zwolnić."
-  ],
-  "69d9229628160937": ["Nie ma go już na Twoim koncie ", ["connect"], "."],
-  "bc2ca92986f086c5": [
-    "To nie zmienia Twojego konta ",
-    ["connect"],
-    ". Aby wyrejestrować je tam, użyj ",
-    ["account"],
-    " → ",
-    ["connect"],
-    "."
-  ],
   "819a868b666b7c22": "Usunąć z tego urządzenia?",
-  "76f6f402837b10f8": [
-    "Zapomnij ",
-    ["name"],
-    " i jego wątki zapisane w pamięci podręcznej na tym urządzeniu."
-  ],
-  "c90db88f9421b5ae": ["Otwórz ", ["account"]],
   "27e712cc626ee211": [
     "Zapomnij ",
     ["name"],
@@ -15211,5 +15186,29 @@
   "a225a064cdcfc41a": ["Urządzenie nie zostało jeszcze zatwierdzone na ", ["target"], "."],
   "9a0dec0467a9d35e": ["Nie udało się połączyć z ", ["target"], "."],
   "308d0f4d21435be5": [["target"], " nie jest online w T3 Code."],
-  "8b02d3cdb4d6ac64": "Uruchom tam T3 Code, a następnie połącz się ponownie, aby połączyć bez kodu parowania."
+  "8b02d3cdb4d6ac64": "Uruchom tam T3 Code, a następnie połącz się ponownie, aby połączyć bez kodu parowania.",
+  "e7eff32c7dfaf382": ["Nie można teraz usunąć ", ["name"]],
+  "fa871e428c2924c1": [
+    "Usunięcie wymaga Twojego konta ",
+    ["connect"],
+    ". Zaloguj się lub połącz ponownie, a potem spróbuj jeszcze raz. Wyłącz je, aby przestać go tu używać."
+  ],
+  "9e36adf4dc5897ed": "Wyłącz",
+  "9c8c6811368395d5": ["Usunąć ", ["name"], " z ", ["connect"], "?"],
+  "a9321bd2ffb93bfd": [
+    "Spowoduje to usunięcie go ze wszystkich urządzeń na Twoim koncie ",
+    ["connect"],
+    ". Inne trasy do niego na tym urządzeniu pozostaną."
+  ],
+  "c58aa238eb28e2e4": "Usuń z tego urządzenia",
+  "8fc22e8afc5e7338": ["Usuń z ", ["connect"]],
+  "af5d168b661e0cc5": "Nic nie zostało usunięte",
+  "3ec3507fe3c702b2": [
+    ["name"],
+    " zostało ponownie połączone z ",
+    ["connect"],
+    " po wczytaniu tej listy."
+  ],
+  "08188a216e5794db": ["Nie można usunąć ", ["name"], " z ", ["connect"]],
+  "f2e0a94008d83874": "Na tym urządzeniu nic się nie zmieniło."
 }

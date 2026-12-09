@@ -1,15 +1,20 @@
 import * as Dialog from "../components/ui/Dialog";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
-import { useNavigation } from "@react-navigation/native";
-import { Discovery } from "@t3tools/client-runtime/relay";
+import { connectRemoval, hasConnectOwnedRoute } from "@t3tools/client-runtime/connection";
+import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import { msg, type Msg } from "gt-react-native";
+import { msg } from "gt-react-native";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 
 import { hasCloudPublicConfig } from "../features/cloud/publicConfig";
+import { deregisterManagedRelayEnvironmentCommand } from "../features/cloud/managedRelayState";
 import { m } from "../i18n/messages";
 import { useConnectionController } from "../features/connection/useConnectionController";
 import { useRetryEnvironment } from "../features/connection/useRetryEnvironment";
@@ -28,11 +33,42 @@ import { serverEnvironment } from "./server";
 import { relayEnvironmentDiscovery } from "./relay";
 import { connectPairingUrl as connectPairingUrlCommand } from "../connection/onboarding";
 
-const RELAY_REMOVAL_ACCOUNT_NOTE: Record<Discovery.RelayEnvironmentRegistration, string | Msg> = {
-  registered: msg`It stays on your ${{ connect: "T3 Connect" }} account and keeps its host space. Deregister it under ${{ account: "T3 Account" }} → ${{ connect: "T3 Connect" }} to free it.`,
-  unregistered: msg`It's no longer on your ${{ connect: "T3 Connect" }} account.`,
-  unknown: msg`This doesn't change your ${{ connect: "T3 Connect" }} account. To deregister it there, use ${{ account: "T3 Account" }} → ${{ connect: "T3 Connect" }}.`,
-};
+/**
+ * Removes an environment the account lists from T3 Connect. This device drops its T3 Connect
+ * route once the refreshed listing no longer has it.
+ */
+async function removeFromT3Connect(target: {
+  readonly label: string;
+  readonly accountId: string;
+  readonly environmentId: EnvironmentId;
+  readonly linkedAt: string;
+}) {
+  const { label, ...input } = target;
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    deregisterManagedRelayEnvironmentCommand,
+    input,
+    { reportFailure: false },
+  );
+  if (isAtomCommandInterrupted(result)) return;
+  if (AsyncResult.isSuccess(result)) {
+    void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refreshAfterMutation, undefined);
+    if (!result.value) {
+      Dialog.alert(
+        m(msg("Nothing was removed")),
+        m(
+          msg`${{ name: label }} was linked to ${{ connect: "T3 Connect" }} again after this list loaded.`,
+        ),
+      );
+    }
+    return;
+  }
+  Dialog.alert(
+    m(msg`Could not remove ${{ name: label }} from ${{ connect: "T3 Connect" }}`),
+    errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+      m(msg("Nothing changed on this device.")),
+  );
+}
 
 const connectionPairingUrlAtom = Atom.make("").pipe(
   Atom.keepAlive,
@@ -168,7 +204,6 @@ export function useRemoteConnectionStatus() {
 
 export function useRemoteConnections() {
   const controller = useConnectionController();
-  const navigation = useNavigation();
   const connectionPairingUrl = useAtomValue(connectionPairingUrlAtom);
   const { connectedEnvironments, connectionError, connectionState } = useRemoteConnectionStatus();
 
@@ -196,6 +231,37 @@ export function useRemoteConnections() {
     if (!environment) {
       return;
     }
+    const entry = appAtomRegistry
+      .get(environmentCatalog.catalogValueAtom)
+      .entries.get(environmentId);
+    const discovery = appAtomRegistry.get(relayEnvironmentDiscovery.stateValueAtom);
+    const removal =
+      entry === undefined || !hasCloudPublicConfig() ? "local" : connectRemoval(entry, discovery);
+    const label = environment.environmentLabel;
+    const cancel = { text: m(msg("Cancel")), style: "cancel" } as const;
+    // Captured now, so a refresh while the alert is open cannot retarget the confirmation.
+    const accountId = appAtomRegistry.get(managedRelaySessionAtom)?.accountId;
+    const linkedAt = discovery.environments.get(environmentId)?.environment.linkedAt;
+    if (
+      removal === "unknown" ||
+      (removal === "account" && (accountId === undefined || linkedAt === undefined))
+    ) {
+      // A local removal would delete its data and stop the account from adding it back.
+      Dialog.alert(
+        m(msg`Can't remove ${{ name: label }} right now`),
+        m(
+          msg`Removing it needs your ${{ connect: "T3 Connect" }} account. Sign in or reconnect, then try again. Switch it off to stop using it here.`,
+        ),
+        [
+          cancel,
+          {
+            text: m(msg("Switch off")),
+            onPress: () => void controller.setEnvironmentEnabled(environmentId, false),
+          },
+        ],
+      );
+      return;
+    }
     const remove = {
       text: m(msg("Remove")),
       style: "destructive",
@@ -203,24 +269,21 @@ export function useRemoteConnections() {
         void controller.removeEnvironment(environmentId);
       },
     } as const;
-    if (environment.isRelayManaged) {
-      const registration = Discovery.relayEnvironmentRegistration(
-        appAtomRegistry.get(relayEnvironmentDiscovery.stateValueAtom),
-        environmentId,
-      );
-      const openAccount = {
-        text: m(msg`Open ${{ account: "T3 Account" }}`),
-        onPress: () => navigation.navigate("SettingsAuth"),
-      };
-      const cancel = { text: m(msg("Cancel")), style: "cancel" } as const;
+    if (removal === "account" && accountId !== undefined && linkedAt !== undefined) {
+      const removeFromAccount = {
+        text: m(msg`Remove from ${{ connect: "T3 Connect" }}`),
+        style: "destructive",
+        onPress: () => void removeFromT3Connect({ label, accountId, environmentId, linkedAt }),
+      } as const;
       Dialog.alert(
-        m(msg("Remove from this device?")),
-        `${m(
-          msg`Forget ${{ name: environment.environmentLabel }} and its cached threads on this device.`,
-        )}\n\n${m(RELAY_REMOVAL_ACCOUNT_NOTE[registration])}`,
-        registration === "unregistered" || !hasCloudPublicConfig()
-          ? [cancel, remove]
-          : [cancel, openAccount, remove],
+        m(msg`Remove ${{ name: label }} from ${{ connect: "T3 Connect" }}?`),
+        m(
+          msg`This removes it from every device on your ${{ connect: "T3 Connect" }} account. Other routes to it on this device stay.`,
+        ),
+        // A machine saved over its own route can also be forgotten here, as before.
+        entry !== undefined && !hasConnectOwnedRoute(entry)
+          ? [cancel, { ...remove, text: m(msg("Remove from this device")) }, removeFromAccount]
+          : [cancel, removeFromAccount],
       );
       return;
     }

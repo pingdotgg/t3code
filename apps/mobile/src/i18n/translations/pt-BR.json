@@ -2310,28 +2310,7 @@
   "a7ddc2e3231f2462": "Atualizar ambientes",
   "b7a9f45c51f95881": ["Entre na sua conta T3 para configurar o ", ["product"], "."],
   "ec88a8212d95fe67": "Não mostrar novamente",
-  "f340e3b7ed882d90": [
-    "Ele continua na sua conta ",
-    ["connect"],
-    " e mantém o espaço de host. Cancele o registro em ",
-    ["account"],
-    " → ",
-    ["connect"],
-    " para liberá-lo."
-  ],
-  "69d9229628160937": ["Ele não está mais na sua conta ", ["connect"], "."],
-  "bc2ca92986f086c5": [
-    "Isso não altera sua conta ",
-    ["connect"],
-    ". Para cancelar o registro lá, use ",
-    ["account"],
-    " → ",
-    ["connect"],
-    "."
-  ],
   "819a868b666b7c22": "Remover deste dispositivo?",
-  "76f6f402837b10f8": ["Esquece ", ["name"], " e as threads em cache dele neste dispositivo."],
-  "c90db88f9421b5ae": ["Abrir ", ["account"]],
   "27e712cc626ee211": [
     "Esquece ",
     ["name"],
@@ -14091,7 +14070,10 @@
     [
       "count",
       "plural",
-      { "one": [["count"], " em execução"], "other": [["count"], " em execução"] }
+      {
+        "one": [["count"], " em execução"],
+        "other": [["count"], " em execução"]
+      }
     ]
   ],
   "ed38905fcb789a13": ["Sua sessão em ", ["targetName"], " não pode criar códigos de pareamento."],
@@ -14103,5 +14085,29 @@
   "a225a064cdcfc41a": [["target"], " ainda não aprovou este dispositivo."],
   "9a0dec0467a9d35e": ["Não foi possível conectar a ", ["target"], "."],
   "308d0f4d21435be5": [["target"], " não está online no T3 Code."],
-  "8b02d3cdb4d6ac64": "Inicie o T3 Code lá e reconecte para vincular sem um código de pareamento."
+  "8b02d3cdb4d6ac64": "Inicie o T3 Code lá e reconecte para vincular sem um código de pareamento.",
+  "e7eff32c7dfaf382": ["Não é possível remover ", ["name"], " agora"],
+  "fa871e428c2924c1": [
+    "Para remover, é preciso sua conta do ",
+    ["connect"],
+    ". Entre ou reconecte e tente de novo. Desative para parar de usá-lo aqui."
+  ],
+  "9e36adf4dc5897ed": "Desativar",
+  "9c8c6811368395d5": ["Remover ", ["name"], " do ", ["connect"], "?"],
+  "a9321bd2ffb93bfd": [
+    "Isso o remove de todos os dispositivos da sua conta do ",
+    ["connect"],
+    ". As outras rotas até ele neste dispositivo continuam."
+  ],
+  "c58aa238eb28e2e4": "Remover deste dispositivo",
+  "8fc22e8afc5e7338": ["Remover do ", ["connect"]],
+  "af5d168b661e0cc5": "Nada foi removido",
+  "3ec3507fe3c702b2": [
+    ["name"],
+    " foi vinculado ao ",
+    ["connect"],
+    " novamente depois que esta lista foi carregada."
+  ],
+  "08188a216e5794db": ["Não foi possível remover ", ["name"], " do ", ["connect"]],
+  "f2e0a94008d83874": "Nada mudou neste dispositivo."
 }

@@ -59,15 +59,9 @@ export const EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE: RelayEnvironmentDiscoveryS
   error: Option.none(),
 };
 
-export type RelayEnvironmentRegistration = "registered" | "unregistered" | "unknown";
-
-export function relayEnvironmentRegistration(
-  state: RelayEnvironmentDiscoveryState,
-  environmentId: string,
-): RelayEnvironmentRegistration {
-  if (state.environments.has(environmentId)) return "registered";
-  return state.listed ? "unregistered" : "unknown";
-}
+// An activity-only link has no tunnel, so it is not an environment a client can connect to.
+const connectable = (environments: ReadonlyArray<RelayClientEnvironmentRecord>) =>
+  environments.filter((environment) => environment.endpoint.providerKind === "cloudflare_tunnel");
 
 function validateStatus(
   environment: RelayClientEnvironmentRecord,
@@ -274,9 +268,9 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       }
       yield* Ref.set(activeAccountId, accountId);
 
-      const environments = yield* relay
-        .listEnvironments({ clerkToken })
-        .pipe(Effect.mapError(mapManagedRelayError));
+      const environments = connectable(
+        yield* relay.listEnvironments({ clerkToken }).pipe(Effect.mapError(mapManagedRelayError)),
+      );
       if ((yield* Ref.get(accountGeneration)) !== generation) {
         return;
       }
@@ -344,7 +338,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       }
       const generation = yield* Ref.get(accountGeneration);
       const clerkToken = yield* session.clerkToken;
-      const listed = yield* relay.listEnvironments({ clerkToken });
+      const listed = connectable(yield* relay.listEnvironments({ clerkToken }));
       if ((yield* Ref.get(accountGeneration)) !== generation) {
         return;
       }

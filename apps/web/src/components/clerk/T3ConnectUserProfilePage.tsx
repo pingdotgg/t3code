@@ -213,11 +213,22 @@ export function T3ConnectUserProfilePage() {
     const result = await deregisterEnvironment({
       accountId,
       environmentId: environment.environmentId,
+      linkedAt: environment.linkedAt,
     });
     mutationPendingRef.current = false;
     setDeregisteringEnvironmentId(null);
     setConfirmingEnvironmentId(null);
 
+    if (result._tag === "Success" && !result.value) {
+      environmentsState.refresh();
+      void refreshRelayEnvironments();
+      toastManager.add({
+        type: "warning",
+        title: gt`Nothing was removed`,
+        description: gt`${{ label: environment.label }} was linked to T3 Connect again after this list loaded.`,
+      });
+      return;
+    }
     if (result._tag === "Success") {
       setRemovedEnvironments((current) => {
         const linkedAtById = new Map(current.accountId === accountId ? current.linkedAtById : []);

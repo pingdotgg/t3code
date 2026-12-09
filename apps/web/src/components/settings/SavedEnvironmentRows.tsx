@@ -20,6 +20,7 @@ import {
 } from "@t3tools/contracts";
 import {
   connectionRoutes,
+  hasConnectOwnedRoute,
   hasSavedBearerRoute,
   connectionErrorText,
   connectionStatusText,
@@ -68,7 +69,11 @@ import { TunnelLimitAlert, TunnelUsageMeter, TunnelUsageMeterSkeleton } from "..
 import { environmentCatalog } from "~/connection/catalog";
 import { isLoopbackHostname } from "~/environments/primary/target";
 import { readEnvironmentScope } from "~/state/session";
-import { type EnvironmentPresentation, useRelayEnvironmentDiscovery } from "~/state/environments";
+import {
+  environmentRemoval,
+  type EnvironmentPresentation,
+  useRelayEnvironmentDiscovery,
+} from "~/state/environments";
 import { APP_VERSION } from "~/branding";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -87,7 +92,7 @@ type SavedBackendListRowProps = {
   removingEnvironmentId: EnvironmentId | null;
   onSetEnabled: (environmentId: EnvironmentId, enabled: boolean) => void;
   onSetPinned: (environmentId: EnvironmentId, pinned: boolean) => void;
-  onRemove: (environment: EnvironmentPresentation) => void;
+  onRemove: (environment: EnvironmentPresentation, from: "account" | "device") => void;
   onAddRoute: (environment: EnvironmentPresentation) => void;
   /** The map's details open on a machine's routes; the list keeps them folded. */
   initialRoutesOpen?: boolean;
@@ -211,6 +216,7 @@ export function SavedBackendListRow({
   // Discovery empties its map on every refresh, so hold the last descriptor
   // seen or the glyph would blink back to the generic one each time.
   const relayDiscovery = useRelayEnvironmentDiscovery();
+  const removal = environmentRemoval(environment, relayDiscovery);
   const discoveredDescriptor = Option.getOrNull(
     relayDiscovery.environments.get(environmentId)?.status ?? Option.none(),
   )?.descriptor;
@@ -522,9 +528,19 @@ export function SavedBackendListRow({
             </MenuItem>
           ) : null}
           <MenuSeparator />
-          <MenuItem variant="destructive" onClick={() => onRemove(environment)}>
-            {isRemoving ? gt`Removing…` : gt`Remove from this device…`}
-          </MenuItem>
+          {removal === "account" ? (
+            <MenuItem variant="destructive" onClick={() => onRemove(environment, "account")}>
+              {gt`Remove from T3 Connect…`}
+            </MenuItem>
+          ) : null}
+          {removal === "unknown" ? (
+            // A local removal would delete its data and stop the account from adding it back.
+            <MenuItem disabled>{gt`Remove needs your T3 Connect account`}</MenuItem>
+          ) : removal === "local" || !hasConnectOwnedRoute(environment.entry) ? (
+            <MenuItem variant="destructive" onClick={() => onRemove(environment, "device")}>
+              {isRemoving ? gt`Removing…` : gt`Remove from this device…`}
+            </MenuItem>
+          ) : null}
         </MenuPopup>
       </Menu>
       <RenameEnvironmentDialog
