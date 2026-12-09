@@ -23175,5 +23175,7 @@
   "56a3cb02e961194c": "Aún no hay subagentes",
   "1108860eb12b1a2c": "Abrir los paneles de subagentes, pull requests y cambios de forma proactiva",
   "5343a6d5a58c9fee": "Abre primero los subagentes activos y las pull requests vinculadas. Si no hay, abre Cambios cuando se editan al menos 3 archivos o 50 líneas.",
-  "03f05e395eb0ecad": "proactivo abrir automáticamente subagentes agentes diff pull request pr panel derecho agente finalización"
+  "03f05e395eb0ecad": "proactivo abrir automáticamente subagentes agentes diff pull request pr panel derecho agente finalización",
+  "327349b7943488a4": "Detected on this server",
+  "45b9b77d3e618e7d": "Selecting a command only fills in the fields below."
 }

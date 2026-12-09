@@ -3228,6 +3228,7 @@ export const layerWsRpc = (
           acpRegistryCatalog
             .search(input)
             .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError)),
+        [WS_METHODS.serverListLocalAcpCommands]: (_input) => acpRegistryCatalog.listLocalCommands(),
         [WS_METHODS.serverPrepareAcpRegistryAgent]: (input) =>
           Effect.annotateCurrentSpan({ "acp_registry.agent_id": input.agentId }).pipe(
             Effect.andThen(

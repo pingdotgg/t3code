@@ -1,3 +1,4 @@
+import type { AcpLocalCommandSuggestion } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
 export type WizardNavigation =
@@ -67,6 +68,18 @@ export function isConfiguredAcpRegistryAgent(
     const config = instance.config as Record<string, unknown>;
     return config.source !== "local" && config.agentId === agentId;
   });
+}
+
+export function filterDetectedLocalAcpCommands(
+  commands: ReadonlyArray<AcpLocalCommandSuggestion>,
+  instances: Parameters<typeof isConfiguredAcpRegistryAgent>[0],
+  firstClassAgentIds: ReadonlySet<string>,
+): ReadonlyArray<AcpLocalCommandSuggestion> {
+  return commands.filter(
+    (command) =>
+      command.source === "preset" ||
+      (!firstClassAgentIds.has(command.id) && !isConfiguredAcpRegistryAgent(instances, command.id)),
+  );
 }
 
 export function resolveWizardNavigation(

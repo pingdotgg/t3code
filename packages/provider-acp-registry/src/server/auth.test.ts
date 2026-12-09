@@ -52,6 +52,7 @@ const catalog: AcpRegistrySupport.AcpRegistryCatalog["Service"] = {
     }),
   resolve: () => Effect.succeed(resolved),
   search: () => Effect.die("unused"),
+  listLocalCommands: () => Effect.die("unused"),
   prepare: () => Effect.die("unused"),
   refreshIndex: () => Effect.succeed(false),
   invalidateIndex: () => Effect.void,

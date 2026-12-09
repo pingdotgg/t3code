@@ -86,6 +86,28 @@ export const AcpRegistrySearchResult = Schema.Struct({
 });
 export type AcpRegistrySearchResult = typeof AcpRegistrySearchResult.Type;
 
+const LOCAL_ACP_COMMAND_MAX_COMMANDS = 64;
+const LocalAcpCommandArgument = Schema.String.check(Schema.isMaxLength(1_024));
+
+export const AcpLocalCommandSource = Schema.Literals(["managed", "registry", "preset"]);
+export type AcpLocalCommandSource = typeof AcpLocalCommandSource.Type;
+
+export const AcpLocalCommandSuggestion = Schema.Struct({
+  id: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+  label: TrimmedNonEmptyString.check(Schema.isMaxLength(160)),
+  command: NonBlankString.check(Schema.isMaxLength(4_096)),
+  args: Schema.Array(LocalAcpCommandArgument).check(Schema.isMaxLength(64)),
+  source: AcpLocalCommandSource,
+});
+export type AcpLocalCommandSuggestion = typeof AcpLocalCommandSuggestion.Type;
+
+export const AcpLocalCommandListResult = Schema.Struct({
+  commands: Schema.Array(AcpLocalCommandSuggestion).check(
+    Schema.isMaxLength(LOCAL_ACP_COMMAND_MAX_COMMANDS),
+  ),
+});
+export type AcpLocalCommandListResult = typeof AcpLocalCommandListResult.Type;
+
 export const AcpRegistryPrepareInput = Schema.Struct({
   agentId: AcpRegistryAgentId,
 });

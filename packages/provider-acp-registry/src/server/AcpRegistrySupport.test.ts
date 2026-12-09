@@ -1396,6 +1396,250 @@ describe("AcpRegistrySupport", () => {
   });
 });
 
+describe("buildLocalAcpCommandSuggestions", () => {
+  const resolveAvailable = (available: ReadonlySet<string>) => {
+    const lookups: Array<string> = [];
+    return {
+      lookups,
+      resolve: (command: string) => {
+        lookups.push(command);
+        return Effect.succeed(available.has(command));
+      },
+    };
+  };
+
+  it.effect("derives a registry binary command from its cmd basename and omits packages", () => {
+    const binary = {
+      ...makeAgent({
+        binary: {
+          "linux-x86_64": { archive: archiveUrl, cmd: "./bin/kimi", args: ["--acp"] },
+        },
+      }),
+      id: "kimi",
+      name: "Kimi",
+    } satisfies AcpRegistrySupport.AcpRegistryAgent;
+    const npxOnly = {
+      ...makeAgent({ npx: { package: "@example/acp@1.2.3" } }),
+      id: "npx-only",
+      name: "Npx Only",
+    } satisfies AcpRegistrySupport.AcpRegistryAgent;
+    const otherPlatform = {
+      ...makeAgent({
+        binary: { "windows-x86_64": { archive: archiveUrl, cmd: "agent.exe" } },
+      }),
+      id: "windows-only",
+      name: "Windows Only",
+    } satisfies AcpRegistrySupport.AcpRegistryAgent;
+    const { lookups, resolve } = resolveAvailable(new Set(["kimi"]));
+
+    return Effect.gen(function* () {
+      const suggestions = yield* AcpRegistrySupport.buildLocalAcpCommandSuggestions({
+        registryAgents: [binary, npxOnly, otherPlatform],
+        platformTarget: "linux-x86_64",
+        managed: [],
+        presets: [],
+        resolveCommand: resolve,
+      });
+
+      expect(suggestions).toEqual([
+        { id: "kimi", label: "Kimi", command: "kimi", args: ["--acp"], source: "registry" },
+      ]);
+      expect(lookups).toEqual(["kimi"]);
+    });
+  });
+
+  it.effect("prefers a managed install over the same agent on PATH", () => {
+    const agent = {
+      ...makeAgent({
+        binary: {
+          "linux-x86_64": {
+            archive: archiveUrl,
+            cmd: "bin/kimi",
+            args: ["--profile", "acp"],
+          },
+        },
+      }),
+      id: "kimi",
+      name: "Kimi",
+    } satisfies AcpRegistrySupport.AcpRegistryAgent;
+    const managedPath = "/t3/tools/kimi/1.2.3/linux-x86_64/bin/kimi";
+    const { lookups, resolve } = resolveAvailable(new Set([managedPath]));
+
+    return Effect.gen(function* () {
+      const suggestions = yield* AcpRegistrySupport.buildLocalAcpCommandSuggestions({
+        registryAgents: [agent],
+        platformTarget: "linux-x86_64",
+        managed: [{ agent, executablePath: managedPath, distribution: "binary" }],
+        presets: [],
+        resolveCommand: resolve,
+      });
+
+      expect(suggestions).toEqual([
+        {
+          id: "kimi",
+          label: "Kimi",
+          command: managedPath,
+          args: ["--profile", "acp"],
+          source: "managed",
+        },
+      ]);
+      expect(lookups).toEqual([managedPath]);
+    });
+  });
+
+  it.effect("resolves a command shared by several agents once", () => {
+    const agent = (id: string, name: string) => ({
+      ...makeAgent({ binary: { "linux-x86_64": { archive: archiveUrl, cmd: "bin/shared" } } }),
+      id,
+      name,
+    });
+    const { lookups, resolve } = resolveAvailable(new Set(["shared"]));
+
+    return Effect.gen(function* () {
+      const suggestions = yield* AcpRegistrySupport.buildLocalAcpCommandSuggestions({
+        registryAgents: [agent("beta", "Beta"), agent("alpha", "Alpha")],
+        platformTarget: "linux-x86_64",
+        managed: [],
+        presets: [],
+        resolveCommand: resolve,
+      });
+
+      expect(suggestions.map((suggestion) => suggestion.id)).toEqual(["alpha", "beta"]);
+      expect(lookups).toEqual(["shared"]);
+    });
+  });
+
+  it.effect("includes a preset only when its command resolves", () => {
+    const presets = [
+      { id: "dsh", label: "DSH", command: "dsh", args: ["--profile", "acp"] },
+    ] as const;
+    const missing = resolveAvailable(new Set());
+    const found = resolveAvailable(new Set(["dsh"]));
+
+    return Effect.gen(function* () {
+      const absent = yield* AcpRegistrySupport.buildLocalAcpCommandSuggestions({
+        registryAgents: [],
+        platformTarget: "linux-x86_64",
+        managed: [],
+        presets,
+        resolveCommand: missing.resolve,
+      });
+      const present = yield* AcpRegistrySupport.buildLocalAcpCommandSuggestions({
+        registryAgents: [],
+        platformTarget: "linux-x86_64",
+        managed: [],
+        presets,
+        resolveCommand: found.resolve,
+      });
+
+      expect(absent).toEqual([]);
+      expect(present).toEqual([
+        {
+          id: "dsh",
+          label: "DSH",
+          command: "dsh",
+          args: ["--profile", "acp"],
+          source: "preset",
+        },
+      ]);
+    });
+  });
+});
+
+describe("AcpRegistryCatalog.listLocalCommands", () => {
+  it.effect("lists managed, PATH, and preset commands without fetching the registry", () => {
+    const managedAgent = {
+      ...makeAgent({
+        binary: { "linux-x86_64": { archive: archiveUrl, cmd: "bin/other", args: ["--acp"] } },
+      }),
+      id: "other",
+      name: "Other",
+      version: "1.0.0",
+    } satisfies AcpRegistrySupport.AcpRegistryAgent;
+    const pathAgent = {
+      ...makeAgent({
+        binary: { "linux-x86_64": { archive: archiveUrl, cmd: "./bin/kimi", args: ["--acp"] } },
+      }),
+      id: "kimi",
+      name: "Kimi",
+    } satisfies AcpRegistrySupport.AcpRegistryAgent;
+    const npxOnly = {
+      ...makeAgent({ npx: { package: "@example/acp@1.2.3" } }),
+      id: "npx-only",
+      name: "Npx Only",
+    } satisfies AcpRegistrySupport.AcpRegistryAgent;
+    const lookups: Array<string> = [];
+
+    return Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-acp-local-commands-",
+      });
+      const managedPath = path.join(
+        cacheDir,
+        "tools",
+        "other",
+        "1.0.0",
+        "linux-x86_64",
+        "bin",
+        "other",
+      );
+      yield* fileSystem.makeDirectory(path.dirname(managedPath), { recursive: true });
+      yield* fileSystem.writeFileString(managedPath, "#!/bin/sh\n");
+      yield* fileSystem.chmod(managedPath, 0o755);
+      yield* fileSystem.makeDirectory(path.join(cacheDir, "acp-registry"), { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(cacheDir, "acp-registry", "registry.json"),
+        JSON.stringify({ version: "1.0.0", agents: [managedAgent, pathAgent, npxOnly] }),
+      );
+
+      const catalog = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+        cacheDir,
+        toolsDir: path.join(cacheDir, "tools"),
+        registryUrl,
+      }).pipe(
+        Effect.provideService(SpawnExecutableResolution, (command) => {
+          lookups.push(command);
+          return command === "kimi" || command === "dsh" ? `/resolved/${command}` : command;
+        }),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make(() => Effect.die("listLocalCommands fetched the registry")),
+        ),
+      );
+      const result = yield* catalog.listLocalCommands();
+
+      expect(lookups).toEqual([managedPath, "kimi", "dsh"]);
+      expect(result.commands).toEqual([
+        { id: "other", label: "Other", command: managedPath, args: ["--acp"], source: "managed" },
+        { id: "kimi", label: "Kimi", command: "kimi", args: ["--acp"], source: "registry" },
+        {
+          id: "dsh",
+          label: "DSH",
+          command: "dsh",
+          args: ["--profile", "acp"],
+          source: "preset",
+        },
+      ]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          TestProviderHost.layer().pipe(
+            Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+      ),
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.Architecture, "x64"),
+      Effect.provideService(HostProcess.LinuxLibc, "gnu"),
+    );
+  });
+});
+
 describe("acpRegistryManagedBinaryDirectories", () => {
   it.effect("lists managed package and binary command directories", () =>
     Effect.gen(function* () {

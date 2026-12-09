@@ -89,6 +89,7 @@ import {
   AcpRegistryListSessionsResult,
   AcpRegistryListProvidersInput,
   AcpRegistryListProvidersResult,
+  AcpLocalCommandListResult,
   AcpRegistryLogoutInput,
   AcpRegistryLogoutResult,
   AcpRegistryManagedBinaryUninstallInput,
@@ -657,6 +658,7 @@ export const WS_METHODS = {
   serverDiscoverSourceControl: "server.discoverSourceControl",
   serverCheckSecretSource: "server.checkSecretSource",
   serverSearchAcpRegistry: "server.searchAcpRegistry",
+  serverListLocalAcpCommands: "server.listLocalAcpCommands",
   serverPrepareAcpRegistryAgent: "server.prepareAcpRegistryAgent",
   serverUninstallAcpRegistryManagedBinary: "server.uninstallAcpRegistryManagedBinary",
   serverAcceptAcpRegistryUrlAuth: "server.acceptAcpRegistryUrlAuth",
@@ -1186,6 +1188,12 @@ const WsServerSearchAcpRegistryRpc = Rpc.make(WS_METHODS.serverSearchAcpRegistry
   payload: AcpRegistrySearchInput,
   success: AcpRegistrySearchResult,
   error: Schema.Union([AcpRegistryOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsServerListLocalAcpCommandsRpc = Rpc.make(WS_METHODS.serverListLocalAcpCommands, {
+  payload: Schema.Struct({}),
+  success: AcpLocalCommandListResult,
+  error: EnvironmentAuthorizationError,
 });
 
 const WsServerPrepareAcpRegistryAgentRpc = Rpc.make(WS_METHODS.serverPrepareAcpRegistryAgent, {
@@ -2761,6 +2769,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerDiscoverSourceControlRpc,
   WsServerCheckSecretSourceRpc,
   WsServerSearchAcpRegistryRpc,
+  WsServerListLocalAcpCommandsRpc,
   WsServerPrepareAcpRegistryAgentRpc,
   WsServerUninstallAcpRegistryManagedBinaryRpc,
   WsServerAcceptAcpRegistryUrlAuthRpc,
