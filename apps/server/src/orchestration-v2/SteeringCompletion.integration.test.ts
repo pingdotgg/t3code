@@ -3707,6 +3707,8 @@ it.effect("an agent's auto send steers past its own explicitly queued message", 
 it.effect.each([
   { requestKind: "user_input", wakeKind: "delegated_completion" },
   { requestKind: "secret_request", wakeKind: "scheduled_wake" },
+  { requestKind: "user_input", wakeKind: "agent_send" },
+  { requestKind: "user_input", wakeKind: "agent_restart" },
 ] as const)(
   "queues $wakeKind while $requestKind is pending and starts it after the turn completes",
   ({ requestKind, wakeKind }) =>
@@ -3832,9 +3834,11 @@ it.effect.each([
           text: wakeText,
           attachments: [],
           dispatchMode:
-            wakeKind === "scheduled_wake"
-              ? { type: "start_immediately" }
-              : { type: "queue_after_active" },
+            wakeKind === "delegated_completion"
+              ? { type: "queue_after_active" }
+              : wakeKind === "agent_restart"
+                ? { type: "restart_active", targetRunId: first.runId }
+                : { type: "start_immediately" },
           ...(wakeKind === "scheduled_wake"
             ? {
                 deliveryIntent: "auto" as const,
@@ -3850,8 +3854,13 @@ it.effect.each([
                 },
               }
             : {}),
+          ...(wakeKind === "agent_send" ? { deliveryIntent: "auto" as const } : {}),
+          ...(wakeKind === "agent_send" || wakeKind === "agent_restart"
+            ? { senderThreadId: ThreadId.make(`thread:delegated-task:${name}`) }
+            : {}),
           createdBy: "agent",
-          creationSource: "server",
+          creationSource:
+            wakeKind === "agent_send" || wakeKind === "agent_restart" ? "mcp" : "server",
         });
         yield* worker.drain();
 
@@ -3860,6 +3869,20 @@ it.effect.each([
         assert.lengthOf(started, 1);
         const queuedRun = whileWaiting.runs.find((run) => run.userMessageId === wakeMessageId);
         assert.equal(queuedRun?.status, "queued");
+        if (wakeKind === "agent_send") {
+          const promoted = yield* Effect.exit(
+            orchestrator.dispatch({
+              type: "queued-message.promote-to-steer",
+              commandId: CommandId.make(`promote:${name}`),
+              threadId,
+              queuedRunId: queuedRun!.id,
+              targetRunId: first.runId,
+            }),
+          );
+          assert.equal(promoted._tag, "Failure");
+          yield* worker.drain();
+          assert.deepEqual(steered, []);
+        }
         if (requestKind === "secret_request") {
           const secret = whileWaiting.turnItems.find((item) => item.id === secretItemId);
           assert.equal(secret?.type === "secret_request" ? secret.secretStatus : null, "pending");

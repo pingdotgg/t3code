@@ -104,8 +104,8 @@ export function goalCommandStopsActiveRun(
   }
 }
 
-/** Background wakes, delegated completions and scheduled-task runs; nobody typed these. */
-export function isAutomaticWakeMessage(
+/** Background wakes, delegated completions and scheduled-task runs continue snoozed work. */
+export function continuesSnoozedWork(
   message: Pick<
     OrchestrationV2ConversationMessage,
     "notification" | "delegatedCompletion" | "scheduledTaskId"
@@ -116,6 +116,16 @@ export function isAutomaticWakeMessage(
     message.delegatedCompletion !== undefined ||
     message.scheduledTaskId !== undefined
   );
+}
+
+/** Messages no person typed: agent and system sends, and every automatic wake. */
+export function isAutomaticWakeMessage(
+  message: Pick<
+    OrchestrationV2ConversationMessage,
+    "createdBy" | "notification" | "delegatedCompletion" | "scheduledTaskId"
+  >,
+): boolean {
+  return message.createdBy !== "user" || continuesSnoozedWork(message);
 }
 
 /** Whether `runId` is blocked waiting on a human approval, question, or secret. */

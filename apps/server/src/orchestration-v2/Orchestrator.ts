@@ -141,6 +141,7 @@ import {
 import { CheckpointServiceV2 } from "./CheckpointService.ts";
 import {
   CommandPolicyV2,
+  continuesSnoozedWork,
   followUpOwnerRun,
   goalCommandStopsActiveRun,
   hasPendingHumanRequest,
@@ -8127,8 +8128,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     // Background wakes, delegated completions and scheduled-task runs continue work the user
     // already snoozed, so only a message someone actually sent ends the snooze.
-    const automaticWake = isAutomaticWakeMessage(command);
-    if (projection.thread.snoozedUntil != null && !automaticWake) {
+    if (projection.thread.snoozedUntil != null && !continuesSnoozedWork(command)) {
       const now = yield* DateTime.now;
       const thread: OrchestrationV2AppThread = {
         ...projection.thread,
@@ -8221,10 +8221,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       goalCommand === null
         ? resolveMessageDispatch(projection, command)
         : resolveMessageDispatchIntent(projection, command.dispatchMode, command.deliveryIntent);
-    // Steering a turn that waits on a person can cancel their open question or approval.
+    // Steering or restarting a turn that waits on a person can cancel their open question or approval.
     if (
-      dispatchMode.type === "steer_active" &&
-      automaticWake &&
+      (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") &&
+      isAutomaticWakeMessage(command) &&
       (yield* runHasPendingHumanRequest(
         command,
         command.threadId,
@@ -13179,6 +13179,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         commandType: command.type,
         cause: "Automatic completion deliveries cannot be promoted to Steer.",
+      });
+    }
+    // Also stops a steer parked while the turn was starting from landing on its open prompt.
+    if (
+      isAutomaticWakeMessage(queuedMessage) &&
+      (yield* runHasPendingHumanRequest(command, command.threadId, projection, command.targetRunId))
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "The turn is waiting for an answer; this message will run when the turn ends.",
       });
     }
 

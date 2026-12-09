@@ -314,6 +314,15 @@ it.each([
   assert.equal(CommandPolicy.hasPendingHumanRequest(projection, activeRunId), expected);
 });
 
+// regression: #26841 an agent's t3_thread_send is not a person typing, so it must not interrupt one
+it.each([
+  ["an agent send", "agent", true],
+  ["a system send", "system", true],
+  ["a user message", "user", false],
+] as const)("isAutomaticWakeMessage for %s", (_, createdBy, expected) => {
+  assert.equal(CommandPolicy.isAutomaticWakeMessage({ createdBy }), expected);
+});
+
 const layer = it.layer(CommandPolicy.layer);
 
 layer("CommandPolicyV2", (it) => {
