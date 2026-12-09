@@ -165,18 +165,23 @@ function startOccurrence(
 ): number {
   const { near } = start;
   if (!near) return start.occurrence;
+  // Hits are numbered per segment, but a snippet reads on past a paragraph or heading.
+  const whole = segments.join("\n");
   let best = { occurrence: 0, shared: 0 };
   let occurrence = 0;
+  let base = 0;
   for (const text of segments) {
     const lengths: number[] = [];
     const offsets = findThreadSearchOccurrences(text, query, lengths);
     for (const [index, offset] of offsets.entries()) {
+      const at = base + offset;
       const shared =
-        sharedRun(near.before, near.before.length - 1, text, offset - 1, -1) +
-        sharedRun(near.after, 0, text, offset + lengths[index]!, 1);
+        sharedRun(near.before, near.before.length - 1, whole, at - 1, -1) +
+        sharedRun(near.after, 0, whole, at + lengths[index]!, 1);
       if (shared > best.shared) best = { occurrence, shared };
       occurrence++;
     }
+    base += text.length + 1;
   }
   return best.occurrence;
 }

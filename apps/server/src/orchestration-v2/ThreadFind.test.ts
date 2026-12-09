@@ -397,6 +397,16 @@ describe("V2 thread find", () => {
       // The snippet drops markdown marks and collapses whitespace; the render shows the path as a label.
       const auth = yield* near("auth", "auth", "…before we touch anything else in the ", " flow.");
       assert.deepEqual(auth.match, { entryId: "auth", runId, occurrence: 1 });
+      // A paragraph or heading of its own has its surrounding text in other rendered blocks.
+      yield* putItems([
+        item("blocks", 3, "décafé\n\ncafé"),
+        item("heading", 4, "authentication\n\n# auth\n\nlater"),
+      ]);
+      assert.equal((yield* near("blocks", "café", "décafé ", "")).match?.occurrence, 1);
+      assert.equal(
+        (yield* near("heading", "auth", "authentication # ", " later")).match?.occurrence,
+        1,
+      );
       // Text that is nowhere in the message starts at its first hit, as without it.
       assert.equal((yield* near("auth", "auth", "≠", "≠")).match?.occurrence, 0);
     }).pipe(Effect.provide(layerTest)),
