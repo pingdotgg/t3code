@@ -8841,6 +8841,8 @@
   "9ade536105186bfc": "Den här miljöns server stöder inte fästning än. Uppdatera servern för att använda Fäst.",
   "9f6d295cdaf7958b": "Den här miljöns server stöder inte att ändra ordning på fästa trådar än. Uppdatera servern för att ändra ordningen.",
   "3b890173a6021412": "Uppdatera den här miljöns server för att ändra ordning på aktiva trådar.",
+  "54604e3f4e62f601": ["Lossa gruppen ”", ["name"], "”?"],
+  "a7c968e6e1d16e87": "Det här flyttar gruppens trådar från dina fästa trådar.",
   "d1b05dce314d9c1e": "Lossa tråden ”den här tråden”?",
   "d76787f796274a3c": ["Lossa tråden ”", ["title"], "”?"],
   "6695b76e97426e7a": "Det här flyttar tråden från dina fästa trådar.",
@@ -9311,6 +9313,8 @@
   "392f151cfaf9c7cc": "Enter för att spara citatkommentaren; Command/Ctrl+Enter för att spara och skicka; Shift+Enter för ny rad.",
   "719979312f837062": "Lägg till en valfri kommentar...",
   "5faaba2f94d48413": "Korta ned kommentaren",
+  "3c8a9de1773bb67a": "Kasta din kommentar?",
+  "abac141768d80661": "Fortsätt redigera",
   "55ea4384a5bea291": "Spara",
   "f4238bce6dd83f34": [
     "Kommentarer får innehålla högst",
@@ -21227,6 +21231,8 @@
   "e2d530b6975f1016": "Stäng meddelandet om leverantörsuppdatering",
   "3cef7762c22f5fb1": "Stäng tills leverantörsstatusen ändras",
   "0d3c18666db35887": ["Gruppåtgärder för ", ["name"]],
+  "e63f39d2dec63ede": "Lossa grupp",
+  "9f574222c0dc9b59": "Fäst grupp",
   "d13b02f1d40e3334": "Öppna gruppen igen",
   "dd34a9899eea60c4": "Avsluta grupp",
   "1a6b9a352e22522d": "Väck grupp",
@@ -22921,5 +22927,13 @@
   "cae9a2562d292fb2": "Tas bort när du loggar ut från T3 Connect eller byter konto.",
   "d26940b4c84bc412": "Det gick inte att parkoppla direkt",
   "cf60d69dc03bf548": "Den här rutten ändrades eller togs bort under parkopplingen.",
-  "7fb949a3145125c8": "Parkopplar…"
+  "7fb949a3145125c8": "Parkopplar…",
+  "d1f5354a78226035": "Den här tråden är i ett eget fönster",
+  "8f854df0cff4fba4": "Hämta tillbaka hit",
+  "42b160509203f90d": "Visa fönster",
+  "4e4aef4304d3d46b": "Återgå till huvudfönstret",
+  "fdce7a834dd0dc4e": "Öppna i eget fönster",
+  "3c308ae0ad70a2b1": "Högerklicka på en tråd för att öppna den i ett eget fönster.",
+  "d5955ff43dc976f4": "Fristående trådfönster",
+  "0419a86dcbff1088": "beta popout lossa flytande fristående tråd fönster"
 }
