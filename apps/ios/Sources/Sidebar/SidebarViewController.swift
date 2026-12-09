@@ -639,18 +639,21 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
         var snapshot = NSDiffableDataSourceSnapshot<Int, SidebarList.Row>()
         snapshot.appendSections([0])
         snapshot.appendItems(next.rows)
-        snapshot.reconfigureItems(changed.filter { source.indexPath(for: $0) != nil })
-        source.apply(snapshot, animatingDifferences: false)
-        restoreSelection(selection)
         let top = -tableView.adjustedContentInset.top
         if restoreTop {
             tableView.contentOffset.y = top
-            restoreTop = false
-        } else if offset > top + 1, let anchor, let path = source.indexPath(for: anchor.row) {
+            source.applySnapshotUsingReloadData(snapshot)
+        } else {
+            snapshot.reconfigureItems(changed.filter { source.indexPath(for: $0) != nil })
+            source.apply(snapshot, animatingDifferences: false)
+        }
+        restoreSelection(selection)
+        if !restoreTop, offset > top + 1, let anchor, let path = source.indexPath(for: anchor.row) {
             tableView.layoutIfNeeded()
             let bottom = tableView.contentSize.height + tableView.adjustedContentInset.bottom - tableView.bounds.height
             tableView.contentOffset.y = max(top, min(bottom, tableView.rectForRow(at: path).minY - anchor.delta))
         }
+        restoreTop = false
     }
 
     private func updateEmptyState() {

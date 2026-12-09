@@ -621,8 +621,14 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
         loadingOlder = loading
         displayedCollapsed = hidden
         display = fresh
-        next.reconfigureItems(updates.filter { next.indexOfItem($0) != nil && source.indexPath(for: $0) != nil })
-        source.apply(next, animatingDifferences: false)
+        if restoreTop {
+            // A diff can re-anchor an old result after the offset was reset.
+            tableView.contentOffset.y = top
+            source.applySnapshotUsingReloadData(next)
+        } else {
+            next.reconfigureItems(updates.filter { next.indexOfItem($0) != nil && source.indexPath(for: $0) != nil })
+            source.apply(next, animatingDifferences: false)
+        }
         selectCurrent()
         if next.numberOfItems == 0 && filtered {
             var config = UIContentUnavailableConfiguration.empty()
@@ -640,16 +646,14 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
             label.numberOfLines = 0
             tableView.backgroundView = label
         } else { tableView.backgroundView = nil }
-        if restoreTop {
-            tableView.contentOffset.y = top
-            restoreTop = false
-        } else if offset > top + 1, let anchor = anchors.first(where: \.stable) ?? anchors.first,
-                  let path = source.indexPath(for: anchor.row) {
+        if !restoreTop, offset > top + 1, let anchor = anchors.first(where: \.stable) ?? anchors.first,
+           let path = source.indexPath(for: anchor.row) {
             tableView.layoutIfNeeded()
             let bottom = tableView.contentSize.height + tableView.adjustedContentInset.bottom - tableView.bounds.height
             let target = max(top, min(bottom, tableView.rectForRow(at: path).minY - anchor.delta))
             if abs(target - tableView.contentOffset.y) > 0.5 { tableView.contentOffset.y = target }
         }
+        restoreTop = false
     }
 
     private func selectCurrent() {
