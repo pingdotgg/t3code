@@ -36,7 +36,7 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 const DEV_TOKEN = "reusable-dev-auth-token-that-is-long-enough";
 class AuthTestApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.auth) {}
 
-const makeLayerRoutes = (dpopPublicBaseUrl?: URL) => {
+const makeAuthTestLayers = (dpopPublicBaseUrl?: URL) => {
   const layerConfig = Layer.effect(
     ServerConfig.ServerConfig,
     Effect.gen(function* () {
@@ -58,7 +58,7 @@ const makeLayerRoutes = (dpopPublicBaseUrl?: URL) => {
     Layer.provide(ServerEnvironment.layerIdentity),
     Layer.provide(layerConfig),
   );
-  return HttpApiBuilder.layer(AuthTestApi).pipe(
+  const layerRoutes = HttpApiBuilder.layer(AuthTestApi).pipe(
     Layer.provide(AuthHttp.layer),
     Layer.provide(AuthHttp.layerAuthenticatedAuth),
     Layer.provideMerge(layerEnvironmentAuth),
@@ -71,8 +71,9 @@ const makeLayerRoutes = (dpopPublicBaseUrl?: URL) => {
     ),
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
+  return { layerConfig, layerEnvironmentAuth, layerRoutes };
 };
-const layerRoutes = makeLayerRoutes();
+const { layerConfig, layerEnvironmentAuth, layerRoutes } = makeAuthTestLayers();
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const postJson = (path: string, body: unknown, headers?: Readonly<Record<string, string>>) =>
@@ -231,7 +232,9 @@ it.live.each([
       });
     return yield* Effect.acquireUseRelease(
       Effect.sync(() =>
-        HttpRouter.toWebHandler(makeLayerRoutes(publicBaseUrl), { disableLogger: true }),
+        HttpRouter.toWebHandler(makeAuthTestLayers(publicBaseUrl).layerRoutes, {
+          disableLogger: true,
+        }),
       ),
       (environment) =>
         Effect.promise(async () => {
