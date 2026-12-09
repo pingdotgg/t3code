@@ -821,7 +821,8 @@ const makeLaptop = (
           call: ((scope, tool, environmentId, params) =>
             forwarding.call(scope, tool, environmentId, params).pipe(
               Effect.tap(() =>
-                lostLaunchReply !== undefined && tool === ProjectToolkit.tools.t3_thread_launch
+                lostLaunchReply !== undefined &&
+                tool.name === ProjectToolkit.tools.t3_thread_launch.name
                   ? Ref.getAndSet(lostLaunchReply, false).pipe(
                       Effect.flatMap((lost) =>
                         lost
@@ -1286,7 +1287,7 @@ it.effect.each([
         yield* a.settings.updateSettings({
           delegateRoles: { review: { prompt: "Use the environment-wide rules." } },
           projectSettingsOverrides: {
-            "project:laptop": { delegateRoles: { review: { prompt } } },
+            [ProjectId.make("project:laptop")]: { delegateRoles: { review: { prompt } } },
           },
         });
 

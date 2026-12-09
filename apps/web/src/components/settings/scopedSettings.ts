@@ -779,13 +779,21 @@ export function planDelegateRoleModelReset(
         : undefined;
       if ((effectiveRole?.modelSelection ?? null) === null) continue;
       const current = settings.projectSettingsOverrides[member.id] ?? {};
+      const nextDelegateRoles = mergeScopedDelegateRoles(
+        current.delegateRoles,
+        { [roleId]: { modelSelection: null } },
+        settings.delegateRoles,
+      );
+      const { delegateRoles: _prevDelegateRoles, ...currentWithoutDelegateRoles } = current;
       const entry: ProjectSettingsOverrides = {
-        ...current,
-        delegateRoles: mergeScopedDelegateRoles(
-          current.delegateRoles,
-          { [roleId]: { modelSelection: null } },
-          settings.delegateRoles,
-        ) as ProjectSettingsOverrides["delegateRoles"],
+        ...currentWithoutDelegateRoles,
+        ...(nextDelegateRoles !== undefined
+          ? {
+              delegateRoles: nextDelegateRoles as NonNullable<
+                ProjectSettingsOverrides["delegateRoles"]
+              >,
+            }
+          : {}),
       };
       const existing = writes.get(member.environmentId);
       writes.set(member.environmentId, {
@@ -803,6 +811,7 @@ export function planDelegateRoleModelReset(
     serverWrites = [...writes.values()];
   } else {
     serverWrites = connectedEnvironments.flatMap((environment) => {
+      if (!environment.serverConfig) return [];
       const settings = environment.serverConfig.settings;
       if (!builtin && !Object.hasOwn(settings.delegateRoles, roleId)) return [];
       return [

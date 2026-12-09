@@ -1238,12 +1238,14 @@ describe("delegateRoles patches at environment and project scope", () => {
     });
     const projectScope = {
       kind: "project" as const,
-      key: "project:shared",
+      group: {} as never,
+      environmentId: null,
       label: "Shared",
       members: [
-        { environmentId: envA.environmentId, id: projectAId, label: "EnvA" },
-        { environmentId: envB.environmentId, id: projectBId, label: "EnvB" },
+        { environmentId: envA.environmentId, id: projectAId, label: "EnvA" } as never,
+        { environmentId: envB.environmentId, id: projectBId, label: "EnvB" } as never,
       ],
+      environmentIds: [envA.environmentId, envB.environmentId],
     };
     const resetPlan = planDelegateRoleModelReset(projectScope, [envA, envB], "reviewer");
     expect(resetPlan.serverWrites).toHaveLength(1);

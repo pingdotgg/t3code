@@ -449,29 +449,23 @@ const make = Effect.gen(function* () {
           ),
         );
         if (roleDisabled) {
-          return yield* Effect.fail(
-            new OrchestratorMcpFailure({
-              code: "invalid_request",
-              message: `Delegation role "${input.role}" is disabled.`,
-            }),
-          );
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `Delegation role "${input.role}" is disabled.`,
+          });
         }
         if (roleUnknown) {
-          return yield* Effect.fail(
-            new OrchestratorMcpFailure({
-              code: "invalid_request",
-              message: `Delegation role "${input.role}" is not configured.`,
-            }),
-          );
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `Delegation role "${input.role}" is not configured.`,
+          });
         }
         task = taskPrompt(input, rolePrefix);
         if (task.length > MAX_REMOTE_LAUNCH_MESSAGE_LENGTH) {
-          return yield* Effect.fail(
-            new OrchestratorMcpFailure({
-              code: "invalid_request",
-              message: `Combined task and role prompt (${task.length} characters) exceeds the ${MAX_REMOTE_LAUNCH_MESSAGE_LENGTH}-character limit. Shorten the task or role prompt.`,
-            }),
-          );
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `Combined task and role prompt (${task.length} characters) exceeds the ${MAX_REMOTE_LAUNCH_MESSAGE_LENGTH}-character limit. Shorten the task or role prompt.`,
+          });
         }
         title = input.title ?? parent.thread.title;
       }

@@ -14,13 +14,7 @@ import {
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import {
-  InfoIcon,
-  MinusIcon,
-  PencilIcon,
-  PlusIcon,
-  RotateCcwIcon,
-} from "lucide-react";
+import { InfoIcon, MinusIcon, PencilIcon, PlusIcon, RotateCcwIcon } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
 import { getCustomModelOptionsByInstance } from "../../modelSelection";
@@ -438,23 +432,24 @@ export function DelegationSettings() {
       if (isBuiltinDelegateRole(role.id) || reservedRoleSet.has(newRoleId) || !canRenameRoles) {
         return false;
       }
+      const baseConfig = delegateRoleConfigForRename(
+        role,
+        ownRoleConfig(settings.delegateRoles, role.id),
+      );
+      const { description: baseDescription, prompt: basePrompt, ...restConfig } = baseConfig;
+      const nextDescription =
+        patch.description === undefined
+          ? baseDescription
+          : patch.description === null
+            ? undefined
+            : patch.description;
+      const nextPrompt =
+        patch.prompt === undefined ? basePrompt : patch.prompt === null ? undefined : patch.prompt;
       const nextConfig: DelegateRoleConfig = {
-        ...delegateRoleConfigForRename(role, ownRoleConfig(settings.delegateRoles, role.id)),
+        ...restConfig,
+        ...(nextDescription !== undefined ? { description: nextDescription } : {}),
+        ...(nextPrompt !== undefined ? { prompt: nextPrompt } : {}),
       };
-      if (patch.description !== undefined) {
-        if (patch.description === null) {
-          delete nextConfig.description;
-        } else {
-          nextConfig.description = patch.description;
-        }
-      }
-      if (patch.prompt !== undefined) {
-        if (patch.prompt === null) {
-          delete nextConfig.prompt;
-        } else {
-          nextConfig.prompt = patch.prompt;
-        }
-      }
       const saved = await updateSettings({
         delegateRoles: {
           [role.id]: null,
