@@ -3,6 +3,8 @@ import {
   AcpRegistryOperationError,
   AcpRegistryOperationErrorReason,
   TrimmedNonEmptyString,
+  type AcpLocalCommandListResult,
+  type AcpLocalCommandSuggestion,
   type AcpRegistryManagedBinaryUninstallInput,
   type AcpRegistryManagedBinaryUninstallResult,
   type AcpRegistryPrepareInput,
@@ -11,6 +13,7 @@ import {
   type AcpRegistrySearchResult,
   type AcpRegistryDistribution as AcpRegistryDistributionKind,
 } from "@t3tools/contracts";
+import { acpLocalCommandPresets, type AcpLocalCommandPreset } from "../client.ts";
 import type { AcpRegistryDistributionPreference } from "../settings.ts";
 import type { AcpRegistrySettings } from "../settings.ts";
 import { cliArchiveTarCommand } from "@t3tools/shared/cliRelease";
@@ -340,6 +343,117 @@ function withPreferredPath(
   };
 }
 
+interface AcpRegistryManagedInstall {
+  readonly agentId: string;
+  readonly directory: string;
+  readonly executablePath?: string;
+  readonly distribution: AcpRegistryDistributionKind;
+}
+
+const acpRegistryManagedInstalls = Effect.fn("acpRegistryManagedInstalls")(function* (input: {
+  readonly cacheDir: string;
+  readonly toolsDir: string;
+  readonly platform: NodeJS.Platform;
+  readonly architecture: NodeJS.Architecture;
+}): Effect.fn.Return<
+  ReadonlyArray<AcpRegistryManagedInstall>,
+  never,
+  FileSystem.FileSystem | Path.Path
+> {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const libc = input.platform === "linux" ? yield* HostProcess.LinuxLibc : undefined;
+  const target = resolveAcpRegistryPlatformTarget(input.platform, input.architecture, libc);
+  const registryDirectory = path.join(input.cacheDir, "acp-registry");
+  const installsDirectory = input.toolsDir;
+  const packageReceiptsDirectory = path.join(registryDirectory, "package-installs");
+  const listDirectories = (directory: string) =>
+    fileSystem.readDirectory(directory).pipe(Effect.orElseSucceed((): Array<string> => []));
+  const installs: Array<AcpRegistryManagedInstall> = [];
+
+  for (const receiptFile of (yield* listDirectories(packageReceiptsDirectory)).toSorted()) {
+    const receipt = yield* fileSystem
+      .readFileString(path.join(packageReceiptsDirectory, receiptFile))
+      .pipe(
+        Effect.map(decodePackageInstallReceipt),
+        Effect.orElseSucceed(() => Option.none()),
+      );
+    if (
+      Option.isSome(receipt) &&
+      receipt.value.binDirectory ===
+        path.join(
+          installsDirectory,
+          receipt.value.agentId,
+          encodeURIComponent(receipt.value.agentVersion),
+          receipt.value.distribution === "npx" ? "npm" : "python",
+          ...(receipt.value.distribution === "npx" && input.platform === "win32" ? [] : ["bin"]),
+        ) &&
+      path.dirname(receipt.value.executablePath) === receipt.value.binDirectory &&
+      (yield* fileSystem
+        .exists(receipt.value.executablePath)
+        .pipe(Effect.orElseSucceed(() => false)))
+    ) {
+      installs.push({
+        agentId: receipt.value.agentId,
+        directory: receipt.value.binDirectory,
+        executablePath: receipt.value.executablePath,
+        distribution: receipt.value.distribution,
+      });
+    }
+  }
+
+  if (target === undefined) return installs;
+  const cachedAgents = yield* fileSystem
+    .readFileString(path.join(registryDirectory, "registry.json"))
+    .pipe(
+      Effect.flatMap(decodeJson),
+      Effect.flatMap(decodeRegistryIndexEnvelope),
+      Effect.map((envelope) =>
+        envelope.agents.flatMap((candidate) => {
+          const decoded = decodeRegistryAgent(candidate);
+          return Option.isSome(decoded) ? [decoded.value] : [];
+        }),
+      ),
+      Effect.orElseSucceed((): ReadonlyArray<AcpRegistryAgent> => []),
+    );
+  const cachedAgentByInstall = new Map(
+    cachedAgents.map(
+      (agent) => [`${agent.id}\0${encodeURIComponent(agent.version)}`, agent] as const,
+    ),
+  );
+  for (const agent of (yield* listDirectories(installsDirectory)).toSorted()) {
+    const versions = (yield* listDirectories(path.join(installsDirectory, agent))).toSorted(
+      (left, right) => right.localeCompare(left, undefined, { numeric: true }),
+    );
+    for (const version of versions) {
+      for (const candidateTarget of resolveAcpRegistryPlatformTargetCandidates(target)) {
+        const installRoot = path.join(installsDirectory, agent, version, candidateTarget);
+        if (yield* fileSystem.exists(installRoot).pipe(Effect.orElseSucceed(() => false))) {
+          const binaryTarget = cachedAgentByInstall.get(`${agent}\0${version}`)?.distribution
+            .binary?.[candidateTarget];
+          const commandSegments =
+            binaryTarget === undefined ? undefined : normalizeRegistryCommandPath(binaryTarget.cmd);
+          const directory =
+            commandSegments === undefined
+              ? installRoot
+              : path.join(installRoot, ...commandSegments.slice(0, -1));
+          if (yield* fileSystem.exists(directory).pipe(Effect.orElseSucceed(() => false))) {
+            installs.push({
+              agentId: agent,
+              directory,
+              ...(commandSegments === undefined
+                ? {}
+                : { executablePath: path.join(installRoot, ...commandSegments) }),
+              distribution: "binary",
+            });
+          }
+        }
+      }
+    }
+  }
+  return installs;
+});
+
 export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManagedBinaryDirectories")(
   function* (input: {
     readonly cacheDir: string;
@@ -347,88 +461,8 @@ export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManaged
     readonly platform: NodeJS.Platform;
     readonly architecture: NodeJS.Architecture;
   }): Effect.fn.Return<ReadonlyArray<string>, never, FileSystem.FileSystem | Path.Path> {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const libc = input.platform === "linux" ? yield* HostProcess.LinuxLibc : undefined;
-    const target = resolveAcpRegistryPlatformTarget(input.platform, input.architecture, libc);
-    const registryDirectory = path.join(input.cacheDir, "acp-registry");
-    const installsDirectory = input.toolsDir;
-    const packageReceiptsDirectory = path.join(registryDirectory, "package-installs");
-    const listDirectories = (directory: string) =>
-      fileSystem.readDirectory(directory).pipe(Effect.orElseSucceed((): Array<string> => []));
-    const directories: Array<string> = [];
-
-    for (const receiptFile of (yield* listDirectories(packageReceiptsDirectory)).toSorted()) {
-      const receipt = yield* fileSystem
-        .readFileString(path.join(packageReceiptsDirectory, receiptFile))
-        .pipe(
-          Effect.map(decodePackageInstallReceipt),
-          Effect.orElseSucceed(() => Option.none()),
-        );
-      if (
-        Option.isSome(receipt) &&
-        receipt.value.binDirectory ===
-          path.join(
-            installsDirectory,
-            receipt.value.agentId,
-            encodeURIComponent(receipt.value.agentVersion),
-            receipt.value.distribution === "npx" ? "npm" : "python",
-            ...(receipt.value.distribution === "npx" && input.platform === "win32" ? [] : ["bin"]),
-          ) &&
-        path.dirname(receipt.value.executablePath) === receipt.value.binDirectory &&
-        (yield* fileSystem
-          .exists(receipt.value.executablePath)
-          .pipe(Effect.orElseSucceed(() => false)))
-      ) {
-        directories.push(receipt.value.binDirectory);
-      }
-    }
-
-    if (target === undefined) return Array.from(new Set(directories));
-    const cachedAgents = yield* fileSystem
-      .readFileString(path.join(registryDirectory, "registry.json"))
-      .pipe(
-        Effect.flatMap(decodeJson),
-        Effect.flatMap(decodeRegistryIndexEnvelope),
-        Effect.map((envelope) =>
-          envelope.agents.flatMap((candidate) => {
-            const decoded = decodeRegistryAgent(candidate);
-            return Option.isSome(decoded) ? [decoded.value] : [];
-          }),
-        ),
-        Effect.orElseSucceed((): ReadonlyArray<AcpRegistryAgent> => []),
-      );
-    const cachedAgentByInstall = new Map(
-      cachedAgents.map(
-        (agent) => [`${agent.id}\0${encodeURIComponent(agent.version)}`, agent] as const,
-      ),
-    );
-    for (const agent of (yield* listDirectories(installsDirectory)).toSorted()) {
-      const versions = (yield* listDirectories(path.join(installsDirectory, agent))).toSorted(
-        (left, right) => right.localeCompare(left, undefined, { numeric: true }),
-      );
-      for (const version of versions) {
-        for (const candidateTarget of resolveAcpRegistryPlatformTargetCandidates(target)) {
-          const installRoot = path.join(installsDirectory, agent, version, candidateTarget);
-          if (yield* fileSystem.exists(installRoot).pipe(Effect.orElseSucceed(() => false))) {
-            const binaryTarget = cachedAgentByInstall.get(`${agent}\0${version}`)?.distribution
-              .binary?.[candidateTarget];
-            const commandSegments =
-              binaryTarget === undefined
-                ? undefined
-                : normalizeRegistryCommandPath(binaryTarget.cmd);
-            const directory =
-              commandSegments === undefined
-                ? installRoot
-                : path.join(installRoot, ...commandSegments.slice(0, -1));
-            if (yield* fileSystem.exists(directory).pipe(Effect.orElseSucceed(() => false))) {
-              directories.push(directory);
-            }
-          }
-        }
-      }
-    }
-    return Array.from(new Set(directories));
+    const installs = yield* acpRegistryManagedInstalls(input);
+    return Array.from(new Set(installs.map((install) => install.directory)));
   },
 );
 
@@ -530,6 +564,7 @@ export class AcpRegistryCatalog extends Context.Service<
     readonly search: (
       input: AcpRegistrySearchInput,
     ) => Effect.Effect<AcpRegistrySearchResult, AcpRegistryError>;
+    readonly listLocalCommands: () => Effect.Effect<AcpLocalCommandListResult>;
     readonly prepare: (
       input: AcpRegistryPrepareInput,
     ) => Effect.Effect<AcpRegistryPrepareResult, AcpRegistryError>;
@@ -685,6 +720,108 @@ function searchRank(agent: AcpRegistryAgent, query: string): number | undefined 
   if (terms.every((term) => `${id} ${name} ${authors} ${description}`.includes(term))) return 50;
   return undefined;
 }
+
+interface AcpRegistryManagedCommand {
+  readonly agent: AcpRegistryAgent;
+  readonly executablePath: string;
+  readonly distribution: AcpRegistryDistributionKind;
+}
+
+const LOCAL_ACP_MAX_MANAGED_COMMANDS = 20;
+const LOCAL_ACP_MAX_REGISTRY_COMMANDS = 20;
+
+function compareLocalCommandLabels(
+  left: AcpLocalCommandSuggestion,
+  right: AcpLocalCommandSuggestion,
+): number {
+  return (
+    compareText(left.label.toLowerCase(), right.label.toLowerCase()) ||
+    compareText(left.id, right.id)
+  );
+}
+
+/**
+ * Detection only: each candidate is a managed-install or PATH lookup. `resolveCommand` must
+ * stay passive, so opening Add provider never runs an agent.
+ */
+export const buildLocalAcpCommandSuggestions = Effect.fn("buildLocalAcpCommandSuggestions")(
+  function* (input: {
+    readonly registryAgents: ReadonlyArray<AcpRegistryAgent>;
+    readonly platformTarget: AcpRegistryPlatformTarget | undefined;
+    readonly managed: ReadonlyArray<AcpRegistryManagedCommand>;
+    readonly presets: ReadonlyArray<AcpLocalCommandPreset>;
+    readonly resolveCommand: (command: string) => Effect.Effect<boolean>;
+  }): Effect.fn.Return<ReadonlyArray<AcpLocalCommandSuggestion>> {
+    const managedById = new Map<string, AcpLocalCommandSuggestion>();
+    for (const install of input.managed) {
+      if (managedById.has(install.agent.id)) continue;
+      const distribution = resolveAcpRegistryDistribution({
+        agent: install.agent,
+        preference: install.distribution,
+        platformTarget: input.platformTarget,
+      });
+      if (distribution === undefined) continue;
+      managedById.set(install.agent.id, {
+        id: install.agent.id,
+        label: install.agent.name,
+        command: install.executablePath,
+        args: distribution.args,
+        source: "managed",
+      });
+    }
+
+    const registryCommands: Array<AcpLocalCommandSuggestion> = [];
+    for (const agent of input.registryAgents) {
+      const distribution = resolveAcpRegistryDistribution({
+        agent,
+        preference: "binary",
+        platformTarget: input.platformTarget,
+      });
+      const binary = distribution?.binaryTarget;
+      const command =
+        binary === undefined ? undefined : normalizeRegistryCommandPath(binary.cmd)?.at(-1);
+      if (distribution === undefined || command === undefined) continue;
+      registryCommands.push({
+        id: agent.id,
+        label: agent.name,
+        command,
+        args: distribution.args,
+        source: "registry",
+      });
+    }
+
+    const candidates = [
+      ...Array.from(managedById.values())
+        .toSorted(compareLocalCommandLabels)
+        .slice(0, LOCAL_ACP_MAX_MANAGED_COMMANDS),
+      ...registryCommands
+        .toSorted(compareLocalCommandLabels)
+        .slice(0, LOCAL_ACP_MAX_REGISTRY_COMMANDS),
+      ...input.presets.map((preset): AcpLocalCommandSuggestion => ({
+        id: preset.id,
+        label: preset.label,
+        command: preset.command,
+        args: preset.args,
+        source: "preset",
+      })),
+    ];
+    const availability = new Map<string, boolean>();
+    const seen = new Set<string>();
+    const suggestions: Array<AcpLocalCommandSuggestion> = [];
+    for (const candidate of candidates) {
+      if (seen.has(candidate.id)) continue;
+      let available = availability.get(candidate.command);
+      if (available === undefined) {
+        available = yield* input.resolveCommand(candidate.command);
+        availability.set(candidate.command, available);
+      }
+      if (!available) continue;
+      seen.add(candidate.id);
+      suggestions.push(candidate);
+    }
+    return suggestions;
+  },
+);
 
 export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(function* (
   input: AcpRegistryCatalogOptions,
@@ -1161,6 +1298,14 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       observedFetchRevision: current.fetchRevision,
       observedAttemptRevision: current.attemptRevision,
     });
+  });
+
+  // Suggestions never fetch: a cached index is enough to name installed managed agents.
+  const cachedRegistry = Effect.fn("AcpRegistryCatalog.cachedRegistry")(function* () {
+    const current = (yield* Ref.get(registryState)).index;
+    if (current !== undefined) return current;
+    const cached = yield* readCachedRegistry;
+    return Option.getOrUndefined(cached);
   });
 
   const refreshIndex: AcpRegistryCatalog["Service"]["refreshIndex"] = Effect.fn(
@@ -2019,6 +2164,45 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     },
   );
 
+  const listLocalCommands: AcpRegistryCatalog["Service"]["listLocalCommands"] = Effect.fn(
+    "AcpRegistryCatalog.listLocalCommands",
+  )(function* () {
+    const registry = yield* cachedRegistry();
+    const managed: Array<AcpRegistryManagedCommand> = [];
+    if (registry !== undefined) {
+      const agentsById = new Map(registry.agents.map((agent) => [agent.id, agent] as const));
+      const installs = yield* acpRegistryManagedInstalls({
+        cacheDir: input.cacheDir,
+        toolsDir: installsDirectory,
+        platform,
+        architecture,
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      );
+      for (const install of installs) {
+        const agent = agentsById.get(install.agentId);
+        if (agent === undefined || install.executablePath === undefined) continue;
+        managed.push({
+          agent,
+          executablePath: install.executablePath,
+          distribution: install.distribution,
+        });
+      }
+    }
+    const commands = yield* buildLocalAcpCommandSuggestions({
+      registryAgents: registry?.agents ?? [],
+      platformTarget,
+      managed,
+      presets: acpLocalCommandPresets,
+      resolveCommand: (command) =>
+        resolveExecutable(command, hostEnvironment).pipe(
+          Effect.map((executable) => executable !== undefined),
+        ),
+    });
+    return { commands } satisfies AcpLocalCommandListResult;
+  });
+
   const prepare: AcpRegistryCatalog["Service"]["prepare"] = Effect.fn("AcpRegistryCatalog.prepare")(
     function* (input) {
       const { index: registry } = yield* refreshRegistry();
@@ -2421,6 +2605,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
 
   return AcpRegistryCatalog.of({
     search,
+    listLocalCommands,
     prepare,
     refreshIndex,
     invalidateIndex,

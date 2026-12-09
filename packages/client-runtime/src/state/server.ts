@@ -2296,6 +2296,12 @@ export function createServerEnvironmentAtoms<R, E>(
       // server again, which reuses a Registry index fetched in the last five minutes.
       staleTimeMs: 5 * 60_000,
     }),
+    listLocalAcpCommands: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:local-acp-commands",
+      tag: WS_METHODS.serverListLocalAcpCommands,
+      // Reopening Add provider reuses a recent detection; a newly installed command can wait.
+      staleTimeMs: 60_000,
+    }),
     configProjection,
     welcome,
     updateOutcome,

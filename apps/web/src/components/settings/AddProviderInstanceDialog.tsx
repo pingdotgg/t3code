@@ -14,6 +14,7 @@ import {
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 import {
+  type AcpLocalCommandSuggestion,
   type AcpRegistrySearchAgent,
   AuthProvidersManageScope,
   ProviderInstanceId,
@@ -58,6 +59,7 @@ import {
 } from "./AddProviderInstanceDialog.logic";
 import { AddProviderInstanceWizardSteps } from "./AddProviderInstanceWizardSteps";
 import { AcpRegistrySearchStep, useAcpRegistrySearch } from "./AcpRegistrySearchStep";
+import { DetectedLocalAcpCommands, useDetectedLocalAcpCommands } from "./DetectedLocalAcpCommands";
 import { ProviderWizardAuthenticationStep } from "./ProviderWizardAuthenticationStep";
 import { resolveOfficialAcpRegistryIconUrl } from "./AcpRegistryIcon";
 import { AddManagedCodexAccountDialog } from "./CodexSetupSection";
@@ -245,6 +247,14 @@ export function AddProviderInstanceDialog({
 
   const configDraft = configByDriver[driver] ?? EMPTY_CONFIG_DRAFT;
   const isLocalAcp = isAcpRegistry && isManualAcpConfiguration && configDraft.source === "local";
+  const detectedLocalCommands = useDetectedLocalAcpCommands(
+    environmentId,
+    isLocalAcp &&
+      acpRegistryAllowed &&
+      wizardStep === 0 &&
+      !addingChatGptAccount &&
+      createdInstanceId === null,
+  );
   const localCommandPath =
     typeof configDraft.commandPath === "string" ? configDraft.commandPath.trim() : "";
   const manualAgentId = typeof configDraft.agentId === "string" ? configDraft.agentId.trim() : "";
@@ -377,6 +387,17 @@ export function AddProviderInstanceDialog({
       }),
     );
     setLocalEnvironment([]);
+    setHasAttemptedSubmit(false);
+  };
+
+  const handleDetectedLocalCommand = (command: AcpLocalCommandSuggestion) => {
+    setConfigDraft({
+      ...configDraft,
+      source: "local",
+      commandPath: command.command,
+      commandArgs: [...command.args],
+    });
+    setIdentityDraft({ label: command.label });
     setHasAttemptedSubmit(false);
   };
 
@@ -580,6 +601,13 @@ export function AddProviderInstanceDialog({
                               <T>Search registry</T>
                             </Button>
                           </div>
+                          {isLocalAcp ? (
+                            <DetectedLocalAcpCommands
+                              commands={detectedLocalCommands.data?.commands ?? null}
+                              providerInstances={settings.providerInstances}
+                              onSelect={handleDetectedLocalCommand}
+                            />
+                          ) : null}
                           <SettingsGroup variant="plain">
                             <ProviderSettingsForm
                               definition={driverOption}
