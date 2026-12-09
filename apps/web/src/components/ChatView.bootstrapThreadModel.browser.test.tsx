@@ -1,3 +1,4 @@
+import "~/index.css";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
@@ -34,6 +35,8 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
 }));
 
 async function openBootstrapThread(codex: Record<string, unknown>) {
+  const previous = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(1400, 900);
   const thread = { ...threadWithHistory("thread-bootstrap", 0), title: "New thread" };
   const environment = installFakeEnvironment([thread], {
     providers: [codex, CLAUDE_PROVIDER],
@@ -47,11 +50,14 @@ async function openBootstrapThread(codex: Record<string, unknown>) {
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
   );
   await router.load();
-  const app = await render(<AppRoot router={router} />, { router: false });
+  const container = document.createElement("div");
+  container.style.cssText = "height: 100dvh; width: 100%;";
+  const app = await render(<AppRoot router={router} />, { container, router: false });
   return {
     [Symbol.asyncDispose]: async () => {
       await app[Symbol.asyncDispose]();
       environment[Symbol.dispose]();
+      await page.viewport(previous.width, previous.height);
     },
   };
 }
