@@ -106,6 +106,11 @@ const MAX_RESPONSE_BYTES = 256 * 1024;
  */
 const TERMINAL_OAUTH_ERRORS: ReadonlySet<string> = new Set(["invalid_grant"]);
 const REQUEST_TIMEOUT = "15 seconds";
+/**
+ * Unauthenticated GETs to a Streamable HTTP MCP endpoint may open an SSE stream and never send
+ * headers. Cap the challenge probe below `McpSignIn`'s status budget so `answers()` still runs.
+ */
+const CHALLENGE_TIMEOUT = "3 seconds";
 
 const stringOf = (value: unknown) => (typeof value === "string" ? value : undefined);
 
@@ -322,20 +327,34 @@ const make = Effect.gen(function* () {
    * A server may name its resource metadata only in the challenge to an unauthenticated request
    * (MCP authorization, RFC 9728 §5.1). Only an address on the server's own origin is followed.
    */
-  const challengedMetadata = (resource: URL) =>
+  const challengedMetadata = (
+    resource: URL,
+    timeout: typeof REQUEST_TIMEOUT | typeof CHALLENGE_TIMEOUT,
+  ) =>
     http.execute(HttpClientRequest.get(resource.toString())).pipe(
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
       Effect.provideService(HttpClient.TracerPropagationEnabled, false),
       Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
-      Effect.timeout(REQUEST_TIMEOUT),
-      Effect.map((response) => {
+      Effect.timeoutOption(timeout),
+      Effect.map((timed) => {
+        if (Option.isNone(timed)) return { timedOut: true, url: undefined };
+        const response = timed.value;
         const challenge = response.headers["www-authenticate"] ?? "";
         const named = /resource_metadata="([^"]+)"/i.exec(challenge)?.[1];
         const url = named === undefined ? undefined : parseCredentialDestination(named);
-        return response.status === 401 && url?.origin === resource.origin ? url : undefined;
+        return {
+          timedOut: false,
+          url: response.status === 401 && url?.origin === resource.origin ? url : undefined,
+        };
       }),
-      Effect.orElseSucceed(() => undefined),
-      Effect.flatMap((url) => (url === undefined ? Effect.undefined : metadata(url.toString()))),
+      Effect.orElseSucceed(() => ({ timedOut: false, url: undefined })),
+      Effect.flatMap(({ timedOut, url }) =>
+        url === undefined
+          ? Effect.succeed({ timedOut, metadata: undefined })
+          : metadata(url.toString()).pipe(
+              Effect.map((doc) => ({ timedOut: false, metadata: doc })),
+            ),
+      ),
     );
 
   const metadata = (url: string) =>
@@ -345,17 +364,24 @@ const make = Effect.gen(function* () {
     );
 
   /** RFC 9728 resource metadata, then RFC 8414 server metadata; null when it takes no OAuth. */
-  const discover = Effect.fn("McpClientOAuth.discover")(function* (url: string) {
+  const discover = Effect.fn("McpClientOAuth.discover")(function* (
+    url: string,
+    challengeTimeout: typeof REQUEST_TIMEOUT | typeof CHALLENGE_TIMEOUT = REQUEST_TIMEOUT,
+  ) {
     const now = yield* Clock.currentTimeMillis;
     const cached = discovered.get(url);
     if (cached !== undefined && now - cached.at < DISCOVERY_TTL_MS) return cached.value;
     const resource = parseCredentialDestination(url);
     if (resource === undefined) return null;
     const resourcePath = resource.pathname === "/" ? "" : resource.pathname;
-    const protectedResource =
+    const wellKnownProtectedResource =
       (yield* metadata(`${resource.origin}/.well-known/oauth-protected-resource${resourcePath}`)) ??
-      (yield* metadata(`${resource.origin}/.well-known/oauth-protected-resource`)) ??
-      (yield* challengedMetadata(resource));
+      (yield* metadata(`${resource.origin}/.well-known/oauth-protected-resource`));
+    const challenged =
+      wellKnownProtectedResource === undefined
+        ? yield* challengedMetadata(resource, challengeTimeout)
+        : { timedOut: false, metadata: wellKnownProtectedResource };
+    const protectedResource = challenged.metadata;
     // A resource document naming another resource describes some other server (RFC 9728 §3.3).
     const named = stringOf(protectedResource?.resource);
     if (named !== undefined && !sameIdentifier(named, url)) {
@@ -376,7 +402,9 @@ const make = Effect.gen(function* () {
         ? undefined
         : yield* metadata(`${issuer.origin}${issuerPath}/.well-known/openid-configuration`));
     const value = discoveryFrom(issuer.toString(), protectedResource, authServer);
-    discovered.set(url, { at: now, value });
+    if (!challenged.timedOut || value !== null) {
+      discovered.set(url, { at: now, value });
+    }
     return value;
   });
 
@@ -751,7 +779,7 @@ const make = Effect.gen(function* () {
     const url = urlOf(server);
     if (url === undefined) return undefined;
     if ((yield* freshToken(server)) !== undefined) return "signedIn" as const;
-    if ((yield* discover(url)) !== null) return "signedOut" as const;
+    if ((yield* discover(url, CHALLENGE_TIMEOUT)) !== null) return "signedOut" as const;
     if (yield* answers(url)) return "noSignIn" as const;
     // Asked again next time, rather than reporting a server that's back as having no sign-in.
     discovered.delete(url);
@@ -798,4 +826,6 @@ const make = Effect.gen(function* () {
   return McpClientOAuth.of({ start, complete, status, accessToken, holdsToken, signOut });
 });
 
-export const layer = Layer.effect(McpClientOAuth, make).pipe(Layer.provide(FetchHttpClient.layer));
+export const layerWithoutHttp = Layer.effect(McpClientOAuth, make);
+
+export const layer = layerWithoutHttp.pipe(Layer.provide(FetchHttpClient.layer));
