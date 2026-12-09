@@ -340,6 +340,7 @@ const make = Effect.gen(function* () {
     }).pipe(Scope.provide(scope));
     const url = yield* started.pipe(Effect.onError(() => Scope.close(scope, Exit.void)));
     yield* Ref.update(active, (current) => new Map(current).set(port, { scope, prefix, url }));
+    yield* Ref.update(resharing, (current) => withoutKey(current, port));
     yield* SubscriptionRef.update(urls, (current) => new Map(current).set(port, url));
     return { url };
   });
