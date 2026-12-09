@@ -21,6 +21,10 @@ const PLANNER_RESPONSE_STEP_TYPE = 15;
 const DONE_STEP_STATUS = 3;
 // The harness error text leads the payload; a Go stack trace follows it.
 const MAX_ERROR_PAYLOAD_BYTES = 16_384;
+// Field numbers from the runtime's trajectory protos (exa.cortex_pb).
+const STEP_ERROR_MESSAGE = 24;
+const ERROR_MESSAGE_ERROR = 3;
+const utf8 = new TextDecoder();
 // The Go harness's rendering of a Google API error, as the agent's api_errors.py reads it.
 // Status is a gRPC code, or an HTTP status line such as "502 Bad Gateway". A message
 // stops at the next error, so each start scans its own span and the match stays linear.
@@ -208,6 +212,52 @@ function verificationErrorInfo(text: string) {
   return undefined;
 }
 
+// Unlike protoFields, accepts a message cut short by MAX_ERROR_PAYLOAD_BYTES:
+// a cut field keeps the bytes it has and ends the read.
+function prefixFields(bytes: Uint8Array): ReadonlyArray<readonly [number, Uint8Array]> {
+  const fields: Array<readonly [number, Uint8Array]> = [];
+  let offset = 0;
+  const varint = () => {
+    let value = 0;
+    for (let shift = 0; shift < 64; shift += 7) {
+      const byte = bytes[offset++];
+      if (byte === undefined) break;
+      value += (byte & 0x7f) * 2 ** shift;
+      if (byte < 0x80) return value;
+    }
+    return undefined;
+  };
+  while (offset < bytes.length) {
+    const key = varint();
+    if (key === undefined || key < 8) break;
+    const wire = key % 8;
+    if (wire === 0) {
+      if (varint() === undefined) break;
+    } else if (wire === 1) offset += 8;
+    else if (wire === 5) offset += 4;
+    else if (wire === 2) {
+      const length = varint();
+      if (length === undefined) break;
+      fields.push([Math.floor(key / 8), bytes.subarray(offset, offset + length)]);
+      offset += length;
+    } else break;
+  }
+  return fields;
+}
+
+const fieldsAt = (bytes: Uint8Array, field: number) =>
+  prefixFields(bytes).flatMap(([number, value]) => (number === field ? [value] : []));
+
+// The error's strings, one per line: a newline stops STATUS_ERROR at the edge of a field.
+// Any other payload reads as text.
+function errorStepText(payload: Uint8Array) {
+  const strings = fieldsAt(payload, STEP_ERROR_MESSAGE)
+    .flatMap((message) => fieldsAt(message, ERROR_MESSAGE_ERROR))
+    .flatMap((error) => prefixFields(error))
+    .map(([, value]) => utf8.decode(value));
+  return strings.length > 0 ? strings.join("\n") : utf8.decode(payload);
+}
+
 function turnFailure(
   stopReason: EffectAcpSchema.StopReason,
   step: LastStep | undefined,
@@ -220,9 +270,7 @@ function turnFailure(
     }
   | undefined {
   const errorText =
-    step?.type === ERROR_STEP_TYPE
-      ? new TextDecoder().decode(step.payload ?? new Uint8Array())
-      : undefined;
+    step?.type === ERROR_STEP_TYPE ? errorStepText(step.payload ?? new Uint8Array()) : undefined;
   // The agent maps only the SDK's QUOTA_EXHAUSTED stop reason to `refusal`.
   if (errorText === undefined && stopReason !== "refusal") return undefined;
   const text = errorText ?? "";

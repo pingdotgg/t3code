@@ -116,6 +116,33 @@ const jsonQuotaError = (metadata: Record<string, string>, compact = false) => {
     `RESOURCE_EXHAUSTED (code 429): Quota exhausted for test model.\u001aHTTP 429 Too Many Requests\n\n${body}\n`,
   );
 };
+// A whole Antigravity 1.5 error step: Step{1 type, 4 status, 24 error message{3 error{1, 2, 3}, 5}}.
+// The 66-byte error text has the length byte "B", and the field after the error starts with "(".
+const varint = (value: number): number[] =>
+  value < 0x80 ? [value] : [(value & 0x7f) | 0x80, ...varint(value >>> 7)];
+const protoField = (number: number, value: Uint8Array) =>
+  Buffer.concat([Buffer.from([...varint(number * 8 + 2), ...varint(value.length)]), value]);
+const statusStep = (httpResponse = "") =>
+  Buffer.concat([
+    Buffer.from([0x08, ERROR_MESSAGE, 0x20, 3]),
+    protoField(
+      24,
+      Buffer.concat([
+        protoField(
+          3,
+          Buffer.concat([
+            protoField(1, Buffer.from("Agent execution terminated due to error.")),
+            protoField(
+              2,
+              Buffer.from("INVALID_ARGUMENT (code 400): Request contains an invalid argument."),
+            ),
+            ...(httpResponse === "" ? [] : [protoField(3, Buffer.from(httpResponse))]),
+          ]),
+        ),
+        Buffer.from([0x28, 0x01]),
+      ]),
+    ),
+  ]);
 // The model's reply quoting the agent's quota notice is an ordinary planner response.
 const QUOTED_NOTICE = Buffer.from(
   "Usage Limit Reached\n\nYou have reached your current quota for this period. Your limit will reset in 1 hour.",
@@ -249,18 +276,26 @@ describe("watchAntigravityPromptOutcome", () => {
           resetAt: "1970-01-01T00:00:42.000Z",
         }),
       );
-      assert.deepEqual(
-        yield* turn([
-          [USER_INPUT, input],
-          [ERROR_MESSAGE, INVALID_ARGUMENT_ERROR],
-        ]),
-        reusable({
-          class: "provider_error",
-          message: "Request contains an invalid argument.",
-          code: "INVALID_ARGUMENT",
-          retryable: false,
-        }),
-      );
+      // Raw fallback plus whole protobuf steps (short and truncated past MAX_ERROR_PAYLOAD_BYTES):
+      // framing bytes around the error text must not leak into failure.code or failure.message.
+      for (const error of [
+        INVALID_ARGUMENT_ERROR,
+        statusStep(),
+        statusStep(`HTTP 400 Bad Request\n${"x".repeat(20_000)}`),
+      ]) {
+        assert.deepEqual(
+          yield* turn([
+            [USER_INPUT, input],
+            [ERROR_MESSAGE, error],
+          ]),
+          reusable({
+            class: "provider_error",
+            message: "Request contains an invalid argument.",
+            code: "INVALID_ARGUMENT",
+            retryable: false,
+          }),
+        );
+      }
       assert.deepInclude(
         (yield* turn([
           [USER_INPUT, input],
