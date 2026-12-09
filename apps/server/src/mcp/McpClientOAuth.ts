@@ -6,6 +6,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
@@ -327,10 +328,7 @@ const make = Effect.gen(function* () {
    * A server may name its resource metadata only in the challenge to an unauthenticated request
    * (MCP authorization, RFC 9728 §5.1). Only an address on the server's own origin is followed.
    */
-  const challengedMetadata = (
-    resource: URL,
-    timeout: typeof REQUEST_TIMEOUT | typeof CHALLENGE_TIMEOUT,
-  ) =>
+  const challengedMetadata = (resource: URL, timeout: Duration.Input) =>
     http.execute(HttpClientRequest.get(resource.toString())).pipe(
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
       Effect.provideService(HttpClient.TracerPropagationEnabled, false),
@@ -366,7 +364,7 @@ const make = Effect.gen(function* () {
   /** RFC 9728 resource metadata, then RFC 8414 server metadata; null when it takes no OAuth. */
   const discover = Effect.fn("McpClientOAuth.discover")(function* (
     url: string,
-    challengeTimeout: typeof REQUEST_TIMEOUT | typeof CHALLENGE_TIMEOUT = REQUEST_TIMEOUT,
+    challengeTimeout: Duration.Input = REQUEST_TIMEOUT,
   ) {
     const now = yield* Clock.currentTimeMillis;
     const cached = discovered.get(url);
