@@ -461,6 +461,7 @@ private class TableGridView(context: Context) : View(context) {
   var grid: TableGrid? = null
     set(value) {
       if (field === value) return
+      clearPress()
       field = value
       accessibility.invalidateRoot()
     }
@@ -474,6 +475,25 @@ private class TableGridView(context: Context) : View(context) {
   private var downX = 0f
   private var downY = 0f
   private var activeTarget: CellTarget? = null
+  private var handledLongPress = false
+  private val linkLongPress = Runnable {
+    val target = activeTarget?.takeUnless { it.image } ?: return@Runnable
+    val showMenu = callbacks?.onLinkLongClick ?: return@Runnable
+    activeTarget = null
+    handledLongPress = true
+    showMenu(target.url, this, downX, downY)
+  }
+
+  private fun clearPress() {
+    removeCallbacks(linkLongPress)
+    activeTarget = null
+    handledLongPress = false
+  }
+
+  override fun onDetachedFromWindow() {
+    clearPress()
+    super.onDetachedFromWindow()
+  }
 
   private val accessibility = object : ExploreByTouchHelper(this) {
     override fun getVirtualViewAt(x: Float, y: Float): Int {
@@ -674,22 +694,30 @@ private class TableGridView(context: Context) : View(context) {
   override fun onTouchEvent(event: MotionEvent): Boolean {
     when (event.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
+        clearPress()
         downX = event.x
         downY = event.y
         activeTarget = targetAt(event.x, event.y)
+        if (activeTarget?.image == false) postDelayed(linkLongPress, ViewConfiguration.getLongPressTimeout().toLong())
         return activeTarget != null
       }
       MotionEvent.ACTION_MOVE -> {
-        if (abs(event.x - downX) > touchSlop || abs(event.y - downY) > touchSlop) activeTarget = null
-        return activeTarget != null
+        if (abs(event.x - downX) > touchSlop || abs(event.y - downY) > touchSlop) {
+          removeCallbacks(linkLongPress)
+          activeTarget = null
+        }
+        return activeTarget != null || handledLongPress
       }
       MotionEvent.ACTION_UP -> {
-        val target = activeTarget ?: return false
-        activeTarget = null
+        val target = activeTarget
+        val handled = handledLongPress
+        clearPress()
+        if (handled) return true
+        if (target == null) return false
         activate(target)
         return true
       }
-      MotionEvent.ACTION_CANCEL -> activeTarget = null
+      MotionEvent.ACTION_CANCEL -> clearPress()
     }
     return false
   }

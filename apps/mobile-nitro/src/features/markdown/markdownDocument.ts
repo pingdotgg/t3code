@@ -930,7 +930,9 @@ function rewriteImageUrls(
             normalizeForNative &&
             (fileLabel !== undefined || mediaMimeType(nativeUrl)?.startsWith("video/"))
           ) {
-            const label = (fileLabel ?? (parsed.image.alt || "▶")).replace(/[\\[\]|]/g, "\\$&");
+            const label = (fileLabel ?? (parsed.image.alt || "▶"))
+              .replace(/\r\n|[\r\n]/g, " ")
+              .replace(/[\\[\]|]/g, "\\$&");
             out += line.slice(cursor, parsed.start);
             if (inLinkLabel(lineStart + parsed.start)) out += label;
             else {

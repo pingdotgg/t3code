@@ -113,29 +113,30 @@ function htmlTags(content: string): RegExpExecArray[] {
   const tags: RegExpExecArray[] = [];
   let htmlRanges: Array<readonly [number, number]> | undefined;
   let htmlIndex = 0;
+  const htmlRangeAt = (index: number) => {
+    if (htmlRanges === undefined) {
+      htmlRanges = [];
+      const [bom, source] = splitLeadingBom(content);
+      const visit = (node: MarkdownNode) => {
+        if (node.type === "html" && node.position)
+          htmlRanges!.push([
+            bom.length + node.position.start.offset!,
+            bom.length + node.position.end.offset!,
+          ]);
+        else if ("children" in node) node.children.forEach(visit);
+      };
+      visit(parse(source));
+    }
+    while (htmlRanges[htmlIndex] && htmlRanges[htmlIndex]![1] <= index) htmlIndex++;
+    const range = htmlRanges[htmlIndex];
+    return range !== undefined && index >= range[0] ? range : undefined;
+  };
   HTML_TAG_OPEN.lastIndex = 0;
   let tag: RegExpExecArray | null;
   while ((tag = HTML_TAG_OPEN.exec(content)) !== null) {
     let end = -1;
     let restart = -1;
-    if (isEscaped(content, tag.index)) {
-      if (htmlRanges === undefined) {
-        htmlRanges = [];
-        const [bom, source] = splitLeadingBom(content);
-        const visit = (node: MarkdownNode) => {
-          if (node.type === "html" && node.position)
-            htmlRanges!.push([
-              bom.length + node.position.start.offset!,
-              bom.length + node.position.end.offset!,
-            ]);
-          else if ("children" in node) node.children.forEach(visit);
-        };
-        visit(parse(source));
-      }
-      while (htmlRanges[htmlIndex] && htmlRanges[htmlIndex]![1] <= tag.index) htmlIndex++;
-      const range = htmlRanges[htmlIndex];
-      if (range === undefined || tag.index < range[0]) continue;
-    }
+    if (isEscaped(content, tag.index) && htmlRangeAt(tag.index) === undefined) continue;
     if (tag[0] === "<!--") {
       const close = content.indexOf("-->", HTML_TAG_OPEN.lastIndex);
       if (close < 0) continue;
@@ -146,6 +147,10 @@ function htmlTags(content: string): RegExpExecArray[] {
       let bareValue = false;
       for (let index = HTML_TAG_OPEN.lastIndex; index < content.length; index += 1) {
         const char = content[index]!;
+        if ((char === "\r" || char === "\n") && (htmlRangeAt(tag.index)?.[1] ?? 0) <= index) {
+          restart = index + 1;
+          break;
+        }
         if (quote !== null) {
           if (char === quote) quote = null;
         } else if (char === ">") {
@@ -355,6 +360,7 @@ function htmlCodeRanges(content: string, tags: RegExpExecArray[]) {
   // An HTML block such as <details> can also contain Markdown fences and code spans.
   const codeRanges: Array<{ start: number; end: number }> = [];
   const delimiters = [...content.matchAll(/`+|~{3,}/g)];
+  if (delimiters.length === 0) return codeRanges;
   const prefixes = new Map<number, string | null>();
   let scanned = 0;
   let lineStart = 0;
@@ -370,6 +376,22 @@ function htmlCodeRanges(content: string, tags: RegExpExecArray[]) {
     }
     prefixes.set(delimiter.index, prefixOnly ? content.slice(lineStart, delimiter.index) : null);
   }
+  const backticksByLength = new Map<number, number[]>();
+  const fenceOpeners = new Set<number>();
+  const fences: number[] = [];
+  for (const [index, delimiter] of delimiters.entries()) {
+    if (delimiter[0][0] === "`") {
+      const matches = backticksByLength.get(delimiter[0].length) ?? [];
+      matches.push(index);
+      backticksByLength.set(delimiter[0].length, matches);
+    }
+    if (isFenceOpening(content, delimiter, prefixes.get(delimiter.index) ?? null)) {
+      fenceOpeners.add(index);
+      fences.push(index);
+    }
+  }
+  const inlineCursors = new Map<number, number>();
+  let fenceCursor = 0;
   let tagIndex = 0;
   let lastCodeEnd = 0;
   for (let index = 0; index < delimiters.length; index += 1) {
@@ -383,7 +405,7 @@ function htmlCodeRanges(content: string, tags: RegExpExecArray[]) {
     }
     if (tags[tagIndex] && opening.index >= tags[tagIndex]!.index) continue;
     const openingPrefix = prefixes.get(opening.index) ?? null;
-    const fenced = isFenceOpening(content, opening, openingPrefix);
+    const fenced = fenceOpeners.has(index);
     if (opening[0][0] === "~" && !fenced) continue;
     const escaped = !fenced && isEscaped(content, opening.index);
     const opener = escaped ? opening[0].slice(1) : opening[0];
@@ -391,22 +413,33 @@ function htmlCodeRanges(content: string, tags: RegExpExecArray[]) {
     const openerStart = opening.index + (escaped ? 1 : 0);
     const fenceEnd = fenced ? containerFenceEnd(content, opening, openingPrefix!) : content.length;
     let closingIndex = -1;
-    for (let candidate = index + 1; candidate < delimiters.length; candidate += 1) {
-      const closing = delimiters[candidate]!;
-      if (closing.index >= fenceEnd) break;
-      if (!fenced && isFenceOpening(content, closing, prefixes.get(closing.index) ?? null)) break;
-      if (!fenced && closing[0] === opener) {
-        closingIndex = candidate;
-        break;
+    if (!fenced) {
+      const matches = backticksByLength.get(opener.length);
+      let cursor = inlineCursors.get(opener.length) ?? 0;
+      while (matches && matches[cursor] !== undefined && matches[cursor]! <= index) {
+        cursor += 1;
       }
-      if (!fenced || closing[0][0] !== opener[0] || closing[0].length < opener.length) continue;
-      REST_OF_LINE_BLANK.lastIndex = closing.index + closing[0].length;
+      inlineCursors.set(opener.length, cursor);
+      while (fences[fenceCursor] !== undefined && fences[fenceCursor]! <= index) fenceCursor += 1;
+      const match = matches?.[cursor];
       if (
-        isClosingFencePrefix(prefixes.get(closing.index) ?? null, openingPrefix!) &&
-        REST_OF_LINE_BLANK.test(content)
-      ) {
-        closingIndex = candidate;
-        break;
+        match !== undefined &&
+        (fences[fenceCursor] === undefined || match < fences[fenceCursor]!)
+      )
+        closingIndex = match;
+    } else {
+      for (let candidate = index + 1; candidate < delimiters.length; candidate += 1) {
+        const closing = delimiters[candidate]!;
+        if (closing.index >= fenceEnd) break;
+        if (closing[0][0] !== opener[0] || closing[0].length < opener.length) continue;
+        REST_OF_LINE_BLANK.lastIndex = closing.index + closing[0].length;
+        if (
+          isClosingFencePrefix(prefixes.get(closing.index) ?? null, openingPrefix!) &&
+          REST_OF_LINE_BLANK.test(content)
+        ) {
+          closingIndex = candidate;
+          break;
+        }
       }
     }
     if (closingIndex === -1) {
