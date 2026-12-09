@@ -8,7 +8,6 @@ import {
   type SandboxRemoveInput,
   type SandboxRemoveProfileInput,
   type SandboxRemoveTeamMemberInput,
-  type SandboxSetDefaultProfileInput,
   type SandboxSetProfileSettingInput,
   type SandboxSleepInput,
   type SandboxStatusInput,
@@ -35,9 +34,9 @@ export function normalizeSandboxControlPlaneUrl(url: string | null | undefined):
 }
 
 /**
- * Sandbox requests to one environment's server, which runs `sbx` itself or hands the request to
- * an sbxctl control plane. `controlPlane` resolves what a request carries to use the control
- * plane: undefined when none is set. A control plane without a token is signed in to by the
+ * Sandbox requests to one environment's server, which hands each to an sbxctl control plane.
+ * `controlPlane` resolves what a request carries to use the control plane: undefined when none
+ * is set, and then there are no sandboxes. A control plane without a token is signed in to by the
  * server itself.
  */
 export function createSandboxEnvironmentAtoms<R, ER>(
@@ -116,12 +115,6 @@ export function createSandboxEnvironmentAtoms<R, ER>(
       onSuccess: (target, registry) =>
         Effect.sync(() => invalidateStatus(registry, target.environmentId, true)),
     }),
-    trustRepo: createEnvironmentRpcCommand(runtime, {
-      label: "sandbox:trust-repo",
-      tag: WS_METHODS.sandboxTrustRepo,
-      onSuccess: (target, registry) =>
-        Effect.sync(() => invalidateStatus(registry, target.environmentId, true)),
-    }),
     syncSessions: createEnvironmentRpcCommand(runtime, {
       label: "sandbox:sync-sessions",
       tag: WS_METHODS.sandboxSyncSessions,
@@ -184,14 +177,6 @@ export function createSandboxEnvironmentAtoms<R, ER>(
       onSuccess: (target, registry) =>
         Effect.sync(() => invalidateStatus(registry, target.environmentId, true)),
     }),
-    setDefaultProfile: createEnvironmentRpcCommand(runtime, {
-      label: "sandbox:set-default-profile",
-      tag: WS_METHODS.sandboxSetDefaultProfile,
-      execute: (input: SandboxSetDefaultProfileInput) =>
-        requestGuarded(WS_METHODS.sandboxSetDefaultProfile, input),
-      onSuccess: (target, registry) =>
-        Effect.sync(() => invalidateStatus(registry, target.environmentId, true)),
-    }),
     team: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "sandbox:team",
       tag: WS_METHODS.sandboxTeam,
@@ -226,10 +211,6 @@ export function createSandboxEnvironmentAtoms<R, ER>(
     ensure: createEnvironmentRpcStreamCommand(runtime, {
       label: "sandbox:ensure",
       tag: WS_METHODS.sandboxEnsure,
-    }),
-    buildBaseImage: createEnvironmentRpcStreamCommand(runtime, {
-      label: "sandbox:build-base-image",
-      tag: WS_METHODS.sandboxBuildBaseImage,
     }),
   };
 }

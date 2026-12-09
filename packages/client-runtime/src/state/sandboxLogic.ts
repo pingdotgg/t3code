@@ -175,23 +175,6 @@ function catalogEntryHasSshHost(entry: ConnectionCatalogEntry, sshHost: string):
   );
 }
 
-function normalizeOrigin(url: string): string {
-  try {
-    return new URL(url).origin;
-  } catch {
-    return url.trim().replace(/\/+$/, "");
-  }
-}
-
-function catalogEntryHasHttpOrigin(entry: ConnectionCatalogEntry, httpBaseUrl: string): boolean {
-  const targetOrigin = normalizeOrigin(httpBaseUrl);
-  return catalogEntryProfiles(entry).some(
-    (profile) =>
-      profile._tag === "BearerConnectionProfile" &&
-      normalizeOrigin(profile.httpBaseUrl) === targetOrigin,
-  );
-}
-
 /**
  * Extracts the `sbxctl` sandbox name from a catalog entry when it represents a sandbox
  * (`sbx-<name>` SSH target or `sbx <name>` label). Primary connections and regular remote
@@ -319,59 +302,16 @@ export function matchSandboxConnectedEnvironment(
   return null;
 }
 
-/**
- * The saved connection a sandbox's connection details point at, before any check that it is
- * live: a relay sandbox by its environment, the others by address and then by label.
- */
+/** The saved connection a sandbox's connection details point at, when it is on and usable. */
 export function findCatalogEnvironmentForSandboxConnection(input: {
   readonly connection: SandboxConnectionInfo;
-  readonly sandboxName: string;
   readonly entries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
   readonly usable: (environmentId: EnvironmentId) => boolean;
 }): EnvironmentId | null {
-  const { connection, entries, usable } = input;
-  if (connection.kind === "relay") {
-    const environmentId = connection.environmentId as EnvironmentId;
-    return entries.get(environmentId)?.enabled && usable(environmentId) ? environmentId : null;
-  }
-
-  for (const [environmentId, entry] of entries) {
-    if (!entry.enabled || entry.unsupportedReason !== undefined) continue;
-    const matched =
-      connection.kind === "pairing"
-        ? catalogEntryHasHttpOrigin(entry, connection.httpBaseUrl) ||
-          (connection.sshHost ? catalogEntryHasSshHost(entry, connection.sshHost) : false)
-        : catalogEntryHasSshHost(entry, connection.sshHost);
-    if (matched && usable(environmentId)) return environmentId;
-  }
-
-  const labelFallback = matchSandboxConnectedEnvironment(
-    { name: input.sandboxName, sshHost: connection.sshHost ?? null },
-    entries,
-  );
-  return labelFallback !== null && usable(labelFallback) ? labelFallback : null;
-}
-
-const SANDBOX_IMAGE_CMD_RE = /^(RUN|ENV|WORKDIR|ARG|SHELL|USER)\s+\S/;
-
-export function parseSandboxImageCommandsText(text: string): string[] {
-  return text
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
-}
-
-export function validateSandboxImageCommands(
-  lines: readonly string[],
-): { readonly lineIndex: number; readonly line: string } | null {
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index]!.trim();
-    if (line.length === 0) continue;
-    if (!SANDBOX_IMAGE_CMD_RE.test(line)) {
-      return { lineIndex: index, line };
-    }
-  }
-  return null;
+  const environmentId = input.connection.environmentId as EnvironmentId;
+  return input.entries.get(environmentId)?.enabled && input.usable(environmentId)
+    ? environmentId
+    : null;
 }
 
 export function formatSandboxDisplayLabel(label: string | null | undefined): string | null {

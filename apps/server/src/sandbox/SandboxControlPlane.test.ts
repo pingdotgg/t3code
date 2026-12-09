@@ -1,15 +1,20 @@
 import { assert, describe, it } from "@effect/vitest";
 
-import { parseProfileListOutput } from "./SandboxCliParser.ts";
 import {
   callControlPlane,
+  classifyEnsureLogLine,
   controlPlaneBase,
   controlPlaneError,
+  generateSandboxName,
+  inferRepoDirname,
   parseProfileHistory,
+  parseProfileListOutput,
   parseProfileSettings,
   parseProfileSettingsDocument,
+  parseSandboxListOutput,
   parseUpResult,
   runControlPlane,
+  validateSandboxName,
   type ControlPlaneFetch,
 } from "./SandboxControlPlane.ts";
 
@@ -242,5 +247,67 @@ describe("SandboxControlPlane", () => {
       ["modal", "nitro"],
     );
     assert.strictEqual(listed.profiles[1]?.providers, undefined);
+  });
+
+  it("reads profiles and sandboxes from sbx --json, and names sandboxes", () => {
+    assert.equal(validateSandboxName("api-dev-1"), "api-dev-1");
+    assert.equal(validateSandboxName("Bad Name"), null);
+    assert.equal(validateSandboxName("-leading"), null);
+    assert.equal(
+      generateSandboxName("https://github.com/acme/my_app.git", "deadbeef"),
+      "my-app-dead",
+    );
+    assert.equal(inferRepoDirname("git@github.com:acme/sbxctl.git"), "sbxctl");
+    assert.equal(inferRepoDirname("acme/web"), "web");
+
+    const profiles = parseProfileListOutput(
+      JSON.stringify({
+        defaultProfile: "dev",
+        profiles: [
+          {
+            name: "dev",
+            provider: "Modal shv-internal/dev",
+            plugins: ["ssh", "t3-runtime", "cache"],
+            defaultRepo: "acme/app",
+            sandboxes: 3,
+          },
+          { name: "broken", error: "needs Modal credentials", sandboxes: 0 },
+        ],
+      }),
+    );
+    assert.equal(profiles.defaultProfile, "dev");
+    assert.equal(profiles.profiles[0]?.isDefault, true);
+    assert.equal(profiles.profiles[0]?.sandboxCount, 3);
+    assert.equal(profiles.profiles[0]?.hasSshPlugin, true);
+    assert.equal(profiles.profiles[0]?.hasT3Plugin, false);
+    assert.equal(profiles.profiles[1]?.error, "needs Modal credentials");
+
+    const sandboxes = parseSandboxListOutput(
+      JSON.stringify({
+        sandboxes: [
+          {
+            name: "api-dev",
+            profile: "dev",
+            status: "awake",
+            kind: "dev",
+            repo: "acme/app",
+            branch: "main",
+            workdir: "/work/app",
+            owner: "cole",
+            createdAt: "2026-12-05T08:00:00.000Z",
+            wokeAt: "2026-12-05T09:15:00.000Z",
+            sleptAt: null,
+          },
+        ],
+      }),
+      profiles.profiles,
+    );
+    assert.equal(sandboxes.length, 1);
+    assert.equal(sandboxes[0]?.sshHost, "sbx-api-dev");
+    assert.equal(sandboxes[0]?.hasSshPlugin, true);
+    assert.match(sandboxes[0]?.since ?? "", /^\d{2}-\d{2} \d{2}:\d{2}$/);
+
+    assert.equal(classifyEnsureLogLine("waking api-dev...", "existing")?.stage, "waking");
+    assert.equal(classifyEnsureLogLine("running setup script", "new")?.stage, "booting");
   });
 });

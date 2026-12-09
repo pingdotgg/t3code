@@ -411,7 +411,6 @@ async function executeOpenSandboxFlow(input: {
   readonly provider?: string;
   readonly repo?: string;
   readonly branch?: string;
-  readonly baseImage?: string;
   readonly creatingLabel: string;
   readonly startingLabel: string;
   readonly failedLabel: string;
@@ -441,7 +440,6 @@ async function executeOpenSandboxFlow(input: {
         ...(input.mode === "new" && input.provider ? { provider: input.provider } : {}),
         ...(input.repo ? { repo: input.repo } : {}),
         ...(input.branch ? { branch: input.branch } : {}),
-        ...(input.mode === "new" && input.baseImage ? { baseImage: input.baseImage } : {}),
       },
       signal: controller.signal,
       onEvent: (event) => {
@@ -692,12 +690,6 @@ export function SandboxesPage({
   const sleepSandbox = useAtomCommand(sandboxEnvironment.sleep, { reportFailure: false });
   const removeSandbox = useAtomCommand(sandboxEnvironment.remove, { reportFailure: false });
   const syncSessions = useAtomCommand(sandboxEnvironment.syncSessions, { reportFailure: false });
-  const setDefaultProfile = useAtomCommand(sandboxEnvironment.setDefaultProfile, {
-    reportFailure: false,
-  });
-  const canSetLocalDefault = useAtomValue(
-    sandboxEnvironment.setDefaultProfile.permissionAtom(hostEnvironmentId),
-  );
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [profileFilter, setProfileFilter] = useState<string>("__all__");
@@ -862,7 +854,6 @@ export function SandboxesPage({
     readonly provider?: string;
     readonly repo?: string;
     readonly branch?: string;
-    readonly baseImage?: string;
   }) => {
     if (!hostEnvironmentId || isBusyOpening) return;
     await executeOpenSandboxFlow({
@@ -874,7 +865,6 @@ export function SandboxesPage({
       ...(input.provider ? { provider: input.provider } : {}),
       ...(input.repo ? { repo: input.repo } : {}),
       ...(input.branch ? { branch: input.branch } : {}),
-      ...(input.baseImage ? { baseImage: input.baseImage } : {}),
       creatingLabel: gt`Creating sandbox…`,
       startingLabel: gt`Starting and connecting to ${{ sandbox: input.targetLabel }}…`,
       failedLabel: gt`Operation failed`,
@@ -1042,30 +1032,12 @@ export function SandboxesPage({
     );
   };
 
+  // The default profile is this device's own choice; a control plane keeps none for a person.
   const handleSetDefaultProfile = async (profileName: string) => {
     if (settingDefaultProfile !== null) return;
-    if (controlPlaneUrl) {
-      setSettingDefaultProfile(profileName);
-      await updateClientSettings({ sandboxDefaultProfile: profileName });
-      setSettingDefaultProfile(null);
-      return;
-    }
-    if (!hostEnvironmentId || !canSetLocalDefault) return;
     setSettingDefaultProfile(profileName);
-    const result = await setDefaultProfile({
-      environmentId: hostEnvironmentId,
-      input: { profile: profileName },
-    });
+    await updateClientSettings({ sandboxDefaultProfile: profileName });
     setSettingDefaultProfile(null);
-    if (result._tag === "Failure") {
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Could not set default profile`,
-          description: thrownErrorMessage(squashAtomCommandFailure(result), messages) ?? undefined,
-        }),
-      );
-    }
   };
 
   const handleResetDefaultProfile = async () => {
@@ -1387,11 +1359,11 @@ export function SandboxesPage({
               <TerminalIcon />
             </EmptyMedia>
             <EmptyTitle>
-              <T>sbxctl CLI not found</T>
+              <T>No control plane set</T>
             </EmptyTitle>
             <EmptyDescription>
               {statusData.error ??
-                gt`Install sbxctl and ensure the sbx executable is on your PATH on the host machine.`}
+                gt`Set an sbxctl control plane in Settings → Connections to manage sandboxes.`}
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
@@ -1715,10 +1687,7 @@ export function SandboxesPage({
                             size="xs"
                             variant="ghost-muted"
                             className="shrink-0"
-                            disabled={
-                              settingDefaultProfile !== null ||
-                              (!controlPlaneUrl && !canSetLocalDefault)
-                            }
+                            disabled={settingDefaultProfile !== null}
                             onClick={() => void handleSetDefaultProfile(profile.name)}
                           >
                             <T>Set as default</T>

@@ -163,7 +163,6 @@ function makeWakePayload(
 function createDispatch() {
   return useSandboxDispatch({
     environmentId: hostEnvironmentId,
-    projectCwd: "/repo",
     sourceProject: null,
     draftTarget,
     currentBranch: "main",
@@ -428,7 +427,6 @@ describe("useSandboxDispatch manual launch warm-up and queueing", () => {
 
     const dispatch = useSandboxDispatch({
       environmentId: hostEnvironmentId,
-      projectCwd: "/repo",
       sourceProject: null,
       draftTarget: draftId,
       currentBranch: "main",
@@ -474,7 +472,6 @@ describe("useSandboxDispatch manual launch warm-up and queueing", () => {
 
     const dispatch = useSandboxDispatch({
       environmentId: hostEnvironmentId,
-      projectCwd: "/repo",
       sourceProject: null,
       draftTarget: draftId,
       currentBranch: "main",

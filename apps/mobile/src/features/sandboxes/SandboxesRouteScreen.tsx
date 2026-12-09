@@ -67,10 +67,10 @@ export function SandboxesRouteScreen() {
       <SettingsScreen title={gt`Sandboxes`}>
         <View className="flex-1 justify-center px-5">
           <EmptyState
-            title={gt`No environment connected`}
-            detail={gt`Sandboxes are managed through a connected environment. Connect your computer, then come back here.`}
-            actionLabel={gt`Environments`}
-            onAction={() => navigation.navigate("SettingsEnvironments")}
+            title={gt`No control plane set`}
+            detail={gt`Sandboxes are managed by an sbxctl control plane. Set one to see and make sandboxes.`}
+            actionLabel={gt`Set control plane`}
+            onAction={() => navigation.navigate("SettingsSandboxControlPlane")}
           />
         </View>
       </SettingsScreen>
@@ -104,19 +104,11 @@ function HostSandboxes(props: {
     label: "sandbox sync sessions",
     reportFailure: false,
   });
-  const setDefaultProfile = useAtomCommand(sandboxEnvironment.setDefaultProfile, {
-    label: "sandbox set default profile",
-    reportFailure: false,
-  });
-  const canSetLocalDefault = useAtomValue(
-    sandboxEnvironment.setDefaultProfile.permissionAtom(direct ? null : hostId),
-  );
   const [filter, setFilter] = useState<SandboxStatusFilter>("all");
   const [query, setQuery] = useState("");
   const [otherOpen, setOtherOpen] = useState(false);
   const [otherToggledQuery, setOtherToggledQuery] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
-  const [settingDefault, setSettingDefault] = useState(false);
   const search = {
     value: query,
     onChangeText: setQuery,
@@ -158,34 +150,11 @@ function HostSandboxes(props: {
   const effectiveDefaultProfile = status.data
     ? resolveEffectiveDefaultProfile(profiles, status.data.defaultProfile, defaultProfileOverride)
     : null;
+  // The default profile is this device's own choice; a control plane keeps none for a person.
   const onSelectDefaultProfile = async (nextValue: string) => {
-    if (controlPlane !== null) {
-      await savePreferences({
-        sandboxDefaultProfile: nextValue === "__control_plane__" ? "" : nextValue,
-      });
-      return;
-    }
-    if (settingDefault) return;
-    setSettingDefault(true);
-    const result = await setDefaultProfile({
-      environmentId: hostId,
-      input: { profile: nextValue },
+    await savePreferences({
+      sandboxDefaultProfile: nextValue === "__control_plane__" ? "" : nextValue,
     });
-    setSettingDefault(false);
-    if (result._tag === "Failure") {
-      if (!isAtomCommandInterrupted(result)) {
-        Dialog.alert(gt`Could not set default profile`, String(squashAtomCommandFailure(result)));
-      }
-      return;
-    }
-    if (!result.value.ok) {
-      Dialog.alert(
-        gt`Could not set default profile`,
-        result.value.message || gt`sbx rejected the default profile.`,
-      );
-      return;
-    }
-    invalidateSandboxStatus(hostId, true);
   };
   const runSyncSessions = async () => {
     if (syncing) return;
@@ -340,8 +309,8 @@ function HostSandboxes(props: {
           </Text>
         ) : problem === "unavailable" ? (
           <EmptyState
-            title={gt`${{ host: props.host.label }} has no sbxctl`}
-            detail={gt`Install sbxctl there, manage sandboxes through another environment, or set a control plane below.`}
+            title={gt`No control plane set`}
+            detail={gt`Sandboxes are managed by an sbxctl control plane. Set one below.`}
             actionLabel={gt`Check again`}
             onAction={refresh}
           />
@@ -431,50 +400,30 @@ function HostSandboxes(props: {
                     borderTop
                     label={gt`Default profile`}
                     value={
-                      controlPlane !== null
-                        ? (defaultProfileOverride ??
-                          (status.data.defaultProfile
-                            ? gt`Control plane (${{ profile: status.data.defaultProfile }})`
-                            : gt`Control plane default`))
-                        : (effectiveDefaultProfile ?? gt`None`)
+                      defaultProfileOverride ??
+                      (status.data.defaultProfile
+                        ? gt`Control plane (${{ profile: status.data.defaultProfile }})`
+                        : gt`Control plane default`)
                     }
-                    disabled={settingDefault || (controlPlane === null && !canSetLocalDefault)}
-                    actions={
-                      controlPlane !== null
-                        ? [
-                            {
-                              id: "__control_plane__",
-                              title: gt`Control plane default`,
-                              ...(status.data.defaultProfile
-                                ? {
-                                    subtitle: gt`Currently ${{ profile: status.data.defaultProfile }}`,
-                                  }
-                                : {}),
-                              state:
-                                defaultProfileOverride === null
-                                  ? ("on" as const)
-                                  : ("off" as const),
-                            },
-                            ...healthyProfiles.map((profile) => ({
-                              id: profile.name,
-                              title: profile.name,
-                              subtitle: profile.provider,
-                              state:
-                                defaultProfileOverride === profile.name
-                                  ? ("on" as const)
-                                  : ("off" as const),
-                            })),
-                          ]
-                        : healthyProfiles.map((profile) => ({
-                            id: profile.name,
-                            title: profile.name,
-                            subtitle: profile.provider,
-                            state:
-                              profile.name === effectiveDefaultProfile
-                                ? ("on" as const)
-                                : ("off" as const),
-                          }))
-                    }
+                    actions={[
+                      {
+                        id: "__control_plane__",
+                        title: gt`Control plane default`,
+                        ...(status.data.defaultProfile
+                          ? { subtitle: gt`Currently ${{ profile: status.data.defaultProfile }}` }
+                          : {}),
+                        state: defaultProfileOverride === null ? ("on" as const) : ("off" as const),
+                      },
+                      ...healthyProfiles.map((profile) => ({
+                        id: profile.name,
+                        title: profile.name,
+                        subtitle: profile.provider,
+                        state:
+                          defaultProfileOverride === profile.name
+                            ? ("on" as const)
+                            : ("off" as const),
+                      })),
+                    ]}
                     onSelect={(nextValue) => void onSelectDefaultProfile(nextValue)}
                   />
                 ) : null}

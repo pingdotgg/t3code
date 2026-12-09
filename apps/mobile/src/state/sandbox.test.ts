@@ -93,7 +93,6 @@ vi.mock("@t3tools/client-runtime/state/sandbox", async (importOriginal) => {
       addTeamMember: hostCommand(vi.fn()),
       removeTeamMember: hostCommand(vi.fn()),
       ensure: hostCommand(vi.fn()),
-      buildBaseImage: hostCommand(vi.fn()),
     }),
   };
 });

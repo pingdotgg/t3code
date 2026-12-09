@@ -2,8 +2,8 @@ import { EnvironmentId, type SandboxProfileInfo } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
-import { BearerConnectionProfile, type ConnectionCatalogEntry } from "../connection/catalog.ts";
-import { BearerConnectionTarget, RelayConnectionTarget } from "../connection/model.ts";
+import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
+import { RelayConnectionTarget } from "../connection/model.ts";
 import {
   findCatalogEnvironmentForSandboxConnection,
   isSandboxCreatedByT3,
@@ -15,33 +15,12 @@ import {
 } from "./sandboxLogic.ts";
 
 const relayEnv = EnvironmentId.make("env-relay");
-const pairedEnv = EnvironmentId.make("env-paired");
 
 function relayEntry(label: string, enabled = true): ConnectionCatalogEntry {
   return {
     target: new RelayConnectionTarget({ environmentId: relayEnv, label }),
     profile: Option.none(),
     enabled,
-  };
-}
-
-function pairedEntry(label: string, httpBaseUrl: string): ConnectionCatalogEntry {
-  return {
-    target: new BearerConnectionTarget({
-      environmentId: pairedEnv,
-      label,
-      connectionId: "conn-paired",
-    }),
-    profile: Option.some(
-      new BearerConnectionProfile({
-        connectionId: "conn-paired",
-        environmentId: pairedEnv,
-        label,
-        httpBaseUrl,
-        wsBaseUrl: httpBaseUrl.replace(/^http/, "ws"),
-      }),
-    ),
-    enabled: true,
   };
 }
 
@@ -73,7 +52,6 @@ describe("findCatalogEnvironmentForSandboxConnection", () => {
     expect(
       findCatalogEnvironmentForSandboxConnection({
         connection: { kind: "relay", environmentId: relayEnv, sandboxWorkdir: "/work" },
-        sandboxName: "api-fix",
         entries: new Map([[relayEnv, relayEntry("something else")]]),
         usable: always,
       }),
@@ -85,7 +63,6 @@ describe("findCatalogEnvironmentForSandboxConnection", () => {
     expect(
       findCatalogEnvironmentForSandboxConnection({
         connection,
-        sandboxName: "api-fix",
         entries: new Map([[relayEnv, relayEntry("api-fix", false)]]),
         usable: always,
       }),
@@ -93,45 +70,10 @@ describe("findCatalogEnvironmentForSandboxConnection", () => {
     expect(
       findCatalogEnvironmentForSandboxConnection({
         connection,
-        sandboxName: "api-fix",
         entries: new Map([[relayEnv, relayEntry("api-fix")]]),
         usable: () => false,
       }),
     ).toBeNull();
-  });
-
-  it("finds a paired sandbox by its address, whatever it is labelled", () => {
-    expect(
-      findCatalogEnvironmentForSandboxConnection({
-        connection: {
-          kind: "pairing",
-          pairingUrl: "https://sandbox.example/pair#token=abc",
-          httpBaseUrl: "https://sandbox.example/",
-          sandboxWorkdir: "/work",
-          sshHost: null,
-        },
-        sandboxName: "api-fix",
-        entries: new Map([[pairedEnv, pairedEntry("renamed", "https://sandbox.example")]]),
-        usable: always,
-      }),
-    ).toBe(pairedEnv);
-  });
-
-  it("falls back to the label a pairing gives a sandbox", () => {
-    expect(
-      findCatalogEnvironmentForSandboxConnection({
-        connection: {
-          kind: "pairing",
-          pairingUrl: "https://new.example/pair#token=abc",
-          httpBaseUrl: "https://new.example",
-          sandboxWorkdir: "/work",
-          sshHost: null,
-        },
-        sandboxName: "api-fix",
-        entries: new Map([[pairedEnv, pairedEntry("sbx api-fix", "https://old.example")]]),
-        usable: always,
-      }),
-    ).toBe(pairedEnv);
   });
 });
 

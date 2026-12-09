@@ -8,7 +8,6 @@ import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
@@ -339,7 +338,6 @@ function promoteNewSandboxTargetToExisting(input: {
 async function ensureAndPrepareSandbox(input: {
   readonly ownerKey: string;
   readonly environmentId: EnvironmentId;
-  readonly projectCwd: string | null;
   readonly sourceProject: EnvironmentProject | null;
   readonly currentBranch: string | null;
   readonly repoUrl: string | undefined;
@@ -350,7 +348,6 @@ async function ensureAndPrepareSandbox(input: {
   const {
     ownerKey,
     environmentId,
-    projectCwd,
     sourceProject,
     currentBranch,
     repoUrl,
@@ -361,21 +358,6 @@ async function ensureAndPrepareSandbox(input: {
   if (sandboxTarget.mode === "local") {
     throw new Error(m(msg("No sandbox selected.")));
   }
-  const hostServerConfig = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId);
-  const resolvedProjectSettings = hostServerConfig
-    ? sourceProject
-      ? resolveProjectSettings(hostServerConfig.settings, sourceProject.id).settings
-      : hostServerConfig.settings
-    : null;
-  const configuredBaseImage = resolvedProjectSettings?.sandboxBaseImage?.trim() || "";
-  const configuredBaseImagePrebuilt = Boolean(
-    configuredBaseImage && resolvedProjectSettings?.sandboxBaseImagePrebuilt,
-  );
-  const configuredImageCommands = configuredBaseImagePrebuilt
-    ? []
-    : (resolvedProjectSettings?.sandboxImageCommands ?? [])
-        .map((cmd) => cmd.trim())
-        .filter((cmd) => cmd.length > 0);
   const cloneBranch =
     sandboxTarget.mode === "new"
       ? normalizeSandboxCloneBranch(
@@ -395,16 +377,6 @@ async function ensureAndPrepareSandbox(input: {
         ? { repo: sandboxTarget.repoUrl ?? repoUrl }
         : {}),
       ...(cloneBranch ? { branch: cloneBranch } : {}),
-      ...(sandboxTarget.mode === "new" && configuredBaseImage
-        ? { baseImage: configuredBaseImage }
-        : {}),
-      ...(sandboxTarget.mode === "new" && configuredBaseImagePrebuilt
-        ? { baseImagePrebuilt: true }
-        : {}),
-      ...(sandboxTarget.mode === "new" && configuredImageCommands.length > 0
-        ? { imageCommands: configuredImageCommands }
-        : {}),
-      ...(projectCwd ? { projectCwd } : {}),
     },
     signal: controller.signal,
     onEvent: (event) => {
@@ -869,7 +841,6 @@ async function executePromptDispatchToSandbox(input: {
   readonly ownerKey: string;
   readonly entry: SandboxDispatchEntry;
   readonly environmentId: EnvironmentId;
-  readonly projectCwd: string | null;
   readonly sourceProject: EnvironmentProject | null;
   readonly draftTarget: ComposerThreadTarget;
   readonly currentBranch: string | null;
@@ -880,7 +851,6 @@ async function executePromptDispatchToSandbox(input: {
     ownerKey,
     entry,
     environmentId,
-    projectCwd,
     sourceProject,
     draftTarget,
     currentBranch,
@@ -945,7 +915,6 @@ async function executePromptDispatchToSandbox(input: {
       prepared = await ensureAndPrepareSandbox({
         ownerKey,
         environmentId,
-        projectCwd,
         sourceProject,
         currentBranch,
         repoUrl,
@@ -1027,7 +996,6 @@ async function executeLaunchSandboxNow(input: {
   readonly ownerKey: string;
   readonly entry: SandboxDispatchEntry;
   readonly environmentId: EnvironmentId;
-  readonly projectCwd: string | null;
   readonly sourceProject: EnvironmentProject | null;
   readonly draftTarget: ComposerThreadTarget;
   readonly currentBranch: string | null;
@@ -1038,7 +1006,6 @@ async function executeLaunchSandboxNow(input: {
     ownerKey,
     entry,
     environmentId,
-    projectCwd,
     sourceProject,
     draftTarget,
     currentBranch,
@@ -1084,7 +1051,6 @@ async function executeLaunchSandboxNow(input: {
       prepared = await ensureAndPrepareSandbox({
         ownerKey,
         environmentId,
-        projectCwd,
         sourceProject,
         currentBranch,
         repoUrl,
@@ -1212,7 +1178,6 @@ function editQueuedSandboxPrompt(ownerKey: string, draftTarget: ComposerThreadTa
 function enqueueOrDispatchSandboxPrompt(input: {
   readonly ownerKey: string;
   readonly environmentId: EnvironmentId;
-  readonly projectCwd: string | null;
   readonly sourceProject: EnvironmentProject | null;
   readonly draftTarget: ComposerThreadTarget;
   readonly currentBranch: string | null;
@@ -1245,7 +1210,6 @@ function enqueueOrDispatchSandboxPrompt(input: {
     ownerKey,
     entry,
     environmentId: input.environmentId,
-    projectCwd: input.projectCwd,
     sourceProject: input.sourceProject,
     draftTarget: input.draftTarget,
     currentBranch: input.currentBranch,
@@ -1451,7 +1415,6 @@ async function executeWakeExistingSandbox(input: {
   readonly ownerKey: string;
   readonly hostEnvironmentId: EnvironmentId;
   readonly draftTarget: ComposerThreadTarget;
-  readonly projectCwd: string | null;
   readonly sandboxName: string;
   readonly sandboxEnvironmentId: EnvironmentId;
   readonly payload?: SandboxWakeSendPayload | undefined;
@@ -1504,7 +1467,6 @@ async function executeWakeExistingSandbox(input: {
       hostEnvironmentId: input.hostEnvironmentId,
       sandboxName: input.sandboxName,
       sandboxEnvironmentId: input.sandboxEnvironmentId,
-      projectCwd: input.projectCwd,
       signal: controller.signal,
       onEvent: (event) => {
         updateSandboxDispatchState(ownerKey, (previous) => ({
@@ -1570,22 +1532,14 @@ async function executeWakeExistingSandbox(input: {
 
 export function useSandboxDispatch(input: {
   readonly environmentId: EnvironmentId;
-  readonly projectCwd: string | null;
   readonly sourceProject: EnvironmentProject | null;
   readonly draftTarget: ComposerThreadTarget;
   readonly currentBranch: string | null;
   readonly repoUrl: string | undefined;
   readonly isCurrentRouteOwner: () => boolean;
 }) {
-  const {
-    environmentId,
-    projectCwd,
-    sourceProject,
-    draftTarget,
-    currentBranch,
-    repoUrl,
-    isCurrentRouteOwner,
-  } = input;
+  const { environmentId, sourceProject, draftTarget, currentBranch, repoUrl, isCurrentRouteOwner } =
+    input;
   const navigate = useNavigate();
   const ownerKey = draftTargetOwnerKey(draftTarget);
   const state = useSandboxDispatchState(ownerKey);
@@ -1611,7 +1565,6 @@ export function useSandboxDispatch(input: {
     enqueueOrDispatchSandboxPrompt({
       ownerKey,
       environmentId,
-      projectCwd,
       sourceProject,
       draftTarget,
       currentBranch,
@@ -1624,7 +1577,6 @@ export function useSandboxDispatch(input: {
       ownerKey,
       entry: getSandboxDispatchEntry(ownerKey),
       environmentId,
-      projectCwd,
       sourceProject,
       draftTarget,
       currentBranch,
@@ -1641,7 +1593,6 @@ export function useSandboxDispatch(input: {
       ownerKey,
       hostEnvironmentId: environmentId,
       draftTarget,
-      projectCwd,
       ...wakeInput,
     });
 

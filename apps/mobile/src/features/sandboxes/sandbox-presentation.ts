@@ -145,7 +145,6 @@ export interface NewSandboxDraft {
   readonly name: string;
   readonly repo: string;
   readonly branch: string;
-  readonly baseImage: string;
 }
 
 export const EMPTY_NEW_SANDBOX_DRAFT: NewSandboxDraft = {
@@ -154,7 +153,6 @@ export const EMPTY_NEW_SANDBOX_DRAFT: NewSandboxDraft = {
   name: "",
   repo: "",
   branch: "",
-  baseImage: "",
 };
 
 /** The request that creates the sandbox a form describes, leaving out what was left blank. */
@@ -170,7 +168,6 @@ export function newSandboxEnsureInput(
   const name = text(draft.name);
   const repo = text(draft.repo);
   const branch = text(draft.branch);
-  const baseImage = text(draft.baseImage);
   // Only a provider the profile offers, and not its own: `sbx up` picks that one anyway.
   const provider =
     draft.provider && providers.slice(1).some((offered) => offered.name === draft.provider)
@@ -183,7 +180,6 @@ export function newSandboxEnsureInput(
     ...(name ? { name } : {}),
     ...(repo ? { repo } : {}),
     ...(branch ? { branch } : {}),
-    ...(baseImage ? { baseImage } : {}),
   };
 }
 
@@ -191,29 +187,4 @@ export function newSandboxEnsureInput(
 export function sandboxStatusProblem(status: SandboxStatusResult): "unavailable" | "error" | null {
   if (!status.available) return "unavailable";
   return status.error ? "error" : null;
-}
-
-/**
- * What a new sandbox takes from a project's sandbox settings: its base image, and the build
- * commands unless that image is already built.
- */
-export function projectSandboxImageInput(
-  settings: {
-    readonly sandboxBaseImage?: string | null | undefined;
-    readonly sandboxBaseImagePrebuilt?: boolean | undefined;
-    readonly sandboxImageCommands?: ReadonlyArray<string> | undefined;
-  } | null,
-): Pick<SandboxEnsureInput, "baseImage" | "baseImagePrebuilt" | "imageCommands"> {
-  const baseImage = settings?.sandboxBaseImage?.trim() || "";
-  const prebuilt = Boolean(baseImage && settings?.sandboxBaseImagePrebuilt);
-  const imageCommands = prebuilt
-    ? []
-    : (settings?.sandboxImageCommands ?? [])
-        .map((command) => command.trim())
-        .filter((command) => command.length > 0);
-  return {
-    ...(baseImage ? { baseImage } : {}),
-    ...(prebuilt ? { baseImagePrebuilt: true } : {}),
-    ...(imageCommands.length > 0 ? { imageCommands } : {}),
-  };
 }

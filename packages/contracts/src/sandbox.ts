@@ -51,14 +51,8 @@ export const SandboxEntry = Schema.Struct({
 });
 export type SandboxEntry = typeof SandboxEntry.Type;
 
-export const SandboxUntrustedRepoConfig = Schema.Struct({
-  file: Schema.String,
-  changed: Schema.Boolean,
-});
-export type SandboxUntrustedRepoConfig = typeof SandboxUntrustedRepoConfig.Type;
-
 /**
- * An sbxctl control plane (`sbx serve`) to use in place of the local `sbx`: its address, and the
+ * An sbxctl control plane (`sbx serve`), which every sandbox request goes to: its address, and the
  * sign-in it takes, from the issuer it names (`GET /v1`). Without a token, the S3 server that gets
  * the request uses its own sign-in to that control plane.
  */
@@ -71,7 +65,6 @@ export const SandboxControlPlane = Schema.Struct({
 export type SandboxControlPlane = typeof SandboxControlPlane.Type;
 
 export const SandboxStatusInput = Schema.Struct({
-  projectCwd: Schema.optional(Schema.String),
   refresh: Schema.optional(Schema.Boolean),
   controlPlane: Schema.optional(SandboxControlPlane),
 });
@@ -81,7 +74,6 @@ export const SandboxStatusResult = Schema.Struct({
   available: Schema.Boolean,
   sbxPath: Schema.NullOr(Schema.String),
   defaultProfile: Schema.NullOr(Schema.String),
-  untrustedRepoConfig: Schema.NullOr(SandboxUntrustedRepoConfig),
   profiles: Schema.Array(SandboxProfileInfo),
   sandboxes: Schema.Array(SandboxEntry),
   error: Schema.NullOr(Schema.String),
@@ -99,44 +91,16 @@ export const SandboxEnsureInput = Schema.Struct({
   provider: Schema.optional(Schema.String),
   repo: Schema.optional(Schema.String),
   branch: Schema.optional(Schema.String),
-  baseImage: Schema.optional(Schema.String),
-  baseImagePrebuilt: Schema.optional(Schema.Boolean),
-  imageCommands: Schema.optional(Schema.Array(Schema.String)),
-  projectCwd: Schema.optional(Schema.String),
-  preferServerSshBridge: Schema.optional(Schema.Boolean),
   controlPlane: Schema.optional(SandboxControlPlane),
 });
 export type SandboxEnsureInput = typeof SandboxEnsureInput.Type;
 
-export const SandboxPairingConnectionInfo = Schema.Struct({
-  kind: Schema.Literal("pairing"),
-  pairingUrl: Schema.String,
-  httpBaseUrl: Schema.String,
-  sandboxWorkdir: Schema.String,
-  sshHost: Schema.NullOr(Schema.String),
-});
-export type SandboxPairingConnectionInfo = typeof SandboxPairingConnectionInfo.Type;
-
-export const SandboxSshConnectionInfo = Schema.Struct({
-  kind: Schema.Literal("ssh"),
-  sshHost: Schema.String,
-  sandboxWorkdir: Schema.String,
-});
-export type SandboxSshConnectionInfo = typeof SandboxSshConnectionInfo.Type;
-
 /** A sandbox a control plane made, linked to the S3 Connect account: reached through the relay. */
-export const SandboxRelayConnectionInfo = Schema.Struct({
+export const SandboxConnectionInfo = Schema.Struct({
   kind: Schema.Literal("relay"),
   environmentId: Schema.String,
   sandboxWorkdir: Schema.String,
 });
-export type SandboxRelayConnectionInfo = typeof SandboxRelayConnectionInfo.Type;
-
-export const SandboxConnectionInfo = Schema.Union([
-  SandboxPairingConnectionInfo,
-  SandboxSshConnectionInfo,
-  SandboxRelayConnectionInfo,
-]);
 export type SandboxConnectionInfo = typeof SandboxConnectionInfo.Type;
 
 export const SandboxEnsureStage = Schema.Literals([
@@ -164,7 +128,6 @@ export type SandboxEnsureEvent = typeof SandboxEnsureEvent.Type;
 export const SandboxSleepInput = Schema.Struct({
   name: Schema.String,
   profile: Schema.optional(Schema.String),
-  projectCwd: Schema.optional(Schema.String),
   controlPlane: Schema.optional(SandboxControlPlane),
 });
 export type SandboxSleepInput = typeof SandboxSleepInput.Type;
@@ -173,7 +136,6 @@ export const SandboxRemoveInput = Schema.Struct({
   name: Schema.String,
   profile: Schema.optional(Schema.String),
   force: Schema.optional(Schema.Boolean),
-  projectCwd: Schema.optional(Schema.String),
   controlPlane: Schema.optional(SandboxControlPlane),
 });
 
@@ -256,14 +218,6 @@ export const SandboxRemoveProfileInput = Schema.Struct({
 });
 export type SandboxRemoveProfileInput = typeof SandboxRemoveProfileInput.Type;
 
-/** Make a local profile the default (`sbx profile default NAME`). */
-export const SandboxSetDefaultProfileInput = Schema.Struct({
-  profile: Schema.String,
-  projectCwd: Schema.optional(Schema.String),
-  controlPlane: Schema.optional(SandboxControlPlane),
-});
-export type SandboxSetDefaultProfileInput = typeof SandboxSetDefaultProfileInput.Type;
-
 /** Someone who may sign in to a control plane (`sbx team ls`). */
 export const SandboxTeamMember = Schema.Struct({
   email: Schema.String,
@@ -333,12 +287,6 @@ export const SandboxControlPlaneSignInStart = Schema.Struct({
 });
 export type SandboxControlPlaneSignInStart = typeof SandboxControlPlaneSignInStart.Type;
 export type SandboxRemoveInput = typeof SandboxRemoveInput.Type;
-
-export const SandboxTrustRepoInput = Schema.Struct({
-  projectCwd: Schema.String,
-  baseProfile: Schema.optional(Schema.String),
-});
-export type SandboxTrustRepoInput = typeof SandboxTrustRepoInput.Type;
 
 export const SandboxActionResult = Schema.Struct({
   ok: Schema.Boolean,
@@ -411,37 +359,3 @@ export class SandboxOperationError extends Schema.TaggedError<SandboxOperationEr
     message: Schema.String,
   },
 ) {}
-
-export const SandboxBuildBaseImageMode = Schema.Literals(["build", "bake"]);
-export type SandboxBuildBaseImageMode = typeof SandboxBuildBaseImageMode.Type;
-
-export const SandboxBuildBaseImageStage = Schema.Literals([
-  "preparing",
-  "building",
-  "baking",
-  "ready",
-  "error",
-]);
-export type SandboxBuildBaseImageStage = typeof SandboxBuildBaseImageStage.Type;
-
-export const SandboxBuildBaseImageInput = Schema.Struct({
-  mode: SandboxBuildBaseImageMode,
-  profile: Schema.optional(Schema.String),
-  baseImage: Schema.optional(Schema.String),
-  imageCommands: Schema.optional(Schema.Array(Schema.String)),
-  repo: Schema.optional(Schema.String),
-  branch: Schema.optional(Schema.String),
-  setupCmd: Schema.optional(Schema.String),
-  projectCwd: Schema.optional(Schema.String),
-});
-export type SandboxBuildBaseImageInput = typeof SandboxBuildBaseImageInput.Type;
-
-export const SandboxBuildBaseImageEvent = Schema.Struct({
-  stage: SandboxBuildBaseImageStage,
-  message: Schema.String,
-  logLine: Schema.optional(Schema.String),
-  imageId: Schema.optional(Schema.String),
-  prebuilt: Schema.optional(Schema.Boolean),
-  error: Schema.optional(Schema.String),
-});
-export type SandboxBuildBaseImageEvent = typeof SandboxBuildBaseImageEvent.Type;

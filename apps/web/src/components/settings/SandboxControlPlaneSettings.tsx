@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, SandboxProfileSetting } from "@t3tools/contracts";
-import { validateProfileName } from "@t3tools/shared/sandbox/cliParser";
+import { validateProfileName } from "@t3tools/shared/sandbox/controlPlane";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT, Var } from "gt-react";
@@ -80,79 +80,8 @@ export function SandboxControlPlaneSettings({
       />
       {saved && environmentId !== null ? (
         <ControlPlaneAccount environmentId={environmentId} url={saved} />
-      ) : !saved && environmentId !== null ? (
-        <LocalSandboxDefaultProfile environmentId={environmentId} />
       ) : null}
     </>
-  );
-}
-
-function LocalSandboxDefaultProfile({ environmentId }: { readonly environmentId: EnvironmentId }) {
-  const gt = useGT();
-  const status = useAtomValue(
-    sandboxEnvironment.status({ environmentId, input: EMPTY_STATUS_INPUT }),
-  );
-  const canSetDefault = useAtomValue(
-    sandboxEnvironment.setDefaultProfile.permissionAtom(environmentId),
-  );
-  const setDefaultProfile = useAtomCommand(sandboxEnvironment.setDefaultProfile, {
-    reportFailure: true,
-  });
-  const [saving, setSaving] = useState(false);
-
-  if (!AsyncResult.isSuccess(status) || !status.value.available) {
-    return null;
-  }
-  const healthyProfiles = status.value.profiles.filter((profile) => !profile.error);
-  if (healthyProfiles.length === 0) {
-    return null;
-  }
-  const effectiveDefaultProfile = resolveEffectiveDefaultProfile(
-    status.value.profiles,
-    status.value.defaultProfile,
-    null,
-  );
-
-  const handleChange = async (nextProfile: string) => {
-    if (nextProfile === effectiveDefaultProfile || saving || !canSetDefault) return;
-    setSaving(true);
-    await setDefaultProfile({ environmentId, input: { profile: nextProfile } });
-    setSaving(false);
-  };
-
-  return (
-    <SettingsRow
-      id="sandbox-default-profile"
-      title={gt`Default profile`}
-      description={
-        <T>
-          Profile <code className="font-mono">sbx</code> uses when none is selected. Saved to this
-          machine&apos;s <code className="font-mono">config.toml</code>.
-        </T>
-      }
-      control={
-        <Select
-          value={effectiveDefaultProfile ?? ""}
-          disabled={!canSetDefault || saving}
-          onValueChange={(next) => {
-            if (typeof next === "string" && next.length > 0) {
-              void handleChange(next);
-            }
-          }}
-        >
-          <SelectTrigger size="sm" aria-label={gt`Default sandbox profile`}>
-            <SelectValue>{effectiveDefaultProfile ?? gt`Select profile`}</SelectValue>
-          </SelectTrigger>
-          <SelectPopup align="end" alignItemWithTrigger={false}>
-            {healthyProfiles.map((profile) => (
-              <SelectItem key={profile.name} value={profile.name}>
-                {profile.name} ({profile.provider})
-              </SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
-      }
-    />
   );
 }
 

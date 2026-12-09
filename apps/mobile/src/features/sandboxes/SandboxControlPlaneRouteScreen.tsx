@@ -7,7 +7,7 @@ import {
 import { normalizeSandboxControlPlaneUrl } from "@t3tools/client-runtime/state/sandbox";
 import { resolveEffectiveDefaultProfile } from "@t3tools/client-runtime/state/sandbox-logic";
 import type { EnvironmentId, SandboxProfileInfo, SandboxProfileSetting } from "@t3tools/contracts";
-import { validateProfileName } from "@t3tools/shared/sandbox/cliParser";
+import { validateProfileName } from "@t3tools/shared/sandbox/controlPlane";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT } from "gt-react-native";
 import { useState } from "react";
@@ -85,7 +85,7 @@ export function SandboxControlPlaneRouteScreen() {
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         <SettingsSection
-          footer={gt`The address of an sbxctl control plane. When set and signed in, this device asks it directly to list, make and wake sandboxes, so no computer needs to be online; each one you make appears in your ${{ connect: "S3 Connect" }} environments. Leave blank to use sbxctl on a connected machine.`}
+          footer={gt`The address of an sbxctl control plane. When set and signed in, this device asks it directly to list, make and wake sandboxes, so no computer needs to be online; each one you make appears in your ${{ connect: "S3 Connect" }} environments.`}
         >
           <TextFieldRow
             label={gt`Address`}

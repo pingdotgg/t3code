@@ -22,23 +22,21 @@ import {
 } from "@t3tools/contracts";
 
 import {
-  classifyEnsureLogLine,
-  generateSandboxName,
-  inferRepoDirname,
-  parseProfileListOutput,
-  parseSandboxListOutput,
-  validateProfileName,
-  validateSandboxName,
-} from "./cliParser.ts";
-import {
   callControlPlane,
+  classifyEnsureLogLine,
   type ControlPlaneFetch,
   controlPlaneError,
+  generateSandboxName,
+  inferRepoDirname,
   parseProfileHistory,
+  parseProfileListOutput,
   parseProfileSettingsDocument,
+  parseSandboxListOutput,
   parseTeamDocument,
   parseUpResult,
   runControlPlane,
+  validateProfileName,
+  validateSandboxName,
 } from "./controlPlane.ts";
 
 /** What every operation can be handed: the `fetch` to send with (the runtime's own otherwise). */
@@ -49,7 +47,7 @@ export interface ControlPlaneSandboxOptions {
 const failure = (message: string) => new SandboxOperationError({ message });
 
 /** The last few lines of what a command said, without blank ones. */
-export function lastMeaningfulLines(output: string, maxLines = 6): string {
+function lastMeaningfulLines(output: string, maxLines = 6): string {
   const lines = output
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -57,7 +55,7 @@ export function lastMeaningfulLines(output: string, maxLines = 6): string {
   return lines.slice(-maxLines).join("\n");
 }
 
-export function optionalSandboxProfile(profile: string | undefined): string | undefined {
+function optionalSandboxProfile(profile: string | undefined): string | undefined {
   const trimmed = profile?.trim() ?? "";
   if (!trimmed) return undefined;
   if (trimmed.startsWith("-") || /\s/.test(trimmed)) {
@@ -67,9 +65,7 @@ export function optionalSandboxProfile(profile: string | undefined): string | un
 }
 
 /** The provider asked for a new sandbox, if any, as `sbx up --provider` takes it. */
-export function requestedSandboxProvider(
-  input: Pick<SandboxEnsureInput, "provider">,
-): string | undefined {
+function requestedSandboxProvider(input: Pick<SandboxEnsureInput, "provider">): string | undefined {
   const provider = input.provider?.trim() ?? "";
   if (!provider) return undefined;
   if (!/^[a-z][a-z0-9-]{0,31}$/.test(provider)) throw failure(`"${provider}" is not a provider.`);
@@ -102,7 +98,6 @@ export async function status(
       available: true,
       sbxPath: controlPlane.url,
       defaultProfile: null,
-      untrustedRepoConfig: null,
       profiles: [],
       sandboxes: [],
       error: controlPlaneError(profileRes, "Failed to list the control plane's profiles."),
@@ -135,7 +130,6 @@ export async function status(
     available: true,
     sbxPath: controlPlane.url,
     defaultProfile: parsedProfiles.defaultProfile,
-    untrustedRepoConfig: null,
     profiles: parsedProfiles.profiles,
     sandboxes,
     error:

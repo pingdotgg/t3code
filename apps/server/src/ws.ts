@@ -4209,7 +4209,6 @@ export const layerWsRpc = (
           controlPlaneSignIn.withSignIn(input).pipe(Effect.flatMap(sandboxService.createProfile)),
         [WS_METHODS.sandboxRemoveProfile]: (input) =>
           controlPlaneSignIn.withSignIn(input).pipe(Effect.flatMap(sandboxService.removeProfile)),
-        [WS_METHODS.sandboxSetDefaultProfile]: (input) => sandboxService.setDefaultProfile(input),
         [WS_METHODS.sandboxTeam]: (input) =>
           controlPlaneSignIn.withSignIn(input).pipe(Effect.flatMap(sandboxService.team)),
         [WS_METHODS.sandboxAddTeamMember]: (input) =>
@@ -4225,8 +4224,6 @@ export const layerWsRpc = (
         [WS_METHODS.sandboxControlPlaneSignInFinish]: (input) =>
           controlPlaneSignIn.finish(input.url),
         [WS_METHODS.sandboxControlPlaneSignOut]: (input) => controlPlaneSignIn.signOut(input.url),
-        [WS_METHODS.sandboxBuildBaseImage]: (input) => sandboxService.buildBaseImage(input),
-        [WS_METHODS.sandboxTrustRepo]: (input) => sandboxService.trustRepo(input),
         [WS_METHODS.sandboxSyncSessions]: (input) =>
           Option.isSome(sharedSessions)
             ? sharedSessions.value.syncNow(input)

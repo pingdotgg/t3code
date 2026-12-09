@@ -2136,10 +2136,6 @@ export default function ChatView(props: ChatViewProps) {
         ? scopeProjectRef(activeProject.environmentId, activeProject.id)
         : null;
   const sandboxHostProject = useProject(sandboxHostProjectRef);
-  const sandboxProjectCwd =
-    sandboxHostEnvironmentId === environmentId
-      ? gitCwd
-      : (sandboxHostProject?.workspaceRoot ?? null);
   const sandboxSourceProject = sandboxHostProject ?? activeProject;
   const showSandboxContextControl =
     !isServerThread && activeProject !== null && !activeProjectIsScratch;
@@ -3049,7 +3045,6 @@ export default function ChatView(props: ChatViewProps) {
   );
   const sandboxDispatch = useSandboxDispatch({
     environmentId: sandboxHostEnvironmentId,
-    projectCwd: sandboxProjectCwd,
     sourceProject: sandboxSourceProject,
     draftTarget: composerDraftTarget,
     currentBranch: localCheckoutBranch,
@@ -4724,8 +4719,6 @@ export default function ChatView(props: ChatViewProps) {
                                         onSandboxTargetChange: (nextTarget) =>
                                           setDraftSandboxTarget(composerDraftTarget, nextTarget),
                                         sandboxHostEnvironmentId,
-                                        sandboxHostProjectId: sandboxHostProjectRef?.projectId,
-                                        sandboxProjectCwd,
                                         onLaunchSandboxNow: (targetOverride) => {
                                           const effectiveTarget = targetOverride ?? sandboxTarget;
                                           if (

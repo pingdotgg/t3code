@@ -30,12 +30,10 @@ import {
   isSandboxCatalogEntry,
   isSandboxDeletedErrorMessage,
   normalizeRepoIdentifier,
-  parseSandboxImageCommandsText,
   partitionT3Sandboxes,
   resolveSandboxSleepState,
   selectDisconnectedConnectableSandboxes,
   shouldRefreshSandboxStatusOnDisconnect,
-  validateSandboxImageCommands,
   type SandboxSleepState,
 } from "@t3tools/client-runtime/state/sandbox-logic";
 import { msg } from "gt-react";
@@ -55,12 +53,10 @@ export {
   isSandboxAsleepErrorMessage,
   isSandboxCatalogEntry,
   isSandboxDeletedErrorMessage,
-  parseSandboxImageCommandsText,
   partitionT3Sandboxes,
   resolveSandboxSleepState,
   selectDisconnectedConnectableSandboxes,
   shouldRefreshSandboxStatusOnDisconnect,
-  validateSandboxImageCommands,
   type SandboxSleepState,
 };
 

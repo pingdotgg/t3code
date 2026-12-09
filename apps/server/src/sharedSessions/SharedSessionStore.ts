@@ -66,7 +66,7 @@ import {
   timelineItem,
 } from "../mcp/threadMcpProjection.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import { resolveSbxBinary } from "../sandbox/resolveSbxBinary.ts";
+import { resolveSbxBinary } from "./resolveSbxBinary.ts";
 import { forkParked } from "../serverActivation.ts";
 
 const SHARED_EXPORT_MAX_THREADS = 200;

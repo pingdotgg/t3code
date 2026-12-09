@@ -37,7 +37,6 @@ import {
   isSandboxAsleepErrorMessage,
   isSandboxCatalogEntry,
   isSandboxDeletedErrorMessage,
-  parseSandboxImageCommandsText,
   resolveDraftSandboxIndicator,
   resolvePreferredNewThreadProjectRef,
   resolveSandboxSleepState,
@@ -46,7 +45,6 @@ import {
   type SandboxConnectedChatThreadLike,
   shouldForgetDeletedSandboxEnvironment,
   shouldSleepSandboxAfterSettlingThread,
-  validateSandboxImageCommands,
 } from "./sandbox.logic";
 
 const macEnv = EnvironmentId.make("env-mac");
@@ -508,24 +506,7 @@ describe("sandbox.logic", () => {
   });
 });
 
-describe("sandbox image commands parsing and validation", () => {
-  it("parses trimmed non-empty Dockerfile instructions and rejects invalid lines", () => {
-    const parsed = parseSandboxImageCommandsText(
-      "\n  RUN apt-get update && apt-get install -y jq  \n\n  ENV FOO=bar \n",
-    );
-    expect(parsed).toEqual(["RUN apt-get update && apt-get install -y jq", "ENV FOO=bar"]);
-    expect(validateSandboxImageCommands(parsed)).toBeNull();
-    expect(validateSandboxImageCommands(["", "   ", "WORKDIR /work", "USER app"])).toBeNull();
-    expect(validateSandboxImageCommands(["RUN echo ok", "FROM alpine:latest", "ENV X=1"])).toEqual({
-      lineIndex: 1,
-      line: "FROM alpine:latest",
-    });
-    expect(validateSandboxImageCommands(["run apt-get update"])).toEqual({
-      lineIndex: 0,
-      line: "run apt-get update",
-    });
-  });
-
+describe("formatSandboxDisplayLabel", () => {
   it("formats sandbox labels by stripping leading sbx prefix and ignoring blanks", () => {
     expect(formatSandboxDisplayLabel("sbx demo")).toBe("demo");
     expect(formatSandboxDisplayLabel("SBX my-box")).toBe("my-box");

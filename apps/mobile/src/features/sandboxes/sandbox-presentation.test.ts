@@ -9,7 +9,6 @@ import {
   EMPTY_NEW_SANDBOX_DRAFT,
   filterSandboxes,
   newSandboxEnsureInput,
-  projectSandboxImageInput,
   resolveSandboxHost,
   sandboxNameError,
   sandboxSourceLabel,
@@ -227,7 +226,6 @@ describe("newSandboxEnsureInput", () => {
           name: " api-fix ",
           repo: " acme/web ",
           branch: "  ",
-          baseImage: "node:24",
         },
         "gpu",
       ),
@@ -236,7 +234,6 @@ describe("newSandboxEnsureInput", () => {
       profile: "gpu",
       name: "api-fix",
       repo: "acme/web",
-      baseImage: "node:24",
     });
   });
 
@@ -256,40 +253,5 @@ describe("newSandboxEnsureInput", () => {
       mode: "new",
       profile: "team",
     });
-  });
-});
-
-describe("projectSandboxImageInput", () => {
-  it("adds nothing for a project with no sandbox image settings", () => {
-    expect(projectSandboxImageInput(null)).toEqual({});
-    expect(projectSandboxImageInput({ sandboxBaseImage: "  ", sandboxImageCommands: [] })).toEqual(
-      {},
-    );
-  });
-
-  it("sends the base image with its build commands", () => {
-    expect(
-      projectSandboxImageInput({
-        sandboxBaseImage: " node:24 ",
-        sandboxBaseImagePrebuilt: false,
-        sandboxImageCommands: ["RUN apt-get update", "  "],
-      }),
-    ).toEqual({ baseImage: "node:24", imageCommands: ["RUN apt-get update"] });
-  });
-
-  it("leaves the build commands out for an image that is already built", () => {
-    expect(
-      projectSandboxImageInput({
-        sandboxBaseImage: "im-123",
-        sandboxBaseImagePrebuilt: true,
-        sandboxImageCommands: ["RUN apt-get update"],
-      }),
-    ).toEqual({ baseImage: "im-123", baseImagePrebuilt: true });
-  });
-
-  it("ignores the already-built switch when no image is set", () => {
-    expect(
-      projectSandboxImageInput({ sandboxBaseImage: null, sandboxBaseImagePrebuilt: true }),
-    ).toEqual({});
   });
 });

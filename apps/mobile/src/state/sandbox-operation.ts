@@ -3,7 +3,7 @@ import { Atom, type AtomRegistry } from "effect/reactivity";
 const SANDBOX_OPERATION_LOG_LINES = 80;
 
 export interface SandboxOperation {
-  readonly kind: "create" | "open" | "connect-all" | "build";
+  readonly kind: "create" | "open" | "connect-all";
   readonly sandboxName: string | null;
   readonly phase: "running" | "failed";
   readonly message: string;

@@ -30,8 +30,6 @@ import {
   ProjectId,
   type SandboxActionResult,
   type SandboxAddTeamMemberInput,
-  type SandboxBuildBaseImageEvent,
-  type SandboxBuildBaseImageInput,
   type SandboxConnectionInfo,
   type SandboxControlPlane,
   type SandboxControlPlaneSignInState,
@@ -61,7 +59,6 @@ import { fetch as expoFetch, type FetchRequestInit } from "expo/fetch";
 import { msg } from "gt-react-native";
 
 import { environmentCatalog } from "../connection/catalog";
-import { connectPairingUrl } from "../connection/onboarding";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { m } from "../i18n/messages";
 import { uuidv4 } from "../lib/uuid";
@@ -596,12 +593,7 @@ export async function streamSandboxEnsure(input: {
     sandboxEnvironment.ensure,
     {
       environmentId: input.environmentId,
-      // A phone has no SSH of its own: the host bridges an SSH-only sandbox and pairs with it.
-      input: {
-        ...input.rpcInput,
-        preferServerSshBridge: true,
-        ...(controlPlane ? { controlPlane } : {}),
-      },
+      input: { ...input.rpcInput, ...(controlPlane ? { controlPlane } : {}) },
       ...(input.signal ? { signal: input.signal } : {}),
       onEvent: (event) => {
         last = event;
@@ -647,41 +639,6 @@ async function ensureDirectly(input: {
   } finally {
     invalidateDirectSandboxStatus();
   }
-}
-
-export async function streamSandboxBuildBaseImage(input: {
-  readonly environmentId: EnvironmentId;
-  readonly rpcInput: SandboxBuildBaseImageInput;
-  readonly onEvent?: (event: SandboxBuildBaseImageEvent) => void;
-  readonly signal?: AbortSignal;
-}): Promise<SandboxBuildBaseImageEvent & { readonly imageId: string }> {
-  throwIfAborted(input.signal);
-  let ready: SandboxBuildBaseImageEvent | null = null;
-  let last: SandboxBuildBaseImageEvent | null = null;
-  const result = await runAtomCommand(
-    appAtomRegistry,
-    sandboxEnvironment.buildBaseImage,
-    {
-      environmentId: input.environmentId,
-      input: input.rpcInput,
-      ...(input.signal ? { signal: input.signal } : {}),
-      onEvent: (event) => {
-        last = event;
-        if (event.stage === "ready" && event.imageId) ready = event;
-        input.onEvent?.(event);
-      },
-    },
-    { label: sandboxEnvironment.buildBaseImage.label, reportFailure: false, reportDefect: true },
-  );
-  const event = settleSandboxStream(result, {
-    signal: input.signal,
-    ready,
-    last,
-    failed: m(msg("Could not build the sandbox image.")),
-    incomplete: m(msg("The image build finished without an image ID.")),
-  });
-  if (!event.imageId) throw new Error(m(msg("The image build finished without an image ID.")));
-  return { ...event, imageId: event.imageId };
 }
 
 function environmentIsLive(environmentId: EnvironmentId): boolean {
@@ -741,60 +698,39 @@ async function connectAndPrepareSandboxEnvironment(input: {
   const entries = appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries;
   let environmentId = findCatalogEnvironmentForSandboxConnection({
     connection,
-    sandboxName,
     entries,
     usable: environmentIsLive,
   });
   if (environmentId === null) {
-    if (connection.kind === "relay") {
-      // Made by a control plane and linked to this S3 account: reached through S3 Connect.
-      await runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refresh, undefined, {
-        label: "sandbox:relay-discovery-refresh",
-        reportFailure: false,
-        reportDefect: false,
-      });
-      const registered = await raceWithAbort(
-        runAtomCommand(
-          appAtomRegistry,
-          environmentCatalog.register,
-          new RelayConnectionRegistration({
-            target: new RelayConnectionTarget({
-              environmentId: connection.environmentId as EnvironmentId,
-              label: sandboxName,
-            }),
+    // Made by a control plane and linked to this S3 account: reached through S3 Connect.
+    await runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refresh, undefined, {
+      label: "sandbox:relay-discovery-refresh",
+      reportFailure: false,
+      reportDefect: false,
+    });
+    const registered = await raceWithAbort(
+      runAtomCommand(
+        appAtomRegistry,
+        environmentCatalog.register,
+        new RelayConnectionRegistration({
+          target: new RelayConnectionTarget({
+            environmentId: connection.environmentId as EnvironmentId,
+            label: sandboxName,
           }),
-          { label: "sandbox:connect-relay", reportFailure: false, reportDefect: true },
-        ),
-        signal,
-      );
-      if (registered._tag !== "Success") {
-        throw new Error(
-          commandFailureMessage(
-            registered,
-            m(msg`Could not connect to the sandbox through ${{ connect: "S3 Connect" }}.`),
-          ),
-        );
-      }
-      environmentId = connection.environmentId as EnvironmentId;
-    } else if (connection.kind === "pairing") {
-      const paired = await raceWithAbort(
-        runAtomCommand(
-          appAtomRegistry,
-          connectPairingUrl,
-          { pairingUrl: connection.pairingUrl },
-          { label: connectPairingUrl.label, reportFailure: false, reportDefect: true },
-        ),
-        signal,
-      );
-      if (paired._tag !== "Success") {
-        throw new Error(commandFailureMessage(paired, m(msg("Could not pair with the sandbox."))));
-      }
-      environmentId = paired.value;
-    } else {
+        }),
+        { label: "sandbox:connect-relay", reportFailure: false, reportDefect: true },
+      ),
+      signal,
+    );
+    if (registered._tag !== "Success") {
       throw new Error(
-        m(msg("This sandbox is reachable only over SSH, which needs the desktop app.")),
+        commandFailureMessage(
+          registered,
+          m(msg`Could not connect to the sandbox through ${{ connect: "S3 Connect" }}.`),
+        ),
       );
     }
+    environmentId = connection.environmentId as EnvironmentId;
   }
 
   const connectedEnvironmentId = environmentId;
@@ -1017,39 +953,6 @@ export async function connectAllSandboxes(input: {
       ? m(msg`${{ failed }} of ${{ total }} sandboxes could not be connected.`)
       : undefined,
   );
-}
-
-/** Builds or bakes a sandbox image on the host; resolves its image ID, or null as `openSandbox`. */
-export async function buildSandboxBaseImage(input: {
-  readonly hostEnvironmentId: EnvironmentId;
-  readonly rpcInput: SandboxBuildBaseImageInput;
-}): Promise<string | null> {
-  const operation = sandboxOperations.begin({
-    kind: "build",
-    sandboxName: null,
-    message: input.rpcInput.mode === "bake" ? m(msg("Baking image…")) : m(msg("Building image…")),
-  });
-  if (operation === null) return null;
-  try {
-    const ready = await streamSandboxBuildBaseImage({
-      environmentId: input.hostEnvironmentId,
-      rpcInput: input.rpcInput,
-      signal: operation.signal,
-      onEvent: (event) => {
-        operation.stage(event.message);
-        operation.log(event.logLine);
-      },
-    });
-    operation.finish();
-    return ready.imageId;
-  } catch (error) {
-    operation.finish(
-      isSandboxCancelled(error)
-        ? undefined
-        : failureText(error, m(msg("Could not build the sandbox image."))),
-    );
-    return null;
-  }
 }
 
 export const isDeletedSandboxEnvironmentAtom = Atom.family((environmentId: EnvironmentId) =>

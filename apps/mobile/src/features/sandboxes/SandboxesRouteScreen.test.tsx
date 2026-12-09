@@ -15,7 +15,6 @@ const { Children, mocks } = vi.hoisted(() => ({
     connectAll: vi.fn(),
     sleep: vi.fn(),
     remove: vi.fn(),
-    setDefaultProfile: vi.fn(),
     savePreferences: vi.fn(),
     forget: vi.fn(),
     live: null as { environmentId: string; project: { id: string } } | null,
@@ -133,10 +132,6 @@ vi.mock("../../state/sandbox", async () => {
     },
     sandboxEnvironment: {
       syncSessions: { run: vi.fn() },
-      setDefaultProfile: {
-        run: mocks.setDefaultProfile,
-        permissionAtom: () => Atom.make(true),
-      },
     },
   };
 });
@@ -228,7 +223,6 @@ function status(overrides: Partial<SandboxStatusResult> = {}): SandboxStatusResu
     available: true,
     sbxPath: "/usr/local/bin/sbx",
     defaultProfile: "team",
-    untrustedRepoConfig: null,
     profiles: [
       {
         name: "team",
@@ -267,10 +261,6 @@ describe("SandboxesRouteScreen", () => {
     mocks.status = { data: status(), error: null, isPending: false };
     mocks.sleep.mockResolvedValue({ _tag: "Success", value: { ok: true, message: "" } });
     mocks.remove.mockResolvedValue({ _tag: "Success", value: { ok: true, message: "" } });
-    mocks.setDefaultProfile.mockResolvedValue({
-      _tag: "Success",
-      value: { ok: true, message: "" },
-    });
     mocks.savePreferences.mockResolvedValue({ _tag: "Success", value: undefined });
     container = document.createElement("div");
     root = createRoot(container);
@@ -294,12 +284,12 @@ describe("SandboxesRouteScreen", () => {
       buttons[index]!.click();
     });
 
-  it("asks for a connected environment before anything else", async () => {
+  it("asks for a control plane before anything else", async () => {
     mocks.host = null;
     await render();
-    expect(container.textContent).toContain("No environment connected");
-    await press("Environments");
-    expect(mocks.navigate).toHaveBeenCalledWith("SettingsEnvironments");
+    expect(container.textContent).toContain("No control plane set");
+    await press("Set control plane");
+    expect(mocks.navigate).toHaveBeenCalledWith("SettingsSandboxControlPlane");
   });
 
   it("lists each sandbox with where it comes from and its state", async () => {
@@ -391,14 +381,14 @@ describe("SandboxesRouteScreen", () => {
     });
   });
 
-  it("explains a host without sbxctl and still offers the control plane", async () => {
+  it("asks for a control plane when none is set", async () => {
     mocks.status = {
       data: status({ available: false, sandboxes: [], profiles: [] }),
       error: null,
       isPending: false,
     };
     await render();
-    expect(container.textContent).toContain("MacBook has no sbxctl");
+    expect(container.textContent).toContain("No control plane set");
     expect(container.textContent).toContain("Control plane: Not set");
     expect(
       [...container.querySelectorAll("button")].find((b) => b.textContent === "New sandbox")
@@ -428,48 +418,6 @@ describe("SandboxesRouteScreen", () => {
     expect(mocks.openSandbox).toHaveBeenCalledWith({
       hostEnvironmentId: CONTROL_PLANE_SANDBOX_HOST,
       rpcInput: { mode: "existing", name: "docs", profile: "team" },
-    });
-  });
-
-  it("sets the local default profile via host RPC when multiple profiles exist", async () => {
-    mocks.status = {
-      data: status({
-        defaultProfile: "team",
-        profiles: [
-          {
-            name: "team",
-            provider: "modal",
-            sandboxCount: 2,
-            plugins: [],
-            isDefault: true,
-            source: null,
-            shared: false,
-            hasT3Plugin: true,
-            hasSshPlugin: false,
-            hasTailscalePlugin: false,
-          },
-          {
-            name: "gpu",
-            provider: "exe",
-            sandboxCount: 0,
-            plugins: [],
-            isDefault: false,
-            source: null,
-            shared: false,
-            hasT3Plugin: true,
-            hasSshPlugin: false,
-            hasTailscalePlugin: false,
-          },
-        ],
-      }),
-      error: null,
-      isPending: false,
-    };
-    await render();
-    await press("gpu");
-    expect(mocks.setDefaultProfile).toHaveBeenCalledWith({
-      environmentId: hostId,
-      input: { profile: "gpu" },
     });
   });
 

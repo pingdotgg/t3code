@@ -166,8 +166,6 @@ import {
 import {
   SandboxActionResult,
   SandboxAddTeamMemberInput,
-  SandboxBuildBaseImageEvent,
-  SandboxBuildBaseImageInput,
   SandboxCreateProfileInput,
   SandboxEnsureEvent,
   SandboxEnsureInput,
@@ -175,7 +173,6 @@ import {
   SandboxRemoveInput,
   SandboxRemoveProfileInput,
   SandboxRemoveTeamMemberInput,
-  SandboxSetDefaultProfileInput,
   SandboxSearchSessionsInput,
   SandboxSearchSessionsResult,
   SandboxShowSessionInput,
@@ -193,7 +190,6 @@ import {
   SandboxSyncSessionsResult,
   SandboxTeamInput,
   SandboxTeamResult,
-  SandboxTrustRepoInput,
 } from "./sandbox.ts";
 import {
   GitActionProgressEvent,
@@ -814,16 +810,13 @@ export const WS_METHODS = {
   sandboxEnsure: "sandbox.ensure",
   sandboxSleep: "sandbox.sleep",
   sandboxRemove: "sandbox.remove",
-  sandboxTrustRepo: "sandbox.trustRepo",
   sandboxSyncSessions: "sandbox.syncSessions",
   sandboxSearchSessions: "sandbox.searchSessions",
   sandboxShowSession: "sandbox.showSession",
-  sandboxBuildBaseImage: "sandbox.buildBaseImage",
   sandboxProfileSettings: "sandbox.profileSettings",
   sandboxSetProfileSetting: "sandbox.setProfileSetting",
   sandboxCreateProfile: "sandbox.createProfile",
   sandboxRemoveProfile: "sandbox.removeProfile",
-  sandboxSetDefaultProfile: "sandbox.setDefaultProfile",
   sandboxTeam: "sandbox.team",
   sandboxAddTeamMember: "sandbox.addTeamMember",
   sandboxRemoveTeamMember: "sandbox.removeTeamMember",
@@ -2151,12 +2144,6 @@ const WsSandboxRemoveProfileRpc = Rpc.make(WS_METHODS.sandboxRemoveProfile, {
   error: Schema.Union([SandboxOperationError, EnvironmentAuthorizationError]),
 });
 
-const WsSandboxSetDefaultProfileRpc = Rpc.make(WS_METHODS.sandboxSetDefaultProfile, {
-  payload: SandboxSetDefaultProfileInput,
-  success: SandboxActionResult,
-  error: Schema.Union([SandboxOperationError, EnvironmentAuthorizationError]),
-});
-
 const WsSandboxTeamRpc = Rpc.make(WS_METHODS.sandboxTeam, {
   payload: SandboxTeamInput,
   success: SandboxTeamResult,
@@ -2199,12 +2186,6 @@ const WsSandboxControlPlaneSignOutRpc = Rpc.make(WS_METHODS.sandboxControlPlaneS
   error: Schema.Union([SandboxOperationError, EnvironmentAuthorizationError]),
 });
 
-const WsSandboxTrustRepoRpc = Rpc.make(WS_METHODS.sandboxTrustRepo, {
-  payload: SandboxTrustRepoInput,
-  success: SandboxActionResult,
-  error: Schema.Union([SandboxOperationError, EnvironmentAuthorizationError]),
-});
-
 const WsSandboxSyncSessionsRpc = Rpc.make(WS_METHODS.sandboxSyncSessions, {
   payload: SandboxSyncSessionsInput,
   success: SandboxSyncSessionsResult,
@@ -2221,13 +2202,6 @@ const WsSandboxShowSessionRpc = Rpc.make(WS_METHODS.sandboxShowSession, {
   payload: SandboxShowSessionInput,
   success: SandboxShowSessionResult,
   error: Schema.Union([SandboxOperationError, EnvironmentAuthorizationError]),
-});
-
-const WsSandboxBuildBaseImageRpc = Rpc.make(WS_METHODS.sandboxBuildBaseImage, {
-  payload: SandboxBuildBaseImageInput,
-  success: SandboxBuildBaseImageEvent,
-  error: Schema.Union([SandboxOperationError, EnvironmentAuthorizationError]),
-  stream: true,
 });
 
 const WsGitRunStackedActionRpc = Rpc.make(WS_METHODS.gitRunStackedAction, {
@@ -3078,7 +3052,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsSandboxSetProfileSettingRpc,
   WsSandboxCreateProfileRpc,
   WsSandboxRemoveProfileRpc,
-  WsSandboxSetDefaultProfileRpc,
   WsSandboxTeamRpc,
   WsSandboxAddTeamMemberRpc,
   WsSandboxRemoveTeamMemberRpc,
@@ -3087,11 +3060,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsSandboxControlPlaneSignInFinishRpc,
   WsSandboxControlPlaneSignOutRpc,
   WsSandboxRemoveRpc,
-  WsSandboxTrustRepoRpc,
   WsSandboxSyncSessionsRpc,
   WsSandboxSearchSessionsRpc,
   WsSandboxShowSessionRpc,
-  WsSandboxBuildBaseImageRpc,
   WsVcsPullRpc,
   WsVcsRefreshStatusRpc,
   WsGitRunStackedActionRpc,

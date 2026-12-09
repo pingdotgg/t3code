@@ -5,13 +5,22 @@
  */
 import {
   type SandboxControlPlane,
+  type SandboxEnsureMode,
+  type SandboxEntry,
   SandboxOperationError,
+  type SandboxProfileInfo,
   type SandboxProfileSetting,
   type SandboxProfileSettingChange,
   type SandboxTeamMember,
   type SandboxTeamProgram,
   type SandboxTeamResult,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+
+import { decodeJsonResult } from "../schemaJson.ts";
 
 /** What one command printed, and how it ended. */
 export interface ControlPlaneResult {
@@ -379,4 +388,221 @@ export function parseProfileHistory(stdout: string): ReadonlyArray<SandboxProfil
   } catch {
     return [];
   }
+}
+
+const SANDBOX_NAME_RE = /^[a-z0-9][a-z0-9-]{0,30}$/;
+const PROFILE_NAME_RE = /^[a-z][a-z0-9-]{0,19}$/;
+
+export function validateSandboxName(name: string): string | null {
+  const trimmed = name.trim();
+  return SANDBOX_NAME_RE.test(trimmed) ? trimmed : null;
+}
+
+export function validateProfileName(name: string): string | null {
+  const trimmed = name.trim();
+  if (trimmed === "defaults") return null;
+  return PROFILE_NAME_RE.test(trimmed) ? trimmed : null;
+}
+
+export function generateSandboxName(
+  projectTitleOrRepo?: string | null,
+  randomHex = "a1b2",
+): string {
+  const repoPart = inferRepoDirname(projectTitleOrRepo) ?? projectTitleOrRepo ?? "sbx";
+  const slug = repoPart
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  const suffix = randomHex
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "")
+    .slice(0, 4)
+    .padEnd(4, "0");
+  const prefix = (slug || "sbx").slice(0, 31 - 1 - suffix.length).replace(/-+$/g, "") || "sbx";
+  return `${prefix}-${suffix}`;
+}
+
+export function inferRepoDirname(repoUrl?: string | null): string | null {
+  if (!repoUrl) return null;
+  const trimmed = repoUrl
+    .trim()
+    .replace(/\/+$/, "")
+    .replace(/\.git$/i, "");
+  if (!trimmed) return null;
+  const normalized =
+    trimmed.includes(":") && !trimmed.includes("://")
+      ? trimmed.slice(trimmed.lastIndexOf(":") + 1)
+      : trimmed;
+  const last = normalized.split("/").findLast((segment) => segment.length > 0) ?? "";
+  if (!last || last === "." || last === "..") return null;
+  return last;
+}
+
+const JsonProfileEntrySchema = Schema.Struct({
+  name: Schema.String,
+  provider: Schema.optional(Schema.NullOr(Schema.String)),
+  sandboxCount: Schema.optional(Schema.Number),
+  sandboxes: Schema.optional(Schema.Number),
+  plugins: Schema.optional(Schema.Array(Schema.String)),
+  isDefault: Schema.optional(Schema.Boolean),
+  source: Schema.optional(Schema.NullOr(Schema.String)),
+  fromRepo: Schema.optional(Schema.NullOr(Schema.String)),
+  defaultRepo: Schema.optional(Schema.NullOr(Schema.String)),
+  state: Schema.optional(Schema.NullOr(Schema.String)),
+  shared: Schema.optional(Schema.Boolean),
+  error: Schema.optional(Schema.NullOr(Schema.String)),
+  providers: Schema.optional(
+    Schema.Array(Schema.Struct({ name: Schema.String, description: Schema.String })),
+  ),
+});
+
+const decodeProfileListJson = decodeJsonResult(
+  Schema.Struct({
+    defaultProfile: Schema.NullOr(Schema.String),
+    profiles: Schema.Array(JsonProfileEntrySchema),
+  }),
+);
+
+/** `sbx profile ls --json`: the profiles, and which is the default. */
+export function parseProfileListOutput(stdout: string): {
+  readonly defaultProfile: string | null;
+  readonly profiles: ReadonlyArray<SandboxProfileInfo>;
+} {
+  const decoded = decodeProfileListJson(stdout.trim());
+  if (Result.isFailure(decoded)) return { defaultProfile: null, profiles: [] };
+  const value = decoded.success;
+  return {
+    defaultProfile: value.defaultProfile,
+    profiles: value.profiles.map((profile) => {
+      const plugins = (profile.plugins ?? []).map((plugin) => plugin.trim()).filter(Boolean);
+      return {
+        name: profile.name,
+        provider: profile.provider ?? "",
+        sandboxCount: Math.max(0, Math.trunc(profile.sandboxCount ?? profile.sandboxes ?? 0)),
+        plugins,
+        isDefault:
+          profile.isDefault ??
+          (value.defaultProfile !== null && profile.name === value.defaultProfile),
+        source: profile.source ?? profile.fromRepo ?? null,
+        shared: profile.shared ?? Boolean(profile.state),
+        hasT3Plugin: plugins.includes("t3"),
+        hasSshPlugin: plugins.includes("ssh"),
+        hasTailscalePlugin: plugins.includes("tailscale"),
+        ...(plugins.includes("s3") ? { hasS3Plugin: true } : {}),
+        ...(profile.defaultRepo !== undefined ? { defaultRepo: profile.defaultRepo } : {}),
+        ...(profile.providers && profile.providers.length > 1
+          ? {
+              providers: profile.providers.map(({ name, description }) => ({ name, description })),
+            }
+          : {}),
+        ...(profile.error !== undefined ? { error: profile.error } : {}),
+      };
+    }),
+  };
+}
+
+const JsonSandboxEntrySchema = Schema.Struct({
+  name: Schema.String,
+  profile: Schema.String,
+  status: Schema.String,
+  since: Schema.optional(Schema.NullOr(Schema.String)),
+  createdAt: Schema.optional(Schema.NullOr(Schema.Union([Schema.String, Schema.Number]))),
+  wokeAt: Schema.optional(Schema.NullOr(Schema.Union([Schema.String, Schema.Number]))),
+  sleptAt: Schema.optional(Schema.NullOr(Schema.Union([Schema.String, Schema.Number]))),
+  owner: Schema.optional(Schema.NullOr(Schema.String)),
+  repo: Schema.optional(Schema.NullOr(Schema.String)),
+  branch: Schema.optional(Schema.NullOr(Schema.String)),
+  kind: Schema.optional(Schema.NullOr(Schema.String)),
+  provider: Schema.optional(Schema.NullOr(Schema.String)),
+  s3EnvironmentId: Schema.optional(Schema.NullOr(Schema.String)),
+  tags: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+});
+
+const decodeSandboxListJson = decodeJsonResult(
+  Schema.Union([
+    Schema.Array(JsonSandboxEntrySchema),
+    Schema.Struct({ sandboxes: Schema.Array(JsonSandboxEntrySchema) }),
+  ]),
+);
+
+function formatSinceTimestamp(value: string | number | null | undefined): string | null {
+  if (value === null || value === undefined || value === "") return null;
+  const parsed = DateTime.make(typeof value === "number" ? value * 1000 : value);
+  if (Option.isNone(parsed)) {
+    return typeof value === "string" ? value : null;
+  }
+  const parts = DateTime.toParts(DateTime.setZone(parsed.value, DateTime.zoneMakeLocal()));
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${two(parts.month)}-${two(parts.day)} ${two(parts.hour)}:${two(parts.minute)}`;
+}
+
+const present = (value: string | null | undefined) => (value && value !== "-" ? value : null);
+
+/** `sbx ls --json`: the sandboxes, with what their profiles say about them. */
+export function parseSandboxListOutput(
+  stdout: string,
+  profiles: ReadonlyArray<SandboxProfileInfo>,
+): ReadonlyArray<SandboxEntry> {
+  const decoded = decodeSandboxListJson(stdout.trim());
+  if (Result.isFailure(decoded)) return [];
+  const entries = "sandboxes" in decoded.success ? decoded.success.sandboxes : decoded.success;
+  return entries.map((entry) => {
+    const awake = entry.status.trim().toLowerCase() === "awake";
+    const profileInfo = profiles.find((profile) => profile.name === entry.profile);
+    const hasSshPlugin = profileInfo?.hasSshPlugin ?? false;
+    const hasS3Plugin = Boolean(profileInfo?.hasS3Plugin || entry.s3EnvironmentId);
+    return {
+      name: entry.name,
+      profile: entry.profile,
+      status: awake ? "awake" : "asleep",
+      since: present(
+        entry.since ??
+          formatSinceTimestamp(awake ? entry.wokeAt : (entry.sleptAt ?? entry.createdAt)),
+      ),
+      owner: present(entry.owner),
+      repo: present(entry.repo),
+      branch: entry.branch ?? null,
+      kind: entry.kind ?? null,
+      sshHost: hasSshPlugin ? `sbx-${entry.name}` : null,
+      hasT3Plugin: profileInfo?.hasT3Plugin ?? false,
+      hasSshPlugin,
+      ...(hasS3Plugin ? { hasS3Plugin: true } : {}),
+      ...(entry.provider ? { provider: entry.provider } : {}),
+      ...(entry.s3EnvironmentId ? { s3EnvironmentId: entry.s3EnvironmentId } : {}),
+      ...(entry.tags && Object.keys(entry.tags).length > 0 ? { tags: { ...entry.tags } } : {}),
+    };
+  });
+}
+
+/** What a line `sbx up` writes while it works says about how far it is. */
+export function classifyEnsureLogLine(
+  line: string,
+  mode: SandboxEnsureMode,
+): {
+  readonly stage: "creating" | "waking" | "booting" | "connecting";
+  readonly message: string;
+} | null {
+  const lower = line.toLowerCase();
+  if (lower.includes("pairing") || lower.includes("forwarding") || lower.includes("t3:ready")) {
+    return { stage: "connecting", message: "Connecting to sandbox…" };
+  }
+  if (
+    lower.includes("boot") ||
+    lower.includes("setup") ||
+    lower.includes("starting-t3") ||
+    lower.includes("installing") ||
+    lower.includes("clon")
+  ) {
+    return { stage: "booting", message: "Booting sandbox & running setup…" };
+  }
+  if (lower.includes("waking") || lower.includes("resuming")) {
+    return { stage: "waking", message: "Waking sandbox…" };
+  }
+  if (lower.includes("creat") || lower.includes("building") || lower.includes("image")) {
+    return { stage: "creating", message: "Creating sandbox…" };
+  }
+  if (mode === "new" && lower.includes("starting")) {
+    return { stage: "creating", message: "Starting new sandbox…" };
+  }
+  return null;
 }

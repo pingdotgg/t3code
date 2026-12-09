@@ -6,18 +6,15 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
-  ProjectId,
   SandboxEntry,
   SandboxStatusInput,
   SandboxStatusResult,
 } from "@t3tools/contracts";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { useNavigate } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
-  AlertTriangleIcon,
   ArrowUpRightIcon,
   BoxIcon,
   CheckIcon,
@@ -29,7 +26,6 @@ import {
   RefreshCwIcon,
   ScaleIcon,
   ServerIcon,
-  ShieldCheckIcon,
   Trash2Icon,
 } from "lucide-react";
 import { memo, useState } from "react";
@@ -57,7 +53,7 @@ import {
   type SandboxSleepState,
 } from "../state/sandbox.logic";
 import { readEnvironment } from "../state/environments";
-import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
+import { primaryServerKeybindingsAtom } from "../state/server";
 import { useAtomCommand } from "../state/use-atom-command";
 import { cn } from "~/lib/utils";
 import type { EnvironmentOption } from "./BranchToolbar.logic";
@@ -93,19 +89,18 @@ import { stackedThreadToast, toastManager } from "./ui/toast";
 
 type RunTargetPanelView = "targets" | "new";
 
+const EMPTY_SANDBOX_STATUS_INPUT: SandboxStatusInput = {};
+
 export interface BranchToolbarRunTargetSelectorProps {
   readonly environmentId: EnvironmentId;
   readonly isSandboxEnvironment?: boolean | undefined;
   readonly sandboxHostEnvironmentId: EnvironmentId;
-  readonly sandboxHostProjectId?: ProjectId | undefined;
-  readonly projectId?: ProjectId | undefined;
   readonly availableEnvironments: readonly EnvironmentOption[];
   readonly autoEnvironmentLabel?: string | undefined;
   readonly onAutoEnvironment?: (() => void) | undefined;
   readonly onEnvironmentChange?: ((environmentId: EnvironmentId) => void) | undefined;
   readonly addTargets: readonly AddProjectTarget[];
   readonly onAddToMachine?: ((environmentId: EnvironmentId | null) => void) | undefined;
-  readonly projectCwd: string | null;
   readonly currentBranch: string | null;
   readonly repoUrl: string | undefined;
   readonly value: DraftSandboxTarget | undefined;
@@ -122,15 +117,12 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
   environmentId,
   isSandboxEnvironment = false,
   sandboxHostEnvironmentId,
-  sandboxHostProjectId,
-  projectId,
   availableEnvironments,
   autoEnvironmentLabel,
   onAutoEnvironment,
   onEnvironmentChange,
   addTargets,
   onAddToMachine,
-  projectCwd,
   currentBranch,
   repoUrl,
   value,
@@ -151,7 +143,6 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
   const [panelView, setPanelView] = useState<RunTargetPanelView>("new");
   const [existingFilter, setExistingFilter] = useState("");
   const [mutatingSandbox, setMutatingSandbox] = useState<string | null>(null);
-  const [trustingRepo, setTrustingRepo] = useState(false);
 
   const isPanel = displayMode === "panel";
   const shortcutLabel = shortcutLabelForCommand(
@@ -159,9 +150,11 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
     "composer.host",
   );
 
-  const statusInput: SandboxStatusInput = projectCwd ? { projectCwd } : {};
   const statusResult = useAtomValue(
-    sandboxEnvironment.status({ environmentId: sandboxHostEnvironmentId, input: statusInput }),
+    sandboxEnvironment.status({
+      environmentId: sandboxHostEnvironmentId,
+      input: EMPTY_SANDBOX_STATUS_INPUT,
+    }),
   );
   const statusData: SandboxStatusResult | null = selectEnvironmentQueryData(statusResult);
   const sleepStates = useSandboxSleepStates(sandboxHostEnvironmentId);
@@ -172,13 +165,6 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
 
   const sleepSandbox = useAtomCommand(sandboxEnvironment.sleep, { reportFailure: false });
   const removeSandbox = useAtomCommand(sandboxEnvironment.remove, { reportFailure: false });
-  const trustRepo = useAtomCommand(sandboxEnvironment.trustRepo, { reportFailure: false });
-  const setDefaultProfile = useAtomCommand(sandboxEnvironment.setDefaultProfile, {
-    reportFailure: false,
-  });
-  const canSetLocalDefault = useAtomValue(
-    sandboxEnvironment.setDefaultProfile.permissionAtom(sandboxHostEnvironmentId),
-  );
   const [savingDefaultProfile, setSavingDefaultProfile] = useState(false);
   const defaultProfileOverride = useSandboxDefaultProfileOverride();
   const hasControlPlane = useClientSettings(
@@ -194,20 +180,6 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
   );
   const effectiveProfile = resolveEffectiveProfile(profiles, defaultProfile, target.profile);
   const selectedProfileInfo = profiles.find((profile) => profile.name === effectiveProfile) ?? null;
-
-  const hostServerConfig = useAtomValue(
-    serverEnvironment.configValueAtom(sandboxHostEnvironmentId),
-  );
-  const effectiveSettingsProjectId = sandboxHostProjectId ?? projectId;
-  const resolvedProjectSettings = hostServerConfig
-    ? effectiveSettingsProjectId
-      ? resolveProjectSettings(hostServerConfig.settings, effectiveSettingsProjectId).settings
-      : hostServerConfig.settings
-    : null;
-  const configuredBaseImage = resolvedProjectSettings?.sandboxBaseImage?.trim() || null;
-  const configuredBaseImagePrebuilt = Boolean(
-    configuredBaseImage && resolvedProjectSettings?.sandboxBaseImagePrebuilt,
-  );
 
   const lastCreatedSandboxName = useLastCreatedSandboxName();
 
@@ -430,34 +402,6 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
     onComposerFocusRequest?.();
   };
 
-  const handleTrustRepo = async () => {
-    if (!projectCwd || trustingRepo) return;
-    setTrustingRepo(true);
-    const result = await trustRepo({
-      environmentId: sandboxHostEnvironmentId,
-      input: {
-        projectCwd,
-        ...(effectiveProfile ? { baseProfile: effectiveProfile } : {}),
-      },
-    });
-    setTrustingRepo(false);
-    if (result._tag === "Failure") {
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Could not trust repository sandbox config`,
-          description: thrownErrorMessage(squashAtomCommandFailure(result), messages) ?? undefined,
-        }),
-      );
-    } else {
-      toastManager.add({
-        type: "success",
-        title: gt`Trusted .sbxctl repository config`,
-        description: result.value.message,
-      });
-    }
-  };
-
   const handleSleepSandbox = async (sandbox: SandboxEntry) => {
     const connectedEnvId = connectedEnvBySandboxName.get(sandbox.name) ?? null;
     setMutatingSandbox(sandbox.name);
@@ -466,7 +410,6 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
       input: {
         name: sandbox.name,
         ...(sandbox.profile ? { profile: sandbox.profile } : {}),
-        ...(projectCwd ? { projectCwd } : {}),
       },
     });
     setMutatingSandbox(null);
@@ -503,7 +446,6 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
         name: sandbox.name,
         ...(sandbox.profile ? { profile: sandbox.profile } : {}),
         force: true,
-        ...(projectCwd ? { projectCwd } : {}),
       },
     });
     setMutatingSandbox(null);
@@ -525,33 +467,12 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
     }
   };
 
+  // The default profile is this device's own choice; a control plane keeps none for a person.
   const handleSetDefaultProfile = async (profileName: string) => {
     if (savingDefaultProfile) return;
-    if (hasControlPlane) {
-      setSavingDefaultProfile(true);
-      await updateClientSettings({ sandboxDefaultProfile: profileName });
-      setSavingDefaultProfile(false);
-      return;
-    }
-    if (!canSetLocalDefault) return;
     setSavingDefaultProfile(true);
-    const result = await setDefaultProfile({
-      environmentId: sandboxHostEnvironmentId,
-      input: {
-        profile: profileName,
-        ...(projectCwd ? { projectCwd } : {}),
-      },
-    });
+    await updateClientSettings({ sandboxDefaultProfile: profileName });
     setSavingDefaultProfile(false);
-    if (result._tag === "Failure") {
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Could not set default profile`,
-          description: thrownErrorMessage(squashAtomCommandFailure(result), messages) ?? undefined,
-        }),
-      );
-    }
   };
 
   const canLaunchNew =
@@ -559,7 +480,6 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
     Boolean(statusData?.available) &&
     Boolean(effectiveProfile) &&
     !nameValidationMessage &&
-    !statusData?.untrustedRepoConfig &&
     !launchBusy;
 
   const showMachinesSection =
@@ -605,43 +525,17 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
       <EnvironmentMachineIcon kind={triggerSummary.machine} className={iconClassName} />
     );
 
-  const noticeBanner = statusData?.untrustedRepoConfig ? (
-    <div className="flex flex-col gap-2 rounded-lg border border-warning/35 bg-warning/8 p-2.5 text-xs">
-      <div className="flex items-start gap-2 text-warning-foreground">
-        <AlertTriangleIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-        <div className="min-w-0 flex-1 leading-relaxed">
-          <T>
-            Untrusted repo sandbox config:{" "}
-            <span className="font-mono">
-              <Var>{statusData.untrustedRepoConfig.file}</Var>
-            </span>
-          </T>
-        </div>
+  const noticeBanner =
+    statusData && !statusData.available ? (
+      <div className="rounded-lg border border-border/70 bg-muted/35 p-2.5 text-xs text-muted-foreground leading-relaxed">
+        {statusData.error ??
+          gt`Set an sbxctl control plane in Settings → Connections to run prompts in sandboxes.`}
       </div>
-      {projectCwd ? (
-        <div className="flex justify-end">
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={trustingRepo}
-            onClick={() => void handleTrustRepo()}
-          >
-            <ShieldCheckIcon className="size-3.5" aria-hidden="true" />
-            {trustingRepo ? gt`Trusting…` : gt`Trust .sbxctl`}
-          </Button>
-        </div>
-      ) : null}
-    </div>
-  ) : statusData && !statusData.available ? (
-    <div className="rounded-lg border border-border/70 bg-muted/35 p-2.5 text-xs text-muted-foreground leading-relaxed">
-      {statusData.error ??
-        gt`sbxctl CLI is not available on this host. Install sbxctl to run prompts in remote sandboxes.`}
-    </div>
-  ) : statusError && !statusData ? (
-    <div className="rounded-lg border border-destructive/30 bg-destructive/8 p-2.5 text-xs text-destructive-foreground">
-      {statusError}
-    </div>
-  ) : null;
+    ) : statusError && !statusData ? (
+      <div className="rounded-lg border border-destructive/30 bg-destructive/8 p-2.5 text-xs text-destructive-foreground">
+        {statusError}
+      </div>
+    ) : null;
 
   return (
     <Popover open={open} onOpenChange={handleOpenChange}>
@@ -1026,7 +920,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                         <Button
                           size="xs"
                           variant="outline"
-                          disabled={launchBusy || Boolean(statusData?.untrustedRepoConfig)}
+                          disabled={launchBusy}
                           onClick={() => {
                             setOpen(false);
                             onLaunchNow();
@@ -1056,7 +950,7 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                     !selectedProfileInfo.error &&
                     effectiveProfile &&
                     effectiveProfile !== defaultProfile &&
-                    (hasControlPlane || canSetLocalDefault) ? (
+                    hasControlPlane ? (
                       <Button
                         size="xs"
                         variant="ghost"
@@ -1205,40 +1099,6 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                   </span>
                 </label>
               ) : null}
-
-              <div className="flex items-center justify-between gap-2 rounded-md border border-border/50 bg-muted/20 px-2.5 py-1.5 text-xs">
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <span className="shrink-0 text-muted-foreground">
-                    <T>Base image:</T>
-                  </span>
-                  {configuredBaseImage ? (
-                    <>
-                      <span className="truncate font-mono text-2xs text-foreground">
-                        {configuredBaseImage}
-                      </span>
-                      {configuredBaseImagePrebuilt ? (
-                        <Badge size="sm" variant="info">
-                          <T>prebuilt</T>
-                        </Badge>
-                      ) : null}
-                    </>
-                  ) : (
-                    <span className="text-muted-foreground">
-                      <T>Default</T>
-                    </span>
-                  )}
-                </div>
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => {
-                    setOpen(false);
-                    void navigate({ to: "/settings/projects", hash: "project-sandbox" });
-                  }}
-                >
-                  <T>Configure</T>
-                </Button>
-              </div>
 
               {onLaunchNow ? (
                 <div className="flex items-center justify-between gap-2 pt-0.5">
