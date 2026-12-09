@@ -7846,6 +7846,21 @@
   "44ef83b3044fe629": "Failed to update the thread group",
   "69b4919df47f81df": "Check the connection and try again.",
   "e383e5fef833243b": "Rename group",
+  "21f8efe601147a0f": "Collect new threads…",
+  "45f575476350be27": "Collect new threads",
+  "d040b32c9d09d371": "New threads on this machine join the group when their branch or worktree matches. Use * as a wildcard and put each pattern on its own line. By topic lets the title model file a thread whose subject fits the group.",
+  "d3ff18ecff03e918": "By topic",
+  "1291273f8193891a": [
+    "Saving changes the rule on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " only."
+  ],
+  "d522c1730a4ea091": "The rule applies to every machine in the group.",
+  "f9d25f824d1751b1": "Branches",
+  "ef49ce3576644b44": "Worktrees",
   "016a8894ec3445da": "Ungroup threads",
   "3f6d72fd4277b411": "Add to group",
   "1d712cbfb1c36bc6": "Group name",

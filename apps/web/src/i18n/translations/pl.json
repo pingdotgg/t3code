@@ -8758,6 +8758,21 @@
   "44ef83b3044fe629": "Nie udało się zaktualizować grupy wątku",
   "69b4919df47f81df": "Sprawdź połączenie i spróbuj ponownie.",
   "e383e5fef833243b": "Zmień nazwę grupy",
+  "21f8efe601147a0f": "Zbieraj nowe wątki…",
+  "45f575476350be27": "Zbieraj nowe wątki",
+  "d040b32c9d09d371": "Nowe wątki na tej maszynie dołączają do grupy, gdy ich gałąź lub worktree pasuje. Użyj * jako symbolu wieloznacznego i wpisz każdy wzorzec w osobnym wierszu. Według tematu pozwala modelowi tytułów dodać wątek, którego temat pasuje do grupy.",
+  "d3ff18ecff03e918": "Według tematu",
+  "1291273f8193891a": [
+    "Zapisanie zmienia regułę tylko na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "d522c1730a4ea091": "Reguła dotyczy każdej maszyny w grupie.",
+  "f9d25f824d1751b1": "Gałęzie",
+  "ef49ce3576644b44": "Worktree",
   "016a8894ec3445da": "Rozgrupuj wątki",
   "3f6d72fd4277b411": "Dodaj do grupy",
   "1d712cbfb1c36bc6": "Nazwa grupy",

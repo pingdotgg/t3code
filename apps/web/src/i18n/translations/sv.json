@@ -7923,6 +7923,21 @@
   "44ef83b3044fe629": "Trådens grupp kunde inte uppdateras",
   "69b4919df47f81df": "Kontrollera anslutningen och försök igen.",
   "e383e5fef833243b": "Byt namn på grupp",
+  "21f8efe601147a0f": "Samla nya trådar…",
+  "45f575476350be27": "Samla nya trådar",
+  "d040b32c9d09d371": "Nya trådar på den här datorn går med i gruppen när deras gren eller worktree matchar. Använd * som jokertecken och skriv varje mönster på en egen rad. Efter ämne låter titelmodellen lägga till en tråd vars ämne passar gruppen.",
+  "d3ff18ecff03e918": "Efter ämne",
+  "1291273f8193891a": [
+    "Att spara ändrar regeln bara på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "d522c1730a4ea091": "Regeln gäller för varje dator i gruppen.",
+  "f9d25f824d1751b1": "Grenar",
+  "ef49ce3576644b44": "Worktrees",
   "016a8894ec3445da": "Dela upp gruppen",
   "3f6d72fd4277b411": "Lägg till i grupp",
   "1d712cbfb1c36bc6": "Gruppnamn",

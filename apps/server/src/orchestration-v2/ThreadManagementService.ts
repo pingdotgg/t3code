@@ -21,6 +21,7 @@ import {
   OrchestrationV2ForceStopThreadError,
   type OrchestrationV2ForceStopThreadInput,
   type OrchestrationV2ForceStopThreadResult,
+  type OrchestrationV2SetGroupRuleInput,
   type ModelSelection,
   type OrchestrationV2Actor,
   type OrchestrationV2Command,
@@ -57,6 +58,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Random from "effect/Random";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -82,6 +84,7 @@ import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
+import { handPlaced, ThreadGroupLocks } from "./threadGroups.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
 export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart";
@@ -556,6 +559,16 @@ export interface ThreadManagementServiceShape {
   readonly forceStopThread: (
     input: OrchestrationV2ForceStopThreadInput,
   ) => Effect.Effect<OrchestrationV2ForceStopThreadResult, OrchestrationV2ForceStopThreadError>;
+  /**
+   * Sets (null clears) a group's rule on each of its members on this machine, archived ones
+   * included. Each keeps its own copy's name, so a rename that lands first is not undone.
+   */
+  readonly setGroupRule: (
+    input: OrchestrationV2SetGroupRuleInput,
+  ) => Effect.Effect<
+    { readonly sequence: number },
+    Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
+  >;
   readonly awaitBackgroundTasks: (input: {
     readonly threadId: ThreadId;
     readonly taskIds: ReadonlyArray<string>;
@@ -648,6 +661,7 @@ const FORCE_STOP_RELEASE_WAIT = "10 seconds";
 const isForceStopThreadError = Schema.is(OrchestrationV2ForceStopThreadError);
 
 const make = Effect.gen(function* () {
+  const groupLocks = yield* ThreadGroupLocks;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -1605,6 +1619,61 @@ const make = Effect.gen(function* () {
     return { type: "interrupt_requested", run: interruptibleRun, dispatch } as const;
   });
 
+  const setGroupRule: ThreadManagementServiceShape["setGroupRule"] = Effect.fn(
+    "ThreadManagementService.setGroupRule",
+  )(function* (input) {
+    // One edit per group at a time, so two saves never leave members with different rules.
+    return yield* groupLocks.withLock(
+      input.groupId,
+      Effect.gen(function* () {
+        const call = `${yield* Clock.currentTimeMillis}:${yield* Random.nextInt}`;
+        // Every member's dispatch would be refused, and the loop below skips refusals.
+        if (!(yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled) {
+          return yield* new Orchestrator.OrchestratorDispatchError({
+            commandId: CommandId.make(`server:group-rule:${call}`),
+            commandType: "thread.group.set",
+            cause: "Thread groups is off on this machine. Turn it on in its Settings → Labs.",
+          });
+        }
+        const snapshot = yield* orchestrator.getShellSnapshot();
+        let sequence = 0;
+        let failure: Orchestrator.OrchestratorDispatchError | undefined;
+        for (const member of [...snapshot.threads, ...snapshot.archivedThreads]) {
+          if (member.group?.id !== input.groupId) continue;
+          let group = member.group;
+          for (let attempt = 1; ; attempt++) {
+            const result = yield* Effect.result(
+              dispatch({
+                type: "thread.group.set",
+                commandId: CommandId.make(`server:group-rule:${call}:${member.id}:${attempt}`),
+                threadId: member.id,
+                group: handPlaced(group),
+                expectedGroup: group,
+                rule: input.rule,
+              }),
+            );
+            if (Result.isSuccess(result)) {
+              sequence = Math.max(sequence, result.success.sequence);
+              break;
+            }
+            if (result.failure._tag !== "OrchestratorDispatchError") return yield* result.failure;
+            // Later members still get the rule; the first failure is reported after the loop.
+            if (attempt === 3) {
+              failure ??= result.failure;
+              break;
+            }
+            // A member changed since the read: skip it if it left, else retry with its current copy.
+            const current = yield* orchestrator.getThreadShell(member.id);
+            if (current?.group?.id !== input.groupId) break;
+            group = current.group;
+          }
+        }
+        if (failure) return yield* failure;
+        return { sequence };
+      }),
+    );
+  });
+
   const forceStopThread: ThreadManagementServiceShape["forceStopThread"] = Effect.fn(
     "ThreadManagementService.forceStopThread",
   )(
@@ -2211,6 +2280,7 @@ const make = Effect.gen(function* () {
     stopDelegatedTasks,
     stopWorkflow,
     forceStopThread,
+    setGroupRule,
     awaitBackgroundTasks,
     getThreadEventSequence: orchestrator.getThreadEventSequence,
     recoverDelegatedTask: orchestrator.recoverDelegatedTask,
@@ -2268,6 +2338,7 @@ export const layer: Layer.Layer<
   | ServerSettings.ServerSettingsService
   | CommandReceiptStore.CommandReceiptStoreV2
 > = Layer.effect(ThreadManagementService, make).pipe(
+  Layer.provide(ThreadGroupLocks.layer),
   Layer.provide(layerLegacyV1ThreadImporterNoop),
   Layer.provide(layerThreadWorktreeRestoreNoop),
   Layer.provide(ThreadCommandExecutor.layer),
@@ -2282,4 +2353,7 @@ export const layerWithLegacyImporter: Layer.Layer<
   | ProviderSessionManager.ProviderSessionManagerV2
   | ServerSettings.ServerSettingsService
   | CommandReceiptStore.CommandReceiptStoreV2
-> = Layer.effect(ThreadManagementService, make).pipe(Layer.provide(ThreadCommandExecutor.layer));
+> = Layer.effect(ThreadManagementService, make).pipe(
+  Layer.provide(ThreadGroupLocks.layer),
+  Layer.provide(ThreadCommandExecutor.layer),
+);

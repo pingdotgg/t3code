@@ -7985,6 +7985,21 @@
   "44ef83b3044fe629": "No se pudo actualizar el grupo del hilo",
   "69b4919df47f81df": "Comprueba la conexión e inténtalo de nuevo.",
   "e383e5fef833243b": "Cambiar nombre del grupo",
+  "21f8efe601147a0f": "Reunir hilos nuevos…",
+  "45f575476350be27": "Reunir hilos nuevos",
+  "d040b32c9d09d371": "Los hilos nuevos de esta máquina se unen al grupo cuando su rama o worktree coincide. Usa * como comodín y pon cada patrón en su propia línea. Por tema permite que el modelo de títulos asigne al grupo un hilo cuyo tema encaje con el grupo.",
+  "d3ff18ecff03e918": "Por tema",
+  "1291273f8193891a": [
+    "Guardar cambia la regla solo en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "d522c1730a4ea091": "La regla se aplica a todas las máquinas del grupo.",
+  "f9d25f824d1751b1": "Ramas",
+  "ef49ce3576644b44": "Worktrees",
   "016a8894ec3445da": "Desagrupar hilos",
   "3f6d72fd4277b411": "Añadir a un grupo",
   "1d712cbfb1c36bc6": "Nombre del grupo",

@@ -647,6 +647,31 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       assert.isDefined(joinedGroup);
       assert.deepEqual(yield* groupOf(parent), joinedGroup);
       yield* setGroup(parent, shared);
+      // A group action never sets a rule, and only an owner-level caller may set one.
+      const loose = ThreadId.make("thread:groups-loose");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:groups-loose"),
+        threadId: loose,
+        projectId,
+        title: "Loose",
+        modelSelection: { instanceId, model: "gpt-5" },
+        runtimeMode: "auto",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const limited = { ...clientScope("limited", false, "auto"), threadGroups: true };
+      const ruled = { id: "ruled", name: "Ruled", rule: { branches: ["*"] } };
+      yield* call(limited, "t3_thread_group", { threadId: loose, action: "group", group: ruled });
+      assert.deepEqual(yield* groupOf(loose), { id: "ruled", name: "Ruled" });
+      const setRule = { threadId: loose, action: "set_rule", rule: { branches: ["*"] } };
+      assert.equal(
+        failureCode(yield* call(limited, "t3_thread_group", setRule)),
+        "capability_denied",
+      );
 
       // Off again: the threads keep their group, and no result shows it.
       assert.isFalse("group" in (yield* listed(agent(false))));
