@@ -17,7 +17,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
     private weak var keys: SourceKeys?
     private var lastSize = CGSize.zero
     private var caretWasVisible = false
-    private var followedInsertion: (range: NSRange, atTop: Bool, distance: CGFloat?)?
+    private var followedSelection: (range: NSRange, atTop: Bool, distance: CGFloat?)?
     private var match: NSRange?
     private var followsMatch = false
     private var markers: [UIView] = []
@@ -66,9 +66,9 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         finishAutomaticScroll()
     }
 
-    func revealInsertionOnLayout() {
+    func revealSelectionOnLayout() {
         reading = nil
-        followedInsertion = (selectedRange, contentOffset.y <= -adjustedContentInset.top + 0.5, nil)
+        followedSelection = (selectedRange, contentOffset.y <= -adjustedContentInset.top + 0.5, nil)
         setNeedsLayout()
     }
 
@@ -86,7 +86,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
 
     func beginReadingScroll() {
         highlight = nil
-        followedInsertion = nil
+        followedSelection = nil
         followsMatch = false
         searchBar?.beganReading()
         reading = nil
@@ -115,7 +115,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         setNeedsLayout()
         guard follow else { return }
         reading = nil
-        followedInsertion = nil
+        followedSelection = nil
         selectedRange = result
         revealPosition(at: result.location)
     }
@@ -168,9 +168,18 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         return super.accessibilityScroll(direction)
     }
 
-    private var insertion: CGRect? {
-        guard let range = selectedTextRange, range.isEmpty else { return nil }
-        return caretRect(for: range.start)
+    private func targetRect(for range: UITextRange) -> CGRect {
+        let first = caretRect(for: range.start)
+        guard !range.isEmpty else { return first }
+        let span = first.union(caretRect(for: range.end))
+        return span.height <= bounds.inset(by: adjustedContentInset).height ? span : first
+    }
+
+    private var editingTarget: CGRect? {
+        // Show Keyboard can resume a selection from Find. Leave a drag on the
+        // selection handles to UIKit unless we explicitly revealed this range.
+        guard let range = selectedTextRange, range.isEmpty || followedSelection?.range == selectedRange else { return nil }
+        return targetRect(for: range)
     }
 
     var sourcePosition: SourcePosition? {
@@ -180,7 +189,9 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         guard let first = closestPosition(to: CGPoint(x: textContainerInset.left, y: top)) else { return nil }
         return SourcePosition(selection: selectedRange, anchor: offset(from: beginningOfDocument, to: first),
                               distance: caretRect(for: first).minY - top,
-                              showsCaret: insertion.map { followedInsertion?.range == selectedRange || bounds.intersects($0) })
+                              showsCaret: selectedRange.length == 0 ? editingTarget.map {
+                                  followedSelection?.range == selectedRange || bounds.intersects($0)
+                              } : nil)
     }
 
     func restore(_ saved: SourcePosition) {
@@ -198,7 +209,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         showAnchor(saved)
         // A nonempty selection has no insertion caret. Keep the saved top line
         // while the keyboard and syntax layout catch up with the restored text.
-        if saved.showsCaret == true { revealInsertionOnLayout() }
+        if saved.showsCaret == true { revealSelectionOnLayout() }
         else { reading = saved }
     }
 
@@ -225,7 +236,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         // TextKit can revise line heights after the marker fades. Keep the linked
         // insertion point until the reader scrolls or selects something else.
         reading = nil
-        followedInsertion = (caret, false, bounds.inset(by: adjustedContentInset).height / 3)
+        followedSelection = (caret, false, bounds.inset(by: adjustedContentInset).height / 3)
         revealPosition(at: caret.location)
         let marker = UIView()
         marker.isUserInteractionEnabled = false
@@ -250,7 +261,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
 
     // If the reader scrolled away from an empty caret, start editing where they are reading.
     var editingSelection: NSRange {
-        guard selectedRange.length == 0, followedInsertion?.range != selectedRange,
+        guard selectedRange.length == 0, followedSelection?.range != selectedRange,
               let caret = selectedTextRange?.start, !bounds.intersects(caretRect(for: caret)),
               let visible = closestPosition(to: CGPoint(x: textContainerInset.left, y: bounds.minY + 12)) else {
             return selectedRange
@@ -421,7 +432,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         if resized { repairedViewport = false }
         lastSize = bounds.size
         if reading?.selection != selectedRange { reading = nil }
-        if followedInsertion?.range != selectedRange { followedInsertion = nil }
+        if followedSelection?.range != selectedRange { followedSelection = nil }
         if reading != nil {
             finishAutomaticScroll()
             return
@@ -435,9 +446,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
             let top = adjustedContentInset.top, bottom = adjustedContentInset.bottom
             let height = bounds.height - top - bottom
             guard !isTracking, !isDecelerating, height > 0, let range = selectedTextRange else { return }
-            let first = caretRect(for: range.start)
-            let span = first.union(caretRect(for: range.end))
-            let match = span.height <= height ? span : first
+            let match = targetRect(for: range)
             let centered = (bounds.height - match.height) / 2
             let distance = max(top, min(centered, bounds.height - bottom - match.height))
             let end = max(contentSize.height, match.maxY + textContainerInset.bottom)
@@ -447,15 +456,15 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
             return
         }
         // Keep the chosen line through a resize even if the keyboard closes.
-        guard (isEditable && isFirstResponder) || followedInsertion != nil,
-              bounds.height > 0, var caret = insertion else {
+        guard (isEditable && isFirstResponder) || followedSelection != nil,
+              bounds.height > 0, var caret = editingTarget else {
             caretWasVisible = false
             return
         }
         // A display change can adjust the offset again after the last resize.
-        // Follow the insertion until the user scrolls or moves the selection.
-        let follow = followedInsertion != nil || (resized && caretWasVisible)
-        if followedInsertion?.atTop == true, !isTracking, !isDecelerating,
+        // Follow the current range until the user scrolls or moves the selection.
+        let follow = followedSelection != nil || (resized && caretWasVisible)
+        if followedSelection?.atTop == true, !isTracking, !isDecelerating,
            caret.maxY <= bounds.height - adjustedContentInset.top - adjustedContentInset.bottom {
             // UIKit can center the caret when the keyboard splits, even if the
             // first line and insertion still fit together.
@@ -467,16 +476,16 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
                let layout = textLayoutManager, let content = layout.textContentManager,
                let location = content.location(content.documentRange.location, offsetBy: selectedRange.location) {
                 layout.textViewportLayoutController.relocateViewport(to: location)
-                caret = insertion ?? caret
+                caret = editingTarget ?? caret
             }
             // After a fold UIKit can leave the caret on the last visible row,
             // hiding the rest of a wrapped line. Keep its original place on screen.
             let page = bounds.inset(by: adjustedContentInset)
-            if followedInsertion?.distance == nil, page.contains(caret) {
-                followedInsertion?.distance = caret.minY - page.minY
+            if followedSelection?.distance == nil, page.contains(caret) {
+                followedSelection?.distance = caret.minY - page.minY
             }
             let y: CGFloat
-            if let distance = followedInsertion?.distance, distance + caret.height <= page.height {
+            if let distance = followedSelection?.distance, distance + caret.height <= page.height {
                 // The document can get shorter when fewer lines wrap.
                 let end = max(contentSize.height, caret.maxY + textContainerInset.bottom)
                 y = min(caret.minY - distance, end - page.height)
@@ -498,7 +507,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
     // out the span between them together, once for this size.
     private func scheduleViewportCheck() {
         guard !repairedViewport, !checkingViewport,
-              reading != nil || followedInsertion != nil || followsMatch else { return }
+              reading != nil || followedSelection != nil || followsMatch else { return }
         checkingViewport = true
         DispatchQueue.main.async { [weak self] in self?.checkViewport() }
     }
@@ -506,7 +515,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
     private func checkViewport() {
         checkingViewport = false
         guard !isTracking, !isDecelerating,
-              let index = reading?.anchor ?? followedInsertion?.range.location ?? (followsMatch ? match?.location : nil),
+              let index = reading?.anchor ?? followedSelection?.range.location ?? (followsMatch ? match?.location : nil),
               let layout = textLayoutManager, let content = layout.textContentManager,
               layout.textViewportLayoutController.viewportBounds.intersects(
                 bounds.offsetBy(dx: -textContainerInset.left, dy: -textContainerInset.top)),

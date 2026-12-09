@@ -199,7 +199,7 @@ extension InlineSourceTextView {
             guard let self, isEditable else { return }
             stopScrollingAndZooming()
             guard becomeFirstResponder() else { return }
-            revealInsertionOnLayout()
+            revealSelectionOnLayout()
             scrollRangeToVisible(selectedRange)
         }
     }

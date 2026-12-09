@@ -1261,7 +1261,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         guard edit != nil, operation != .local else { return }
         if navigationItem.prompt != nil { navigationItem.prompt = nil }
         exportResult.text = nil
-        text.revealInsertionOnLayout()
+        text.revealSelectionOnLayout()
         if dismissNoticeOnEdit { hideNotice() }
         edit?.text = textView.text
         updateControls()

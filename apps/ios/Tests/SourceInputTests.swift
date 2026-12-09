@@ -16,7 +16,7 @@ final class SourceInputTests: XCTestCase {
         XCTAssertTrue(editor.becomeFirstResponder())
         editor.selectedRange = NSRange(location: 4 * line.utf16.count, length: 0)
         editor.contentOffset = .zero
-        editor.revealInsertionOnLayout()
+        editor.revealSelectionOnLayout()
         editor.layoutIfNeeded()
 
         editor.frame.size = CGSize(width: 678, height: 146)
@@ -78,7 +78,7 @@ final class SourceInputTests: XCTestCase {
         XCTAssertTrue(editor.bounds.contains(caret()))
 
         // UIKit can apply a final scroll offset after the cover has finished resizing.
-        editor.revealInsertionOnLayout()
+        editor.revealSelectionOnLayout()
         editor.frame.size = CGSize(width: 678, height: 134)
         editor.layoutIfNeeded()
         let layout = try XCTUnwrap(editor.textLayoutManager)
@@ -102,7 +102,7 @@ final class SourceInputTests: XCTestCase {
         editor.contentOffset.y = caret().maxY - editor.bounds.height
         editor.finishAutomaticScroll()
         XCTAssertEqual(editor.contentOffset.y, 450, accuracy: 1)
-        editor.revealInsertionOnLayout()
+        editor.revealSelectionOnLayout()
         // The recovery write can run before the first layout after a keystroke.
         let pending = try XCTUnwrap(editor.sourcePosition)
         XCTAssertEqual(pending.showsCaret, true)
