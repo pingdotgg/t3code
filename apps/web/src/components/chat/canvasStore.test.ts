@@ -42,7 +42,7 @@ describe("chat canvas model", () => {
     const resolve = (detailsCardInlineOpen: boolean, fullContentHeight = 400) =>
       resolveChatCanvasModel({
         measurements: measurements(1100, 300),
-        detailsCardMeasurement: { threadRef, width: 280, fullContentHeight },
+        detailsCardMeasurement: { threadRef, width: 272, fullContentHeight },
         threadRef,
         preview: {
           key: "browser:one",

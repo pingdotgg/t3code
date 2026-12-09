@@ -286,12 +286,7 @@ export function SidebarThreadGroup(props: {
         }
         aria-expanded={!collapsed}
         onClick={props.onToggle}
-        className={cn(
-          "min-w-0 flex-1",
-          active
-            ? "text-sidebar-foreground"
-            : "text-sidebar-foreground/75 hover:text-sidebar-foreground",
-        )}
+        className="group/thread-group min-w-0 flex-1"
       >
         <ChevronDownIcon
           className={cn(
@@ -299,7 +294,16 @@ export function SidebarThreadGroup(props: {
             collapsed && "-rotate-90",
           )}
         />
-        <span className="min-w-0 flex-1 truncate text-label">{group.name}</span>
+        <span
+          className={cn(
+            "min-w-0 flex-1 truncate text-label",
+            active
+              ? "text-sidebar-foreground"
+              : "text-sidebar-foreground/75 group-hover/thread-group:text-sidebar-foreground",
+          )}
+        >
+          {group.name}
+        </span>
         {dot ? (
           <StatusDot
             size="sm"

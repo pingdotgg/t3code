@@ -286,7 +286,7 @@ export function LinkedThreadPane(props: {
             onOpenInMainView={props.onOpenInMainView}
             onClose={props.onClose}
             trailing={
-              <span className="shrink-0 text-2xs text-muted-foreground">
+              <span className="shrink-0 text-meta text-muted-foreground">
                 <T>
                   on <Var>{props.surface.label}</Var>
                 </T>
