@@ -33,6 +33,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { makeStaleWhileRevalidate } from "../environment/staleWhileRevalidate.ts";
+import * as WindowsShellOpen from "./windowsShellOpen.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import { toHostDrivePath } from "../workspace/hostDrivePath.ts";
 import { WindowsVerbatimSpawn } from "./windowsVerbatimSpawn.ts";
@@ -879,16 +880,11 @@ const revealWindowsItem = Effect.fn("externalLauncher.revealWindowsItem")(functi
   );
 });
 
-// False when no desktop app hosts this server.
-interface DesktopApp {
-  readonly revealItemInFolder: (path: string) => Effect.Effect<boolean>;
-  readonly openFolder: (path: string) => Effect.Effect<boolean>;
-}
-
 const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
   input: LaunchEditorInput,
   folderHandlers: Effect.Effect<WindowsFolderHandlers>,
-  desktopApp: DesktopApp,
+  revealInDesktopApp: (path: string) => Effect.Effect<boolean>,
+  openFolder: WindowsShellOpen.WindowsFolderOpener,
 ) {
   // Clients send `~/` host paths as written, and launches run without a shell to expand them.
   const home = yield* HostProcess.HomeDirectory;
@@ -915,18 +911,20 @@ const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
       if (folder === "stock" && ownClass === "stock") {
         // Each explorer.exe /select leaves an Explorer process running after its window closes;
         // the desktop app selects the file in the running Explorer instead.
-        if (yield* desktopApp.revealItemInFolder(normalizeWindowsFileManagerPath(launch.target))) {
-          return;
-        }
+        if (yield* revealInDesktopApp(normalizeWindowsFileManagerPath(launch.target))) return;
         return yield* revealWindowsItem(launch.target);
       }
       // A replacement manager opens the parent like the PowerShell reveal's Invoke-Item, without
       // paying PowerShell's startup on every reveal.
-      if (
-        (folder === "replaced" || ownClass === "replaced") &&
-        (yield* desktopApp.openFolder(parent))
-      ) {
-        return;
+      if (folder === "replaced" || ownClass === "replaced") {
+        const opened = yield* Effect.promise(() => openFolder(parent));
+        if (opened === "opened") return;
+        // A late open may still finish; the PowerShell reveal too could open the folder twice.
+        if (opened === "timed-out") {
+          return yield* Effect.logWarning("Opening the folder in the file manager timed out", {
+            path: parent,
+          });
+        }
       }
     }
   }
@@ -1128,19 +1126,22 @@ export const make = Effect.gen(function* () {
 
   // Optional: only a server hosted by the desktop app has one, and the CLI builds this layer too.
   const desktop = yield* Effect.serviceOption(DesktopTelemetryReceiver.DesktopTelemetryReceiver);
-  const desktopApp: DesktopApp = {
-    revealItemInFolder: (target) =>
-      Option.match(desktop, {
-        onNone: () => Effect.succeed(false),
-        onSome: (receiver) =>
-          receiver.revealItemInFolder(target).pipe(Effect.orElseSucceed(() => false)),
-      }),
-    openFolder: (target) =>
-      Option.match(desktop, {
-        onNone: () => Effect.succeed(false),
-        onSome: (receiver) => receiver.openFolder(target).pipe(Effect.orElseSucceed(() => false)),
-      }),
-  };
+  const revealInDesktopApp = (target: string) =>
+    Option.match(desktop, {
+      onNone: () => Effect.succeed(false),
+      onSome: (receiver) =>
+        receiver.revealItemInFolder(target).pipe(Effect.orElseSucceed(() => false)),
+    });
+  const openFolder =
+    (yield* WindowsShellOpen.Opener) ??
+    (yield* Effect.acquireRelease(
+      Effect.all({
+        executable: HostProcess.ExecutablePath,
+        isExecutable: HostProcess.IsExecutable,
+        environment: HostProcess.Environment,
+      }).pipe(Effect.map(WindowsShellOpen.makeWorkerOpener)),
+      (opener) => Effect.sync(opener.close),
+    )).open;
 
   // Forwarders retain the underlying launcher and discovery spans.
   return ExternalLauncher.of({
@@ -1165,7 +1166,7 @@ export const make = Effect.gen(function* () {
     launchEditor: Effect.fnUntraced(
       function* (input) {
         return yield* provideCommandResolutionServices(
-          launchEditor(input, cachedWindowsFolderHandlers, desktopApp),
+          launchEditor(input, cachedWindowsFolderHandlers, revealInDesktopApp, openFolder),
         );
       },
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),

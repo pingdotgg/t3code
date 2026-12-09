@@ -205,8 +205,6 @@ export class DesktopTelemetryReceiver extends Context.Service<
     readonly revealItemInFolder: (
       path: string,
     ) => Effect.Effect<boolean, DesktopTelemetryControlError>;
-    /** False when no desktop app hosts this server, so nothing was asked to open the folder. */
-    readonly openFolder: (path: string) => Effect.Effect<boolean, DesktopTelemetryControlError>;
     readonly desktopUpdates: Effect.Effect<
       {
         readonly latest: Option.Option<DesktopUpdateStatusReport>;
@@ -775,11 +773,6 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
       yield* sendControlMessage({ version: 1, type: "revealItemInFolder", path });
       return true;
     }),
-    openFolder: Effect.fn("DesktopTelemetryReceiver.openFolder")(function* (path) {
-      if (config.desktopTelemetryControlFd === undefined) return false;
-      yield* sendControlMessage({ version: 1, type: "openFolder", path });
-      return true;
-    }),
     desktopUpdates: Effect.gen(function* () {
       const subscription = yield* PubSub.subscribe(updateReportChanges);
       const initial = yield* Ref.get(latestUpdateReport);
@@ -842,9 +835,6 @@ export const layerTest = (
         return Effect.void;
       }),
       revealItemInFolder: Effect.fn("DesktopTelemetryReceiver.revealItemInFolder")(function () {
-        return Effect.succeed(false);
-      }),
-      openFolder: Effect.fn("DesktopTelemetryReceiver.openFolder")(function () {
         return Effect.succeed(false);
       }),
       desktopUpdates:

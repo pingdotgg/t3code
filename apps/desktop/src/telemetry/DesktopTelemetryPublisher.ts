@@ -24,10 +24,6 @@ import * as Stream from "effect/Stream";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
-import {
-  openWindowsFolder,
-  openWindowsFolderWithPowerShell,
-} from "../electron/WindowsShellOpen.ts";
 import * as DesktopRendererHistory from "./DesktopRendererHistory.ts";
 import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
 
@@ -360,24 +356,6 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
         return Queue.offer(updateCancellationQueue, message).pipe(Effect.asVoid);
       case "revealItemInFolder":
         return shell.showItemInFolder(message.path);
-      case "openFolder":
-        // Detached so a slow shell handler cannot hold up the control messages behind it.
-        return Effect.promise(() => openWindowsFolder(message.path)).pipe(
-          Effect.flatMap((result) => {
-            if (result === "opened") return Effect.void;
-            // A timed-out open may still finish; starting PowerShell too could open it twice.
-            if (result === "timed-out") {
-              return Effect.logWarning("Opening the folder timed out", { path: message.path });
-            }
-            return Effect.logWarning("Native folder open failed; using PowerShell", {
-              path: message.path,
-            }).pipe(
-              Effect.andThen(Effect.sync(() => openWindowsFolderWithPowerShell(message.path))),
-            );
-          }),
-          Effect.forkDetach,
-          Effect.asVoid,
-        );
       case "serverReady":
         return Effect.void;
     }
