@@ -13901,5 +13901,6 @@
   "af5d168b661e0cc5": "Nothing was removed",
   "3ec3507fe3c702b2": [["name"], " was linked to ", ["connect"], " again after this list loaded."],
   "08188a216e5794db": ["Could not remove ", ["name"], " from ", ["connect"]],
-  "f2e0a94008d83874": "Nothing changed on this device."
+  "f2e0a94008d83874": "Nothing changed on this device.",
+  "1ffd2114f5398807": "The T3 Connect session is unavailable."
 }

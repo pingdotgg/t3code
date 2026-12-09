@@ -125,6 +125,25 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
   const refreshGeneration = yield* Ref.make(0);
   const offlineReportFingerprints = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
 
+  // A cached token of another account must not list for the signed-in one.
+  const sessionAccountId = Effect.fn("RelayEnvironmentDiscovery.sessionAccountId")(function* (
+    clerkToken: string,
+  ) {
+    const accountId = yield* relayAccountId(clerkToken);
+    const identity = yield* session.identity;
+    if (
+      Option.isSome(accountId) &&
+      Option.isSome(identity) &&
+      accountId.value !== identity.value.accountId
+    ) {
+      return yield* new ConnectionBlockedError({
+        reason: "authentication",
+        ...translatableDetail(msg("The T3 Connect session is unavailable.")),
+      });
+    }
+    return accountId;
+  });
+
   const clearOfflineReport = Effect.fn("RelayEnvironmentDiscovery.clearOfflineReport")(function* (
     environmentId: string,
   ) {
@@ -257,7 +276,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       if ((yield* Ref.get(accountGeneration)) !== generation) {
         return;
       }
-      const accountId = yield* relayAccountId(clerkToken);
+      const accountId = yield* sessionAccountId(clerkToken);
       const previousAccountId = yield* Ref.get(activeAccountId);
       if (
         Option.isSome(previousAccountId) &&
@@ -338,6 +357,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       }
       const generation = yield* Ref.get(accountGeneration);
       const clerkToken = yield* session.clerkToken;
+      yield* sessionAccountId(clerkToken);
       const listed = connectable(yield* relay.listEnvironments({ clerkToken }));
       if ((yield* Ref.get(accountGeneration)) !== generation) {
         return;

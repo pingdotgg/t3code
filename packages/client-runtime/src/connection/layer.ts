@@ -116,19 +116,22 @@ export const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscovered
         Effect.fnUntraced(function* ({ current, generation }) {
           if (!current.listed || generation === undefined) return;
           const saved = yield* SubscriptionRef.get(registry.entries);
-          // A buffered listing may be older than what is saved, so the latest one must agree. A
-          // listing kept while offline or after a failed refresh may be out of date.
-          const latest = yield* SubscriptionRef.get(discovery.state);
           const unlisted = [...saved.values()]
-            .filter(
-              ({ target }) =>
-                !current.environments.has(target.environmentId) &&
-                !latest.environments.has(target.environmentId),
-            )
+            .filter(({ target }) => !current.environments.has(target.environmentId))
             .filter(hasConnectOwnedRoute)
             .map((entry) => entry.target.environmentId);
-          if (unlisted.length > 0 && [current, latest].every(isTrustedListing)) {
-            yield* registry.detachRelayEnvironments(unlisted, { adopt: generation });
+          // A listing kept while offline or after a failed refresh may be out of date, and a
+          // buffered one may be older than what is saved, so the latest one must agree.
+          if (unlisted.length > 0 && isTrustedListing(current)) {
+            yield* registry.detachRelayEnvironments(unlisted, {
+              adopt: generation,
+              stillUnlisted: (environmentId) =>
+                SubscriptionRef.get(discovery.state).pipe(
+                  Effect.map(
+                    (latest) => isTrustedListing(latest) && !latest.environments.has(environmentId),
+                  ),
+                ),
+            });
           }
           for (const { environment, availability, status } of current.environments.values()) {
             const environmentId = environment.environmentId;

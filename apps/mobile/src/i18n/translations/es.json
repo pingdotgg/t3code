@@ -14133,5 +14133,6 @@
     " después de cargar esta lista."
   ],
   "08188a216e5794db": ["No se pudo quitar ", ["name"], " de ", ["connect"]],
-  "f2e0a94008d83874": "No cambió nada en este dispositivo."
+  "f2e0a94008d83874": "No cambió nada en este dispositivo.",
+  "1ffd2114f5398807": "La sesión de T3 Connect no está disponible."
 }

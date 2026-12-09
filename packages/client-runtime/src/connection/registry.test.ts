@@ -909,8 +909,9 @@ describe("EnvironmentRegistry", () => {
         const twin = (id: string) =>
           new RelayConnectionTarget({ environmentId: EnvironmentId.make(id), label: "Twin" });
         const [keptTwin, droppedTwin] = [twin("twin-kept"), twin("twin-dropped")];
-        const slowSave = EnvironmentId.make("slow-save");
-        const saveReleased = yield* Deferred.make<void>();
+        // Holds route saves, and with them the environment's lock, while armed.
+        const holdRouteSaves = yield* Ref.make(false);
+        const routeSavesReleased = yield* Deferred.make<void>();
         const harness = yield* makeHarness(
           [connectOnly, BEARER_TARGET, withDirect, keptTwin, droppedTwin],
           [BEARER_PROFILE],
@@ -918,10 +919,9 @@ describe("EnvironmentRegistry", () => {
           {
             initialDisabled: [BEARER_TARGET.environmentId],
             initialPinned: [BEARER_TARGET.environmentId],
-            beforeRegistrationRegister: (registration) =>
-              registration.target.environmentId === slowSave
-                ? Deferred.await(saveReleased)
-                : Effect.void,
+            beforeSetRoutes: Ref.get(holdRouteSaves).pipe(
+              Effect.flatMap((hold) => (hold ? Deferred.await(routeSavesReleased) : Effect.void)),
+            ),
           },
         );
         yield* Effect.gen(function* () {
@@ -1041,20 +1041,30 @@ describe("EnvironmentRegistry", () => {
           yield* registry.setEnabled(connectOnly.environmentId, false);
           yield* registry.setPinned(connectOnly.environmentId, true);
 
-          // A listing queued behind a slow save cannot drop a route the newer listing has.
-          const allSaved = [...everySaved];
+          // A detach waiting for the environment's lock yields to a newer listing that has it.
+          yield* Ref.set(holdRouteSaves, true);
+          const directRoutes = connectionRoutes(
+            (yield* SubscriptionRef.get(registry.entries)).get(BEARER_TARGET.environmentId)!,
+          );
+          yield* registry
+            .reorderRoutes(
+              BEARER_TARGET.environmentId,
+              directRoutes.map((route) => connectionRouteId(route.target)).toReversed(),
+            )
+            .pipe(Effect.forkScoped);
           yield* startListing;
-          yield* listed([...allSaved, slowSave]);
+          yield* listed([connectOnly.environmentId, keptTwin.environmentId]);
+          // Dropping the other unlisted environment shows the detach is running.
+          yield* SubscriptionRef.changes(registry.entries).pipe(
+            Stream.filter((entries) => !entries.has(droppedTwin.environmentId)),
+            Stream.runHead,
+          );
           yield* startListing;
-          yield* listed([keptTwin.environmentId]);
-          yield* startListing;
-          yield* listed(allSaved);
-          yield* Deferred.succeed(saveReleased, undefined);
-          yield* listAndMark(allSaved);
-          expect(yield* routes(BEARER_TARGET.environmentId)).toEqual([
-            "BearerConnectionTarget",
-            "RelayConnectionTarget",
-          ]);
+          yield* listed([...everySaved]);
+          yield* Ref.set(holdRouteSaves, false);
+          yield* Deferred.succeed(routeSavesReleased, undefined);
+          yield* listAndMark([...everySaved]);
+          expect(yield* routes(BEARER_TARGET.environmentId)).toContain("RelayConnectionTarget");
           expect(yield* routes(connectOnly.environmentId)).toEqual(["RelayConnectionTarget"]);
           yield* Ref.set(harness.cacheClears, []);
           yield* Ref.set(harness.ownedDataClears, []);

@@ -15210,5 +15210,6 @@
     " po wczytaniu tej listy."
   ],
   "08188a216e5794db": ["Nie można usunąć ", ["name"], " z ", ["connect"]],
-  "f2e0a94008d83874": "Na tym urządzeniu nic się nie zmieniło."
+  "f2e0a94008d83874": "Na tym urządzeniu nic się nie zmieniło.",
+  "1ffd2114f5398807": "Sesja T3 Connect jest niedostępna."
 }

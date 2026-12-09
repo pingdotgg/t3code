@@ -14164,5 +14164,6 @@
     " verknüpft, nachdem diese Liste geladen wurde."
   ],
   "08188a216e5794db": [["name"], " konnte nicht aus ", ["connect"], " entfernt werden"],
-  "f2e0a94008d83874": "Auf diesem Gerät hat sich nichts geändert."
+  "f2e0a94008d83874": "Auf diesem Gerät hat sich nichts geändert.",
+  "1ffd2114f5398807": "Die T3-Connect-Sitzung ist nicht verfügbar."
 }

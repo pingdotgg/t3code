@@ -343,7 +343,10 @@ export function T3ConnectUserProfilePage() {
                   setConfirming(open && accountId ? { accountId, environment } : null);
                 }}
                 onDeregister={() => {
-                  if (confirming) void handleDeregister(confirming);
+                  // A panel still closing must not submit another row's confirmation.
+                  if (confirming?.environment.environmentId === environment.environmentId) {
+                    void handleDeregister(confirming);
+                  }
                 }}
               />
             ))}

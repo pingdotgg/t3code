@@ -14174,5 +14174,6 @@
     " après le chargement de cette liste."
   ],
   "08188a216e5794db": ["Impossible de retirer ", ["name"], " de ", ["connect"]],
-  "f2e0a94008d83874": "Rien n’a changé sur cet appareil."
+  "f2e0a94008d83874": "Rien n’a changé sur cet appareil.",
+  "1ffd2114f5398807": "La session T3 Connect est indisponible."
 }

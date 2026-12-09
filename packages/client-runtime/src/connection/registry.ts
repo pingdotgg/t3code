@@ -177,14 +177,16 @@ export class EnvironmentRegistry extends Context.Service<
       Persistence.ConnectionPersistenceError
     >;
     /**
-     * Drops the T3 Connect routes of environments a current-account listing no longer has. `adopt`
-     * is that listing's `relayGeneration`. Other routes, the on/off choice, and the pin stay. An
-     * environment left with no route goes without its cached data and without a removal record,
-     * so linking it again adds it back.
+     * Drops the T3 Connect routes of environments the `adopt` generation's listing lacks, when
+     * `stillUnlisted` agrees under the environment's lock. Other routes, the pin and the on/off
+     * choice stay; with no route left it goes without removal record or clearing its data.
      */
     readonly detachRelayEnvironments: (
       environmentIds: ReadonlyArray<EnvironmentId>,
-      options: { readonly adopt: number },
+      options: {
+        readonly adopt: number;
+        readonly stillUnlisted: (environmentId: EnvironmentId) => Effect.Effect<boolean>;
+      },
     ) => Effect.Effect<void>;
     readonly removeRelayEnvironments: () => Effect.Effect<
       void,
@@ -1185,7 +1187,10 @@ export const make = Effect.gen(function* () {
   );
 
   const detachRelayEnvironments = Effect.fn("EnvironmentRegistry.detachRelayEnvironments")(
-    function* (environmentIds: ReadonlyArray<EnvironmentId>, options: { readonly adopt: number }) {
+    function* (
+      environmentIds: ReadonlyArray<EnvironmentId>,
+      options: Parameters<EnvironmentRegistry["Service"]["detachRelayEnvironments"]>[1],
+    ) {
       // A sign-out cleanup since the listing already did this, and a sign-in after it may differ.
       if (options.adopt !== (yield* Ref.get(relayGeneration))) return;
       yield* Effect.forEach(
@@ -1193,7 +1198,10 @@ export const make = Effect.gen(function* () {
         (environmentId) =>
           withLeaseLock(
             environmentId,
-            dropConnectRoutesLocked(environmentId, { detach: true }),
+            Effect.gen(function* () {
+              if (!(yield* options.stillUnlisted(environmentId))) return;
+              yield* dropConnectRoutesLocked(environmentId, { detach: true });
+            }),
           ).pipe(
             Effect.catch((error) =>
               error._tag === "EnvironmentNotRegisteredError" ||
