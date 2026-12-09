@@ -27,7 +27,8 @@ interface LabsEnvironment {
 type MachineBetaSetting =
   | "linkedEnvironmentsEnabled"
   | "fastWorktreeCheckout"
-  | "threadGroupsEnabled";
+  | "threadGroupsEnabled"
+  | "promptSuggestionsEnabled";
 
 const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   readonly mode: AgentFeedbackMode;
@@ -80,6 +81,9 @@ export function LabsScreen() {
   );
   const fastCheckout = environments.filter(
     (entry) => entry.config.environment.capabilities.fastWorktreeCheckout === true,
+  );
+  const suggestions = environments.filter(
+    (entry) => entry.config.environment.capabilities.promptSuggestions === true,
   );
   const feedback = environments.filter(
     (entry) => entry.config.environment.capabilities.agentFeedback === true,
@@ -158,6 +162,25 @@ export function LabsScreen() {
           ))}
         </GroupedSection>
       )}
+      {suggestions.length === 0 ? null : (
+        <GroupedSection
+          key="suggestions"
+          title={m(msg`Beta: ${{ feature: m(msg("Suggest next prompt")) }}`)}
+          footer={m(
+            msg(
+              "After a Claude or Codex turn, show a predicted next message in the empty composer. Tap the button next to it to fill it in. Each suggestion is an extra cached request on your plan. Needs Codex 0.165+. Claude threads update on restart.",
+            ),
+          )}
+        >
+          {suggestions.map((entry) => (
+            <MachineBetaRow
+              key={entry.environmentId}
+              environment={entry}
+              setting="promptSuggestionsEnabled"
+            />
+          ))}
+        </GroupedSection>
+      )}
       {feedback.map((entry) => (
         <AgentFeedbackSection
           key={`feedback:${entry.environmentId}`}
@@ -174,7 +197,12 @@ export function LabsScreen() {
           )}
         </Note>
       )}
-      {peerLinks.length + threadGroups.length + fastCheckout.length + feedback.length === 0 ? (
+      {peerLinks.length +
+        threadGroups.length +
+        fastCheckout.length +
+        suggestions.length +
+        feedback.length ===
+      0 ? (
         <Note key="empty">{m(msg("Connect an environment to try its betas."))}</Note>
       ) : null}
     </SettingsPage>

@@ -1545,6 +1545,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               run={{
                 controls: runControls,
                 approvals: userInput === null ? (requests?.approvals ?? []) : [],
+                requestOpen: approval !== null || userInput !== null,
                 onStop: stop,
                 onResume: resume,
               }}

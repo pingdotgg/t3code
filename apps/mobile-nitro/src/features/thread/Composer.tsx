@@ -8,6 +8,7 @@ import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
 } from "@t3tools/client-runtime/state/composer-dispatch";
+import { composerOffersPromptSuggestion } from "@t3tools/client-runtime/state/prompt-suggestion";
 import type { ThreadPendingApproval } from "@t3tools/client-runtime/state/thread-requests";
 import { parseCodexFeedbackCommand } from "@t3tools/client-runtime/state/threads";
 import {
@@ -139,6 +140,7 @@ import {
 import { ComposerFeedback } from "./ComposerFeedback.tsx";
 import { ComposerUsageLimits } from "./ComposerUsageLimits.tsx";
 import { useDictation } from "./dictation.ts";
+import { usePromptSuggestion } from "./usePromptSuggestion.ts";
 import {
   type ComposerSendPresentation,
   FOLLOW_UP_ACTION_LABEL,
@@ -441,6 +443,8 @@ export function Composer(props: {
     readonly controls: ThreadRunControls;
     /** Approvals a send declines first (none while a question is open). */
     readonly approvals: ReadonlyArray<ThreadPendingApproval>;
+    /** An approval or question is open, so the composer shows no next-prompt suggestion. */
+    readonly requestOpen: boolean;
     readonly onStop: () => void;
     readonly onResume: () => Promise<void>;
   };
@@ -615,6 +619,15 @@ export function Composer(props: {
     serverEnvironment.configValueAtom(environmentId),
     (config) => config !== null,
   );
+  const promptSuggestionsEnabled = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    // Older servers decode the missing setting as false, so true also proves the method exists.
+    (config) => config?.settings.promptSuggestionsEnabled === true,
+  );
+  const promptSuggestion = usePromptSuggestion(
+    props.threadRef,
+    promptSuggestionsEnabled && props.run !== undefined && props.onSend === undefined && canOperate,
+  );
 
   const dictation = useDictation({
     ownerKey: composerKey,
@@ -701,6 +714,21 @@ export function Composer(props: {
     config: picks.config,
     idle: controls?.busy !== true && (controls?.queuedCount ?? 0) === 0,
   });
+  const offeredSuggestion = composerOffersPromptSuggestion({
+    empty: draft === "" && empty,
+    working:
+      controls?.busy === true || showStop || showResume || resuming || uploading || savingEdit,
+    requestOpen: props.run?.requestOpen === true,
+    editingQueuedMessage: queuedEdit !== null,
+    dictating: capturing || transcribing,
+    freshSessionArmed: freshSession,
+  })
+    ? promptSuggestion
+    : null;
+  // Fills the draft for the user to edit or send; text typed since the offer wins.
+  const acceptSuggestion = () => {
+    if (offeredSuggestion !== null && draftRef.current === "") replaceDraft(offeredSuggestion);
+  };
   const failureText = (cause: Cause.Cause<unknown>) => Cause.pretty(cause).split("\n")[0] ?? null;
 
   // Attachments upload with their progress in the strip, then leave the draft with the text.
@@ -1098,6 +1126,13 @@ export function Composer(props: {
           large={usesLargeControls}
           enabled={!resuming}
         />
+      ) : offeredSuggestion !== null ? (
+        <RoundButton
+          icon={Platform.OS === "ios" ? "text.insert" : "pencil"}
+          onPress={acceptSuggestion}
+          filled
+          large={usesLargeControls}
+        />
       ) : (
         <SendButton
           presentation={presentation}
@@ -1297,7 +1332,9 @@ export function Composer(props: {
                 <>
                   {expanded ? null : attachButton}
                   <ComposerEditor
-                    placeholder={transcribing ? m(msg("Transcribing")) : placeholder}
+                    placeholder={
+                      transcribing ? m(msg("Transcribing")) : (offeredSuggestion ?? placeholder)
+                    }
                     textColor={theme.foreground}
                     placeholderColor={theme.secondary}
                     fontSize={FONT_SIZE}
