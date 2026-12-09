@@ -871,6 +871,13 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     return yield* resolveOverrideUnlocked(override, processEnvironment);
   });
 
+  const isSnapConfinedLinuxBinary = (candidate: string, realExecutablePath: string) =>
+    platform === "linux" &&
+    (candidate.startsWith("/snap/") ||
+      realExecutablePath.startsWith("/snap/") ||
+      realExecutablePath.endsWith("/snapd") ||
+      realExecutablePath.endsWith("/snap"));
+
   const resolvePath = Effect.fn("AntigravityInstallation.resolvePath")(function* (
     processEnvironment: NodeJS.ProcessEnv,
   ) {
@@ -882,6 +889,9 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       if (Option.isNone(resolved)) continue;
       const realExecutablePath = resolved.value;
       if (yield* isInsideManagedDirectory(realExecutablePath)) continue;
+      // Snap-confined `agy` binaries cannot read T3's dot-directory (~/.t3/userdata/providers/...),
+      // failing with `installation_id: permission denied`. Skip them so T3 uses the managed runtime.
+      if (isSnapConfinedLinuxBinary(candidate, realExecutablePath)) continue;
       if (!isAntigravityCli(candidate, realExecutablePath)) continue;
       const probed = yield* probeExternalVersion(candidate, realExecutablePath, processEnvironment);
       if (probed === null) {
