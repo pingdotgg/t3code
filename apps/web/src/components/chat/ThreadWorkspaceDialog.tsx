@@ -18,6 +18,7 @@ import {
   type ThreadWorkspaceDialogRequest,
 } from "../../state/threadWorkspace";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { DialogWindow } from "../DialogWindow";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -94,7 +95,9 @@ export function MissingWorkspaceWarning({
 export function ThreadWorkspaceDialogHost() {
   const request = useAtomValue(threadWorkspaceDialogAtom);
   return request === null ? null : (
-    <ThreadWorkspaceDialog key={request.thread.threadId + request.mode} request={request} />
+    <DialogWindow onWindowClosed={() => closeThreadWorkspaceDialog(request)}>
+      <ThreadWorkspaceDialog key={request.thread.threadId + request.mode} request={request} />
+    </DialogWindow>
   );
 }
 

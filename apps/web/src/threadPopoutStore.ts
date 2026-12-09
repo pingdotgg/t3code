@@ -15,6 +15,8 @@ export interface ThreadPopout {
   readonly chat: HTMLElement;
   /** Where the chat's menus, popovers, tooltips and dialogs mount. */
   readonly popups: HTMLElement;
+  /** The chat, which `openThreadPopout` loads before it lists the window. */
+  readonly ChatView: typeof import("./components/ChatView").default;
   readonly stopMirroringStyles: () => void;
 }
 
@@ -99,15 +101,19 @@ export function showThreadPopoutCitation(
   }));
 }
 
+/** The pop-out that has the keyboard, if one does. */
+export function focusedThreadPopout(): ThreadPopout | undefined {
+  return useThreadPopoutStore
+    .getState()
+    .popouts.find((popout) => popout.window.document.hasFocus());
+}
+
 /**
  * The clipboard of the window the user is working in. A document can write to the clipboard only
  * while it has focus, and a click in a pop-out leaves this page's document without it.
  */
 export function focusedClipboard(): Clipboard {
-  const focused = useThreadPopoutStore
-    .getState()
-    .popouts.find((popout) => popout.window.document.hasFocus());
-  return (focused?.window.navigator ?? navigator).clipboard;
+  return (focusedThreadPopout()?.window.navigator ?? navigator).clipboard;
 }
 
 /**
@@ -243,10 +249,12 @@ export async function openThreadPopout(threadRef: ScopedThreadRef): Promise<bool
   if (opening.has(key)) return true;
   opening.add(key);
   let cancelled = false;
-  let pendingWindow: Window | null = null;
+  // The window and its style mirror until the store lists them. An open that stops before then
+  // closes both.
+  let pending: { readonly window: Window; readonly stopMirroringStyles: () => void } | null = null;
   const cancel = () => {
     cancelled = true;
-    pendingWindow?.close();
+    pending?.window.close();
   };
   cancelPendingOpens.add(cancel);
   try {
@@ -256,18 +264,22 @@ export async function openThreadPopout(threadRef: ScopedThreadRef): Promise<bool
     if (cancelled) return true;
     const child = window.open("about:blank", name, "popup");
     if (child === null) return false;
-    pendingWindow = child;
     makeNodesWithThisDocument(child.document);
     const stopMirroringStyles = mirrorDocumentStyles(child.document);
-    // A window closed while its styles load never reports them as loaded.
+    pending = { window: child, stopMirroringStyles };
+    // A window closed while it gets ready never reports its styles as loaded.
     const closed = new Promise<"closed">((resolve) => {
       child.addEventListener("pagehide", () => resolve("closed"), { once: true });
     });
-    const loaded = await Promise.race([stylesLoaded(child.document), closed]);
-    if (loaded === "closed" || cancelled || child.closed) {
-      stopMirroringStyles();
-      return true;
-    }
+    // The chat loads here, with the first pop-out, so pages without one do not download it. It
+    // must not load under Suspense instead: React holds a suspended tree back for a moment before
+    // it shows it, and the composer's editor is destroyed when its first render is not shown at
+    // once.
+    const ready = await Promise.race([
+      Promise.all([import("./components/ChatView"), stylesLoaded(child.document)]),
+      closed,
+    ]);
+    if (ready === "closed" || cancelled || child.closed) return true;
     const popout: ThreadPopout = {
       key,
       name,
@@ -275,6 +287,7 @@ export async function openThreadPopout(threadRef: ScopedThreadRef): Promise<bool
       window: child,
       chat: createPopoutContainer(child.document),
       popups: createPopoutContainer(child.document),
+      ChatView: ready[0].default,
       stopMirroringStyles,
     };
     // The user closing the window returns the thread to the main window.
@@ -286,8 +299,12 @@ export async function openThreadPopout(threadRef: ScopedThreadRef): Promise<bool
       popouts: [...state.popouts, popout],
       workingKey: key,
     }));
+    pending = null;
     return true;
   } finally {
+    // Also when the chat fails to load, which `popOutThread` reports.
+    pending?.stopMirroringStyles();
+    pending?.window.close();
     opening.delete(key);
     cancelPendingOpens.delete(cancel);
   }

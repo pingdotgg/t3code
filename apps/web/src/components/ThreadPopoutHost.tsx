@@ -3,7 +3,7 @@ import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { KeybindingCommand, ScopedThreadRef } from "@t3tools/contracts";
 import { type NavigateOptions, RouterContextProvider, useRouter } from "@tanstack/react-router";
 import { T } from "gt-react";
-import { type CSSProperties, lazy, Suspense, useEffect, useState } from "react";
+import { type CSSProperties, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { ComposerHandleContext } from "../composerHandleContext";
@@ -12,7 +12,6 @@ import { OwnerWindowContext } from "../lib/ownerWindow";
 import { moveWorkspaceFocus, startWorkspaceFocusIn } from "../lib/workspaceFocus";
 import { randomUUID } from "../lib/utils";
 import { usePanelAnimationSettings } from "../panelAnimations";
-import { useRightPanelStore } from "../rightPanelStore";
 import type { AppRouter } from "../router";
 import {
   type CommandHandlers,
@@ -40,9 +39,6 @@ import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { PortalContainerContext } from "./ui/portal-container";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
 
-// Loaded with the first pop-out, so pages without a chat do not download it.
-const ChatView = lazy(() => import("./ChatView"));
-
 /**
  * The router as a pop-out's chat uses it. The app has one router, and its location is what the
  * main window shows, so a pop-out never follows it. Going somewhere from a pop-out is a request
@@ -59,12 +55,8 @@ function createPopoutRouter(router: AppRouter): AppRouter {
       void window.desktopBridge?.revealWindow();
       return router.navigate(options);
     }
-    const citation = assistantCitationFromLocation(location.href);
-    if (citation !== null) {
-      // A side chat's quote goes to its parent, which shows the side chat as a tab.
-      if (citation.threadId !== target.threadRef.threadId) {
-        useRightPanelStore.getState().openThread(target.threadRef, citation.threadId);
-      }
+    // A quote link names the page of the thread it quotes, so this one is the target's own.
+    if (assistantCitationFromLocation(location.href) !== null) {
       showThreadPopoutCitation(target.threadRef, {
         href: location.href,
         activation: location.state.assistantCitationActivation ?? randomUUID(),
@@ -120,7 +112,7 @@ function startPopoutWindow(view: Window): () => void {
 }
 
 function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
-  const { threadRef } = popout;
+  const { threadRef, ChatView } = popout;
   const router = useRouter();
   const [popoutRouter] = useState(() => createPopoutRouter(router));
   const shell = useQuietThreadShell(threadRef);
@@ -165,13 +157,11 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
           <PortalContainerContext value={popout.popups}>
             <SharedTooltipProvider>
               <ComposerHandleContext value={null}>
-                <Suspense fallback={null}>
-                  <ChatView
-                    environmentId={threadRef.environmentId}
-                    threadId={threadRef.threadId}
-                    routeKind="server"
-                  />
-                </Suspense>
+                <ChatView
+                  environmentId={threadRef.environmentId}
+                  threadId={threadRef.threadId}
+                  routeKind="server"
+                />
               </ComposerHandleContext>
             </SharedTooltipProvider>
           </PortalContainerContext>

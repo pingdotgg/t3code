@@ -19,6 +19,7 @@ import {
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { Button } from "./ui/button";
+import { DialogWindow } from "./DialogWindow";
 import {
   Dialog,
   DialogPopup,
@@ -47,7 +48,11 @@ function close() {
 
 export function ThreadGroupDialogHost() {
   const request = useRequest((s) => s.request);
-  return request ? <ThreadGroupDialog request={request} /> : null;
+  return request ? (
+    <DialogWindow onWindowClosed={close}>
+      <ThreadGroupDialog request={request} />
+    </DialogWindow>
+  ) : null;
 }
 
 type GroupChange = { readonly thread: Thread; readonly group: ThreadGroup | null };

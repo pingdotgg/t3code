@@ -24,6 +24,7 @@ import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { cn } from "~/lib/utils";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
+import { DialogWindow } from "../DialogWindow";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -49,12 +50,15 @@ function useThreadGuestShare(threadRef: ScopedThreadRef | null): ThreadGuestShar
 export function GuestShareDialogHost() {
   const threadRef = useAtomValue(guestShareDialogThreadAtom);
   if (threadRef === null) return null;
+  const close = () => appAtomRegistry.set(guestShareDialogThreadAtom, null);
   return (
-    <GuestShareDialog
-      key={`${threadRef.environmentId}:${threadRef.threadId}`}
-      threadRef={threadRef}
-      onClose={() => appAtomRegistry.set(guestShareDialogThreadAtom, null)}
-    />
+    <DialogWindow onWindowClosed={close}>
+      <GuestShareDialog
+        key={`${threadRef.environmentId}:${threadRef.threadId}`}
+        threadRef={threadRef}
+        onClose={close}
+      />
+    </DialogWindow>
   );
 }
 

@@ -68,7 +68,8 @@ A pop-out shows one thread's whole workspace: header, thread details, terminal a
 `ChatView` has three cases. The main window's chat follows the route and takes app-wide actions. A
 pop-out's chat is pinned to its thread and draws the same workspace. A side chat leaves its panels
 to its parent. A pop-out's panel leaves out the tabs that hold another conversation; they stay
-stored for the thread's return.
+stored for the thread's return. Code that opens such a tab checks `isThreadPoppedOut()` first and
+opens the conversation's own page instead, or the click shows nothing.
 
 The app has one router, and its location is what the main window shows. A pop-out gets a router
 whose `navigate` asks for a place to be shown: in the window of the thread it names, or else in
@@ -97,8 +98,13 @@ The code runs in one window and the nodes live in another, so:
   (`workspaceFocus`) and the preview action bus.
 - Every portal mounts in `usePortalContainer()`. The `components/ui` popups already do. A bare
   `createPortal(…, document.body)` opens in the main window.
-- Toasts and the thread dialog hosts in the root route are mounted once. They draw in the window
-  the user last worked in.
+- Toasts and the thread dialog hosts in the root route are mounted once. Toasts draw in the
+  window the user last worked in. A dialog host wraps its dialog in `DialogWindow`, which keeps
+  it in the window it opened in and cancels it when that window closes.
+- `openThreadPopout` loads `ChatView` before it lists the window, and the host mounts it without
+  `Suspense`. React holds a tree that suspended back for up to 300 ms before it shows it, and
+  Tiptap destroys an editor that is not committed right after its first render. A lazy chat
+  crashed the composer on the first pop-out of each launch.
 - A desktop-hosted browser page is a webview in the main document, and Electron destroys a
   webview that moves. `BrowserSurfaceSlot` does not present it in a pop-out; it offers the way
   back instead.

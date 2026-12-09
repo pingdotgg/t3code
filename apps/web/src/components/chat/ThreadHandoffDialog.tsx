@@ -14,6 +14,7 @@ import { useEnvironmentMachines } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
 import { threadHandoffDialogThreadAtom, threadHandoffEnvironment } from "~/state/threadHandoff";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { DialogWindow } from "../DialogWindow";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Button } from "../ui/button";
 import {
@@ -33,12 +34,15 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 export function ThreadHandoffDialogHost() {
   const threadRef = useAtomValue(threadHandoffDialogThreadAtom);
   if (threadRef === null) return null;
+  const close = () => appAtomRegistry.set(threadHandoffDialogThreadAtom, null);
   return (
-    <ThreadHandoffDialog
-      key={`${threadRef.environmentId}:${threadRef.threadId}`}
-      threadRef={threadRef}
-      onClose={() => appAtomRegistry.set(threadHandoffDialogThreadAtom, null)}
-    />
+    <DialogWindow onWindowClosed={close}>
+      <ThreadHandoffDialog
+        key={`${threadRef.environmentId}:${threadRef.threadId}`}
+        threadRef={threadRef}
+        onClose={close}
+      />
+    </DialogWindow>
   );
 }
 

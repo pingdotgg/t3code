@@ -12,7 +12,7 @@ import {
 } from "@tanstack/react-router";
 import { msg, T, useGT, Var } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
-import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
@@ -22,9 +22,6 @@ import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachine
 import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
 import { ThreadGroupDialogHost } from "../components/ThreadGroupDialog";
 import { ThreadPopoutHost } from "../components/ThreadPopoutHost";
-import { PortalContainerContext } from "../components/ui/portal-container";
-import { OwnerWindowContext } from "../lib/ownerWindow";
-import { useWorkingThreadPopout } from "../threadPopoutStore";
 import { GuestShareDialogHost } from "../components/chat/GuestShareControls";
 import { ThreadWorkspaceDialogHost } from "../components/chat/ThreadWorkspaceDialog";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
@@ -154,19 +151,6 @@ function RootRouteNotFoundView() {
   );
 }
 
-/**
- * Thread dialogs are hosted once, here. They open in the window the user is working in, so an
- * action taken in a thread pop-out asks its question there and not behind it.
- */
-function WorkingWindowDialogs({ children }: { readonly children: ReactNode }) {
-  const popout = useWorkingThreadPopout();
-  return (
-    <OwnerWindowContext value={popout?.window ?? null}>
-      <PortalContainerContext value={popout?.popups}>{children}</PortalContainerContext>
-    </OwnerWindowContext>
-  );
-}
-
 function RootRouteView() {
   // Above every branch: app services raise toasts for the whole page, so the surface they write to
   // must not unmount when the root switches branches (for example /welcome to the app shell).
@@ -222,15 +206,14 @@ function RootRouteBranch() {
       <SshPasswordPromptDialog />
       <SnapShotCoordinator />
       <ReopenClosedViewShortcut />
-      <WorkingWindowDialogs>
-        <ConfirmDialogHost />
-        <WorktreeLayoutApprovalDialogHost />
-        <CustomSnoozeDialogHost />
-        <ThreadGroupDialogHost />
-        <GuestShareDialogHost />
-        <ThreadHandoffDialogHost />
-        <ThreadWorkspaceDialogHost />
-      </WorkingWindowDialogs>
+      {/* Each of these draws in the window the user works in when it opens: see DialogWindow. */}
+      <ConfirmDialogHost />
+      <WorktreeLayoutApprovalDialogHost />
+      <CustomSnoozeDialogHost />
+      <ThreadGroupDialogHost />
+      <GuestShareDialogHost />
+      <ThreadHandoffDialogHost />
+      <ThreadWorkspaceDialogHost />
       <ProjectCloneToastCoordinator />
       <ConnectDeviceApprovalCoordinator />
       <AddProjectToMachineDialogHost />

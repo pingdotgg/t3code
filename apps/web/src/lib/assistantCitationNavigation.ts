@@ -17,6 +17,7 @@ import * as Result from "effect/Result";
 import { useEffect } from "react";
 
 import { useRightPanelStore } from "../rightPanelStore";
+import { isThreadPoppedOut } from "../threadPopoutStore";
 import { useQuietThreadShell } from "~/state/entities";
 import { randomUUID } from "./utils";
 
@@ -83,13 +84,20 @@ function sideChatParentId(sourceThread: SourceThread) {
   return sourceThread?.lineage.sideChat ? sourceThread.lineage.parentThreadId : null;
 }
 
-/** Side chat quotes open on their parent thread, where the side chat is a tab. */
+/**
+ * Side chat quotes open on their parent thread, where the side chat is a tab. A parent in a
+ * thread pop-out shows no such tab, so there the side chat's own page shows the quote.
+ */
 export function assistantCitationRoute(citation: AssistantCitation, sourceThread: SourceThread) {
+  const parentThreadId = sideChatParentId(sourceThread);
+  const tabOnParent =
+    parentThreadId !== null &&
+    !isThreadPoppedOut(scopeThreadRef(citation.environmentId, parentThreadId));
   return {
     to: "/$environmentId/$threadId" as const,
     params: {
       environmentId: citation.environmentId,
-      threadId: sideChatParentId(sourceThread) ?? citation.threadId,
+      threadId: tabOnParent ? parentThreadId : citation.threadId,
     },
     hash: assistantCitationHash(citation),
     resetScroll: false,
@@ -109,7 +117,8 @@ export function assistantCitationNavigation(
 
 /**
  * Reveals the location's side chat quote in its tab on `parentThreadId`, moving off the side
- * chat's own route. Links, reloads and late-loading shells all land here, not only clicks.
+ * chat's own route. Links, reloads and late-loading shells all land here, not only clicks. The
+ * quote stays on the side chat's own route while the parent is in a thread pop-out.
  */
 export function revealSideChatCitation(
   router: Pick<AnyRouter, "navigate" | "state">,
@@ -128,9 +137,9 @@ export function revealSideChatCitation(
   ) {
     return;
   }
-  useRightPanelStore
-    .getState()
-    .openThread(scopeThreadRef(citation.environmentId, parentThreadId), citation.threadId);
+  const parentRef = scopeThreadRef(citation.environmentId, parentThreadId);
+  if (isThreadPoppedOut(parentRef)) return;
+  useRightPanelStore.getState().openThread(parentRef, citation.threadId);
   if (routeThreadRef.threadId === parentThreadId) return;
   return router.navigate({
     to: "/$environmentId/$threadId",

@@ -18,6 +18,7 @@ import {
   AlertDialogTitle,
 } from "./ui/alert-dialog";
 import { Button } from "./ui/button";
+import { DialogWindow } from "./DialogWindow";
 import type { MessageResolver } from "../i18n/messages";
 
 type ConfirmationCopy = {
@@ -71,39 +72,48 @@ export function ConfirmDialogHost() {
   const onConfirm = () => respondToConfirmDialog(true);
 
   return (
-    <AlertDialog
-      open={state.status === "confirming"}
-      onOpenChange={(open) => {
-        if (!open) onCancel();
-      }}
-      onOpenChangeComplete={(open) => {
-        if (!open) completeConfirmDialogClose();
+    <DialogWindow
+      open={state.status !== "idle"}
+      onWindowClosed={() => {
+        onCancel();
+        // A closed window plays no closing animation to wait for.
+        completeConfirmDialogClose();
       }}
     >
-      <AlertDialogPopup>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{copy.title}</AlertDialogTitle>
-          {copy.description ? (
-            <AlertDialogDescription className="whitespace-pre-line">
-              {copy.description}
-            </AlertDialogDescription>
-          ) : null}
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogClose render={<Button variant="outline" />}>
-            <T>Cancel</T>
-          </AlertDialogClose>
-          {focusConfirm && confirmVariant === "default" ? (
-            <AlertDialogAction onClick={onConfirm}>
-              <T>Confirm</T>
-            </AlertDialogAction>
-          ) : (
-            <Button variant={confirmVariant} onClick={onConfirm}>
-              <T>Confirm</T>
-            </Button>
-          )}
-        </AlertDialogFooter>
-      </AlertDialogPopup>
-    </AlertDialog>
+      <AlertDialog
+        open={state.status === "confirming"}
+        onOpenChange={(open) => {
+          if (!open) onCancel();
+        }}
+        onOpenChangeComplete={(open) => {
+          if (!open) completeConfirmDialogClose();
+        }}
+      >
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{copy.title}</AlertDialogTitle>
+            {copy.description ? (
+              <AlertDialogDescription className="whitespace-pre-line">
+                {copy.description}
+              </AlertDialogDescription>
+            ) : null}
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose render={<Button variant="outline" />}>
+              <T>Cancel</T>
+            </AlertDialogClose>
+            {focusConfirm && confirmVariant === "default" ? (
+              <AlertDialogAction onClick={onConfirm}>
+                <T>Confirm</T>
+              </AlertDialogAction>
+            ) : (
+              <Button variant={confirmVariant} onClick={onConfirm}>
+                <T>Confirm</T>
+              </Button>
+            )}
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
+    </DialogWindow>
   );
 }
