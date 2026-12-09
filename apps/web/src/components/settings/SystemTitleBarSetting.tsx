@@ -3,18 +3,8 @@ import { m } from "~/i18n/messages";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 
-import {
-  AlertDialog,
-  AlertDialogClose,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogPopup,
-  AlertDialogTitle,
-} from "../ui/alert-dialog";
-import { Button } from "../ui/button";
-import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
+import { RestartConfirmDialog } from "./RestartConfirmDialog";
 import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
@@ -59,44 +49,24 @@ export function SystemTitleBarSetting() {
           />
         }
       />
-      <AlertDialog
+      <RestartConfirmDialog
         open={confirmOpen}
         onOpenChange={(open) => {
-          if (isUpdating) return;
           setConfirmOpen(open);
           if (!open) setError(null);
         }}
-      >
-        <AlertDialogPopup>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {enabled ? gt`Turn off system title bar?` : gt`Turn on system title bar?`}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              <T>
-                T3 Code will restart to apply this change. Any agents and terminals running on this
-                computer will stop.
-              </T>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          {error ? <p className="px-6 pb-4 text-sm text-destructive">{error}</p> : null}
-          <AlertDialogFooter>
-            <AlertDialogClose disabled={isUpdating} render={<Button variant="outline" />}>
-              <T>Cancel</T>
-            </AlertDialogClose>
-            <Button disabled={isUpdating} onClick={() => void applyChange()}>
-              {isUpdating ? (
-                <>
-                  <Spinner size="sm" />
-                  <T>Restarting…</T>
-                </>
-              ) : (
-                <T>Restart now</T>
-              )}
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogPopup>
-      </AlertDialog>
+        isUpdating={isUpdating}
+        error={error}
+        title={enabled ? gt`Turn off system title bar?` : gt`Turn on system title bar?`}
+        description={
+          <T>
+            T3 Code will restart to apply this change. Any agents and terminals running on this
+            computer will stop.
+          </T>
+        }
+        confirmLabel={<T>Restart now</T>}
+        onConfirm={() => void applyChange()}
+      />
     </>
   );
 }
