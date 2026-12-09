@@ -278,6 +278,27 @@ describe("ScheduledTasksSettings", () => {
     );
   });
 
+  it("deletes an existing task from its edit dialog after confirmation", async () => {
+    setup();
+    await using screen = await render(
+      <>
+        <ScheduledTasksSettings taskId={task.id} />
+        <ConfirmDialogHost />
+      </>,
+    );
+    await expect.element(screen.getByRole("button", { name: "Save task" })).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Delete", exact: true }));
+    await expect.element(page.getByRole("alertdialog")).toBeVisible();
+    expect(state.remove).not.toHaveBeenCalled();
+    await userEvent.click(page.getByRole("button", { name: "Confirm", exact: true }));
+    await vi.waitFor(() =>
+      expect(state.remove).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+        environmentId,
+        input: { id: task.id },
+      }),
+    );
+  });
+
   it.each([false])(
     "keeps model options when the same model is reselected (existing task: %s)",
     async (editing) => {
