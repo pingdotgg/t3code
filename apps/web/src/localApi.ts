@@ -36,7 +36,10 @@ export function createLocalApi(): LocalApi {
         }
 
         if (!isWebUrl(url)) throw new Error(m(msg("Unable to open link.")));
-        window.open(url, "_blank", "noopener,noreferrer");
+        // With `noopener` the result is always null, so clear the opener after a blocked-tab check.
+        const opened = window.open(url, "_blank");
+        if (!opened) throw new Error(m(msg("Unable to open link.")));
+        opened.opener = null;
       },
       openSystemSettings: async (pane) => {
         if (!window.desktopBridge) {
