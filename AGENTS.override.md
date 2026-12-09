@@ -57,3 +57,8 @@ Before changing an area, read its doc in `docs/internals/` (architecture `01`, E
 providers `03`, auth `04`, remote `05`, web UI `10`, i18n `14`, testing `15`, performance `16`,
 scripts `17`). `AGENTS.md` has the full area table, the PR and documentation rules, the dev-server
 rules and the code taste list. Check `SECURITY.md` before security work.
+
+<!-- rct-agent-pack:codex-instructions -->
+## RCT Agent Pack
+
+Use the RCT MCP tools for code-grounded context and verification when they apply. Follow the installed RCT skills when their descriptions match the task.
