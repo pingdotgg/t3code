@@ -504,42 +504,48 @@ export function buildCheckedAcpRegistrySnapshot(
   });
 }
 
+interface AcpRegistryProbeSnapshot {
+  readonly provider: ServerProvider;
+  readonly modelsFromModelSelect: boolean;
+}
+
 const checkAcpRegistryProviderStatus = Effect.fn("AcpRegistryDriver.checkProviderStatus")(
   function* <Requirements>(
     input: SnapshotIdentity & {
       readonly settings: AcpRegistrySettings;
       readonly cwd: string;
       readonly environment: NodeJS.ProcessEnv;
-      readonly modelDiscovery?: Omit<AcpRegistryModelDiscovery, "onProbed"> & {
-        readonly onProbed: (provider: ServerProvider) => Effect.Effect<ReadonlyArray<string>>;
-      };
+      readonly modelDiscovery: AcpRegistryModelDiscovery<AcpRegistryProbeSnapshot>;
     },
     probeConfiguration: AcpRegistryConfigurationProbe<Requirements>,
-  ): Effect.fn.Return<ServerProvider, never, AcpRegistrySupport.AcpRegistryCatalog | Requirements> {
+  ): Effect.fn.Return<
+    AcpRegistryProbeSnapshot,
+    never,
+    AcpRegistrySupport.AcpRegistryCatalog | Requirements
+  > {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     if (!input.settings.enabled) {
-      return yield* buildInitialAcpRegistrySnapshot(input);
+      return {
+        provider: yield* buildInitialAcpRegistrySnapshot(input),
+        modelsFromModelSelect: false,
+      };
     }
     const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
     const inspected = yield* Effect.result(catalog.inspect(input.settings, input.environment));
-    if (Result.isFailure(inspected)) {
-      return buildCheckedAcpRegistrySnapshot({
-        ...input,
-        checkedAt,
-        inspection: {
-          status: "failed",
+    const inspection = Result.isFailure(inspected)
+      ? {
+          status: "failed" as const,
           message: `Could not inspect ACP Registry agent: ${inspected.failure.message}`,
-        },
-      });
-    }
-    if (inspected.success.status !== "ready") {
-      return buildCheckedAcpRegistrySnapshot({
-        ...input,
-        checkedAt,
-        inspection: inspected.success,
-      });
-    }
-    const inspection = inspected.success;
+        }
+      : inspected.success;
+    const snapshotFor = (result: {
+      readonly probe?: AcpRegistryConfigurationProbeResult;
+      readonly probeError?: AcpRegistryOperationError;
+    }): AcpRegistryProbeSnapshot => ({
+      provider: buildCheckedAcpRegistrySnapshot({ ...input, checkedAt, inspection, ...result }),
+      modelsFromModelSelect: result.probe?.modelsFromModelSelect === true,
+    });
+    if (inspection.status !== "ready") return snapshotFor({});
     const modelDiscovery = input.modelDiscovery;
     const probed = yield* Effect.result(
       probeConfiguration({
@@ -547,32 +553,16 @@ const checkAcpRegistryProviderStatus = Effect.fn("AcpRegistryDriver.checkProvide
         settings: input.settings,
         cwd: input.cwd,
         environment: providerProbeEnvironment(input.environment),
-        ...(modelDiscovery === undefined
-          ? {}
-          : {
-              modelDiscovery: {
-                onProbed: (probe) =>
-                  modelDiscovery.onProbed(
-                    buildCheckedAcpRegistrySnapshot({ ...input, checkedAt, inspection, probe }),
-                  ),
-                onDiscovered: modelDiscovery.onDiscovered,
-              },
-            }),
+        modelDiscovery: {
+          onCatalog: (probe) => modelDiscovery.onCatalog(snapshotFor({ probe })),
+          onProbed: (probe) => modelDiscovery.onProbed(snapshotFor({ probe })),
+          onDiscovered: modelDiscovery.onDiscovered,
+        },
       }),
     );
     return Result.isFailure(probed)
-      ? buildCheckedAcpRegistrySnapshot({
-          ...input,
-          checkedAt,
-          inspection: inspected.success,
-          probeError: probed.failure,
-        })
-      : buildCheckedAcpRegistrySnapshot({
-          ...input,
-          checkedAt,
-          inspection: inspected.success,
-          probe: probed.success,
-        });
+      ? snapshotFor({ probeError: probed.failure })
+      : snapshotFor({ probe: probed.success });
   },
 );
 
@@ -809,25 +799,20 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     });
     const enrichProvider = Effect.fn("AcpRegistryDriver.enrichProvider")(function* (
       publishProbed: (
-        provider: ServerProvider,
-        modelsFromModelSelect: boolean,
+        snapshot: AcpRegistryProbeSnapshot,
+        phase: "catalog" | "options",
       ) => Effect.Effect<void>,
     ) {
-      const modelsFromSelectRef = yield* Ref.make(false);
-      const provider = yield* checkAcpRegistryProviderStatus(
+      return yield* checkAcpRegistryProviderStatus(
         {
           ...readinessInput,
           cwd: host.paths.cwd,
           modelDiscovery: {
-            // Publish what the probe found first; discovery only adds options to it.
-            onProbed: (provider) =>
-              modelsToDiscover(provider).pipe(
+            onCatalog: (snapshot) => publishProbed(snapshot, "catalog"),
+            onProbed: (snapshot) =>
+              modelsToDiscover(snapshot.provider).pipe(
                 Effect.tap((modelIds) =>
-                  modelIds.length === 0
-                    ? Effect.void
-                    : Ref.get(modelsFromSelectRef).pipe(
-                        Effect.flatMap((fromSelect) => publishProbed(provider, fromSelect)),
-                      ),
+                  modelIds.length === 0 ? Effect.void : publishProbed(snapshot, "options"),
                 ),
               ),
             onDiscovered: (configuration) => {
@@ -838,12 +823,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             },
           },
         },
-        (input) =>
-          probeAcpRegistryConfiguration(input).pipe(
-            Effect.tap((result) =>
-              Ref.set(modelsFromSelectRef, result.modelsFromModelSelect === true),
-            ),
-          ),
+        probeAcpRegistryConfiguration,
       ).pipe(
         Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -851,7 +831,6 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         Effect.provideService(Path.Path, path),
         Effect.provideService(SecureRandom.SecureRandom, random),
       );
-      return { provider, modelsFromModelSelect: yield* Ref.get(modelsFromSelectRef) };
     });
     const hasRegistryAgent =
       effectiveConfig.enabled &&
@@ -961,19 +940,26 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         }
       });
       const { provider: enriched, modelsFromModelSelect } = yield* enrichProvider(
-        (provider, fromSelect) =>
-          remember(provider).pipe(
+        ({ provider, modelsFromModelSelect }, phase) => {
+          const waitingForCommands = phase === "catalog";
+          if (waitingForCommands && (runtimeChanged || probeStartLiveRevision !== 0)) {
+            return Effect.void;
+          }
+          // A foreground session can cancel discovery. Don't cache the incomplete commands
+          // or let this early catalog replace live state.
+          return (waitingForCommands ? Effect.void : remember(provider)).pipe(
             Effect.andThen(
               publish({
                 provider,
                 generation: cacheState.generation,
-                fresh: true,
+                fresh: !waitingForCommands,
                 probeStartLiveRevision,
-                modelsFromModelSelect: fromSelect,
+                modelsFromModelSelect,
                 runtimeChanged,
               }),
             ),
-          ),
+          );
+        },
       );
       yield* remember(enriched);
       return {
