@@ -84,6 +84,7 @@ import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/th
 
 import { CheckIcon, FolderIcon, FolderPlusIcon, SettingsIcon } from "lucide-react";
 import {
+  memo,
   useEffect,
   useLayoutEffect,
   useReducer,
@@ -373,6 +374,41 @@ export const sidebarProviderEntriesAtom = Atom.make((get) => {
   }
   return !changed && previous !== null ? previous : next;
 }).pipe(Atom.withLabel("sidebar-provider-entries"));
+
+// Most sidebar renders, such as each environment's reconnect, leave a row's props unchanged.
+const MemoSortableThreadRow = memo(SortableThreadRow);
+
+// A new strategy changes SortableContext's value, which re-renders every row. React Compiler can't
+// memoize one built in the sidebar body from the derived drag order, but it memoizes one built here.
+function SidebarSortableContext({
+  children,
+  items,
+  enabled,
+  settledOrder,
+  settledExpanded,
+  settledVisibleCount,
+  routeThreadKey,
+  snoozedThreadCount,
+}: Required<
+  Omit<Parameters<typeof createSidebarSortingStrategy>[0], "cardHeight" | "slimHeight">
+> & {
+  children: ReactNode;
+}) {
+  const strategy = createSidebarSortingStrategy({
+    items,
+    enabled,
+    settledOrder,
+    settledExpanded,
+    settledVisibleCount,
+    routeThreadKey,
+    snoozedThreadCount,
+  });
+  return (
+    <SortableContext items={items.map(sidebarListItemId)} strategy={strategy}>
+      {children}
+    </SortableContext>
+  );
+}
 
 const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
 const EMPTY_THREADS: readonly EnvironmentThreadShell[] = [];
@@ -2415,21 +2451,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     );
   };
 
-  const sortableIds = sidebarListItems.map(sidebarListItemId);
   // Keep non-drag orders constant to preserve sorting strategy and row identity during streaming.
   const draggedSettledOrder =
     dragState === null
       ? NO_DRAGGED_ORDER
       : resolveDraggedSettledOrder(dragState, threadByKey, settledThreads);
-  const sidebarSortingStrategy = createSidebarSortingStrategy({
-    items: sidebarListItems,
-    enabled: !isContextDrag,
-    settledOrder: draggedSettledOrder,
-    settledExpanded: settledShelfExpanded,
-    settledVisibleCount,
-    routeThreadKey: routeRowThreadKey,
-    snoozedThreadCount: snoozedThreads.length,
-  });
   // The open thread's row stays in view when it renders, on every navigation and when it
   // changes section. Rows above can still grow after the first paint, so the list re-reveals
   // on resize until the user touches it; after that their scroll position is left alone.
@@ -3992,7 +4018,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               onDragOver={handleThreadDragOver}
               onDragEnd={handleThreadDragEnd}
             >
-              <SortableContext items={sortableIds} strategy={sidebarSortingStrategy}>
+              <SidebarSortableContext
+                items={sidebarListItems}
+                enabled={!isContextDrag}
+                settledOrder={draggedSettledOrder}
+                settledExpanded={settledShelfExpanded}
+                settledVisibleCount={settledVisibleCount}
+                routeThreadKey={routeRowThreadKey}
+                snoozedThreadCount={snoozedThreads.length}
+              >
                 <ul
                   style={{
                     fontFamily: appearanceFontStack(
@@ -4041,7 +4075,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             ? "card"
                             : "slim";
                       return (
-                        <SortableThreadRow
+                        <MemoSortableThreadRow
                           key={threadKey}
                           sortableId={threadKey}
                           contextDrag={isContextDrag}
@@ -4461,7 +4495,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     </li>
                   ) : null}
                 </ul>
-              </SortableContext>
+              </SidebarSortableContext>
             </DndContext>
           ) : null}
         </SidebarGroup>

@@ -210,6 +210,7 @@ function layerPool(
           pickFolder: () => Effect.die("unexpected folder picker"),
           pickFiles: () => Effect.die("unexpected file picker"),
           showMessageBox: () => Effect.die("unexpected message box"),
+          showMessageBoxSync: () => Effect.die("unexpected message box"),
           showErrorBox: () => Effect.void,
         } satisfies ElectronDialog.ElectronDialog["Service"]),
         ElectronApp.layer,

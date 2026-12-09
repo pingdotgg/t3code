@@ -217,5 +217,9 @@
   "0b5b18ce5695dd0c": "Gränssnittsserverns identitet har ändrats",
   "15966797423d9820": "Litar du på den här gränssnittsservern?",
   "b98a6454af6f04d4": "Med okrypterad HTTP kan andra se din kod och trafiken vid direktuppdateringar. Använd HTTPS eller Tailscale i delade nätverk.",
-  "4a406815f8830c75": "Jämför fingeravtrycket med det som visas i serverns terminal. Fortsätt bara om de stämmer överens och du litar på nätverket."
+  "4a406815f8830c75": "Jämför fingeravtrycket med det som visas i serverns terminal. Fortsätt bara om de stämmer överens och du litar på nätverket.",
+  "3dc72d36f773ee32": "Lämna",
+  "21da1557b49dac2b": "Stanna",
+  "91e43e48467582a4": "Vill du lämna den här sidan?",
+  "024cc23f99870bbd": "Ändringar du har gjort kanske inte sparas."
 }
