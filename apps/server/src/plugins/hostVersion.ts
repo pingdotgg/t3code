@@ -1,7 +1,7 @@
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 
-export const DEFAULT_REFRESH_HOST_VERSION = "0.1.0";
+export const DEFAULT_REFRESH_HOST_VERSION = "0.2.0";
 export const REFRESH_HOST_VERSION_ENV = "REFRESH_HOST_VERSION";
 
 export interface ResolveRefreshHostVersionOptions {

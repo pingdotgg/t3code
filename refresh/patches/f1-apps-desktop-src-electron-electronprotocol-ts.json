@@ -1,7 +1,7 @@
 {
   "id": "f1-apps-desktop-src-electron-electronprotocol-ts",
   "upstreamPath": "apps/desktop/src/electron/ElectronProtocol.ts",
-  "summary": "Switch Electron desktop protocol schemes to refresh and refresh-dev.",
-  "reason": "Isolate Refresh desktop URL schemes from upstream t3code/t3code-dev.",
+  "summary": "Switch Electron desktop protocol schemes to refresh and refresh-dev, and route posted plugin modules before assets.",
+  "reason": "Isolate Refresh desktop URL schemes from upstream t3code/t3code-dev, and serve plugin client modules from the app origin so the desktop CSP stays without blob: scripts.",
   "exitCondition": "Retain while Refresh registers its own desktop custom protocol schemes."
 }

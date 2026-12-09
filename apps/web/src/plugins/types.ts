@@ -17,7 +17,18 @@ export interface PluginSlotProps {
   readonly pluginId: string;
   readonly title: string;
   readonly apiBaseUrl: string;
+  readonly fetch: PluginFetch;
 }
+
+export interface PluginFetchInit {
+  readonly method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  readonly body?: string;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly signal?: AbortSignal;
+}
+
+/** Calls the plugin's own API through the connected environment; every HTTP status resolves. */
+export type PluginFetch = (path: string, init?: PluginFetchInit) => Promise<Response>;
 
 export type PluginSlotComponent = ComponentType<PluginSlotProps>;
 

@@ -180,6 +180,7 @@ export const executeConnectedEnvironmentRawHttpRequest = Effect.fn(
   request: HttpClientRequest.HttpClientRequest,
   timeoutMs: number,
   read: (response: HttpClientResponse.HttpClientResponse) => Effect.Effect<A, E, R>,
+  options?: { readonly passThroughStatus?: boolean },
 ) {
   const authorization = yield* connectedAuthorization;
   const method = request.method as HttpMethod.HttpMethod;
@@ -207,6 +208,7 @@ export const executeConnectedEnvironmentRawHttpRequest = Effect.fn(
                 Effect.option,
               );
               if (Option.isSome(error)) return yield* error.value;
+              if (options?.passThroughStatus) return yield* read(response);
               return yield* HttpClientResponse.filterStatusOk(response).pipe(Effect.flatMap(read));
             }),
           ),

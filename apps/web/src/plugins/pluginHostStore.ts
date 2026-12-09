@@ -21,13 +21,14 @@ import { useEffect, useSyncExternalStore } from "react";
 import { useAccessEnvironment } from "../components/settings/useAccessEnvironment";
 import { toastManager } from "../components/ui/toast";
 import { m } from "../i18n/messages";
-import { fetchPluginText, importPluginModule } from "./pluginHttp";
+import { createPluginFetch, fetchPluginText, importPluginModule } from "./pluginHttp";
 
 import {
   ALLOWED_PLUGIN_SLOTS,
   isAllowedPluginSlot,
   type LoadedPluginEntry,
   type PluginClientModule,
+  type PluginFetch,
   type PluginHostErrorRecord,
   type PluginHostSnapshot,
   type PluginSlotComponent,
@@ -189,6 +190,17 @@ function validateClientModule(
 function connectedPluginEnvironment() {
   if (hostEnvironmentId === null) throw new Error("No connected plugin environment.");
   return hostEnvironmentId;
+}
+
+const pluginFetches = new Map<string, PluginFetch>();
+
+export function pluginFetch(pluginId: string): PluginFetch {
+  let fetch = pluginFetches.get(pluginId);
+  if (fetch === undefined) {
+    fetch = (path, init) => createPluginFetch(connectedPluginEnvironment(), pluginId)(path, init);
+    pluginFetches.set(pluginId, fetch);
+  }
+  return fetch;
 }
 
 async function defaultFetchPlugins(): Promise<RawPluginsResponse> {

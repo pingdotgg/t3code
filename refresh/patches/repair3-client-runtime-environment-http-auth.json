@@ -1,7 +1,7 @@
 {
   "id": "repair3-client-runtime-environment-http-auth",
   "upstreamPath": "packages/client-runtime/src/state/environmentHttpAuth.ts",
-  "summary": "Let Refresh plugin HTTP requests reuse the connected environment transport for raw responses.",
-  "reason": "Plugin JavaScript assets need the same origin selection, cookie, bearer and DPoP handling as typed environment HTTP endpoints.",
+  "summary": "Let Refresh plugin HTTP requests reuse the connected environment transport for raw responses, optionally passing non-2xx plugin statuses through.",
+  "reason": "Plugin JavaScript assets and plugin API calls need the same origin selection, cookie, bearer and DPoP handling as typed environment HTTP endpoints, and plugins must see their own error statuses.",
   "exitCondition": "Remove when upstream supports raw requests through the connected environment HTTP transport."
 }

@@ -49,7 +49,12 @@ describe("Refresh plugin removal", () => {
         (
           await execFile(process.execPath, [bin, "plugin", ...args], {
             cwd: home,
-            env: { PATH: process.env.PATH, HOME: home, USERPROFILE: home },
+            env: {
+              PATH: process.env.PATH,
+              HOME: home,
+              USERPROFILE: home,
+              REFRESH_HOST_VERSION: "0.1.0",
+            },
           })
         ).stdout;
 

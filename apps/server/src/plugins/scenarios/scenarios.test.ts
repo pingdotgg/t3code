@@ -55,7 +55,7 @@ describe("M1a scenarios index", () => {
         const { id } = yield* Effect.promise(() =>
           addPlugin(
             { kind: "local", path: PLUGIN_FIXTURES.valid, link: true },
-            { hostVersion: DEFAULT_REFRESH_HOST_VERSION },
+            { hostVersion: "0.1.0" },
           ),
         );
         const dataDir = pluginDataDir(join(baseDir, "userdata"), id);

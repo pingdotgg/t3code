@@ -1,0 +1,7 @@
+{
+  "id": "dd757-client-runtime-environment-http-auth-test",
+  "upstreamPath": "packages/client-runtime/src/state/environmentHttpAuth.test.ts",
+  "summary": "Cover raw connected environment requests that pass plugin statuses through.",
+  "reason": "Prove plugin API calls see their own non-2xx responses while environment authentication errors still fail the request.",
+  "exitCondition": "Remove together with repair3-client-runtime-environment-http-auth."
+}

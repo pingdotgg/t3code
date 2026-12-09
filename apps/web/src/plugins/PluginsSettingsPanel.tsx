@@ -30,6 +30,7 @@ import { Switch } from "../components/ui/switch";
 import { ensureLocalApi } from "../localApi";
 import { PluginErrorBoundary } from "./PluginErrorBoundary";
 import {
+  pluginFetch,
   isPluginUnhealthy,
   performPluginAction,
   readPluginConfig,
@@ -484,6 +485,7 @@ function PluginSettingsEntryRow({ plugin }: { readonly plugin: LoadedPluginEntry
                     pluginId={plugin.pluginId}
                     title={plugin.title}
                     apiBaseUrl={apiBaseUrl}
+                    fetch={pluginFetch(plugin.pluginId)}
                   />
                 </PluginErrorBoundary>
               </div>

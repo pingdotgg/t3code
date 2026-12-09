@@ -4,7 +4,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 
 import { PluginErrorBoundary } from "./PluginErrorBoundary";
-import { recordPluginRenderError, usePluginHostSnapshot } from "./pluginHostStore";
+import { pluginFetch, recordPluginRenderError, usePluginHostSnapshot } from "./pluginHostStore";
 import type { LoadedPluginEntry } from "./types";
 
 let mountedPluginIds: ReadonlyArray<string> = [];
@@ -94,7 +94,12 @@ export function PluginMainSlotContent({ plugin }: { readonly plugin: LoadedPlugi
       onError={(error) => recordPluginRenderError(plugin, error)}
     >
       {MainSlot !== undefined ? (
-        <MainSlot pluginId={plugin.pluginId} title={plugin.title} apiBaseUrl={apiBaseUrl} />
+        <MainSlot
+          pluginId={plugin.pluginId}
+          title={plugin.title}
+          apiBaseUrl={apiBaseUrl}
+          fetch={pluginFetch(plugin.pluginId)}
+        />
       ) : (
         <div
           data-plugin-main-empty={plugin.pluginId}

@@ -12,6 +12,7 @@ import {
 import { PluginErrorBoundary } from "./PluginErrorBoundary";
 import { PluginKeepAliveHost } from "./keepAlive";
 import {
+  pluginFetch,
   useLoadPluginHost,
   recordPluginRenderError,
   usePluginHostSnapshot,
@@ -78,6 +79,7 @@ export function SidebarPluginsSection() {
                           pluginId={plugin.pluginId}
                           title={plugin.title}
                           apiBaseUrl={apiBaseUrl}
+                          fetch={pluginFetch(plugin.pluginId)}
                         />
                       </PluginErrorBoundary>
                     ) : null}

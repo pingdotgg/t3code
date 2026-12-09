@@ -24,7 +24,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
-import type { HttpClient } from "effect/http";
+import { HttpClientRequest, type HttpClient } from "effect/http";
 import { AsyncResult } from "effect/reactivity";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
@@ -42,6 +42,7 @@ import type * as RpcSession from "../rpc/session.ts";
 import {
   executeAuthenticatedEnvironmentHttpRequest,
   executeConnectedEnvironmentHttpRequest,
+  executeConnectedEnvironmentRawHttpRequest,
 } from "./environmentHttpAuth.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import { type RemoteEnvironmentRequestError } from "../rpc/http.ts";
@@ -813,5 +814,58 @@ describe("authenticated environment HTTP requests", () => {
         yield* TestClock.adjust("5 seconds");
         yield* Deferred.await(lookupInterrupted);
       }).pipe(Effect.provide(TestClock.layer())),
+  );
+});
+
+describe("connected raw environment requests", () => {
+  it.effect("passes plugin status codes through only when asked, keeping environment errors", () =>
+    Effect.gen(function* () {
+      const replies = [
+        () => Response.json({ error: "stage conflict" }, { status: 409 }),
+        () => Response.json({ error: "stage conflict" }, { status: 409 }),
+        () => credentialRejectedResponse("missing_credential"),
+        () => credentialRejectedResponse("missing_credential"),
+      ];
+      const harness = makeHarness((requestNumber) => replies[requestNumber - 1]!());
+      const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+        target: PREPARED.target,
+        state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
+        session: yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(Option.none()),
+        prepared: yield* SubscriptionRef.make(Option.some(PREPARED)),
+        connect: Effect.void,
+        disconnect: Effect.void,
+        retryNow: Effect.void,
+        checkHttpOrigin: Effect.void,
+      });
+      const run = (options?: { readonly passThroughStatus?: boolean }) =>
+        executeConnectedEnvironmentRawHttpRequest(
+          HttpClientRequest.post("/api/plugins/demo/stage"),
+          1_000,
+          (response) => Effect.map(response.text, (body) => ({ status: response.status, body })),
+          options,
+        ).pipe(
+          Effect.provide(harness.httpLayer),
+          Effect.provideService(
+            ManagedRelay.ManagedRelayDpopSigner,
+            Option.getOrThrow(harness.input.signer),
+          ),
+          Effect.provideService(
+            RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
+            harness.remoteAuthorization,
+          ),
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        );
+
+      expect(yield* run({ passThroughStatus: true })).toEqual({
+        status: 409,
+        body: JSON.stringify({ error: "stage conflict" }),
+      });
+      expect(new Headers(harness.calls[0]!.init.headers).get("authorization")).toBe(
+        "DPoP current-token",
+      );
+      expect(Exit.isFailure(yield* Effect.exit(run()))).toBe(true);
+      const rejected = yield* Effect.flip(run({ passThroughStatus: true }));
+      expect(rejected._tag).toBe("EnvironmentAuthInvalidError");
+    }),
   );
 });

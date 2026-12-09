@@ -150,13 +150,13 @@ describe("C0 plugin host contracts", () => {
   it.layer(cliTestLayer)((it) => {
     it.effect("freezes hostVersion single source, state paths, and route constants", () =>
       Effect.gen(function* () {
-        expect(DEFAULT_REFRESH_HOST_VERSION).toBe("0.1.0");
-        expect(resolveRefreshHostVersion({ env: {} })).toBe("0.1.0");
+        expect(DEFAULT_REFRESH_HOST_VERSION).toBe("0.2.0");
+        expect(resolveRefreshHostVersion({ env: {} })).toBe("0.2.0");
         expect(
           resolveRefreshHostVersion({
-            env: { [REFRESH_HOST_VERSION_ENV]: "0.2.0" },
+            env: { [REFRESH_HOST_VERSION_ENV]: "0.3.0" },
           }),
-        ).toBe("0.2.0");
+        ).toBe("0.3.0");
         expect(
           resolveRefreshHostVersion({
             override: "0.3.0",

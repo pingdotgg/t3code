@@ -13,6 +13,8 @@ import * as Scope from "effect/Scope";
 
 import * as Electron from "electron";
 
+import { makePluginModuleRoute } from "./pluginModuleRoute.ts";
+
 export const DESKTOP_HOST = "app";
 
 export function getDesktopScheme(isDevelopment: boolean): string {
@@ -259,7 +261,13 @@ export const make = Effect.gen(function* () {
       yield* Effect.acquireRelease(
         Effect.try({
           try: () => {
+            const pluginModuleRoute = makePluginModuleRoute();
             Electron.protocol.handle(input.scheme, async (request) => {
+              const pluginModule = await pluginModuleRoute(request);
+              if (pluginModule) {
+                pluginModule.headers.set("Content-Security-Policy", contentSecurityPolicy);
+                return pluginModule;
+              }
               if ("assetDirectory" in input) {
                 const response = await runPromise(serveDesktopAsset(request, input.assetDirectory));
                 response.headers.set("Content-Security-Policy", contentSecurityPolicy);
