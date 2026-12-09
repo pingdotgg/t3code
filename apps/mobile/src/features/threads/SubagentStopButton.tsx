@@ -12,10 +12,12 @@ import {
 } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 
+import { SymbolView } from "../../components/ui/AppSymbol";
 import * as Dialog from "../../components/ui/Dialog";
-import { IconButton } from "../../components/ui/IconButton";
+import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
+import { cn } from "../../lib/cn";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
@@ -50,10 +52,12 @@ export function SubagentStopButton(props: {
   const stopWorkflow = useAtomCommand(orchestrationEnvironment.stopWorkflow);
   const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn);
   const [phase, setPhase] = useState<"idle" | "confirming" | "stopping">("idle");
+  const { scale, smallIconSize } = useAndroidControlSizing();
 
   const workflow = target?.kind === "workflow";
   if (target === null || !(workflow ? canStopWorkflow : canInterrupt)) return null;
 
+  const circleSize = Math.round(30 * scale);
   const busy = phase !== "idle";
   const stopping = phase === "stopping";
   const label =
@@ -76,9 +80,8 @@ export function SubagentStopButton(props: {
 
   return (
     <View className={props.className}>
-      <IconButton
-        icon="stop.fill"
-        variant="danger"
+      <Pressable
+        accessibilityRole="button"
         accessibilityLabel={
           workflow
             ? stopping
@@ -88,6 +91,8 @@ export function SubagentStopButton(props: {
               ? gt`Stopping agent ${{ label }}`
               : gt`Stop agent ${{ label }}`
         }
+        accessibilityState={{ disabled: busy }}
+        className="size-[44px] shrink-0 items-center justify-center active:opacity-70"
         disabled={busy}
         onPress={() => {
           if (busy) return;
@@ -103,7 +108,23 @@ export function SubagentStopButton(props: {
             onConfirm: () => void stop(),
           });
         }}
-      />
+      >
+        <View
+          style={{ width: circleSize, height: circleSize }}
+          className={cn(
+            "items-center justify-center rounded-full",
+            busy ? "bg-subtle-strong" : "bg-danger",
+          )}
+        >
+          <SymbolView
+            name="stop.fill"
+            size={smallIconSize}
+            weight="semibold"
+            tintColorClassName={busy ? "accent-icon-subtle" : "accent-danger-foreground"}
+            type="monochrome"
+          />
+        </View>
+      </Pressable>
     </View>
   );
 }
