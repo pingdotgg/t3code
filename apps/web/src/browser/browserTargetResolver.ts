@@ -5,6 +5,7 @@ import type {
 } from "@t3tools/contracts";
 import { isLoopbackHost, normalizePreviewUrl } from "@t3tools/shared/preview";
 import { isLocalLoopbackHost, isPrivateNetworkHost } from "@t3tools/shared/hostClassification";
+import { isWildcardHost } from "@t3tools/shared/hostClassification";
 
 import type { ConnectionTarget } from "@t3tools/client-runtime/connection";
 
@@ -76,7 +77,8 @@ const resolveLoopbackUrlOrThrow = (
 ): string => {
   const normalizedUrl = normalizePreviewUrl(rawUrl);
   const parsed = new URL(normalizedUrl);
-  if (tunnelled || !isLoopbackHost(parsed.hostname)) return normalizedUrl;
+  const host = parsed.hostname;
+  if (tunnelled || (!isLoopbackHost(host) && !isWildcardHost(host))) return normalizedUrl;
   const target = readPreparedConnection(environmentId)?.target;
   if (target && reachesEnvironmentLoopback(target)) return normalizedUrl;
   return resolveEnvironmentPortTarget(
