@@ -29,6 +29,9 @@ const UNMANAGEABLE_KEYS: ReadonlySet<string> = new Set([
   "projectScriptOverrides",
 ]);
 
+// Removed settings. Policies written for an older version may still name them; they apply nothing.
+const RETIRED_KEYS: ReadonlySet<string> = new Set(["linkedEnvironmentsEnabled"]);
+
 /**
  * Startup resolves OTLP endpoints from the settings file and desktop bootstrap input before the policy
  * loads, and the user's OTLP environment variables outrank them, so a managed value would look
@@ -291,6 +294,7 @@ export function makeManagedSettings(
     if (head === undefined || segments.some((segment) => segment.length === 0)) {
       return { _tag: "Invalid", reason: `"${path}" is not a settings path` };
     }
+    if (RETIRED_KEYS.has(head)) continue;
     if (!(head in ServerSettings.fields) || UNMANAGEABLE_KEYS.has(head)) {
       return { _tag: "Invalid", reason: `"${path}" is not a setting this version can manage` };
     }

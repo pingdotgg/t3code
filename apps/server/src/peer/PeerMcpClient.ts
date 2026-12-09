@@ -135,7 +135,7 @@ const fromLinkError = (error: PeerLinkError) =>
         message: error.message,
       });
 
-/** Not final, so a task already running there resumes once the beta is on there again. */
+/** An older peer with its Linked environments beta off. Not final: a task there resumes once it is on. */
 const linkedEnvironmentsOffThere = new OrchestratorMcpFailure({
   code: "orchestration_error",
   message:

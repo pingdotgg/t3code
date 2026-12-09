@@ -20,7 +20,6 @@ import * as Schedule from "effect/Schedule";
 import type * as Schema from "effect/Schema";
 
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
-import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import {
   type AgentResult,
@@ -56,7 +55,6 @@ type Service = WorkflowAgents["Service"];
 
 export const make = Effect.gen(function* () {
   const peers = yield* PeerMcpClient.PeerMcpClient;
-  const links = yield* PeerLinks.PeerLinks;
 
   const callPeer = <S extends Schema.Decoder<unknown>>(
     environment: string,
@@ -194,12 +192,6 @@ export const make = Effect.gen(function* () {
     requestId: string,
     here: EnvironmentId,
   ) {
-    if (!(yield* links.enabled)) {
-      return yield* new WorkflowAgentError({
-        reason:
-          "Linked environments is off on this machine, so an agent step cannot run in another one. Turn it on in Settings → Labs.",
-      });
-    }
     const outputSchema =
       input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema };
     if (input.thread !== undefined) {

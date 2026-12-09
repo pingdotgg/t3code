@@ -21,11 +21,10 @@ import type { M } from "gt-i18n";
 
 export type LinkRequestItem = Extract<OrchestrationV2TurnItem, { readonly type: "link_request" }>;
 
-/** Whether an environment offers links: it supports them and its Linked environments beta is on. */
+/** Whether an environment offers links to other environments. */
 export const offersLinkedEnvironments = (
-  config: Pick<ServerConfig, "environment" | "settings"> | null | undefined,
-): boolean =>
-  config?.environment.capabilities.peerLinks === true && config.settings.linkedEnvironmentsEnabled;
+  config: Pick<ServerConfig, "environment"> | null | undefined,
+): boolean => config?.environment.capabilities.peerLinks === true;
 
 /**
  * The machines an environment's agents can work on, by name: its unexpired links (the server
