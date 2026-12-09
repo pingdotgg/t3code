@@ -248,17 +248,18 @@ export function DesktopWebLinkCoordinator() {
     // link delivered at launch would miss its project and fall through to the browser. Hold
     // those links until discovery settles. Without Local environment, a web page also waits for
     // the saved environments that could open it to connect or give up, when there are any.
+    const isSourceControlLink =
+      openPullRequestsInApp &&
+      (sourceControlClients.parseChangeRequestUrl(url) !== null ||
+        sourceControlClients.parseCommitUrl(url) !== null);
+    const isWebPageForSavedEnvironment =
+      localEnvironmentDisabled &&
+      environments.length > 0 &&
+      !url.startsWith("file:") &&
+      readPairingAppLink(url) === null &&
+      promptLinkAppPath(url) === null;
     const hold =
-      (openPullRequestsInApp &&
-        (sourceControlClients.parseChangeRequestUrl(url) !== null ||
-          sourceControlClients.parseCommitUrl(url) !== null)) ||
-      (localEnvironmentDisabled &&
-        environments.length > 0 &&
-        !url.startsWith("file:") &&
-        readPairingAppLink(url) === null &&
-        promptLinkAppPath(url) === null)
-        ? projectsSettled()
-        : Promise.resolve();
+      isSourceControlLink || isWebPageForSavedEnvironment ? projectsSettled() : Promise.resolve();
     void hold.then(() => {
       queueRef.current = queueRef.current.then(() => openLink(url)).catch(() => undefined);
     });

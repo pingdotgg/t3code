@@ -16,6 +16,7 @@ const state = vi.hoisted(() => ({
   confirm: vi.fn(async (_message: string) => true),
   connectPairing: vi.fn(async (_input: { pairingUrl: string }) => ({ _tag: "Success" })),
   localEnvironmentDisabled: false,
+  savedEnvironmentCount: 0,
 }));
 
 // One connected primary environment that can read pull requests. Its project list and
@@ -32,6 +33,10 @@ vi.mock(import("@tanstack/react-router"), async (original) => ({
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
   usePrimaryEnvironmentId: () => "local" as EnvironmentId,
+  useEnvironments: (() => ({
+    isReady: true,
+    environments: Array.from({ length: state.savedEnvironmentCount }),
+  })) as never,
   usePrimaryEnvironment: (() =>
     state.localEnvironmentDisabled
       ? null
@@ -144,6 +149,7 @@ function setup() {
   vi.clearAllMocks();
   state.confirm.mockResolvedValue(true);
   state.localEnvironmentDisabled = false;
+  state.savedEnvironmentCount = 0;
   state.projects = [];
   state.routeParams = {};
   state.preview
@@ -198,6 +204,17 @@ it("holds a launch PR link until project discovery settles, then opens the PR vi
   });
   expect(state.navigate).toHaveBeenCalledExactlyOnceWith(pullRequestView);
   expect(state.openScratchProject).not.toHaveBeenCalled();
+});
+
+it("holds a web page link without Local environment until the saved backend settles", async () => {
+  setup();
+  state.localEnvironmentDisabled = true;
+  state.savedEnvironmentCount = 1;
+  await using _coordinator = await mount("https://example.com/");
+  expect(state.openScratchProject).not.toHaveBeenCalled();
+
+  await act(async () => appAtomRegistry.set(discoverySettled, true));
+  await vi.waitFor(() => expect(state.openScratchProject).toHaveBeenCalledOnce());
 });
 
 const sha = "a".repeat(40);
