@@ -709,6 +709,32 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  // regression: #52162 claude-agent formats "Resets at" with toLocaleString, not ISO
+  it.effect("keeps the reset time of a Claude limit reported as a locale date", () =>
+    Effect.gen(function* () {
+      const message =
+        "You've hit your weekly limit · resets Dec 14, 9pm (Europe/Paris) Resets at 12/14/2026, 9:00:00 PM GMT+1.";
+      const { runtime, thread } = yield* resumed([
+        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+        promptAccepted,
+        event("session.execution.failed", {
+          sessionID: SESSION,
+          error: { type: "provider.unknown", message },
+        }),
+      ]);
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      yield* runtime.startTurn(turnInput(thread));
+      const ended = yield* Fiber.join(terminal);
+      assert.deepEqual(ended?.failure, {
+        class: "usage_limit",
+        code: "provider.unknown",
+        message,
+        retryable: null,
+        resetAt: "2026-12-14T20:00:00.000Z",
+      });
+    }),
+  );
+
   it.effect("ends the turn when its terminal event is one this build cannot decode", () =>
     Effect.gen(function* () {
       const { runtime, thread } = yield* resumed([
