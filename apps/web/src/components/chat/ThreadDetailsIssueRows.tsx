@@ -200,7 +200,7 @@ export function ThreadDetailsIssueRows({
   threadRef: ScopedThreadRef;
   compact?: boolean;
   mountScope?: "thread-details" | "linked-items" | "sidebar-tooltip";
-  onOpen?: () => void;
+  onOpen?: (() => void) | undefined;
 }) {
   const expanded = useThreadDetailsExpanded(compact ? threadRef : null, "issues");
   const row = (link: ThreadIssueLink) => (
