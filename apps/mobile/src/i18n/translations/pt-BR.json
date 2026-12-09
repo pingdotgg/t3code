@@ -3836,6 +3836,7 @@
   "46537f0d9f731ba8": "Não foi possível abrir a página de login.",
   "26b95e1b582381ed": "Aprove o acesso no navegador. Depois ele abre uma página que pode não carregar: copie o endereço dessa página e cole aqui.",
   "08ace06c89b1257e": "Concluir login",
+  "702686f194689cec": "Não perguntar novamente",
   "da64789fe051c23a": "Arquivo",
   "59663bc2895bd020": "Thread não encontrada",
   "c7e754bdace59255": ["Ela pode ter sido excluída ou não estar em ", ["environment"], "."],
@@ -3919,7 +3920,7 @@
   "dbdf2bf688ab29ef": "Parar",
   "82da957e7e4f0b27": "Não foi possível parar o workflow",
   "00dc6c25d399e444": "Não foi possível parar o agente",
-  "db457aeeb32629cc": "Nenhum agente neste turno.",
+  "20102b1884591f73": "Nenhum agente ainda",
   "c0ba1ec68e4e3faf": "Comando",
   "56a4f42d7088ad75": "Monitor",
   "51501c6c2d5a471e": "Tarefa em segundo plano",
@@ -7365,6 +7366,11 @@
   "bc1e9f13486ec3a5": [["host"], " está aguardando alguém aprovar este dispositivo"],
   "48914c27b7c236c1": [["host"], " usa uma versão antiga do T3 Code"],
   "1264a8595d7f54c0": "O relógio deste dispositivo está errado",
+  "4b3c32488aeb6888": ["A sessão deste dispositivo em ", ["host"], " expirou"],
+  "4f999b756625e3c9": ["O acesso deste dispositivo a ", ["host"], " foi revogado"],
+  "2c0262f6931c8c4d": ["O T3 Code em ", ["host"], " não recebeu o login deste dispositivo"],
+  "96b19540d3b0d48b": "O T3 Connect rejeitou a prova de login deste dispositivo",
+  "133b5b6c6db541b9": ["O T3 Code em ", ["host"], " rejeitou a prova de login deste dispositivo"],
   "7f1fbbeca06af652": [["host"], " não está vinculado à sua conta do T3 Connect"],
   "a74cb03733de05dd": "O T3 Connect retornou um erro",
   "9cb566bb725d2984": ["O túnel de ", ["host"], " ainda está sendo configurado"],
@@ -7381,6 +7387,7 @@
   "c987a6d0235cc6c4": "Este dispositivo não consegue acessar o T3 Connect",
   "8f820ec6dbabefd2": ["Este dispositivo não consegue acessar o túnel de ", ["host"]],
   "5ec39810fe974f5c": ["O T3 Connect não conseguiu acessar o túnel de ", ["host"]],
+  "99764ff16fb386f2": ["Este dispositivo não tem permissão para acessar ", ["host"]],
   "51ae508ed80acee6": ["O T3 Code em ", ["host"], " não aceitou este dispositivo"],
   "0bdc021cb93821d7": ["O T3 Code em ", ["host"], " não respondeu"],
   "bb54c41bcdcd711b": [
@@ -7416,6 +7423,45 @@
     ["host"],
     " e tente novamente."
   ],
+  "f121312ffb55e385": [
+    "A sessão deste dispositivo em ",
+    ["host"],
+    " expirou. Tente novamente ou saia do T3 Connect e faça login novamente."
+  ],
+  "296de0abdaad2844": [
+    "A sessão deste dispositivo em ",
+    ["host"],
+    " expirou. Pareie-o novamente com um novo link de pareamento de ",
+    ["host"],
+    "."
+  ],
+  "055014fc8f5555d6": [
+    "O acesso deste dispositivo a ",
+    ["host"],
+    " foi revogado. Tente novamente ou aprove este dispositivo novamente em ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "O acesso deste dispositivo a ",
+    ["host"],
+    " foi revogado. Pareie-o novamente com um novo link de pareamento de ",
+    ["host"],
+    "."
+  ],
+  "2e7dc4607c528a79": "Tente novamente. Se continuar falhando, saia do T3 Connect e faça login novamente.",
+  "16c7db717f07a9cc": [
+    "Verifique se um proxy reverso na frente de ",
+    ["host"],
+    " está removendo o cabeçalho Authorization ou pareie este dispositivo novamente com um novo link de pareamento de ",
+    ["host"],
+    "."
+  ],
+  "f6b8265f592c9ff9": [
+    "Tente novamente. Se continuar falhando, verifique qualquer proxy entre este dispositivo e ",
+    ["host"],
+    " ou pareie este dispositivo novamente."
+  ],
   "959db46811a67482": "Verifique se este dispositivo está conectado à mesma conta do T3 Connect que o host.",
   "08623649139481e8": [
     "Em ",
@@ -7444,6 +7490,23 @@
   "886730f4461ac81a": "Uma VPN, um firewall ou um bloqueador de anúncios neste dispositivo pode bloquear o T3 Connect.",
   "78e71c35396e1200": "Uma VPN, um firewall ou um filtro de DNS neste dispositivo pode bloquear o túnel.",
   "1a91e028fcc66d25": "Tente outra rede ou adicione uma rota direta, como um endereço do Tailscale.",
+  "cfce15ec99663778": [
+    "O login deste dispositivo em ",
+    ["host"],
+    " não concede o acesso necessário. Tente novamente ou saia do T3 Connect e faça login novamente."
+  ],
+  "be9c037310085460": [
+    "O login deste dispositivo em ",
+    ["host"],
+    " não concede o acesso necessário. Pareie-o novamente com um link de pareamento de ",
+    ["host"],
+    " que conceda as permissões necessárias."
+  ],
+  "a424fe10a4cfed9d": [
+    "O T3 Code em ",
+    ["host"],
+    " não aceitou o login deste dispositivo. Tente novamente ou saia do T3 Connect e faça login novamente."
+  ],
   "a13e24621d73dee1": [
     "O login deste dispositivo em ",
     ["host"],
@@ -7475,6 +7538,9 @@
     ["expected"],
     "). Remova esta conexão e adicione-a novamente."
   ],
+  "57b997ea239b01eb": "O ambiente não recebeu credenciais para esta solicitação.",
+  "4e35f20768655e8d": "A sessão do ambiente expirou.",
+  "3db2fe8775c0c11c": "A sessão do ambiente foi revogada.",
   "6a7eefcdebd51956": "A credencial do ambiente é inválida.",
   "0a923bdf389555ac": "A credencial do ambiente não concede o acesso necessário.",
   "b554ce38015db36b": "O ambiente rejeitou a solicitação de autenticação.",
@@ -8080,6 +8146,8 @@
   "bebcd316dae945d9": "Isto remove apenas as entradas do projeto, não os arquivos no disco.",
   "35dbd4fa0d95b57e": "As outras entradas deste projeto agrupado não são afetadas.",
   "0e54bead1984a4c7": "Esta ação não pode ser desfeita.",
+  "dfed99393c514126": "Esta sessão do ambiente expirou. Atualize a página ou pareie este dispositivo novamente.",
+  "e86e515f1ecc08b7": "Esta sessão do ambiente foi revogada. Pareie este dispositivo novamente para restaurar o acesso.",
   "fc2ffe5f298d89fa": "Esta sessão do ambiente não é mais válida (invalid_credential). Atualize a página ou feche e reabra o T3 Code.",
   "f35ed412353e4761": "O ambiente não respondeu à solicitação do PR.",
   "fbd8f6c6e68baa18": "O ambiente foi removido.",
@@ -12357,6 +12425,7 @@
   "2e6a07a7d9171845": ["As notificações exigem ", ["product"], " nesta build do app."],
   "ef321515d35aa916": "Instale uma build mais nova do app para ativar as notificações",
   "a4003c18149ab034": "As notificações de agentes não estão disponíveis nesta plataforma.",
+  "d54834c9ff78cc32": "Não foi possível desativar as atualizações de atividade dos agentes.",
   "5446e5374cd0f737": "Pesquisar licenças de código aberto",
   "4a80e125de9c47ab": "Limpar pesquisa de pacotes",
   "3b9f6d1b64931317": "Abre o site do projeto",
@@ -12489,6 +12558,8 @@
   "8fad9df87dfc16db": "Pesquisar modelos ou idiomas",
   "840f960ceb691cbb": "Fechar modelos de transcrição",
   "0a70d902051d79b2": "Limpar pesquisa de modelos",
+  "45ec8af7ad5160ba": "Não foi possível carregar os modelos de transcrição",
+  "7ee572efc5170f66": [["environment"], " não retornou a lista de modelos."],
   "e72fc91d7b66d8a9": "Nenhum modelo corresponde",
   "855412abbed9880e": "Nenhum modelo de transcrição",
   "bdd86981622f76e5": "Tente outro nome ou idioma.",
@@ -12578,6 +12649,9 @@
   "5e1c8b8b6c8dc95c": "microfone preferido",
   "344f18b7e0c9de55": "ordem dos microfones",
   "854d61dc6458ad00": "bluetooth",
+  "4caa6ffee1092bb4": "ler em voz alta",
+  "546215171deda60b": "texto para fala",
+  "2146c98fa97a90de": "provedor de voz",
   "dc845cca193227bc": "projetos fixados",
   "4152826c1131416d": "tradução",
   "ecda66e1e997fa4d": "inglês",
@@ -12999,7 +13073,7 @@
     "Abre uma visualização somente leitura da thread deste agente em ",
     ["label"]
   ],
-  "4c0433f2ec281a32": "Nenhum agente neste turno.",
+  "2a61b633ec5035a5": "Nenhum agente ainda",
   "9f8dd2a1ed8088ef": ["Reordenar ", ["title"]],
   "dc00611d101531f3": "Mover para cima e Mover para baixo reordenam dentro desta seção. As outras ações movem entre seções.",
   "667bf02685203ecc": "Fechar organização de threads",
@@ -13229,7 +13303,6 @@
     ]
   ],
   "ad759f5617a56aad": "A thread dele ainda não está disponível",
-  "2a61b633ec5035a5": "Nenhum agente ainda",
   "0ee67c40e79362f8": "Pasta de trabalho ausente",
   "2df76011417604dd": "Esta conversa continuará em uma pasta vazia. O histórico permanece aqui.",
   "9ed416604a3e6a5f": "O histórico da conversa é mantido. Os arquivos ficam na pasta atual.",

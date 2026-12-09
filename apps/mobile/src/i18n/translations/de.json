@@ -3817,6 +3817,7 @@
   "46537f0d9f731ba8": "Die Anmeldeseite konnte nicht geöffnet werden.",
   "26b95e1b582381ed": "Erlaube den Zugriff in deinem Browser. Danach öffnet er eine Seite, die vielleicht nicht lädt: Kopiere die Adresse dieser Seite und füge sie hier ein.",
   "08ace06c89b1257e": "Anmeldung abschließen",
+  "702686f194689cec": "Nicht mehr fragen",
   "da64789fe051c23a": "Datei",
   "59663bc2895bd020": "Thread nicht gefunden",
   "c7e754bdace59255": ["Er wurde vielleicht gelöscht oder ist nicht auf ", ["environment"], "."],
@@ -3900,7 +3901,7 @@
   "dbdf2bf688ab29ef": "Stoppen",
   "82da957e7e4f0b27": "Workflow konnte nicht gestoppt werden",
   "00dc6c25d399e444": "Agent konnte nicht gestoppt werden",
-  "db457aeeb32629cc": "Keine Agenten in dieser Runde.",
+  "20102b1884591f73": "Noch keine Agenten",
   "c0ba1ec68e4e3faf": "Befehl",
   "56a4f42d7088ad75": "Monitor",
   "51501c6c2d5a471e": "Hintergrundaufgabe",
@@ -7370,6 +7371,15 @@
   "bc1e9f13486ec3a5": [["host"], " wartet darauf, dass jemand dieses Gerät genehmigt"],
   "48914c27b7c236c1": [["host"], " verwendet eine ältere T3-Code-Version"],
   "1264a8595d7f54c0": "Die Uhr dieses Geräts geht falsch",
+  "4b3c32488aeb6888": ["Die Sitzung dieses Geräts auf ", ["host"], " ist abgelaufen"],
+  "4f999b756625e3c9": ["Der Zugriff dieses Geräts auf ", ["host"], " wurde widerrufen"],
+  "2c0262f6931c8c4d": ["T3 Code auf ", ["host"], " hat die Anmeldung dieses Geräts nicht erhalten"],
+  "96b19540d3b0d48b": "T3 Connect hat den Anmeldenachweis dieses Geräts abgelehnt",
+  "133b5b6c6db541b9": [
+    "T3 Code auf ",
+    ["host"],
+    " hat den Anmeldenachweis dieses Geräts abgelehnt"
+  ],
   "7f1fbbeca06af652": [["host"], " ist nicht mit deinem T3-Connect-Konto verknüpft"],
   "a74cb03733de05dd": "T3 Connect hat einen Fehler zurückgegeben",
   "9cb566bb725d2984": ["Der Tunnel von ", ["host"], " wird noch eingerichtet"],
@@ -7390,6 +7400,7 @@
   "c987a6d0235cc6c4": "Dieses Gerät kann T3 Connect nicht erreichen",
   "8f820ec6dbabefd2": ["Dieses Gerät kann den Tunnel von ", ["host"], " nicht erreichen"],
   "5ec39810fe974f5c": ["T3 Connect konnte den Tunnel von ", ["host"], " nicht erreichen"],
+  "99764ff16fb386f2": ["Dieses Gerät hat keine Berechtigung für den Zugriff auf ", ["host"]],
   "51ae508ed80acee6": ["T3 Code auf ", ["host"], " hat dieses Gerät nicht akzeptiert"],
   "0bdc021cb93821d7": ["T3 Code auf ", ["host"], " hat nicht geantwortet"],
   "bb54c41bcdcd711b": [
@@ -7425,6 +7436,45 @@
     ["host"],
     " und versuche es dann erneut."
   ],
+  "f121312ffb55e385": [
+    "Die Sitzung dieses Geräts auf ",
+    ["host"],
+    " ist abgelaufen. Versuche es erneut oder melde dich bei T3 Connect ab und wieder an."
+  ],
+  "296de0abdaad2844": [
+    "Die Sitzung dieses Geräts auf ",
+    ["host"],
+    " ist abgelaufen. Kopple es erneut mit einem neuen Kopplungslink von ",
+    ["host"],
+    "."
+  ],
+  "055014fc8f5555d6": [
+    "Der Zugriff dieses Geräts auf ",
+    ["host"],
+    " wurde widerrufen. Versuche es erneut oder genehmige dieses Gerät auf ",
+    ["host"],
+    " erneut."
+  ],
+  "f74bda2f439dc17e": [
+    "Der Zugriff dieses Geräts auf ",
+    ["host"],
+    " wurde widerrufen. Kopple es erneut mit einem neuen Kopplungslink von ",
+    ["host"],
+    "."
+  ],
+  "2e7dc4607c528a79": "Versuche es erneut. Wenn es weiterhin fehlschlägt, melde dich bei T3 Connect ab und wieder an.",
+  "16c7db717f07a9cc": [
+    "Prüfe, ob ein Reverse-Proxy vor ",
+    ["host"],
+    " den Authorization-Header entfernt, oder kopple dieses Gerät erneut mit einem neuen Kopplungslink von ",
+    ["host"],
+    "."
+  ],
+  "f6b8265f592c9ff9": [
+    "Versuche es erneut. Wenn es weiterhin fehlschlägt, prüfe eventuelle Proxys zwischen diesem Gerät und ",
+    ["host"],
+    " oder kopple dieses Gerät erneut."
+  ],
   "959db46811a67482": "Prüfe, ob dieses Gerät beim selben T3-Connect-Konto angemeldet ist wie der Host.",
   "08623649139481e8": [
     "Öffne auf ",
@@ -7453,6 +7503,23 @@
   "886730f4461ac81a": "Ein VPN, eine Firewall oder ein Werbeblocker auf diesem Gerät kann T3 Connect blockieren.",
   "78e71c35396e1200": "Ein VPN, eine Firewall oder ein DNS-Filter auf diesem Gerät kann den Tunnel blockieren.",
   "1a91e028fcc66d25": "Versuche ein anderes Netzwerk oder füge eine direkte Route hinzu, etwa eine Tailscale-Adresse.",
+  "cfce15ec99663778": [
+    "Die Anmeldung dieses Geräts bei ",
+    ["host"],
+    " gewährt nicht den erforderlichen Zugriff. Versuche es erneut oder melde dich bei T3 Connect ab und wieder an."
+  ],
+  "be9c037310085460": [
+    "Die Anmeldung dieses Geräts bei ",
+    ["host"],
+    " gewährt nicht den erforderlichen Zugriff. Kopple es erneut mit einem Kopplungslink von ",
+    ["host"],
+    ", der die benötigten Berechtigungen enthält."
+  ],
+  "a424fe10a4cfed9d": [
+    "T3 Code auf ",
+    ["host"],
+    " hat die Anmeldung dieses Geräts nicht akzeptiert. Versuche es erneut oder melde dich bei T3 Connect ab und wieder an."
+  ],
   "a13e24621d73dee1": [
     "Die Anmeldung dieses Geräts bei ",
     ["host"],
@@ -7484,6 +7551,9 @@
     ["expected"],
     "). Entferne diese Verbindung und füge sie erneut hinzu."
   ],
+  "57b997ea239b01eb": "Die Umgebung hat keine Zugangsdaten für diese Anfrage erhalten.",
+  "4e35f20768655e8d": "Die Umgebungssitzung ist abgelaufen.",
+  "3db2fe8775c0c11c": "Die Umgebungssitzung wurde widerrufen.",
   "6a7eefcdebd51956": "Die Zugangsdaten der Umgebung sind ungültig.",
   "0a923bdf389555ac": "Die Zugangsdaten der Umgebung gewähren nicht den erforderlichen Zugriff.",
   "b554ce38015db36b": "Die Umgebung hat die Authentifizierungsanfrage abgelehnt.",
@@ -8099,6 +8169,8 @@
   "bebcd316dae945d9": "Dadurch werden nur die Projekteinträge entfernt, nicht die Dateien auf der Festplatte.",
   "35dbd4fa0d95b57e": "Andere Einträge in diesem gruppierten Projekt sind nicht betroffen.",
   "0e54bead1984a4c7": "Diese Aktion kann nicht rückgängig gemacht werden.",
+  "dfed99393c514126": "Diese Umgebungssitzung ist abgelaufen. Lade die Seite neu oder kopple dieses Gerät erneut.",
+  "e86e515f1ecc08b7": "Diese Umgebungssitzung wurde widerrufen. Kopple dieses Gerät erneut, um den Zugriff wiederherzustellen.",
   "fc2ffe5f298d89fa": "Diese Umgebungssitzung ist nicht mehr gültig (invalid_credential). Lade die Seite neu oder beende T3 Code und öffne es erneut.",
   "f35ed412353e4761": "Die Umgebung hat nicht auf die PR-Anfrage geantwortet.",
   "fbd8f6c6e68baa18": "Die Umgebung wurde entfernt.",
@@ -12395,6 +12467,7 @@
   "2e6a07a7d9171845": ["Benachrichtigungen erfordern ", ["product"], " in diesem App-Build."],
   "ef321515d35aa916": "Installiere einen neueren App-Build, um Benachrichtigungen zu aktivieren",
   "a4003c18149ab034": "Agenten-Benachrichtigungen sind auf dieser Plattform nicht verfügbar.",
+  "d54834c9ff78cc32": "Updates zur Agentenaktivität konnten nicht deaktiviert werden.",
   "5446e5374cd0f737": "Open-Source-Lizenzen durchsuchen",
   "4a80e125de9c47ab": "Paketsuche leeren",
   "3b9f6d1b64931317": "Öffnet die Projekt-Website",
@@ -12531,6 +12604,8 @@
   "8fad9df87dfc16db": "Modelle oder Sprachen suchen",
   "840f960ceb691cbb": "Transkriptionsmodelle schließen",
   "0a70d902051d79b2": "Modellsuche leeren",
+  "45ec8af7ad5160ba": "Transkriptionsmodelle konnten nicht geladen werden",
+  "7ee572efc5170f66": [["environment"], " hat seine Modellliste nicht zurückgegeben."],
   "e72fc91d7b66d8a9": "Keine passenden Modelle",
   "855412abbed9880e": "Keine Transkriptionsmodelle",
   "bdd86981622f76e5": "Versuch einen anderen Namen oder eine andere Sprache.",
@@ -12620,6 +12695,9 @@
   "5e1c8b8b6c8dc95c": "bevorzugtes mikrofon",
   "344f18b7e0c9de55": "mikrofonreihenfolge",
   "854d61dc6458ad00": "bluetooth",
+  "4caa6ffee1092bb4": "vorlesen",
+  "546215171deda60b": "sprachausgabe",
+  "2146c98fa97a90de": "sprachanbieter",
   "dc845cca193227bc": "angeheftete projekte",
   "4152826c1131416d": "übersetzung",
   "ecda66e1e997fa4d": "englisch",
@@ -13041,7 +13119,7 @@
     "Öffnet eine schreibgeschützte Ansicht des Threads dieses Agenten auf ",
     ["label"]
   ],
-  "4c0433f2ec281a32": "Keine Agenten in dieser Runde.",
+  "2a61b633ec5035a5": "Noch keine Agenten",
   "9f8dd2a1ed8088ef": [["title"], " neu anordnen"],
   "dc00611d101531f3": "„Nach oben“ und „Nach unten“ ordnen innerhalb dieses Bereichs neu. Andere Aktionen verschieben zwischen Bereichen.",
   "667bf02685203ecc": "Threads anordnen schließen",
@@ -13279,7 +13357,6 @@
     ]
   ],
   "ad759f5617a56aad": "Sein Thread ist noch nicht verfügbar",
-  "2a61b633ec5035a5": "Noch keine Agenten",
   "0ee67c40e79362f8": "Arbeitsordner fehlt",
   "2df76011417604dd": "Dieser Thread wird in einem leeren Ordner fortgesetzt. Der Gesprächsverlauf bleibt erhalten.",
   "9ed416604a3e6a5f": "Der Gesprächsverlauf bleibt im Thread. Die Dateien bleiben in ihrem aktuellen Ordner.",
