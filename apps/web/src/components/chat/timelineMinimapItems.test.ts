@@ -1,12 +1,53 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import {
   formatComposerContextReference,
   toComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
 
-import { resolveTimelineMinimapPreview } from "./timelineMinimapItems";
+import type { TimelineEntry } from "../../session-logic";
+import { deriveMessagesTimelineRows } from "./MessagesTimeline.logic";
+import { deriveTimelineMinimapItems, resolveTimelineMinimapPreview } from "./timelineMinimapItems";
+
+describe("deriveTimelineMinimapItems", () => {
+  it("keeps the turn's last reply when a later run in it answers blank", () => {
+    const at = "2026-11-06T00:00:00Z";
+    const message = (
+      id: string,
+      role: "user" | "assistant",
+      run: string,
+      text: string,
+    ): TimelineEntry => ({
+      kind: "message",
+      id,
+      createdAt: at,
+      message: {
+        id: MessageId.make(id),
+        role,
+        runId: RunId.make(run),
+        text,
+        streaming: false,
+        createdAt: at,
+        updatedAt: at,
+      },
+    });
+    // A background or watch wake starts its run from a notification, not a user message.
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: [
+        message("user", "user", "run-1", "Watch CI and tell me"),
+        message("reply", "assistant", "run-1", "Watching CI now."),
+        message("wake-reply", "assistant", "run-2", " \n"),
+      ],
+      latestRun: null,
+      isWorking: false,
+      activeTurnStartedAt: null,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    expect(deriveTimelineMinimapItems(rows)[0]?.assistantText).toBe("Watching CI now.");
+  });
+});
 
 describe("resolveTimelineMinimapPreview", () => {
   it("previews a quote, a context chip and a file link in the user's message as their text", () => {
