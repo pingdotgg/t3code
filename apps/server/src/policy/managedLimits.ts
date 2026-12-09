@@ -77,13 +77,15 @@ export const allowsRemoteClients = (policy: PolicyDocument) =>
   allowsAuthPolicy(policy, "remote-reachable");
 
 /**
- * T3 Connect is a way for remote clients in, so a policy without `remote` turns it off too, as
- * does required proxy sign-in, which admits nobody the gateway did not sign in.
+ * What the managed limits alone say about T3 Connect. It is a way for remote clients in, so a
+ * policy without `remote` turns it off too.
  */
+export const limitsAllowConnect = (policy: PolicyDocument) =>
+  policy.document?.limits?.connect !== false && allowsRemoteClients(policy);
+
+/** Required proxy sign-in turns T3 Connect off as well: it admits nobody the gateway did not sign in. */
 export const allowsConnect = (policy: PolicyDocument) =>
-  policy.document?.limits?.connect !== false &&
-  allowsRemoteClients(policy) &&
-  !requiresProxySignIn(policy);
+  limitsAllowConnect(policy) && !requiresProxySignIn(policy);
 
 /** Whether only sessions issued through the identity gateway are accepted. */
 export const requiresProxySignIn = (policy: PolicyDocument) =>

@@ -576,11 +576,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("proxy sign-in", 
       const unused = yield* before.issuePairingCredential();
       const alice = yield* signIn(before, gateway, key, "alice");
 
+      // A device waiting to be let in over T3 Connect, which required sign-in turns off.
+      yield* before.issueConnectCredential({
+        proofKeyThumbprint: makeDpopKey().thumbprint,
+        requireApproval: false,
+      });
+
       // A `t3` command from a shell that names the required settings ends nothing. The
       // server that starts with them does.
       yield* runCommand(gateway, required);
       assert.lengthOf(yield* sessions.listActive(), 3);
-      assert.lengthOf(yield* pairingLinks.listActive(), 1);
+      assert.lengthOf(yield* pairingLinks.listActive(), 2);
 
       const auth = yield* restart(gateway, required);
       const live = (yield* sessions.listActive()).map((session) => session.sessionId);
