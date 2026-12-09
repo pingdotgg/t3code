@@ -496,3 +496,36 @@ it("keeps a workspace the user picked when the draft switches machine by hand", 
   await expect.element(screen.getByText(b)).toBeInTheDocument();
   expect(store.getDraftSession(draftId)?.envMode).toBe("local");
 });
+
+it("keeps a remote base the user picked when the draft switches machine by hand", async () => {
+  const { b, draftId, input, store } = fanoutSetup();
+  resources.refs = [
+    { name: "main", current: true, isDefault: true, worktreePath: null },
+    {
+      name: "origin/release/next",
+      isRemote: true,
+      current: false,
+      isDefault: false,
+      worktreePath: null,
+    },
+  ];
+  store.setDraftThreadContext(draftId, { envMode: "worktree", branch: "origin/release/next" });
+  await using screen = await render(
+    <Harness
+      input={{ ...input, automaticEnvironment: false, draftThread: store.getDraftSession(draftId) }}
+    />,
+  );
+  await screen.getByRole("button", { name: `Switch to ${b}` }).click();
+  await expect.element(screen.getByText(b)).toBeInTheDocument();
+  expect(store.getDraftSession(draftId)?.branch).toBe("origin/release/next");
+});
+
+it("keeps a remote base the user picked when the draft switches to Auto balance", async () => {
+  const { draftId, input, store } = fanoutSetup();
+  store.setDraftThreadContext(draftId, { envMode: "worktree", branch: "origin/release/next" });
+  await using screen = await render(
+    <Harness input={{ ...input, draftThread: store.getDraftSession(draftId) }} />,
+  );
+  await screen.getByRole("button", { name: "Auto balance" }).click();
+  expect(store.getDraftSession(draftId)?.branch).toBe("origin/release/next");
+});
