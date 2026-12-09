@@ -7,6 +7,7 @@ import {
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
+import { supportsIdleCompactionDriver } from "@t3tools/shared/claudeCompaction";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -37,11 +38,11 @@ export const make = Effect.gen(function* () {
       while (true) {
         const current = yield* settings.getSettings;
         const thread = yield* projections.getThread(threadId);
-        const claudeInstance = Object.hasOwn(current.providerInstances, thread.providerInstanceId)
-          ? current.providerInstances[thread.providerInstanceId]?.driver === "claudeAgent"
-          : thread.providerInstanceId === "claudeAgent";
+        const driver = Object.hasOwn(current.providerInstances, thread.providerInstanceId)
+          ? current.providerInstances[thread.providerInstanceId]?.driver
+          : thread.providerInstanceId;
         if (
-          !claudeInstance ||
+          !supportsIdleCompactionDriver(driver) ||
           resolveIdleCompaction(current, thread.providerInstanceId) !== "beforeCacheExpires" ||
           !resolveProjectProviderInstanceEnabled(
             current,

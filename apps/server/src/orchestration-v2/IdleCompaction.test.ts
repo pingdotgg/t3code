@@ -190,6 +190,68 @@ describe("idleCompactionWindow", () => {
     };
     expect(idleCompactionWindow(sideChat, NOW_MS)).toBeNull();
   });
+  describe("Antigravity", () => {
+    const agyInstanceId = ProviderInstanceId.make("antigravity");
+    const antigravity = (usedTokens: number, model = "gemini-3.7-flash-high") => {
+      const agyModelSelection = { instanceId: agyInstanceId, model };
+      const base = records();
+      base.thread = {
+        ...base.thread,
+        providerInstanceId: agyInstanceId,
+        modelSelection: agyModelSelection,
+      };
+      base.runs = [
+        {
+          ...base.runs[0]!,
+          providerInstanceId: agyInstanceId,
+          modelSelection: agyModelSelection,
+        },
+      ];
+      base.providerThreads = [
+        {
+          ...base.providerThreads[0]!,
+          driver: ProviderDriverKind.make("antigravity"),
+          providerInstanceId: agyInstanceId,
+          contextUsage: { usedTokens, maxTokens: 1_048_576 },
+        },
+      ];
+      base.providerTurns = [];
+      return base;
+    };
+
+    it("opens a 4m-5m window above 50K tokens and skips smaller or expired threads", () => {
+      expect(idleCompactionWindow(antigravity(49_999), NOW_MS)).toBeNull();
+      expect(idleCompactionWindow(antigravity(50_000), NOW_MS)).toEqual({
+        runId,
+        startMs: NOW_MS + 4 * MINUTE_MS,
+        endMs: NOW_MS + 5 * MINUTE_MS,
+      });
+      expect(idleCompactionWindow(antigravity(50_000), NOW_MS + 5 * MINUTE_MS)).toBeNull();
+    });
+
+    it.each(["neon", "gemini-pro-agent", "gemini-3.1-pro-low", "orchestrator"])(
+      "keeps %s threads warm for an hour",
+      (model) => {
+        expect(idleCompactionWindow(antigravity(50_000, model), NOW_MS)).toEqual({
+          runId,
+          startMs: NOW_MS + 59 * MINUTE_MS,
+          endMs: NOW_MS + 60 * MINUTE_MS,
+        });
+        expect(
+          idleCompactionWindow(antigravity(50_000, model), NOW_MS + 60 * MINUTE_MS),
+        ).toBeNull();
+      },
+    );
+
+    it.each(["gemini-3.8-flash-high", "flash-lite", "worker", "something-new"])(
+      "keeps %s threads at the 5 minute cache",
+      (model) => {
+        expect(idleCompactionWindow(antigravity(50_000, model), NOW_MS)?.endMs).toBe(
+          NOW_MS + 5 * MINUTE_MS,
+        );
+      },
+    );
+  });
 });
 
 describe("IdleCompactionService", () => {
@@ -406,6 +468,195 @@ describe("IdleCompactionService", () => {
         yield* TestClock.adjust(9 * MINUTE_MS);
       }).pipe(Effect.provide(dependencies));
       expect(dispatched).toEqual(["server:idle-compact:idle-thread:run-2"]);
+    }),
+  );
+
+  it.effect(
+    "compacts an Antigravity thread after 4 minutes of idle time when beforeCacheExpires is set",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const agyInstanceId = ProviderInstanceId.make("antigravity");
+        const agyModelSelection = { instanceId: agyInstanceId, model: "gemini-3.7-flash-high" };
+        const base = records();
+        const run = {
+          ...base.runs[0]!,
+          providerInstanceId: agyInstanceId,
+          modelSelection: agyModelSelection,
+        };
+        const data: OrchestrationV2ThreadProjection = {
+          ...base,
+          thread: {
+            ...base.thread,
+            providerInstanceId: agyInstanceId,
+            modelSelection: agyModelSelection,
+          },
+          runs: [run],
+          providerThreads: [
+            {
+              ...base.providerThreads[0]!,
+              driver: ProviderDriverKind.make("antigravity"),
+              providerInstanceId: agyInstanceId,
+              contextUsage: { usedTokens: 50_000, maxTokens: 1_048_576 },
+            },
+          ],
+          providerTurns: [],
+          attempts: [],
+          nodes: [],
+          subagents: [],
+          providerSessions: [],
+          plans: [],
+          checkpointScopes: [],
+          checkpoints: [],
+          contextHandoffs: [],
+          visibleTurnItems: [],
+          updatedAt: at(),
+        };
+        const dispatched: Array<string> = [];
+        const streamDone = yield* Deferred.make<void>();
+        const dependencies = Layer.mergeAll(
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            streamDomainEvents: Stream.make({
+              id: EventId.make("agy-completed"),
+              type: "run.updated" as const,
+              threadId,
+              runId: run.id,
+              occurredAt: at(),
+              payload: run,
+            }).pipe(Stream.ensuring(Deferred.succeed(streamDone, undefined))),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                dispatched.push(command.commandId);
+                return { sequence: 1, storedEvents: [] };
+              }),
+          }),
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getThread: () => Effect.succeed(data.thread),
+            getThreadRecords: () => Effect.succeed(data),
+          }),
+          Layer.mock(ServerSettings.ServerSettingsService)({
+            getSettings: Effect.succeed({
+              ...DEFAULT_SERVER_SETTINGS,
+              idleCompaction: "beforeCacheExpires",
+              providerInstances: {
+                [agyInstanceId]: {
+                  driver: ProviderDriverKind.make("antigravity"),
+                  enabled: true,
+                  config: {},
+                },
+              },
+            }),
+          }),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* IdleCompactionService.make;
+          yield* service.start();
+          yield* Deferred.await(streamDone);
+          yield* TestClock.adjust(4 * MINUTE_MS);
+        }).pipe(Effect.provide(dependencies));
+        expect(dispatched).toEqual(["server:idle-compact:idle-thread:run-1"]);
+      }),
+  );
+
+  it.effect("respects an Antigravity instance overriding idleCompaction to off", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const agyWork = ProviderInstanceId.make("antigravity_work");
+      const agyModelSelection = { instanceId: agyWork, model: "gemini-3.7-flash-high" };
+      const base = records();
+      const run = {
+        ...base.runs[0]!,
+        providerInstanceId: agyWork,
+        modelSelection: agyModelSelection,
+      };
+      const data: OrchestrationV2ThreadProjection = {
+        ...base,
+        thread: {
+          ...base.thread,
+          providerInstanceId: agyWork,
+          modelSelection: agyModelSelection,
+        },
+        runs: [run],
+        providerThreads: [
+          {
+            ...base.providerThreads[0]!,
+            driver: ProviderDriverKind.make("antigravity"),
+            providerInstanceId: agyWork,
+            contextUsage: { usedTokens: 120_000, maxTokens: 1_048_576 },
+          },
+        ],
+        providerTurns: [],
+        attempts: [],
+        nodes: [],
+        subagents: [],
+        providerSessions: [],
+        plans: [],
+        checkpointScopes: [],
+        checkpoints: [],
+        contextHandoffs: [],
+        visibleTurnItems: [],
+        updatedAt: at(),
+      };
+      let historyReads = 0;
+      const dispatched: Array<string> = [];
+      const done = yield* Deferred.make<void>();
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options);
+          const end = span.end.bind(span);
+          span.end = (...args) => {
+            end(...args);
+            if (span.name === "IdleCompactionService.compactWhenDue")
+              Deferred.doneUnsafe(done, Effect.void);
+          };
+          return span;
+        },
+      });
+      const dependencies = Layer.mergeAll(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          streamDomainEvents: Stream.make({
+            id: EventId.make("agy-off-completed"),
+            type: "run.updated" as const,
+            threadId,
+            runId: run.id,
+            occurredAt: at(),
+            payload: run,
+          }),
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatched.push(command.commandId);
+              return { sequence: 1, storedEvents: [] };
+            }),
+        }),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getThread: () => Effect.succeed(data.thread),
+          getThreadRecords: () =>
+            Effect.sync(() => {
+              historyReads++;
+              return data;
+            }),
+        }),
+        Layer.mock(ServerSettings.ServerSettingsService)({
+          getSettings: Effect.succeed({
+            ...DEFAULT_SERVER_SETTINGS,
+            idleCompaction: "beforeCacheExpires",
+            providerInstances: {
+              [agyWork]: {
+                driver: ProviderDriverKind.make("antigravity"),
+                enabled: true,
+                config: { idleCompaction: "off" },
+              },
+            },
+          }),
+        }),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* IdleCompactionService.make;
+        yield* service.start();
+        yield* Deferred.await(done);
+      }).pipe(Effect.provide(dependencies), Effect.withTracer(tracer));
+      expect(historyReads).toBe(0);
+      expect(dispatched).toEqual([]);
     }),
   );
 });

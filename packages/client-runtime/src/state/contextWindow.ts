@@ -10,16 +10,15 @@ import {
 } from "@t3tools/contracts";
 import {
   CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
-  COMPACTION_SUGGESTION_MIN_TOKENS,
+  idleCompactionFallbackTtlMs,
+  idleCompactionMinTokens,
   isClaudeResumeCompactionQuestion,
+  supportsIdleCompactionDriver,
 } from "@t3tools/shared/claudeCompaction";
 import * as DateTime from "effect/DateTime";
 
 import { resolvePendingHandoff } from "../handoff.ts";
 import type { ThreadStructure, ThreadStructureTurnItem } from "./models.ts";
-
-// Fallback TTL: Claude's 1h cache plus slack.
-const CLAUDE_RESUME_COMPACTION_FALLBACK_MS = 70 * 60_000;
 
 // A typed `/compact`, with or without instructions, is already the compaction. Queueing a
 // bare one ahead of it would run an uninstructed compaction first and charge for two.
@@ -279,11 +278,12 @@ export function shouldOfferResumeCompaction(input: {
   readonly usedTokens: number | null | undefined;
   readonly updatedAt: string | null | undefined;
   readonly promptCacheTtlMs?: number | undefined;
+  readonly model?: string | null | undefined;
   readonly now: string;
 }): boolean {
   if (
-    input.provider !== "claudeAgent" ||
-    (input.usedTokens ?? 0) < COMPACTION_SUGGESTION_MIN_TOKENS
+    !supportsIdleCompactionDriver(input.provider) ||
+    (input.usedTokens ?? 0) < idleCompactionMinTokens(input.provider)
   ) {
     return false;
   }
@@ -293,7 +293,8 @@ export function shouldOfferResumeCompaction(input: {
   return (
     Number.isFinite(updatedAt) &&
     Number.isFinite(now) &&
-    now - updatedAt >= (input.promptCacheTtlMs ?? CLAUDE_RESUME_COMPACTION_FALLBACK_MS)
+    now - updatedAt >=
+      (input.promptCacheTtlMs ?? idleCompactionFallbackTtlMs(input.provider, input.model))
   );
 }
 
@@ -380,6 +381,7 @@ export function compactBeforeSendTokens(input: {
       usedTokens: contextWindow.usedTokens,
       updatedAt: contextWindow.updatedAt,
       promptCacheTtlMs: liveUsage?.promptCacheTtlMs,
+      model: input.selection.model,
       now: input.now,
     })
     ? contextWindow.usedTokens

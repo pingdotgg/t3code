@@ -2958,6 +2958,10 @@ export default function ChatView(props: ChatViewProps) {
       usedTokens: activeContextWindow.usedTokens,
       updatedAt: activeContextWindow.updatedAt,
       promptCacheTtlMs: activeThreadLiveTokenUsage?.promptCacheTtlMs,
+      model:
+        activeThread?.modelSelection.instanceId === activeProviderInstanceId
+          ? activeThread?.modelSelection.model
+          : undefined,
       now: `${nowMinute}:00.000Z`,
     })
       ? activeContextWindow.usedTokens

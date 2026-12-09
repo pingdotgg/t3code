@@ -43,4 +43,58 @@ export function claudeResumeCompactionAge(questionAnswer: {
  * the stale-thread Compact chip and idle compaction. Matches Claude Code's
  * idleCompaction default of 200K.
  */
-export const COMPACTION_SUGGESTION_MIN_TOKENS = 200_000;
+const COMPACTION_SUGGESTION_MIN_TOKENS = 200_000;
+
+/**
+ * Antigravity / Gemini sessions see steep uncached input-token costs once their
+ * 5-minute prompt cache expires, so suggest/run idle compaction above 50K tokens.
+ */
+const ANTIGRAVITY_IDLE_COMPACTION_MIN_TOKENS = 50_000;
+
+/** Default Antigravity / Gemini prompt cache TTL (5 minutes): Flash, Lite, Worker and unknown models. */
+export const ANTIGRAVITY_PROMPT_CACHE_TTL_MS = 5 * 60_000;
+
+/** Prompt cache TTL (1 hour) of the larger Antigravity models: Neon, Pro and Orchestrator. */
+export const ANTIGRAVITY_LONG_PROMPT_CACHE_TTL_MS = 60 * 60_000;
+
+const ANTIGRAVITY_LONG_CACHE_MODEL_WORDS = new Set(["neon", "pro", "orchestrator"]);
+
+/**
+ * The prompt cache TTL for an Antigravity model slug such as `neon` or `gemini-3.1-pro-low`.
+ * Matches whole words, so `gemini-3.7-flash-high` and unknown slugs keep the 5-minute default.
+ */
+export function antigravityPromptCacheTtlMs(model: string | null | undefined): number {
+  const isLongCacheModel = (model ?? "")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/u)
+    .some((word) => ANTIGRAVITY_LONG_CACHE_MODEL_WORDS.has(word));
+  return isLongCacheModel ? ANTIGRAVITY_LONG_PROMPT_CACHE_TTL_MS : ANTIGRAVITY_PROMPT_CACHE_TTL_MS;
+}
+
+/**
+ * Lead time before Antigravity's 5-minute prompt cache expires so compaction
+ * runs around 4 minutes of idle time while cache is still warm.
+ */
+export const ANTIGRAVITY_IDLE_COMPACTION_LEAD_MS = 60_000;
+
+const IDLE_COMPACTION_SUPPORTED_DRIVERS = ["claudeAgent", "antigravity"] as const;
+export type IdleCompactionDriver = (typeof IDLE_COMPACTION_SUPPORTED_DRIVERS)[number];
+
+export function supportsIdleCompactionDriver(
+  driver: string | null | undefined,
+): driver is IdleCompactionDriver {
+  return driver === "claudeAgent" || driver === "antigravity";
+}
+
+export function idleCompactionMinTokens(driver: IdleCompactionDriver): number {
+  return driver === "antigravity"
+    ? ANTIGRAVITY_IDLE_COMPACTION_MIN_TOKENS
+    : COMPACTION_SUGGESTION_MIN_TOKENS;
+}
+
+export function idleCompactionFallbackTtlMs(
+  driver: IdleCompactionDriver,
+  model?: string | null | undefined,
+): number {
+  return driver === "antigravity" ? antigravityPromptCacheTtlMs(model) : 70 * 60_000;
+}

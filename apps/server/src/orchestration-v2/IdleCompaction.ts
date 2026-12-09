@@ -1,12 +1,13 @@
 import { isListedThreadLineage, type OrchestrationV2ThreadProjection } from "@t3tools/contracts";
-import { COMPACTION_SUGGESTION_MIN_TOKENS } from "@t3tools/shared/claudeCompaction";
+import {
+  ANTIGRAVITY_IDLE_COMPACTION_LEAD_MS,
+  antigravityPromptCacheTtlMs,
+  idleCompactionMinTokens,
+  supportsIdleCompactionDriver,
+} from "@t3tools/shared/claudeCompaction";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 
-// Claude Code's idleCompaction defaults to 200K and won't go below 100K. Below
-// that a cold re-read is cheap, so compacting mostly loses context for little
-// saving.
-const MIN_CONTEXT_TOKENS = COMPACTION_SUGGESTION_MIN_TOKENS;
 // Start this long before the cache expires: enough for the session to resume
 // and send the compaction while the cache is still warm.
 const LEAD_MS = 2 * 60_000;
@@ -87,9 +88,9 @@ export function idleCompactionWindow(
   const providerThread = providerThreads.find(
     (candidate) => candidate.id === thread.activeProviderThreadId,
   );
-  // The thread's current selection receives the /compact, so it must still be this Claude session.
+  // The thread's current selection receives the /compact, so it must still be this session.
   if (
-    providerThread?.driver !== "claudeAgent" ||
+    !supportsIdleCompactionDriver(providerThread?.driver) ||
     providerThread.id !== latestRun.providerThreadId ||
     providerThread.providerInstanceId !== thread.providerInstanceId ||
     latestRun.providerInstanceId !== thread.providerInstanceId
@@ -99,11 +100,22 @@ export function idleCompactionWindow(
     .filter((turn) => turn.providerThreadId === providerThread.id && turn.tokenUsage !== undefined)
     .map((turn) => turn.tokenUsage!)
     .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
-  if ((usages[0]?.usedTokens ?? 0) < MIN_CONTEXT_TOKENS) return null;
+  const usedTokens = usages[0]?.usedTokens ?? providerThread.contextUsage?.usedTokens ?? 0;
+  if (usedTokens < idleCompactionMinTokens(providerThread.driver)) return null;
   // A request served fully from cache creates no cache entry and reports no
-  // TTL, but it still refreshes the cache. Treat it as unknown and skip.
+  // TTL, but it still refreshes the cache. Treat it as unknown and skip unless
+  // Antigravity, whose cache window runs from turn completion (5m, or 1h for Neon, Pro and
+  // Orchestrator).
   const expiresAt = usages[0]?.promptCacheExpiresAt;
-  const endMs = expiresAt === undefined ? Number.NaN : Date.parse(expiresAt);
+  const endMs =
+    expiresAt !== undefined
+      ? Date.parse(expiresAt)
+      : providerThread.driver === "antigravity"
+        ? DateTime.toEpochMillis(latestRun.completedAt) +
+          antigravityPromptCacheTtlMs(latestRun.modelSelection.model)
+        : Number.NaN;
   if (!Number.isFinite(endMs) || nowMs >= endMs) return null;
-  return { runId: latestRun.id, startMs: endMs - LEAD_MS, endMs };
+  const leadMs =
+    providerThread.driver === "antigravity" ? ANTIGRAVITY_IDLE_COMPACTION_LEAD_MS : LEAD_MS;
+  return { runId: latestRun.id, startMs: endMs - leadMs, endMs };
 }
