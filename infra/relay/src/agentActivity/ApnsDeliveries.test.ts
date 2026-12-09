@@ -1,6 +1,6 @@
 import * as AgentActivityAlerts from "./agentActivityAlerts.ts";
 import * as AgentWidgetRefresh from "./AgentWidgetRefresh.ts";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts";
 import type {
   RelayAgentActivityAggregateState,
   RelayAgentActivityState,
@@ -1050,6 +1050,47 @@ describe("fast completion delivery", () => {
       ).toBe(true);
     }).pipe(Effect.provide(layerFor({ attempts: [], queuedJobs, currentTargets: [device] })));
   });
+  it.effect("records the aggregate delivered by a registration replay", () => {
+    const queuedJobs: SignedApnsDeliveryJob[] = [];
+    const markedDeliveries: Array<
+      Parameters<LiveActivities.LiveActivities["Service"]["markDelivery"]>[0]
+    > = [];
+    const previous = {
+      ...aggregate,
+      activeCount: 0,
+      activities: [{ ...aggregate.activities[0]!, phase: "completed" as const }],
+    };
+    const device = { ...target, last_aggregate_json: JSON.stringify(previous) };
+    return Effect.gen(function* () {
+      const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+      yield* deliveries.sendForTarget({
+        target: device,
+        aggregate,
+        state: null,
+        nowMs: 0,
+        replay: true,
+      });
+      expect(queuedJobs).toHaveLength(1);
+      yield* deliveries.processSignedJob(queuedJobs[0]!);
+      expect(markedDeliveries[0]?.aggregate?.activities).toEqual(aggregate.activities);
+    }).pipe(
+      Effect.provide(
+        layerFor({
+          attempts: [],
+          queuedJobs,
+          markedDeliveries,
+          currentTargets: [device],
+          config: signingConfig,
+          activityStates: [state],
+          execute: (request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(request, new Response(null, { status: 200 })),
+            ),
+        }),
+      ),
+    );
+  });
+
   it.effect("replays a newly visible completion without consuming another completion alert", () => {
     const queuedJobs: SignedApnsDeliveryJob[] = [];
     const requests: HttpClientRequest.HttpClientRequest[] = [];

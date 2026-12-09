@@ -262,7 +262,11 @@ describe("MobileRegistrations", () => {
                 Layer.succeed(LiveActivities.LiveActivities, makeLiveActivities()),
                 Layer.succeed(
                   AgentActivityPublisher.AgentActivityPublisher,
-                  makeAgentActivityPublisher(),
+                  AgentActivityPublisher.AgentActivityPublisher.of({
+                    publish: () => Effect.die("unexpected publish"),
+                    replayForLiveActivityRegistration: () => Effect.succeed(null),
+                    endIdleLiveActivities: Effect.void,
+                  }),
                 ),
               ),
             ),

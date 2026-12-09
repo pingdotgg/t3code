@@ -259,7 +259,10 @@ const makeTestRelay = Effect.fnUntraced(function* (
       threadId === undefined
         ? Effect.sync(() => {
             catchUp.activitySnapshotReads += 1;
-            return { threads: options.catchUpThreads ?? (options.backfillThread ? [options.backfillThread] : []) };
+            return {
+              threads:
+                options.catchUpThreads ?? (options.backfillThread ? [options.backfillThread] : []),
+            };
           })
         : Effect.sync(() => shellReads.push(threadId)).pipe(
             Effect.andThen(options.readShell?.(threadId) ?? Ref.get(currentShell)),
@@ -964,7 +967,6 @@ describe("AgentAwarenessRelay", () => {
       assert.equal(publications.at(-1)?.replay, false);
     }),
   );
-
 
   it.effect("pauses all publishing for the relay's retry-after, then publishes once", () =>
     Effect.gen(function* () {

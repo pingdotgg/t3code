@@ -91,46 +91,56 @@ describe("AgentActivityRows", () => {
           expect(yield* rows.upsert(terminal)).toBe(true);
           yield* rows.acknowledgeDelivery(terminal);
           expect(yield* rows.upsert(terminal)).toBe(false);
-          yield* db.insert(relayEnvironmentLinks).values({
-            userId: "user",
-            environmentId: "env",
-            environmentPublicKey: "key",
-            environmentLabel: "Laptop",
-            endpointHttpBaseUrl: "https://test",
-            endpointWsBaseUrl: "wss://test",
-            endpointProviderKind: "custom",
-            createdAt: state.updatedAt,
-            updatedAt: state.updatedAt,
-          });
-          yield* db.insert(relayEnvironmentLinks).values({
-            userId: "other-user",
-            environmentId: "env",
-            environmentPublicKey: "key",
-            endpointHttpBaseUrl: "https://test",
-            endpointWsBaseUrl: "wss://test",
-            endpointProviderKind: "direct",
-            createdAt: state.updatedAt,
-            updatedAt: state.updatedAt,
-          });
+          yield* Effect.promise(() =>
+            db.insert(relayEnvironmentLinks).values({
+              userId: "user",
+              environmentId: "env",
+              environmentPublicKey: "key",
+              environmentLabel: "Laptop",
+              endpointHttpBaseUrl: "https://test",
+              endpointWsBaseUrl: "wss://test",
+              endpointProviderKind: "custom",
+              createdAt: state.updatedAt,
+              updatedAt: state.updatedAt,
+            }),
+          );
+          yield* Effect.promise(() =>
+            db.insert(relayEnvironmentLinks).values({
+              userId: "other-user",
+              environmentId: "env",
+              environmentPublicKey: "key",
+              endpointHttpBaseUrl: "https://test",
+              endpointWsBaseUrl: "wss://test",
+              endpointProviderKind: "direct",
+              createdAt: state.updatedAt,
+              updatedAt: state.updatedAt,
+            }),
+          );
           yield* rows.prune;
-          expect(yield* db.select().from(relayAgentActivityRows)).toHaveLength(1);
-          yield* db
-            .update(relayEnvironmentLinks)
-            .set({ revokedAt: "2026-01-01T00:00:00Z" })
-            .where(eq(relayEnvironmentLinks.userId, "user"));
+          expect(
+            yield* Effect.promise(() => db.select().from(relayAgentActivityRows)),
+          ).toHaveLength(1);
+          yield* Effect.promise(() =>
+            db
+              .update(relayEnvironmentLinks)
+              .set({ revokedAt: "2026-01-01T00:00:00Z" })
+              .where(eq(relayEnvironmentLinks.userId, "user")),
+          );
           yield* rows.prune;
-          expect(yield* db.select().from(relayAgentActivityRows)).toHaveLength(1);
-          yield* db
-            .update(relayEnvironmentLinks)
-            .set({ revokedAt: "2026-01-01T00:00:00Z" })
-            .where(eq(relayEnvironmentLinks.userId, "other-user"));
+          expect(
+            yield* Effect.promise(() => db.select().from(relayAgentActivityRows)),
+          ).toHaveLength(1);
+          yield* Effect.promise(() =>
+            db
+              .update(relayEnvironmentLinks)
+              .set({ revokedAt: "2026-01-01T00:00:00Z" })
+              .where(eq(relayEnvironmentLinks.userId, "other-user")),
+          );
           yield* rows.prune;
-          expect(yield* db.select().from(relayAgentActivityRows)).toHaveLength(0);
-        }).pipe(
-          Effect.provide(
-            AgentActivityRows.layer.pipe(Layer.provide(layer)),
-          ),
-        );
+          expect(
+            yield* Effect.promise(() => db.select().from(relayAgentActivityRows)),
+          ).toHaveLength(0);
+        }).pipe(Effect.provide(AgentActivityRows.layer.pipe(Layer.provide(layer))));
       }),
   );
 });

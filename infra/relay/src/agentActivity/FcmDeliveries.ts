@@ -231,7 +231,14 @@ const make = Effect.gen(function* () {
       const previousAggregate = target.last_aggregate_json
         ? Option.getOrNull(decodePreviousActivity(target.last_aggregate_json))
         : target.last_live_activity_delivery_at && aggregate
-          ? { activities: [] }
+          ? {
+              ...aggregate,
+              activeCount: 0,
+              workingCount: 0,
+              attentionCount: 0,
+              totalCount: 0,
+              activities: [],
+            }
           : null;
       let alert: ReturnType<typeof androidAlertForState | typeof androidAlertForAggregate> = null;
       // Deletions update the card but must not consume another thread's pending completion alert.

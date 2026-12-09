@@ -335,25 +335,24 @@ describe("AgentActivityPublisher", () => {
               Layer.mergeAll(
                 Layer.succeed(AgentActivityRows.AgentActivityRows, makeAgentActivityRows()),
                 Layer.succeed(
-                  EnvironmentLinks.EnvironmentLinks,
-                  makeEnvironmentLinks({
-                    listDeliveryUsersForEnvironment: ({ includeDisabled }) =>
+                  LiveActivities.LiveActivities,
+                  makeLiveActivities({
+                    listDeliveryTargetsForEnvironment: ({ includeDisabled }) =>
                       Effect.succeed(
-                        includeDisabled
+                        includeDisabled || enabled
                           ? [
                               {
-                                userId: android.user_id,
-                                notificationsEnabled: enabled,
-                                liveActivitiesEnabled: enabled,
+                                deliveryUser: {
+                                  userId: android.user_id,
+                                  notificationsEnabled: enabled,
+                                  liveActivitiesEnabled: enabled,
+                                },
+                                targets: [android],
                               },
                             ]
                           : [],
                       ),
                   }),
-                ),
-                Layer.succeed(
-                  LiveActivities.LiveActivities,
-                  makeLiveActivities({ listTargets: () => Effect.succeed([android]) }),
                 ),
                 Layer.succeed(ApnsDeliveries.ApnsDeliveries, makeApnsDeliveries()),
                 Layer.succeed(FcmDeliveries.FcmDeliveries, {
@@ -836,5 +835,4 @@ describe("makeAggregateState", () => {
       "completed",
     ]);
   });
-
 });

@@ -1406,7 +1406,16 @@ export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
     if (activities.length === 0 && aggregate && aggregate.activeCount > 0) {
       const primed = yield* Effect.try({
         try: () =>
-          startAgentLiveActivity(widgetPropsFromAggregate(aggregate), liveActivityStaleDate()),
+          startAgentLiveActivity(
+            {
+              ...widgetPropsFromAggregate(aggregate),
+              text: agentActivityText(
+                Math.max(aggregate.activeCount, aggregate.activities.length),
+                m,
+              ),
+            },
+            liveActivityStaleDate(),
+          ),
         catch: (cause) =>
           new AgentAwarenessOperationError({ operation: "prime-live-activity", cause }),
       }).pipe(

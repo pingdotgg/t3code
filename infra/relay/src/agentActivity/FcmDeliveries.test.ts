@@ -304,26 +304,27 @@ describe("Android delivery routing", () => {
     }).pipe(Effect.provide(h.layer));
   });
 
-  it.effect.each(["completed", "waiting_for_approval"] as const)(
-    "deleting one thread preserves another thread's %s alert",
-    (phase) => {
-      const h = harness();
-      h.current.otherStates = [secondState];
-      return Effect.gen(function* () {
-        const delivery = yield* FcmDeliveries.FcmDeliveries;
-        yield* delivery.process(h.job);
-        h.current.otherStates = [];
-        h.current.state = { ...state, phase: "completed" };
-        yield* delivery.enqueue({ target, state: replay ? secondState : null, replay });
-        yield* delivery.process(h.queued[0]);
-        expect(h.sent.at(-1)?.alert).toBe(false);
-        yield* delivery.process({ ...h.job, state: h.current.state });
-        expect(h.sent.filter((message) => message.alert)).toHaveLength(1);
-        yield* delivery.process({ ...h.job, state: h.current.state });
-        expect(h.sent.filter((message) => message.alert)).toHaveLength(1);
-      }).pipe(Effect.provide(h.layer));
-    },
-  );
+  it.effect.each([
+    ["completed", false],
+    ["waiting_for_approval", false],
+    ["completed", true],
+  ] as const)("removing a thread preserves another thread's alert: %s", ([phase, replay]) => {
+    const h = harness();
+    h.current.otherStates = [secondState];
+    return Effect.gen(function* () {
+      const delivery = yield* FcmDeliveries.FcmDeliveries;
+      yield* delivery.process(h.job);
+      h.current.otherStates = [];
+      h.current.state = { ...state, phase };
+      yield* delivery.enqueue({ target, state: replay ? secondState : null, replay });
+      yield* delivery.process(h.queued[0]);
+      expect(h.sent.at(-1)?.alert).toBe(false);
+      yield* delivery.process({ ...h.job, state: h.current.state });
+      expect(h.sent.filter((message) => message.alert)).toHaveLength(1);
+      yield* delivery.process({ ...h.job, state: h.current.state });
+      expect(h.sent.filter((message) => message.alert)).toHaveLength(1);
+    }).pipe(Effect.provide(h.layer));
+  });
 
   it.effect.each([false, true])(
     "registration replay only acknowledges work present when queued: completion=%s",

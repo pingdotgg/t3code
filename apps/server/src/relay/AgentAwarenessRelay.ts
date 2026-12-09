@@ -1044,8 +1044,8 @@ export const make = Effect.gen(function* () {
       now: nowMs,
       projects: projectSnapshot.projects,
       threads: [
-        ...candidates.filter(subagentAwaitsUser),
-        ...candidates.filter((thread) => !subagentAwaitsUser(thread)),
+        ...candidates.filter((thread) => subagentUserWait(thread) !== null),
+        ...candidates.filter((thread) => subagentUserWait(thread) === null),
       ],
     });
     if (activeThreadIds.length === 0) {

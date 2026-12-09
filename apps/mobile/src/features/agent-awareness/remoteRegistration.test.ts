@@ -5,7 +5,6 @@ import * as NodeCrypto from "node:crypto";
 import { beforeEach, vi } from "vite-plus/test";
 import { describe, expect, it } from "@effect/vitest";
 import Constants from "expo-constants";
-import * as Cause from "effect/Cause";
 import type { LiveActivity } from "expo-widgets";
 import * as DateTime from "effect/DateTime";
 import * as TestClock from "effect/testing/TestClock";
@@ -15,7 +14,7 @@ import * as Deferred from "effect/Deferred";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import { Cookies, FetchHttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { FetchHttpClient } from "effect/http";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
@@ -57,6 +56,7 @@ import {
   refreshActiveLiveActivityRemoteRegistration,
   refreshAgentAwarenessRegistration,
   registerLiveActivityPushToken,
+  releaseAgentAwarenessRelayTokenProvider,
   setAgentAwarenessRelayTokenProvider,
   type AgentAwarenessRegistrationError,
   type AgentAwarenessRegistrationServices,
@@ -374,6 +374,9 @@ function snapshotRelayLayer(
       unlinkT3Chat: () => Effect.die("unused"),
       listEnvironments: () => Effect.die("unused"),
       listDevices: () => Effect.die("unused"),
+      listHostRequests: () => Effect.die("unused"),
+      approveHostRequest: () => Effect.die("unused"),
+      rejectHostRequest: () => Effect.die("unused"),
       createEnvironmentLinkChallenge: () => Effect.die("unused"),
       linkEnvironment: () => Effect.die("unused"),
       unlinkEnvironment: () => Effect.die("unused"),
@@ -2087,6 +2090,7 @@ describe("makeRelayDeviceRegistrationRequest", () => {
               workingCount: 4,
               attentionCount: 2,
               totalCount: 7,
+              text: expect.objectContaining({ approval: expect.any(String) }),
             }),
             expect.any(Date),
           );

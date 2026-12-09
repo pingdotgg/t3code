@@ -7,7 +7,7 @@ import { isListedThreadLineage, type EnvironmentId, type ThreadId } from "@t3too
 import type { RelayAgentActivitySnapshotResponse } from "@t3tools/contracts/relay";
 import {
   projectThreadAwarenessV2,
-  subagentAwaitsUser,
+  subagentUserWait,
   type SubagentRequestAwareness,
 } from "@t3tools/shared/agentAwareness";
 import * as DateTime from "effect/DateTime";
@@ -51,7 +51,7 @@ export function createLiveWidgetActivitiesAtom(input: {
       const threads = new Map(snapshot.threads.map((thread) => [thread.id, thread]));
       const childRequests = new Map<ThreadId, SubagentRequestAwareness>();
       for (const child of snapshot.threads) {
-        if (child.archivedAt !== null || !subagentAwaitsUser(child)) continue;
+        if (child.archivedAt !== null || subagentUserWait(child) === null) continue;
         const request = child.pendingRuntimeRequest;
         if (!request) continue;
         const seen = new Set<ThreadId>([child.id]);

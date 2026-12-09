@@ -262,7 +262,8 @@ export function AgentActivity(
     props.isStale && !props.isExpired ? `Last observed: ${countLabel}` : countLabel;
   const attentionSuffix =
     !props.isExpired && !isSystemStale && attentionCount !== null && attentionCount > 0
-      ? `${attentionCount} need${attentionCount === 1 ? "s" : ""} attention`
+      ? (text?.needAttention[String(attentionCount)] ??
+        `${attentionCount} need${attentionCount === 1 ? "s" : ""} attention`)
       : "";
   const currentLabel = allDone
     ? doneLabel

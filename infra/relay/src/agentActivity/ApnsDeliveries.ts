@@ -769,30 +769,27 @@ const make = Effect.gen(function* () {
       );
     if (result.ok) {
       let acknowledgedAggregate = aggregate;
-      if (input.replayState !== undefined && aggregate !== null) {
+      const replayState = input.replayState;
+      if (replayState != null && aggregate !== null) {
         const previous = parseAggregate(currentTarget.last_aggregate_json);
-        const replayState = input.replayState;
-        // Quiet replay acknowledges only its thread, leaving other transitions eligible to alert.
-        acknowledgedAggregate =
-          replayState === null
-            ? (previous ?? aggregate)
-            : {
-                ...(previous ?? aggregate),
-                activities: [
-                  ...(previous?.activities ?? []).filter(
-                    (row) =>
-                      row.environmentId !== replayState.environmentId ||
-                      row.threadId !== replayState.threadId,
-                  ),
-                  ...aggregate.activities.filter(
-                    (row) =>
-                      row.environmentId === replayState.environmentId &&
-                      row.threadId === replayState.threadId &&
-                      row.phase === replayState.phase &&
-                      row.updatedAt === replayState.updatedAt,
-                  ),
-                ],
-              };
+        // A thread replay only acknowledges its own activity.
+        acknowledgedAggregate = {
+          ...(previous ?? aggregate),
+          activities: [
+            ...(previous?.activities ?? []).filter(
+              (row) =>
+                row.environmentId !== replayState.environmentId ||
+                row.threadId !== replayState.threadId,
+            ),
+            ...aggregate.activities.filter(
+              (row) =>
+                row.environmentId === replayState.environmentId &&
+                row.threadId === replayState.threadId &&
+                row.phase === replayState.phase &&
+                row.updatedAt === replayState.updatedAt,
+            ),
+          ],
+        };
       }
       yield* liveActivities.markDelivery({
         userId: input.target.user_id,

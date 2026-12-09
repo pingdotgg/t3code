@@ -103,7 +103,7 @@ const make = Effect.gen(function* () {
             nowMs: input.nowMs,
           })
         : null;
-    const deliveriesByTarget = yield* Effect.forEach(
+    return yield* Effect.forEach(
       targets,
       Effect.fnUntraced(function* (target) {
         if (target.platform === "android") {

@@ -27,7 +27,7 @@ export function agentActivityText(
   resolve: MessageResolver = m,
 ): AgentActivityText {
   return {
-    workingFormat: resolve(msg("{count} working", { count: "{count}" })),
+    workingFormat: resolve(msg`${{ count: "{count}" }} working`),
     working: {
       "0": resolve(msg`${{ count: 0 }} working`),
       ...countTable(maxCount, (count) => resolve(msg`${{ count }} working`)),

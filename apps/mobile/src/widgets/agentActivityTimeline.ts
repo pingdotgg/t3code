@@ -14,7 +14,7 @@ export function agentActivityTimeline(props: AgentActivityProps, now: number) {
     ...props,
     activeCount: -1,
     isExpired: true,
-    subtitle: props.text?.openToRefresh ?? m(msg("Open {product} to refresh", { product: "T3" })),
+    subtitle: props.text?.openToRefresh ?? m(msg`Open ${{ product: "T3" }} to refresh`),
     activities: props.activities.map((row) =>
       row.phase === "completed" || row.phase === "failed"
         ? row

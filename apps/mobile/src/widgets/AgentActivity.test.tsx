@@ -1,4 +1,4 @@
-import { isValidElement } from "react";
+import { Children, isValidElement, type ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
 import { agentActivityText } from "./agentActivityWidgetTimeline";
@@ -91,3 +91,32 @@ it.each(
     }
   },
 );
+
+it("uses the localized attention count on the home-screen widget", () => {
+  const activity: AgentActivityProps = {
+    text: { ...agentActivityText(2), needAttention: { "2": "2 demandes à traiter" } },
+    title: "T3 Code",
+    subtitle: "",
+    activeCount: 2,
+    attentionCount: 2,
+    workingCount: 0,
+    totalCount: 2,
+    updatedAt: "2026-10-28T10:00:00Z",
+    activities: [],
+  };
+  function text(node: ReactNode): string {
+    return Children.toArray(node)
+      .map((child) =>
+        isValidElement<{ children?: ReactNode }>(child)
+          ? text(child.props.children)
+          : String(child),
+      )
+      .join(" ");
+  }
+  const views = AgentActivity(activity, { colorScheme: "dark" });
+  expect(
+    Object.values(views)
+      .map((view) => text(view))
+      .join(" "),
+  ).toContain("2 demandes à traiter");
+});
