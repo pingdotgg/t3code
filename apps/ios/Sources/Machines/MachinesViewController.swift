@@ -201,6 +201,10 @@ final class MachinesViewController: ThreadListViewController {
             complete(self?.filters() ?? [])
         }])
         navigationItem.rightBarButtonItems = [composeButton, filterButton]
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (page: MachinesViewController, _) in
+            page.displayedScope = nil
+            page.updateFilterTitle()
+        }
     }
 
     private func updateFilterTitle() {

@@ -217,6 +217,8 @@ final class SidebarViewController: ThreadListViewController {
         tableView.tableHeaderView = searchHeader
         updateButtons()
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (controller: SidebarViewController, _) in
+            controller.displayedScope = nil
+            controller.updateTitle()
             let selection = controller.selectedRows(in: controller.source)
             controller.tableView.reloadData()
             controller.restoreSelection(selection, in: controller.source)

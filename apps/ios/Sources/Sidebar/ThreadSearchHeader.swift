@@ -7,6 +7,7 @@ final class ThreadSearchHeader: UIView, UITextFieldDelegate {
     private let cache: WorkspaceCache
     private var lookup: Task<Void, Never>?
     private var trailing: NSLayoutConstraint!
+    private var fieldHeight: NSLayoutConstraint!
 
     init(id: String, placeholder: String, cache: WorkspaceCache = .shared) {
         self.cache = cache
@@ -21,6 +22,7 @@ final class ThreadSearchHeader: UIView, UITextFieldDelegate {
         history.accessibilityIdentifier = id + ".history"
         history.accessibilityLabel = String(localized: "Recent searches")
         history.setImage(UIImage(systemName: "clock"), for: .normal)
+        history.setPreferredSymbolConfiguration(.init(pointSize: 21), forImageIn: .normal)
         history.tintColor = .secondaryLabel
         history.showsMenuAsPrimaryAction = true
         history.isHidden = true
@@ -34,21 +36,34 @@ final class ThreadSearchHeader: UIView, UITextFieldDelegate {
             addSubview(view)
             view.translatesAutoresizingMaskIntoConstraints = false
             view.centerYAnchor.constraint(equalTo: centerYAnchor).isActive = true
-            view.heightAnchor.constraint(equalToConstant: 44).isActive = true
         }
+        fieldHeight = field.heightAnchor.constraint(equalToConstant: 44)
         trailing = field.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -16)
         NSLayoutConstraint.activate([
-            field.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 16), trailing,
+            field.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 16), trailing, fieldHeight,
             history.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -8),
+            history.heightAnchor.constraint(equalToConstant: 44),
             history.widthAnchor.constraint(equalToConstant: 44)
         ])
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (header: ThreadSearchHeader, _) in
+            header.sizeField()
+        }
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        if window != nil { sizeField() }
         updateHistory()
+    }
+
+    private func sizeField() {
+        let height = max(44, ceil(UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).lineHeight) + 16)
+        guard fieldHeight.constant != height else { return }
+        fieldHeight.constant = height
+        frame.size.height = height + 16
+        if let table = superview as? UITableView, table.tableHeaderView === self { table.tableHeaderView = self }
     }
 
     private func updateHistory() {

@@ -17,8 +17,9 @@ import UIKit
         let button = UIButton(type: .system)
         var config = UIButton.Configuration.plain()
         config.attributedTitle = AttributedString(title(size: 21))
+        let font = UIFontMetrics(forTextStyle: .caption1).scaledFont(for: .systemFont(ofSize: 12), maximumPointSize: 15)
         config.attributedSubtitle = AttributedString(scope, attributes: AttributeContainer()
-            .font(UIFont.preferredFont(forTextStyle: .caption1)).foregroundColor(UIColor.secondaryLabel))
+            .font(font).foregroundColor(UIColor.secondaryLabel))
         config.titleAlignment = .leading
         config.subtitleLineBreakMode = .byTruncatingMiddle
         config.image = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
@@ -28,6 +29,8 @@ import UIKit
         config.contentInsets = .init(top: 1, leading: 5, bottom: 1, trailing: 2)
         button.configuration = config
         button.accessibilityLabel = "T3 Code, " + scope
+        button.largeContentTitle = scope
+        button.showsLargeContentViewer = true
         button.accessibilityIdentifier = "sidebar.workspace"
         button.showsMenuAsPrimaryAction = true
         button.menu = UIMenu(children: [UIDeferredMenuElement.uncached { complete in

@@ -127,6 +127,7 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
         sizeFilterBar()
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (page: ReviewViewController, _) in
             page.sizeFilterBar()
+            page.placeSearchBar()
             page.tableView.reloadData()
         }
         restoreViews()
@@ -154,12 +155,23 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
         search.searchBar.autocorrectionType = .no
         navigationItem.searchController = search
         navigationItem.hidesSearchBarWhenScrolling = false
+        placeSearchBar()
         definesPresentationContext = true
         more.frame.size.height = 52
         more.addAction(UIAction { [weak self] _ in self?.reload(appending: true) }, for: .touchUpInside)
         refreshControl = UIRefreshControl()
         refreshControl?.addAction(UIAction { [weak self] _ in self?.reload(refresh: true) }, for: .valueChanged)
         reload()
+    }
+
+    private func placeSearchBar() {
+        // At large sizes the text of the next review shows through the floating field.
+        let stacked = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        navigationItem.preferredSearchBarPlacement = stacked ? .stacked : .automatic
+        if #available(iOS 26, *) {
+            navigationItem.searchBarPlacementAllowsToolbarIntegration = !stacked
+            tableView.topEdgeEffect.style = stacked ? .hard : .automatic
+        }
     }
 
     private func sizeFilterBar() {
