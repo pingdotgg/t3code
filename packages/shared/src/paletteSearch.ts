@@ -1080,6 +1080,33 @@ function shortestSpan(places: ReadonlyArray<ReadonlyArray<number>>): {
 }
 
 /**
+ * The text of a message search snippet that find opens on: the whole query
+ * when the snippet holds it as typed ("vp run dev"), else its longest word,
+ * as the most telling ("sidebar" in "fix sidebar"), and a whole word first,
+ * as search ranked it ("Café", not "Cafe" in "Cafeteria" or "decafe").
+ */
+export function messageFindRange(snippet: string, query: string): SearchRange | null {
+  if (messageSearchTokens(query).exact) {
+    const range = findSearchTokenRanges(snippet, query)[0];
+    if (range) return range;
+  }
+  const together = findMessagePhrase(snippet, query);
+  if (together) return together;
+  const ranges = findSearchTokenRanges(snippet, messageFindWord(query));
+  return ranges.find((range) => isMessageWordAt(snippet, range)) ?? ranges[0] ?? null;
+}
+
+/** The word find searches when a snippet does not show the query. */
+export function messageFindWord(query: string): string {
+  return (
+    messageSearchTokens(query).long.reduce(
+      (longest, token) => (token.length > longest.length ? token : longest),
+      "",
+    ) || query
+  );
+}
+
+/**
  * Ranges of `text` that contain a long message search token, for message
  * snippets, ignoring case and accents. Shorter tokens would light up half the
  * snippet, and a short long token only counts where it starts a word.

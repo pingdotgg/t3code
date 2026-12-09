@@ -30,11 +30,13 @@ import {
   foldSearchQuery,
   rankMessageMatches,
   rankSearchItems,
+  messageFindRange,
   messageMatcher,
   scoreThreadSearch,
   type ThreadSearchSubject,
 } from "@t3tools/shared/paletteSearch";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
+import { findThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 import {
   unaccentedMessageSearchText,
   indexedMessageCondition,
@@ -304,12 +306,8 @@ function sliceWithoutMarks(text: string, start: number, end: number): string {
   return shown + context.slice(cursor, last);
 }
 
-/**
- * Up to 240 characters starting a few words before the match at `matchStart`,
- * whitespace collapsed, with ellipses where the text was cut. The client finds
- * the highlights again in the result.
- */
-export function buildSearchSnippet(text: string, matchStart: number): string {
+/** Where in `text` the snippet for the match at `matchStart` starts. */
+function searchSnippetStart(text: string, matchStart: number): number {
   let start = Math.max(0, matchStart - SNIPPET_LEAD);
   const wordStart = text.slice(start, matchStart).search(/\s/);
   if (start > 0 && wordStart !== -1) start += wordStart + 1;
@@ -339,6 +337,16 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
       }
     }
   }
+  return start;
+}
+
+/**
+ * Up to 240 characters starting a few words before the match at `matchStart`,
+ * whitespace collapsed, with ellipses where the text was cut. The client finds
+ * the highlights again in the result.
+ */
+export function buildSearchSnippet(text: string, matchStart: number): string {
+  const start = searchSnippetStart(text, matchStart);
   // Collapsing whitespace shortens the text, so read more of it.
   let rawEnd = Math.min(text.length, start + SNIPPET_LENGTH * 2);
   if (rawEnd < text.length) {
@@ -359,6 +367,21 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
   }
   const cut = end < shown.length || rawEnd < text.length;
   return `${start > 0 ? "…" : ""}${shown.slice(0, end)}${cut ? "…" : ""}`;
+}
+
+/** Hits of the text find opens on in `snippet` that the snippet cut off before it. */
+function occurrencesBeforeSnippet(
+  text: string,
+  snippetStart: number,
+  snippet: string,
+  query: string,
+): number {
+  const range = messageFindRange(snippet, query);
+  if (range === null || snippetStart === 0) return 0;
+  return findThreadSearchOccurrences(
+    text.slice(0, snippetStart),
+    snippet.slice(range.start, range.end),
+  ).length;
 }
 
 // Filter hidden subagents and side chats before the hit limit; JS checks word starts and ranking.
@@ -783,16 +806,26 @@ export const make = Effect.gen(function* () {
       { picks: input.picks ?? true },
     );
     return {
-      matches: ranked.slice(0, limit).map(({ row, text, quality, offset }) => ({
-        hits: hitCount(row.threadId),
-        threadId: row.threadId,
-        messageId: row.messageId,
-        projectId: row.projectId,
-        source: row.source,
-        snippet: buildSearchSnippet(text, offset),
-        messageCreatedAt: row.messageCreatedAt,
-        quality,
-      })),
+      matches: ranked.slice(0, limit).map(({ row, text, quality, offset }) => {
+        const snippet = buildSearchSnippet(text, offset);
+        const occurrencesBefore = occurrencesBeforeSnippet(
+          text,
+          searchSnippetStart(text, offset),
+          snippet,
+          input.query,
+        );
+        return {
+          hits: hitCount(row.threadId),
+          threadId: row.threadId,
+          messageId: row.messageId,
+          projectId: row.projectId,
+          source: row.source,
+          snippet,
+          messageCreatedAt: row.messageCreatedAt,
+          quality,
+          ...(occurrencesBefore > 0 ? { occurrencesBefore } : {}),
+        };
+      }),
     };
   });
 

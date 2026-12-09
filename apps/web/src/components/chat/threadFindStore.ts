@@ -4,12 +4,7 @@ import type {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  findMessagePhrase,
-  findSearchTokenRanges,
-  isMessageWordAt,
-  messageSearchTokens,
-} from "@t3tools/shared/paletteSearch";
+import { messageFindRange, messageFindWord } from "@t3tools/shared/paletteSearch";
 import { findThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 import { create } from "zustand";
 import type { ThemeAppearance } from "~/themePalette";
@@ -187,41 +182,27 @@ export function useThreadFindOpen(thread: ScopedThreadRef | null, enabled: boole
 }
 
 /**
- * The find a message search result opens, at the matched message: the whole
- * query when the snippet holds it as typed ("vp run dev"), else its longest
- * word, as the most telling ("sidebar" in "fix sidebar"), written as the
- * snippet writes it ("Café" for "cafe", since find matches accents).
+ * The find a message search result opens, on the snippet's hit at the matched
+ * message, written as the snippet writes it ("Café" for "cafe", since find
+ * matches accents).
  */
 export function findForMessageMatch(
-  match: Pick<OrchestrationThreadSearchMatch, "snippet" | "messageId">,
+  match: Pick<OrchestrationThreadSearchMatch, "snippet" | "messageId" | "occurrencesBefore">,
   query: string,
 ): PendingThreadFind {
   const { snippet, messageId } = match;
-  // Find counts every hit, inside words too, so start at the shown one: "café" after "décafé" is the second.
-  const at = (range: { readonly start: number; readonly end: number }): PendingThreadFind => {
-    const shown = snippet.slice(range.start, range.end);
-    if (!messageId) return { query: shown };
-    const occurrence = findThreadSearchOccurrences(snippet, shown).filter(
-      (offset) => offset < range.start,
-    ).length;
-    return { query: shown, start: { entryId: messageId, occurrence } };
-  };
-  if (messageSearchTokens(query).exact) {
-    const range = findSearchTokenRanges(snippet, query)[0];
-    if (range) return at(range);
+  const range = messageFindRange(snippet, query);
+  if (!range) {
+    const word = messageFindWord(query);
+    return messageId
+      ? { query: word, start: { entryId: messageId, occurrence: 0 } }
+      : { query: word };
   }
-  const together = findMessagePhrase(snippet, query);
-  if (together) return at(together);
-  const word =
-    messageSearchTokens(query).long.reduce(
-      (longest, token) => (token.length > longest.length ? token : longest),
-      "",
-    ) || query;
-  const ranges = findSearchTokenRanges(snippet, word);
-  // A whole word first, as search ranked it: "Café", not "Cafe" in "Cafeteria" or "decafe".
-  const shown = ranges.find((range) => isMessageWordAt(snippet, range)) ?? ranges[0];
-  if (shown) return at(shown);
-  return messageId
-    ? { query: word, start: { entryId: messageId, occurrence: 0 } }
-    : { query: word };
+  const shown = snippet.slice(range.start, range.end);
+  if (!messageId) return { query: shown };
+  // Find counts every hit, inside words too: "café" after "décafé" is the second.
+  const occurrence =
+    (match.occurrencesBefore ?? 0) +
+    findThreadSearchOccurrences(snippet, shown).filter((offset) => offset < range.start).length;
+  return { query: shown, start: { entryId: messageId, occurrence } };
 }
