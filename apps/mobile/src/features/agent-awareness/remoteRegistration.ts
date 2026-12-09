@@ -1141,7 +1141,10 @@ export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
       }).pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<LiveActivity<AgentActivityProps>>));
       if (armedMeanwhile.length > 0) {
         activities = [...armedMeanwhile];
-      } else if (snapshot?.aggregate && snapshot.aggregate.activeCount > 0) {
+      } else if (
+        snapshot?.aggregate &&
+        (snapshot.aggregate.pendingCount ?? snapshot.aggregate.activeCount) > 0
+      ) {
         const aggregate = snapshot.aggregate;
         const primed = yield* Effect.try({
           try: () =>
@@ -1154,6 +1157,11 @@ export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
                 title: aggregate.title,
                 subtitle: aggregate.subtitle,
                 activeCount: aggregate.activeCount,
+                workingCount: aggregate.workingCount,
+                attentionCount: aggregate.attentionCount,
+                totalCount: aggregate.totalCount,
+                unreadCount: aggregate.unreadCount,
+                pendingCount: aggregate.pendingCount,
                 updatedAt: aggregate.updatedAt,
                 activities: aggregate.activities,
               },

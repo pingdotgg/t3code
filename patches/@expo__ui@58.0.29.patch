@@ -23,3 +23,37 @@ index d1fe94a23ebcbbde6ed629bb7e566d0b6a0f6714..39408ccc4c1f726dde655b17987ac80e
    override fun startNestedScroll(axes: Int): Boolean = childHelper.startNestedScroll(axes)
    override fun startNestedScroll(axes: Int, type: Int): Boolean = childHelper.startNestedScroll(axes, type)
    override fun stopNestedScroll() = childHelper.stopNestedScroll()
+diff --git a/ios/TextView.swift b/ios/TextView.swift
+--- a/ios/TextView.swift
++++ b/ios/TextView.swift
+@@ -7 +7 @@
+-  case timer, relative, offset, date, time
++  case timer, relative, relativeMinutes, offset, date, time
+@@ -12 +12 @@
+-    case .relative: return .relative
++    case .relative, .relativeMinutes: return .relative
+@@ -57,0 +58,12 @@
++    } else if let date = props.date, props.dateStyle == .relativeMinutes {
++      if #available(iOS 18.0, tvOS 18.0, macOS 15.0, watchOS 11.0, *) {
++        text = Text(.currentDate, format: .offset(
++          to: date, allowedFields: [.day, .hour, .minute], maxFieldCount: 3, sign: .never
++        ))
++      } else {
++        let formatter = DateComponentsFormatter()
++        formatter.allowedUnits = [.day, .hour, .minute]
++        formatter.unitsStyle = .full
++        let minutes = max(0, Int(Date().timeIntervalSince(date) / 60))
++        text = Text(formatter.string(from: TimeInterval(minutes * 60)) ?? "0 minutes")
++      }
+diff --git a/src/swift-ui/Text/index.tsx b/src/swift-ui/Text/index.tsx
+--- a/src/swift-ui/Text/index.tsx
++++ b/src/swift-ui/Text/index.tsx
+@@ -11 +11 @@
+-export type TextDateStyle = 'timer' | 'relative' | 'offset' | 'date' | 'time';
++export type TextDateStyle = 'timer' | 'relative' | 'relativeMinutes' | 'offset' | 'date' | 'time';
+diff --git a/build/swift-ui/Text/index.d.ts b/build/swift-ui/Text/index.d.ts
+--- a/build/swift-ui/Text/index.d.ts
++++ b/build/swift-ui/Text/index.d.ts
+@@ -6 +6 @@
+-export type TextDateStyle = 'timer' | 'relative' | 'offset' | 'date' | 'time';
++export type TextDateStyle = 'timer' | 'relative' | 'relativeMinutes' | 'offset' | 'date' | 'time';
