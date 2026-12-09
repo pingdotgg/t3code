@@ -28,7 +28,8 @@ concurrency:
 jobs:
   release:
     name: Release
-    runs-on: [self-hosted, slop3-release]
+    # The runner is registered with only this label (no default `self-hosted`).
+    runs-on: slop3-release
     timeout-minutes: 60
     steps:
       - name: Checkout
