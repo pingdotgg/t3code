@@ -196,22 +196,39 @@ extension ServerSettingsViewController {
     }
 
     static func windows(_ limits: JSON) -> [Row] {
+        quota(limits, now: Date()).rows
+    }
+
+    static func quota(_ limits: JSON, checkedAt: Date? = nil, now: Date) -> (rows: [Row], remaining: Int?) {
         var rows: [Row] = []
         if limits["needsUsageAccess"].bool == true {
-            rows.append(Row(String(localized: "Usage access required"), color: .secondaryLabel))
+            return ([Row(String(localized: "Usage access required"), color: .secondaryLabel)], nil)
         } else if let message = limits["unavailable"]["message"].string {
             rows.append(Row(message, color: .secondaryLabel))
         }
         if limits["zeroSpendCap"].bool == true {
             rows.append(Row(String(localized: "Monthly spend limit is zero.")))
         }
-        for window in limits["windows"].array ?? [] {
-            guard let used = window["usedPercent"].double, let label = window["label"].string else { continue }
-            let percent = (used / 100).formatted(.percent.precision(.fractionLength(0...1)))
-            let reset = Self.date(window["resetsAt"]).map { String(localized: "Resets \($0)") }
-            rows.append(Row(String(localized: "\(label) · \(percent) used"), detail: reset, accessory: .meter(used, quota: true)))
+        let checked = checkedAt ?? limits["checkedAt"].workspaceDate ?? .distantPast
+        let windows = (limits["windows"].array ?? []).compactMap { window -> SubscriptionStatus.Window? in
+            guard let remaining = SubscriptionStatus.Window.remaining(in: window),
+                  let period = window["label"].string else { return nil }
+            return .init(provider: "", machine: "", period: period, remaining: remaining,
+                         reset: window["resetsAt"].workspaceDate, checked: checked)
+        }.sorted { $0.precedes($1, at: now) }
+        rows += windows.map { quotaRow($0) }
+        if let first = windows.first, first.isCurrent(at: now), limits["unavailable"] == .null {
+            return (rows, first.remaining)
         }
-        return rows
+        return (rows, nil)
+    }
+
+    static func quotaRow(_ window: SubscriptionStatus.Window) -> Row {
+        let percent = (Double(window.remaining) / 100).formatted(.percent)
+        let reset = window.reset?.formatted(date: .abbreviated, time: .shortened)
+        let title = window.period + " · " + String(localized: "\(percent) left")
+        return Row(title, detail: reset.map { String(localized: "Resets \($0)") },
+                   accessory: .meter(Double(window.remaining), quota: true))
     }
 
     private func credits(_ limits: JSON, name: String, target: JSON) -> [Row] {

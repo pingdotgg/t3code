@@ -17,6 +17,7 @@ final class TokenUsageViewController: SettingsList {
         let name: String
         let rpc: RPCClient
         var labels: [String: String] = [:]
+        var currentLimits: @MainActor @Sendable () -> [SubscriptionStatus.Window] = { [] }
         var id: String { environment.id }
         var canReadProviders: Bool { environment.permissions.contains("orchestration:read") }
     }
@@ -46,6 +47,9 @@ final class TokenUsageViewController: SettingsList {
     }
 
     func showAllLimits() {
+        if isViewLoaded {
+            tableView.setContentOffset(CGPoint(x: 0, y: -tableView.adjustedContentInset.top), animated: false)
+        }
         guard !showingLimits || !selected.isEmpty else { return }
         selected.removeAll()
         overview.metric.selectedSegmentIndex = 2
@@ -56,7 +60,9 @@ final class TokenUsageViewController: SettingsList {
     }
 
     func matches(_ hosts: [Machine]) -> Bool {
-        machines.count == hosts.count && zip(machines, hosts).allSatisfy { $0.rpc === $1.rpc && $0.name == $1.name }
+        machines.count == hosts.count && zip(machines, hosts).allSatisfy {
+            $0.rpc === $1.rpc && $0.environment == $1.environment && $0.name == $1.name
+        }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -167,7 +173,8 @@ final class TokenUsageViewController: SettingsList {
             report = nil
             overview.reset()
             resizeOverview()
-            sections = [Section(nil, [Row(String(localized: "Loading usage…"))])]
+            if showingLimits { showLimits() }
+            else { sections = [Section(nil, [Row(String(localized: "Loading usage…"))])] }
         }
         for host in included { load(host, window: window, refresh: refresh) }
     }
@@ -279,35 +286,80 @@ final class TokenUsageViewController: SettingsList {
     }
 
     private func showLimits() {
-        let status = statusRows
-        var result = status.isEmpty ? [] : [Section(nil, status)]
+        let now = Date()
+        var available: [(remaining: Int, section: Section)] = []
+        var notices: [Section] = []
         for host in included {
-            guard let config = limits[host.id] else { continue }
-            var rows: [Row] = []
+            guard failures[host.id] == nil, host.canReadProviders else { continue }
+            let config = limits[host.id] ?? .null
+            // A provider snapshot arrives before the first quota-source event. Keep the
+            // workspace readings in view until the new subscription has both.
+            let loadingSources = config["environment"]["capabilities"]["usageLimitSources"] == true
+                && config["usageLimitSources"] == .null
+            if pending.contains(host.id) || loadingSources {
+                let windows = host.currentLimits().filter { $0.isCurrent(at: now) }.sorted { $0.remaining < $1.remaining }
+                if let first = windows.first {
+                    var rows: [Row] = []
+                    var provider: String?
+                    for window in windows {
+                        if window.provider != provider {
+                            rows.append(Row(window.provider))
+                            provider = window.provider
+                        }
+                        rows.append(ServerSettingsViewController.quotaRow(window))
+                    }
+                    available.append((first.remaining, Section(host.name, rows)))
+                    continue
+                }
+            }
+            guard config != .null else { continue }
+            var accounts: [(remaining: Int, rows: [Row])] = []
+            var other: [Row] = []
+            func add(_ title: Row, _ data: JSON, checkedAt: Date? = nil, active: Bool) {
+                let quota = ServerSettingsViewController.quota(data, checkedAt: checkedAt, now: now)
+                guard !quota.rows.isEmpty else { return }
+                if active, let remaining = quota.remaining {
+                    accounts.append((remaining, [title] + quota.rows))
+                } else {
+                    other.append(title)
+                    other += quota.rows
+                }
+            }
             for item in config["providers"].array ?? [] {
                 guard let id = item["instanceId"].string else { continue }
-                let windows = ServerSettingsViewController.windows(item["usageLimits"])
-                if windows.isEmpty { continue }
-                rows.append(providerRow(host, id: id, name: item["displayName"].string ?? host.labels[id] ?? UsageProvider.name(id),
-                                        detail: item["auth"]["email"].string ?? item["auth"]["label"].string))
-                rows += windows
+                let name = item["displayName"].string ?? host.labels[id] ?? UsageProvider.name(id)
+                let detail = item["auth"]["email"].string ?? item["auth"]["label"].string
+                let active = item["auth"]["status"] != "unauthenticated" && item["enabled"] != false
+                    && item["installed"] != false && item["availability"] != "unavailable"
+                add(providerRow(host, id: id, name: name, detail: detail), item["usageLimits"], active: active)
             }
             for source in config["usageLimitSources"].array ?? [] {
-                if let message = source["error"].string { rows.append(Row(message, color: .systemOrange)) }
+                let error = source["error"].string
+                if let error { other.append(Row(error, color: .systemOrange)) }
                 for account in source["accounts"].array ?? [] {
-                    let name = account["email"].string ?? account["driver"].string ?? source["label"].string ?? host.name
-                    rows.append(Row(name, detail: account["plan"].string))
-                    rows += ServerSettingsViewController.windows(account["usageLimits"])
+                    let name = account["driver"].string.map(UsageProvider.name) ?? source["label"].string ?? host.name
+                    let details = [account["email"].string, account["plan"].string].compactMap { $0 }
+                    add(Row(name, detail: details.isEmpty ? nil : details.joined(separator: " · ")),
+                        account["usageLimits"], active: error == nil)
                 }
                 for account in source["quotaAccounts"].array ?? [] {
-                    rows.append(Row(account["label"].string ?? source["label"].string ?? host.name))
-                    rows += ServerSettingsViewController.windows(account)
+                    let name = source["label"].string ?? host.name
+                    let accountName = account["label"].string
+                    add(Row(name, detail: accountName == name ? nil : accountName), account,
+                        checkedAt: source["checkedAt"].workspaceDate, active: error == nil)
                 }
             }
-            if rows.isEmpty { rows.append(Row(String(localized: "No usage limits reported."))) }
-            result.append(Section(host.name, rows))
+            accounts.sort { $0.remaining < $1.remaining }
+            if let first = accounts.first {
+                available.append((first.remaining, Section(host.name, accounts.flatMap(\.rows))))
+            } else if other.isEmpty {
+                other.append(Row(String(localized: "No usage limits reported.")))
+            }
+            if !other.isEmpty { notices.append(Section(host.name, other)) }
         }
-        sections = result
+        let status = statusRows
+        if !status.isEmpty { notices.insert(Section(nil, status), at: 0) }
+        sections = available.sorted { $0.remaining < $1.remaining }.map(\.section) + notices
     }
 
     private func selectProvider(_ provider: String?) {

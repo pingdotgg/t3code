@@ -76,11 +76,7 @@ struct WidgetContents: Sendable {
             agents.rows.append(.init(id: token, title: Self.label(title, bytes: 116),
                                      machine: Self.label(item.name, bytes: 52), phase: item.phase))
         }
-        usage.windows.sort {
-            let first = $0.isCurrent(at: now)
-            let second = $1.isCurrent(at: now)
-            return first == second ? $0.remaining < $1.remaining : first
-        }
+        usage.windows.sort { $0.precedes($1, at: now) }
         usage.windows = Array(usage.windows.prefix(12))
     }
 
@@ -96,6 +92,18 @@ struct WidgetContents: Sendable {
     }
 }
 
+extension SubscriptionStatus.Window {
+    static func remaining(in window: JSON) -> Int? {
+        guard let used = window["usedPercent"].double, (0...100).contains(used) else { return nil }
+        return Int((100 - used).rounded())
+    }
+
+    func precedes(_ other: Self, at now: Date) -> Bool {
+        let current = isCurrent(at: now)
+        return current == other.isCurrent(at: now) ? remaining < other.remaining : current
+    }
+}
+
 extension SubscriptionStatus {
     static func windows(_ config: JSON, catalog: ProviderCatalog) -> [Window] {
         var result: [Window] = []
@@ -104,12 +112,12 @@ extension SubscriptionStatus {
                   let checked = checkedAt ?? limits["checkedAt"].workspaceDate,
                   limits["needsUsageAccess"] != true, limits["unavailable"] == .null else { return }
             for window in limits["windows"].array ?? [] {
-                guard let used = window["usedPercent"].double, (0...100).contains(used),
+                guard let remaining = Window.remaining(in: window),
                       let label = window["label"].string, !label.contains("@") else { continue }
                 let reset = window["resetsAt"].workspaceDate
                 result.append(Window(provider: WidgetContents.label(provider, bytes: 60), machine: "",
                                      period: WidgetContents.label(label, bytes: 48),
-                                     remaining: Int((100 - used).rounded()),
+                                     remaining: remaining,
                                      reset: reset, checked: checked))
             }
         }

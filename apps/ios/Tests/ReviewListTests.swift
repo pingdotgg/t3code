@@ -2,6 +2,41 @@ import XCTest
 @testable import T3Code
 
 final class ReviewListTests: XCTestCase {
+    func testInboxMigrationKeepsScopedViewsAndNeverSendsASavedSearchToANewMachine() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let key = ReviewSavedViews.inboxKey(kind: .pullRequest)
+        let machines: Set<String> = ["studio", "laptop", "builder"]
+        func inbox(_ enabled: Set<String>) -> ReviewSavedViews {
+            .inbox(kind: .pullRequest, machines: enabled, paired: machines, defaults: defaults)
+        }
+
+        var legacy = ReviewSavedViews()
+        legacy.current.scope = .machine("studio")
+        legacy.save("Studio work")
+        legacy.current = ReviewListFilters(query: "private project")
+        legacy.save("Across both")
+        let ids = ["laptop", "studio"].map { Data($0.utf8).base64EncodedString() }
+        let oldKey = "reviewInbox." + ids.joined(separator: ".") + ".pullRequests"
+        legacy.persist(oldKey, defaults: defaults)
+
+        var expanded = inbox(machines)
+        XCTAssertEqual(expanded.views.map(\.name), ["Studio work", "Across both"])
+        XCTAssertEqual(expanded.current.query, "")
+        XCTAssertTrue(inbox(["builder"]).views.isEmpty)
+        expanded.apply(try XCTUnwrap(expanded.views.first))
+        expanded.persist(key, defaults: defaults)
+        XCTAssertEqual(inbox(["studio", "builder"]).selected?.name, "Studio work")
+        XCTAssertEqual(inbox(["laptop", "builder"]).current.scope, .machine("studio"))
+
+        ReviewSavedViews.remove(environmentID: "laptop", defaults: defaults)
+        let remaining = inbox(["studio", "builder"])
+        XCTAssertEqual(remaining.views.map(\.name), ["Studio work"])
+        XCTAssertEqual(remaining.current.scope, .machine("studio"))
+        XCTAssertNil(defaults.data(forKey: oldKey))
+    }
+
     func testSavedRepositoryViewKeepsSiblingProjectsAndRequiresItsOriginalMachine() throws {
         func source(_ id: String) -> ReviewSource {
             let host = SavedEnvironment(id: id, name: id, baseURL: URL(string: "https://example.invalid")!,

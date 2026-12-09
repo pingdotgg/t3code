@@ -67,6 +67,7 @@ struct ReviewSource: Sendable {
 final class ReviewViewController: UITableViewController, UISearchResultsUpdating {
     var projects: ((String) -> [Project])?
     private var available: [ReviewSource]
+    private let pairedMachines: Set<String>
     private let initialProject: MachineInbox.ProjectSelection?
     private var sources: [ReviewSource]
     private var displayedScope: ReviewScope?
@@ -76,8 +77,9 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
         if scoped, let source = available.first, let projectID = source.projectID {
             return ReviewSavedViews.key(environmentID: source.id, projectID: projectID, kind: kind)
         }
-        return ReviewSavedViews.inboxKey(machines: available.map(\.id), kind: kind)
+        return ReviewSavedViews.inboxKey(kind: kind)
     }
+
     private var lists: [String: ReviewList] = [:]
     private var entries: [ReviewList.Entry] = []
     private var notice: String?
@@ -98,8 +100,10 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
                   showIssues: showIssues)
     }
 
-    init(sources: [ReviewSource], project: MachineInbox.ProjectSelection? = nil, showIssues: Bool) {
+    init(sources: [ReviewSource], project: MachineInbox.ProjectSelection? = nil, showIssues: Bool,
+         paired: Set<String>? = nil) {
         available = sources
+        pairedMachines = paired ?? Set(sources.map(\.id))
         initialProject = project
         self.sources = []
         kind = showIssues ? .issue : .pullRequest
@@ -109,13 +113,18 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
     required init?(coder: NSCoder) { fatalError() }
     deinit { loadTask?.cancel() }
 
+    private func restoreViews() {
+        saved = scoped ? .load(storageKey) :
+            .inbox(kind: kind, machines: Set(available.map(\.id)), paired: pairedMachines)
+        saved.enter(initialProject)
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         tableView.backgroundColor = .black
         tableView.keyboardDismissMode = .onDrag
         tableView.tableHeaderView = bar
-        saved = .load(storageKey)
-        saved.enter(initialProject)
+        restoreViews()
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "item")
         navigationItem.largeTitleDisplayMode = .never
         navigationItem.backButtonDisplayMode = .minimal
@@ -125,9 +134,8 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
         picker.addAction(UIAction { [weak self, weak picker] _ in
             guard let self else { return }
             kind = picker?.selectedSegmentIndex == 1 ? .issue : .pullRequest
-            saved = .load(storageKey)
-            saved.enter(initialProject)
-            bar.setContentOffset(.zero, animated: false)
+            restoreViews()
+            bar.showFirstPage()
             reload()
         }, for: .valueChanged)
         navigationItem.titleView = picker
@@ -223,11 +231,13 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
     }
 
     private func viewsMenu() -> UIMenu {
+        let selection = saved.selected
+        let modified = saved.modified
         var actions: [UIMenuElement] = saved.views.map { view in
-            let selected = view.id == saved.selected?.id
+            let selected = view.id == selection?.id
             let scope = scoped ? nil : name(of: view.filters.scope)
-            return UIAction(title: view.name, subtitle: selected && saved.modified ? String(localized: "Restore saved filters") : scope,
-                            state: selected && !saved.modified ? .on : .off) { [weak self] _ in
+            return UIAction(title: view.name, subtitle: selected && modified ? String(localized: "Restore saved filters") : scope,
+                            state: selected && !modified ? .on : .off) { [weak self] _ in
                 self?.saved.apply(view)
                 self?.changed()
             }
@@ -235,8 +245,8 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
         var edits = [UIAction(title: String(localized: "Save current view…"), image: UIImage(systemName: "bookmark")) { [weak self] _ in
             self?.nameView(renaming: false)
         }]
-        if let view = saved.selected {
-            if saved.modified {
+        if let view = selection {
+            if modified {
                 edits.append(UIAction(title: String(localized: "Update saved view")) { [weak self] _ in
                     self?.saved.update()
                     self?.saveViews()
@@ -255,7 +265,7 @@ final class ReviewViewController: UITableViewController, UISearchResultsUpdating
             })
         }
         actions.append(UIMenu(options: .displayInline, children: edits))
-        let name = saved.selected.map { $0.name + (saved.modified ? " *" : "") }
+        let name = selection.map { $0.name + (modified ? " *" : "") }
         return UIMenu(title: String(localized: "Views"), subtitle: name, children: actions)
     }
 

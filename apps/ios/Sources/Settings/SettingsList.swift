@@ -141,7 +141,7 @@ class SettingsList: UITableViewController {
             if !traitCollection.preferredContentSizeCategory.isAccessibilityCategory {
                 let bar = UIProgressView(frame: CGRect(x: 0, y: 0, width: 82, height: 4))
                 bar.progress = Float(min(1, max(0, percent / 100)))
-                bar.progressTintColor = !quota ? .systemBlue : percent >= 95 ? .systemRed : percent >= 80 ? .systemOrange : .systemBlue
+                bar.progressTintColor = quota && percent < 20 ? .systemOrange : .systemBlue
                 bar.isAccessibilityElement = false
                 cell.accessoryView = bar
             }
