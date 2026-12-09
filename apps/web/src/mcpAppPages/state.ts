@@ -21,10 +21,7 @@ export function createMcpAppPagesAtoms<R, E>(
   settingsValueAtom: (environmentId: EnvironmentId) => Atom.Atom<ServerSettings | null>,
 ) {
   const appChanges = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make(0).pipe(
-      Atom.keepAlive,
-      Atom.withLabel(`environment-data:mcp-apps:app-changes:${environmentId}`),
-    ),
+    Atom.make(0).pipe(Atom.withLabel(`environment-data:mcp-apps:app-changes:${environmentId}`)),
   );
   const pagesConfig = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {

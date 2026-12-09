@@ -180,8 +180,13 @@ const RELAY_REQUEST_DEADLINE_MS = 9_000;
 const RELAY_HOOK_REQUEST_DEADLINE_MS = 25_000;
 /** A first ensure creates the sandbox: the wake Worker call may take its full 60 s. */
 const RELAY_SANDBOX_ENSURE_DEADLINE_MS = 65_000;
-const isSandboxEnsurePath = (url: string) =>
-  /^\/v1\/sandbox\/ensure\/?$/i.test(new URL(url, "http://relay").pathname);
+export const isSandboxEnsurePath = (url: string) => {
+  try {
+    return /^\/v1\/sandbox\/ensure\/?$/i.test(new URL(url, "http://relay").pathname);
+  } catch {
+    return false;
+  }
+};
 
 const relayRequestDeadline = <E, R>(
   httpEffect: Effect.Effect<
@@ -1052,6 +1057,22 @@ export const layerHostEnrollmentApi = HttpApiBuilder.group(
         Effect.fn("relay.api.host.linkEnvironmentWithGrant")(
           function* ({ payload }) {
             yield* appendRelayCredentialResponseHeaders;
+            const request = yield* HttpServerRequest.HttpServerRequest;
+            const clientIp = request.headers["cf-connecting-ip"] ?? "unknown";
+            if (!(yield* rateLimiter.allowCreate(clientIp))) {
+              const traceId = yield* currentTraceId;
+              return HttpServerResponse.jsonUnsafe(
+                { code: "host_request_rate_limited", traceId },
+                {
+                  status: 429,
+                  headers: {
+                    "retry-after": String(
+                      HostRequests.HOST_REQUEST_CREATE_RATE_LIMIT.periodSeconds,
+                    ),
+                  },
+                },
+              );
+            }
             const userId = yield* SandboxEnsureQueue.linkGrantAccount(payload.proof);
             const result = yield* linker.link({ userId, request: payload });
             return {

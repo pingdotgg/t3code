@@ -7,7 +7,9 @@ name: Deploy Web
 # Upstream splits these into two jobs so the alias waits for the release; Plana has no release
 # to wait for, so both run in one job.
 on:
-  push:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
   workflow_dispatch:
 
@@ -29,6 +31,13 @@ env:
 jobs:
   deploy_web:
     name: Build and deploy hosted web app
+    # Automatic deploys follow only a green CI run of a push to main, at the commit it tested.
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' || (
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_sha != '') }}
     runs-on: depot-ubuntu-24.04-8
     timeout-minutes: 15
     # No VITE_HOSTED_APP_CHANNEL: it turns on upstream's latest/nightly switcher, whose
@@ -40,6 +49,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           sparse-checkout: |
             /*
             !/.repos/
@@ -47,19 +57,21 @@ jobs:
 
       # `depot ci run` applies local, unpushed changes on top of the checkout while GITHUB_SHA
       # stays the pushed commit. Record before anything else writes to the tree whether it is
-      # exactly the pushed commit; only such a tree may go live.
+      # exactly the target commit; only such a tree may go live.
       - id: tree
         name: Check the tree is the pushed commit
         shell: bash
+        env:
+          TARGET_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
         run: |
           set -euo pipefail
           # Assigned first so a failing git command fails the step instead of reading as clean.
           head=$(git rev-parse HEAD)
           changes=$(git status --porcelain)
-          if [[ "$head" == "$GITHUB_SHA" && -z "$changes" ]]; then
+          if [[ "$head" == "$TARGET_SHA" && -z "$changes" ]]; then
             echo "pristine=true" >> "$GITHUB_OUTPUT"
           else
-            echo "The tree differs from $GITHUB_SHA; this run will only stage."
+            echo "The tree differs from $TARGET_SHA; this run will only stage."
             echo "pristine=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -120,11 +132,12 @@ jobs:
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ steps.infisical.outputs.cloudflare_account_id }}
           CLOUDFLARE_API_TOKEN: ${{ steps.infisical.outputs.cloudflare_api_token }}
+          TARGET_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-output.ndjson
         run: |
           set -euo pipefail
           vp dlx "wrangler@$WRANGLER_VERSION" versions upload \
-            --message "${GITHUB_SHA::12}" --tag "${GITHUB_SHA::12}"
+            --message "${TARGET_SHA::12}" --tag "${TARGET_SHA::12}"
           version_id=$(jq -er 'select(.type == "version-upload") | .version_id' "$WRANGLER_OUTPUT_FILE_PATH")
           echo "Staged version $version_id."
           echo "version_id=$version_id" >> "$GITHUB_OUTPUT"
@@ -139,6 +152,7 @@ jobs:
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ steps.infisical.outputs.cloudflare_account_id }}
           CLOUDFLARE_API_TOKEN: ${{ steps.infisical.outputs.cloudflare_api_token }}
+          TARGET_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           VERSION_ID: ${{ steps.stage.outputs.version_id }}
           PRISTINE: ${{ steps.tree.outputs.pristine }}
         run: |
@@ -148,9 +162,9 @@ jobs:
             exit 0
           fi
           main=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
-          if [[ "$main" != "$GITHUB_SHA" ]]; then
-            echo "main is at $main, not $GITHUB_SHA; leaving version $VERSION_ID staged."
+          if [[ "$main" != "$TARGET_SHA" ]]; then
+            echo "main is at $main, not $TARGET_SHA; leaving version $VERSION_ID staged."
             exit 0
           fi
           vp dlx "wrangler@$WRANGLER_VERSION" versions deploy "$VERSION_ID@100%" --yes \
-            --message "${GITHUB_SHA::12}"
+            --message "${TARGET_SHA::12}"

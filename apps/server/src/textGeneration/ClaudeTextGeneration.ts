@@ -41,6 +41,7 @@ import {
   hasClaudeManagedMcpConfig,
   lockedClaudeEnvironment,
   makeClaudeEnvironment,
+  writeScopedClaudeSettingsFile,
 } from "../provider/Drivers/ClaudeHome.ts";
 import { readClaudeUserSettings } from "../provider/Drivers/ClaudeSkills.ts";
 import { readClaudeLaunchArgSettings } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
@@ -317,19 +318,12 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     // The user's settings can hold credentials; a file keeps them out of the process list.
     const settingsArgument =
       investigate || settings.env !== undefined
-        ? yield* fileSystem
-            .makeTempFileScoped({ prefix: "t3code-claude-settings-", suffix: ".json" })
-            .pipe(
-              Effect.tap((filePath) => fileSystem.writeFileString(filePath, settingsJson)),
-              Effect.mapError((cause) =>
-                normalizeCliError(
-                  "claude",
-                  operation,
-                  cause,
-                  "Failed to write Claude CLI settings",
-                ),
-              ),
-            )
+        ? yield* writeScopedClaudeSettingsFile(settingsJson).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.mapError((cause) =>
+              normalizeCliError("claude", operation, cause, "Failed to write Claude CLI settings"),
+            ),
+          )
         : settingsJson;
 
     // `claude -p` accepts images only as content blocks of a stream-json user message.

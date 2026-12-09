@@ -11,7 +11,7 @@ import {
 import { BUILT_IN_THEMES } from "@t3tools/shared/themePalettes";
 import { T, useGT, useMessages, Var, msg } from "gt-react";
 import { PlusIcon, Trash2Icon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import { runtimeModeConfig, runtimeModeOptions } from "../components/chat/runtimeModeConfig";
 import { policyEntry, withPolicyEntry } from "../components/settings/managedPolicyEdit.logic";
@@ -31,9 +31,10 @@ import {
 } from "../components/ui/select";
 import { Switch } from "../components/ui/switch";
 import { Textarea } from "../components/ui/textarea";
+import { Toggle } from "../components/ui/toggle";
 import { useEnvironmentThemeDefinitions } from "../hooks/useEnvironmentTheme";
 import { useCompanyPolicy } from "./CompanyPolicyEditing";
-import type { RemoteAuditRow, RemoteSecretMeta, SecretInput } from "./companyPolicy.logic";
+import type { RemoteAuditRow } from "./companyPolicy.logic";
 
 type Update = (change: (document: ManagedPolicyDocument) => ManagedPolicyDocument) => void;
 /** A change to some fields, where `undefined` removes one. */
@@ -72,20 +73,32 @@ const SURFACE_LABELS = {
 
 const UNSET = "__unset";
 
-const withUi = (document: ManagedPolicyDocument, patch: FieldPatch<ManagedPolicyUi>) => {
-  const ui = Object.fromEntries(
-    Object.entries({ ...document.ui, ...patch }).filter(([, value]) => value !== undefined),
+const compactSection = <T extends Record<string, unknown>>(
+  current: T | undefined,
+  patch: FieldPatch<T>,
+): T | undefined => {
+  const entries = Object.entries({ ...current, ...patch }).filter(
+    ([, value]) => value !== undefined,
   );
-  const { ui: _old, ...rest } = document;
-  return Object.keys(ui).length === 0 ? rest : { ...rest, ui };
+  return entries.length === 0 ? undefined : (Object.fromEntries(entries) as T);
 };
 
-const withLimits = (document: ManagedPolicyDocument, patch: FieldPatch<ManagedPolicyLimits>) => {
-  const limits = Object.fromEntries(
-    Object.entries({ ...document.limits, ...patch }).filter(([, value]) => value !== undefined),
-  );
+const withUi = (
+  document: ManagedPolicyDocument,
+  patch: FieldPatch<ManagedPolicyUi>,
+): ManagedPolicyDocument => {
+  const ui = compactSection(document.ui, patch);
+  const { ui: _old, ...rest } = document;
+  return ui === undefined ? rest : { ...rest, ui };
+};
+
+const withLimits = (
+  document: ManagedPolicyDocument,
+  patch: FieldPatch<ManagedPolicyLimits>,
+): ManagedPolicyDocument => {
+  const limits = compactSection(document.limits, patch);
   const { limits: _old, ...rest } = document;
-  return Object.keys(limits).length === 0 ? rest : { ...rest, limits };
+  return limits === undefined ? rest : { ...rest, limits };
 };
 
 /** Pins `driver` to `instance`, or unpins it with `undefined`. */
@@ -104,7 +117,7 @@ const withProviderInstance = (
   });
 };
 
-/** Policy parts with no upstream Settings row: look, limits, provider pins, secrets, history. */
+/** Policy parts with no upstream Settings row: look, limits, provider pins, history. */
 export function CompanyPolicyPage(): ReactNode {
   const { session, update } = useCompanyPolicy();
   if (session === null) {
@@ -127,7 +140,6 @@ export function CompanyPolicyPage(): ReactNode {
       <HiddenSurfacesSection document={document} update={update} />
       <LimitsSection document={document} update={update} />
       <ProviderPinsSection document={document} update={update} />
-      <SecretsSection secrets={session.saved.secrets} />
       <HistorySection entries={session.saved.auditEntries} />
     </SettingsPageContainer>
   );
@@ -163,7 +175,14 @@ function OrganizationSection(props: { document: ManagedPolicyDocument; update: U
             placeholder="https://"
             value={document.supportUrl ?? ""}
             onChange={(event) => {
+              const supportUrl = event.target.value;
+              update(({ supportUrl: _old, ...doc }) =>
+                supportUrl === "" ? doc : { ...doc, supportUrl },
+              );
+            }}
+            onBlur={(event) => {
               const supportUrl = event.target.value.trim();
+              if (supportUrl === (document.supportUrl ?? "")) return;
               update(({ supportUrl: _old, ...doc }) =>
                 supportUrl === "" ? doc : { ...doc, supportUrl },
               );
@@ -230,7 +249,12 @@ function LookSection(props: { document: ManagedPolicyDocument; update: Update })
             placeholder="https://"
             value={ui.logoUrl ?? ""}
             onChange={(event) => {
+              const logoUrl = event.target.value;
+              update((doc) => withUi(doc, { logoUrl: logoUrl === "" ? undefined : logoUrl }));
+            }}
+            onBlur={(event) => {
               const logoUrl = event.target.value.trim();
+              if (logoUrl === (ui.logoUrl ?? "")) return;
               update((doc) => withUi(doc, { logoUrl: logoUrl === "" ? undefined : logoUrl }));
             }}
           />
@@ -246,7 +270,14 @@ function LookSection(props: { document: ManagedPolicyDocument; update: Update })
             placeholder="https://"
             value={ui.darkLogoUrl ?? ""}
             onChange={(event) => {
+              const darkLogoUrl = event.target.value;
+              update((doc) =>
+                withUi(doc, { darkLogoUrl: darkLogoUrl === "" ? undefined : darkLogoUrl }),
+              );
+            }}
+            onBlur={(event) => {
               const darkLogoUrl = event.target.value.trim();
+              if (darkLogoUrl === (ui.darkLogoUrl ?? "")) return;
               update((doc) =>
                 withUi(doc, { darkLogoUrl: darkLogoUrl === "" ? undefined : darkLogoUrl }),
               );
@@ -269,69 +300,119 @@ function LookSection(props: { document: ManagedPolicyDocument; update: Update })
       />
       <SettingsRow
         title={gt`Default theme`}
-        description={gt`The theme every client starts on. People can still pick their own.`}
+        description={
+          theme?.locked
+            ? gt`Locked: every client uses this theme.`
+            : gt`The theme every client starts on. People can still pick their own.`
+        }
         control={
-          <Select
-            value={currentThemeId ?? UNSET}
-            onValueChange={(value) => {
-              if (value === null) return;
-              update((doc) =>
-                withPolicyEntry(
-                  doc,
-                  { scope: "server", key: "defaultTheme" },
-                  value === UNSET ? undefined : { value, locked: theme?.locked ?? false },
-                ),
-              );
-            }}
-          >
-            <SelectTrigger size="sm" aria-label={gt`Default theme`}>
-              <SelectValue>
-                {(value: string) =>
-                  value === UNSET
-                    ? gt`Users choose`
-                    : (themeOptions.find((candidate) => candidate.id === value)?.label ?? value)
+          <div className="flex items-center gap-2">
+            <Select
+              value={currentThemeId ?? UNSET}
+              onValueChange={(value) => {
+                if (value === null) return;
+                update((doc) =>
+                  withPolicyEntry(
+                    doc,
+                    { scope: "server", key: "defaultTheme" },
+                    value === UNSET ? undefined : { value, locked: theme?.locked ?? false },
+                  ),
+                );
+              }}
+            >
+              <SelectTrigger size="sm" aria-label={gt`Default theme`}>
+                <SelectValue>
+                  {(value: string) =>
+                    value === UNSET
+                      ? gt`Users choose`
+                      : (themeOptions.find((candidate) => candidate.id === value)?.label ?? value)
+                  }
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                <SelectItem value={UNSET}>{gt`Users choose`}</SelectItem>
+                {themeOptions.map((candidate) => (
+                  <SelectItem key={candidate.id} value={candidate.id}>
+                    {candidate.label}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+            {currentThemeId !== null ? (
+              <Toggle
+                size="compact"
+                variant="outline"
+                aria-label={gt`Lock default theme`}
+                pressed={theme?.locked === true}
+                onPressedChange={(locked) =>
+                  update((doc) =>
+                    withPolicyEntry(
+                      doc,
+                      { scope: "server", key: "defaultTheme" },
+                      { value: currentThemeId, locked },
+                    ),
+                  )
                 }
-              </SelectValue>
-            </SelectTrigger>
-            <SelectPopup>
-              <SelectItem value={UNSET}>{gt`Users choose`}</SelectItem>
-              {themeOptions.map((candidate) => (
-                <SelectItem key={candidate.id} value={candidate.id}>
-                  {candidate.label}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
+              >
+                {gt({ context: "policy rule" })`Locked`}
+              </Toggle>
+            ) : null}
+          </div>
         }
       />
       <SettingsRow
         title={gt`Thread order`}
-        description={gt`How conversations are ordered in the sidebar.`}
+        description={
+          threadOrder?.locked
+            ? gt`Locked: conversations in the sidebar always use this order.`
+            : gt`How conversations are ordered in the sidebar. People can still pick their own.`
+        }
         control={
-          <Select
-            value={typeof threadOrder?.value === "string" ? threadOrder.value : UNSET}
-            onValueChange={(value) => {
-              if (value === null) return;
-              update((doc) =>
-                withPolicyEntry(
-                  doc,
-                  { scope: "client", key: "sidebarThreadSortOrder" },
-                  value === UNSET ? undefined : { value, locked: threadOrder?.locked ?? false },
-                ),
-              );
-            }}
-          >
-            <SelectTrigger size="sm" aria-label={gt`Thread order`}>
-              <SelectValue>{(value: string) => threadOrderLabels[value] ?? value}</SelectValue>
-            </SelectTrigger>
-            <SelectPopup>
-              {Object.entries(threadOrderLabels).map(([value, label]) => (
-                <SelectItem key={value} value={value}>
-                  {label}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
+          <div className="flex items-center gap-2">
+            <Select
+              value={typeof threadOrder?.value === "string" ? threadOrder.value : UNSET}
+              onValueChange={(value) => {
+                if (value === null) return;
+                update((doc) =>
+                  withPolicyEntry(
+                    doc,
+                    { scope: "client", key: "sidebarThreadSortOrder" },
+                    value === UNSET ? undefined : { value, locked: threadOrder?.locked ?? false },
+                  ),
+                );
+              }}
+            >
+              <SelectTrigger size="sm" aria-label={gt`Thread order`}>
+                <SelectValue>{(value: string) => threadOrderLabels[value] ?? value}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                {Object.entries(threadOrderLabels).map(([value, label]) => (
+                  <SelectItem key={value} value={value}>
+                    {label}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+            {typeof threadOrder?.value === "string" ? (
+              <Toggle
+                size="compact"
+                variant="outline"
+                aria-label={gt`Lock thread order`}
+                pressed={threadOrder.locked === true}
+                onPressedChange={(locked) =>
+                  update((doc) =>
+                    withPolicyEntry(
+                      doc,
+                      { scope: "client", key: "sidebarThreadSortOrder" },
+                      { value: threadOrder.value, locked },
+                    ),
+                  )
+                }
+              >
+                {gt({ context: "policy rule" })`Locked`}
+              </Toggle>
+            ) : null}
+          </div>
         }
       />
     </SettingsSection>
@@ -601,127 +682,6 @@ function ProviderPinRow(props: {
         ) : null}
       </div>
     </SettingsRow>
-  );
-}
-
-function SecretsSection(props: { secrets: ReadonlyArray<RemoteSecretMeta> }) {
-  const gt = useGT();
-  const { busy, saveSecret, deleteSecret } = useCompanyPolicy();
-  const [kind, setKind] = useState<SecretInput["kind"]>("encrypted");
-  const [name, setName] = useState("");
-  const [value, setValue] = useState("");
-  const [provider, setProvider] = useState("1password");
-  const [reference, setReference] = useState("");
-  const kindLabels: Readonly<Record<SecretInput["kind"], string>> = {
-    encrypted: gt`Stored encrypted`,
-    reference: gt`1Password reference`,
-  };
-  const submit = async () => {
-    const trimmed = name.trim();
-    const saved = await saveSecret(
-      kind === "encrypted"
-        ? { kind, name: trimmed, value }
-        : { kind, name: trimmed, provider, reference },
-    );
-    if (saved) {
-      setName("");
-      setValue("");
-      setReference("");
-    }
-  };
-  return (
-    <SettingsSection
-      title={gt`Secrets`}
-      description={gt`Write-only: a saved value is never shown again. Saving a name that exists replaces it.`}
-    >
-      {props.secrets.map((secret) => (
-        <SettingsRow
-          key={secret.id}
-          title={<span className="font-mono">{secret.name}</span>}
-          description={
-            secret.kind === "reference" && secret.providerRef
-              ? `${secret.providerRef.provider}: ${secret.providerRef.reference}`
-              : gt`Stored encrypted, updated by ${{ actor: secret.updatedBy }}`
-          }
-          control={
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              disabled={busy}
-              aria-label={gt`Remove ${{ secret: secret.name }}`}
-              onClick={() => void deleteSecret(secret.name)}
-            >
-              <Trash2Icon />
-            </Button>
-          }
-        />
-      ))}
-      <div className="grid gap-2 px-3 py-3 sm:grid-cols-2 sm:px-4">
-        <Input
-          size="sm"
-          aria-label={gt`Secret name`}
-          placeholder={gt`Name`}
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-        />
-        <Select
-          value={kind}
-          onValueChange={(next) => {
-            if (next === "encrypted" || next === "reference") setKind(next);
-          }}
-        >
-          <SelectTrigger size="sm" aria-label={gt`How the secret is stored`}>
-            <SelectValue>{(next: SecretInput["kind"]) => kindLabels[next]}</SelectValue>
-          </SelectTrigger>
-          <SelectPopup>
-            <SelectItem value="encrypted">{kindLabels.encrypted}</SelectItem>
-            <SelectItem value="reference">{kindLabels.reference}</SelectItem>
-          </SelectPopup>
-        </Select>
-        {kind === "encrypted" ? (
-          <Input
-            size="sm"
-            type="password"
-            aria-label={gt`Secret value`}
-            placeholder={gt`Value`}
-            value={value}
-            onChange={(event) => setValue(event.target.value)}
-          />
-        ) : (
-          <>
-            <Input
-              size="sm"
-              aria-label={gt`Secret provider`}
-              placeholder="1password"
-              value={provider}
-              onChange={(event) => setProvider(event.target.value)}
-            />
-            <Input
-              size="sm"
-              aria-label={gt`Secret reference`}
-              placeholder="op://Vault/Item/credential"
-              value={reference}
-              onChange={(event) => setReference(event.target.value)}
-            />
-          </>
-        )}
-        <div className="flex justify-end sm:col-span-2">
-          <Button
-            size="sm"
-            disabled={
-              busy ||
-              name.trim() === "" ||
-              (kind === "encrypted"
-                ? value.length === 0
-                : provider.trim() === "" || reference.trim() === "")
-            }
-            onClick={() => void submit()}
-          >
-            <T>Save secret</T>
-          </Button>
-        </div>
-      </div>
-    </SettingsSection>
   );
 }
 

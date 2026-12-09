@@ -25,7 +25,7 @@ const rpcDown = () =>
     }),
   );
 
-const stalled: EnvironmentWakeClient.EnvironmentWakeRpcInvoker = {
+const stalled: EnvironmentWakeClient.EnvironmentWakeRpcClient = {
   retainIdleTunnel: () => Effect.never,
   ensureSandbox: () => Effect.never,
   restartSandbox: () => Effect.never,
@@ -37,7 +37,7 @@ describe("EnvironmentWakeClient.layerRpc", () => {
   it.effect("asks the worker about sandbox environments only, and maps ensure errors", () => {
     const retentionAsked: Array<string> = [];
     const keptAwake: Array<string> = [];
-    const rpcClient: EnvironmentWakeClient.EnvironmentWakeRpcInvoker = {
+    const rpcClient: EnvironmentWakeClient.EnvironmentWakeRpcClient = {
       retainIdleTunnel: (target) => {
         retentionAsked.push(target.environmentId);
         if (target.userId === "user-binding-rejects") {
@@ -71,7 +71,10 @@ describe("EnvironmentWakeClient.layerRpc", () => {
         true,
       );
       expect(
-        yield* wakeClient.retainIdleTunnel({ userId: "user-1", environmentId: "env-laptop" }),
+        yield* wakeClient.retainIdleTunnel({
+          userId: "user-1",
+          environmentId: EnvironmentId.make("env-laptop"),
+        }),
       ).toBe(false);
       expect(
         yield* wakeClient.retainIdleTunnel({
@@ -92,7 +95,10 @@ describe("EnvironmentWakeClient.layerRpc", () => {
       ]);
 
       yield* wakeClient.keepSandboxAwake({ userId: "user-1", environmentId: sandbox });
-      yield* wakeClient.keepSandboxAwake({ userId: "user-1", environmentId: "env-laptop" });
+      yield* wakeClient.keepSandboxAwake({
+        userId: "user-1",
+        environmentId: EnvironmentId.make("env-laptop"),
+      });
       // A keep-awake the worker misses is not the caller's failure.
       yield* wakeClient.keepSandboxAwake({
         userId: "user-rpc-down",

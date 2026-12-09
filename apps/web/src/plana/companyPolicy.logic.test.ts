@@ -1,4 +1,4 @@
-import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import { ProviderDriverKind, type ManagedPolicyDocument } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -7,9 +7,7 @@ import {
   withPolicyValues,
 } from "../components/settings/managedPolicyEdit.logic";
 import {
-  deleteCompanySecret,
   fetchCompanyPolicy,
-  saveCompanySecret,
   policyDocumentProblem,
   saveCompanyPolicy,
   settingForKey,
@@ -75,6 +73,54 @@ describe("editing the company policy from Settings rows", () => {
       hidden: ["branch"],
     });
   });
+
+  it("validates limits.providers for unknown drivers and duplicate env var names", () => {
+    expect(
+      policyDocumentProblem({
+        schemaVersion: 1,
+        organization: "Acme",
+        limits: {
+          providers: {
+            allowedDrivers: [ProviderDriverKind.make("not-a-driver")],
+          },
+        },
+      }),
+    ).toContain("not a known provider");
+
+    expect(
+      policyDocumentProblem({
+        schemaVersion: 1,
+        organization: "Acme",
+        limits: {
+          providers: {
+            instances: {
+              [ProviderDriverKind.make("not-a-driver")]: { locked: true },
+            },
+          },
+        },
+      }),
+    ).toContain("not a known provider");
+
+    expect(
+      policyDocumentProblem({
+        schemaVersion: 1,
+        organization: "Acme",
+        limits: {
+          providers: {
+            instances: {
+              [ProviderDriverKind.make("claudeAgent")]: {
+                locked: true,
+                environment: [
+                  { name: "HTTPS_PROXY", value: "https://a.example" },
+                  { name: "https_proxy", value: "https://b.example" },
+                ],
+              },
+            },
+          },
+        },
+      }),
+    ).toContain("repeats a variable");
+  });
 });
 
 describe("control plane auth", () => {
@@ -84,42 +130,9 @@ describe("control plane auth", () => {
     getBearerToken: () => Promise.resolve("clerk-jwt"),
   };
 
-  it("sends the signed-in admin's Clerk token for the organization", async () => {
-    const requests: Array<{ url: string; authorization: string | null }> = [];
-    vi.stubGlobal("fetch", (url: URL | string, init?: RequestInit) => {
-      requests.push({
-        url: String(url),
-        authorization: new Headers(init?.headers).get("authorization"),
-      });
-      return Promise.resolve(new Response(null, { status: 404 }));
-    });
-    try {
-      const result = await deleteCompanySecret(conn, "API_KEY");
-      expect(result.ok).toBe(false);
-      expect(requests).toEqual([
-        {
-          url: "https://policy.plana.test/v1/orgs/org_genova/secrets?name=API_KEY",
-          authorization: "Bearer clerk-jwt",
-        },
-      ]);
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-
-  it("round-trips policy versions and encodes conditional saves and secrets through the API", async () => {
+  it("round-trips policy versions and encodes conditional saves without content-type on GET", async () => {
     const document: ManagedPolicyDocument = { schemaVersion: 1, organization: "Acme" };
     const connection = { ...conn, orgId: "org/with space" };
-    const metadata = {
-      id: "s1",
-      orgId: connection.orgId,
-      name: "API_KEY",
-      kind: "encrypted",
-      providerRef: null,
-      keyVersion: 1,
-      updatedBy: "admin",
-      updatedAt: "2026-01-01",
-    };
     const headers = { etag: '"v3"', "x-policy-version": "3", "cache-control": "no-store" };
     const requests: Array<{ url: string; init: RequestInit }> = [];
     vi.stubGlobal("fetch", (url: URL, init: RequestInit) => {
@@ -135,11 +148,7 @@ describe("control plane auth", () => {
               updatedAt: "2026-01-01",
             }
           : document
-        : url.pathname.endsWith("/audit")
-          ? { entries: [] }
-          : init.method === "PUT"
-            ? { secret: metadata }
-            : { secrets: [metadata] };
+        : { entries: [] };
       return Promise.resolve(Response.json(body, { headers }));
     });
     try {
@@ -148,46 +157,25 @@ describe("control plane auth", () => {
         document,
         etag: headers.etag,
         version: 3,
-        secrets: [metadata],
         auditEntries: [],
       });
       expect(await saveCompanyPolicy({ conn: connection, document, etag: headers.etag })).toEqual({
         ok: true,
       });
-      expect(
-        await saveCompanySecret(connection, {
-          name: "API_KEY",
-          kind: "encrypted",
-          value: "secret value",
-        }),
-      ).toEqual({ ok: true });
-      expect(
-        await saveCompanySecret(connection, {
-          name: "REF",
-          kind: "reference",
-          provider: " onepassword ",
-          reference: " op://Vault/Item/key ",
-        }),
-      ).toEqual({ ok: true });
       for (const { url, init } of requests) {
         expect(url).toContain("/v1/orgs/org%2Fwith%20space/");
         expect(new Headers(init.headers).get("authorization")).toBe("Bearer clerk-jwt");
         expect(new Headers(init.headers).get("x-actor")).toBe("plana-admin-ui");
         expect(init.redirect).toBe("error");
       }
+      const reads = requests.filter(({ init }) => (init.method ?? "GET") === "GET");
+      for (const { init } of reads) {
+        expect(new Headers(init.headers).get("content-type")).toBeNull();
+      }
       const writes = requests.filter(({ init }) => init.method === "PUT");
+      expect(writes).toHaveLength(1);
       expect(new Headers(writes[0]!.init.headers).get("if-match")).toBe(headers.etag);
       expect(JSON.parse(String(writes[0]!.init.body))).toEqual(document);
-      expect(JSON.parse(String(writes[1]!.init.body))).toEqual({
-        name: "API_KEY",
-        kind: "encrypted",
-        value: "secret value",
-      });
-      expect(JSON.parse(String(writes[2]!.init.body))).toEqual({
-        name: "REF",
-        kind: "reference",
-        providerRef: { provider: "onepassword", reference: "op://Vault/Item/key" },
-      });
     } finally {
       vi.unstubAllGlobals();
     }

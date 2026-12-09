@@ -26,6 +26,7 @@ import {
   poolKey,
   type PooledPageFrame,
 } from "./framePool";
+import { MCP_APP_HOST_CONTROLS_CSS } from "./hostControls";
 import { formatAppPageHeading, formatAppPageTitle } from "./pageLabels";
 import { PageMessageDialog } from "./PageMessageDialog";
 import { mcpAppPages, mcpAppPagesConnectionKey } from "./state";
@@ -55,6 +56,9 @@ function PooledPage(props: {
     environmentId: entry.environmentId,
     pageTool: entry.pageTool,
     appId,
+    active: props.active,
+    rowId: entry.rowId,
+    toolCall: entry.toolCall,
     state: props.state,
     hidden: props.hidden,
   });
@@ -67,8 +71,9 @@ function PooledPage(props: {
         toolCall={entry.toolCall}
         active={props.active}
         handlers={handlers}
+        hostControlsCss={MCP_APP_HOST_CONTROLS_CSS}
       />
-      {messageRequest === null ? null : (
+      {!props.active || messageRequest === null ? null : (
         <PageMessageDialog
           environmentId={entry.environmentId}
           appTitle={formatAppPageTitle(found?.page.title, appId)}
@@ -109,6 +114,7 @@ export function McpAppPageView(props: {
   const [failure, setFailure] = useState<{ readonly key: string; readonly message: string } | null>(
     null,
   );
+  const [reopenNonce, setReopenNonce] = useState(0);
   const targetKey = connection === null ? null : poolKey({ environmentId, connection, pageTool });
   const pooled = pool.find((entry) => poolKey(entry) === targetKey);
   // While the listing loads or the server cannot be reached, an open page keeps working.
@@ -121,8 +127,11 @@ export function McpAppPageView(props: {
   // A row that leaves the list, such as one the app just marked done, keeps its open frame.
   const want = row === undefined && pooled?.rowId !== rowId ? undefined : target;
   const wantKey = want === undefined ? null : targetKey;
-  // One open per page and row: a late answer for another one never shows.
-  const openKey = want === undefined ? null : JSON.stringify([wantKey, rowId]);
+  const openArguments = row === null ? {} : row === undefined ? undefined : row.arguments;
+  const openArgumentsJson = openArguments === undefined ? null : JSON.stringify(openArguments);
+  // One open per page, row, arguments, and reload generation: a late answer never overwrites newer state.
+  const openKey =
+    want === undefined ? null : JSON.stringify([wantKey, rowId, openArgumentsJson, reopenNonce]);
   const active = want === undefined ? undefined : pooled;
   const nextPool = nextFramePool(
     pool,
@@ -137,19 +146,30 @@ export function McpAppPageView(props: {
   const currentKey = useStableCallback(() => openKey);
   // Every open in flight: coming back to a page before its answer does not call its tool again.
   const opening = useRef(new Set<string>());
-  const needsOpen = openKey !== null && active?.rowId !== rowId && failure?.key !== openKey;
-  const openArguments = row?.arguments ?? {};
+  const activeArgumentsJson =
+    active === undefined ? null : JSON.stringify(active.toolCall.arguments ?? {});
+  const activeMatches =
+    active !== undefined &&
+    active.rowId === rowId &&
+    (openArgumentsJson === null || activeArgumentsJson === openArgumentsJson);
+  const needsOpen =
+    openKey !== null && openArguments !== undefined && !activeMatches && failure?.key !== openKey;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opening a page calls its tool on the environment; a pooled page shows without one
   useEffect(() => {
-    if (!needsOpen || openKey === null || want === undefined || opening.current.has(openKey))
+    if (
+      !needsOpen ||
+      openKey === null ||
+      want === undefined ||
+      openArguments === undefined ||
+      opening.current.has(openKey)
+    )
       return;
     const key = openKey;
     const target = want;
     opening.current.add(key);
-    void openPage({ environmentId, input: { pageTool, arguments: openArguments } }).then(
-      (result) => {
-        opening.current.delete(key);
-        // An answer for a page, environment or pages server the user has since left never shows.
+    void openPage({ environmentId, input: { pageTool, arguments: openArguments } })
+      .then((result) => {
+        // An answer for a page, environment, arguments, or reload the user has since left never shows.
         if (currentKey() !== key) return;
         if (result._tag !== "Success") {
           const error = squashAtomCommandFailure(result);
@@ -169,15 +189,19 @@ export function McpAppPageView(props: {
             new Set(current.map(poolKey)),
           ),
         );
-      },
-    );
+      })
+      .finally(() => {
+        opening.current.delete(key);
+      });
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The key names everything an open reads.
   }, [needsOpen, openKey]);
 
   const reopen = () => {
+    opening.current.clear();
     pagesQuery.refresh();
     setFailure(null);
     setPool((current) => current.filter((entry) => poolKey(entry) !== wantKey));
+    setReopenNonce((count) => count + 1);
   };
 
   const heading = formatAppPageHeading({

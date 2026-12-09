@@ -34,6 +34,7 @@ export interface FakeExecutorRequest {
   readonly method: string;
   readonly session: string | undefined;
   readonly authorization: string | undefined;
+  readonly headers: Readonly<Record<string, string>>;
   readonly params: Readonly<Record<string, unknown>>;
 }
 
@@ -47,7 +48,8 @@ export interface FakeExecutorOptions {
   readonly stream?: boolean;
 }
 
-export const pageUri = (slug: string, uri: string) => `ui://${slug}/${encodeURIComponent(uri)}`;
+export const pageUri = (slug: string, uri: string) =>
+  slug === "" ? uri : `ui://${slug}/${encodeURIComponent(uri)}`;
 
 const declaredTools = (apps: ReadonlyArray<FakeExecutorApp>) =>
   apps.flatMap((app) =>
@@ -55,7 +57,7 @@ const declaredTools = (apps: ReadonlyArray<FakeExecutorApp>) =>
       app,
       value: tool.value,
       tool: {
-        name: `${app.slug}.${tool.name}`,
+        name: app.slug === "" ? tool.name : `${app.slug}.${tool.name}`,
         ...(tool.title === undefined ? {} : { title: tool.title }),
         description: tool.name,
         inputSchema: {
@@ -100,6 +102,7 @@ const eventStream = (message: unknown) => {
 /** An Executor MCP server reached in memory as an `HttpClient`, with a log of what it was asked. */
 export const makeFakeExecutor = (options: FakeExecutorOptions) => {
   const requests: Array<FakeExecutorRequest> = [];
+  const closedSessions: Array<string> = [];
   const sessions = new Set<string>();
   let sessionCount = 0;
   let apps = options.apps;
@@ -181,6 +184,7 @@ export const makeFakeExecutor = (options: FakeExecutorOptions) => {
       method: message.method,
       session,
       authorization: headers.authorization,
+      headers: { ...headers },
       params: message.params ?? {},
     });
     if (options.status !== undefined) return new Response("", { status: options.status });
@@ -210,16 +214,21 @@ export const makeFakeExecutor = (options: FakeExecutorOptions) => {
   const client = HttpClient.make((request) => {
     const body =
       request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "";
-    const response =
-      request.method === "DELETE"
-        ? new Response(null, { status: 200 })
-        : answer(body, request.headers);
+    if (request.method === "DELETE") {
+      const session = request.headers["mcp-session-id"];
+      if (session !== undefined) closedSessions.push(session);
+      return Effect.succeed(
+        HttpClientResponse.fromWeb(request, new Response(null, { status: 200 })),
+      );
+    }
+    const response = answer(body, request.headers);
     return Effect.succeed(HttpClientResponse.fromWeb(request, response));
   });
 
   return {
     client,
     requests,
+    closedSessions,
     /** Forgets every session, as a restarted server does. */
     expireSessions: () => sessions.clear(),
     /** Redeploys the apps, as a new app version does. */

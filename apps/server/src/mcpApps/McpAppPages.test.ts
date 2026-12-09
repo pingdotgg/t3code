@@ -1,12 +1,16 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { McpAppRequestError } from "@t3tools/contracts";
 import { readMcpAppReference } from "@t3tools/shared/mcpApp";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Scope from "effect/Scope";
+import { TestClock } from "effect/testing";
 import { HttpClient } from "effect/http";
 
 import * as ServerConfig from "../config.ts";
@@ -45,7 +49,6 @@ describe("McpAppPages", () => {
         apps: [
           {
             id: "mcp-apps-inbox",
-            hidden: false,
             pages: [
               {
                 pageTool: "mcp-apps-inbox.list_inbox",
@@ -73,7 +76,6 @@ describe("McpAppPages", () => {
           },
           {
             id: "items",
-            hidden: false,
             pages: [
               {
                 pageTool: "items.show_items",
@@ -320,10 +322,10 @@ describe("McpAppPages", () => {
       const hidden = yield* pages.list;
       // Hidden apps stay listed so they can be shown again, without rows.
       assert.deepStrictEqual(
-        hidden._tag === "ready" ? hidden.apps.map((app) => [app.id, app.hidden, app.rows]) : [],
+        hidden._tag === "ready" ? hidden.apps.map((app) => [app.id, app.rows]) : [],
         [
-          ["mcp-apps-inbox", true, []],
-          ["items", true, []],
+          ["mcp-apps-inbox", []],
+          ["items", []],
         ],
       );
 
@@ -331,6 +333,172 @@ describe("McpAppPages", () => {
       assert.deepStrictEqual(yield* pages.list, { _tag: "off" });
       assert.strictEqual(yield* reason(open("items.show_items")), "pages-off");
       assert.isFalse(yield* pages.documentAllowed(first.document.attachmentId));
+    }).pipe(withToken, Effect.provide(pagesLayer(fake)));
+  });
+
+  it.effect("closes the MCP session cleanly when the layer scope shuts down", () =>
+    Effect.gen(function* () {
+      const fake = makeFakeExecutor({ apps: [items] });
+      const scope = yield* Scope.make();
+      const context = yield* Layer.buildWithScope(pagesLayer(fake), scope).pipe(withToken);
+      const pages = Context.get(context, McpAppPages.McpAppPages);
+      yield* pages.list.pipe(withToken);
+      assert.deepStrictEqual(fake.closedSessions, []);
+      yield* Scope.close(scope, Exit.void);
+      assert.deepStrictEqual(fake.closedSessions, ["session-1"]);
+    }),
+  );
+
+  it.effect("strips case-variant Authorization headers before setting OAuth Bearer token", () => {
+    const fake = makeFakeExecutor({ apps: [items] });
+    const oauth = Layer.mock(McpClientOAuth.McpClientOAuth)({
+      holdsToken: () => Effect.succeed(true),
+      accessToken: () => Effect.succeed("oauth-token"),
+    });
+    return Effect.gen(function* () {
+      const pages = yield* McpAppPages.McpAppPages;
+      yield* pages.list;
+      assert.isAbove(fake.requests.length, 0);
+      for (const request of fake.requests) {
+        const authKeys = Object.keys(request.headers).filter(
+          (key) => key.toLowerCase() === "authorization",
+        );
+        assert.deepStrictEqual(authKeys, ["authorization"]);
+        assert.strictEqual(request.authorization, "Bearer oauth-token");
+      }
+    }).pipe(withToken, Effect.provide(pagesLayer(fake).pipe(Layer.provide(oauth))));
+  });
+
+  it.effect("revokes cached documents when resolved credentials change", () => {
+    const fake = makeFakeExecutor({ apps: [items] });
+    return Effect.gen(function* () {
+      const pages = yield* McpAppPages.McpAppPages;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const opened = yield* pages.open({ pageTool: "items.show_items", arguments: {} });
+      const ref = readMcpAppReference(opened.document)!;
+      assert.isTrue(yield* pages.documentAllowed(ref.attachmentId));
+
+      yield* settings.updateSettings({
+        mcpServers: {
+          executor: {
+            enabled: false,
+            transport: {
+              type: "http",
+              url: "https://executor.test/mcp",
+              headers: [
+                {
+                  name: "Authorization",
+                  value: "Bearer rotated-api-key",
+                  sensitive: false,
+                },
+              ],
+            },
+          },
+        },
+      });
+      assert.isFalse(yield* pages.documentAllowed(ref.attachmentId));
+    }).pipe(withToken, Effect.provide(pagesLayer(fake)));
+  });
+
+  it.effect("refreshes cached tools after TTL so removed tools cannot stay callable", () => {
+    const fake = makeFakeExecutor({ apps: [items] });
+    return Effect.gen(function* () {
+      const pages = yield* McpAppPages.McpAppPages;
+      yield* pages.list;
+      const before = yield* pages.source("items.show_items");
+      yield* before.callTool("items.show_item", { id: "1" });
+
+      // Remove show_item on the server.
+      fake.deploy([
+        {
+          ...items,
+          tools: items.tools.filter((tool) => tool.name !== "show_item"),
+        },
+      ]);
+
+      // Advance past the 60s tools cache TTL so source() refreshes tools/list.
+      yield* TestClock.adjust("61 seconds");
+      const after = yield* pages.source("items.show_items");
+      assert.strictEqual(
+        yield* reason(after.callTool("items.show_item", { id: "1" })),
+        "tool-not-callable",
+      );
+    }).pipe(withToken, Effect.provide(pagesLayer(fake)));
+  });
+
+  it.effect("times out a stalled MCP handshake and a stalled OAuth lookup", () =>
+    Effect.gen(function* () {
+      const fake = makeFakeExecutor({ apps: [items] });
+      const httpEntered = yield* Deferred.make<void>();
+      const stalledClient = HttpClient.make(() =>
+        Deferred.succeed(httpEntered, undefined).pipe(Effect.andThen(Effect.never)),
+      );
+      const fiber = yield* Effect.gen(function* () {
+        const pages = yield* McpAppPages.McpAppPages;
+        return yield* reason(pages.open({ pageTool: "items.show_items", arguments: {} }));
+      }).pipe(
+        withToken,
+        Effect.provide(pagesLayer({ ...fake, client: stalledClient })),
+        Effect.forkChild,
+      );
+      yield* Deferred.await(httpEntered);
+      yield* TestClock.adjust("31 seconds");
+      assert.strictEqual(yield* Fiber.join(fiber), "request-failed");
+
+      const oauthEntered = yield* Deferred.make<void>();
+      const stalledOauth = Layer.mock(McpClientOAuth.McpClientOAuth)({
+        holdsToken: () => Effect.succeed(true),
+        accessToken: () =>
+          Deferred.succeed(oauthEntered, undefined).pipe(Effect.andThen(Effect.never)),
+      });
+      const oauthFiber = yield* Effect.gen(function* () {
+        const pages = yield* McpAppPages.McpAppPages;
+        return yield* reason(pages.open({ pageTool: "items.show_items", arguments: {} }));
+      }).pipe(
+        withToken,
+        Effect.provide(pagesLayer(fake).pipe(Layer.provide(stalledOauth))),
+        Effect.forkChild,
+      );
+      yield* Deferred.await(oauthEntered);
+      yield* TestClock.adjust("31 seconds");
+      assert.strictEqual(yield* Fiber.join(oauthFiber), "request-failed");
+    }),
+  );
+
+  it.effect("allows sibling tools and ui resources on non-namespaced standard MCP servers", () => {
+    const standardServer = {
+      slug: "",
+      tools: [
+        {
+          name: "show_dashboard",
+          title: "Dashboard",
+          readOnly: true,
+          uri: "ui://dashboard/index.html",
+          value: () => ({ ok: true }),
+        },
+        {
+          name: "save_item",
+          readOnly: false,
+          visibility: ["app"] as const,
+          uri: "ui://dashboard/index.html",
+          value: (args: Readonly<Record<string, unknown>>) => ({ saved: args.id }),
+        },
+      ],
+      pages: { "ui://dashboard/index.html": "<!doctype html><main>Dashboard</main>" },
+    };
+    const fake = makeFakeExecutor({ apps: [standardServer] });
+    return Effect.gen(function* () {
+      const pages = yield* McpAppPages.McpAppPages;
+      const source = yield* pages.source("show_dashboard");
+      const tools = yield* source.listTools;
+      assert.deepStrictEqual(
+        tools.map((tool) => tool.name),
+        ["show_dashboard", "save_item"],
+      );
+      const called = yield* source.callTool("save_item", { id: "42" });
+      assert.deepStrictEqual(plain(called.structuredContent), { saved: "42" });
+      const resource = yield* source.readResource("ui://dashboard/index.html");
+      assert.lengthOf(resource.contents, 1);
     }).pipe(withToken, Effect.provide(pagesLayer(fake)));
   });
 });

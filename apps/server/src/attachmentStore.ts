@@ -27,8 +27,10 @@ const ATTACHMENT_ID_PATTERN = new RegExp(
 );
 
 export const PENDING_ATTACHMENT_THREAD_SEGMENT = "pending";
+export const MCP_APP_PAGE_ATTACHMENT_PREFIX = "mcp-app-pages-";
 const PENDING_ATTACHMENT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const PARTIAL_UPLOAD_MAX_AGE_MS = 60 * 60 * 1000;
+const MCP_APP_PAGE_SNAPSHOT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 export function toSafeThreadAttachmentSegment(threadId: string): string | null {
   const segment = threadId
@@ -275,7 +277,9 @@ export function sweepStalePendingAttachments(input: {
   let deleted = 0;
   for (const entry of entries) {
     const isPartial = entry.endsWith(".part");
-    if (!isPartial) {
+    const isPageSnapshot =
+      !isPartial && entry.startsWith(MCP_APP_PAGE_ATTACHMENT_PREFIX) && entry.endsWith(".html");
+    if (!isPartial && !isPageSnapshot) {
       const attachmentId = parseAttachmentIdFromRelativePath(
         entry.endsWith(".txt") && entry.slice(0, -4).includes(".") ? entry.slice(0, -4) : entry,
       );
@@ -295,7 +299,11 @@ export function sweepStalePendingAttachments(input: {
       continue;
     }
     try {
-      const maxAgeMs = isPartial ? PARTIAL_UPLOAD_MAX_AGE_MS : PENDING_ATTACHMENT_MAX_AGE_MS;
+      const maxAgeMs = isPartial
+        ? PARTIAL_UPLOAD_MAX_AGE_MS
+        : isPageSnapshot
+          ? MCP_APP_PAGE_SNAPSHOT_MAX_AGE_MS
+          : PENDING_ATTACHMENT_MAX_AGE_MS;
       if (input.nowMs - NodeFS.statSync(resolved).mtimeMs > maxAgeMs) {
         NodeFS.unlinkSync(resolved);
         deleted += 1;

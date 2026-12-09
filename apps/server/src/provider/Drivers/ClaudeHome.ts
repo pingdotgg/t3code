@@ -15,6 +15,21 @@ import { parseGitfileTarget } from "../../project/worktreeContainer.ts";
 import { readClaudeSettingsEnv } from "./ClaudeSkills.ts";
 
 const quotePath = Schema.encodeSync(Schema.fromJsonString(Schema.String));
+const encodeJsonString = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+/**
+ * Writes Claude CLI settings JSON to a scoped temporary file so env/credentials stay out of argv.
+ */
+export const writeScopedClaudeSettingsFile = Effect.fn("writeScopedClaudeSettingsFile")(function* (
+  settings: string | Readonly<Record<string, unknown>>,
+  prefix = "t3code-claude-settings-",
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const content = typeof settings === "string" ? settings : yield* encodeJsonString(settings);
+  const filePath = yield* fileSystem.makeTempFileScoped({ prefix, suffix: ".json" });
+  yield* fileSystem.writeFileString(filePath, content);
+  return filePath;
+});
 
 export const resolveClaudeHomePath = Effect.fn("resolveClaudeHomePath")(function* (
   config: Pick<ClaudeSettings, "homePath">,
@@ -106,6 +121,15 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
   );
   // A turned-off Claude never runs, so its settings stay unread.
   if (!config.enabled) return environment;
+  const platform = yield* HostProcess.Platform;
+  const isEntrypointLocked = (instanceEnvironment ?? []).some(
+    ({ name, locked }) =>
+      locked === true &&
+      (platform === "win32"
+        ? name.toUpperCase() === "CLAUDE_CODE_ENTRYPOINT"
+        : name === "CLAUDE_CODE_ENTRYPOINT"),
+  );
+  if (isEntrypointLocked) return environment;
   const settingsEntrypoint = (yield* readClaudeSettingsEnv(config, undefined, environment))
     .CLAUDE_CODE_ENTRYPOINT;
   return settingsEntrypoint

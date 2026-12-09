@@ -20,6 +20,7 @@ import * as EnvironmentCredentials from "../environments/EnvironmentCredentials.
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as EnvironmentWakeClient from "../environments/EnvironmentWakeClient.ts";
 import * as SandboxEnsureQueue from "../environments/SandboxEnsureQueue.ts";
+import * as SandboxWake from "../environments/SandboxWake.ts";
 import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvider.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
 import * as T3ChatAccounts from "../t3chat/T3ChatAccounts.ts";
@@ -148,7 +149,6 @@ describe("Clerk webhook on a relay that runs sandboxes", () => {
       expect(ensured).toEqual([
         {
           userId: "user_new",
-          linked: false,
           linkGrant: `grant:user_new:${sandboxEnvironmentIdForUser("user_new")}`,
         },
       ]);
@@ -207,8 +207,8 @@ describe("Clerk webhook on a relay that runs sandboxes", () => {
             issueLinkChallenge: ({ userId, environmentId }) =>
               Effect.succeed(`grant:${userId}:${environmentId}`),
           }),
-          Layer.mock(EnvironmentWakeClient.EnvironmentWakeClient, {
-            ensureSandbox: (request) =>
+          Layer.mock(SandboxWake.SandboxWake, {
+            ensureUnlinked: (request) =>
               Effect.suspend(() => {
                 ensured.push(request);
                 return state.ensureFails
@@ -265,6 +265,9 @@ const layerAccountDeletionTest = (fakeDb: RelayDb.RelayDb["Service"], calls: Arr
                   new EnvironmentWakeClient.SandboxEnsureError({ reason: "delete_pending" }),
                 )
               : Effect.sync(() => void calls.push(`delete-sandbox ${userId}`)),
+        }),
+        Layer.mock(SandboxWake.SandboxWake, {
+          clear: (userId) => Effect.sync(() => void calls.push(`clear-sandbox-wake ${userId}`)),
         }),
         Layer.mock(HookInbox.HookInbox, {
           clear: ({ endpointKey }) => Effect.sync(() => void calls.push(`clear ${endpointKey}`)),
@@ -358,6 +361,7 @@ describe("AccountDeletion", () => {
           "delete relay_managed_tunnel_limits user_1",
           "unlink-t3chat user_1",
           "delete-sandbox user_1",
+          "clear-sandbox-wake user_1",
         ]);
 
         // A link with a new key committed after the identities were read: the pass rolls back

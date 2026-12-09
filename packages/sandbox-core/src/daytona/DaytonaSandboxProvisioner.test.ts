@@ -1,5 +1,6 @@
 import * as Daytona from "@alchemy.run/daytona";
 import { describe, expect, it } from "@effect/vitest";
+import { EnvironmentId } from "@t3tools/contracts";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import type * as Alchemy from "alchemy";
 import * as Duration from "effect/Duration";
@@ -10,7 +11,11 @@ import * as Schema from "effect/Schema";
 
 import { verifySandboxBackupToken } from "../bootstrap/sandboxBackup.ts";
 
-import { EnvironmentSandboxRegistry, SandboxProvisioner } from "../wake/SandboxWakeWorker.ts";
+import {
+  EnvironmentSandboxRegistry,
+  SandboxDeleter,
+  SandboxProvisioner,
+} from "../wake/SandboxWakeWorker.ts";
 import * as DaytonaSandboxProvisioner from "./DaytonaSandboxProvisioner.ts";
 
 class BackupUnavailable extends Schema.TaggedError<BackupUnavailable>()("BackupUnavailable", {}) {}
@@ -111,6 +116,7 @@ const makeDaytona = () => {
               ? {
                   status: state.found,
                   sandbox: {
+                    ...sandbox,
                     resetSandboxIdleTimer: () => Effect.sync(() => void (state.idleResets += 1)),
                   },
                 }
@@ -125,21 +131,27 @@ const makeDaytona = () => {
   const sandboxes = { client, runtimeContext: FAKE_RUNTIME_CONTEXT };
   const layer = DaytonaSandboxProvisioner.layerProvisioner({
     sandboxes,
-    deleteBackup: (environmentId) =>
-      Effect.gen(function* () {
-        state.backupDeleteCalls += 1;
-        expect([...state.named.keys()]).toEqual(["sbx_other"]);
-        if (state.backupDeleteFails) return yield* new BackupUnavailable();
-        for (const key of state.backups) {
-          if (key.startsWith(`${environmentId}/`)) state.backups.delete(key);
-        }
-      }),
     orgId: "org_acme",
     relayUrl: "https://relay.example.com",
     env: { T3CODE_POLICY_URL: "https://policy.example.com/v1/orgs/org_acme/policy" },
     backup: { credentialsUrl: "https://backup.example.com", key: BACKUP_KEY },
   });
-  return { state, layer, registry: DaytonaSandboxProvisioner.layerRegistry(sandboxes) };
+  const deleter = DaytonaSandboxProvisioner.layerDeleter(sandboxes, (environmentId) =>
+    Effect.gen(function* () {
+      state.backupDeleteCalls += 1;
+      expect([...state.named.keys()]).toEqual(["sbx_other"]);
+      if (state.backupDeleteFails) return yield* new BackupUnavailable();
+      for (const key of state.backups) {
+        if (key.startsWith(`${environmentId}/`)) state.backups.delete(key);
+      }
+    }),
+  );
+  return {
+    state,
+    layer,
+    deleter,
+    registry: DaytonaSandboxProvisioner.layerRegistry(sandboxes),
+  };
 };
 
 const target = { userId: USER_ID, environmentId: ENVIRONMENT_ID };
@@ -149,7 +161,7 @@ const restart = SandboxProvisioner.pipe(Effect.flatMap((sandboxes) => sandboxes.
 const keepAwake = SandboxProvisioner.pipe(
   Effect.flatMap((sandboxes) => sandboxes.keepAwake(target)),
 );
-const remove = SandboxProvisioner.pipe(Effect.flatMap((sandboxes) => sandboxes.delete(target)));
+const remove = SandboxDeleter.pipe(Effect.flatMap((sandboxes) => sandboxes.delete(target)));
 
 describe("DaytonaSandboxProvisioner", () => {
   it.effect("asks every time for the one sandbox named after the account, with one input", () => {
@@ -186,8 +198,23 @@ describe("DaytonaSandboxProvisioner", () => {
       expect(Result.isSuccess(result)).toBe(true);
       expect(state.restarts).toBe(1);
       expect(state.backups.has(`${ENVIRONMENT_ID}/db`)).toBe(true);
-      expect(state.getOrCreates.map((call) => call.name)).toEqual([ENVIRONMENT_ID]);
+      expect(state.getOrCreates).toHaveLength(0);
       expect(state.waitedRunning).toEqual(["sbx_acme_1"]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("fails restart without creating an unlinked sandbox when none exists", () => {
+    const { state, layer } = makeDaytona();
+    state.found = undefined;
+    return Effect.gen(function* () {
+      const result = yield* Effect.result(restart);
+      expect(Result.isFailure(result) && result.failure).toMatchObject({
+        _tag: "DaytonaSandboxNotFound",
+        environmentId: ENVIRONMENT_ID,
+      });
+      expect(state.restarts).toBe(0);
+      expect(state.getOrCreates).toHaveLength(0);
+      expect(state.waitedRunning).toEqual([]);
     }).pipe(Effect.provide(layer));
   });
 
@@ -211,7 +238,9 @@ describe("DaytonaSandboxProvisioner", () => {
       const sandboxes = yield* EnvironmentSandboxRegistry;
       state.found = "paused";
       expect(yield* sandboxes.hasSandbox(target)).toBe(true);
-      expect(yield* sandboxes.hasSandbox({ ...target, environmentId: "env-laptop" })).toBe(false);
+      expect(
+        yield* sandboxes.hasSandbox({ ...target, environmentId: EnvironmentId.make("env-laptop") }),
+      ).toBe(false);
       state.found = undefined;
       expect(yield* sandboxes.hasSandbox(target)).toBe(false);
       state.findFails = true;
@@ -224,12 +253,12 @@ describe("DaytonaSandboxProvisioner", () => {
   });
 
   it.effect("deletes every sandbox named after the account, and deleting again succeeds", () => {
-    const { state, layer } = makeDaytona();
+    const { state, deleter } = makeDaytona();
     return Effect.gen(function* () {
       state.deletionPending = true;
       const pending = yield* Effect.result(remove);
       expect(Result.isFailure(pending) && pending.failure).toMatchObject({
-        _tag: "DaytonaDeletionPending",
+        _tag: "SandboxDeletionPending",
       });
       expect(state.deleted).toEqual(["sbx_acme_1", "sbx_acme_2"]);
       expect(state.backupDeleteCalls).toBe(0);
@@ -245,7 +274,7 @@ describe("DaytonaSandboxProvisioner", () => {
       expect([...state.named.keys()]).toEqual(["sbx_other"]);
       yield* remove;
       expect([...state.named.keys()]).toEqual(["sbx_other"]);
-    }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(deleter));
   });
 
   it.effect("links with t3 connect --grant on the sandbox's state dir", () => {

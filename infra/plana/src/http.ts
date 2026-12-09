@@ -24,7 +24,7 @@ import {
   PolicyReadAccess,
   PolicyRequestErrors,
   PolicyUnauthorized,
-} from "@t3tools/contracts/plana-policy";
+} from "@t3tools/shared/planaPolicyApi";
 import type { ClerkTokenVerifier } from "./clerkAuth.ts";
 import * as PolicyCrypto from "./crypto.ts";
 import * as PolicyControlPlane from "./service.ts";
@@ -56,7 +56,7 @@ export interface PolicyHttpAuthConfig {
 // strips its `Origin` on remote requests, so an origin allowlist would refuse it.
 const layerCors = HttpRouter.middleware(
   HttpMiddleware.cors({
-    allowedMethods: ["GET", "PUT", "DELETE", "OPTIONS"],
+    allowedMethods: ["GET", "PUT", "OPTIONS"],
     allowedHeaders: ["authorization", "content-type", "if-match", "if-none-match", "x-actor"],
     exposedHeaders: ["etag", "x-policy-version"],
     maxAge: 86_400,
@@ -170,31 +170,22 @@ const layerOrgAccess = (auth: PolicyHttpAuthConfig) =>
   );
 
 const INVALID_JSON = "Invalid JSON request body";
-const INVALID_SECRET =
-  'Invalid secret payload: provide kind="encrypted" with non-empty value or kind="reference" with providerRef.';
 
 const layerRequestErrors = HttpApiMiddleware.layerSchemaErrorTransform(
   PolicyRequestErrors,
-  (error, { endpoint }) => {
+  (error) => {
     if (error.kind !== "Payload") return Effect.fail(error);
-    // HttpApi reports a body that is not JSON as a root InvalidValue; shape mismatches nest deeper.
-    const unparseable = error.cause.issue._tag === "InvalidValue";
-    return Effect.fail(
-      new PolicyBadRequest({
-        error: endpoint.identifier === "putSecret" && !unparseable ? INVALID_SECRET : INVALID_JSON,
-      }),
-    );
+    return Effect.fail(new PolicyBadRequest({ error: INVALID_JSON }));
   },
 );
 
 // Cloudflare weakens the ETag of a response it compresses, so browsers send our tag back as W/"…".
-const opaqueEtag = (header: string | undefined) => header?.trim().replace(/^W\//, "");
+const opaqueEtag = (header: string | undefined) => header?.trim().replace(/^W\/(?=")/, "");
 
 const toHttpError = (
   error:
     | PolicyControlPlane.PolicyValidationError
     | PolicyControlPlane.PolicyConflictError
-    | PolicyCrypto.SecretCryptoError
     | PolicyControlPlane.PolicyStoreError,
 ) => {
   switch (error._tag) {
@@ -246,7 +237,7 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
             }
             return HttpApiSchema.withHeaders({
               body: document,
-              headers: { ...versionHeaders, "cache-control": "no-cache" },
+              headers: { ...versionHeaders, "cache-control": "private, no-store" },
             });
           }),
         )
@@ -255,7 +246,9 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
           Effect.fn("PolicyHttp.putPolicy")(function* ({ params, headers, payload }) {
             const expectedEtag =
               headers["if-match"] !== undefined
-                ? (opaqueEtag(headers["if-match"]) ?? "")
+                ? headers["if-match"].trim() === "*"
+                  ? "*"
+                  : (opaqueEtag(headers["if-match"]) ?? "")
                 : headers["if-none-match"]?.trim() === "*"
                   ? null
                   : undefined;
@@ -271,40 +264,6 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
               body: stored,
               headers: { etag: stored.etag, "x-policy-version": stored.version },
             });
-          }),
-        )
-        .handle(
-          "listSecrets",
-          Effect.fn("PolicyHttp.listSecrets")(function* ({ params }) {
-            const secrets = yield* service
-              .listSecrets(params.orgId)
-              .pipe(Effect.catch(toHttpError));
-            return { secrets };
-          }),
-        )
-        .handle(
-          "putSecret",
-          Effect.fn("PolicyHttp.putSecret")(function* ({ params, payload }) {
-            const secret = yield* service
-              .putSecret({ ...payload, orgId: params.orgId, actor: yield* PolicyActor })
-              .pipe(Effect.catch(toHttpError));
-            return { secret };
-          }),
-        )
-        .handle(
-          "deleteSecret",
-          Effect.fn("PolicyHttp.deleteSecret")(function* ({ params, query }) {
-            if (!query.name) {
-              return yield* new PolicyBadRequest({ error: "name query parameter is required" });
-            }
-            const removed = yield* service
-              .deleteSecret({
-                orgId: params.orgId,
-                name: query.name,
-                actor: yield* PolicyActor,
-              })
-              .pipe(Effect.catch(toHttpError));
-            return { removed };
           }),
         )
         .handle(

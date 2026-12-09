@@ -599,9 +599,42 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
       const policy = yield* remote("unreachable");
       assert.strictEqual(policy.summary, undefined);
 
-      reply = { schemaVersion: 1, organization: "Acme", ui: { shell: "plana", hidden: ["git"] } };
+      reply = {
+        schemaVersion: 1,
+        organization: "Acme",
+        ui: { shell: "plana", hidden: ["git"] },
+        limits: {
+          maxRuntimeMode: "approval-required",
+          providers: {
+            allowedDrivers: [ProviderDriverKind.make("claudeAgent")],
+          },
+        },
+      };
       yield* policy.reload.pipe(Effect.provideService(FetchHttpClient.Fetch, fetchStub));
       assert.deepEqual(policy.summary?.ui, { shell: "plana", hidden: ["git"] });
+      assert.strictEqual(policy.summary?.limits?.maxRuntimeMode, "approval-required");
+      assert.deepEqual(policy.summary?.limits?.providers?.allowedDrivers, [
+        ProviderDriverKind.make("claudeAgent"),
+      ]);
+
+      // Subsequent mid-flight limits changes stay pinned to the first recovered policy's limits.
+      reply = {
+        schemaVersion: 1,
+        organization: "Acme",
+        ui: { shell: "plana", hidden: ["git", "dev"] },
+        limits: {
+          maxRuntimeMode: "full-access",
+          providers: {
+            allowedDrivers: [ProviderDriverKind.make("codex")],
+          },
+        },
+      };
+      yield* policy.reload.pipe(Effect.provideService(FetchHttpClient.Fetch, fetchStub));
+      assert.deepEqual(policy.summary?.ui, { shell: "plana", hidden: ["git", "dev"] });
+      assert.strictEqual(policy.summary?.limits?.maxRuntimeMode, "approval-required");
+      assert.deepEqual(policy.summary?.limits?.providers?.allowedDrivers, [
+        ProviderDriverKind.make("claudeAgent"),
+      ]);
 
       // Once the policy applied, an outage keeps it instead of dropping to unmanaged.
       reply = "unreachable";
@@ -609,7 +642,8 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
         Effect.provideService(FetchHttpClient.Fetch, fetchStub),
         Effect.flip,
       );
-      assert.deepEqual(policy.summary?.ui, { shell: "plana", hidden: ["git"] });
+      assert.deepEqual(policy.summary?.ui, { shell: "plana", hidden: ["git", "dev"] });
+      assert.strictEqual(policy.summary?.limits?.maxRuntimeMode, "approval-required");
     }).pipe(Effect.scoped),
   );
 });

@@ -15,8 +15,8 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
-import { orgPolicyPath } from "@t3tools/contracts/plana-policy";
-import { layerSandboxDeletion, makeDeleteBackup } from "./sandboxBackupDeletion.ts";
+import { orgPolicyPath } from "@t3tools/shared/planaPolicyApi";
+import { makeDeleteBackup } from "./sandboxBackupDeletion.ts";
 import { PlanaSandboxBackups, SandboxBackupApi } from "./sandboxBackup.ts";
 import { PlanaSandboxImage } from "./sandboxImage.ts";
 
@@ -27,6 +27,7 @@ const SANDBOX_ENV_NAMES = [
   "T3CODE_CLERK_CLI_OAUTH_CLIENT_ID",
   "T3CODE_HOSTED_APP_URL",
   "T3CODE_WORKSPACE_MCP_TOKEN",
+  "PLANA_EXECUTOR_MCP_URL",
   // The sandbox runs as root; Claude Code allows full-access mode there only with this set.
   "IS_SANDBOX",
 ] as const;
@@ -39,7 +40,6 @@ const SANDBOX_ENV_NAMES = [
  */
 const makeProvisionerLayer = Effect.fn("SandboxWake.makeProvisionerLayer")(function* (
   sandboxes: DaytonaSandboxProvisioner.DaytonaSandboxes,
-  deleteBackup: Parameters<typeof DaytonaSandboxProvisioner.layerProvisioner>[0]["deleteBackup"],
 ) {
   const provisioning = yield* Config.option(Config.String("PLANA_SANDBOX_PROVISIONING"));
   const relayUrl = yield* Config.option(Config.NonEmptyString("T3CODE_RELAY_URL"));
@@ -47,9 +47,12 @@ const makeProvisionerLayer = Effect.fn("SandboxWake.makeProvisionerLayer")(funct
     return Layer.empty;
   }
   if (Option.isNone(relayUrl)) {
-    yield* Effect.logWarning("PLANA_SANDBOX_PROVISIONING is on but T3CODE_RELAY_URL is not set");
-    return Layer.empty;
+    return yield* Effect.die(
+      "PLANA_SANDBOX_PROVISIONING is on, so set T3CODE_RELAY_URL (the relay URL new sandboxes link to)",
+    );
   }
+  // Single-tenant deployment: every provisioned sandbox joins PLANA_SANDBOX_ORG_ID until the relay
+  // passes per-user org identity in ensureSandbox.
   const orgId = yield* Config.option(Config.NonEmptyString("PLANA_SANDBOX_ORG_ID"));
   // The org's read token from PLANA_POLICY_ORG_TOKENS, never PLANA_POLICY_READ_TOKEN, which
   // reads every org's policy.
@@ -101,7 +104,6 @@ const makeProvisionerLayer = Effect.fn("SandboxWake.makeProvisionerLayer")(funct
       }
       return DaytonaSandboxProvisioner.layerProvisioner({
         sandboxes,
-        deleteBackup,
         orgId: orgId.value,
         relayUrl: relayUrl.value,
         env: {
@@ -141,9 +143,9 @@ export const layer = SandboxWakeWorker.make(
     const bucket = yield* Cloudflare.R2.ReadWriteBucket(PlanaSandboxBackups);
     const deleteBackup = makeDeleteBackup(bucket, runtimeContext);
     const handlers = layerEnvironmentWakeRpcHandlers.pipe(
-      Layer.provide(yield* makeProvisionerLayer(sandboxes, deleteBackup)),
+      Layer.provide(yield* makeProvisionerLayer(sandboxes)),
+      Layer.provide(DaytonaSandboxProvisioner.layerDeleter(sandboxes, deleteBackup)),
       Layer.provide(DaytonaSandboxProvisioner.layerRegistry(sandboxes)),
-      Layer.merge(layerSandboxDeletion(sandboxes, deleteBackup)),
     );
     return makeSandboxWakeHttpEffect.pipe(Effect.provide(handlers));
   }).pipe(Effect.provide([Daytona.CreateSandboxHttp, Cloudflare.R2.ReadWriteBucketBinding])),

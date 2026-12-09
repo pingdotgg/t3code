@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { eq } from "drizzle-orm";
 
 import * as RelayTokens from "../auth/RelayTokens.ts";
@@ -39,12 +40,54 @@ export const layerNoop = Layer.succeed(SandboxEnsureQueue, {
   send: Effect.fn("SandboxEnsureQueue.send")(() => Effect.void),
 });
 
+const decodeClerkCreatedUser = Schema.decodeUnknownEffect(
+  Schema.Struct({ id: Schema.String.check(Schema.isNonEmpty()) }),
+);
+
+/** Creates a new account's sandbox before its first launch, where the relay runs sandboxes. */
+export const handleUserCreated = Effect.fn("relay.sandbox_ensure.user_created")(function* (
+  data: unknown,
+) {
+  const ensures = yield* SandboxEnsureQueue;
+  const user = yield* decodeClerkCreatedUser(data).pipe(Effect.option);
+  if (user._tag === "None") {
+    return HttpServerResponse.empty({ status: 400 });
+  }
+  // Clerk retries only if queueing fails; the app's own ensure stays the fallback.
+  return yield* ensures.send({ userId: user.value.id }).pipe(
+    Effect.as(HttpServerResponse.empty({ status: 200 })),
+    Effect.catch((error) =>
+      Effect.logError("Could not queue a new account's sandbox", { cause: error }).pipe(
+        Effect.as(HttpServerResponse.empty({ status: 500 })),
+      ),
+    ),
+  );
+});
+
+const hasPendingDeletion = Effect.fn("relay.sandbox_ensure.has_pending_deletion")(function* (
+  userId: string,
+) {
+  const deletions = yield* (yield* RelayDb.RelayDb)
+    .select({ userId: relayAccountDeletions.userId })
+    .from(relayAccountDeletions)
+    .where(eq(relayAccountDeletions.userId, userId))
+    .limit(1)
+    .pipe(
+      Effect.mapError(
+        (cause) =>
+          new EnvironmentWakeClient.SandboxEnsureError({ reason: "deletion_lookup_failed", cause }),
+      ),
+    );
+  return deletions.length > 0;
+});
+
 /** How long a sandbox has to redeem its grant: the ensure that issues it waits on the redemption. */
 const SANDBOX_LINK_GRANT_TTL_SECONDS = 5 * 60;
 
 /**
- * Ensures an unlinked account's sandbox and links it. The sandbox is the account's own, so the
- * relay hands it a single-use grant for its environment id and nobody is asked to approve it.
+ * Ensures an unlinked account's sandbox and links it. Routed through the per-account
+ * `SandboxWake` Durable Object so concurrent sign-ins, tabs and queue jobs share one in-flight
+ * ensure and cannot mint overlapping grants that overwrite tunnel credentials mid-link.
  */
 export const ensureUnlinkedSandbox = Effect.fn("relay.sandbox_ensure.ensure_unlinked")(function* (
   userId: string,
@@ -64,8 +107,8 @@ export const ensureUnlinkedSandbox = Effect.fn("relay.sandbox_ensure.ensure_unli
     issuedAtEpochSeconds: now,
     expiresAtEpochSeconds: now + SANDBOX_LINK_GRANT_TTL_SECONDS,
   });
-  const sandboxes = yield* EnvironmentWakeClient.EnvironmentWakeClient;
-  return yield* sandboxes.ensureSandbox({ userId, linked: false, linkGrant });
+  const wake = yield* SandboxWake.SandboxWake;
+  return yield* wake.ensureUnlinked({ userId, linkGrant });
 });
 
 /** The home screen asks again every few seconds while the answer is `starting`. */
@@ -74,10 +117,14 @@ const ENSURE_WAKE_WAIT = Duration.seconds(5);
 /**
  * The app's ensure for the signed-in account: wakes its linked sandbox, or creates and links one.
  * Only the caller's own account id reaches the wake Worker, so no caller reaches another's sandbox.
+ * Refuses accounts with a pending deletion so a still-valid JWT cannot recreate a deleted sandbox.
  */
 export const ensureForAccount = Effect.fn("relay.sandbox_ensure.ensure_for_account")(function* (
   userId: string,
 ) {
+  if (yield* hasPendingDeletion(userId)) {
+    return { status: "unavailable" as const };
+  }
   const environmentId = sandboxEnvironmentIdForUser(userId);
   const links = yield* EnvironmentLinks.EnvironmentLinks;
   const link = yield* links.getForUser({ userId, environmentId });
@@ -131,18 +178,7 @@ const ensure = Effect.fn("relay.sandbox_ensure_queue.ensure")(function* (body: u
   const links = yield* EnvironmentLinks.EnvironmentLinks;
   if ((yield* links.getForUser({ userId, environmentId })) !== null) return "linked";
   // A job can wait in the queue for days; an account with a deletion record is no new account.
-  const deletions = yield* (yield* RelayDb.RelayDb)
-    .select({ userId: relayAccountDeletions.userId })
-    .from(relayAccountDeletions)
-    .where(eq(relayAccountDeletions.userId, userId))
-    .limit(1)
-    .pipe(
-      Effect.mapError(
-        (cause) =>
-          new EnvironmentWakeClient.SandboxEnsureError({ reason: "deletion_lookup_failed", cause }),
-      ),
-    );
-  if (deletions.length > 0) return "deleted";
+  if (yield* hasPendingDeletion(userId)) return "deleted";
   return (yield* ensureUnlinkedSandbox(userId)).status;
 });
 

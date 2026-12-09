@@ -17,11 +17,24 @@ export interface BackupObject {
   readonly uploaded: Date;
 }
 
+export type BackupListPage =
+  | {
+      readonly objects: ReadonlyArray<BackupObject>;
+      readonly truncated: true;
+      readonly cursor: string;
+    }
+  | {
+      readonly objects: ReadonlyArray<BackupObject>;
+      readonly truncated: false;
+      readonly cursor?: undefined;
+    };
+
 // The part of Alchemy's R2 ReadBucketClient the check uses.
 export interface BackupBucket<E, R = never> {
   readonly list: (options: {
     readonly prefix: string;
-  }) => Effect.Effect<{ readonly objects: ReadonlyArray<BackupObject> }, E, R>;
+    readonly cursor?: string;
+  }) => Effect.Effect<BackupListPage, E, R>;
 }
 
 export type BackupCheck =
@@ -60,14 +73,29 @@ const backupAlert = (stage: string, check: BackupCheck) => {
   }
 };
 
+const listAllBackups = Effect.fn("ExecutorBackupMonitor.listAll")(function* <E, R>(
+  bucket: BackupBucket<E, R>,
+) {
+  const objects: Array<BackupObject> = [];
+  let cursor: string | undefined;
+  do {
+    const page = yield* bucket.list({
+      prefix: ARCHIVE_PREFIX,
+      ...(cursor === undefined ? {} : { cursor }),
+    });
+    objects.push(...page.objects);
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor !== undefined);
+  return objects;
+});
+
 export const checkBackups = Effect.fn("ExecutorBackupMonitor.check")(function* <E, R>(input: {
   readonly bucket: BackupBucket<E, R>;
   readonly stage: string;
   readonly webhookUrl: Redacted.Redacted<string>;
 }) {
-  // One page holds 1000 keys; the bucket keeps about 31 archives.
-  const check = yield* input.bucket.list({ prefix: ARCHIVE_PREFIX }).pipe(
-    Effect.flatMap(({ objects }) =>
+  const check = yield* listAllBackups(input.bucket).pipe(
+    Effect.flatMap((objects) =>
       Clock.currentTimeMillis.pipe(Effect.map((nowMs) => evaluateBackups(objects, nowMs))),
     ),
     Effect.catch((error) =>

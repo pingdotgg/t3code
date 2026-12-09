@@ -1,4 +1,4 @@
-import { CLERK_ORG_ADMIN_ROLE } from "@t3tools/contracts/plana-policy";
+import { CLERK_ORG_ADMIN_ROLE } from "@t3tools/shared/planaPolicyApi";
 import { useAuth, useClerk, useOrganizationList } from "@clerk/react";
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
@@ -15,16 +15,13 @@ import { Button } from "../components/ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger } from "../components/ui/select";
 import { toastManager } from "../components/ui/toast";
 import {
-  deleteCompanySecret,
   fetchCompanyPolicy,
   policyDocumentProblem,
   saveCompanyPolicy,
-  saveCompanySecret,
   settingForKey,
   settingForRow,
   type CompanyPolicyState,
   type ControlPlaneConnection,
-  type SecretInput,
 } from "./companyPolicy.logic";
 import { resolvePolicyApiUrl } from "./policyApiUrl";
 
@@ -44,13 +41,12 @@ interface CompanyPolicySession {
 
 interface CompanyPolicyController {
   readonly session: CompanyPolicySession | null;
+  readonly problem: string | undefined;
   readonly busy: boolean;
   readonly open: (organization: AdminOrganization, conn: ControlPlaneConnection) => Promise<void>;
   readonly close: () => void;
   readonly update: (change: (document: ManagedPolicyDocument) => ManagedPolicyDocument) => void;
   readonly save: () => Promise<void>;
-  readonly saveSecret: (secret: SecretInput) => Promise<boolean>;
-  readonly deleteSecret: (name: string) => Promise<void>;
 }
 
 const CompanyPolicyContext = createContext<CompanyPolicyController | null>(null);
@@ -89,12 +85,7 @@ export function CompanyPolicyEditingProvider(props: { readonly children: ReactNo
   const [session, setSession] = useState<CompanyPolicySession | null>(null);
   const [busy, setBusy] = useState(false);
 
-  /** With `keep`, only secrets and history refresh: its draft, baseline and ETag stay. */
-  const load = async (
-    organization: AdminOrganization,
-    conn: ControlPlaneConnection,
-    keep?: CompanyPolicySession,
-  ) => {
+  const load = async (organization: AdminOrganization, conn: ControlPlaneConnection) => {
     setBusy(true);
     const result = await fetchCompanyPolicy(conn);
     setBusy(false);
@@ -105,21 +96,13 @@ export function CompanyPolicyEditingProvider(props: { readonly children: ReactNo
     setSession({
       organization,
       conn,
-      saved:
-        keep === undefined
-          ? result
-          : {
-              ...result,
-              document: keep.saved.document,
-              etag: keep.saved.etag,
-              version: keep.saved.version,
-            },
-      document: keep?.document ?? result.document,
+      saved: result,
+      document: result.document,
     });
     return true;
   };
 
-  // A save or secret change reloads the draft when it ends, so edits made meanwhile would be lost.
+  // A save reloads the draft when it ends, so edits made meanwhile would be lost.
   const update: CompanyPolicyController["update"] = (change) => {
     if (busy) return;
     setSession((current) =>
@@ -127,8 +110,11 @@ export function CompanyPolicyEditingProvider(props: { readonly children: ReactNo
     );
   };
 
+  const problem = session === null ? undefined : policyDocumentProblem(session.document);
+
   const controller: CompanyPolicyController = {
     session,
+    problem,
     busy,
     open: async (organization, conn) => {
       await load(organization, conn);
@@ -161,29 +147,6 @@ export function CompanyPolicyEditingProvider(props: { readonly children: ReactNo
           title: gt`Saved the policy for ${{ organization: session.organization.name }}`,
         });
       }
-    },
-    saveSecret: async (secret) => {
-      if (session === null) return false;
-      setBusy(true);
-      const result = await saveCompanySecret(session.conn, secret);
-      setBusy(false);
-      if (!result.ok) {
-        reportError(gt`Secret not saved`, result.error);
-        return false;
-      }
-      await load(session.organization, session.conn, session);
-      return true;
-    },
-    deleteSecret: async (name) => {
-      if (session === null) return;
-      setBusy(true);
-      const result = await deleteCompanySecret(session.conn, name);
-      setBusy(false);
-      if (!result.ok) {
-        reportError(gt`Secret not removed`, result.error);
-        return;
-      }
-      await load(session.organization, session.conn, session);
     },
   };
 
@@ -247,7 +210,7 @@ function ClerkCompanyPolicyEditButton(props: { readonly apiUrl: string }): React
   const open = (organization: AdminOrganization) =>
     void controller.open(organization, connect(organization));
 
-  const { session, busy } = controller;
+  const { session, problem, busy } = controller;
   if (session === null) {
     const organization = organizations.find((org) => org.id === activeOrgId) ?? organizations[0]!;
     return (
@@ -261,7 +224,6 @@ function ClerkCompanyPolicyEditButton(props: { readonly apiUrl: string }): React
   }
 
   const dirty = isCompanyPolicyDirty(session);
-  const problem = policyDocumentProblem(session.document);
   return (
     <div className="flex items-center gap-1.5">
       {organizations.length > 1 ? (
@@ -304,7 +266,7 @@ export function CompanyPolicyBanner(): ReactNode {
   const controller = useContext(CompanyPolicyContext);
   const session = controller?.session ?? null;
   if (session === null) return null;
-  const problem = policyDocumentProblem(session.document);
+  const problem = controller?.problem;
   return (
     <div className="shrink-0 border-b border-info/24 bg-info/8 px-5 py-2 text-xs text-foreground">
       <T>

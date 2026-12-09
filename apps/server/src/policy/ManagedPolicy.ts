@@ -473,16 +473,20 @@ export const layerFromSource = Layer.effect(
 
     let currentSnapshot = initial;
     let currentSignature = snapshotSignature(initial);
-    const startupLimits = initial.document?.limits;
-    const startupLimitsOnly: ManagedPolicyDocument | undefined =
-      initial.document?.limits === undefined
+    let hasLoadedInitialPolicy = initial.document !== undefined;
+    let startupLimits = initial.document?.limits;
+    const makeStartupLimitsOnly = (
+      document: ManagedPolicyDocument | undefined,
+    ): ManagedPolicyDocument | undefined =>
+      document?.limits === undefined
         ? undefined
         : {
             schemaVersion: 1,
-            organization: initial.document.organization,
-            limits: initial.document.limits,
+            organization: document.organization,
+            limits: document.limits,
           };
-    const startupLimitsSignature = limitsSignature(initial.document);
+    let startupLimitsOnly = makeStartupLimitsOnly(initial.document);
+    let startupLimitsSignature = limitsSignature(initial.document);
     let lastWarnedLimitsSignature = startupLimitsSignature;
     const changesPubSub = yield* PubSub.unbounded<ManagedPolicySnapshot>();
 
@@ -495,8 +499,10 @@ export const layerFromSource = Layer.effect(
     };
     const reload = Effect.gen(function* () {
       const { path, document } = yield* source.read;
+      const isInitialRecovery = !hasLoadedInitialPolicy && document !== undefined;
       const incomingLimitsSignature = limitsSignature(document);
-      const limitsChanged = incomingLimitsSignature !== startupLimitsSignature;
+      const limitsChanged =
+        hasLoadedInitialPolicy && incomingLimitsSignature !== startupLimitsSignature;
       if (limitsChanged && incomingLimitsSignature !== lastWarnedLimitsSignature) {
         lastWarnedLimitsSignature = incomingLimitsSignature;
         yield* Effect.logWarning(
@@ -508,6 +514,13 @@ export const layerFromSource = Layer.effect(
         path,
         limitsChanged ? withStartupLimits(document) : document,
       ).pipe(Effect.provideService(HostProcess.Platform, platform));
+      if (isInitialRecovery) {
+        hasLoadedInitialPolicy = true;
+        startupLimits = document.limits;
+        startupLimitsOnly = makeStartupLimitsOnly(document);
+        startupLimitsSignature = incomingLimitsSignature;
+        lastWarnedLimitsSignature = incomingLimitsSignature;
+      }
       const nextSignature = snapshotSignature(next);
       if (nextSignature === currentSignature) return currentSnapshot;
       currentSnapshot = next;

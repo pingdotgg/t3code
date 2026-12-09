@@ -84,7 +84,7 @@ jobs:
           {
             echo "Upstream T3 Code released v${VERSION}. The fork graft \`.grafts/plana\` was verified on \`${VERIFIED}\`. Graft's dry run says: **${OUTCOME}**."
             echo
-            echo "To take the upgrade, follow \`.grafts/plana/graft.md\` and the graft-sync skill (\`.agents/skills/graft-sync\` or https://github.com/brandonroberts/graft):"
+            echo "To take the upgrade, follow \`.agents/skills/graft-sync/SKILL.md\` and \`.grafts/plana/graft.md\`:"
             echo
             echo "1. In a checkout of this branch, run \`pnpm exec graft sync --id plana --version ${VERSION}\`."
             echo "2. Resolve what it reports. Adopt the result as a merge of the upstream commit it names, as the report says."

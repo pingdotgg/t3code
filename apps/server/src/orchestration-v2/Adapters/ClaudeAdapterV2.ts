@@ -217,6 +217,7 @@ import {
   makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
   resolveClaudeHomePath,
+  writeScopedClaudeSettingsFile,
 } from "../../provider/Drivers/ClaudeHome.ts";
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
@@ -1862,18 +1863,13 @@ export const layerQueryRunner: Layer.Layer<
         sdkOptions.settings !== null &&
         sdkOptions.settings.env !== undefined
       ) {
-        sdkOptions.settings = yield* fileSystem
-          .makeTempFileScoped({
-            prefix: "t3code-claude-settings-",
-            suffix: ".json",
-          })
-          .pipe(
-            Effect.tap((filePath) =>
-              fileSystem.writeFileString(filePath, encodeClaudeJson(sdkOptions.settings)),
-            ),
-            Scope.provide(queryScope),
-            Effect.mapError((cause) => queryRunnerError(cause, "settings")),
-          );
+        sdkOptions.settings = yield* writeScopedClaudeSettingsFile(
+          encodeClaudeJson(sdkOptions.settings),
+        ).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Scope.provide(queryScope),
+          Effect.mapError((cause) => queryRunnerError(cause, "settings")),
+        );
       }
       // Jobs the agent starts inherit the thread, so port discovery can attribute their servers.
       let resumeSessionAt = sdkOptions.resumeSessionAt;
@@ -2826,18 +2822,37 @@ export function makeClaudeQueryOptions(input: {
           [`ANTHROPIC_DEFAULT_${compiledSelection.pinnedAlias.toUpperCase()}_MODEL`]:
             compiledSelection.pinnedAlias,
         };
-  // A settings file path cannot take extra keys, so it goes through unchanged.
+  const hasEnvOverrides =
+    input.toolSearchOverride !== undefined ||
+    aliasOverrideEnv !== undefined ||
+    autoCompactWindow !== undefined ||
+    input.lockedEnvironment !== undefined;
+  // A settings file path cannot take extra keys, except policy-locked env must never be dropped.
+  const baseQuerySettings: ClaudeSdkSettings | undefined =
+    typeof compactQuerySettings === "object" && compactQuerySettings !== null
+      ? compactQuerySettings
+      : typeof compactQuerySettings === "string" &&
+          input.lockedEnvironment !== undefined &&
+          compactQuerySettings.trimStart().startsWith("{")
+        ? (() => {
+            try {
+              const parsed: unknown = JSON.parse(compactQuerySettings);
+              return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+                ? (parsed as ClaudeSdkSettings)
+                : undefined;
+            } catch {
+              return undefined;
+            }
+          })()
+        : undefined;
   const effectiveQuerySettings =
-    (input.toolSearchOverride === undefined &&
-      aliasOverrideEnv === undefined &&
-      autoCompactWindow === undefined &&
-      input.lockedEnvironment === undefined) ||
-    typeof compactQuerySettings === "string"
+    !hasEnvOverrides ||
+    (typeof compactQuerySettings === "string" && input.lockedEnvironment === undefined)
       ? compactQuerySettings
       : ({
-          ...compactQuerySettings,
+          ...baseQuerySettings,
           env: {
-            ...compactQuerySettings?.env,
+            ...baseQuerySettings?.env,
             ...aliasOverrideEnv,
             // Claude Code ranks this env var above the autoCompactWindow setting.
             ...(autoCompactWindow === undefined

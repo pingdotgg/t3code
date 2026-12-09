@@ -25,8 +25,10 @@ systemctl start "$EXECUTOR_UNIT"
 echo "Executor was stopped $(awk -v a="$stopped" -v b="$(date +%s.%N)" 'BEGIN { printf "%.1f", b - a }') s"
 
 # Upload before the health check, so a restart that broke Executor still leaves this copy.
-curl -sS --fail-with-body --retry 3 --max-time 900 --aws-sigv4 "aws:amz:auto:s3" \
-  --user "$R2_ACCESS_KEY_ID:$R2_SECRET_ACCESS_KEY" --upload-file "$stage/$name" "$R2_URL/$name"
+# Pass credentials via curl config on stdin so they never appear in process argv.
+printf 'user = "%s:%s"\n' "$R2_ACCESS_KEY_ID" "$R2_SECRET_ACCESS_KEY" | \
+  curl -sS --fail-with-body --retry 3 --max-time 900 --aws-sigv4 "aws:amz:auto:s3" \
+    -K - --upload-file "$stage/$name" "$R2_URL/$name"
 echo "Uploaded $name ($(stat -c %s "$stage/$name") bytes)"
 find "$stage" -mindepth 1 -delete
 for _ in $(seq 240); do

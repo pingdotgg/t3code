@@ -17,6 +17,8 @@ import {
   EnvironmentSandboxRegistry,
   EnvironmentSandboxRegistryError,
   type RunningSandbox,
+  SandboxDeleter,
+  SandboxDeletionPending,
   SandboxProvisioner,
 } from "../wake/SandboxWakeWorker.ts";
 
@@ -31,12 +33,14 @@ export class DaytonaLinkError extends Schema.TaggedError<DaytonaLinkError>()("Da
   }
 }
 
-export class DaytonaDeletionPending extends Schema.TaggedError<DaytonaDeletionPending>()(
-  "DaytonaDeletionPending",
-  {},
+export class DaytonaSandboxNotFound extends Schema.TaggedError<DaytonaSandboxNotFound>()(
+  "DaytonaSandboxNotFound",
+  {
+    environmentId: Schema.String,
+  },
 ) {
   override get message(): string {
-    return "Daytona sandbox deletion is still pending";
+    return `Daytona sandbox '${this.environmentId}' was not found`;
   }
 }
 
@@ -55,36 +59,39 @@ export interface DaytonaSandboxes {
 }
 
 /** Deletes all matching sandboxes before their retained backups, including on retries. */
-export const makeDelete = (
+export const layerDeleter = (
   { client, runtimeContext }: DaytonaSandboxes,
   deleteBackup: (environmentId: EnvironmentId) => Effect.Effect<void, Error>,
 ) =>
-  Effect.fn("DaytonaSandboxProvisioner.delete")(function* (input: {
-    readonly environmentId: EnvironmentId;
-  }) {
-    // Daytona names are not unique; remove every sandbox carrying getOrCreate's name label.
-    const page = yield* client
-      .search({ labels: { name: input.environmentId } })
-      .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext));
-    yield* Effect.forEach(
-      page.sandboxes,
-      (sandbox) =>
-        client
-          .delete(sandbox.id)
-          .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext)),
-      { discard: true },
-    );
-    if (page.sandboxes.length > 0) {
-      // Daytona deletion is asynchronous; let the account-deletion sweep retry until it finishes.
-      const remaining = yield* client
-        .search({ labels: { name: input.environmentId } })
-        .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext));
-      if (remaining.sandboxes.length > 0) {
-        return yield* new DaytonaDeletionPending();
-      }
-    }
-    yield* deleteBackup(input.environmentId);
-  });
+  Layer.succeed(
+    SandboxDeleter,
+    SandboxDeleter.of({
+      delete: Effect.fn("DaytonaSandboxProvisioner.delete")(function* (input) {
+        // Daytona names are not unique; remove every sandbox carrying getOrCreate's name label.
+        const page = yield* client
+          .search({ labels: { name: input.environmentId } })
+          .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext));
+        yield* Effect.forEach(
+          page.sandboxes,
+          (sandbox) =>
+            client
+              .delete(sandbox.id)
+              .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext)),
+          { discard: true },
+        );
+        if (page.sandboxes.length > 0) {
+          // Daytona deletion is asynchronous; let the account-deletion sweep retry until it finishes.
+          const remaining = yield* client
+            .search({ labels: { name: input.environmentId } })
+            .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext));
+          if (remaining.sandboxes.length > 0) {
+            return yield* new SandboxDeletionPending();
+          }
+        }
+        yield* deleteBackup(input.environmentId);
+      }),
+    }),
+  );
 
 /**
  * Links a running sandbox with `t3 connect --grant` once its server answers. The sandbox's image
@@ -144,7 +151,6 @@ const linkable = (
  */
 export const layerProvisioner = (options: {
   readonly sandboxes: DaytonaSandboxes;
-  readonly deleteBackup: (environmentId: EnvironmentId) => Effect.Effect<void, Error>;
   readonly orgId: string;
   readonly relayUrl: string;
   readonly env?: Readonly<Record<string, string>>;
@@ -190,9 +196,12 @@ export const layerProvisioner = (options: {
       }),
       // A restart passes through `stopped`, which `waitUntilRunning` waits out without starting it.
       restart: Effect.fn("DaytonaSandboxProvisioner.restart")(function* (input) {
-        const sandbox = yield* getOrCreate(input);
-        yield* provide(sandbox.restartSandbox());
-        yield* provide(client.waitUntilRunning(sandbox.sandboxId));
+        const found = yield* provide(client.find(input.environmentId));
+        if (found === undefined) {
+          return yield* new DaytonaSandboxNotFound({ environmentId: input.environmentId });
+        }
+        yield* provide(found.sandbox.restartSandbox());
+        yield* provide(client.waitUntilRunning(found.sandbox.sandboxId));
       }),
       // Only Daytona's API and toolbox count as activity, not the server's turns or its tunnel.
       keepAwake: Effect.fn("DaytonaSandboxProvisioner.keepAwake")(function* (input) {
@@ -200,7 +209,6 @@ export const layerProvisioner = (options: {
         if (found?.status !== "running") return;
         yield* provide(found.sandbox.resetSandboxIdleTimer());
       }),
-      delete: makeDelete(options.sandboxes, options.deleteBackup),
     }),
   );
 };

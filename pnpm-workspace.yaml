@@ -395,24 +395,8 @@ publicHoistPattern:
   - "@cursor/sdk-*"
 
 minimumReleaseAgeExclude:
-  - "@alchemy.run/acme@2.0.0-beta.88"
-  - "@alchemy.run/axiom@2.0.0-beta.88"
-  - "@alchemy.run/cloudflare-runtime@2.0.0-beta.88"
-  - "@alchemy.run/cloudflare@2.0.0-beta.88"
-  - "@alchemy.run/docker@2.0.0-beta.88"
-  - "@alchemy.run/drizzle@2.0.0-beta.88"
   - "@alchemy.run/frontend-frameworks@2.0.0-beta.88"
-  - "@alchemy.run/planetscale@2.0.0-beta.88"
-  - "@alchemy.run/sql@2.0.0-beta.88"
-  - "@alchemy.run/test@2.0.0-beta.88"
-  - "@distilled.cloud/aws4signer@1.0.0-rc.23"
-  - "@distilled.cloud/aws@1.0.0-rc.23"
-  - "@distilled.cloud/axiom@1.0.0-rc.23"
-  - "@distilled.cloud/cloudflare@1.0.0-rc.23"
-  - "@distilled.cloud/core@1.0.0-rc.23"
-  - "@distilled.cloud/iceberg@1.0.0-rc.23"
-  - "@distilled.cloud/planetscale@1.0.0-rc.23"
-  - "alchemy@2.0.0-beta.88"
+  - "@alchemy.run/hetzner@2.0.0-beta.88"
   - "@legendapp/list@3.9.0"
   - "@effect/tsgo-darwin-arm64@0.67.1"
   - "@effect/tsgo-darwin-x64@0.67.1"
@@ -473,11 +457,6 @@ minimumReleaseAgeExclude:
   - gt-react-native@12.0.0-samsara.15
   - gt-react@12.0.0-samsara.15
   - gt@3.0.0-samsara.16
-  - "@alchemy.run/node-utils@2.0.0-beta.88"
-  - "@distilled.cloud/acme@1.0.0-rc.23"
-  - "@distilled.cloud/s3@1.0.0-rc.23"
-  - "@alchemy.run/infisical@2.0.0-beta.88"
-  - "@distilled.cloud/infisical@1.0.0-rc.23"
   - nitro-hermes@0.3.0
   - nitro-hermes-darwin-arm64@0.0.0-g26fbb82fad39d9d06901adb1d6d630dacc84c877.b3bb940fc2ef06cd7
   - nitro-hermes-linux-x64@0.0.0-g26fbb82fad39d9d06901adb1d6d630dacc84c877.b3bb940fc2ef06cd7

@@ -82,6 +82,7 @@ function InterfaceFontRow({ preview }: { preview?: ReactNode }) {
   return (
     <FontFamilySettingsRow
       {...searchableSetting("interface-font")}
+      familySettingKey="fontFamilySans"
       resetLabel={gt`Reset interface font to default`}
       description={gt`Everything outside code blocks and the terminal.`}
       defaultFamily={defaults.sans}
@@ -117,6 +118,7 @@ function PromptFontRow() {
   return (
     <FontFamilySettingsRow
       {...searchableSetting("prompt-font")}
+      familySettingKey="fontFamilyComposer"
       resetLabel={gt`Reset prompt font to default`}
       description={gt`Only the box you write prompts in. Mono works well here.`}
       defaultFamily={defaults.interfaceFamily}
@@ -162,6 +164,7 @@ function CodeFontRow({
   return (
     <FontFamilySettingsRow
       {...searchableSetting("code-font")}
+      familySettingKey="fontFamilyCode"
       {...(title !== undefined ? { title } : {})}
       resetLabel={resetLabel ?? gt`Reset code font to default`}
       description={description ?? gt`Code blocks, diffs, and file previews.`}
@@ -199,6 +202,7 @@ function TerminalFontRow() {
   return (
     <FontFamilySettingsRow
       {...searchableSetting("terminal-font")}
+      familySettingKey="fontFamilyTerminal"
       resetLabel={gt`Reset terminal font to default`}
       description={gt`Terminal output, independent from code blocks and diffs.`}
       defaultFamily={defaults.code}
@@ -393,8 +397,37 @@ export function TypographySection() {
   );
 }
 
+function InertTooltip({
+  label,
+  className,
+  innerClassName,
+  children,
+}: {
+  readonly label: string;
+  readonly className: string;
+  readonly innerClassName?: string;
+  readonly children: ReactNode;
+}) {
+  return (
+    <SharedTooltipTrigger
+      render={
+        <span
+          tabIndex={0}
+          className={`${className} rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring`}
+        />
+      }
+      label={label}
+    >
+      <div inert className={innerClassName ? `${innerClassName} opacity-50` : "opacity-50"}>
+        {children}
+      </div>
+    </SharedTooltipTrigger>
+  );
+}
+
 function FontFamilySettingsRow({
   id,
+  familySettingKey,
   title,
   resetLabel,
   description,
@@ -408,6 +441,7 @@ function FontFamilySettingsRow({
   size,
 }: {
   id?: string;
+  familySettingKey: string;
   title: string;
   resetLabel: string;
   description: string;
@@ -432,10 +466,11 @@ function FontFamilySettingsRow({
   const policyEditor = useManagedPolicyEditor();
   const policy = useAtomValue(globalManagedPolicyAtom);
   const familyManagedBy =
-    policyEditor === null &&
-    id === "interface-font" &&
-    policy &&
-    isManagedClientSettingPath(policy, "fontFamilySans")
+    policyEditor === null && policy && isManagedClientSettingPath(policy, familySettingKey)
+      ? policy.organization
+      : undefined;
+  const sizeManagedBy =
+    policyEditor === null && policy && isManagedClientSettingPath(policy, size.settingKey)
       ? policy.organization
       : undefined;
   // When a font row's family is policy-managed but its size key is not, dim only the size half so
@@ -489,14 +524,17 @@ function FontFamilySettingsRow({
   };
   const draftPending = draftSettled && draftTrimmed.length > 0 && draftTrimmed !== trimmed;
   const resetToDefault = () => {
-    cancelPendingCommit();
-    setDraft(defaultValue);
-    setDraftSettled(true);
+    if (familyManagedBy === undefined) {
+      cancelPendingCommit();
+      setDraft(defaultValue);
+      setDraftSettled(true);
+    }
     onReset();
   };
+  const canResetFamily = familyManagedBy === undefined && value !== defaultValue;
+  const canResetSize = sizeManagedBy === undefined && size.value !== size.defaultValue;
   const resetAction =
-    familyManagedBy === undefined &&
-    (value !== defaultValue || size.value !== size.defaultValue) ? (
+    canResetFamily || canResetSize ? (
       <SettingResetButton ariaLabel={resetLabel} onClick={resetToDefault} />
     ) : null;
   const fontEnumeration = useFontEnumeration();
@@ -589,41 +627,31 @@ function FontFamilySettingsRow({
       </SelectPopup>
     </Select>
   );
+  const sizeDisabledMessage =
+    sizeManagedBy !== undefined
+      ? gt`Managed by ${{ organization: sizeManagedBy }}.`
+      : sizeInertInPolicyMode
+        ? gt`The organization's policy can't set this.`
+        : undefined;
   const control = (
     <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto @min-[32rem]/settings-row:flex-nowrap">
       <div className="min-w-36 flex-1 sm:w-44 sm:flex-none">
         {familyManagedBy !== undefined ? (
-          <SharedTooltipTrigger
-            render={
-              <span
-                tabIndex={0}
-                className="flex rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-              />
-            }
+          <InertTooltip
             label={gt`Managed by ${{ organization: familyManagedBy }}.`}
+            className="flex"
+            innerClassName="w-full"
           >
-            <div inert className="w-full opacity-50">
-              {familyControl}
-            </div>
-          </SharedTooltipTrigger>
+            {familyControl}
+          </InertTooltip>
         ) : (
           familyControl
         )}
       </div>
-      {sizeInertInPolicyMode ? (
-        <SharedTooltipTrigger
-          render={
-            <span
-              tabIndex={0}
-              className="inline-flex shrink-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-            />
-          }
-          label={gt`The organization's policy can't set this.`}
-        >
-          <div inert className="opacity-50">
-            {sizeSelect}
-          </div>
-        </SharedTooltipTrigger>
+      {sizeDisabledMessage !== undefined ? (
+        <InertTooltip label={sizeDisabledMessage} className="inline-flex shrink-0">
+          {sizeSelect}
+        </InertTooltip>
       ) : (
         sizeSelect
       )}
@@ -634,7 +662,7 @@ function FontFamilySettingsRow({
       {...(id !== undefined ? { id } : {})}
       title={title}
       description={description}
-      // The family handles its own lock so the size stays editable.
+      // The family and size handle their own locks so each stays independently editable.
       managedPaths={[]}
       resetAction={resetAction}
       control={control}

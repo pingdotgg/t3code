@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - Standalone operational script.
 // Builds this checkout's `t3` server and packs it as sandbox-image/t3.tgz, the npm package the
 // PlanaSandboxImage build installs. Run before deploying or planning PlanaSandboxWake.
 import * as NodeChildProcess from "node:child_process";

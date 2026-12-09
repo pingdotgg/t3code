@@ -34,3 +34,20 @@ describe("KeepAwake.holdWhileWanted", () => {
     }),
   );
 });
+
+describe("KeepAwake.resolveKeepAwakeMode", () => {
+  it("uses relay keep-awake for provisioned sandboxes and OS inhibitor only for local hosts", () => {
+    expect(KeepAwake.resolveKeepAwakeMode({ provisioned: true, hasInhibitorCommand: true })).toBe(
+      "relay",
+    );
+    expect(KeepAwake.resolveKeepAwakeMode({ provisioned: true, hasInhibitorCommand: false })).toBe(
+      "relay",
+    );
+    expect(KeepAwake.resolveKeepAwakeMode({ provisioned: false, hasInhibitorCommand: true })).toBe(
+      "inhibitor",
+    );
+    expect(KeepAwake.resolveKeepAwakeMode({ provisioned: false, hasInhibitorCommand: false })).toBe(
+      "none",
+    );
+  });
+});

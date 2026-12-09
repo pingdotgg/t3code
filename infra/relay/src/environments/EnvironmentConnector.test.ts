@@ -169,7 +169,11 @@ function layerConnectorTest(
     Layer.provide(
       Layer.succeed(
         SandboxWake.SandboxWake,
-        options?.sandboxWake ?? { awaitReady: () => Effect.die("unexpected sandbox wake") },
+        options?.sandboxWake ?? {
+          awaitReady: () => Effect.die("unexpected sandbox wake"),
+          ensureUnlinked: () => Effect.die("unexpected sandbox ensure"),
+          clear: () => Effect.void,
+        },
       ),
     ),
     Layer.provide(CloudMintSigner.layer),
@@ -553,6 +557,8 @@ describe("EnvironmentConnector", () => {
           events.push(`wake:${target.userId}:${target.environmentId}:${target.httpBaseUrl}`);
           return { status: "ready" };
         }),
+      ensureUnlinked: () => Effect.die("unexpected sandbox ensure"),
+      clear: () => Effect.void,
     };
     const connect = (environmentId: string) =>
       Effect.gen(function* () {
@@ -605,7 +611,11 @@ describe("EnvironmentConnector", () => {
         Effect.provide(
           layerConnectorTest(execute, {
             links: makeLinks({ environmentId: sandboxEnvironmentIdForUser("user_123") }),
-            sandboxWake: { awaitReady: () => Effect.succeed(readiness) },
+            sandboxWake: {
+              awaitReady: () => Effect.succeed(readiness),
+              ensureUnlinked: () => Effect.die("unexpected sandbox ensure"),
+              clear: () => Effect.void,
+            },
           }),
         ),
       );

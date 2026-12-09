@@ -15,13 +15,8 @@ import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import * as PolicyCrypto from "./crypto.ts";
-import type {
-  AuditLogEntry,
-  PutSecretPayload,
-  SecretMetadata,
-  StoredOrgPolicy,
-} from "@t3tools/contracts/plana-policy";
-import { configAuditLog, orgPolicies, scopedSecrets } from "./persistence/schema.ts";
+import type { AuditLogEntry, StoredOrgPolicy } from "@t3tools/shared/planaPolicyApi";
+import { configAuditLog, orgPolicies } from "./persistence/schema.ts";
 
 export class PolicyValidationError extends Schema.TaggedError<PolicyValidationError>()(
   "PolicyValidationError",
@@ -43,8 +38,6 @@ export class PolicyConflictError extends Schema.TaggedError<PolicyConflictError>
   },
 ) {}
 
-export type PutSecretInput = PutSecretPayload & { readonly orgId: string; readonly actor: string };
-
 export class PlanaDb extends Context.Service<PlanaDb, EffectPgDatabase>()(
   "t3code-plana-policy/service/PlanaDb",
 ) {}
@@ -59,26 +52,12 @@ export class PolicyControlPlane extends Context.Service<
       readonly orgId: string;
       readonly document: unknown;
       readonly actor: string;
-      /** Optional optimistic concurrency precondition: string ETag to match, or null to require absent. */
+      /** Optional optimistic concurrency precondition: string ETag to match, `"*"` to require existing, or null to require absent. */
       readonly expectedEtag?: string | null | undefined;
     }) => Effect.Effect<
       StoredOrgPolicy,
       PolicyValidationError | PolicyConflictError | PolicyStoreError
     >;
-    readonly listSecrets: (
-      orgId: string,
-    ) => Effect.Effect<ReadonlyArray<SecretMetadata>, PolicyStoreError>;
-    readonly putSecret: (
-      input: PutSecretInput,
-    ) => Effect.Effect<
-      SecretMetadata,
-      PolicyValidationError | PolicyCrypto.SecretCryptoError | PolicyStoreError
-    >;
-    readonly deleteSecret: (input: {
-      readonly orgId: string;
-      readonly name: string;
-      readonly actor: string;
-    }) => Effect.Effect<boolean, PolicyStoreError>;
     readonly listAuditLog: (
       orgId: string,
       limit?: number,
@@ -87,13 +66,6 @@ export class PolicyControlPlane extends Context.Service<
 >()("t3code-plana-policy/service/PolicyControlPlane") {}
 
 const isPolicyConflictError = Schema.is(PolicyConflictError);
-
-// Rows record which control-plane key encrypted them; there has only ever been one.
-const SECRET_KEY_VERSION = 1;
-
-// The empty slot was a user scope; stored ciphertexts stay bound to it.
-const secretAad = (orgId: string, name: string) =>
-  JSON.stringify(["plana:secret:v1", orgId, "", name]);
 
 const decodePolicyStrict = Schema.decodeUnknownEffect(ManagedPolicyDocument, {
   onExcessProperty: "error",
@@ -154,20 +126,6 @@ export const getOrStartOrgPolicy = Effect.fn("PolicyControlPlane.getOrStartOrgPo
     );
 });
 
-const validateSecretName = (name: string) =>
-  /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/.test(name)
-    ? Effect.succeed(name)
-    : Effect.fail(
-        new PolicyValidationError({
-          message: `Invalid secret name "${name}". Use letters, numbers, _, ., or -.`,
-        }),
-      );
-
-const secretSummary = (input: PutSecretInput) =>
-  input.kind === "encrypted"
-    ? `Rotated encrypted secret "${input.name}" (key v${SECRET_KEY_VERSION}).`
-    : `Linked secret "${input.name}" to provider "${input.providerRef.provider}".`;
-
 const policyConflict = () =>
   new PolicyConflictError({ message: "Policy has changed since it was loaded; reload and retry." });
 
@@ -184,18 +142,7 @@ const toStoredPolicy = (row: typeof orgPolicies.$inferSelect): StoredOrgPolicy =
   updatedAt: row.updatedAt,
 });
 
-const toSecretMetadata = (row: typeof scopedSecrets.$inferSelect): SecretMetadata => ({
-  id: row.id,
-  orgId: row.orgId,
-  name: row.name,
-  kind: row.kind,
-  providerRef: row.providerRefJson ?? null,
-  keyVersion: row.keyVersion,
-  updatedBy: row.updatedBy,
-  updatedAt: row.updatedAt,
-});
-
-/** Postgres (via Hyperdrive) is the single authoritative store for org policies and secrets. */
+/** Postgres (via Hyperdrive) is the single authoritative store for org policies. */
 export const layerPostgres = Layer.effect(
   PolicyControlPlane,
   Effect.gen(function* () {
@@ -255,19 +202,28 @@ export const layerPostgres = Layer.effect(
                     .values(created)
                     .onConflictDoNothing({ target: orgPolicies.orgId })
                     .returning()
-                : typeof expectedEtag === "string"
+                : expectedEtag === "*"
                   ? yield* tx
                       .update(orgPolicies)
                       .set(changes)
-                      .where(
-                        and(eq(orgPolicies.orgId, input.orgId), eq(orgPolicies.etag, expectedEtag)),
-                      )
+                      .where(eq(orgPolicies.orgId, input.orgId))
                       .returning()
-                  : yield* tx
-                      .insert(orgPolicies)
-                      .values(created)
-                      .onConflictDoUpdate({ target: orgPolicies.orgId, set: changes })
-                      .returning();
+                  : typeof expectedEtag === "string"
+                    ? yield* tx
+                        .update(orgPolicies)
+                        .set(changes)
+                        .where(
+                          and(
+                            eq(orgPolicies.orgId, input.orgId),
+                            eq(orgPolicies.etag, expectedEtag),
+                          ),
+                        )
+                        .returning()
+                    : yield* tx
+                        .insert(orgPolicies)
+                        .values(created)
+                        .onConflictDoUpdate({ target: orgPolicies.orgId, set: changes })
+                        .returning();
             if (persisted === undefined) return yield* policyConflict();
             yield* tx.insert(configAuditLog).values({
               id: auditId,
@@ -290,94 +246,6 @@ export const layerPostgres = Layer.effect(
       return toStoredPolicy(row);
     });
 
-    const listSecrets = Effect.fn("PolicyControlPlane.listSecrets")(function* (orgId: string) {
-      const rows = yield* db
-        .select()
-        .from(scopedSecrets)
-        .where(eq(scopedSecrets.orgId, orgId))
-        .pipe(Effect.mapError(queryErr("listSecrets")));
-      return rows.map(toSecretMetadata);
-    });
-
-    const putSecret = Effect.fn("PolicyControlPlane.putSecret")(function* (input: PutSecretInput) {
-      const name = yield* validateSecretName(input.name);
-      const timestamp = yield* nowIso;
-      const id = yield* newId;
-      const encrypted =
-        input.kind === "encrypted"
-          ? yield* crypto.encryptSecret({
-              plaintext: input.value,
-              aad: secretAad(input.orgId, name),
-            })
-          : null;
-      const fields = {
-        kind: input.kind,
-        ciphertext: encrypted?.ciphertext ?? null,
-        iv: encrypted?.iv ?? null,
-        keyVersion: SECRET_KEY_VERSION,
-        providerRefJson: input.kind === "reference" ? input.providerRef : null,
-        updatedBy: input.actor,
-        updatedAt: timestamp,
-      };
-
-      const auditId = yield* newId;
-      const persisted = yield* db
-        .transaction(
-          Effect.fn("PolicyControlPlane.putSecret.tx")(function* (tx) {
-            const [returned] = yield* tx
-              .insert(scopedSecrets)
-              .values({ id, orgId: input.orgId, name, createdAt: timestamp, ...fields })
-              .onConflictDoUpdate({
-                target: [scopedSecrets.orgId, scopedSecrets.name],
-                set: fields,
-              })
-              .returning();
-            yield* tx.insert(configAuditLog).values({
-              id: auditId,
-              orgId: input.orgId,
-              scope: "org_secret",
-              action: "rotate",
-              key: name,
-              actor: input.actor,
-              summary: secretSummary({ ...input, name }),
-              createdAt: timestamp,
-            });
-            return returned!;
-          }),
-        )
-        .pipe(Effect.mapError(queryErr("putSecret")));
-      return toSecretMetadata(persisted);
-    });
-
-    const deleteSecret = Effect.fn("PolicyControlPlane.deleteSecret")(function* (
-      input: Parameters<PolicyControlPlane["Service"]["deleteSecret"]>[0],
-    ) {
-      const timestamp = yield* nowIso;
-      const auditId = yield* newId;
-      return yield* db
-        .transaction(
-          Effect.fn("PolicyControlPlane.deleteSecret.tx")(function* (tx) {
-            const deleted = yield* tx
-              .delete(scopedSecrets)
-              .where(and(eq(scopedSecrets.orgId, input.orgId), eq(scopedSecrets.name, input.name)))
-              .returning({ id: scopedSecrets.id });
-            if (deleted.length === 0) return false;
-            yield* tx.insert(configAuditLog).values({
-              id: auditId,
-              orgId: input.orgId,
-              scope: "org_secret",
-              action: "delete",
-              key: input.name,
-              actor: input.actor,
-              summary: `Removed secret "${input.name}".`,
-              createdAt: timestamp,
-            });
-            return true;
-          }),
-        )
-        .pipe(Effect.mapError(queryErr("deleteSecret")));
-    });
-
     const listAuditLog = Effect.fn("PolicyControlPlane.listAuditLog")(function* (
       orgId: string,
       limit?: number,
@@ -394,9 +262,6 @@ export const layerPostgres = Layer.effect(
     return PolicyControlPlane.of({
       getOrgPolicy,
       putOrgPolicy,
-      listSecrets,
-      putSecret,
-      deleteSecret,
       listAuditLog,
     });
   }),
@@ -410,10 +275,7 @@ export const layerMemory = Layer.effect(
     const newId = (yield* SecureRandom.SecureRandom).uuidV4();
 
     const policies = new Map<string, StoredOrgPolicy>();
-    const secrets = new Map<string, SecretMetadata>();
     const audit: Array<AuditLogEntry> = [];
-
-    const secretKey = (orgId: string, name: string) => `${orgId}::${name}`;
 
     const recordAudit = Effect.fn("PolicyControlPlane.memory.recordAudit")(function* (
       entry: Omit<AuditLogEntry, "id" | "createdAt">,
@@ -429,7 +291,14 @@ export const layerMemory = Layer.effect(
         const document = yield* validateOrgPolicyDocument(input.document);
         const etag = yield* crypto.policyEtag(document);
         const previous = policies.get(input.orgId);
-        if (input.expectedEtag !== undefined && (previous?.etag ?? null) !== input.expectedEtag) {
+        if (input.expectedEtag === "*") {
+          if (previous === undefined) {
+            return yield* policyConflict();
+          }
+        } else if (
+          input.expectedEtag !== undefined &&
+          (previous?.etag ?? null) !== input.expectedEtag
+        ) {
           return yield* policyConflict();
         }
         const stored: StoredOrgPolicy = {
@@ -450,46 +319,6 @@ export const layerMemory = Layer.effect(
           summary: `Updated org policy to v${stored.version} (${document.organization}).`,
         });
         return stored;
-      }),
-      listSecrets: Effect.fn("PolicyControlPlane.memory.listSecrets")((orgId) =>
-        Effect.sync(() => [...secrets.values()].filter((entry) => entry.orgId === orgId)),
-      ),
-      putSecret: Effect.fn("PolicyControlPlane.memory.putSecret")(function* (input) {
-        const name = yield* validateSecretName(input.name);
-        const meta: SecretMetadata = {
-          id: yield* newId,
-          orgId: input.orgId,
-          name,
-          kind: input.kind,
-          providerRef: input.kind === "reference" ? input.providerRef : null,
-          keyVersion: SECRET_KEY_VERSION,
-          updatedBy: input.actor,
-          updatedAt: yield* nowIso,
-        };
-        secrets.set(secretKey(input.orgId, name), meta);
-        yield* recordAudit({
-          orgId: input.orgId,
-          scope: "org_secret",
-          action: "rotate",
-          key: name,
-          actor: input.actor,
-          summary: secretSummary({ ...input, name }),
-        });
-        return meta;
-      }),
-      deleteSecret: Effect.fn("PolicyControlPlane.memory.deleteSecret")(function* (input) {
-        const removed = secrets.delete(secretKey(input.orgId, input.name));
-        if (removed) {
-          yield* recordAudit({
-            orgId: input.orgId,
-            scope: "org_secret",
-            action: "delete",
-            key: input.name,
-            actor: input.actor,
-            summary: `Removed secret "${input.name}".`,
-          });
-        }
-        return removed;
       }),
       listAuditLog: Effect.fn("PolicyControlPlane.memory.listAuditLog")((orgId, limit) =>
         Effect.sync(() =>

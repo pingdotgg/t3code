@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { EnvironmentId } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -25,14 +26,25 @@ const makeSandbox = (options: {
     serverUp: false,
     runs: 0,
     restarts: 0,
-    restartPending: false,
+    restartAttemptedAt: undefined as number | undefined,
     runGate: undefined as Deferred.Deferred<void> | undefined,
+    unlinkedGrants: [] as Array<string>,
+    unlinkedGate: undefined as Deferred.Deferred<void> | undefined,
   };
   const waker = SandboxWake.makeSandboxWaker<Scope.Scope>({
     run: () =>
       Effect.gen(function* () {
         sandbox.runs += 1;
         if (sandbox.runGate !== undefined) yield* Deferred.await(sandbox.runGate);
+      }),
+    ensureUnlinked: (_userId, linkGrant) =>
+      Effect.gen(function* () {
+        sandbox.unlinkedGrants.push(linkGrant);
+        if (sandbox.unlinkedGate !== undefined) yield* Deferred.await(sandbox.unlinkedGate);
+        return {
+          status: "starting" as const,
+          environmentId: EnvironmentId.make(TARGET.environmentId),
+        };
       }),
     restart: () =>
       Effect.suspend(() => {
@@ -46,13 +58,18 @@ const makeSandbox = (options: {
         return Effect.void;
       }),
     serverAnswers: () => Effect.sync(() => sandbox.serverUp),
-    restartPending: {
-      get: Effect.sync(() => sandbox.restartPending),
-      set: (pending) => Effect.sync(() => void (sandbox.restartPending = pending)),
+    restartAttemptedAt: {
+      get: Effect.sync(() => sandbox.restartAttemptedAt),
+      set: (atMillis) => Effect.sync(() => void (sandbox.restartAttemptedAt = atMillis)),
     },
     background: (effect) => Effect.forkScoped(effect).pipe(Effect.asVoid),
   });
-  return { sandbox, awaitReady: waker.awaitReady };
+  return {
+    sandbox,
+    awaitReady: waker.awaitReady,
+    ensureUnlinked: waker.ensureUnlinked,
+    clear: waker.clear,
+  };
 };
 
 describe("SandboxWake.makeSandboxWaker", () => {
@@ -82,15 +99,56 @@ describe("SandboxWake.makeSandboxWaker", () => {
     }),
   );
 
+  it.effect("URL change within the ready cache window invalidates the cached readiness", () =>
+    Effect.gen(function* () {
+      const { sandbox, awaitReady } = makeSandbox({ restartBringsServerUp: true });
+      sandbox.serverUp = true;
+
+      expect(yield* awaitReady(TARGET, LONG_WAIT)).toEqual({ status: "ready" });
+      expect(sandbox.runs).toBe(1);
+
+      // Same URL within 10s hits cache.
+      expect(yield* awaitReady(TARGET, LONG_WAIT)).toEqual({ status: "ready" });
+      expect(sandbox.runs).toBe(1);
+
+      // A different URL within 10s must not be served stale from cache.
+      const rotatedTarget = { ...TARGET, httpBaseUrl: "https://env-rotated.example.test/" };
+      expect(yield* awaitReady(rotatedTarget, LONG_WAIT)).toEqual({ status: "ready" });
+      expect(sandbox.runs).toBe(2);
+    }),
+  );
+
+  it.effect("concurrent unlinked ensures for one account share one ensure and one grant", () =>
+    Effect.gen(function* () {
+      const { sandbox, ensureUnlinked } = makeSandbox({ restartBringsServerUp: true });
+      const gate = yield* Deferred.make<void>();
+      sandbox.unlinkedGate = gate;
+
+      const first = yield* Effect.forkChild(ensureUnlinked("user_1", "grant-1"));
+      const second = yield* Effect.forkChild(ensureUnlinked("user_1", "grant-2"));
+      yield* Effect.yieldNow;
+      yield* Deferred.succeed(gate, undefined);
+
+      const expected = {
+        status: "starting" as const,
+        environmentId: EnvironmentId.make(TARGET.environmentId),
+      };
+      expect(yield* Fiber.join(first)).toEqual(expected);
+      expect(yield* Fiber.join(second)).toEqual(expected);
+      expect(sandbox.unlinkedGrants).toEqual(["grant-1"]);
+    }),
+  );
+
   it.effect("a failed background handoff releases the wake for the next caller", () =>
     Effect.gen(function* () {
       for (const failHandoff of [Effect.die("handoff failed"), Effect.interrupt]) {
         let attempts = 0;
         const waker = SandboxWake.makeSandboxWaker<Scope.Scope>({
           run: () => Effect.void,
+          ensureUnlinked: () => Effect.succeed({ status: "unavailable" as const }),
           restart: () => Effect.void,
           serverAnswers: () => Effect.succeed(true),
-          restartPending: { get: Effect.succeed(false), set: () => Effect.void },
+          restartAttemptedAt: { get: Effect.undefined, set: () => Effect.void },
           background: (effect) =>
             Effect.suspend(() => {
               attempts += 1;
@@ -132,15 +190,15 @@ describe("SandboxWake.makeSandboxWaker", () => {
       yield* TestClock.adjust(SandboxWake.SERVER_ANSWER_TIMEOUT);
       expect(yield* Fiber.join(woken)).toEqual({ status: "ready" });
       expect(sandbox.restarts).toBe(1);
-      expect(sandbox.restartPending).toBe(false);
+      expect(sandbox.restartAttemptedAt).toBeUndefined();
     }),
   );
 
   it.effect(
-    "a restart that does not bring the server back ends timed out and is not repeated",
+    "a restart that does not bring the server back is cooled down, then retries after cooldown or clear",
     () =>
       Effect.gen(function* () {
-        const { sandbox, awaitReady } = makeSandbox({ restartBringsServerUp: false });
+        const { sandbox, awaitReady, clear } = makeSandbox({ restartBringsServerUp: false });
 
         const first = yield* Effect.forkChild(awaitReady(TARGET, LONG_WAIT));
         yield* TestClock.adjust(
@@ -149,22 +207,45 @@ describe("SandboxWake.makeSandboxWaker", () => {
         expect(yield* Fiber.join(first)).toEqual({ status: "failed", reason: "timed_out" });
         expect(sandbox.restarts).toBe(1);
 
+        // Within the 15-minute cooldown, a second wake does not restart again.
         const second = yield* Effect.forkChild(awaitReady(TARGET, LONG_WAIT));
         yield* TestClock.adjust(SandboxWake.SERVER_ANSWER_TIMEOUT);
         expect(yield* Fiber.join(second)).toEqual({ status: "failed", reason: "timed_out" });
         expect(sandbox.restarts).toBe(1);
+
+        // After the 15-minute cooldown expires, restart is allowed again.
+        yield* TestClock.adjust(SandboxWake.RESTART_COOLDOWN);
+        const afterCooldown = yield* Effect.forkChild(awaitReady(TARGET, LONG_WAIT));
+        yield* TestClock.adjust(
+          Duration.sum(SandboxWake.SERVER_ANSWER_TIMEOUT, SandboxWake.SERVER_ANSWER_TIMEOUT),
+        );
+        expect(yield* Fiber.join(afterCooldown)).toEqual({
+          status: "failed",
+          reason: "timed_out",
+        });
+        expect(sandbox.restarts).toBe(2);
+
+        // Clearing DO state resets the cooldown immediately.
+        yield* clear();
+        expect(sandbox.restartAttemptedAt).toBeUndefined();
+        const afterClear = yield* Effect.forkChild(awaitReady(TARGET, LONG_WAIT));
+        yield* TestClock.adjust(
+          Duration.sum(SandboxWake.SERVER_ANSWER_TIMEOUT, SandboxWake.SERVER_ANSWER_TIMEOUT),
+        );
+        expect(yield* Fiber.join(afterClear)).toEqual({ status: "failed", reason: "timed_out" });
+        expect(sandbox.restarts).toBe(3);
 
         // Once the server has answered, a later crash earns a restart again.
         sandbox.serverUp = true;
         expect(yield* awaitReady(TARGET, LONG_WAIT)).toEqual({ status: "ready" });
         sandbox.serverUp = false;
         yield* TestClock.adjust("10 seconds");
-        const third = yield* Effect.forkChild(awaitReady(TARGET, LONG_WAIT));
+        const afterRecovery = yield* Effect.forkChild(awaitReady(TARGET, LONG_WAIT));
         yield* TestClock.adjust(
           Duration.sum(SandboxWake.SERVER_ANSWER_TIMEOUT, SandboxWake.SERVER_ANSWER_TIMEOUT),
         );
-        yield* Fiber.join(third);
-        expect(sandbox.restarts).toBe(2);
+        yield* Fiber.join(afterRecovery);
+        expect(sandbox.restarts).toBe(4);
       }),
   );
 
@@ -189,9 +270,10 @@ describe("SandboxWake.makeSandboxWaker", () => {
       const waker = SandboxWake.makeSandboxWaker<Scope.Scope>({
         run: () =>
           Effect.fail(new SandboxWake.SandboxWakeStepFailed({ step: "run", cause: "quota" })),
+        ensureUnlinked: () => Effect.succeed({ status: "unavailable" as const }),
         restart: () => Effect.sync(() => void (restarts += 1)),
         serverAnswers: () => Effect.succeed(false),
-        restartPending: { get: Effect.succeed(false), set: () => Effect.void },
+        restartAttemptedAt: { get: Effect.undefined, set: () => Effect.void },
         background: (effect) => Effect.forkScoped(effect).pipe(Effect.asVoid),
       });
       expect(yield* waker.awaitReady(TARGET, LONG_WAIT)).toEqual({

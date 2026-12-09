@@ -59,12 +59,16 @@ function writeAppliedGeneration(storageKey: string, generation: string): boolean
   }
 }
 
+function resolveThemeEnvironmentId(): string | null {
+  // Until an environment connects, a Plana build adopts its starting theme like an environment's.
+  return (
+    appAtomRegistry.get(themeEnvironmentIdAtom) ?? (STARTING_LOOK === null ? null : "starting-look")
+  );
+}
+
 function adoptDefaultTheme(): void {
   if (typeof window === "undefined") return;
-  // Until an environment connects, a Plana build adopts its starting theme like an environment's.
-  const environmentId =
-    appAtomRegistry.get(themeEnvironmentIdAtom) ??
-    (STARTING_LOOK === null ? null : "starting-look");
+  const environmentId = resolveThemeEnvironmentId();
   if (environmentId === null) return;
   const settings = appAtomRegistry.get(themeServerSettingsAtom);
   const { defaultTheme, defaultThemeSetAt } = settings;
@@ -95,7 +99,8 @@ function adoptDefaultTheme(): void {
 /** Like the theme, the environment's mode applies once per set, then local choices win. */
 function adoptDefaultAppearance(): boolean {
   if (typeof window === "undefined") return true;
-  const environmentId = appAtomRegistry.get(themeEnvironmentIdAtom);
+  const environmentId = resolveThemeEnvironmentId();
+  if (environmentId === null) return true;
   const { defaultAppearance, defaultAppearanceSetAt } =
     appAtomRegistry.get(themeServerSettingsAtom);
   const storageKey = `${APPLIED_DEFAULT_APPEARANCE_STORAGE_PREFIX}${environmentId}`;

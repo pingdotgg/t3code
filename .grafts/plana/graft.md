@@ -123,8 +123,8 @@ directory with `vp test run <file>`.
   (`sandboxEnvironmentIdForUser`) is woken; other environments connect as upstream's do. One
   per-account Durable Object runs each wake, so concurrent connects and ensure polls cause one
   Daytona wake. The sandbox counts as ready only when its server answers the descriptor with the
-  sandbox's environment id; a running sandbox whose server never answers gets one restart, and
-  then a clear timeout. `infra/relay/src/environments/SandboxWake.test.ts`,
+  sandbox's environment id; a running sandbox whose server never answers gets a restart (with a
+  15-minute cooldown before retrying, cleared on recovery or deletion), and then a clear timeout. `infra/relay/src/environments/SandboxWake.test.ts`,
   `infra/relay/src/environments/EnvironmentConnector.test.ts` ("waits for the account's own
   sandbox, and no other environment, before minting", "fails a connect to a sandbox that is not
   ready without minting"),
@@ -160,9 +160,9 @@ directory with `vp test run <file>`.
   environments only, and maps ensure errors"),
   `packages/sandbox-core/src/daytona/DaytonaSandboxProvisioner.test.ts` ("restarts the idle
   clock of the account's running sandbox, waking none"),
-  `packages/sandbox-core/src/wake/SandboxWakeWorker.test.ts`. The server half in
-  `apps/server/src/background/KeepAwake.ts` (the relay ask, only when `T3CODE_ENVIRONMENT_ID` is
-  set) has no test, so check after a sync that it still runs.
+  `packages/sandbox-core/src/wake/SandboxWakeWorker.test.ts`,
+  `apps/server/src/background/KeepAwake.test.ts` ("uses relay keep-awake for provisioned sandboxes
+  and OS inhibitor only for local hosts").
 - **A new account's sandbox is made and linked before its first launch.** Where the relay runs
   sandboxes, Clerk's `user.created` webhook queues an ensure that a queue consumer runs, with
   retries and a dead-letter queue. Without a wake stack, `user.created` stays a no-op as
@@ -183,7 +183,7 @@ directory with `vp test run <file>`.
   names, with no bearer", "refuses a challenge that is no grant before linking anything",
   "ensures the bearer's own sandbox and links it with a grant for its environment"),
   `packages/sandbox-core/src/daytona/DaytonaSandboxProvisioner.test.ts` ("links with t3
-  connect --grant on the sandbox's state dir").
+  connect --grant on the sandbox's state dir"), `apps/server/src/cli/connectGrant.test.ts`.
 - **Deleting an account deletes its sandbox.** Every pass of the relay's account deletion asks
   the wake Worker to delete the account's sandbox, after the relay's own data. Daytona deletes
   every sandbox carrying the name, and a missing one counts as deleted.
@@ -200,8 +200,9 @@ directory with `vp test run <file>`.
   sandbox by its name, without waking it").
 - **One sandbox per account, by name.** The wake Worker gets the account's sandbox with
   Daytona's `getOrCreate`, named after its environment id, so concurrent first-time ensures make
-  one sandbox. A restart reboots it and waits through Daytona's transient `stopped` with the same
-  call. A sandbox Daytona can't bring up fails the ensure as `ensure_failed`.
+  one sandbox. A restart looks up the existing sandbox with `find` (never creating an unlinked one),
+  reboots it, and waits through Daytona's transient `stopped`. A sandbox Daytona can't bring up
+  fails the ensure as `ensure_failed`.
   `packages/sandbox-core/src/daytona/DaytonaSandboxProvisioner.test.ts`,
   `packages/sandbox-core/src/wake/SandboxWakeWorker.test.ts`,
   `infra/relay/src/environments/EnvironmentWakeClient.test.ts`.
@@ -296,8 +297,8 @@ keys; `vp run i18n:check` confirms the catalogs. `pnpm-lock.yaml` misses wheneve
 changes dependencies near the fork's. Don't resolve the lockfile by hand: take upstream's
 version and run `vp i`. Keep the fork's `pnpm-workspace.yaml` overrides of `alchemy`,
 `@alchemy.run/*` and `@distilled.cloud/*`, and its `@alchemy.run/sql` peer rule. The overrides point at
-tarballs in `packages/sandbox-core/deps`, packed from alchemy#3982 at f505005813 and its pinned
-distilled submodule (346a99ffbe), because npm's beta.88 speaks state store v9 and the shared
+tarballs in `packages/sandbox-core/deps`, packed from alchemy#3982 at f505005813 (`@alchemy.run/daytona`
+at 673cb4e624) and its pinned distilled submodule (346a99ffbe), because npm's beta.88 speaks state store v9 and the shared
 store runs v11. Drop them once alchemy publishes a release that speaks v11.
 
 ## History

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { EnvironmentId } from "@t3tools/contracts";
 import { EnvironmentWakeRpcs, type SandboxEnsureRequest } from "@t3tools/contracts/sandbox";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import * as Effect from "effect/Effect";
@@ -42,6 +43,14 @@ describe("SandboxWakeWorker", () => {
       Layer.provide(layerStaticSandboxRegistry([sandboxEnvironmentIdForUser("user-1")])),
       Layer.provide(
         Layer.succeed(
+          SandboxWakeWorker.SandboxDeleter,
+          SandboxWakeWorker.SandboxDeleter.of({
+            delete: () => Effect.void,
+          }),
+        ),
+      ),
+      Layer.provide(
+        Layer.succeed(
           SandboxWakeWorker.SandboxProvisioner,
           SandboxWakeWorker.SandboxProvisioner.of({
             ensure: () => Effect.succeed({ link: () => Effect.void }),
@@ -50,7 +59,6 @@ describe("SandboxWakeWorker", () => {
                 ? Effect.sync(() => void restarted.push(environmentId))
                 : Effect.fail(new DaytonaFailed({ message: "Daytona refused the restart" })),
             keepAwake: ({ environmentId }) => Effect.sync(() => void keptAwake.push(environmentId)),
-            delete: () => Effect.void,
           }),
         ),
       ),
@@ -94,7 +102,10 @@ describe("SandboxWakeWorker", () => {
       );
 
       expect(
-        yield* client.retainIdleTunnel({ userId: "user-1", environmentId: "env-laptop" }),
+        yield* client.retainIdleTunnel({
+          userId: "user-1",
+          environmentId: EnvironmentId.make("env-laptop"),
+        }),
       ).toBe(false);
       expect(
         yield* client.retainIdleTunnel({
@@ -147,6 +158,15 @@ const makeEnsureHarness = (options: {
   const layer = SandboxWakeWorker.layerEnvironmentWakeRpcHandlers.pipe(
     Layer.provide(layerStaticSandboxRegistry([])),
     Layer.provide(
+      Layer.succeed(
+        SandboxWakeWorker.SandboxDeleter,
+        SandboxWakeWorker.SandboxDeleter.of({
+          delete: ({ environmentId }) =>
+            Effect.sync(() => void calls.push(`delete:${environmentId}`)),
+        }),
+      ),
+    ),
+    Layer.provide(
       options.provisioning === false
         ? Layer.empty
         : Layer.succeed(
@@ -175,8 +195,6 @@ const makeEnsureHarness = (options: {
               restart: ({ environmentId }) =>
                 Effect.sync(() => void calls.push(`restart:${environmentId}`)),
               keepAwake: () => Effect.void,
-              delete: ({ environmentId }) =>
-                Effect.sync(() => void calls.push(`delete:${environmentId}`)),
             }),
           ),
     ),

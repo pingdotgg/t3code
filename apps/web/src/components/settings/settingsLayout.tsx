@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import { globalManagedPolicyAtom } from "../../state/server";
-import { CLIENT_SETTING_ADMIN } from "../../plana/policyAdminSettings";
 import { SettingsGroup } from "./SettingsGroup";
 import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import { usePrimaryEnvironmentId, usePrimaryEnvironment } from "../../state/environments";
@@ -29,6 +28,7 @@ import {
 import { cn } from "../../lib/utils";
 import { usePrimaryUiSurfaces } from "../../uiSurfaces";
 import { ManagedPolicyRowControls, useManagedPolicyEditor } from "./managedPolicyEdit";
+import { clientSettingPathsForRow } from "./managedPolicyEdit.logic";
 import { WorkspacePageContainer, type WorkspacePageWidth } from "../WorkspacePageContainer";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -394,9 +394,7 @@ function VisibleSettingsRow({
   const serverConfigs = useServerConfigs();
   // Client locks follow the active policy; server locks follow the selected targets.
   const clientPolicy = useAtomValue(globalManagedPolicyAtom);
-  const clientPaths =
-    managedPaths ??
-    Object.entries(CLIENT_SETTING_ADMIN).flatMap(([key, id]) => (id === rowProps.id ? [key] : []));
+  const clientPaths = managedPaths ?? clientSettingPathsForRow(rowProps.id);
   const lockablePaths = [...settingKeys, ...(managedPaths ?? EMPTY_MANAGED_PATHS)];
   const managedBy =
     clientPolicy && clientPaths.some((path) => isManagedClientSettingPath(clientPolicy, path))
@@ -567,6 +565,9 @@ function VisibleSettingsRow({
     : policySetting !== null
       ? control
       : control && inertControl(gt`The organization's policy can't set this.`);
+  const childrenInert = policyEditing
+    ? policySetting === null
+    : managed !== undefined || managedBy !== undefined || unavailable;
 
   return (
     <div
@@ -618,7 +619,7 @@ function VisibleSettingsRow({
           </div>
         ) : null}
       </div>
-      {unavailable && children ? (
+      {childrenInert && children ? (
         <div inert className="opacity-50">
           {children}
         </div>

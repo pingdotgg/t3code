@@ -1,3 +1,4 @@
+import { EnvironmentId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -354,7 +355,7 @@ const make = Effect.gen(function* () {
           if (
             yield* wakeClient.retainIdleTunnel({
               userId: candidate.owner.userId,
-              environmentId: candidate.owner.environmentId,
+              environmentId: EnvironmentId.make(candidate.owner.environmentId),
             })
           ) {
             skippedRetained += 1;

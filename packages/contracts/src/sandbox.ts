@@ -6,7 +6,7 @@ import { EnvironmentId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 export const EnvironmentWakeTarget = Schema.Struct({
   userId: TrimmedNonEmptyString,
-  environmentId: TrimmedNonEmptyString,
+  environmentId: EnvironmentId,
 });
 export type EnvironmentWakeTarget = typeof EnvironmentWakeTarget.Type;
 
@@ -68,9 +68,13 @@ const ensureSandboxRpc = Rpc.make("ensureSandbox", {
   error: SandboxEnsureRpcError,
 });
 
+/** Identifies the account whose own sandbox the call targets. */
+export const SandboxAccountRequest = Schema.Struct({ userId: TrimmedNonEmptyString });
+export type SandboxAccountRequest = typeof SandboxAccountRequest.Type;
+
 /** Reboots the account's own sandbox, which restarts the server its image starts. */
-export const SandboxRestartRequest = Schema.Struct({ userId: TrimmedNonEmptyString });
-export type SandboxRestartRequest = typeof SandboxRestartRequest.Type;
+export const SandboxRestartRequest = SandboxAccountRequest;
+export type SandboxRestartRequest = SandboxAccountRequest;
 
 const restartSandboxRpc = Rpc.make("restartSandbox", {
   payload: SandboxRestartRequest,
@@ -78,8 +82,8 @@ const restartSandboxRpc = Rpc.make("restartSandbox", {
 });
 
 /** Deletes the account's own sandbox, if it has one. */
-export const SandboxDeleteRequest = Schema.Struct({ userId: TrimmedNonEmptyString });
-export type SandboxDeleteRequest = typeof SandboxDeleteRequest.Type;
+export const SandboxDeleteRequest = SandboxAccountRequest;
+export type SandboxDeleteRequest = SandboxAccountRequest;
 
 const deleteSandboxRpc = Rpc.make("deleteSandbox", {
   payload: SandboxDeleteRequest,
@@ -87,8 +91,8 @@ const deleteSandboxRpc = Rpc.make("deleteSandbox", {
 });
 
 /** Holds off the idle pause of the account's own sandbox while its agents work. */
-export const SandboxKeepAwakeRequest = Schema.Struct({ userId: TrimmedNonEmptyString });
-export type SandboxKeepAwakeRequest = typeof SandboxKeepAwakeRequest.Type;
+export const SandboxKeepAwakeRequest = SandboxAccountRequest;
+export type SandboxKeepAwakeRequest = SandboxAccountRequest;
 
 const keepSandboxAwakeRpc = Rpc.make("keepSandboxAwake", {
   payload: SandboxKeepAwakeRequest,

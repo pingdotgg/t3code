@@ -14,7 +14,6 @@ const uri = (slug: string, own: string) => `ui://${slug}/${encodeURIComponent(ow
 /** An app with one sidebar page, `<id>.open`. */
 const app = (id: string): McpAppPagesApp => ({
   id,
-  hidden: false,
   rows: [],
   pages: [
     {
@@ -162,7 +161,6 @@ describe("resolveMcpAppPageLink", () => {
   const items = ready(
     {
       id: "items",
-      hidden: false,
       rows: [{ id: "1", title: "milk", pageTool: "items.show_item", arguments: { id: "1" } }],
       pages: [
         {

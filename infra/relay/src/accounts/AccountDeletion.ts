@@ -23,6 +23,7 @@ import * as HeldHooks from "../hooks/HeldHooks.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
 import * as EnvironmentWakeClient from "../environments/EnvironmentWakeClient.ts";
 import * as SandboxEnsureQueue from "../environments/SandboxEnsureQueue.ts";
+import * as SandboxWake from "../environments/SandboxWake.ts";
 import { unlinkEnvironmentRecord } from "../http/Api.ts";
 import {
   relayAccountDeletions,
@@ -110,6 +111,7 @@ const make = Effect.gen(function* () {
   const inbox = yield* HookInbox.HookInbox;
   const emails = yield* AccountEmails.AccountEmails;
   const sandboxes = yield* EnvironmentWakeClient.EnvironmentWakeClient;
+  const sandboxWake = yield* SandboxWake.SandboxWake;
   // unlinkEnvironmentRecord reads these from context; capture them once for the service.
   const unlinkContext =
     yield* Effect.context<Effect.Services<ReturnType<typeof unlinkEnvironmentRecord>>>();
@@ -266,6 +268,7 @@ const make = Effect.gen(function* () {
 
     // Every pass deletes it again, so a sandbox an old token recreated mid-deletion goes too.
     yield* sandboxes.deleteSandbox({ userId }).pipe(Effect.mapError(fail("delete-sandbox")));
+    yield* sandboxWake.clear(userId);
   });
 
   const request = Effect.fn("relay.account_deletion.request")(function* (input: {
@@ -471,29 +474,6 @@ const ClerkDeletedUser = Schema.Struct({
   ),
 });
 const decodeClerkDeletedUser = Schema.decodeUnknownEffect(ClerkDeletedUser);
-const decodeClerkCreatedUser = Schema.decodeUnknownEffect(
-  Schema.Struct({ id: Schema.String.check(Schema.isNonEmpty()) }),
-);
-
-/** Creates a new account's sandbox before its first launch, where the relay runs sandboxes. */
-const handleUserCreated = Effect.fn("relay.account_deletion.user_created")(function* (
-  data: unknown,
-) {
-  const ensures = yield* SandboxEnsureQueue.SandboxEnsureQueue;
-  const user = yield* decodeClerkCreatedUser(data).pipe(Effect.option);
-  if (user._tag === "None") {
-    return HttpServerResponse.empty({ status: 400 });
-  }
-  // Clerk retries only if queueing fails; the app's own ensure stays the fallback.
-  return yield* ensures.send({ userId: user.value.id }).pipe(
-    Effect.as(HttpServerResponse.empty({ status: 200 })),
-    Effect.catch((error) =>
-      Effect.logError("Could not queue a new account's sandbox", { cause: error }).pipe(
-        Effect.as(HttpServerResponse.empty({ status: 500 })),
-      ),
-    ),
-  );
-});
 
 export const handleClerkWebhook = Effect.fn("relay.account_deletion.clerk_webhook")(function* (
   request: HttpServerRequest.HttpServerRequest,
@@ -517,7 +497,7 @@ export const handleClerkWebhook = Effect.fn("relay.account_deletion.clerk_webhoo
   }
   yield* Effect.annotateCurrentSpan({ "relay.clerk_webhook.type": event.value.type });
   if (event.value.type === "user.created") {
-    return yield* handleUserCreated(event.value.data);
+    return yield* SandboxEnsureQueue.handleUserCreated(event.value.data);
   }
   if (event.value.type !== "user.deleted") {
     return HttpServerResponse.empty({ status: 204 });

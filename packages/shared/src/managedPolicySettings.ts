@@ -47,7 +47,7 @@ export interface ValidatedManagedSettingEntry {
 export const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
-const getNestedPath = (tree: unknown, segments: ReadonlyArray<string>): unknown => {
+export const getNestedPath = (tree: unknown, segments: ReadonlyArray<string>): unknown => {
   let current = tree;
   for (const segment of segments) {
     if (!isPlainRecord(current) || !Object.hasOwn(current, segment)) return undefined;
@@ -64,6 +64,10 @@ export const setNestedPath = (
   const [head, ...rest] = segments;
   if (head === undefined) return value;
   const record = isPlainRecord(tree) ? tree : {};
+  if (value === undefined && rest.length === 0) {
+    const { [head]: _removed, ...remaining } = record;
+    return remaining;
+  }
   return { ...record, [head]: setNestedPath(record[head], rest, value) };
 };
 
@@ -74,7 +78,7 @@ const addsNestedKeys = (existing: unknown, value: unknown): boolean =>
     Object.hasOwn(existing, key) ? addsNestedKeys(existing[key], child) : true,
   );
 
-const jsonValuesEqual = (left: unknown, right: unknown): boolean => {
+export const jsonValuesEqual = (left: unknown, right: unknown): boolean => {
   if (Object.is(left, right)) return true;
   if (Array.isArray(left) && Array.isArray(right)) {
     return (

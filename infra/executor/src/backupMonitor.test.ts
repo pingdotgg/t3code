@@ -27,7 +27,7 @@ const archive = (key: string, ageMs: number, size = 1024): BackupObject => ({
 });
 
 const bucketOf = (objects: ReadonlyArray<BackupObject>): BackupBucket<never> => ({
-  list: () => Effect.succeed({ objects }),
+  list: () => Effect.succeed({ objects, truncated: false }),
 });
 
 const fakeHttpClient = (
@@ -89,6 +89,39 @@ describe("evaluateBackups", () => {
 });
 
 describe("checkBackups", () => {
+  it.effect("paginates R2 list responses until truncated is false", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const http = fakeHttpClient();
+      const cursors: Array<string | undefined> = [];
+      const paginated: BackupBucket<never> = {
+        list: ({ cursor }) => {
+          cursors.push(cursor);
+          if (cursor === undefined) {
+            return Effect.succeed({
+              objects: [archive("executor-20261206T020000Z.tar.zst.age", 52 * HOUR_MS)],
+              truncated: true as const,
+              cursor: "page-2",
+            });
+          }
+          return Effect.succeed({
+            objects: [archive("executor-20261208T020000Z.tar.zst.age", 4 * HOUR_MS)],
+            truncated: false as const,
+          });
+        },
+      };
+
+      const result = yield* check(paginated).pipe(Effect.provide(http.layer));
+
+      expect(cursors).toEqual([undefined, "page-2"]);
+      expect(result).toMatchObject({
+        status: "fresh",
+        newest: { key: "executor-20261208T020000Z.tar.zst.age" },
+      });
+      expect(http.bodies).toEqual([]);
+    }),
+  );
+
   it.effect("posts an alert naming the newest backup when it is stale", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MS);

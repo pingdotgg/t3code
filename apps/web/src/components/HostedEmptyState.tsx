@@ -1,20 +1,21 @@
 import { useAuth } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
-import type { EnvironmentId, SandboxEnsureResult } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts";
+import type { SandboxEnsureResult } from "@t3tools/contracts/sandbox";
 import { Link } from "@tanstack/react-router";
-import { T } from "gt-react";
+import { T, Var } from "gt-react";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { CheckIcon } from "lucide-react";
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
-import { APP_DISPLAY_NAME, DESKTOP_DOWNLOAD_URL } from "~/branding";
+import { DESKTOP_DOWNLOAD_URL } from "~/branding";
 import { ensureManagedRelaySandboxCommand } from "~/cloud/managedRelayState";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { isElectron } from "../env";
+import { useAppName } from "../hooks/useAppName";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
-import { globalUiPolicyAtom } from "../state/server";
 import { useAtomCommand } from "../state/use-atom-command";
 import { InstallT3Commands } from "./InstallT3Commands";
 import { retryClerkLoad, useClerkLoadFailed } from "./clerk/clerkLoadFailure";
@@ -29,7 +30,7 @@ import { WorkspacePageHeader } from "./WorkspacePageHeader";
 export function HostedEmptyState() {
   const cloudEnabled = hasCloudPublicConfig();
   const localEnvironmentOff = isLocalEnvironmentDisabled();
-  const appName = useAtomValue(globalUiPolicyAtom)?.appName ?? APP_DISPLAY_NAME;
+  const appName = useAppName();
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
@@ -53,7 +54,9 @@ export function HostedEmptyState() {
               ) : cloudEnabled ? (
                 <T>Your agents run on your computer.</T>
               ) : (
-                <T>Your agents run on your computer. Start T3 Code there first.</T>
+                <T>
+                  Your agents run on your computer. Start <Var>{appName}</Var> there first.
+                </T>
               )}
             </EmptyDescription>
           </EmptyHeader>
@@ -77,6 +80,8 @@ export function HostedEmptyState() {
   );
 }
 
+const MAX_SANDBOX_STARTING_POLLS = 15;
+
 const waitForSandbox = Effect.fnUntraced(function* <E>(
   ensureOnce: Effect.Effect<SandboxEnsureResult, E>,
   onStarting: () => void,
@@ -84,16 +89,26 @@ const waitForSandbox = Effect.fnUntraced(function* <E>(
   let result = yield* ensureOnce.pipe(
     Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 2 }),
   );
+  let polls = 0;
   while (result.status === "starting") {
     onStarting();
-    yield* Effect.sleep("4 seconds");
-    result = yield* ensureOnce.pipe(Effect.retry(Schedule.spaced("4 seconds")));
+    if (polls >= MAX_SANDBOX_STARTING_POLLS) {
+      return yield* Effect.fail("timeout" as const);
+    }
+    polls += 1;
+    yield* Effect.sleep(`${Math.min(4 * polls, 12)} seconds`);
+    result = yield* ensureOnce.pipe(
+      Effect.retry({
+        schedule: Schedule.exponential("4 seconds", 1.5),
+        times: 3,
+      }),
+    );
   }
 });
 
 /**
  * Asks the relay after sign-in to create or wake the account's cloud workspace, which links
- * itself. Shows a card while it starts, and nothing otherwise.
+ * itself. Shows a card while it starts or if waking fails, and nothing otherwise.
  */
 function SandboxSetupCard() {
   const accountId = useAtomValue(managedRelaySessionAtom)?.accountId ?? null;
@@ -103,7 +118,11 @@ function SandboxSetupCard() {
   });
   const ensure = useEffectEvent((id: string) => ensureSandbox({ accountId: id }));
   // Kept with the account it was fetched for, so a card never carries over to another account.
-  const [startingFor, setStartingFor] = useState<string | null>(null);
+  const [sandboxState, setSandboxState] = useState<{
+    readonly accountId: string;
+    readonly status: "starting" | "failed";
+  } | null>(null);
+  const [retryAttempt, setRetryAttempt] = useState(0);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Runs a relay command on a timer while this screen is mounted. The call creates the workspace, so it is not a query an atom can refetch.
   useEffect(() => {
@@ -113,18 +132,47 @@ function SandboxSetupCard() {
         result._tag === "Success" ? Effect.succeed(result.value) : Effect.fail(result),
       ),
     );
-    // A relay that runs no sandboxes, or a ready sandbox, shows nothing. A failure is retried
-    // twice before the card shows, and for as long as it does.
+    let showedStarting = retryAttempt > 0;
+    // A relay that runs no sandboxes, or a ready sandbox, shows nothing. Once waking starts,
+    // repeated failures or timeouts surface an actionable retry card instead of polling forever.
     const fiber = Effect.runFork(
-      waitForSandbox(ensureOnce, () => setStartingFor(accountId)).pipe(
-        Effect.tap(() => Effect.sync(() => setStartingFor(null))),
-        Effect.ignore,
+      waitForSandbox(ensureOnce, () => {
+        showedStarting = true;
+        setSandboxState({ accountId, status: "starting" });
+      }).pipe(
+        Effect.tap(() => Effect.sync(() => setSandboxState(null))),
+        Effect.catch(() =>
+          Effect.sync(() => {
+            if (showedStarting) {
+              setSandboxState({ accountId, status: "failed" });
+            }
+          }),
+        ),
       ),
     );
     return () => fiber.interruptUnsafe();
-  }, [accountId]);
+  }, [accountId, retryAttempt]);
 
-  if (accountId === null || startingFor !== accountId) return null;
+  if (accountId === null || sandboxState?.accountId !== accountId) return null;
+  if (sandboxState.status === "failed") {
+    return (
+      <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
+        <p className="font-medium">
+          <T>Could not prepare your workspace.</T>
+        </p>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            setSandboxState({ accountId, status: "starting" });
+            setRetryAttempt((attempt) => attempt + 1);
+          }}
+        >
+          <T>Retry</T>
+        </Button>
+      </div>
+    );
+  }
   return (
     <div className="w-full rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
       <p className="font-medium">

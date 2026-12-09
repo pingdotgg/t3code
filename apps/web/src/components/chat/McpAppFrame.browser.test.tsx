@@ -200,7 +200,7 @@ describe("McpAppFrame", () => {
 });
 
 describe("McpAppFrameView as a page", () => {
-  it("answers through its handlers and refuses tools in the background", async () => {
+  it("answers through its handlers and refuses tools and resources in the background", async () => {
     setup(injectMcpAppDocumentBootstrap(`<script>${HOST_REQUESTS}</script>`, DOCUMENT_PROOF));
     const updateModelContext = vi.fn(async () => {});
     await using _screen = await render(
@@ -222,8 +222,8 @@ describe("McpAppFrameView as a page", () => {
       expect(updateModelContext).toHaveBeenCalledWith({
         content: [{ type: "text", text: "note" }],
       });
-      expect(commands.labels).toEqual(["environment-command:mcp-apps:read-resource"]);
     });
+    expect(commands.labels).toEqual([]);
   });
 
   it("hands its running app a new row's call without reloading", async () => {

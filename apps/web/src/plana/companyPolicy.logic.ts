@@ -1,25 +1,24 @@
+import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { settingsHoldCredential } from "@t3tools/client-runtime/settings-credentials";
-import { ManagedPolicyDocument } from "@t3tools/contracts";
-import {
-  PolicyHttpApi,
-  PolicyBadRequest,
-  PutSecretPayload,
-  type SecretMetadata,
-  type AuditLogEntry,
-} from "@t3tools/contracts/plana-policy";
+import { ManagedPolicyDocument, ProviderDriverKind } from "@t3tools/contracts";
 import {
   validateManagedClientSettings,
   validateManagedServerSettings,
 } from "@t3tools/shared/managedPolicySettings";
+import {
+  PolicyBadRequest,
+  PolicyHttpApi,
+  type AuditLogEntry,
+} from "@t3tools/shared/planaPolicyApi";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Result from "effect/Result";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
-import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
-import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 
@@ -52,6 +51,45 @@ const decodeDocumentStrictExit = Schema.decodeUnknownExit(ManagedPolicyDocument,
   onExcessProperty: "error",
 });
 
+const PINNED_CONFIG_FIELDS = [
+  "binaryPath",
+  "launchArgs",
+  "authMethod",
+  "gcpProject",
+  "gcpLocation",
+] as const;
+
+function providerLimitsProblem(
+  providers: NonNullable<ManagedPolicyDocument["limits"]>["providers"],
+): string | undefined {
+  if (providers === undefined) return undefined;
+  for (const driver of providers.allowedDrivers ?? []) {
+    if (driver !== "grok" && providerClients.get(driver) === undefined) {
+      return `"${driver}" in allowedDrivers is not a known provider`;
+    }
+  }
+  for (const [rawDriver, pin] of Object.entries(providers.instances ?? {})) {
+    if (rawDriver === "grok") continue;
+    const driver = ProviderDriverKind.make(rawDriver);
+    const client = providerClients.get(driver);
+    if (client === undefined) {
+      return `"${driver}" in instances is not a known provider`;
+    }
+    const unsupported = PINNED_CONFIG_FIELDS.find(
+      (field) => pin[field] !== undefined && !(field in client.settingsSchema.fields),
+    );
+    if (unsupported !== undefined) {
+      return `the ${client.label} provider has no ${unsupported} setting`;
+    }
+    // Check case-insensitively so policies remain valid on Windows hosts as well as POSIX.
+    const names = (pin.environment ?? []).map((variable) => variable.name.toUpperCase());
+    if (new Set(names).size !== names.length) {
+      return `instances.${driver}.environment repeats a variable`;
+    }
+  }
+  return undefined;
+}
+
 /** Why the policy service would refuse `document`, checked with the same validators. */
 export function policyDocumentProblem(document: ManagedPolicyDocument): string | undefined {
   if (Exit.isFailure(decodeDocumentStrictExit(document))) {
@@ -64,10 +102,10 @@ export function policyDocumentProblem(document: ManagedPolicyDocument): string |
   );
   if (server._tag === "Invalid") return server.reason;
   const client = validateManagedClientSettings(document.clientSettings ?? {});
-  return client._tag === "Invalid" ? client.reason : undefined;
+  if (client._tag === "Invalid") return client.reason;
+  return providerLimitsProblem(document.limits?.providers);
 }
 
-export type RemoteSecretMeta = SecretMetadata;
 export type RemoteAuditRow = AuditLogEntry;
 
 export interface ControlPlaneConnection {
@@ -97,12 +135,10 @@ export interface CompanyPolicyState {
   /** For `If-Match`, so a save never overwrites a version this admin hasn't seen. */
   readonly etag: string;
   readonly version: number;
-  readonly secrets: ReadonlyArray<RemoteSecretMeta>;
   readonly auditEntries: ReadonlyArray<RemoteAuditRow>;
 }
 
 const encodePolicyDocument = Schema.encodeEffect(Schema.toCodecJson(ManagedPolicyDocument));
-const decodeSecretPayload = Schema.decodeUnknownEffect(PutSecretPayload);
 const decodePolicyError = HttpClientResponse.schemaBodyJson(PolicyBadRequest);
 
 // Promise boundary for the admin UI; auth and redirect options apply to every generated request.
@@ -120,10 +156,9 @@ async function policyRequest<A extends object, E>(
           baseUrl: conn.apiUrl,
           // Keep HTTP status failures available even when a proxy returns a non-JSON error body.
           transformClient: (client) =>
-            HttpClient.mapRequest(HttpClient.filterStatusOk(client), (request) =>
-              request.pipe(
+            HttpClient.mapRequest(HttpClient.filterStatusOk(client), (req) =>
+              req.pipe(
                 HttpClientRequest.bearerToken(token),
-                HttpClientRequest.setHeader("content-type", "application/json"),
                 HttpClientRequest.setHeader("x-actor", "plana-admin-ui"),
               ),
             ),
@@ -171,17 +206,16 @@ async function policyRequest<A extends object, E>(
   }
 }
 
-/** The organization's policy (the service creates it from the starting policy), secrets, and audit log. */
+/** The organization's policy (the service creates it from the starting policy) and audit log. */
 export function fetchCompanyPolicy(
   conn: ControlPlaneConnection,
 ): Promise<ControlPlaneResult<CompanyPolicyState>> {
   return policyRequest(conn, (client) =>
     Effect.gen(function* () {
       const params = { orgId: conn.orgId };
-      const [policy, secrets, audit] = yield* Effect.all(
+      const [policy, audit] = yield* Effect.all(
         [
           client.orgs.getPolicy({ params, headers: {} }),
-          client.orgs.listSecrets({ params }),
           client.orgs.listAuditLog({ params, query: {} }),
         ],
         { concurrency: "unbounded" },
@@ -192,7 +226,6 @@ export function fetchCompanyPolicy(
         document: policy.body,
         etag: policy.headers.etag,
         version: policy.headers["x-policy-version"],
-        secrets: secrets.secrets,
         auditEntries: audit.entries,
       };
     }),
@@ -217,49 +250,5 @@ export function saveCompanyPolicy(input: {
         return {};
       }),
     true,
-  );
-}
-
-export type SecretInput =
-  | { readonly kind: "encrypted"; readonly name: string; readonly value: string }
-  | {
-      readonly kind: "reference";
-      readonly name: string;
-      readonly provider: string;
-      readonly reference: string;
-    };
-
-export function saveCompanySecret(
-  conn: ControlPlaneConnection,
-  secret: SecretInput,
-): Promise<ControlPlaneResult> {
-  return policyRequest(conn, (client) =>
-    Effect.gen(function* () {
-      const payload = yield* decodeSecretPayload(
-        secret.kind === "reference"
-          ? {
-              name: secret.name,
-              kind: "reference",
-              providerRef: { provider: secret.provider.trim(), reference: secret.reference.trim() },
-            }
-          : { name: secret.name, kind: "encrypted", value: secret.value },
-      );
-      yield* client.orgs.putSecret({ params: { orgId: conn.orgId }, payload });
-      return {};
-    }),
-  );
-}
-
-export function deleteCompanySecret(
-  conn: ControlPlaneConnection,
-  name: string,
-): Promise<ControlPlaneResult> {
-  return policyRequest(conn, (client) =>
-    client.orgs
-      .deleteSecret({
-        params: { orgId: conn.orgId },
-        query: { name },
-      })
-      .pipe(Effect.as({})),
   );
 }

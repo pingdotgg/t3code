@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeCrypto from "node:crypto";
+
 import type { ThreadId } from "@t3tools/contracts";
 import {
   injectMcpAppCsp,
@@ -8,6 +11,7 @@ import {
   readMcpAppPermissions,
   type McpAppReference,
 } from "@t3tools/shared/mcpApp";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Predicate from "effect/Predicate";
@@ -95,18 +99,26 @@ export const snapshotMcpApp = Effect.fn("McpAppSnapshot.snapshot")(function* (
         });
   if (attachmentId === null || filePath === null) return undefined;
   const fileSystem = yield* FileSystem.FileSystem;
+  const expectedByteLength = encoder.encode(stored).byteLength;
   // A file cut short by a crash has the right name but not the right size.
   const reuse =
     !("threadId" in input) &&
     (yield* fileSystem.stat(filePath).pipe(
-      Effect.map((info) => Number(info.size) === encoder.encode(stored).byteLength),
+      Effect.map((info) => Number(info.size) === expectedByteLength),
       Effect.orElseSucceed(() => false),
     ));
-  if (!reuse) {
-    // Failed or interrupted writes remove documents that thread deletion cannot yet find.
-    yield* fileSystem
-      .writeFileString(filePath, stored)
-      .pipe(Effect.onError(() => fileSystem.remove(filePath, { force: true }).pipe(Effect.ignore)));
+  if (reuse) {
+    // Refresh mtime so actively reopened page snapshots are not swept while in use.
+    const now = DateTime.toDateUtc(yield* DateTime.now);
+    yield* fileSystem.utimes(filePath, now, now).pipe(Effect.ignore);
+  } else {
+    // Write to a unique `.part` temp file in attachmentsDir and atomically rename into place
+    // so concurrent opens cannot clobber each other and errors never delete a live target.
+    const tempPath = `${filePath}.${NodeCrypto.randomUUID()}.part`;
+    yield* fileSystem.writeFileString(tempPath, stored).pipe(
+      Effect.andThen(fileSystem.rename(tempPath, filePath)),
+      Effect.onError(() => fileSystem.remove(tempPath, { force: true }).pipe(Effect.ignore)),
+    );
   }
   const permissions = readMcpAppPermissions(ui.permissions);
   return {

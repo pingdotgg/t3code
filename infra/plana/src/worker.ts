@@ -72,10 +72,6 @@ export const layer = PolicyApi.make(
     const db = yield* Drizzle.Postgres(hyperdrive.connectionString, {
       client: { prepare: false },
     });
-    const kek = yield* Config.schema(
-      Schema.RedactedFromValue(Schema.NonEmptyString),
-      "PLANA_POLICY_KEK",
-    );
     // The relay's Clerk values: admins send the same JWT-template token the relay accepts.
     const verifyClerkToken = makeClerkTokenVerifier({
       key: yield* Config.schema(
@@ -106,7 +102,7 @@ export const layer = PolicyApi.make(
 
     const appLayer = PolicyControlPlane.layerPostgres.pipe(
       Layer.provide(Layer.succeed(PolicyControlPlane.PlanaDb, db)),
-      Layer.provideMerge(PolicyCrypto.layer(kek)),
+      Layer.provideMerge(PolicyCrypto.layer()),
     );
 
     const overlayReadPolicy =

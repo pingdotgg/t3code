@@ -1,4 +1,5 @@
 import { makeEnvironmentHttpApiClient } from "@t3tools/client-runtime/rpc";
+import type { SandboxEnsureResult } from "@t3tools/contracts/sandbox";
 import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -13,6 +14,7 @@ import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import * as EnvironmentConnector from "./EnvironmentConnector.ts";
+import type * as EnvironmentWakeClient from "./EnvironmentWakeClient.ts";
 
 /**
  * Where an account's sandbox stands for a caller. `ready`: its server answers on the endpoint the
@@ -31,7 +33,15 @@ export interface SandboxWakeTarget {
   readonly httpBaseUrl: string;
 }
 
-/** Wakes an account's linked sandbox. All callers for one account share one wake. */
+/**
+ * Result of a single-flight unlinked sandbox ensure inside the per-account Durable Object.
+ * Serialized across the DO RPC boundary as a plain tagged object.
+ */
+export type SandboxUnlinkedEnsureResult =
+  | SandboxEnsureResult
+  | { readonly status: "failed"; readonly reason: EnvironmentWakeClient.SandboxEnsureErrorReason };
+
+/** Wakes or ensures an account's sandbox. All callers for one account share one DO instance. */
 export class SandboxWake extends Context.Service<
   SandboxWake,
   {
@@ -40,6 +50,13 @@ export class SandboxWake extends Context.Service<
       target: SandboxWakeTarget,
       wait: Duration.Duration,
     ) => Effect.Effect<SandboxReadiness>;
+    /** Single-flights an unlinked sandbox creation/link for one account inside its DO. */
+    readonly ensureUnlinked: (request: {
+      readonly userId: string;
+      readonly linkGrant: string;
+    }) => Effect.Effect<SandboxEnsureResult, EnvironmentWakeClient.SandboxEnsureError>;
+    /** Clears cached readiness and restart cooldown state for an account (e.g. on deletion). */
+    readonly clear: (userId: string) => Effect.Effect<void>;
   }
 >()("t3code-relay/environments/SandboxWake") {}
 
@@ -83,6 +100,10 @@ export const layerNoop = Layer.succeed(
     awaitReady: Effect.fn("SandboxWake.awaitReady")(() =>
       Effect.succeed<SandboxReadiness>({ status: "ready" }),
     ),
+    ensureUnlinked: Effect.fn("SandboxWake.ensureUnlinked")(() =>
+      Effect.succeed<SandboxEnsureResult>({ status: "unavailable" }),
+    ),
+    clear: Effect.fn("SandboxWake.clear")(() => Effect.void),
   }),
 );
 
@@ -94,17 +115,23 @@ export class SandboxWakeStepFailed extends Schema.TaggedError<SandboxWakeStepFai
 export interface SandboxWakeOperations<R> {
   /** Brings the sandbox to running: resumes, starts or creates it. */
   readonly run: (userId: string) => Effect.Effect<void, SandboxWakeStepFailed, R>;
+  /** Creates and links an unlinked sandbox with a single-use grant. */
+  readonly ensureUnlinked: (
+    userId: string,
+    linkGrant: string,
+  ) => Effect.Effect<SandboxEnsureResult, EnvironmentWakeClient.SandboxEnsureError, R>;
   /** Reboots a running sandbox, which reruns its server. */
   readonly restart: (userId: string) => Effect.Effect<void, SandboxWakeStepFailed, R>;
   /** One check of whether the sandbox's server answers. */
   readonly serverAnswers: (target: SandboxWakeTarget) => Effect.Effect<boolean, never, R>;
   /**
-   * Set while a restart has not brought the server back. Kept durably, so a server that stays
-   * down is restarted once, not on every wake.
+   * Epoch millis of the last restart that has not yet brought the server back. Kept durably with
+   * a bounded cooldown (`RESTART_COOLDOWN`) so a server that stays down is not restarted on every
+   * wake, while a post-restart timeout or DO eviction never disables restarts permanently.
    */
-  readonly restartPending: {
-    readonly get: Effect.Effect<boolean, never, R>;
-    readonly set: (pending: boolean) => Effect.Effect<void, never, R>;
+  readonly restartAttemptedAt: {
+    readonly get: Effect.Effect<number | undefined, never, R>;
+    readonly set: (atMillis: number | undefined) => Effect.Effect<void, never, R>;
   };
   /** Runs a wake past the call that started it. */
   readonly background: (effect: Effect.Effect<void, never, R>) => Effect.Effect<void, never, R>;
@@ -115,6 +142,8 @@ export interface SandboxWakeOperations<R> {
  * its one restart. A stopped sandbox reboots in about 4 s and its server listens about 10 s later.
  */
 export const SERVER_ANSWER_TIMEOUT = Duration.seconds(30);
+/** Bounded cooldown before a sandbox whose server stayed down after a restart may restart again. */
+export const RESTART_COOLDOWN = Duration.minutes(15);
 const SERVER_PROBE_INTERVAL = Duration.millis(250);
 const SERVER_PROBE_TIMEOUT = Duration.seconds(5);
 // A client's retry often lands just after the wake it was waiting on. Far below the idle pause.
@@ -130,7 +159,8 @@ const failed = (reason: "wake_failed" | "timed_out"): SandboxReadiness => ({
 /** One account's wakes. A Durable Object per account holds it, so concurrent calls share a wake. */
 export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
   let inflight: Deferred.Deferred<SandboxReadiness> | undefined;
-  let readyUntilMillis = 0;
+  let inflightUnlinked: Deferred.Deferred<SandboxUnlinkedEnsureResult> | undefined;
+  let readyCache: { readonly httpBaseUrl: string; readonly untilMillis: number } | undefined;
 
   const untilServerAnswers = (target: SandboxWakeTarget) =>
     operations.serverAnswers(target).pipe(
@@ -143,24 +173,27 @@ export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
     );
 
   const wake = Effect.fnUntraced(function* (target: SandboxWakeTarget) {
-    const restartPending = yield* operations.restartPending.get;
-    const answered = operations.restartPending.set(false).pipe(Effect.as(READY));
+    const lastRestartAt = yield* operations.restartAttemptedAt.get;
+    const answered = operations.restartAttemptedAt.set(undefined).pipe(Effect.as(READY));
     const ran = yield* Effect.result(operations.run(target.userId));
     if (Result.isFailure(ran)) {
       yield* Effect.logWarning("Sandbox wake failed", { cause: ran.failure.cause });
       return failed("wake_failed");
     }
     if (yield* untilServerAnswers(target)) {
-      return restartPending ? yield* answered : READY;
+      return lastRestartAt !== undefined ? yield* answered : READY;
     }
-    if (restartPending) return failed("timed_out");
+    const now = yield* Clock.currentTimeMillis;
+    if (lastRestartAt !== undefined && now - lastRestartAt < Duration.toMillis(RESTART_COOLDOWN)) {
+      return failed("timed_out");
+    }
     yield* Effect.logWarning("Sandbox server did not answer; restarting the sandbox");
-    yield* operations.restartPending.set(true);
+    yield* operations.restartAttemptedAt.set(now);
     const restarted = yield* Effect.result(operations.restart(target.userId));
     if (Result.isFailure(restarted)) {
       yield* Effect.logWarning("Sandbox restart failed", { cause: restarted.failure.cause });
       // The restart never ran, so the next wake may try it again.
-      yield* operations.restartPending.set(false);
+      yield* operations.restartAttemptedAt.set(undefined);
       return failed("wake_failed");
     }
     return (yield* untilServerAnswers(target)) ? yield* answered : failed("timed_out");
@@ -185,7 +218,10 @@ export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
             readiness.status === "ready"
               ? Clock.currentTimeMillis.pipe(
                   Effect.map((now) => {
-                    readyUntilMillis = now + Duration.toMillis(READY_KEPT);
+                    readyCache = {
+                      httpBaseUrl: target.httpBaseUrl,
+                      untilMillis: now + Duration.toMillis(READY_KEPT),
+                    };
                   }),
                 )
               : Effect.void,
@@ -206,11 +242,60 @@ export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
     return started;
   }, Effect.uninterruptible);
 
+  const startUnlinkedEnsure = Effect.fnUntraced(function* (userId: string, linkGrant: string) {
+    const started = Deferred.makeUnsafe<SandboxUnlinkedEnsureResult>();
+    inflightUnlinked = started;
+    const release = Effect.sync(() => {
+      if (inflightUnlinked === started) inflightUnlinked = undefined;
+    });
+    yield* Effect.suspend(() =>
+      operations.background(
+        operations.ensureUnlinked(userId, linkGrant).pipe(
+          Effect.catch((error) =>
+            Effect.succeed<SandboxUnlinkedEnsureResult>({
+              status: "failed",
+              reason: error.reason,
+            }),
+          ),
+          Effect.catchCause((cause) =>
+            Effect.logError("Unlinked sandbox ensure crashed", { cause }).pipe(
+              Effect.as<SandboxUnlinkedEnsureResult>({
+                status: "failed",
+                reason: "ensure_failed",
+              }),
+            ),
+          ),
+          Effect.tap(() => release),
+          Effect.flatMap((result) => Deferred.succeed(started, result)),
+          Effect.ensuring(release),
+          Effect.asVoid,
+        ),
+      ),
+    ).pipe(
+      Effect.onExit((exit) =>
+        exit._tag === "Failure"
+          ? release.pipe(
+              Effect.andThen(
+                Deferred.succeed(started, { status: "failed", reason: "ensure_failed" }),
+              ),
+            )
+          : Effect.void,
+      ),
+    );
+    return started;
+  }, Effect.uninterruptible);
+
   const awaitReady = Effect.fnUntraced(function* (
     target: SandboxWakeTarget,
     wait: Duration.Duration,
   ) {
-    if ((yield* Clock.currentTimeMillis) < readyUntilMillis) return READY;
+    if (
+      readyCache !== undefined &&
+      readyCache.httpBaseUrl === target.httpBaseUrl &&
+      (yield* Clock.currentTimeMillis) < readyCache.untilMillis
+    ) {
+      return READY;
+    }
     const wakeResult = inflight ?? (yield* startWake(target));
     return yield* Deferred.await(wakeResult).pipe(
       Effect.timeoutOption(wait),
@@ -218,7 +303,17 @@ export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
     );
   });
 
-  return { awaitReady };
+  const ensureUnlinked = Effect.fnUntraced(function* (userId: string, linkGrant: string) {
+    const ensureResult = inflightUnlinked ?? (yield* startUnlinkedEnsure(userId, linkGrant));
+    return yield* Deferred.await(ensureResult);
+  });
+
+  const clear = Effect.fnUntraced(function* () {
+    readyCache = undefined;
+    yield* operations.restartAttemptedAt.set(undefined);
+  });
+
+  return { awaitReady, ensureUnlinked, clear };
 };
 
 /** The server answers when its public descriptor names the sandbox's environment. */

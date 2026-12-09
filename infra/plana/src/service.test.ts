@@ -14,11 +14,7 @@ import * as PolicyCrypto from "./crypto.ts";
 import { PolicyControlPlane, layerMemory } from "./service.ts";
 
 const makeTestLayer = () => ({
-  layer: layerMemory.pipe(
-    Layer.provideMerge(
-      PolicyCrypto.layer(Redacted.make("test-master-kek-32-bytes-minimum-entropy")),
-    ),
-  ),
+  layer: layerMemory.pipe(Layer.provideMerge(PolicyCrypto.layer())),
 });
 
 it.effect("validates org policies", () =>
@@ -93,6 +89,9 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
         acme: {
           read: Redacted.make("acme-read-secret"),
           admin: Redacted.make("acme-admin-secret"),
+        },
+        "missing-org": {
+          admin: Redacted.make("missing-admin-secret"),
         },
       },
     };
@@ -169,7 +168,7 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
     assert.equal(getFresh.status, 200);
     assert.equal(getFresh.headers.get("etag"), etag);
     assert.equal(getFresh.headers.get("x-policy-version"), "1");
-    assert.equal(getFresh.headers.get("cache-control"), "no-cache");
+    assert.equal(getFresh.headers.get("cache-control"), "private, no-store");
     assert.equal(getFresh.headers.get("access-control-allow-origin"), "*");
     assert.include(getFresh.headers.get("access-control-expose-headers") ?? "", "etag");
     assert.deepEqual(yield* Effect.promise(() => getFresh.json()), document);
@@ -215,14 +214,6 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
       },
     });
     assert.equal(badNestedClientSetting.status, 400);
-
-    const badSecretMissingValue = yield* runRequest({
-      method: "PUT",
-      url: "/v1/orgs/acme/secrets",
-      headers: { authorization: "Bearer acme-admin-secret" },
-      body: { name: "API_KEY", kind: "encrypted" },
-    });
-    assert.equal(badSecretMissingValue.status, 400);
 
     const badNestedServerSetting = yield* runRequest({
       method: "PUT",
@@ -295,7 +286,7 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
     });
     assert.equal(plaintextSourceControlToken.status, 400);
 
-    for (const tag of ['"stale-etag"', "", "W/"]) {
+    for (const tag of ['"stale-etag"', "", "W/", "W/*"]) {
       const staleWrite = yield* runRequest({
         method: "PUT",
         url: "/v1/orgs/acme/policy",
@@ -308,11 +299,28 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
       assert.equal(staleWrite.status, 412);
     }
 
+    const ifMatchStarMissing = yield* runRequest({
+      method: "PUT",
+      url: "/v1/orgs/missing-org/policy",
+      headers: { authorization: "Bearer missing-admin-secret", "if-match": "*" },
+      body: { schemaVersion: 1, organization: "Missing" },
+    });
+    assert.equal(ifMatchStarMissing.status, 412);
+
+    const ifMatchStarExisting = yield* runRequest({
+      method: "PUT",
+      url: "/v1/orgs/acme/policy",
+      headers: { authorization: "Bearer acme-admin-secret", "if-match": "*" },
+      body: { schemaVersion: 1, organization: "Acme Exists" },
+    });
+    assert.equal(ifMatchStarExisting.status, 200);
+    const updatedEtag = ifMatchStarExisting.headers.get("etag")!;
+
     const matchingWrite = yield* runRequest({
       method: "PUT",
       url: "/v1/orgs/acme/policy",
       // Weak, the way a browser sends back a tag Cloudflare weakened when compressing.
-      headers: { authorization: "Bearer acme-admin-secret", "if-match": `W/${etag!}` },
+      headers: { authorization: "Bearer acme-admin-secret", "if-match": `W/${updatedEtag}` },
       body: { schemaVersion: 1, organization: "Acme Fresh" },
     });
     assert.equal(matchingWrite.status, 200);

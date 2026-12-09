@@ -1,11 +1,12 @@
 import { AuthRelayConfigureScope } from "@t3tools/contracts";
-import { RelayEnvironmentLinkResponse } from "@t3tools/contracts/relay";
+import { RelayApi } from "@t3tools/contracts/relay";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { HttpClientError } from "effect/http";
+import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import * as Option from "effect/Option";
 import { Flag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
@@ -31,34 +32,39 @@ const GRANT_LINK_TIMEOUT = Duration.seconds(40);
 
 const linkedJson = (environmentId: string) => JSON.stringify({ status: "linked", environmentId });
 
-/** Posts a proof over a grant to the relay and decodes the link. */
-const postGrantLink = Effect.fn("cli.connect.post_grant_link")(function* (
+/** Posts a proof over a grant to the relay via the typed RelayApi client. */
+export const postGrantLink = Effect.fn("cli.connect.post_grant_link")(function* (
   relayUrl: string,
   proof: string,
 ) {
-  const http = yield* HttpClient.HttpClient;
-  const response = yield* HttpClientRequest.post(`${relayUrl}/v1/host/environment-links`).pipe(
-    HttpClientRequest.bodyJson({
-      proof,
-      notificationsEnabled: true,
-      liveActivitiesEnabled: true,
-      managedTunnelsEnabled: true,
-    }),
-    Effect.flatMap(http.execute),
-    withRelayClientTracing,
-    Effect.catch(() =>
-      fail("Could not reach T3 Connect. Check this machine's network connection."),
-    ),
-  );
-  if (response.status < 200 || response.status >= 300) {
-    const body = yield* response.text.pipe(Effect.orElseSucceed(() => ""));
-    return yield* fail(
-      `T3 Connect refused the link (HTTP ${response.status}): ${body.slice(0, 500)}`,
+  const client = yield* HttpApiClient.make(RelayApi, {
+    baseUrl: relayUrl,
+  });
+  return yield* client.hostEnrollment
+    .linkEnvironmentWithGrant({
+      payload: {
+        proof,
+        notificationsEnabled: true,
+        liveActivitiesEnabled: true,
+        managedTunnelsEnabled: true,
+      },
+    })
+    .pipe(
+      withRelayClientTracing,
+      Effect.catch((error) => {
+        if (HttpClientError.isHttpClientError(error)) {
+          if (error.reason._tag === "StatusCodeError") {
+            return fail(`T3 Connect refused the link (HTTP ${error.reason.response.status}).`);
+          }
+          return fail("Could not reach T3 Connect. Check this machine's network connection.");
+        }
+        if (typeof error === "object" && error !== null && "message" in error) {
+          const message = String(error.message).slice(0, 500);
+          return fail(`T3 Connect refused the link: ${message}`);
+        }
+        return fail("T3 Connect returned an unexpected response.");
+      }),
     );
-  }
-  return yield* HttpClientResponse.schemaBodyJson(RelayEnvironmentLinkResponse)(response).pipe(
-    Effect.catch(() => fail("T3 Connect returned an unexpected response.")),
-  );
 });
 
 /**

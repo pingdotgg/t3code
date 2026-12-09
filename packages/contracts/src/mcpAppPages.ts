@@ -30,8 +30,6 @@ export type McpAppPageRow = typeof McpAppPageRow.Type;
 export const McpAppPagesApp = Schema.Struct({
   /** Tool-name prefix before the first "." (Executor's slug): the unit of hiding and call scoping. */
   id: TrimmedNonEmptyString,
-  /** Settings at listing time, kept for older clients; clients read settings, which update first. */
-  hidden: Schema.Boolean,
   pages: Schema.Array(McpAppPage),
   /** Empty for hidden apps. */
   rows: Schema.Array(McpAppPageRow),

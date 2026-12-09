@@ -776,6 +776,10 @@
       "types": "./src/settingsCredentials.ts",
       "default": "./src/settingsCredentials.ts"
     },
+    "./managed-client-settings": {
+      "types": "./src/managedClientSettings.ts",
+      "default": "./src/managedClientSettings.ts"
+    },
     "./provider-instance-ids": {
       "types": "./src/providerInstanceIds.ts",
       "default": "./src/providerInstanceIds.ts"

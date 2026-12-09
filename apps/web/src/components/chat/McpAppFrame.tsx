@@ -45,7 +45,6 @@ import { useTurnItemDetail } from "~/state/queries";
 import { mcpAppEnvironment } from "~/state/mcpApps";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { observeResize } from "~/lib/observeResize";
-import { MCP_APP_HOST_CONTROLS_CSS } from "~/mcpAppPages/hostControls";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
 
@@ -183,6 +182,7 @@ export function McpAppFrameView(props: {
   readonly toolCall: McpAppToolCall | undefined;
   readonly active: boolean;
   readonly handlers: McpAppFrameHandlers;
+  readonly hostControlsCss?: string;
   readonly awaitingUser?: boolean;
   readonly onFullscreenChange?: (fullscreen: boolean) => void;
 }) {
@@ -205,12 +205,20 @@ export function McpAppFrameView(props: {
   // Closing and reopening replaces the box, which re-attaches this.
   const attachBox = (box: HTMLDivElement) => {
     boxRef.current = box;
-    setWidth(box.clientWidth);
-    if (page) setBoxHeight(box.clientHeight);
+    if (readLive().props.active || box.clientWidth > 0 || box.clientHeight > 0) {
+      setWidth(box.clientWidth);
+      if (page) setBoxHeight(box.clientHeight);
+    }
     const stopResize = observeResize(box, ([entry]) => {
-      if (entry) setWidth(Math.round(entry.contentRect.width));
-      // A page fills its container, so the app sizes itself to the box.
-      if (entry && page) setBoxHeight(Math.round(entry.contentRect.height));
+      if (entry) {
+        const nextWidth = Math.round(entry.contentRect.width);
+        const nextHeight = Math.round(entry.contentRect.height);
+        // CSS-hidden pooled frames measure 0x0; ignore so the app keeps its layout and scroll state.
+        if (!readLive().props.active && nextWidth === 0 && nextHeight === 0) return;
+        setWidth(nextWidth);
+        // A page fills its container, so the app sizes itself to the box.
+        if (page) setBoxHeight(nextHeight);
+      }
       // Full screen reports the viewport, which can change height alone.
       if (canFullscreen && box.matches(":popover-open")) {
         hostRef.current?.updateHostContext();
@@ -316,7 +324,9 @@ export function McpAppFrameView(props: {
         theme: current.theme.appearance,
         styles: {
           variables: mcpAppStyleVariables(current.theme.variables),
-          css: { controls: MCP_APP_HOST_CONTROLS_CSS },
+          ...(current.props.hostControlsCss === undefined
+            ? {}
+            : { css: { controls: current.props.hostControlsCss } }),
         },
         displayMode: current.displayMode,
         availableDisplayModes: canFullscreen ? ["inline", "fullscreen"] : ["inline"],
@@ -357,6 +367,7 @@ export function McpAppFrameView(props: {
       return { environmentId, input: target };
     };
     const openAppLink = async (url: string) => {
+      requireActive();
       if (document.activeElement !== frameRef.current || !navigator.userActivation?.isActive) {
         throw new McpAppHostRefusal({ message: "Links open only from a click in the app." });
       }
@@ -415,6 +426,7 @@ export function McpAppFrameView(props: {
         return result.value;
       },
       readResource: async ({ uri }) => {
+        requireActive();
         const { environmentId, input } = scope();
         const result = await readLive().readResource({
           environmentId,
@@ -442,7 +454,10 @@ export function McpAppFrameView(props: {
           if (approved !== true) throw new McpAppHostRefusal({ message: "Declined by the user." });
           requireCurrentDocument();
         }
-        await send(text, requireCurrentDocument);
+        await send(text, () => {
+          requireCurrentDocument();
+          requireActive();
+        });
       },
       updateModelContext: (context) => readLive().props.handlers.updateModelContext(context),
       requestDisplayMode: async (mode) => {
@@ -467,8 +482,11 @@ export function McpAppFrameView(props: {
         const names = files.map((file) => file.name).join(", ");
         const approved = await ask(m(msg`Save ${{ names }} from ${{ server: app.server }}?`));
         if (approved !== true) throw new McpAppHostRefusal({ message: "Declined by the user." });
+        requireCurrentDocument();
+        requireActive();
         for (const file of files) {
           requireCurrentDocument();
+          requireActive();
           let bytes: Uint8Array | undefined;
           let mimeType = file.mimeType ?? "application/octet-stream";
           if (file._tag === "embedded") {
@@ -491,6 +509,7 @@ export function McpAppFrameView(props: {
             throw new McpAppHostRefusal({ message: `${file.name} is too large to save.` });
           }
           requireCurrentDocument();
+          requireActive();
           saveBlob(new Blob([bytes.slice()], { type: mimeType }), file.name);
         }
       },
@@ -525,7 +544,7 @@ export function McpAppFrameView(props: {
   useEffect(() => {
     hostRef.current?.updateHostContext();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Context changes trigger a resend.
-  }, [theme, width, boxHeight, displayMode, toolDefinition]);
+  }, [theme, width, boxHeight, displayMode, toolDefinition, props.hostControlsCss]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends a changed tool call to the MCP app host; a new host gets it when it attaches
   useEffect(() => {

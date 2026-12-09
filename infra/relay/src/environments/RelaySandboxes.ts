@@ -55,13 +55,15 @@ const layerWakeBinding = Layer.effect(
         Effect.provide(protocol),
         Effect.scoped,
       );
-    return Option.some<EnvironmentWakeClient.EnvironmentWakeRpcInvoker>({
-      retainIdleTunnel: (target) => call((client) => client.retainIdleTunnel(target)),
-      ensureSandbox: (request) => call((client) => client.ensureSandbox(request)),
-      restartSandbox: (request) => call((client) => client.restartSandbox(request)),
-      deleteSandbox: (request) => call((client) => client.deleteSandbox(request)),
-      keepSandboxAwake: (request) => call((client) => client.keepSandboxAwake(request)),
-    });
+    return Option.some(
+      EnvironmentWakeClient.makeRpc({
+        retainIdleTunnel: (target) => call((client) => client.retainIdleTunnel(target)),
+        ensureSandbox: (request) => call((client) => client.ensureSandbox(request)),
+        restartSandbox: (request) => call((client) => client.restartSandbox(request)),
+        deleteSandbox: (request) => call((client) => client.deleteSandbox(request)),
+        keepSandboxAwake: (request) => call((client) => client.keepSandboxAwake(request)),
+      }),
+    );
   }).pipe(Effect.orDie),
 );
 
@@ -95,7 +97,7 @@ export const make = Effect.fnUntraced(function* (runtimeContext: Alchemy.BaseRun
   const sender = yield* Cloudflare.Queues.WriteQueue(queue);
 
   const layer = Layer.mergeAll(
-    EnvironmentWakeClient.layerRpc(binding.value),
+    Layer.succeed(EnvironmentWakeClient.EnvironmentWakeClient, binding.value),
     Layer.succeed(SandboxWake.SandboxWake, {
       awaitReady: Effect.fn("SandboxWake.awaitReady")(function (target, wait) {
         return wakeObjects
@@ -107,6 +109,37 @@ export const make = Effect.fnUntraced(function* (runtimeContext: Alchemy.BaseRun
               Effect.logWarning("Sandbox wake object call failed", { cause }).pipe(
                 Effect.as({ status: "failed" as const, reason: "wake_failed" as const }),
               ),
+            ),
+          );
+      }),
+      ensureUnlinked: Effect.fn("SandboxWake.ensureUnlinked")(function* ({ userId, linkGrant }) {
+        const result = yield* wakeObjects
+          .getByName(userId)
+          .ensureUnlinked(userId, linkGrant)
+          .pipe(
+            Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Sandbox wake object unlinked ensure failed", { cause }).pipe(
+                Effect.as<SandboxWake.SandboxUnlinkedEnsureResult>({
+                  status: "failed",
+                  reason: "ensure_failed",
+                }),
+              ),
+            ),
+          );
+        if (result.status === "failed") {
+          return yield* new EnvironmentWakeClient.SandboxEnsureError({ reason: result.reason });
+        }
+        return result;
+      }),
+      clear: Effect.fn("SandboxWake.clear")(function (userId) {
+        return wakeObjects
+          .getByName(userId)
+          .clear()
+          .pipe(
+            Effect.provideService(Alchemy.RuntimeContext, runtimeContext),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Sandbox wake object clear failed", { userId, cause }),
             ),
           );
       }),

@@ -2,6 +2,7 @@ import type * as Cloudflare from "@alchemy.run/cloudflare";
 import type * as Daytona from "@alchemy.run/daytona";
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentWakeRpcs } from "@t3tools/contracts/sandbox";
+import * as DaytonaSandboxProvisioner from "@t3tools/sandbox-core/daytona/DaytonaSandboxProvisioner";
 import {
   EnvironmentSandboxRegistry,
   layerEnvironmentWakeRpcHandlers,
@@ -18,7 +19,7 @@ import { expectTypeOf } from "vite-plus/test";
 
 import type * as SandboxWake from "./sandboxWake.ts";
 
-import { layerSandboxDeletion, makeDeleteBackup } from "./sandboxBackupDeletion.ts";
+import { makeDeleteBackup } from "./sandboxBackupDeletion.ts";
 
 const runtimeContext: Alchemy.BaseRuntimeContext = {
   Type: "test",
@@ -99,8 +100,8 @@ describe("sandbox backup deletion", () => {
         Layer.provide(
           Layer.succeed(EnvironmentSandboxRegistry, { hasSandbox: () => Effect.succeed(false) }),
         ),
-        Layer.merge(
-          layerSandboxDeletion(
+        Layer.provide(
+          DaytonaSandboxProvisioner.layerDeleter(
             { client, runtimeContext },
             makeDeleteBackup(bucket, runtimeContext),
           ),

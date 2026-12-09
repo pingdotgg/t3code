@@ -118,11 +118,7 @@ it.live("rejects tokens that are forged, expired, or minted for another audience
 it.live("lets a Clerk organization admin manage only their own organization", () =>
   Effect.gen(function* () {
     const clerk = yield* makeClerkInstance;
-    const serviceLayer = layerMemory.pipe(
-      Layer.provideMerge(
-        PolicyCrypto.layer(Redacted.make("test-master-kek-32-bytes-minimum-entropy")),
-      ),
-    );
+    const serviceLayer = layerMemory.pipe(Layer.provideMerge(PolicyCrypto.layer()));
     const { handler } = yield* Effect.acquireRelease(
       Effect.sync(() =>
         HttpRouter.toWebHandler(
@@ -163,7 +159,7 @@ it.live("lets a Clerk organization admin manage only their own organization", ()
 
     assert.equal(yield* request("PUT", "/v1/orgs/org_genova/policy", admin), 200);
     assert.equal(yield* request("GET", "/v1/orgs/org_genova/policy", admin), 200);
-    assert.equal(yield* request("GET", "/v1/orgs/org_genova/secrets", admin), 200);
+    assert.equal(yield* request("GET", "/v1/orgs/org_genova/audit", admin), 200);
     const audit = yield* Effect.promise(() =>
       handler(
         new Request("https://policy.plana.local/v1/orgs/org_genova/audit", {
@@ -178,7 +174,7 @@ it.live("lets a Clerk organization admin manage only their own organization", ()
 
     assert.equal(yield* request("PUT", "/v1/orgs/org_genova/policy", member), 403);
     assert.equal(yield* request("GET", "/v1/orgs/org_genova/policy", member), 403);
-    assert.equal(yield* request("GET", "/v1/orgs/org_genova/secrets", member), 403);
+    assert.equal(yield* request("GET", "/v1/orgs/org_genova/audit", member), 403);
     assert.equal(yield* request("PUT", "/v1/orgs/org_genova/policy", noActiveOrg), 403);
 
     assert.equal(yield* request("PUT", "/v1/orgs/org_genova/policy", "not-a-token"), 401);

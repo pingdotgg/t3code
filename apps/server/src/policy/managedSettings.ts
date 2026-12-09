@@ -10,6 +10,10 @@ import {
 import {
   DERIVED_SERVER_SETTING_KEYS,
   ENVIRONMENT_OVERRIDDEN_SERVER_SETTING_KEYS,
+  getNestedPath,
+  isPlainRecord,
+  jsonValuesEqual,
+  setNestedPath,
   UNMANAGEABLE_SERVER_SETTING_KEYS,
   validateManagedServerSettings,
   type ValidatedManagedSettingEntry,
@@ -38,28 +42,10 @@ const syncIdleCompaction = (settings: ServerSettings): ServerSettings =>
     ? settings
     : withIdleCompaction(settings, settings.idleCompaction);
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
-
-const getPath = (tree: unknown, segments: Segments): unknown => {
-  let current = tree;
-  for (const segment of segments) {
-    if (!isRecord(current)) return undefined;
-    current = current[segment];
-  }
-  return current;
-};
-
-const setPath = (tree: unknown, segments: Segments, value: unknown): unknown => {
-  const [head, ...rest] = segments;
-  if (head === undefined) return value;
-  const record = isRecord(tree) ? tree : {};
-  if (value === undefined && rest.length === 0) {
-    const { [head]: _removed, ...remaining } = record;
-    return remaining;
-  }
-  return { ...record, [head]: setPath(record[head], rest, value) };
-};
+const isRecord = isPlainRecord;
+const getPath = getNestedPath;
+const setPath = setNestedPath;
+const jsonEqual = jsonValuesEqual;
 
 /** Fills keys `target` lacks from `defaults`, recursing into objects both sides hold. */
 const fillMissing = (target: unknown, defaults: unknown): unknown => {
@@ -69,22 +55,6 @@ const fillMissing = (target: unknown, defaults: unknown): unknown => {
     next[key] = key in target ? fillMissing(target[key], value) : value;
   }
   return next;
-};
-
-const jsonEqual = (left: unknown, right: unknown): boolean => {
-  if (Object.is(left, right)) return true;
-  if (Array.isArray(left) && Array.isArray(right)) {
-    return (
-      left.length === right.length && left.every((item, index) => jsonEqual(item, right[index]))
-    );
-  }
-  if (!isRecord(left) || !isRecord(right)) return false;
-  const leftKeys = Object.keys(left).filter((key) => left[key] !== undefined);
-  const rightKeys = Object.keys(right).filter((key) => right[key] !== undefined);
-  return (
-    leftKeys.length === rightKeys.length &&
-    leftKeys.every((key) => jsonEqual(left[key], right[key]))
-  );
 };
 
 /**

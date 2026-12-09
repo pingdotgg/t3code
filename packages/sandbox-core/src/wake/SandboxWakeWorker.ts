@@ -59,7 +59,7 @@ interface SandboxTarget {
 }
 
 /**
- * Creates, wakes, restarts and deletes an account's own sandbox. Every call converges on the one sandbox
+ * Creates, wakes and restarts an account's own sandbox. Every call converges on the one sandbox
  * named after the account's environment id. A worker without this service answers `unavailable`
  * to `ensureSandbox`.
  */
@@ -72,10 +72,31 @@ export class SandboxProvisioner extends Context.Service<
     readonly restart: (input: SandboxTarget) => Effect.Effect<void, Error>;
     /** Restarts the idle clock of the account's sandbox while it runs. One that doesn't run is left alone. */
     readonly keepAwake: (input: SandboxTarget) => Effect.Effect<void, Error>;
-    /** Deletes the account's sandbox. Deleting one that is already gone succeeds. */
-    readonly delete: (input: SandboxTarget) => Effect.Effect<void, Error>;
   }
 >()("@t3tools/sandbox-core/wake/SandboxWakeWorker/SandboxProvisioner") {}
+
+export class SandboxDeletionPending extends Schema.TaggedError<SandboxDeletionPending>()(
+  "SandboxDeletionPending",
+  {},
+) {
+  override get message(): string {
+    return "Sandbox deletion is still pending";
+  }
+}
+
+const isDeletionPending = Schema.is(SandboxDeletionPending);
+
+/**
+ * Deletes an account's sandbox and its backups. Always provided, even when provisioning is off,
+ * so existing sandboxes and backups are still cleaned up on account deletion.
+ */
+export class SandboxDeleter extends Context.Service<
+  SandboxDeleter,
+  {
+    /** Deletes the account's sandbox and backups. Deleting one that is already gone succeeds. */
+    readonly delete: (input: SandboxTarget) => Effect.Effect<void, SandboxDeletionPending | Error>;
+  }
+>()("@t3tools/sandbox-core/wake/SandboxWakeWorker/SandboxDeleter") {}
 
 /**
  * Alchemy `Cloudflare.RpcWorker` declaration for `EnvironmentWakeRpcs`; `infra/plana` deploys it
@@ -86,10 +107,11 @@ export class SandboxWakeWorker extends Cloudflare.RpcWorker<SandboxWakeWorker>()
   schema: EnvironmentWakeRpcs,
 }) {}
 
-/** Implements `EnvironmentWakeRpcs` on `SandboxProvisioner` and `EnvironmentSandboxRegistry`. */
+/** Implements `EnvironmentWakeRpcs` on `SandboxDeleter`, `EnvironmentSandboxRegistry`, and optional `SandboxProvisioner`. */
 export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
   Effect.gen(function* () {
     const registry = yield* EnvironmentSandboxRegistry;
+    const deleter = yield* SandboxDeleter;
     const provisioner = yield* Effect.serviceOption(SandboxProvisioner);
     // The environment id and the sandbox both come from the caller's account id, so no call
     // reaches another account's sandbox.
@@ -144,12 +166,19 @@ export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
       deleteSandbox: Effect.fn("SandboxWakeWorker.deleteSandbox")(function* (
         request: SandboxDeleteRequest,
       ) {
-        // A deployment that runs no sandboxes has none to delete.
-        if (Option.isNone(provisioner)) return;
         const target = targetFor(request.userId);
-        yield* provisioner.value
-          .delete(target)
-          .pipe(Effect.catch(failedFor(target.environmentId, "delete_failed")));
+        yield* deleter.delete(target).pipe(
+          Effect.catch((cause) =>
+            isDeletionPending(cause)
+              ? Effect.fail(
+                  new SandboxEnsureRpcError({
+                    environmentId: target.environmentId,
+                    reason: "delete_pending",
+                  }),
+                )
+              : failedFor(target.environmentId, "delete_failed")(cause),
+          ),
+        );
       }),
       keepSandboxAwake: Effect.fn("SandboxWakeWorker.keepSandboxAwake")(function* (
         request: SandboxKeepAwakeRequest,

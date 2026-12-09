@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalFetch:off - Standalone operational script.
 // Applies Plana's Clerk settings on top of upstream's (docs/operations/06_plana-clerk.md).
 // Dry run unless `--apply`. Uses `clerk auth login` with CLERK_APP_ID, or else the instance's
 // CLERK_SECRET_KEY, which can't set the sign-up mode. `--webhook-url` points the relay's webhook
@@ -189,6 +190,7 @@ if (webhookUrl !== undefined) {
       `/app/${key.appId}/endpoint/${endpoint.id}/secret`,
     );
     NodeFS.writeFileSync(secretOut, `CLERK_WEBHOOK_SIGNING_SECRET=${secret}\n`, { mode: 0o600 });
+    NodeFS.chmodSync(secretOut, 0o600);
     console.log(`Wrote the webhook's signing secret to ${secretOut}.`);
   }
 }

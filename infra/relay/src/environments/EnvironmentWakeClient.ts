@@ -1,7 +1,7 @@
 import {
-  type EnvironmentWakeRpcs,
   type EnvironmentWakeTarget,
   type SandboxDeleteRequest,
+  SandboxEnsureErrorReason as ContractSandboxEnsureErrorReason,
   type SandboxEnsureRequest,
   type SandboxEnsureResult,
   type SandboxEnsureRpcError,
@@ -14,17 +14,24 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import type * as RpcClient from "effect/rpc/RpcClient";
 import type * as RpcClientError from "effect/rpc/RpcClientError";
-import type * as RpcGroup from "effect/rpc/RpcGroup";
 import * as Schema from "effect/Schema";
 
 export type { EnvironmentWakeTarget };
 
+export const SandboxEnsureErrorReason = Schema.Literals([
+  ...ContractSandboxEnsureErrorReason.literals,
+  "timed_out",
+  "rpc_failed",
+  "wake_failed",
+  "deletion_lookup_failed",
+]);
+export type SandboxEnsureErrorReason = typeof SandboxEnsureErrorReason.Type;
+
 export class SandboxEnsureError extends Schema.TaggedError<SandboxEnsureError>()(
   "SandboxEnsureError",
   {
-    reason: Schema.String,
+    reason: SandboxEnsureErrorReason,
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -33,15 +40,13 @@ export class SandboxEnsureError extends Schema.TaggedError<SandboxEnsureError>()
   }
 }
 
-export type EnvironmentWakeRpcClient = RpcClient.RpcClient<
-  RpcGroup.Rpcs<typeof EnvironmentWakeRpcs>,
-  RpcClientError.RpcClientError
->;
-
-export interface EnvironmentWakeRpcInvoker {
+export interface EnvironmentWakeRpcClient {
   readonly retainIdleTunnel: (
     target: EnvironmentWakeTarget,
   ) => Effect.Effect<boolean, RpcClientError.RpcClientError>;
+  readonly keepSandboxAwake: (
+    request: SandboxKeepAwakeRequest,
+  ) => Effect.Effect<void, SandboxEnsureRpcError | RpcClientError.RpcClientError>;
   readonly ensureSandbox: (
     request: SandboxEnsureRequest,
   ) => Effect.Effect<SandboxEnsureResult, SandboxEnsureRpcError | RpcClientError.RpcClientError>;
@@ -51,9 +56,6 @@ export interface EnvironmentWakeRpcInvoker {
   readonly deleteSandbox: (
     request: SandboxDeleteRequest,
   ) => Effect.Effect<void, SandboxEnsureRpcError | RpcClientError.RpcClientError>;
-  readonly keepSandboxAwake: (
-    request: SandboxKeepAwakeRequest,
-  ) => Effect.Effect<void, SandboxEnsureRpcError | RpcClientError.RpcClientError>;
 }
 
 /**
@@ -62,7 +64,7 @@ export interface EnvironmentWakeRpcInvoker {
  */
 export class SandboxWakeBinding extends Context.Service<
   SandboxWakeBinding,
-  Option.Option<EnvironmentWakeRpcInvoker>
+  Option.Option<EnvironmentWakeClient["Service"]>
 >()("t3code-relay/environments/EnvironmentWakeClient/SandboxWakeBinding") {}
 
 /**
@@ -87,6 +89,9 @@ export class EnvironmentWakeClient extends Context.Service<
     readonly ensureSandbox: (
       request: SandboxEnsureRequest,
     ) => Effect.Effect<SandboxEnsureResult, SandboxEnsureError>;
+    readonly restartSandbox: (
+      request: SandboxRestartRequest,
+    ) => Effect.Effect<void, SandboxEnsureError>;
     readonly deleteSandbox: (
       request: SandboxDeleteRequest,
     ) => Effect.Effect<void, SandboxEnsureError>;
@@ -103,6 +108,7 @@ export const layerNoop = Layer.succeed(
     ensureSandbox: Effect.fn("EnvironmentWakeClient.ensureSandbox")(() =>
       Effect.succeed({ status: "unavailable" as const }),
     ),
+    restartSandbox: Effect.fn("EnvironmentWakeClient.restartSandbox")(() => Effect.void),
     deleteSandbox: Effect.fn("EnvironmentWakeClient.deleteSandbox")(() => Effect.void),
   }),
 );
@@ -136,51 +142,48 @@ const callWorker = <A>(
     ),
   );
 
-export const ensureSandboxVia =
-  (client: EnvironmentWakeRpcInvoker) => (request: SandboxEnsureRequest) =>
-    callWorker(client.ensureSandbox(request), ENSURE_SANDBOX_RPC_TIMEOUT);
-
-export const restartSandboxVia =
-  (client: EnvironmentWakeRpcInvoker) => (request: SandboxRestartRequest) =>
-    callWorker(client.restartSandbox(request), RESTART_SANDBOX_RPC_TIMEOUT);
-
-export const layerRpc = (client: EnvironmentWakeRpcInvoker) =>
-  Layer.succeed(
-    EnvironmentWakeClient,
-    EnvironmentWakeClient.of({
-      // Fail safe: skip tunnel reclamation on transient RPC errors or a stalled lookup rather than
-      // deleting a live sandbox tunnel. The timeout keeps one stall from eating the reaper's budget.
-      retainIdleTunnel: Effect.fn("EnvironmentWakeClient.retainIdleTunnel")(function* (target) {
-        if (target.environmentId !== sandboxEnvironmentIdForUser(target.userId)) return false;
-        return yield* callWorker(
-          client.retainIdleTunnel(target),
-          RETAIN_IDLE_TUNNEL_RPC_TIMEOUT,
-        ).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("Environment wake RPC failed during idle-tunnel retention check", {
-              environmentId: target.environmentId,
-              reason: error.reason,
-            }).pipe(Effect.as(true)),
-          ),
-        );
-      }),
-      keepSandboxAwake: Effect.fn("EnvironmentWakeClient.keepSandboxAwake")(function* (target) {
-        if (target.environmentId !== sandboxEnvironmentIdForUser(target.userId)) return;
-        yield* callWorker(
-          client.keepSandboxAwake({ userId: target.userId }),
-          KEEP_SANDBOX_AWAKE_RPC_TIMEOUT,
-        ).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("Could not keep the sandbox awake", {
-              environmentId: target.environmentId,
-              reason: error.reason,
-            }),
-          ),
-        );
-      }),
-      ensureSandbox: Effect.fn("EnvironmentWakeClient.ensureSandbox")(ensureSandboxVia(client)),
-      deleteSandbox: Effect.fn("EnvironmentWakeClient.deleteSandbox")((request) =>
-        callWorker(client.deleteSandbox(request), DELETE_SANDBOX_RPC_TIMEOUT),
-      ),
+export const makeRpc = (client: EnvironmentWakeRpcClient): EnvironmentWakeClient["Service"] =>
+  EnvironmentWakeClient.of({
+    // Fail safe: skip tunnel reclamation on transient RPC errors or a stalled lookup rather than
+    // deleting a live sandbox tunnel. The timeout keeps one stall from eating the reaper's budget.
+    retainIdleTunnel: Effect.fn("EnvironmentWakeClient.retainIdleTunnel")(function* (target) {
+      if (target.environmentId !== sandboxEnvironmentIdForUser(target.userId)) return false;
+      return yield* callWorker(
+        client.retainIdleTunnel(target),
+        RETAIN_IDLE_TUNNEL_RPC_TIMEOUT,
+      ).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Environment wake RPC failed during idle-tunnel retention check", {
+            environmentId: target.environmentId,
+            reason: error.reason,
+          }).pipe(Effect.as(true)),
+        ),
+      );
     }),
-  );
+    keepSandboxAwake: Effect.fn("EnvironmentWakeClient.keepSandboxAwake")(function* (target) {
+      if (target.environmentId !== sandboxEnvironmentIdForUser(target.userId)) return;
+      yield* callWorker(
+        client.keepSandboxAwake({ userId: target.userId }),
+        KEEP_SANDBOX_AWAKE_RPC_TIMEOUT,
+      ).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Could not keep the sandbox awake", {
+            environmentId: target.environmentId,
+            reason: error.reason,
+          }),
+        ),
+      );
+    }),
+    ensureSandbox: Effect.fn("EnvironmentWakeClient.ensureSandbox")((request) =>
+      callWorker(client.ensureSandbox(request), ENSURE_SANDBOX_RPC_TIMEOUT),
+    ),
+    restartSandbox: Effect.fn("EnvironmentWakeClient.restartSandbox")((request) =>
+      callWorker(client.restartSandbox(request), RESTART_SANDBOX_RPC_TIMEOUT),
+    ),
+    deleteSandbox: Effect.fn("EnvironmentWakeClient.deleteSandbox")((request) =>
+      callWorker(client.deleteSandbox(request), DELETE_SANDBOX_RPC_TIMEOUT),
+    ),
+  });
+
+export const layerRpc = (client: EnvironmentWakeRpcClient) =>
+  Layer.succeed(EnvironmentWakeClient, makeRpc(client));
