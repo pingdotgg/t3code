@@ -193,6 +193,11 @@ const UNBLOCKED_FS_TYPES = new Set([
   "virtiofs",
   "fuse.sshfs",
   "fuse.rclone",
+  "fuse.glusterfs",
+  "fuse.ceph-fuse",
+  "fuse.s3fs",
+  "fuse.gcsfuse",
+  "fuse.juicefs",
 ]);
 
 function hasUnblockedMount(mountinfo: string): boolean {

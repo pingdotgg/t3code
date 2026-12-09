@@ -722,12 +722,23 @@ describe("HostResources pressure on Linux", () => {
   const diskstats = (busyMs: number) =>
     `   1       0 ram0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n` +
     ` 259       0 nvme0n1 81726 2 4612038 9201 70127 48 3015592 38291 0 ${busyMs} 47492 0 0 0 0 1288 0\n`;
-  const nfsMount =
-    "36 25 0:52 / /mnt/projects rw,relatime shared:30 - nfs4 server:/export rw,vers=4.2\n";
+  const remoteMount = (fsType: string) =>
+    `36 25 0:52 / /mnt/projects rw,relatime shared:30 - ${fsType} server:/export rw\n`;
   it.effect.each([
     { name: "an idle disk", busyMs: 1, mountinfo: "", expected: "none" },
     { name: "a busy disk", busyMs: 150, mountinfo: "", expected: "severe" },
-    { name: "idle disks beside an NFS mount", busyMs: 1, mountinfo: nfsMount, expected: "severe" },
+    {
+      name: "idle disks beside an NFS mount",
+      busyMs: 1,
+      mountinfo: remoteMount("nfs4"),
+      expected: "severe",
+    },
+    {
+      name: "idle disks beside a Gluster FUSE mount",
+      busyMs: 1,
+      mountinfo: remoteMount("fuse.glusterfs"),
+      expected: "severe",
+    },
   ] as const)("grades stalled IO against $name", ({ busyMs, mountinfo, expected }) =>
     Effect.gen(function* () {
       setup();
