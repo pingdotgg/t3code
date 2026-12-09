@@ -70,8 +70,6 @@ export class PolicySource extends Context.Service<
 export class ManagedPolicy extends Context.Service<
   ManagedPolicy,
   ManagedPolicySnapshot & {
-    readonly current: Effect.Effect<ManagedPolicySnapshot>;
-    readonly changes: Stream.Stream<ManagedPolicySnapshot>;
     readonly subscribeChanges: Effect.Effect<
       Stream.Stream<ManagedPolicySnapshot>,
       never,
@@ -159,7 +157,6 @@ const snapshotFromDocument = Effect.fn("ManagedPolicy.snapshotFromDocument")(fun
     return yield* new ManagedPolicyFileError({ path, reason: providers.reason });
   }
   const lockedInstanceFields = providers?.providers.lockedInstanceFields ?? {};
-  const hasClientSettings = Object.keys(clientSettings.entries).length > 0;
   return {
     path,
     document,
@@ -169,7 +166,9 @@ const snapshotFromDocument = Effect.fn("ManagedPolicy.snapshotFromDocument")(fun
       organization: document.organization,
       ...(document.supportUrl === undefined ? {} : { supportUrl: document.supportUrl }),
       lockedSettings: settings.settings.lockedPaths,
-      ...(hasClientSettings ? { clientSettings: clientSettings.entries } : {}),
+      ...(document.clientSettings === undefined || Object.keys(document.clientSettings).length === 0
+        ? {}
+        : { clientSettings: document.clientSettings }),
       ...(document.limits === undefined
         ? {}
         : { limits: summarizeLimits(document, lockedInstanceFields) }),
@@ -186,8 +185,6 @@ export const fromDocument = Effect.fn("ManagedPolicy.fromDocument")(function* (
   const snapshot = yield* snapshotFromDocument(path, document);
   return ManagedPolicy.of({
     ...snapshot,
-    current: Effect.succeed(snapshot),
-    changes: Stream.empty,
     subscribeChanges: Effect.succeed(Stream.empty),
     reload: Effect.succeed(snapshot),
     watch: Effect.void,
@@ -381,10 +378,7 @@ export const makeRemotePolicySource = (options: RemotePolicySourceOptions) => {
       .execute(req)
       .pipe(Effect.timeoutOption(REMOTE_POLICY_TIMEOUT), Effect.result);
     if (Result.isFailure(attempt)) {
-      return yield* unavailable(
-        attempt.failure.message || "remote policy request failed",
-        attempt.failure,
-      );
+      return yield* unavailable("remote policy request failed", attempt.failure);
     }
     if (Option.isNone(attempt.success)) {
       return yield* unavailable("remote policy request timed out");
@@ -438,6 +432,7 @@ export const makeRemotePolicySource = (options: RemotePolicySourceOptions) => {
     hasValidatedCache = true;
     return { path: options.url, document: decoded.value } satisfies LoadedPolicySource;
   }).pipe(
+    Effect.withSpan("ManagedPolicy.readRemotePolicy"),
     Effect.provide(FetchHttpClient.layer),
     // Refuse redirects so an HTTPS policy endpoint cannot redirect to cleartext HTTP.
     Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
@@ -493,47 +488,33 @@ export const layerFromSource = Layer.effect(
 
     // Limits (clients, connect, providers, worktreeLayoutCommands, telemetry) are wired at startup;
     // when limits change, keep startup limits pinned while still applying live settings/UI updates.
-    const reload = source.read.pipe(
-      Effect.flatMap(({ path, document }) => {
-        const incomingLimitsSignature = limitsSignature(document);
-        const limitsChanged = incomingLimitsSignature !== startupLimitsSignature;
-        const warnIfNeeded =
-          limitsChanged && incomingLimitsSignature !== lastWarnedLimitsSignature
-            ? Effect.sync(() => {
-                lastWarnedLimitsSignature = incomingLimitsSignature;
-              }).pipe(
-                Effect.andThen(
-                  Effect.logWarning(
-                    "Managed policy limits changed; restart T3 Code to apply updated limits (live settings and UI changes still apply).",
-                    { path },
-                  ),
-                ),
-              )
-            : Effect.void;
-        const effectiveDocument = !limitsChanged
-          ? document
-          : document === undefined
-            ? startupLimitsOnly
-            : (() => {
-                const { limits: _ignored, ...rest } = document;
-                return startupLimits === undefined ? rest : { ...rest, limits: startupLimits };
-              })();
-        return warnIfNeeded.pipe(
-          Effect.andThen(
-            snapshotFromDocument(path, effectiveDocument).pipe(
-              Effect.provideService(HostProcess.Platform, platform),
-            ),
-          ),
-          Effect.flatMap((next) => {
-            const nextSignature = snapshotSignature(next);
-            if (nextSignature === currentSignature) return Effect.succeed(currentSnapshot);
-            currentSnapshot = next;
-            currentSignature = nextSignature;
-            return PubSub.publish(changesPubSub, next).pipe(Effect.as(next));
-          }),
+    const withStartupLimits = (document: ManagedPolicyDocument | undefined) => {
+      if (document === undefined) return startupLimitsOnly;
+      const { limits: _ignored, ...rest } = document;
+      return startupLimits === undefined ? rest : { ...rest, limits: startupLimits };
+    };
+    const reload = Effect.gen(function* () {
+      const { path, document } = yield* source.read;
+      const incomingLimitsSignature = limitsSignature(document);
+      const limitsChanged = incomingLimitsSignature !== startupLimitsSignature;
+      if (limitsChanged && incomingLimitsSignature !== lastWarnedLimitsSignature) {
+        lastWarnedLimitsSignature = incomingLimitsSignature;
+        yield* Effect.logWarning(
+          "Managed policy limits changed; restart T3 Code to apply updated limits (live settings and UI changes still apply).",
+          { path },
         );
-      }),
-    );
+      }
+      const next = yield* snapshotFromDocument(
+        path,
+        limitsChanged ? withStartupLimits(document) : document,
+      ).pipe(Effect.provideService(HostProcess.Platform, platform));
+      const nextSignature = snapshotSignature(next);
+      if (nextSignature === currentSignature) return currentSnapshot;
+      currentSnapshot = next;
+      currentSignature = nextSignature;
+      yield* PubSub.publish(changesPubSub, next);
+      return next;
+    });
 
     // Live reload keeps the last valid policy on transient/validation failures instead of crashing.
     const reloadSafely = reload.pipe(
@@ -569,8 +550,6 @@ export const layerFromSource = Layer.effect(
       get summary() {
         return currentSnapshot.summary;
       },
-      current: Effect.sync(() => currentSnapshot),
-      changes: Stream.fromPubSub(changesPubSub),
       subscribeChanges: PubSub.subscribe(changesPubSub).pipe(
         Effect.map((subscription) => Stream.fromSubscription(subscription)),
       ),
@@ -584,12 +563,10 @@ const defaultPolicySourceLayer = Layer.effect(
   PolicySource,
   Effect.gen(function* () {
     const osSource = yield* makeOsPolicySource();
-    const remoteUrl = yield* Config.option(Config.String("T3CODE_POLICY_URL")).pipe(
-      Effect.orElseSucceed(() => Option.none<string>()),
-    );
-    if (Option.isNone(remoteUrl) || remoteUrl.value.trim().length === 0) {
-      return osSource;
-    }
+    const url = (yield* Config.String("T3CODE_POLICY_URL").pipe(
+      Effect.orElseSucceed(() => ""),
+    )).trim();
+    if (url === "") return osSource;
     // OS MDM/file policy always takes precedence over environment variables so users cannot
     // override an administrator-installed machine policy by setting T3CODE_POLICY_URL.
     const existingOs = yield* osSource.read;
@@ -600,7 +577,6 @@ const defaultPolicySourceLayer = Layer.effect(
       );
       return osSource;
     }
-    const url = remoteUrl.value.trim();
     if (!isAllowedRemotePolicyUrl(url)) {
       return yield* new ManagedPolicyFileError({
         path: url,

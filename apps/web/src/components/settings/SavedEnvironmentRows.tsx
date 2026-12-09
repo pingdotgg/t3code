@@ -939,7 +939,7 @@ function ConfiguredCloudLinkRow({
               }
               disabled={!writePolicy && !connectDeviceApproval.canManage}
               disabledReason={
-                connectDeviceApproval.canManage
+                writePolicy || connectDeviceApproval.canManage
                   ? null
                   : gt`Your session does not have permission to manage access.`
               }

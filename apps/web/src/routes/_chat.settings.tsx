@@ -174,7 +174,9 @@ function SettingsContentLayout() {
   const hasSecretProvidersEnvironment = useHasSecretProvidersEnvironment();
   const allowedSections = useAtomValue(globalUiPolicyAtom)?.settingsSections;
   const policyEditing = useManagedPolicyEditor() !== null;
+  // An admin editing the policy sees every section, whatever the policy shows its users.
   const blocked =
+    !policyEditing &&
     allowedSections !== undefined &&
     navPathname.startsWith("/settings") &&
     !settingsSectionVisible(SETTINGS_DETAIL_PAGE_PARENTS[navPathname] ?? navPathname);

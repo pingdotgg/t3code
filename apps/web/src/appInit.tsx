@@ -31,11 +31,7 @@ import { startSlowRpcRequestToasts } from "./components/SlowRpcRequestToastCoord
 import { startThreadNotifications } from "./components/ThreadNotificationCoordinator";
 import { startGuideRunNotifications } from "./components/pullRequest/guide/PullRequestGuideRunCoordinator";
 import { APP_BASE_NAME, APP_DISPLAY_NAME, APP_STAGE_LABEL } from "./branding";
-import {
-  resolvePolicyBranding,
-  resolveServerBackedAppDisplayName,
-  resolveWindowTitle,
-} from "./branding.logic";
+import { resolveServerBackedAppDisplayName, resolveWindowTitle } from "./branding.logic";
 import { isElectron } from "./env";
 import {
   subscribeComposerDraftModelReconciliation,
@@ -180,9 +176,10 @@ function startDocumentTitle(router: AppRouter): void {
               scopeProjectRef(thread.environmentId, thread.projectId),
             ),
           );
+    const policyAppName = appAtomRegistry.get(globalUiPolicyAtom)?.appName;
     const title = resolveWindowTitle({
-      appDisplayName: resolvePolicyBranding(
-        appAtomRegistry.get(globalUiPolicyAtom),
+      appDisplayName:
+        policyAppName ??
         resolveServerBackedAppDisplayName({
           baseName: APP_BASE_NAME,
           fallbackDisplayName: APP_DISPLAY_NAME,
@@ -190,7 +187,6 @@ function startDocumentTitle(router: AppRouter): void {
           primaryServerVersion:
             appAtomRegistry.get(primaryServerConfigAtom)?.environment.serverVersion ?? null,
         }),
-      ).displayName,
       projectTitle: project?.title ?? null,
       threadTitle: thread?.title ?? null,
       ...(getClientSettings().screenReaderWindowTitle && {
@@ -244,7 +240,7 @@ function startPolicyFavicon(): void {
   const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
   if (icon === null) return;
   const write = () => {
-    const href = resolvePolicyBranding(appAtomRegistry.get(globalUiPolicyAtom), "").faviconHref;
+    const href = appAtomRegistry.get(globalUiPolicyAtom)?.logoUrl ?? "/favicon.ico";
     if (icon.getAttribute("href") !== href) icon.setAttribute("href", href);
   };
   appAtomRegistry.subscribe(globalUiPolicyAtom, write, { immediate: true });

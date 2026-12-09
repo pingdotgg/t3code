@@ -437,7 +437,8 @@ describe("CloudManagedEndpointRuntime", () => {
       const runtime = yield* buildCloudManagedEndpointRuntime(spawner).pipe(
         Effect.provideService(Clock.Clock, hostClock),
       );
-      yield* runtime.applyConfig(tunnelConfig);
+      // The sleep watcher runs with the relay client, so it reads the clock the start ran with.
+      yield* runtime.applyConfig(tunnelConfig).pipe(Effect.provideService(Clock.Clock, hostClock));
       expect(yield* Queue.take(started)).toBe(700);
       yield* TestClock.adjust(Duration.minutes(1));
       expect(yield* Queue.size(started)).toBe(0);

@@ -34,8 +34,10 @@ jobs:
   deploy_plana_policy:
     name: Deploy Plana Policy (${{ inputs.stage || 'prod' }})
     # Automatic deploys follow only a green CI run of a push to main, at the commit it tested.
+    # A manual prod run from another branch would deploy that branch to production.
     if: >-
-      ${{ github.event_name == 'workflow_dispatch' || (
+      ${{ (github.event_name == 'workflow_dispatch' &&
+        (inputs.stage != 'prod' || github.ref == 'refs/heads/main')) || (
         github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.event == 'push' &&
         github.event.workflow_run.head_branch == 'main' &&
@@ -59,6 +61,19 @@ jobs:
             /*
             !/.repos/
           sparse-checkout-cone-mode: false
+
+      # `depot ci run` can apply local changes while reporting main, and a rerun of an older
+      # push would roll production back: deploy only main's current tip, unmodified.
+      - name: Check the tree is main's pushed tip
+        if: github.event_name == 'workflow_dispatch' && inputs.stage == 'prod'
+        run: |
+          set -euo pipefail
+          head=$(git rev-parse HEAD)
+          main=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+          if [[ "$head" != "$GITHUB_SHA" || "$main" != "$GITHUB_SHA" || -n "$(git status --porcelain)" ]]; then
+            echo "The tree is not main's pushed tip $main; not deploying. Dispatch from main to deploy." >&2
+            exit 1
+          fi
 
       # CI runs for consecutive pushes can finish out of order; an older commit must not
       # replace a newer deploy. The newer commit's own CI run deploys it.
@@ -85,26 +100,16 @@ jobs:
             args:
               - --filter=t3code-plana-policy...
 
+      # Alchemy can mint this itself, but the Infisical login failed on Depot until this step (5d13b870ba).
       - name: Mint Depot OIDC token for Infisical
         if: steps.current.outputs.skip != 'true'
         run: |
-          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
-            echo "ACTIONS_ID_TOKEN_REQUEST_URL is unset"
-            exit 1
-          fi
-          SEP="?"
-          [[ "$ACTIONS_ID_TOKEN_REQUEST_URL" == *"?"* ]] && SEP="&"
-          RESP=$(curl -sS -w "\n%{http_code}" -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "${ACTIONS_ID_TOKEN_REQUEST_URL}${SEP}audience=infisical")
-          HTTP_CODE=$(printf '%s' "$RESP" | tail -n1)
-          BODY=$(printf '%s' "$RESP" | sed '$d')
-          if [ "$HTTP_CODE" != "200" ]; then
-            echo "OIDC request failed with HTTP ${HTTP_CODE}: ${BODY}"
-            exit 1
-          fi
-          OIDC_TOKEN=$(printf '%s' "$BODY" | node -e 'const d = JSON.parse(require("fs").readFileSync(0,"utf8")); if (!d.value) process.exit(1); process.stdout.write(d.value);')
-          echo "::add-mask::${OIDC_TOKEN}"
-          echo "INFISICAL_OIDC_TOKEN=${OIDC_TOKEN}" >> "$GITHUB_ENV"
+          set -euo pipefail
+          sep="?"; [[ "$ACTIONS_ID_TOKEN_REQUEST_URL" == *"?"* ]] && sep="&"
+          token=$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}${sep}audience=${INFISICAL_OIDC_AUDIENCE}" | jq -er .value)
+          echo "::add-mask::$token"
+          echo "INFISICAL_OIDC_TOKEN=$token" >> "$GITHUB_ENV"
 
       - name: Deploy Plana Policy stack
         if: steps.current.outputs.skip != 'true'

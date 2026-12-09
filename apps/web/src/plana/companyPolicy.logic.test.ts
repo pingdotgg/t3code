@@ -8,10 +8,11 @@ import {
 } from "../components/settings/managedPolicyEdit.logic";
 import {
   deleteCompanySecret,
+  fetchCompanyPolicy,
+  saveCompanySecret,
   policyDocumentProblem,
   saveCompanyPolicy,
   settingForKey,
-  settingForRow,
 } from "./companyPolicy.logic";
 
 describe("editing the company policy from Settings rows", () => {
@@ -47,14 +48,7 @@ describe("editing the company policy from Settings rows", () => {
     expect(settings.enableAgentBrowserAccess).toBe(false);
   });
 
-  it("maps sidebarRowLayout as a manageable Settings row and keeps fontSizeInterface unmapped", () => {
-    expect(settingForRow("sidebar-row-layout")).toEqual({
-      scope: "client",
-      key: "sidebarRowLayout",
-    });
-    expect(settingForRow("interface-font")).toEqual({ scope: "client", key: "fontFamilySans" });
-    expect(settingForKey("fontSizeInterface")).toBeNull();
-
+  it("writes sidebarRowLayout into the policy and leaves unmapped fontSizeInterface out", () => {
     const start: ManagedPolicyDocument = {
       schemaVersion: 1,
       organization: "Acme Fastigheter",
@@ -92,8 +86,11 @@ describe("control plane auth", () => {
 
   it("sends the signed-in admin's Clerk token for the organization", async () => {
     const requests: Array<{ url: string; authorization: string | null }> = [];
-    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-      requests.push({ url, authorization: new Headers(init?.headers).get("authorization") });
+    vi.stubGlobal("fetch", (url: URL | string, init?: RequestInit) => {
+      requests.push({
+        url: String(url),
+        authorization: new Headers(init?.headers).get("authorization"),
+      });
       return Promise.resolve(new Response(null, { status: 404 }));
     });
     try {
@@ -110,12 +107,100 @@ describe("control plane auth", () => {
     }
   });
 
+  it("round-trips policy versions and encodes conditional saves and secrets through the API", async () => {
+    const document: ManagedPolicyDocument = { schemaVersion: 1, organization: "Acme" };
+    const connection = { ...conn, orgId: "org/with space" };
+    const metadata = {
+      id: "s1",
+      orgId: connection.orgId,
+      name: "API_KEY",
+      kind: "encrypted",
+      providerRef: null,
+      keyVersion: 1,
+      updatedBy: "admin",
+      updatedAt: "2026-01-01",
+    };
+    const headers = { etag: '"v3"', "x-policy-version": "3", "cache-control": "no-store" };
+    const requests: Array<{ url: string; init: RequestInit }> = [];
+    vi.stubGlobal("fetch", (url: URL, init: RequestInit) => {
+      requests.push({ url: String(url), init });
+      const body = url.pathname.endsWith("/policy")
+        ? init.method === "PUT"
+          ? {
+              orgId: connection.orgId,
+              version: 3,
+              etag: headers.etag,
+              document,
+              updatedBy: "admin",
+              updatedAt: "2026-01-01",
+            }
+          : document
+        : url.pathname.endsWith("/audit")
+          ? { entries: [] }
+          : init.method === "PUT"
+            ? { secret: metadata }
+            : { secrets: [metadata] };
+      return Promise.resolve(Response.json(body, { headers }));
+    });
+    try {
+      expect(await fetchCompanyPolicy(connection)).toEqual({
+        ok: true,
+        document,
+        etag: headers.etag,
+        version: 3,
+        secrets: [metadata],
+        auditEntries: [],
+      });
+      expect(await saveCompanyPolicy({ conn: connection, document, etag: headers.etag })).toEqual({
+        ok: true,
+      });
+      expect(
+        await saveCompanySecret(connection, {
+          name: "API_KEY",
+          kind: "encrypted",
+          value: "secret value",
+        }),
+      ).toEqual({ ok: true });
+      expect(
+        await saveCompanySecret(connection, {
+          name: "REF",
+          kind: "reference",
+          provider: " onepassword ",
+          reference: " op://Vault/Item/key ",
+        }),
+      ).toEqual({ ok: true });
+      for (const { url, init } of requests) {
+        expect(url).toContain("/v1/orgs/org%2Fwith%20space/");
+        expect(new Headers(init.headers).get("authorization")).toBe("Bearer clerk-jwt");
+        expect(new Headers(init.headers).get("x-actor")).toBe("plana-admin-ui");
+        expect(init.redirect).toBe("error");
+      }
+      const writes = requests.filter(({ init }) => init.method === "PUT");
+      expect(new Headers(writes[0]!.init.headers).get("if-match")).toBe(headers.etag);
+      expect(JSON.parse(String(writes[0]!.init.body))).toEqual(document);
+      expect(JSON.parse(String(writes[1]!.init.body))).toEqual({
+        name: "API_KEY",
+        kind: "encrypted",
+        value: "secret value",
+      });
+      expect(JSON.parse(String(writes[2]!.init.body))).toEqual({
+        name: "REF",
+        kind: "reference",
+        providerRef: { provider: "onepassword", reference: "op://Vault/Item/key" },
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("returns clear failure messages for 412, 403, and 500 policy saves", async () => {
     const document: ManagedPolicyDocument = { schemaVersion: 1, organization: "Acme" };
     const responses = [
       new Response(JSON.stringify({ error: "Precondition failed" }), { status: 412 }),
       new Response(JSON.stringify({ error: "Forbidden" }), { status: 403 }),
       new Response("Internal Server Error", { status: 500 }),
+      Response.json({ error: "  Invalid policy limit  " }, { status: 400 }),
+      new Response("Unauthorized", { status: 401 }),
     ];
     vi.stubGlobal("fetch", () => Promise.resolve(responses.shift()!));
     try {
@@ -136,6 +221,14 @@ describe("control plane auth", () => {
       expect(serverError).toEqual({
         ok: false,
         error: "The policy service answered HTTP 500.",
+      });
+      expect(await saveCompanyPolicy({ conn, document, etag: '"v1"' })).toEqual({
+        ok: false,
+        error: "Invalid policy limit",
+      });
+      expect(await saveCompanyPolicy({ conn, document, etag: '"v1"' })).toEqual({
+        ok: false,
+        error: "Sign in again to save this organization's policy.",
       });
     } finally {
       vi.unstubAllGlobals();

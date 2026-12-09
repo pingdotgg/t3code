@@ -377,11 +377,6 @@ export class ManagedRelayDpopSigner extends Context.Service<
 >()("@t3tools/client-runtime/relay/managedRelay/ManagedRelayDpopSigner") {}
 
 export const MANAGED_RELAY_REQUEST_TIMEOUT_MS = 10_000;
-/**
- * The relay may resume a paused sandbox before it answers a connect. Stays inside the 30 s
- * credential exchange budget (`DPOP_AUTHORIZATION_TIMEOUT_MS`) that wraps this call.
- */
-export const MANAGED_RELAY_CONNECT_TIMEOUT_MS = 25_000;
 
 export interface ManagedRelayAccessTokenCacheEntry {
   readonly accountId: string;
@@ -1130,10 +1125,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
               })
               .pipe(
                 Effect.mapError(relayRequestError("connect relay environment")),
-                timeoutRelayRequest(
-                  "Relay environment connection",
-                  MANAGED_RELAY_CONNECT_TIMEOUT_MS,
-                ),
+                timeoutRelayRequest("Relay environment connection"),
               );
           },
         );

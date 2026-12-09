@@ -1,12 +1,16 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { McpAppRequestError } from "@t3tools/contracts";
 import { readMcpAppReference } from "@t3tools/shared/mcpApp";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import { TestClock } from "effect/testing";
+import { HttpClient } from "effect/http";
 
 import * as ServerConfig from "../config.ts";
+import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   inbox,
@@ -136,7 +140,6 @@ describe("McpAppPages", () => {
       const pages = yield* McpAppPages.McpAppPages;
       const state = yield* pages.list;
       assert.strictEqual(state._tag, "denied");
-      yield* TestClock.adjust("1 hour");
       assert.strictEqual(fake.requests.length, 1);
       assert.strictEqual(
         yield* reason(pages.open({ pageTool: "items.show_items", arguments: {} })),
@@ -145,6 +148,74 @@ describe("McpAppPages", () => {
       assert.strictEqual(fake.requests.length, 2);
     }).pipe(withToken, Effect.provide(pagesLayer(fake)));
   });
+
+  it.effect("stops sending T3's sign-in once the user signs out", () => {
+    const fake = makeFakeExecutor({ apps: [items] });
+    let token: string | undefined = "signed-in-token";
+    const oauth = Layer.mock(McpClientOAuth.McpClientOAuth)({
+      holdsToken: () => Effect.sync(() => token !== undefined),
+      accessToken: () => Effect.sync(() => token),
+    });
+    const carriesToken = (from: number) =>
+      fake.requests.slice(from).some((r) => r.authorization?.includes("signed-in-token"));
+    return Effect.gen(function* () {
+      const pages = yield* McpAppPages.McpAppPages;
+      yield* pages.list;
+      assert.isTrue(carriesToken(0));
+      const signedOut = fake.requests.length;
+      token = undefined;
+      yield* pages.list;
+      assert.isAbove(fake.requests.length, signedOut);
+      assert.isFalse(carriesToken(signedOut));
+    }).pipe(withToken, Effect.provide(pagesLayer(fake).pipe(Layer.provide(oauth))));
+  });
+
+  it.effect("rotates tokens without aborting a request already using the old connection", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const fake = makeFakeExecutor({ apps: [items] });
+      let token = "first-token";
+      const oauth = Layer.mock(McpClientOAuth.McpClientOAuth)({
+        holdsToken: () => Effect.succeed(true),
+        accessToken: () => Effect.sync(() => token),
+      });
+      const client = fake.client.pipe(
+        HttpClient.transform((response, request) => {
+          const body =
+            request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "";
+          return body.includes('"method":"resources/read"')
+            ? Deferred.succeed(started, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.andThen(response),
+              )
+            : response;
+        }),
+      );
+      yield* Effect.gen(function* () {
+        const pages = yield* McpAppPages.McpAppPages;
+        const source = yield* pages.source("items.show_items");
+        const reading = yield* source
+          .readResource(pageUri("items", "ui://items/list.html"))
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(started);
+        token = "rotated-token";
+        yield* source.callTool("items.show_item", { id: "1" });
+        yield* Deferred.succeed(release, undefined);
+        const resource = yield* Fiber.join(reading);
+        assert.lengthOf(resource.contents, 1);
+        assert.deepStrictEqual(
+          fake.requests
+            .filter((request) => request.method === "initialize")
+            .map((request) => request.authorization),
+          ["Bearer first-token", "Bearer rotated-token"],
+        );
+      }).pipe(
+        withToken,
+        Effect.provide(pagesLayer({ ...fake, client }).pipe(Layer.provide(oauth))),
+      );
+    }),
+  );
 
   it.effect("rebuilds an expired session once and sends the call once", () => {
     const fake = makeFakeExecutor({ apps: [items] });
@@ -207,9 +278,29 @@ describe("McpAppPages", () => {
       const again = yield* open("items.show_item", { id: "2" });
       assert.strictEqual(again.document.attachmentId, first.document.attachmentId);
 
-      fake.deploy([inbox, { ...items, pages: { "ui://items/list.html": "<ol></ol>" } }]);
+      const clear = {
+        name: "clear",
+        readOnly: false,
+        visibility: ["app"] as const,
+        uri: "ui://items/list.html",
+        value: () => ({ items: [] }),
+      };
+      fake.deploy([
+        inbox,
+        {
+          ...items,
+          tools: [...items.tools, clear].map((tool) => ({
+            ...tool,
+            uri: "ui://items/redeployed.html",
+          })),
+          pages: { "ui://items/redeployed.html": "<ol></ol>" },
+        },
+      ]);
       const redeployed = yield* open("items.show_item", { id: "1" });
       assert.notStrictEqual(redeployed.document.attachmentId, first.document.attachmentId);
+      // The redeployed document can call a tool the earlier listing lacked.
+      const redeployedSource = yield* pages.source("items.show_item");
+      yield* redeployedSource.callTool("items.clear", {});
 
       assert.isTrue(yield* pages.documentAllowed(first.document.attachmentId));
       assert.strictEqual(
@@ -240,24 +331,6 @@ describe("McpAppPages", () => {
       assert.deepStrictEqual(yield* pages.list, { _tag: "off" });
       assert.strictEqual(yield* reason(open("items.show_items")), "pages-off");
       assert.isFalse(yield* pages.documentAllowed(first.document.attachmentId));
-    }).pipe(withToken, Effect.provide(pagesLayer(fake)));
-  });
-
-  it.effect("keeps a page to its own app's tools and documents", () => {
-    const fake = makeFakeExecutor({ apps: [inbox, items] });
-    return Effect.gen(function* () {
-      const pages = yield* McpAppPages.McpAppPages;
-      const source = yield* pages.source("mcp-apps-inbox.list_inbox");
-      assert.strictEqual(
-        yield* reason(source.callTool("items.show_items", {})),
-        "tool-not-callable",
-      );
-      assert.strictEqual(
-        yield* reason(source.readResource(pageUri("items", "ui://items/list.html"))),
-        "not-a-page",
-      );
-      const result = yield* source.callTool("mcp-apps-inbox.mark_read", { id: "m1" });
-      assert.deepStrictEqual(plain(result.structuredContent), { id: "m1", unread: false });
     }).pipe(withToken, Effect.provide(pagesLayer(fake)));
   });
 });

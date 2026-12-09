@@ -7,7 +7,6 @@ import {
 } from "@t3tools/contracts";
 import {
   makeMcpAppHost,
-  MCP_APP_HOST_CONTROLS_CSS,
   McpAppHostRefusal,
   mcpAppStyleVariables,
   mcpResourceBytes,
@@ -44,9 +43,9 @@ import { cn, randomUUID } from "~/lib/utils";
 import { useEnvironmentQuery } from "~/state/query";
 import { useTurnItemDetail } from "~/state/queries";
 import { mcpAppEnvironment } from "~/state/mcpApps";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { observeResize } from "~/lib/observeResize";
+import { MCP_APP_HOST_CONTROLS_CSS } from "~/mcpAppPages/hostControls";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
 
@@ -90,14 +89,6 @@ function saveBlob(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-async function confirmOrRefuse(message: string) {
-  const approved = await requestConfirmDialog(message);
-  if (approved === undefined) {
-    throw new McpAppHostRefusal({ message: "T3 could not ask for approval here." });
-  }
-  if (approved !== true) throw new McpAppHostRefusal({ message: "Declined by the user." });
-}
-
 export interface McpAppToolCall {
   readonly arguments: unknown;
   readonly result: McpAppCallToolResult | undefined;
@@ -105,11 +96,16 @@ export interface McpAppToolCall {
 
 /** What differs between an app in a thread and an app page. */
 export interface McpAppFrameHandlers {
-  /** Asks the user, calls `stillCurrent` once approved (it throws if the document closed), then sends. */
+  /**
+   * A thread's is sent after the frame's approval. A page's asks the user itself, then calls
+   * `stillCurrent`, which throws if the document closed meanwhile.
+   */
   readonly sendMessage: ((text: string, stillCurrent: () => void) => Promise<void>) | undefined;
   readonly updateModelContext: McpAppHostOptions["updateModelContext"];
-  /** Reached only from a click in the app. */
-  readonly openLink: (url: string) => Promise<void>;
+  /** Opens a `ui://` link, reached only from a click in the app. Only pages have one. */
+  readonly openAppLink?: (url: string) => Promise<void>;
+  /** Runs after a tool that is not read-only succeeds. */
+  readonly afterChange?: () => void;
 }
 
 /** Upstream's thread frame: the app item's tool call and the thread's model context. */
@@ -145,18 +141,8 @@ export function McpAppFrame(props: {
   const updateModelContext = useAtomCommand(mcpAppEnvironment.updateModelContext, {
     reportFailure: false,
   });
-  const send = props.onSendMessage;
   const handlers: McpAppFrameHandlers = {
-    sendMessage:
-      send === undefined
-        ? undefined
-        : async (text, stillCurrent) => {
-            await confirmOrRefuse(
-              `${m(msg`Send this message from ${{ server: app.server }}?`)}\n${text}`,
-            );
-            stillCurrent();
-            await send(text);
-          },
+    sendMessage: props.onSendMessage,
     updateModelContext: async (context) => {
       const result = await updateModelContext({
         environmentId: props.environmentId,
@@ -168,12 +154,6 @@ export function McpAppFrame(props: {
         },
       });
       if (result._tag !== "Success") throw commandFailure(result);
-    },
-    openLink: async (url) => {
-      if (!/^https?:\/\//i.test(url)) {
-        throw new McpAppHostRefusal({ message: "Only http(s) links can open in a new tab." });
-      }
-      window.open(url, "_blank", "noopener,noreferrer");
     },
   };
   return (
@@ -364,14 +344,28 @@ export function McpAppFrameView(props: {
       };
     };
     // Return inline so approvals stay visible above the app.
-    const returnInline = () => flushSync(() => setDisplayMode("inline"));
     const ask = async (message: string) => {
-      returnInline();
-      await confirmOrRefuse(message);
+      flushSync(() => setDisplayMode("inline"));
+      const approved = await requestConfirmDialog(message);
+      if (approved === undefined) {
+        throw new McpAppHostRefusal({ message: "T3 could not ask for approval here." });
+      }
+      return approved;
     };
     const scope = () => {
       const { environmentId, target } = readLive().props;
       return { environmentId, input: target };
+    };
+    const openAppLink = async (url: string) => {
+      if (document.activeElement !== frameRef.current || !navigator.userActivation?.isActive) {
+        throw new McpAppHostRefusal({ message: "Links open only from a click in the app." });
+      }
+      await readLive().props.handlers.openAppLink?.(url);
+    };
+    const requireActive = () => {
+      if (!readLive().props.active) {
+        throw new McpAppHostRefusal({ message: "The app is in the background." });
+      }
     };
     const requireCurrentDocument = () => {
       if (hostRef.current !== host) {
@@ -396,29 +390,28 @@ export function McpAppFrameView(props: {
       post: documentLink.post,
       hostContext,
       callTool: async ({ name, arguments: args }) => {
-        if (!readLive().props.active) {
-          throw new McpAppHostRefusal({ message: "The app is in the background." });
-        }
+        requireActive();
         const { environmentId, input } = scope();
         const info = await readLive().toolInfo({ environmentId, input: { ...input, name } });
         requireCurrentDocument();
+        requireActive();
         if (info._tag !== "Success") throw commandFailure(info);
         if (!info.value.callable)
           throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
         if (!info.value.readOnly) {
-          await ask(
+          const approved = await ask(
             `${m(msg`Allow ${{ server: app.server }} to run ${{ tool: info.value.title ?? name }}?`)}\n${JSON.stringify(args, null, 2)}`,
           );
+          if (approved !== true) throw new McpAppHostRefusal({ message: "Declined by the user." });
         }
         requireCurrentDocument();
+        requireActive();
         const result = await readLive().callTool({
           environmentId,
           input: { ...input, name, arguments: args },
         });
         if (result._tag !== "Success") throw commandFailure(result);
-        if (!info.value.readOnly) {
-          appAtomRegistry.update(mcpAppEnvironment.appChanges(environmentId), (count) => count + 1);
-        }
+        if (!info.value.readOnly) readLive().props.handlers.afterChange?.();
         return result.value;
       },
       readResource: async ({ uri }) => {
@@ -434,13 +427,21 @@ export function McpAppFrameView(props: {
         if (document.activeElement !== frameRef.current || !navigator.userActivation?.isActive) {
           throw new McpAppHostRefusal({ message: "Links open only from a click in the app." });
         }
-        await readLive().props.handlers.openLink(url);
+        window.open(url, "_blank", "noopener,noreferrer");
       },
+      ...(page ? { openAppLink } : {}),
       sendMessage: async (text) => {
+        requireActive();
         const send = readLive().props.handlers.sendMessage;
         if (send === undefined)
           throw new McpAppHostRefusal({ message: "Messages are not available here." });
-        returnInline();
+        if (!page) {
+          const approved = await ask(
+            `${m(msg`Send this message from ${{ server: app.server }}?`)}\n${text}`,
+          );
+          if (approved !== true) throw new McpAppHostRefusal({ message: "Declined by the user." });
+          requireCurrentDocument();
+        }
         await send(text, requireCurrentDocument);
       },
       updateModelContext: (context) => readLive().props.handlers.updateModelContext(context),
@@ -462,8 +463,10 @@ export function McpAppFrameView(props: {
         return mode;
       },
       downloadFile: async (files) => {
+        requireActive();
         const names = files.map((file) => file.name).join(", ");
-        await ask(m(msg`Save ${{ names }} from ${{ server: app.server }}?`));
+        const approved = await ask(m(msg`Save ${{ names }} from ${{ server: app.server }}?`));
+        if (approved !== true) throw new McpAppHostRefusal({ message: "Declined by the user." });
         for (const file of files) {
           requireCurrentDocument();
           let bytes: Uint8Array | undefined;
@@ -528,7 +531,7 @@ export function McpAppFrameView(props: {
   useEffect(() => {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A changed call is resent.
     if (hostRef.current !== null) sendToolCall(hostRef.current);
-  }, [toolCall, page]);
+  }, [toolCall]);
 
   if (closed) {
     return (

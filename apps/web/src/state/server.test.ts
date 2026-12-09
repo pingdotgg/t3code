@@ -35,7 +35,6 @@ import {
   primaryRelayTracingAllowedAtom,
   providerManualRefreshStampAtom,
   serverEnvironment,
-  themeServerEnvironmentThemesAtom,
   themeServerSettingsAtom,
 } from "./server";
 import { environmentSession } from "./session";
@@ -167,14 +166,8 @@ describe("createShortcutKeybindingsAtom", () => {
     const terminalOnCmdN: KeybindingRule[] = [{ key: "mod+n", command: "terminal.toggle" }];
     const harness = makeHarness({
       primaryEnvironmentId: PRIMARY,
-      primaryConfig: config(terminalOnCmdN, undefined, { shell: "default" }),
+      primaryConfig: config(terminalOnCmdN),
     });
-    expect(harness.cmdN()).toBe("terminal.toggle");
-
-    harness.registry.set(
-      harness.primaryConfigAtom,
-      config(terminalOnCmdN, undefined, { shell: "plana" }),
-    );
     expect(harness.cmdN()).toBe("terminal.toggle");
 
     harness.registry.set(
@@ -352,33 +345,39 @@ it("clears relay tracing permission when the primary session ends", () => {
 });
 
 // The hosted app has no local environment, so the company's default theme comes from the global one.
-it("takes theme settings from the global environment when there is no local one", () => {
+it("takes theme settings from a managed global environment when there is no local one", () => {
   const published = [{ id: "brand", name: "Brand", appearance: "dark" as const }];
   const hosted = {
     ...config([]),
     settings: { ...DEFAULT_SERVER_SETTINGS, defaultTheme: "brand" },
     environmentThemes: published,
   } as unknown as ServerConfig;
-  const registry = AtomRegistry.make({
-    initialValues: [
-      [globalEnvironmentIdAtom, A],
-      [serverEnvironment.configValueAtom(A), hosted],
-    ],
-  });
-  registries.push(registry);
-  expect(registry.get(themeServerSettingsAtom).defaultTheme).toBe("brand");
-  expect(registry.get(themeServerEnvironmentThemesAtom)).toBe(published);
+  const themeSettings = (environmentConfig: ServerConfig) => {
+    const registry = AtomRegistry.make({
+      initialValues: [
+        [globalEnvironmentIdAtom, A],
+        [serverEnvironment.configValueAtom(A), environmentConfig],
+      ],
+    });
+    registries.push(registry);
+    return registry.get(themeServerSettingsAtom).defaultTheme;
+  };
+  // Without a policy the hosted app keeps upstream's own theme.
+  expect(themeSettings(hosted)).toBe(DEFAULT_SERVER_SETTINGS.defaultTheme);
+  const managed = { ...hosted, managedPolicy: { organization: "Acme", lockedSettings: [] } };
+  expect(themeSettings(managed)).toBe("brand");
 });
 
 // Before sign-in the hosted Plana app has no environment, so it shows the policy a new organization starts with.
 it("shows the starting policy in a Plana build until an environment's own policy arrives", async () => {
   vi.resetModules();
-  vi.doMock("../plana/companyPolicy.logic", () => ({
+  vi.doMock("../plana/policyApiUrl", () => ({
     resolvePolicyApiUrl: () => "https://policy.example.com",
   }));
   const plana = await import("./server");
-  const { primaryEnvironmentIdAtom: planaPrimaryAtom } = await import("./primaryEnvironment");
-  vi.doUnmock("../plana/companyPolicy.logic");
+  const { primaryEnvironmentIdAtom: planaPrimaryAtom, localEnvironmentIdAtom: planaLocalAtom } =
+    await import("./primaryEnvironment");
+  vi.doUnmock("../plana/policyApiUrl");
 
   const signedOut = AtomRegistry.make();
   registries.push(signedOut);
@@ -407,6 +406,22 @@ it("shows the starting policy in a Plana build until an environment's own policy
   registries.push(signedIn);
   expect(signedIn.get(plana.globalUiPolicyAtom)).toEqual({ appName: "Acme" });
   expect(signedIn.get(plana.themeServerSettingsAtom).defaultTheme).toBe("");
+
+  // An unmanaged server makes the hosted Plana build plain T3 Code, starting look included.
+  const unmanaged = config([]);
+  const plain = AtomRegistry.make({
+    initialValues: [
+      [planaPrimaryAtom, PRIMARY],
+      [planaLocalAtom, null],
+      [plana.primaryServerConfigAtom, unmanaged],
+      [plana.globalEnvironmentIdAtom, PRIMARY],
+      [plana.serverEnvironment.configValueAtom(PRIMARY), unmanaged],
+    ],
+  });
+  registries.push(plain);
+  expect(plain.get(plana.globalUiPolicyAtom)).toBeUndefined();
+  expect(plain.get(plana.themeServerSettingsAtom)).toEqual(DEFAULT_SERVER_SETTINGS);
+  expect(plain.get(plana.themeServerEnvironmentThemesAtom)).toBeNull();
 });
 
 describe("web server config subscription options", () => {

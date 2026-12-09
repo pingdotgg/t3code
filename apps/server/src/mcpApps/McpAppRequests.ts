@@ -126,7 +126,6 @@ const make = Effect.gen(function* () {
     const server = app.server;
     const failed = adapterFailure(input.threadId);
     return {
-      server,
       listTools: mcpApps.listTools({ providerThread, server }).pipe(Effect.mapError(failed)),
       callTool: (tool, args) =>
         mcpApps

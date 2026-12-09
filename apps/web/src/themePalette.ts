@@ -178,7 +178,10 @@ function lenientThemeColorOverrides(
 
 function parseStoredThemeColors(value: unknown, appearance: ThemeAppearance): ThemeColors | null {
   if (!isRecord(value)) return null;
-  return { ...getDefaultThemeColors(appearance), ...lenientThemeColorOverrides(value) };
+  const overrides = lenientThemeColorOverrides(value);
+  const colors = { ...getDefaultThemeColors(appearance), ...overrides };
+  // Themes saved before the tool error icon was a role drew it from their error text.
+  return overrides.toolErrorIcon ? colors : { ...colors, toolErrorIcon: colors.errorForeground };
 }
 
 function parseStoredThemeVariants(
@@ -318,7 +321,11 @@ function publishedThemeColors(
     appearance === theme.appearance && theme.canvas !== undefined && theme.accent !== undefined
       ? createVividThemeColors(appearance, theme.canvas, theme.accent)
       : getDefaultThemeColors(appearance);
-  return { ...base, ...lenientThemeColorOverrides(colors ?? {}) };
+  const overrides = lenientThemeColorOverrides(colors ?? {});
+  const resolved = { ...base, ...overrides };
+  return overrides.toolErrorIcon
+    ? resolved
+    : { ...resolved, toolErrorIcon: resolved.errorForeground };
 }
 
 function environmentThemeDefinition(theme: EnvironmentTheme): ThemeDefinition {
@@ -852,6 +859,7 @@ const STANDARD_STATUS_COLORS = {
 } as const;
 
 function standardStatusColors(canvas: ThemeRgbColor): {
+  toolErrorIcon: string;
   error: string;
   errorForeground: string;
   errorSurface: string;
@@ -882,9 +890,11 @@ function standardStatusColors(canvas: ThemeRgbColor): {
   const warningSurface = surfaceOf(standard.warning);
   const successSurface = surfaceOf(standard.success);
   const infoSurface = surfaceOf(standard.info);
+  const errorForeground = readableOn(standard.errorForeground, errorSurface);
   return {
+    toolErrorIcon: errorForeground,
     error: toCanonicalThemeColor(standard.error)!,
-    errorForeground: readableOn(standard.errorForeground, errorSurface),
+    errorForeground,
     errorSurface: themeRgbToThemeColor(errorSurface),
     warning: toCanonicalThemeColor(standard.warning)!,
     warningForeground: readableOn(standard.warningForeground, warningSurface),
@@ -1280,6 +1290,7 @@ export function updateThemeColorFamily(
         error: normalized,
         errorForeground: status.foreground,
         errorSurface: status.surface,
+        toolErrorIcon: status.foreground,
       };
     }
     case "warning": {

@@ -1,9 +1,11 @@
 import { useAuth } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, SandboxEnsureResult } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T } from "gt-react";
+import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import { CheckIcon } from "lucide-react";
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
@@ -14,7 +16,6 @@ import { isElectron } from "../env";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { globalUiPolicyAtom } from "../state/server";
 import { useAtomCommand } from "../state/use-atom-command";
-import { INITIAL_SANDBOX_SETUP_STATE, nextSandboxSetupStep } from "./HostedEmptyState.logic";
 import { InstallT3Commands } from "./InstallT3Commands";
 import { retryClerkLoad, useClerkLoadFailed } from "./clerk/clerkLoadFailure";
 import { useT3ConnectAuthPrompt } from "./clerk/useT3ConnectAuthPrompt";
@@ -76,6 +77,20 @@ export function HostedEmptyState() {
   );
 }
 
+const waitForSandbox = Effect.fnUntraced(function* <E>(
+  ensureOnce: Effect.Effect<SandboxEnsureResult, E>,
+  onStarting: () => void,
+) {
+  let result = yield* ensureOnce.pipe(
+    Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 2 }),
+  );
+  while (result.status === "starting") {
+    onStarting();
+    yield* Effect.sleep("4 seconds");
+    result = yield* ensureOnce.pipe(Effect.retry(Schedule.spaced("4 seconds")));
+  }
+});
+
 /**
  * Asks the relay after sign-in to create or wake the account's cloud workspace, which links
  * itself. Shows a card while it starts, and nothing otherwise.
@@ -93,26 +108,20 @@ function SandboxSetupCard() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Runs a relay command on a timer while this screen is mounted. The call creates the workspace, so it is not a query an atom can refetch.
   useEffect(() => {
     if (accountId === null) return;
-    let active = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let state = INITIAL_SANDBOX_SETUP_STATE;
-    const run = async () => {
-      const result = await ensure(accountId);
-      if (!active) return;
-      const step = nextSandboxSetupStep(state, result._tag === "Success" ? result.value : null);
-      if (step.state.starting !== state.starting) {
-        setStartingFor(step.state.starting ? accountId : null);
-      }
-      state = step.state;
-      if (step.askAgainInMs !== null) {
-        timer = setTimeout(() => void run(), step.askAgainInMs);
-      }
-    };
-    void run();
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
+    const ensureOnce = Effect.promise(() => ensure(accountId)).pipe(
+      Effect.flatMap((result) =>
+        result._tag === "Success" ? Effect.succeed(result.value) : Effect.fail(result),
+      ),
+    );
+    // A relay that runs no sandboxes, or a ready sandbox, shows nothing. A failure is retried
+    // twice before the card shows, and for as long as it does.
+    const fiber = Effect.runFork(
+      waitForSandbox(ensureOnce, () => setStartingFor(accountId)).pipe(
+        Effect.tap(() => Effect.sync(() => setStartingFor(null))),
+        Effect.ignore,
+      ),
+    );
+    return () => fiber.interruptUnsafe();
   }, [accountId]);
 
   if (accountId === null || startingFor !== accountId) return null;

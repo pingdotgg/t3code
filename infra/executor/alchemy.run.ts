@@ -4,10 +4,9 @@ import * as Infisical from "@alchemy.run/infisical";
 import * as Alchemy from "alchemy";
 import * as Output from "alchemy/Output";
 import { Random } from "alchemy/Random";
-import { retain } from "alchemy/RemovalPolicy";
+import { protect } from "alchemy/RemovalPolicy";
 import * as Secrets from "alchemy/Secrets";
 import { sha256 } from "alchemy/Util/sha256";
-import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -20,8 +19,6 @@ import { ExecutorBackups, executorName } from "./src/backups.ts";
 const EXECUTOR_IMAGE = "ghcr.io/usefulsoftwareco/executor-selfhost:2.0.0-beta.83";
 const CLOUDFLARED_IMAGE = "cloudflare/cloudflared:2026.11.0";
 const PORT = 4400;
-const INFISICAL_PROJECT = "plana-policy-d-yib";
-// Writing a secret needs the project's ID, reading accepts its slug.
 const INFISICAL_PROJECT_ID = "44700023-a45c-40a7-9f95-2ca69713cce2";
 const INFISICAL_PATH = "/executor-server";
 const LOCATION = "hel1";
@@ -42,7 +39,7 @@ export default Alchemy.Stack(
       // "/" holds the Cloudflare login, INFISICAL_PATH the Hetzner token.
       ...["/", INFISICAL_PATH].map((path) =>
         Infisical.Secrets(({ stage }) => ({
-          project: INFISICAL_PROJECT,
+          project: INFISICAL_PROJECT_ID,
           environment: stage === "prod" ? "prod" : "dev",
           path,
         })),
@@ -54,18 +51,14 @@ export default Alchemy.Stack(
     const { stage } = yield* Alchemy.Stack;
     const prod = stage === "prod";
     const name = executorName(stage);
-    const hostname = yield* Config.NonEmptyString("EXECUTOR_HOSTNAME").pipe(
-      Config.withDefault(`${prod ? "executor-next" : name}.planasolutions.ai`),
-    );
-    const zoneName = yield* Config.NonEmptyString("EXECUTOR_ZONE_NAME").pipe(
-      Config.withDefault("planasolutions.ai"),
-    );
+    const hostname = `${prod ? "executor-next" : `${name}-dev`}.planasolutions.ai`;
     const url = `https://${hostname}`;
 
     // Executor would make its own keys on the disk. We make them here so Infisical holds a copy
-    // that survives the disk, which upstream asks for with supplied keys.
-    const authSecret = yield* Random("AuthSecret");
-    const encryptionKey = yield* Random("EncryptionKey");
+    // that survives the disk, which upstream asks for with supplied keys. In prod a destroy or
+    // replacement is refused: new keys would lock out the retained data and backups.
+    const authSecret = yield* Random("AuthSecret").pipe(protect(prod));
+    const encryptionKey = yield* Random("EncryptionKey").pipe(protect(prod));
     for (const [id, key, value] of [
       ["AuthSecretCopy", "BETTER_AUTH_SECRET", authSecret.text],
       ["EncryptionKeyCopy", "EXECUTOR_ENCRYPTION_KEY", encryptionKey.text],
@@ -74,9 +67,10 @@ export default Alchemy.Stack(
         project: INFISICAL_PROJECT_ID,
         environment: prod ? "prod" : "dev",
         path: INFISICAL_PATH,
-        name: key,
+        // Non-prod stages share the dev environment, so each gets its own names.
+        name: prod ? key : `${key}_${stage.toUpperCase().replaceAll(/[^A-Z0-9]/g, "_")}`,
         value,
-      });
+      }).pipe(protect(prod));
     }
 
     // SSH is the only open port, for deploys. Alchemy keeps the server's deploy key in its state.
@@ -90,13 +84,13 @@ export default Alchemy.Stack(
       location: LOCATION,
       firewalls: [firewall],
     });
-    // Executor's data, on a disk that outlives the server. Kept if the stack is destroyed.
+    // Executor's data outlives the server; production refuses replacement or deletion.
     const data = yield* Hetzner.Volume("ExecutorData", {
       name: `${name}-data`,
       size: 10,
       format: "ext4",
       location: LOCATION,
-    }).pipe(retain());
+    }).pipe(protect(prod));
     const attachment = yield* Hetzner.VolumeAttachment("ExecutorDataAttachment", {
       volume: data,
       server,
@@ -110,7 +104,7 @@ export default Alchemy.Stack(
     const tunnel = yield* Cloudflare.Tunnel.Tunnel("ExecutorTunnel", {
       ingress: [{ hostname, service: `http://127.0.0.1:${PORT}` }, { service: "http_status:404" }],
     });
-    const zone = Cloudflare.Zone.Zone.lookup({ name: zoneName });
+    const zone = Cloudflare.Zone.Zone.lookup({ name: "planasolutions.ai" });
     yield* Cloudflare.DNS.Record("ExecutorDns", {
       zoneId: zone.zoneId,
       name: hostname,

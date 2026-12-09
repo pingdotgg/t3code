@@ -10,19 +10,19 @@ import {
   type McpAppPagesApp,
   type McpAppPagesState,
   type McpServerConfig,
+  type ResolvedMcpServer,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { mcpAppToolResourceUri } from "@t3tools/shared/mcpApp";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import * as Scope from "effect/Scope";
+import * as RcRef from "effect/RcRef";
 import * as Semaphore from "effect/Semaphore";
 import { McpClient, McpClientError, McpProtocol, McpSchema } from "effect/ai";
 import { HttpClient } from "effect/http";
@@ -43,7 +43,6 @@ import { snapshotMcpApp } from "./McpAppSnapshot.ts";
  * its provider session; a page's from `McpAppPages`, which refuses hidden apps and other apps' tools.
  */
 export interface McpAppSource {
-  readonly server: string;
   readonly listTools: Effect.Effect<
     ReadonlyArray<ProviderAdapter.ProviderAdapterV2McpTool>,
     McpAppRequestError
@@ -187,8 +186,9 @@ interface PagesServer {
 
 interface LiveConnection {
   readonly fingerprint: string;
+  /** The server as resolved for this connection, to re-check T3's sign-in before reuse. */
+  readonly resolved: ResolvedMcpServer;
   readonly client: McpClient.McpClient;
-  readonly scope: Scope.Closeable;
   /** The OAuth token the connection carries, handed back as refused after a 401. */
   readonly token: string | undefined;
   tools: ReadonlyArray<McpSchema.Tool> | undefined;
@@ -254,6 +254,16 @@ const make = Effect.gen(function* () {
     } satisfies PagesServer;
   });
 
+  /** T3's OAuth token for the server, if it holds a sign-in. */
+  const tokenFor = Effect.fn("McpAppPages.tokenFor")(function* (
+    server: ResolvedMcpServer,
+    refusedToken: string | undefined,
+  ) {
+    if (Option.isNone(oauth) || !(yield* oauth.value.holdsToken(server))) return undefined;
+    // A refresh it starts must finish and save, or a rotated token could be lost.
+    return yield* oauth.value.accessToken(server, refusedToken).pipe(Effect.uninterruptible);
+  });
+
   /** Headers as an agent's request carries them: `${NAME}` expanded, and T3's sign-in if it holds one. */
   const resolveConnection = Effect.fn("McpAppPages.resolveConnection")(function* (
     server: PagesServer,
@@ -281,13 +291,9 @@ const make = Effect.gen(function* () {
         new Error(`Set ${expanded.missing.join(", ")} for the app server.`),
       );
     }
-    const holds = Option.isSome(oauth) ? yield* oauth.value.holdsToken(ready) : false;
-    // A refresh it starts must finish and save, or a rotated token could be lost.
-    const token =
-      holds && Option.isSome(oauth)
-        ? yield* oauth.value.accessToken(ready, refusedToken).pipe(Effect.uninterruptible)
-        : undefined;
+    const token = yield* tokenFor(ready, refusedToken);
     return {
+      resolved: ready,
       url: ready.transport.url,
       headers: {
         ...mcpServerVariableRecord(ready.transport.headers),
@@ -297,47 +303,67 @@ const make = Effect.gen(function* () {
     };
   });
 
-  const close = (connection: LiveConnection) =>
+  // Acquisition and invalidation run under `connecting`; active requests hold scoped leases.
+  let target:
+    | { readonly server: PagesServer; readonly refusedToken: string | undefined }
+    | undefined;
+  const connections = yield* RcRef.make({
+    idleTimeToLive: Infinity,
+    acquire: Effect.gen(function* () {
+      if (target === undefined) return yield* Effect.die("No app pages connection requested.");
+      const { server, refusedToken } = target;
+      const resolved = yield* resolveConnection(server, refusedToken);
+      const client = yield* McpClient.make({ name: "t3-code", version: "1.0.0" }).pipe(
+        Effect.provideServiceEffect(
+          McpClient.Transport,
+          McpClient.http({
+            url: resolved.url,
+            protocol: McpProtocol.v2025_11_25,
+            headers: resolved.headers,
+          }),
+        ),
+        Effect.provideService(HttpClient.HttpClient, http),
+        // The address and token are the user's; neither goes into traces.
+        Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+        Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
+        Effect.mapError((cause) => new ConnectionFailure({ cause, token: resolved.token })),
+      );
+      const connection: LiveConnection = {
+        fingerprint: server.fingerprint,
+        resolved: resolved.resolved,
+        client,
+        token: resolved.token,
+        tools: undefined,
+      };
+      live = connection;
+      return connection;
+    }),
+  });
+
+  const invalidate = (connection: LiveConnection) =>
     Effect.suspend(() => {
-      if (live === connection) live = undefined;
-      return Scope.close(connection.scope, Exit.void);
+      if (live !== connection) return Effect.void;
+      live = undefined;
+      return RcRef.invalidate(connections);
     });
 
-  const acquire = (server: PagesServer, refusedToken: string | undefined) =>
-    connecting.withPermits(1)(
-      Effect.gen(function* () {
-        if (live !== undefined && live.fingerprint === server.fingerprint) return live;
-        if (live !== undefined) yield* close(live);
-        const target = yield* resolveConnection(server, refusedToken);
-        const scope = yield* Scope.make();
-        const client = yield* McpClient.make({ name: "t3-code", version: "1.0.0" }).pipe(
-          Effect.provideServiceEffect(
-            McpClient.Transport,
-            McpClient.http({
-              url: target.url,
-              protocol: McpProtocol.v2025_11_25,
-              headers: target.headers,
-            }),
-          ),
-          Scope.provide(scope),
-          Effect.provideService(HttpClient.HttpClient, http),
-          // The address and token are the user's; neither goes into traces.
-          Effect.provideService(HttpClient.TracerPropagationEnabled, false),
-          Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
-          Effect.onError(() => Scope.close(scope, Exit.void)),
-          Effect.mapError((cause) => new ConnectionFailure({ cause, token: target.token })),
-        );
-        const connection: LiveConnection = {
-          fingerprint: server.fingerprint,
-          client,
-          scope,
-          token: target.token,
-          tools: undefined,
-        };
-        live = connection;
-        return connection;
-      }),
-    );
+  const acquire = Effect.fn("McpAppPages.acquire")(function* (
+    server: PagesServer,
+    refusedToken: string | undefined,
+  ) {
+    // A sign-out, or a sign-in to another account, must stop the old token going out.
+    if (
+      live !== undefined &&
+      live.fingerprint === server.fingerprint &&
+      (refusedToken === undefined || live.token !== refusedToken) &&
+      (yield* tokenFor(live.resolved, undefined)) === live.token
+    ) {
+      return yield* RcRef.get(connections);
+    }
+    if (live !== undefined) yield* invalidate(live);
+    target = { server, refusedToken };
+    return yield* RcRef.get(connections);
+  }, connecting.withPermits(1));
 
   /**
    * Runs `use` on the server's connection. An expired session, or a refused OAuth token T3 can
@@ -355,7 +381,10 @@ const make = Effect.gen(function* () {
         Effect.flatMap((connection) =>
           use(connection).pipe(
             Effect.catch((cause) =>
-              (isSessionEnd(cause) || isAuthDenial(cause) ? close(connection) : Effect.void).pipe(
+              (isSessionEnd(cause) || isAuthDenial(cause)
+                ? invalidate(connection).pipe(connecting.withPermits(1))
+                : Effect.void
+              ).pipe(
                 Effect.andThen(
                   Effect.fail(new ConnectionFailure({ cause, token: connection.token })),
                 ),
@@ -363,6 +392,7 @@ const make = Effect.gen(function* () {
             ),
           ),
         ),
+        Effect.scoped,
         Effect.catch((error) => {
           if (error._tag === "McpAppRequestError") return Effect.fail(error);
           const denied = isAuthDenial(error.cause);
@@ -387,12 +417,12 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  /** The listed tool, re-listing once when the snapshot lacks it. */
-  const findTool = (server: PagesServer, name: string) =>
+  /** The listed tool, refreshing on open or when the snapshot lacks it. */
+  const findTool = (server: PagesServer, name: string, fresh = false) =>
     withConnection(server, (connection) =>
       Effect.gen(function* () {
         const cached = connection.tools?.find((tool) => tool.name === name);
-        if (cached !== undefined) return { tool: cached, tools: connection.tools! };
+        if (!fresh && cached !== undefined) return { tool: cached, tools: connection.tools! };
         const tools = yield* listTools(connection);
         return { tool: tools.find((tool) => tool.name === name), tools };
       }),
@@ -402,15 +432,23 @@ const make = Effect.gen(function* () {
     withConnection(server, (connection) => connection.client.callTool({ tool, arguments: args }));
 
   /** Each shown app's `list_items` answer; an app whose rows fail just has none. */
-  const rowsOf = (server: PagesServer, tools: ReadonlyArray<McpSchema.Tool>) =>
-    Effect.forEach(
-      [...new Set(tools.map((tool) => appIdOf(tool.name)))].filter(
-        (appId) => !server.hidden.has(appId),
-      ),
+  const rowsOf = Effect.fn("McpAppPages.rows")(function* (
+    server: PagesServer,
+    tools: ReadonlyArray<McpSchema.Tool>,
+  ) {
+    const entries = yield* Effect.forEach(
+      [
+        ...new Set(
+          tools.filter((tool) => pageUriOf(tool) !== undefined).map((tool) => appIdOf(tool.name)),
+        ),
+      ].filter((appId) => !server.hidden.has(appId)),
       (appId): Effect.Effect<ReadonlyArray<readonly [string, unknown]>> => {
         const tool = tools.find((candidate) => candidate.name === rowsToolOf(appId));
         if (tool === undefined) return Effect.succeed([]);
-        return callTool(server, tool, {}).pipe(
+        // One app that never answers must not hold up the whole list.
+        return withConnection(server, (connection) =>
+          connection.client.callTool({ tool, arguments: {} }, { timeout: "30 seconds" }),
+        ).pipe(
           Effect.map((result) =>
             result.isError === true ? [] : [[appId, result.structuredContent] as const],
           ),
@@ -422,7 +460,9 @@ const make = Effect.gen(function* () {
         );
       },
       { concurrency: 4 },
-    ).pipe(Effect.map((entries) => new Map<string, unknown>(entries.flat())));
+    );
+    return new Map<string, unknown>(entries.flat());
+  });
 
   const list: McpAppPages["Service"]["list"] = Effect.gen(function* () {
     const server = yield* currentServer;
@@ -441,26 +481,33 @@ const make = Effect.gen(function* () {
         Effect.succeed({
           _tag: error.reason === "unauthorized" ? "denied" : "unreachable",
           server: server.name,
-          detail: error.cause instanceof Error ? error.cause.message : error.message,
+          // A client error can carry the server's own text; only T3's messages go on the wire.
+          detail:
+            error.cause instanceof Error && !McpClientError.isMcpClientError(error.cause)
+              ? error.cause.message
+              : error.message,
         }),
       ),
     );
   }).pipe(Effect.withSpan("McpAppPages.list"));
 
   /** The page's server and tool, refusing what pages may not open. */
-  const resolvePage = Effect.fn("McpAppPages.resolvePage")(function* (pageTool: string) {
+  const resolvePage = Effect.fn("McpAppPages.resolvePage")(function* (
+    pageTool: string,
+    fresh = false,
+  ) {
     const server = yield* currentServer;
     if (server === undefined) return yield* fail("pages-off");
     const appId = appIdOf(pageTool);
     if (server.hidden.has(appId)) return yield* fail("app-hidden");
-    const { tool, tools } = yield* findTool(server, pageTool);
+    const { tool, tools } = yield* findTool(server, pageTool, fresh);
     const resourceUri = tool === undefined ? undefined : pageUriOf(tool);
     if (tool === undefined || resourceUri === undefined) return yield* fail("not-a-page");
     return { server, appId, tool, tools, resourceUri };
   });
 
   const open: McpAppPages["Service"]["open"] = Effect.fn("McpAppPages.open")(function* (input) {
-    const page = yield* resolvePage(input.pageTool);
+    const page = yield* resolvePage(input.pageTool, true);
     const [contents, result] = yield* Effect.all(
       [
         withConnection(page.server, (connection) =>
@@ -497,14 +544,12 @@ const make = Effect.gen(function* () {
       );
       appPageUris.add(resourceUri);
       return {
-        server: server.name,
         // RPCs carry the tool as JSON, and McpClient's tools are class instances.
         listTools: Effect.succeed(
           tools.filter((tool) => inApp(tool.name)).map((tool) => encodeTool(tool)),
         ),
         callTool: Effect.fn("McpAppPages.source.callTool")(function* (name, args) {
-          if (!inApp(name)) return yield* fail("tool-not-callable");
-          const { tool } = yield* findTool(server, name);
+          const tool = tools.find((candidate) => candidate.name === name && inApp(name));
           if (tool === undefined) return yield* fail("tool-not-callable");
           return toCallResult(yield* callTool(server, tool, args));
         }),
@@ -522,14 +567,11 @@ const make = Effect.gen(function* () {
         if (server === undefined) return false;
         const prefix = `${PAGE_DOCUMENT_PREFIX}${server.key}-`;
         if (!attachmentId.startsWith(prefix)) return false;
-        const appKey = attachmentId.slice(prefix.length, prefix.length + 12);
-        return ![...server.hidden].some((appId) => shortHash(appId) === appKey);
+        return ![...server.hidden].some((appId) =>
+          attachmentId.startsWith(`${pageSegment(server, appId)}-`),
+        );
       }),
     );
-
-  yield* Effect.addFinalizer(() =>
-    Effect.suspend(() => (live === undefined ? Effect.void : close(live))),
-  );
 
   return McpAppPages.of({ list, open, source, documentAllowed });
 });

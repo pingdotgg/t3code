@@ -1,3 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
+import { globalManagedPolicyAtom } from "../../state/server";
+import { CLIENT_SETTING_ADMIN } from "../../plana/policyAdminSettings";
 import { SettingsGroup } from "./SettingsGroup";
 import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import { usePrimaryEnvironmentId, usePrimaryEnvironment } from "../../state/environments";
@@ -345,7 +348,7 @@ function VisibleSettingsRow({
   serverScoped = false,
   devicePreference = false,
   settingKeys = EMPTY_SETTING_KEYS,
-  managedPaths = EMPTY_MANAGED_PATHS,
+  managedPaths,
   mixed: mixedOverride,
   managed,
   children,
@@ -362,7 +365,7 @@ function VisibleSettingsRow({
   /** Saved on this device, so a project cannot override it and the row is read-only there. */
   devicePreference?: boolean;
   settingKeys?: readonly (keyof ServerSettings)[];
-  /** Dot paths inside a setting, such as `storageCleanup.logsAfterDays`, an administrator can lock. */
+  /** Explicit lock paths override the client row mapping; server settingKeys still apply. */
   managedPaths?: readonly string[];
   mixed?: boolean;
   /** Why an administrator's policy turns this row's control off, from the contract's denial helpers. */
@@ -389,24 +392,27 @@ function VisibleSettingsRow({
       context.connectedEnvironments.every((target) => writableIds.has(target.environmentId))
     : primaryCanWrite;
   const serverConfigs = useServerConfigs();
-  // An administrator's lock on any target wins over every other reason a control is inert.
-  const lockablePaths = [...settingKeys, ...managedPaths];
+  // Client locks follow the active policy; server locks follow the selected targets.
+  const clientPolicy = useAtomValue(globalManagedPolicyAtom);
+  const clientPaths =
+    managedPaths ??
+    Object.entries(CLIENT_SETTING_ADMIN).flatMap(([key, id]) => (id === rowProps.id ? [key] : []));
+  const lockablePaths = [...settingKeys, ...(managedPaths ?? EMPTY_MANAGED_PATHS)];
   const managedBy =
-    lockablePaths.length === 0
-      ? undefined
-      : (context
-          ? context.connectedEnvironments.map((environment) => environment.serverConfig)
-          : [primaryEnvironmentId === null ? undefined : serverConfigs.get(primaryEnvironmentId)]
-        )
-          .map((config) => config?.managedPolicy)
-          .find(
-            (policy) =>
-              policy !== undefined &&
-              lockablePaths.some(
-                (path) =>
-                  isManagedSettingPath(policy, path) || isManagedClientSettingPath(policy, path),
-              ),
-          )?.organization;
+    clientPolicy && clientPaths.some((path) => isManagedClientSettingPath(clientPolicy, path))
+      ? clientPolicy.organization
+      : lockablePaths.length === 0
+        ? undefined
+        : (context
+            ? context.connectedEnvironments.map((environment) => environment.serverConfig)
+            : [primaryEnvironmentId === null ? undefined : serverConfigs.get(primaryEnvironmentId)]
+          )
+            .map((config) => config?.managedPolicy)
+            .find(
+              (policy) =>
+                policy !== undefined &&
+                lockablePaths.some((path) => isManagedSettingPath(policy, path)),
+            )?.organization;
   const clearOverrides = useClearScopedSettings();
   const clearProjectOverrides = useClearProjectOverrides();
   const isProjectScope =
@@ -437,6 +443,7 @@ function VisibleSettingsRow({
   );
   const overridingProjects = isProjectScope ? [] : projectOverrides(context, scopedKeys);
   const renderedReset =
+    policyEditing ||
     unavailable ||
     deviceReadOnly ||
     managedBy !== undefined ||
@@ -533,7 +540,7 @@ function VisibleSettingsRow({
             ? { state: "environment", summary: gt`Set on the environment` }
             : { state: "default", summary: gt`Built-in default` };
   const renderedInheritance =
-    context && serverScoped && settingKeys.length > 0 ? (
+    !policyEditing && context && serverScoped && settingKeys.length > 0 ? (
       <SettingInheritance
         state={inheritance.state}
         summary={inheritance.summary}
@@ -560,8 +567,6 @@ function VisibleSettingsRow({
     : policySetting !== null
       ? control
       : control && inertControl(gt`The organization's policy can't set this.`);
-  const shownReset = policyEditing ? null : renderedReset;
-  const shownInheritance = policyEditing ? null : renderedInheritance;
 
   return (
     <div
@@ -579,12 +584,12 @@ function VisibleSettingsRow({
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex min-h-5 items-center gap-1.5">
             <h3 className="text-sm font-medium text-foreground">{title}</h3>
-            {shownReset ? (
+            {renderedReset ? (
               <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center">
-                {shownReset}
+                {renderedReset}
               </span>
             ) : null}
-            {shownInheritance ? (
+            {renderedInheritance ? (
               <span
                 className={cn(
                   "inline-flex h-5 w-5 shrink-0 items-center justify-center",
@@ -594,7 +599,7 @@ function VisibleSettingsRow({
                     "opacity-0 group-hover/settings-row:opacity-100 has-focus-visible:opacity-100 has-data-popup-open:opacity-100",
                 )}
               >
-                {shownInheritance}
+                {renderedInheritance}
               </span>
             ) : null}
           </div>

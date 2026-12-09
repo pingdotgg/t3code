@@ -304,16 +304,6 @@ const make = Effect.gen(function* () {
         skippedOrphan += 1;
         continue;
       }
-      // Pauseable sandboxes retain their tunnel across idle sleep so resume reconnects without reprovisioning.
-      if (
-        yield* wakeClient.retainIdleTunnel({
-          userId: owner.userId,
-          environmentId: owner.environmentId,
-        })
-      ) {
-        skippedRetained += 1;
-        continue;
-      }
       const legacy = !owner.recoveryEnabled;
       if (legacy) {
         skippedLegacy += 1;
@@ -358,6 +348,16 @@ const make = Effect.gen(function* () {
           if (stopDeleting || (yield* Clock.currentTimeMillis) >= deleteDeadline) {
             stopDeleting = true;
             truncated = true;
+            return;
+          }
+          // A pauseable sandbox keeps its tunnel across idle sleep, so resume needs no new tunnel.
+          if (
+            yield* wakeClient.retainIdleTunnel({
+              userId: candidate.owner.userId,
+              environmentId: candidate.owner.environmentId,
+            })
+          ) {
+            skippedRetained += 1;
             return;
           }
           attempted += 1;

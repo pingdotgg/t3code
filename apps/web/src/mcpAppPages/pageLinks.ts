@@ -29,7 +29,7 @@ export function resolveMcpAppPageLink(
       return undefined;
     }
   }
-  const apps = state.apps.filter((app) => !app.hidden && !hidden.includes(app.id));
+  const apps = state.apps.filter((app) => !hidden.includes(app.id));
   const current = apps.find((app) => app.pages.some((page) => page.pageTool === currentPageTool));
   const ordered =
     current === undefined ? apps : [current, ...apps.filter((app) => app !== current)];

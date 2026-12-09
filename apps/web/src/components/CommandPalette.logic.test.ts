@@ -383,10 +383,9 @@ describe("command palette search return", () => {
 });
 
 describe("withoutHiddenSurfaces", () => {
-  const action = (value: string, surface?: UiSurface): CommandPaletteActionItem => ({
+  const action = (value: string): CommandPaletteActionItem => ({
     kind: "action",
     value,
-    ...(surface ? { surface } : {}),
     searchTerms: [],
     title: value,
     icon: null,
@@ -396,10 +395,10 @@ describe("withoutHiddenSurfaces", () => {
 
   it("drops rows on hidden surfaces and keeps untagged rows", () => {
     const items = withoutHiddenSurfaces(
-      [action("new-thread"), action("usage", "dev"), action("issues", "git")],
+      [action("new-thread"), action("action:usage"), action("action:issues")],
       visible,
     );
-    expect(items.map((item) => item.value)).toEqual(["new-thread", "issues"]);
+    expect(items.map((item) => item.value)).toEqual(["new-thread", "action:issues"]);
   });
 
   it("filters inside submenus and drops submenus left empty", () => {
@@ -417,8 +416,8 @@ describe("withoutHiddenSurfaces", () => {
     });
     const items = withoutHiddenSurfaces(
       [
-        submenu("copy", [action("copy-thread"), action("copy-path", "dev")]),
-        submenu("dev-only", [action("copy-thread-id", "dev")]),
+        submenu("copy", [action("copy-thread"), action("action:copy-prompt-link")]),
+        submenu("dev-only", [action("action:copy-thread-reference")]),
       ],
       visible,
     );

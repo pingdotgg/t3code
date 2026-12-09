@@ -7,6 +7,7 @@ import {
   type ManagedPolicySetting,
   type UnifiedSettings,
 } from "@t3tools/contracts";
+import { setNestedPath } from "@t3tools/shared/managedPolicySettings";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
@@ -31,6 +32,17 @@ const fieldSchema = (ref: ManagedSettingRef): Schema.Codec<unknown, unknown> | u
     >
   )[ref.key];
 
+export type PolicyRule = "user" | "default" | "locked";
+
+/** The rule on a setting, counting entries a hand-written policy sets on its fields. */
+export function policyRule(document: ManagedPolicyDocument, ref: ManagedSettingRef): PolicyRule {
+  const entries = Object.entries(document[policyField(ref.scope)] ?? {}).filter(
+    ([path]) => path === ref.key || path.startsWith(`${ref.key}.`),
+  );
+  if (entries.length === 0) return "user";
+  return entries.some(([, entry]) => entry.locked) ? "locked" : "default";
+}
+
 export function policyEntry(
   document: ManagedPolicyDocument,
   ref: ManagedSettingRef,
@@ -45,7 +57,12 @@ export function withPolicyEntry(
   entry: ManagedPolicySetting | undefined,
 ): ManagedPolicyDocument {
   const field = policyField(ref.scope);
-  const { [ref.key]: _removed, ...rest } = document[field] ?? {};
+  // A hand-written policy may manage one field of the setting; this entry replaces those too.
+  const rest = Object.fromEntries(
+    Object.entries(document[field] ?? {}).filter(
+      ([path]) => path !== ref.key && !path.startsWith(`${ref.key}.`),
+    ),
+  );
   const next = entry === undefined ? rest : { ...rest, [ref.key]: entry };
   const { [field]: _old, ...others } = document;
   return Object.keys(next).length === 0 ? others : { ...others, [field]: next };
@@ -68,31 +85,47 @@ export function withPolicyValues(
     if (Exit.isFailure(encoded)) return current;
     return withPolicyEntry(current, ref, {
       value: encoded.value,
-      locked: policyEntry(current, ref)?.locked ?? false,
+      locked: policyRule(current, ref) === "locked",
     });
   }, document);
 }
 
+// Entries on a setting's fields (`sidebarRowLayout.top`) land on its default, after any whole entry.
 const decodedEntries = (
   entries: Readonly<Record<string, ManagedPolicySetting>> | undefined,
   scope: ManagedSettingScope,
-): Record<string, unknown> =>
-  Object.fromEntries(
-    Object.entries(entries ?? {}).flatMap(([key, entry]) => {
-      const schema = fieldSchema({ scope, key });
-      if (schema === undefined) return [];
-      const decoded = Schema.decodeUnknownExit(schema)(entry.value);
+  defaults: Readonly<Record<string, unknown>>,
+): Record<string, unknown> => {
+  const encoded = new Map<
+    string,
+    { readonly schema: Schema.Codec<unknown, unknown>; readonly value: unknown }
+  >();
+  const byDepth = Object.entries(entries ?? {}).toSorted(([a], [b]) => a.length - b.length);
+  for (const [path, entry] of byDepth) {
+    const [key = "", ...field] = path.split(".");
+    const schema = fieldSchema({ scope, key });
+    if (schema === undefined) continue;
+    const builtIn = Schema.encodeUnknownExit(schema)(defaults[key]);
+    const current = encoded.get(key);
+    const base =
+      current !== undefined ? current.value : Exit.isSuccess(builtIn) ? builtIn.value : undefined;
+    encoded.set(key, { schema, value: setNestedPath(base, field, entry.value) });
+  }
+  return Object.fromEntries(
+    [...encoded].flatMap(([key, { schema, value }]) => {
+      const decoded = Schema.decodeUnknownExit(schema)(value);
       return Exit.isSuccess(decoded) ? [[key, decoded.value]] : [];
     }),
   );
+};
 
 /** What a new user of the organization starts with: built-in defaults under the policy's values. */
 export function policyDraftSettings(document: ManagedPolicyDocument): UnifiedSettings {
   return {
     ...DEFAULT_CLIENT_SETTINGS,
-    ...decodedEntries(document.clientSettings, "client"),
+    ...decodedEntries(document.clientSettings, "client", DEFAULT_CLIENT_SETTINGS),
     ...DEFAULT_SERVER_SETTINGS,
-    ...decodedEntries(document.settings, "server"),
+    ...decodedEntries(document.settings, "server", DEFAULT_SERVER_SETTINGS),
   } as UnifiedSettings;
 }
 
@@ -104,5 +137,7 @@ export function withHiddenSetting(
   const { hiddenSettings = [], ...ui } = document.ui ?? {};
   const rest = hiddenSettings.filter((candidate) => candidate !== key);
   const next = hidden ? [...rest, key] : rest;
-  return { ...document, ui: next.length === 0 ? ui : { ...ui, hiddenSettings: next } };
+  const nextUi = next.length === 0 ? ui : { ...ui, hiddenSettings: next };
+  const { ui: _old, ...others } = document;
+  return Object.keys(nextUi).length === 0 ? others : { ...others, ui: nextUi };
 }

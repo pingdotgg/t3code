@@ -20,6 +20,12 @@ export interface PooledPageFrame {
 
 export type PageFrameKey = Pick<PooledPageFrame, "environmentId" | "connection" | "pageTool">;
 
+/** The app a page tool belongs to: its prefix before the first ".", Executor's slug. */
+export const pageAppId = (pageTool: string) => {
+  const dot = pageTool.indexOf(".");
+  return dot <= 0 ? pageTool : pageTool.slice(0, dot);
+};
+
 /** One live frame per page, per environment and pages server. */
 export const poolKey = (entry: PageFrameKey) =>
   JSON.stringify([entry.environmentId, entry.connection, entry.pageTool]);
@@ -28,18 +34,34 @@ export const poolKey = (entry: PageFrameKey) =>
 export const frameKey = (entry: PooledPageFrame) =>
   `${poolKey(entry)}:${entry.document.attachmentId}`;
 
-/** Pages that may stay mounted: listed by this environment's pages server, in an app not hidden. */
+/**
+ * Pages that may stay mounted: listed by this environment's pages server, in an app not hidden.
+ * While the server's listing is loading or unreachable, this server's frames all stay.
+ */
 export function keepAliveKeys(input: {
   readonly environmentId: EnvironmentId;
   readonly connection: string | null;
   readonly state: McpAppPagesState | null;
   readonly hidden: ReadonlyArray<string>;
+  readonly pool: ReadonlyArray<PooledPageFrame>;
 }): ReadonlySet<string> {
   const { environmentId, connection, state } = input;
-  if (connection === null || state?._tag !== "ready") return new Set();
+  if (connection === null || state?._tag === "off" || state?._tag === "denied") return new Set();
+  if (state?._tag !== "ready") {
+    return new Set(
+      input.pool
+        .filter(
+          (entry) =>
+            entry.environmentId === environmentId &&
+            entry.connection === connection &&
+            !input.hidden.includes(pageAppId(entry.pageTool)),
+        )
+        .map(poolKey),
+    );
+  }
   return new Set(
     state.apps
-      .filter((app) => !app.hidden && !input.hidden.includes(app.id))
+      .filter((app) => !input.hidden.includes(app.id))
       .flatMap((app) =>
         app.pages.map((page) => poolKey({ environmentId, connection, pageTool: page.pageTool })),
       ),

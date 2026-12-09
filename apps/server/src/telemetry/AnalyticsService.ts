@@ -155,14 +155,11 @@ export const make = Effect.gen(function* () {
   const enabledByDefault = !isCiEnvironment(hostEnvironment);
   const enabledAtStartup = Option.getOrElse(telemetryConfig.enabled, () => enabledByDefault);
   // A managed policy can switch analytics off over the environment, never on.
-  const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
+  const policyAllows =
+    ManagedPolicy.deniedBy(yield* ManagedPolicy.ManagedPolicy, "telemetry") === undefined;
   // A cached PATH does not establish consent from the current login shell.
   const telemetryEnabled = Effect.suspend(() => {
-    if (
-      !enabledAtStartup ||
-      ManagedPolicy.deniedBy(managedPolicy, "telemetry") !== undefined ||
-      isDoNotTrackSet(hostEnvironment)
-    )
+    if (!enabledAtStartup || !policyAllows || isDoNotTrackSet(hostEnvironment))
       return Effect.succeed(false);
     if (!awaitingShellConsent) return Effect.succeed(true);
     if (hostEnvironment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1")

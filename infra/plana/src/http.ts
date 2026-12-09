@@ -1,11 +1,9 @@
-import { ManagedPolicyDocument } from "@t3tools/contracts";
+import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import * as Http from "alchemy/Http";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import * as Schema from "effect/Schema";
-import * as Etag from "effect/http/Etag";
 import * as HttpMiddleware from "effect/http/HttpMiddleware";
-import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -19,25 +17,19 @@ import {
   PolicyAdminAccess,
   PolicyBadRequest,
   PolicyForbidden,
+  CLERK_ORG_ADMIN_ROLE,
   PolicyHttpApi,
   PolicyInternalError,
   PolicyPreconditionFailed,
   PolicyReadAccess,
   PolicyRequestErrors,
   PolicyUnauthorized,
-} from "./api.ts";
-import { CLERK_ORG_ADMIN_ROLE, type ClerkTokenVerifier } from "./clerkAuth.ts";
-import { computePolicyEtag, timingSafeEqual, type SecretCryptoError } from "./crypto.ts";
-import {
-  PolicyControlPlane,
-  type PolicyConflictError,
-  type PolicyStoreError,
-  type PolicyValidationError,
-  type PutSecretInput,
-} from "./service.ts";
-import { getOrStartOrgPolicy } from "./startingPolicy.ts";
+} from "@t3tools/contracts/plana-policy";
+import type { ClerkTokenVerifier } from "./clerkAuth.ts";
+import * as PolicyCrypto from "./crypto.ts";
+import * as PolicyControlPlane from "./service.ts";
 
-export interface OrgScopedTokens {
+interface OrgScopedTokens {
   readonly read?: Redacted.Redacted<string> | undefined;
   readonly admin?: Redacted.Redacted<string> | undefined;
 }
@@ -60,18 +52,17 @@ export interface PolicyHttpAuthConfig {
   readonly overlayReadPolicy?: ReadPolicyOverlay | undefined;
 }
 
-const encodePolicyJson = Schema.encodeEffect(Schema.fromJsonString(ManagedPolicyDocument));
-
 // Any origin, like the relay: every route needs a bearer token and none reads cookies. Desktop
 // strips its `Origin` on remote requests, so an origin allowlist would refuse it.
-const policyCorsMiddleware = HttpMiddleware.cors({
-  allowedMethods: ["GET", "PUT", "DELETE", "OPTIONS"],
-  allowedHeaders: ["authorization", "content-type", "if-match", "if-none-match", "x-actor"],
-  exposedHeaders: ["etag", "x-policy-version"],
-  maxAge: 86_400,
-});
-
-const layerCors = HttpRouter.middleware(policyCorsMiddleware, { global: true });
+const layerCors = HttpRouter.middleware(
+  HttpMiddleware.cors({
+    allowedMethods: ["GET", "PUT", "DELETE", "OPTIONS"],
+    allowedHeaders: ["authorization", "content-type", "if-match", "if-none-match", "x-actor"],
+    exposedHeaders: ["etag", "x-policy-version"],
+    maxAge: 86_400,
+  }),
+  { global: true },
+);
 
 const layerNotFoundRoute = HttpRouter.add(
   "*",
@@ -89,28 +80,27 @@ interface AuthPrincipal {
 const resolveAuthPrincipal = Effect.fn("PolicyHttp.resolveAuthPrincipal")(function* (
   token: string,
   auth: PolicyHttpAuthConfig,
+  crypto: PolicyCrypto.PolicyCrypto["Service"],
 ): Effect.fn.Return<AuthPrincipal | null> {
   if (!token) return null;
   if (
     auth.readToken !== undefined &&
-    (yield* timingSafeEqual(token, Redacted.value(auth.readToken)))
+    (yield* crypto.tokensEqual(token, Redacted.value(auth.readToken)))
   ) {
     return { level: "read", scopedOrgId: null, identity: "read-token" };
   }
-  if (auth.orgTokens !== undefined) {
-    for (const [orgId, scoped] of Object.entries(auth.orgTokens)) {
-      if (
-        scoped.admin !== undefined &&
-        (yield* timingSafeEqual(token, Redacted.value(scoped.admin)))
-      ) {
-        return { level: "admin", scopedOrgId: orgId, identity: `org-admin:${orgId}` };
-      }
-      if (
-        scoped.read !== undefined &&
-        (yield* timingSafeEqual(token, Redacted.value(scoped.read)))
-      ) {
-        return { level: "read", scopedOrgId: orgId, identity: `org-read:${orgId}` };
-      }
+  for (const [orgId, scoped] of Object.entries(auth.orgTokens ?? {})) {
+    if (
+      scoped.admin !== undefined &&
+      (yield* crypto.tokensEqual(token, Redacted.value(scoped.admin)))
+    ) {
+      return { level: "admin", scopedOrgId: orgId, identity: `org-admin:${orgId}` };
+    }
+    if (
+      scoped.read !== undefined &&
+      (yield* crypto.tokensEqual(token, Redacted.value(scoped.read)))
+    ) {
+      return { level: "read", scopedOrgId: orgId, identity: `org-read:${orgId}` };
     }
   }
   const claims = yield* auth
@@ -133,17 +123,22 @@ const sanitizeActorLabel = (identity: string, raw: string | undefined): string =
   return trimmed ? `${identity}(${trimmed})` : identity;
 };
 
-const makeOrgAccess = (auth: PolicyHttpAuthConfig, level: AuthPrincipal["level"]) => ({
+const makeOrgAccess = (
+  auth: PolicyHttpAuthConfig,
+  level: PolicyAccessLevel["Service"],
+  crypto: PolicyCrypto.PolicyCrypto["Service"],
+) => ({
   bearer: Effect.fn("PolicyHttp.orgAccess")(function* <A, E, R>(
     httpEffect: Effect.Effect<A, E, R>,
     { credential }: { readonly credential: Redacted.Redacted<string> },
   ) {
     const { params } = yield* HttpRouter.RouteContext;
     const orgId = params.orgId;
-    if (orgId === undefined || orgId.trim().length === 0) {
+    // `org_id` is varchar(128); a longer id would fail in Postgres as a 500.
+    if (orgId === undefined || orgId.trim().length === 0 || orgId.length > 128) {
       return yield* new PolicyBadRequest({ error: "Malformed orgId path segment" });
     }
-    const principal = yield* resolveAuthPrincipal(Redacted.value(credential).trim(), auth);
+    const principal = yield* resolveAuthPrincipal(Redacted.value(credential).trim(), auth, crypto);
     if (principal === null) return yield* new PolicyUnauthorized({ error: "Unauthorized" });
     if (
       principal.level === "none" ||
@@ -164,9 +159,14 @@ const makeOrgAccess = (auth: PolicyHttpAuthConfig, level: AuthPrincipal["level"]
 });
 
 const layerOrgAccess = (auth: PolicyHttpAuthConfig) =>
-  Layer.mergeAll(
-    Layer.succeed(PolicyReadAccess, makeOrgAccess(auth, "read")),
-    Layer.succeed(PolicyAdminAccess, makeOrgAccess(auth, "admin")),
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const crypto = yield* PolicyCrypto.PolicyCrypto;
+      return Layer.mergeAll(
+        Layer.succeed(PolicyReadAccess, makeOrgAccess(auth, "read", crypto)),
+        Layer.succeed(PolicyAdminAccess, makeOrgAccess(auth, "admin", crypto)),
+      );
+    }),
   );
 
 const INVALID_JSON = "Invalid JSON request body";
@@ -191,15 +191,22 @@ const layerRequestErrors = HttpApiMiddleware.layerSchemaErrorTransform(
 const opaqueEtag = (header: string | undefined) => header?.trim().replace(/^W\//, "");
 
 const toHttpError = (
-  error: PolicyValidationError | PolicyConflictError | SecretCryptoError | PolicyStoreError,
+  error:
+    | PolicyControlPlane.PolicyValidationError
+    | PolicyControlPlane.PolicyConflictError
+    | PolicyCrypto.SecretCryptoError
+    | PolicyControlPlane.PolicyStoreError,
 ) => {
   switch (error._tag) {
     case "PolicyValidationError":
-      return new PolicyBadRequest({ error: error.message });
+      return Effect.fail(new PolicyBadRequest({ error: error.message }));
     case "PolicyConflictError":
-      return new PolicyPreconditionFailed({ error: error.message });
+      return Effect.fail(new PolicyPreconditionFailed({ error: error.message }));
     default:
-      return new PolicyInternalError({ error: error.message });
+      // The 500 body says only what failed; the log keeps the cause.
+      return Effect.logError(error).pipe(
+        Effect.andThen(Effect.fail(new PolicyInternalError({ error: error.message }))),
+      );
   }
 };
 
@@ -212,14 +219,19 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
     PolicyHttpApi,
     "orgs",
     Effect.fnUntraced(function* (handlers) {
-      const service = yield* PolicyControlPlane;
+      const service = yield* PolicyControlPlane.PolicyControlPlane;
+      const crypto = yield* PolicyCrypto.PolicyCrypto;
       return handlers
         .handle(
           "getPolicy",
           Effect.fn("PolicyHttp.getPolicy")(function* ({ params, headers }) {
-            const stored = yield* getOrStartOrgPolicy(params.orgId, yield* PolicyActor).pipe(
-              Effect.provideService(PolicyControlPlane, service),
-              Effect.mapError(toHttpError),
+            const stored = yield* PolicyControlPlane.getOrStartOrgPolicy(
+              params.orgId,
+              yield* PolicyActor,
+            ).pipe(
+              // Already present at runtime; keeps it out of the per-request type.
+              Effect.provideService(PolicyControlPlane.PolicyControlPlane, service),
+              Effect.catch(toHttpError),
             );
             const accessLevel = yield* PolicyAccessLevel;
             const document =
@@ -227,17 +239,7 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
                 ? yield* overlayReadPolicy({ orgId: params.orgId, document: stored.document })
                 : stored.document;
             const etag =
-              document === stored.document
-                ? stored.etag
-                : yield* encodePolicyJson(document).pipe(
-                    Effect.flatMap(computePolicyEtag),
-                    Effect.mapError(
-                      () =>
-                        new PolicyInternalError({
-                          error: "Failed to encode effective organization policy.",
-                        }),
-                    ),
-                  );
+              document === stored.document ? stored.etag : yield* crypto.policyEtag(document);
             const versionHeaders = { etag, "x-policy-version": stored.version };
             if (opaqueEtag(headers["if-none-match"]) === etag) {
               return HttpApiSchema.withHeaders({ body: undefined, headers: versionHeaders });
@@ -251,10 +253,12 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
         .handle(
           "putPolicy",
           Effect.fn("PolicyHttp.putPolicy")(function* ({ params, headers, payload }) {
-            const ifMatch = opaqueEtag(headers["if-match"]);
-            const ifNoneMatch = headers["if-none-match"]?.trim();
             const expectedEtag =
-              ifMatch && ifMatch.length > 0 ? ifMatch : ifNoneMatch === "*" ? null : undefined;
+              headers["if-match"] !== undefined
+                ? (opaqueEtag(headers["if-match"]) ?? "")
+                : headers["if-none-match"]?.trim() === "*"
+                  ? null
+                  : undefined;
             const stored = yield* service
               .putOrgPolicy({
                 orgId: params.orgId,
@@ -262,7 +266,7 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
                 actor: yield* PolicyActor,
                 expectedEtag,
               })
-              .pipe(Effect.mapError(toHttpError));
+              .pipe(Effect.catch(toHttpError));
             return HttpApiSchema.withHeaders({
               body: stored,
               headers: { etag: stored.etag, "x-policy-version": stored.version },
@@ -274,31 +278,16 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
           Effect.fn("PolicyHttp.listSecrets")(function* ({ params }) {
             const secrets = yield* service
               .listSecrets(params.orgId)
-              .pipe(Effect.mapError(toHttpError));
+              .pipe(Effect.catch(toHttpError));
             return { secrets };
           }),
         )
         .handle(
           "putSecret",
           Effect.fn("PolicyHttp.putSecret")(function* ({ params, payload }) {
-            const actor = yield* PolicyActor;
-            const input: PutSecretInput =
-              payload.kind === "reference"
-                ? {
-                    orgId: params.orgId,
-                    name: payload.name,
-                    kind: "reference",
-                    providerRef: payload.providerRef,
-                    actor,
-                  }
-                : {
-                    orgId: params.orgId,
-                    name: payload.name,
-                    kind: "encrypted",
-                    value: Redacted.make(payload.value),
-                    actor,
-                  };
-            const secret = yield* service.putSecret(input).pipe(Effect.mapError(toHttpError));
+            const secret = yield* service
+              .putSecret({ ...payload, orgId: params.orgId, actor: yield* PolicyActor })
+              .pipe(Effect.catch(toHttpError));
             return { secret };
           }),
         )
@@ -314,36 +303,22 @@ const layerOrgsApi = (overlayReadPolicy?: ReadPolicyOverlay) =>
                 name: query.name,
                 actor: yield* PolicyActor,
               })
-              .pipe(Effect.mapError(toHttpError));
+              .pipe(Effect.catch(toHttpError));
             return { removed };
           }),
         )
         .handle(
           "listAuditLog",
           Effect.fn("PolicyHttp.listAuditLog")(function* ({ params, query }) {
-            const limit = Number(query.limit ?? 50);
+            const limit = query.limit?.trim() ? Number(query.limit) : Number.NaN;
             const entries = yield* service
-              .listAuditLog(params.orgId, Number.isFinite(limit) ? limit : 50)
-              .pipe(Effect.mapError(toHttpError));
+              .listAuditLog(params.orgId, Number.isFinite(limit) ? limit : undefined)
+              .pipe(Effect.catch(toHttpError));
             return { entries };
           }),
         );
     }),
   );
-
-const layerHttpPlatformNotSupported = Layer.succeed(HttpPlatform.HttpPlatform, {
-  platform: "web",
-  compression: {
-    algorithms: new Set<HttpPlatform.CompressionAlgorithm>(),
-    compressResponse: (response) => Effect.succeed(response),
-  },
-  fileResponse: Effect.fn("HttpPlatform.fileResponse")(function () {
-    return Effect.die("Policy API does not serve filesystem responses");
-  }),
-  fileWebResponse: Effect.fn("HttpPlatform.fileWebResponse")(function () {
-    return Effect.die("Policy API does not serve file responses");
-  }),
-});
 
 /** The policy service's routes, CORS, and fallback 404, ready for `HttpRouter.toHttpEffect`. */
 export const layer = (auth: PolicyHttpAuthConfig) =>
@@ -355,7 +330,7 @@ export const layer = (auth: PolicyHttpAuthConfig) =>
           Layer.provide([layerOrgAccess(auth), layerRequestErrors]),
         ),
       ]),
-      Layer.provide([Etag.layerWeak, layerHttpPlatformNotSupported, layerCors]),
+      Layer.provide([Http.Platform, layerCors]),
     ),
     layerNotFoundRoute,
   );

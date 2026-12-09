@@ -9,7 +9,8 @@ import * as HttpServer from "effect/http/HttpServer";
 
 import { makeClerkTokenVerifier } from "./clerkAuth.ts";
 import * as PolicyHttp from "./http.ts";
-import { PolicyKek, layerMemory } from "./service.ts";
+import * as PolicyCrypto from "./crypto.ts";
+import { layerMemory } from "./service.ts";
 
 const AUDIENCE = "t3-code-relay";
 
@@ -118,11 +119,8 @@ it.live("lets a Clerk organization admin manage only their own organization", ()
   Effect.gen(function* () {
     const clerk = yield* makeClerkInstance;
     const serviceLayer = layerMemory.pipe(
-      Layer.provide(
-        Layer.succeed(PolicyKek, {
-          kek: Redacted.make("test-master-kek-32-bytes-minimum-entropy"),
-          keyVersion: 1,
-        }),
+      Layer.provideMerge(
+        PolicyCrypto.layer(Redacted.make("test-master-kek-32-bytes-minimum-entropy")),
       ),
     );
     const { handler } = yield* Effect.acquireRelease(

@@ -1,4 +1,5 @@
 import { makeEnvironmentHttpApiClient } from "@t3tools/client-runtime/rpc";
+import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -10,6 +11,8 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+
+import * as EnvironmentConnector from "./EnvironmentConnector.ts";
 
 /**
  * Where an account's sandbox stands for a caller. `ready`: its server answers on the endpoint the
@@ -39,6 +42,39 @@ export class SandboxWake extends Context.Service<
     ) => Effect.Effect<SandboxReadiness>;
   }
 >()("t3code-relay/environments/SandboxWake") {}
+
+/**
+ * Leaves the credential mint room inside the relay's 9 s request deadline. The wake goes on after
+ * a connect stops waiting, and the client's next connect joins it.
+ */
+const CONNECT_WAKE_WAIT = Duration.seconds(6);
+
+/**
+ * Holds a connect to the account's own sandbox until it wakes, failing with the connector's own
+ * errors so clients read a timeout as "still waking". Other environments never sleep.
+ */
+export const beforeConnect = Effect.fn("relay.sandbox_wake.before_connect")(function* (
+  wake: SandboxWake["Service"],
+  target: SandboxWakeTarget,
+) {
+  if (target.environmentId !== sandboxEnvironmentIdForUser(target.userId)) return;
+  const readiness = yield* wake.awaitReady(target, CONNECT_WAKE_WAIT);
+  yield* Effect.annotateCurrentSpan({ "relay.sandbox_wake.status": readiness.status });
+  if (readiness.status === "failed" && readiness.reason === "wake_failed") {
+    return yield* new EnvironmentConnector.EnvironmentMintRequestFailed({
+      environmentId: target.environmentId,
+      operation: "connect",
+      cause: readiness,
+      endpointFailure: "tunnel_down",
+    });
+  }
+  if (readiness.status !== "ready") {
+    return yield* new EnvironmentConnector.EnvironmentMintRequestTimedOut({
+      environmentId: target.environmentId,
+      timeoutMs: Duration.toMillis(CONNECT_WAKE_WAIT),
+    });
+  }
+});
 
 /** A relay without a sandbox wake Worker has nothing to wake. */
 export const layerNoop = Layer.succeed(
@@ -123,6 +159,8 @@ export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
     const restarted = yield* Effect.result(operations.restart(target.userId));
     if (Result.isFailure(restarted)) {
       yield* Effect.logWarning("Sandbox restart failed", { cause: restarted.failure.cause });
+      // The restart never ran, so the next wake may try it again.
+      yield* operations.restartPending.set(false);
       return failed("wake_failed");
     }
     return (yield* untilServerAnswers(target)) ? yield* answered : failed("timed_out");
@@ -135,28 +173,38 @@ export const makeSandboxWaker = <R>(operations: SandboxWakeOperations<R>) => {
     const release = Effect.sync(() => {
       if (inflight === started) inflight = undefined;
     });
-    yield* operations.background(
-      wake(target).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logError("Sandbox wake crashed", { cause }).pipe(Effect.as(failed("wake_failed"))),
+    yield* Effect.suspend(() =>
+      operations.background(
+        wake(target).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logError("Sandbox wake crashed", { cause }).pipe(
+              Effect.as(failed("wake_failed")),
+            ),
+          ),
+          Effect.tap((readiness) =>
+            readiness.status === "ready"
+              ? Clock.currentTimeMillis.pipe(
+                  Effect.map((now) => {
+                    readyUntilMillis = now + Duration.toMillis(READY_KEPT);
+                  }),
+                )
+              : Effect.void,
+          ),
+          Effect.tap(() => release),
+          Effect.flatMap((readiness) => Deferred.succeed(started, readiness)),
+          Effect.ensuring(release),
+          Effect.asVoid,
         ),
-        Effect.tap((readiness) =>
-          readiness.status === "ready"
-            ? Clock.currentTimeMillis.pipe(
-                Effect.map((now) => {
-                  readyUntilMillis = now + Duration.toMillis(READY_KEPT);
-                }),
-              )
-            : Effect.void,
-        ),
-        Effect.tap(() => release),
-        Effect.flatMap((readiness) => Deferred.succeed(started, readiness)),
-        Effect.ensuring(release),
-        Effect.asVoid,
+      ),
+    ).pipe(
+      Effect.onExit((exit) =>
+        exit._tag === "Failure"
+          ? release.pipe(Effect.andThen(Deferred.succeed(started, failed("wake_failed"))))
+          : Effect.void,
       ),
     );
     return started;
-  });
+  }, Effect.uninterruptible);
 
   const awaitReady = Effect.fnUntraced(function* (
     target: SandboxWakeTarget,

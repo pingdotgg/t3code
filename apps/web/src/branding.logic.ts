@@ -13,20 +13,6 @@ export function formatAppDisplayName(input: {
   return `${input.baseName} (${input.stageLabel})`;
 }
 
-export const BUILT_IN_FAVICON_HREF = "/favicon.ico";
-
-/** A policy's `ui.appName` and `ui.logoUrl` replace the built-in name and favicon while it applies. */
-export function resolvePolicyBranding(
-  ui: ManagedPolicyUi | undefined,
-  builtInDisplayName: string,
-): { readonly displayName: string; readonly logoUrl: string | null; readonly faviconHref: string } {
-  return {
-    displayName: ui?.appName ?? builtInDisplayName,
-    logoUrl: ui?.logoUrl ?? null,
-    faviconHref: ui?.logoUrl ?? BUILT_IN_FAVICON_HREF,
-  };
-}
-
 /**
  * Picks the sidebar logo for light vs dark surfaces (dark mode or stage artwork backdrop).
  * Uses `ui.darkLogoUrl` when supplied; otherwise inverts `ui.logoUrl` on dark surfaces only when

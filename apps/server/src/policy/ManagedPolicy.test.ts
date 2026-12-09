@@ -489,11 +489,10 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
         const policy = yield* ManagedPolicy.ManagedPolicy;
         assert.deepEqual(policy.summary?.ui, { shell: "plana", hidden: ["git"] });
 
-        const changeQueue = yield* policy.changes.pipe(Stream.toQueue({ capacity: 16 }));
+        const changeQueue = yield* (yield* policy.subscribeChanges).pipe(
+          Stream.toQueue({ capacity: 16 }),
+        );
         yield* policy.watch;
-        // Let the forked PubSub subscription and watcher fiber settle before triggering.
-        yield* Effect.yieldNow;
-        yield* Effect.yieldNow;
 
         yield* Ref.set(stateRef, {
           document: {

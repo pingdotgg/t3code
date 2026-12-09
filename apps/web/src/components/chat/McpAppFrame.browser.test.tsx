@@ -200,10 +200,10 @@ describe("McpAppFrame", () => {
 });
 
 describe("McpAppFrameView as a page", () => {
-  it("fills its container, answers through its handlers and refuses tools in the background", async () => {
+  it("answers through its handlers and refuses tools in the background", async () => {
     setup(injectMcpAppDocumentBootstrap(`<script>${HOST_REQUESTS}</script>`, DOCUMENT_PROOF));
     const updateModelContext = vi.fn(async () => {});
-    await using screen = await render(
+    await using _screen = await render(
       <McpAppFrameView
         environmentId={EnvironmentId.make("environment")}
         target={{ pageTool: "items.show_items" }}
@@ -215,18 +215,15 @@ describe("McpAppFrameView as a page", () => {
         }}
         toolCall={{ arguments: {}, result: { content: [] } }}
         active={false}
-        handlers={{ sendMessage: undefined, updateModelContext, openLink: async () => {} }}
+        handlers={{ sendMessage: undefined, updateModelContext }}
       />,
     );
-    const frame = screen.getByTitle("executor app").element() as HTMLIFrameElement;
     await vi.waitFor(() => {
       expect(updateModelContext).toHaveBeenCalledWith({
         content: [{ type: "text", text: "note" }],
       });
       expect(commands.labels).toEqual(["environment-command:mcp-apps:read-resource"]);
     });
-    // The app's own size report does not shrink a page.
-    expect(frame.parentElement!.parentElement!.style.height).toBe("");
   });
 
   it("hands its running app a new row's call without reloading", async () => {
@@ -262,7 +259,7 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
           }}
           toolCall={{ arguments: { id }, result: { content: [] } }}
           active
-          handlers={{ sendMessage: undefined, updateModelContext, openLink: async () => {} }}
+          handlers={{ sendMessage: undefined, updateModelContext }}
         />
       </StrictMode>
     );

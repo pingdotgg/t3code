@@ -41,7 +41,6 @@ export const STARTING_ORG_POLICY = {
     },
   },
   ui: {
-    shell: "plana",
     appName: "Plana",
     logoUrl: "https://planasolutions.ai/favicon.svg",
     monochromeLogo: true,

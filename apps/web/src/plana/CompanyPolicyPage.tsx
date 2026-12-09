@@ -1,5 +1,5 @@
+import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import {
-  PROVIDER_DISPLAY_NAMES,
   ProviderDriverKind,
   UiSurface,
   type ManagedPolicyDocument,
@@ -104,7 +104,7 @@ const withProviderInstance = (
   });
 };
 
-/** Policy parts with no upstream Settings row: shell, look, limits, provider pins, secrets, history. */
+/** Policy parts with no upstream Settings row: look, limits, provider pins, secrets, history. */
 export function CompanyPolicyPage(): ReactNode {
   const { session, update } = useCompanyPolicy();
   if (session === null) {
@@ -202,28 +202,6 @@ function LookSection(props: { document: ManagedPolicyDocument; update: Update })
   };
   return (
     <SettingsSection title={gt`Look`}>
-      <SettingsRow
-        title={gt`Shell`}
-        description={gt`Plana marks a policy written for Plana. It hides and presets nothing by itself.`}
-        control={
-          <Select
-            value={ui.shell ?? "default"}
-            onValueChange={(shell) => {
-              if (shell === "plana" || shell === "default") {
-                update((doc) => withUi(doc, { shell }));
-              }
-            }}
-          >
-            <SelectTrigger size="sm" aria-label={gt`Shell`}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectPopup>
-              <SelectItem value="plana">{gt`Plana`}</SelectItem>
-              <SelectItem value="default">T3 Code</SelectItem>
-            </SelectPopup>
-          </Select>
-        }
-      />
       <SettingsRow
         title={gt`App name`}
         description={gt`Replaces T3 Code in the window title and at the top of the sidebar.`}
@@ -381,7 +359,8 @@ function HiddenSurfacesSection(props: { document: ManagedPolicyDocument; update:
               onCheckedChange={(checked) =>
                 props.update((doc) => {
                   const rest = (doc.ui?.hidden ?? []).filter((item) => item !== surface);
-                  return withUi(doc, { hidden: checked ? [...rest, surface] : rest });
+                  const next = checked ? [...rest, surface] : rest;
+                  return withUi(doc, { hidden: next.length === 0 ? undefined : next });
                 })
               }
             />
@@ -463,17 +442,15 @@ function LimitsSection(props: { document: ManagedPolicyDocument; update: Update 
   );
 }
 
-const PROVIDER_DRIVERS = Object.keys(PROVIDER_DISPLAY_NAMES).map((driver) =>
-  ProviderDriverKind.make(driver),
-);
-
 function ProviderPinsSection(props: { document: ManagedPolicyDocument; update: Update }) {
   const gt = useGT();
   const instances: Readonly<Record<string, ManagedProviderInstance>> =
     props.document.limits?.providers?.instances ?? {};
   const setInstance = (driver: string, instance: ManagedProviderInstance | undefined) =>
     props.update((doc) => withProviderInstance(doc, driver, instance));
-  const unpinned = PROVIDER_DRIVERS.filter((driver) => instances[driver] === undefined);
+  const unpinned = providerClients.definitions.filter(
+    (definition) => instances[definition.driverKind] === undefined,
+  );
   return (
     <SettingsSection
       title={gt`Provider pins`}
@@ -491,9 +468,9 @@ function ProviderPinsSection(props: { document: ManagedPolicyDocument; update: U
               <T>Pin a provider</T>
             </SelectTrigger>
             <SelectPopup>
-              {unpinned.map((driver) => (
-                <SelectItem key={driver} value={driver}>
-                  {PROVIDER_DISPLAY_NAMES[driver] ?? driver}
+              {unpinned.map((definition) => (
+                <SelectItem key={definition.driverKind} value={definition.driverKind}>
+                  {definition.label}
                 </SelectItem>
               ))}
             </SelectPopup>
@@ -525,9 +502,10 @@ function ProviderPinRow(props: {
 }) {
   const gt = useGT();
   const { driver, instance, onChange } = props;
-  const name = PROVIDER_DISPLAY_NAMES[ProviderDriverKind.make(driver)] ?? driver;
+  const client = providerClients.get(ProviderDriverKind.make(driver));
+  const name = client?.label ?? driver;
   const environment = instance.environment ?? [];
-  const setEnvironment = (next: ReadonlyArray<{ name: string; value: string }>) => {
+  const setEnvironment = (next: NonNullable<ManagedProviderInstance["environment"]>) => {
     const { environment: _old, ...rest } = instance;
     onChange(next.length === 0 ? rest : { ...rest, environment: next });
   };
@@ -607,17 +585,20 @@ function ProviderPinRow(props: {
             <T>Add variable</T>
           </Button>
         </div>
-        <Textarea
-          size="sm"
-          aria-label={gt`Launch arguments for ${{ provider: name }}`}
-          placeholder={gt`Launch arguments`}
-          value={instance.launchArgs ?? ""}
-          onChange={(event) => {
-            const { launchArgs: _old, ...rest } = instance;
-            const launchArgs = event.target.value;
-            onChange(launchArgs.trim() === "" ? rest : { ...rest, launchArgs });
-          }}
-        />
+        {/* Servers refuse a policy that pins a field the driver's settings lack. */}
+        {client !== undefined && "launchArgs" in client.settingsSchema.fields ? (
+          <Textarea
+            size="sm"
+            aria-label={gt`Launch arguments for ${{ provider: name }}`}
+            placeholder={gt`Launch arguments`}
+            value={instance.launchArgs ?? ""}
+            onChange={(event) => {
+              const { launchArgs: _old, ...rest } = instance;
+              const launchArgs = event.target.value;
+              onChange(launchArgs.trim() === "" ? rest : { ...rest, launchArgs });
+            }}
+          />
+        ) : null}
       </div>
     </SettingsRow>
   );
@@ -725,7 +706,17 @@ function SecretsSection(props: { secrets: ReadonlyArray<RemoteSecretMeta> }) {
           </>
         )}
         <div className="flex justify-end sm:col-span-2">
-          <Button size="sm" disabled={busy || name.trim() === ""} onClick={() => void submit()}>
+          <Button
+            size="sm"
+            disabled={
+              busy ||
+              name.trim() === "" ||
+              (kind === "encrypted"
+                ? value.length === 0
+                : provider.trim() === "" || reference.trim() === "")
+            }
+            onClick={() => void submit()}
+          >
             <T>Save secret</T>
           </Button>
         </div>

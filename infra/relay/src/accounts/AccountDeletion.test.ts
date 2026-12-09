@@ -78,7 +78,7 @@ describe("Clerk webhook", () => {
         ),
       ).toBe(401);
       expect(yield* respond(clerkRequest({ type: "user.created", data: { id: "user_2" } }))).toBe(
-        204,
+        200,
       );
       expect(requested).toEqual([]);
       expect(yield* respond(clerkRequest(userDeleted))).toBe(200);
@@ -111,6 +111,7 @@ describe("Clerk webhook", () => {
               ),
           }),
           Mac.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto)),
+          SandboxEnsureQueue.layerNoop,
         ),
       ),
     );
@@ -122,7 +123,7 @@ describe("Clerk webhook on a relay that runs sandboxes", () => {
     const queued: Array<unknown> = [];
     const ensured: Array<unknown> = [];
     const outcomes: Array<string> = [];
-    const state = { linked: false, ensureFails: false };
+    const state = { linked: false, ensureFails: false, deleted: false };
     const message = (body: unknown): Cloudflare.Queues.Message<unknown> => ({
       id: `msg_${outcomes.length}`,
       body,
@@ -163,11 +164,32 @@ describe("Clerk webhook on a relay that runs sandboxes", () => {
       yield* consume(queued[0]);
       expect(ensured).toHaveLength(2);
       expect(outcomes).toEqual(["ack", "retry", "ack"]);
+
+      // A job that outlives its account's deletion creates nothing.
+      state.linked = false;
+      state.deleted = true;
+      yield* consume(queued[0]);
+      expect(ensured).toHaveLength(2);
+      expect(outcomes).toEqual(["ack", "retry", "ack", "ack"]);
+
+      // A body that never decodes is dropped, not retried.
+      yield* consume({ userId: "" });
+      expect(ensured).toHaveLength(2);
+      expect(outcomes).toEqual(["ack", "retry", "ack", "ack", "ack"]);
     }).pipe(
       Effect.provideService(RelayConfiguration.RelayConfiguration, config),
       Effect.provide(
         Layer.mergeAll(
           Layer.mock(AccountDeletion.AccountDeletion, {}),
+          Layer.succeed(RelayDb.RelayDb, {
+            select: () => ({
+              from: () => ({
+                where: () => ({
+                  limit: () => Effect.sync(() => (state.deleted ? [{ userId: "user_new" }] : [])),
+                }),
+              }),
+            }),
+          } as unknown as RelayDb.RelayDb["Service"]),
           Layer.succeed(SandboxEnsureQueue.SandboxEnsureQueue, {
             send: (job) => Effect.sync(() => void queued.push(job)),
           }),
@@ -185,7 +207,7 @@ describe("Clerk webhook on a relay that runs sandboxes", () => {
             issueLinkChallenge: ({ userId, environmentId }) =>
               Effect.succeed(`grant:${userId}:${environmentId}`),
           }),
-          Layer.mock(EnvironmentWakeClient.SandboxEnsureClient, {
+          Layer.mock(EnvironmentWakeClient.EnvironmentWakeClient, {
             ensureSandbox: (request) =>
               Effect.suspend(() => {
                 ensured.push(request);
@@ -236,9 +258,13 @@ const layerAccountDeletionTest = (fakeDb: RelayDb.RelayDb["Service"], calls: Arr
           getForUser: () => Effect.succeed(null),
         }),
         Layer.mock(EnvironmentCredentials.EnvironmentCredentials, {}),
-        Layer.mock(EnvironmentWakeClient.SandboxEnsureClient, {
+        Layer.mock(EnvironmentWakeClient.EnvironmentWakeClient, {
           deleteSandbox: ({ userId }) =>
-            Effect.sync(() => void calls.push(`delete-sandbox ${userId}`)),
+            userId === "user_pending" || userId === "user_stuck"
+              ? Effect.fail(
+                  new EnvironmentWakeClient.SandboxEnsureError({ reason: "delete_pending" }),
+                )
+              : Effect.sync(() => void calls.push(`delete-sandbox ${userId}`)),
         }),
         Layer.mock(HookInbox.HookInbox, {
           clear: ({ endpointKey }) => Effect.sync(() => void calls.push(`clear ${endpointKey}`)),
@@ -356,6 +382,8 @@ describe("AccountDeletion", () => {
       { userId: "user_settled", requestedAt: "2026-11-24T11:00:00.000Z", attempts: 0 },
       { userId: "user_fresh", requestedAt: "2026-11-24T11:59:00.000Z", attempts: 0 },
       { userId: "user_broken", requestedAt: "2026-11-24T11:00:00.000Z", attempts: 2 },
+      { userId: "user_pending", requestedAt: "2026-11-24T11:59:00.000Z", attempts: 0 },
+      { userId: "user_stuck", requestedAt: "2026-11-24T11:00:00.000Z", attempts: 0 },
     ];
     // processPending selects the pending deletions, then the notices to send.
     const selected = [pending, []];
@@ -395,11 +423,12 @@ describe("AccountDeletion", () => {
     return Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse("2026-11-24T12:00:00.000Z"));
       const accounts = yield* AccountDeletion.AccountDeletion;
-      expect(yield* accounts.processPending).toEqual({ completed: 1, failed: 1 });
+      expect(yield* accounts.processPending).toEqual({ completed: 1, failed: 2 });
       expect(calls).toContain("delete relay_mobile_devices user_fresh");
       expect(calls.filter((call) => call.includes("relay_account_deletions"))).toEqual([
         "complete relay_account_deletions user_settled",
         "retry relay_account_deletions user_broken",
+        "retry relay_account_deletions user_stuck",
       ]);
     }).pipe(Effect.provide(layerAccountDeletionTest(fakeDb, calls)));
   });

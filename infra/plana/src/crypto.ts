@@ -1,115 +1,81 @@
+import { ManagedPolicyDocument } from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Aead from "effect/crypto/Aead";
+import * as Digest from "effect/crypto/Digest";
+import * as Mac from "effect/crypto/Mac";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Base64 from "effect/encoding/Base64";
+import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 export class SecretCryptoError extends Schema.TaggedError<SecretCryptoError>()(
   "SecretCryptoError",
-  {
-    operation: Schema.Literals(["derive-key", "encrypt", "hash"]),
-    message: Schema.String,
-    cause: Schema.optional(Schema.Defect()),
-  },
-) {}
-
-const encoder = new TextEncoder();
-
-const toBase64 = (bytes: Uint8Array): string => {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary);
-};
-
-const toHex = (bytes: Uint8Array): string =>
-  Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-
-const deriveAesKey = (kek: Redacted.Redacted<string>) =>
-  Effect.tryPromise({
-    try: async () => {
-      const hash = await crypto.subtle.digest("SHA-256", encoder.encode(Redacted.value(kek)));
-      return crypto.subtle.importKey("raw", hash, { name: "AES-GCM" }, false, [
-        "encrypt",
-        "decrypt",
-      ]);
-    },
-    catch: (cause) =>
-      new SecretCryptoError({
-        operation: "derive-key",
-        message: "Failed to derive AES-GCM encryption key.",
-        cause,
-      }),
-  });
-
-export interface EncryptedSecretPayload {
-  readonly ciphertext: string;
-  readonly iv: string;
+  { cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "Failed to encrypt secret payload.";
+  }
 }
 
-/** Encrypt a plaintext secret with AES-256-GCM bound to its `(orgId, name)` AAD. */
-export const encryptSecret = Effect.fn("PlanaCrypto.encryptSecret")(function* (input: {
-  readonly kek: Redacted.Redacted<string>;
-  readonly plaintext: Redacted.Redacted<string>;
-  readonly aad: string;
-}) {
-  const key = yield* deriveAesKey(input.kek);
-  return yield* Effect.tryPromise({
-    try: async (): Promise<EncryptedSecretPayload> => {
-      const iv = crypto.getRandomValues(new Uint8Array(12));
-      const encrypted = await crypto.subtle.encrypt(
-        { name: "AES-GCM", iv, additionalData: encoder.encode(input.aad) },
-        key,
-        encoder.encode(Redacted.value(input.plaintext)),
-      );
-      return {
-        ciphertext: toBase64(new Uint8Array(encrypted)),
-        iv: toBase64(iv),
-      };
-    },
-    catch: (cause) =>
-      new SecretCryptoError({
-        operation: "encrypt",
-        message: "Failed to encrypt secret payload.",
-        cause,
-      }),
+export class PolicyCrypto extends Context.Service<
+  PolicyCrypto,
+  {
+    /** AES-256-GCM under SHA-256 of the control-plane key, bound to `aad`; base64 `ciphertext‖tag` and IV. */
+    readonly encryptSecret: (input: {
+      readonly plaintext: Redacted.Redacted<string>;
+      readonly aad: string;
+    }) => Effect.Effect<{ readonly ciphertext: string; readonly iv: string }, SecretCryptoError>;
+    /** A strong ETag over the policy's canonical JSON. */
+    readonly policyEtag: (document: ManagedPolicyDocument) => Effect.Effect<string>;
+    /** Compares SHA-256 digests, so the comparison reveals neither length nor prefix. */
+    readonly tokensEqual: (left: string, right: string) => Effect.Effect<boolean>;
+  }
+>()("t3code-plana-policy/crypto/PolicyCrypto") {}
+
+const encoder = new TextEncoder();
+const encodePolicyJson = Schema.encodeEffect(Schema.fromJsonString(ManagedPolicyDocument));
+
+const make = Effect.fn("PolicyCrypto.make")(function* (kek: Redacted.Redacted<string>) {
+  const digest = yield* Digest.Digest;
+  const aead = yield* Aead.Aead;
+  const random = yield* SecureRandom.SecureRandom;
+  const sha256 = (text: string) => digest.digest(Digest.sha256, encoder.encode(text));
+  const secretKey = yield* Aead.key(Aead.aes256Gcm, yield* sha256(Redacted.value(kek))).pipe(
+    Effect.orDie,
+  );
+
+  return PolicyCrypto.of({
+    encryptSecret: Effect.fn("PolicyCrypto.encryptSecret")(
+      function* ({ plaintext, aad }) {
+        const iv = yield* random.randomBytes(Aead.aes256Gcm.nonceLength);
+        const ciphertext = yield* aead.encrypt(
+          secretKey,
+          encoder.encode(Redacted.value(plaintext)),
+          {
+            nonce: iv,
+            aad: encoder.encode(aad),
+          },
+        );
+        return { ciphertext: Base64.encode(ciphertext), iv: Base64.encode(iv) };
+      },
+      Effect.mapError((cause) => new SecretCryptoError({ cause })),
+    ),
+    policyEtag: Effect.fn("PolicyCrypto.policyEtag")(function* (document) {
+      // Every stored or overlaid document has passed the schema, so it encodes.
+      const json = yield* encodePolicyJson(document).pipe(Effect.orDie);
+      const hex = yield* digest.digestHex(Digest.sha256, encoder.encode(json));
+      return `"${hex.slice(0, 24)}"`;
+    }),
+    tokensEqual: Effect.fn("PolicyCrypto.tokensEqual")(function* (left, right) {
+      return Mac.timingSafeEqual(yield* sha256(left), yield* sha256(right));
+    }),
   });
 });
 
-/** Compute a strong ETag over the canonical serialized policy JSON. */
-export const computePolicyEtag = Effect.fn("PlanaCrypto.computePolicyEtag")(function* (
-  payloadJson: string,
-) {
-  return yield* Effect.tryPromise({
-    try: async () => {
-      const digest = await crypto.subtle.digest("SHA-256", encoder.encode(payloadJson));
-      return `"${toHex(new Uint8Array(digest)).slice(0, 24)}"`;
-    },
-    catch: (cause) =>
-      new SecretCryptoError({
-        operation: "hash",
-        message: "Failed to compute policy ETag.",
-        cause,
-      }),
-  });
-});
-
-/** Constant-time string equality via SHA-256 digests so neither length nor prefix leaks. */
-export const timingSafeEqual = Effect.fn("PlanaCrypto.timingSafeEqual")(function* (
-  left: string,
-  right: string,
-) {
-  return yield* Effect.tryPromise({
-    try: async () => {
-      const [leftHash, rightHash] = await Promise.all([
-        crypto.subtle.digest("SHA-256", encoder.encode(left)),
-        crypto.subtle.digest("SHA-256", encoder.encode(right)),
-      ]);
-      const a = new Uint8Array(leftHash);
-      const b = new Uint8Array(rightHash);
-      let diff = 0;
-      for (let i = 0; i < a.length; i += 1) {
-        diff |= a[i]! ^ b[i]!;
-      }
-      return diff === 0;
-    },
-    catch: () => false,
-  }).pipe(Effect.orElseSucceed(() => false));
-});
+export const layer = (kek: Redacted.Redacted<string>) =>
+  Layer.effect(PolicyCrypto, make(kek)).pipe(
+    Layer.provide(Layer.mergeAll(Digest.layerWebCrypto, Aead.layerWebCrypto)),
+    Layer.provideMerge(SecureRandom.layerWebCrypto),
+  );

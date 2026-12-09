@@ -3,7 +3,7 @@ import { STARTING_ORG_POLICY } from "@t3tools/shared/planaStartingPolicy";
 import * as Schema from "effect/Schema";
 
 import planaThemeFile from "../../../../infra/plana/sandbox-image/themes/plana.json?raw";
-import { resolvePolicyApiUrl } from "./companyPolicy.logic";
+import { resolvePolicyApiUrl } from "./policyApiUrl";
 
 const { organization, settings, clientSettings, ui } = STARTING_ORG_POLICY;
 const defaultTheme = settings.defaultTheme.value;

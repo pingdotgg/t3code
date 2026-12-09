@@ -3295,10 +3295,20 @@ it.layer(
         baseUrl: "https://api.anthropic.com",
         type: "customEndpoint",
         label: "Custom API endpoint",
+        lockedEnvironment: undefined,
+        tokenSource: "ANTHROPIC_AUTH_TOKEN",
+      },
+      {
+        settings: { env: { ANTHROPIC_BASE_URL: "https://api.anthropic.com" } },
+        baseUrl: "https://locked-gateway.example",
+        type: "customEndpoint",
+        label: "Custom API endpoint",
+        lockedEnvironment: { ANTHROPIC_BASE_URL: "https://locked-gateway.example" },
+        tokenSource: "none",
       },
     ])(
       "uses the settings endpoint before the process endpoint: $type / $baseUrl",
-      ({ settings, baseUrl, type, label }) =>
+      ({ settings, baseUrl, type, label, lockedEnvironment, tokenSource }) =>
         Effect.gen(function* () {
           const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
@@ -3318,16 +3328,23 @@ it.layer(
           const status = yield* checkClaudeProviderStatus(
             { ...defaultClaudeSettings, homePath: configDir },
             claudeCapabilities({
-              tokenSource: "ANTHROPIC_AUTH_TOKEN",
+              tokenSource,
               apiKeySource: "none",
               apiProvider: "firstParty",
             }),
             { ANTHROPIC_BASE_URL: baseUrl },
-            stateDir,
+            lockedEnvironment ? undefined : stateDir,
+            undefined,
+            undefined,
+            undefined,
+            lockedEnvironment,
           );
           assert.strictEqual(status.status, "ready");
           assert.strictEqual(status.auth.type, type);
           assert.strictEqual(status.auth.label, label);
+          if (lockedEnvironment) {
+            assert.strictEqual(status.auth.endpoint, lockedEnvironment.ANTHROPIC_BASE_URL);
+          }
         }).pipe(
           Effect.provide(
             layerMockSpawner((args) => {

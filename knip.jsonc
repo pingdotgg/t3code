@@ -180,6 +180,7 @@
         "src/persistence/schema.ts!",
         "src/worker.ts!",
         "src/sandboxWake.ts!",
+        "src/sandboxBackup.ts!",
       ],
     },
     "infra/relay": {

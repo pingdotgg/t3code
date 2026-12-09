@@ -21,12 +21,12 @@ import {
 } from "../components/ui/sidebar";
 import { Switch } from "../components/ui/switch";
 import { useManagedPolicy } from "../state/managedPolicy";
-import { mcpAppEnvironment } from "../state/mcpApps";
 import { useEnvironmentQuery } from "../state/query";
 import { globalEnvironmentIdAtom, serverEnvironment } from "../state/server";
 import { useEnvironmentScope } from "../state/session";
 import { useAtomCommand } from "../state/use-atom-command";
 import { formatAppHeading, formatAppPageTitle } from "./pageLabels";
+import { mcpAppPages } from "./state";
 
 const NO_HIDDEN_APPS: ReadonlyArray<string> = [];
 
@@ -76,7 +76,7 @@ function AppPagesGroup(props: {
   const gt = useGT();
   const matchRoute = useMatchRoute();
   const openRow = useSearch({ strict: false }).row ?? null;
-  const query = useEnvironmentQuery(mcpAppEnvironment.pages({ environmentId, input: {} }));
+  const query = useEnvironmentQuery(mcpAppPages.pages({ environmentId, input: {} }));
   const state = query.data;
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const hidden = settings?.mcpAppPages.hidden ?? NO_HIDDEN_APPS;
@@ -88,7 +88,7 @@ function AppPagesGroup(props: {
   if (state === null ? !configured : state._tag === "off") return null;
 
   const apps = state?._tag === "ready" ? state.apps : [];
-  const isShown = (app: (typeof apps)[number]) => !app.hidden && !hidden.includes(app.id);
+  const isShown = (app: (typeof apps)[number]) => !hidden.includes(app.id);
   const shownApps = apps.filter(isShown);
   const shownEntryCount = shownApps.reduce(
     (count, app) => count + app.pages.filter((page) => page.sidebar).length + app.rows.length,

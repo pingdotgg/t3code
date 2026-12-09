@@ -144,13 +144,10 @@ export const makeFakeExecutor = (options: FakeExecutorOptions) => {
         };
       }
       case "resources/read": {
-        const app = apps.find((candidate) =>
-          Object.keys(candidate.pages).some((uri) => pageUri(candidate.slug, uri) === params.uri),
-        );
-        const own = Object.keys(app?.pages ?? {}).find(
-          (uri) => pageUri(app!.slug, uri) === params.uri,
-        );
-        if (app === undefined || own === undefined) {
+        const html = apps
+          .flatMap((app) => Object.entries(app.pages).map(([uri, page]) => ({ app, uri, page })))
+          .find(({ app, uri }) => pageUri(app.slug, uri) === params.uri)?.page;
+        if (html === undefined) {
           return { error: { code: -32603, message: `Resource '${String(params.uri)}' not found` } };
         }
         return {
@@ -159,7 +156,7 @@ export const makeFakeExecutor = (options: FakeExecutorOptions) => {
               {
                 uri: params.uri,
                 mimeType: MCP_APP_MIME_TYPE,
-                text: app.pages[own],
+                text: html,
                 _meta: {
                   ui: { prefersBorder: true, csp: { connectDomains: [], resourceDomains: [] } },
                 },

@@ -86,7 +86,7 @@ export const unlinkManagedRelayT3ChatCommand = createRuntimeCommand(managedRelay
     unlinkManagedRelayT3Chat(registry, input),
 });
 
-/** Creates or wakes the signed-in account's cloud workspace; polled while it awaits approval. */
+/** Creates or wakes the signed-in account's cloud workspace; polled while it starts. */
 export const ensureManagedRelaySandboxCommand = createRuntimeCommand(managedRelayAtomRuntime, {
   label: "web:managed-relay:ensure-sandbox",
   // Its own queue: a first call can take a minute and must not hold up the account's other changes.

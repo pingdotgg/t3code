@@ -1,3 +1,6 @@
+# Copy of .github/actions/setup-ci-deps made by `depot ci migrate`, with hand changes (redo these when regenerating):
+# - task-cache-write-token input: Depot CI has no GitHub OIDC, so cache uploads use a writer token.
+# - The task cache runs for Plana-Solutions/t3-plana, and the writer token is unset outside read-write mode.
 name: Setup CI dependencies
 description: Install Vite+ and the workspace dependencies from cache.
 inputs:

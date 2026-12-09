@@ -3,12 +3,11 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
-import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
-import { checkBackupFreshness } from "./backupMonitor.ts";
-import { BACKUP_MONITOR_CRON, ExecutorBackups, executorName } from "./backups.ts";
+import { checkBackups } from "./backupMonitor.ts";
+import { ExecutorBackups, executorName } from "./backups.ts";
 
 export class BackupMonitor extends Cloudflare.Worker<BackupMonitor, {}>()(
   "ExecutorBackupMonitor",
@@ -16,48 +15,36 @@ export class BackupMonitor extends Cloudflare.Worker<BackupMonitor, {}>()(
 
 export default BackupMonitor.make(
   Alchemy.Stack.pipe(
-    Effect.map(({ stage }) => {
-      const name = executorName(stage);
-      return {
-        name: `${name}-backup-monitor`,
-        main: import.meta.filename,
-        compatibility: { date: "2026-09-11", flags: ["nodejs_compat"] },
-        workersDev: false,
-        env: {
-          EXECUTOR_STAGE: stage,
-        },
-      };
-    }),
+    Effect.map(({ stage }) => ({
+      name: `${executorName(stage)}-backup-monitor`,
+      main: import.meta.filename,
+      compatibility: { date: "2026-09-11", flags: ["nodejs_compat"] },
+      workersDev: false,
+    })),
   ),
   Effect.gen(function* () {
+    const { stage } = yield* Alchemy.Stack;
     const backups = yield* ExecutorBackups;
     const bucket = yield* Cloudflare.R2.ReadBucket(backups);
-    const bucketNameOutput = yield* backups.bucketName;
-    const webhookUrl = Option.filter(
-      yield* Config.option(Config.Redacted("EXECUTOR_BACKUP_ALERT_WEBHOOK_URL")),
-      (value) => Redacted.value(value).trim().length > 0,
+    // Required: a monitor with nowhere to send alerts would fail silently.
+    const webhookUrl = yield* Config.schema(
+      Schema.RedactedFromValue(Schema.Trim.check(Schema.isNonEmpty())),
+      "EXECUTOR_BACKUP_ALERT_WEBHOOK_URL",
     );
 
-    yield* Cloudflare.Workers.cron(BACKUP_MONITOR_CRON, () =>
-      Effect.gen(function* () {
-        const bucketName = yield* bucketNameOutput;
-        const stage = yield* Config.String("EXECUTOR_STAGE").pipe(Config.withDefault("unknown"));
-        yield* checkBackupFreshness({
-          bucket,
-          bucketName,
-          stage,
-          webhookUrl,
-        }).pipe(
-          Effect.catchTags({
-            BackupAlertWebhookError: (error) =>
-              Effect.logError("Executor backup alert webhook delivery failed", {
-                bucket: bucketName,
-                stage,
-                status: error.status,
-              }),
-          }),
-        );
-      }).pipe(Effect.provide(FetchHttpClient.layer)),
+    // 06:00 UTC, four hours after the nightly backup.
+    yield* Cloudflare.Workers.cron("0 6 * * *", () =>
+      checkBackups({ bucket, stage, webhookUrl }).pipe(
+        // The error's message carries the webhook URL, which is a secret.
+        Effect.catchTags({
+          HttpClientError: (error) =>
+            Effect.logError("Executor backup alert webhook failed", {
+              reason: error.reason._tag,
+              status: error.response?.status,
+            }),
+        }),
+        Effect.provide(FetchHttpClient.layer),
+      ),
     );
 
     return {};

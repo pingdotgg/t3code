@@ -315,33 +315,44 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
     }),
   );
 
-  it.effect("passes --settings from the instance launch args to Claude text generation", () =>
-    withFakeClaudeEnv(
-      {
-        output: JSON.stringify({
-          structured_output: {
-            title: "Use instance settings",
+  it.effect("keeps launch settings and locked credentials out of text generation argv", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const settingsLog = path.join(root, "settings.json");
+      yield* withFakeClaudeEnv(
+        {
+          output: JSON.stringify({ structured_output: { title: "Use instance settings" } }),
+          argsMustNotContain: "credential",
+          settingsLog,
+          claudeConfig: {
+            launchArgs: `--settings '{"env":{"ANTHROPIC_AUTH_TOKEN":"launch-credential","ANTHROPIC_API_KEY":"overridden"}}'`,
           },
-        }),
-        argsMustContain: `"env":{"ANTHROPIC_VERTEX_PROJECT_ID":"vertex-project-a"}`,
-        claudeConfig: {
-          launchArgs: `--settings '{"env":{"ANTHROPIC_VERTEX_PROJECT_ID":"vertex-project-a"}}'`,
+          instanceEnvironment: [
+            {
+              name: "ANTHROPIC_API_KEY",
+              value: "locked-credential",
+              sensitive: true,
+              locked: true,
+            },
+          ],
         },
-      },
-      (textGeneration) =>
-        Effect.gen(function* () {
-          const generated = yield* textGeneration.generateThreadTitle({
+        (textGeneration) =>
+          textGeneration.generateThreadTitle({
             cwd: process.cwd(),
             message: "thread title",
             modelSelection: {
               instanceId: ProviderInstanceId.make("claudeAgent"),
               model: SYNTHETIC_CLAUDE_STANDARD_MODEL,
             },
-          });
-
-          expect(generated.title).toBe(sanitizeThreadTitle("Use instance settings"));
-        }),
-    ),
+          }),
+      );
+      expect(JSON.parse(yield* fs.readFileString(settingsLog))).toEqual({
+        env: { ANTHROPIC_AUTH_TOKEN: "launch-credential", ANTHROPIC_API_KEY: "locked-credential" },
+        disableAllHooks: true,
+      });
+    }),
   );
 
   it.effect.each([{ previousTitle: undefined, label: "generating" }])(

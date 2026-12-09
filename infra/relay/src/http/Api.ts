@@ -21,7 +21,6 @@ import * as HttpTraceContext from "effect/http/HttpTraceContext";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApiError from "effect/http-api/HttpApiError";
 import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
-import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 
 import {
@@ -59,7 +58,6 @@ import {
   RelayHostRequestRateLimitedError,
 } from "@t3tools/contracts/relay";
 import {
-  decodeRelayJwt,
   normalizeRelayIssuer,
   RELAY_MANAGED_TUNNEL_RECOVERY_TYP,
   verifyRelayJwt,
@@ -73,7 +71,6 @@ import * as RelayTokens from "../auth/RelayTokens.ts";
 import * as EnvironmentCredentials from "../environments/EnvironmentCredentials.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as EnvironmentWakeClient from "../environments/EnvironmentWakeClient.ts";
-import * as SandboxWake from "../environments/SandboxWake.ts";
 import * as HeldHooks from "../hooks/HeldHooks.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
 import * as LiveActivities from "../agentActivity/LiveActivities.ts";
@@ -181,8 +178,10 @@ export const layerDocsRedirectRoute = HttpRouter.add(
 const RELAY_REQUEST_DEADLINE_MS = 9_000;
 /** Allow body reading, upstream wait, and inbox hold; an API-sized deadline would drop held webhooks. */
 const RELAY_HOOK_REQUEST_DEADLINE_MS = 25_000;
-/** The home screen asks again every few seconds while the answer is `starting`. */
-const SANDBOX_ENSURE_WAKE_WAIT = Duration.seconds(5);
+/** A first ensure creates the sandbox: the wake Worker call may take its full 60 s. */
+const RELAY_SANDBOX_ENSURE_DEADLINE_MS = 65_000;
+const isSandboxEnsurePath = (url: string) =>
+  /^\/v1\/sandbox\/ensure\/?$/i.test(new URL(url, "http://relay").pathname);
 
 const relayRequestDeadline = <E, R>(
   httpEffect: Effect.Effect<
@@ -264,7 +263,11 @@ const traceRelayHttpRequest = Effect.fnUntraced(function* <E, R>(
       Effect.andThen(
         relayRequestDeadline(
           httpEffect.pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, request)),
-          isHook ? RELAY_HOOK_REQUEST_DEADLINE_MS : RELAY_REQUEST_DEADLINE_MS,
+          isHook
+            ? RELAY_HOOK_REQUEST_DEADLINE_MS
+            : isSandboxEnsurePath(request.url)
+              ? RELAY_SANDBOX_ENSURE_DEADLINE_MS
+              : RELAY_REQUEST_DEADLINE_MS,
         ),
       ),
     ),
@@ -965,7 +968,6 @@ export const layerHostEnrollmentApi = HttpApiBuilder.group(
     const config = yield* RelayConfiguration.RelayConfiguration;
     const hostRequests = yield* HostRequests.HostRequests;
     const rateLimiter = yield* HostRequests.HostRequestRateLimiter;
-    const relayTokens = yield* RelayTokens.RelayTokens;
     const linker = yield* EnvironmentLinker.EnvironmentLinker;
     return handlers
       .handle(
@@ -1050,26 +1052,11 @@ export const layerHostEnrollmentApi = HttpApiBuilder.group(
         Effect.fn("relay.api.host.linkEnvironmentWithGrant")(
           function* ({ payload }) {
             yield* appendRelayCredentialResponseHeaders;
-            // The grant names the account; the linker verifies the proof and binds the grant to
-            // the environment it was issued for.
-            const unverified = yield* decodeRelayJwt(payload.proof).pipe(Effect.option);
-            const challenge = Option.getOrUndefined(unverified)?.challenge;
-            const grant =
-              typeof challenge === "string"
-                ? yield* relayTokens.verifyLinkGrant({ token: challenge, request: payload })
-                : null;
-            if (grant === null) {
-              return yield* new EnvironmentLinker.EnvironmentLinkProofInvalid({
-                userId: "unknown",
-                environmentId: "unknown",
-                reason: "challenge_invalid",
-                stage: "verify_challenge",
-              });
-            }
-            const result = yield* linker.link({ userId: grant.sub, request: payload });
+            const userId = yield* SandboxEnsureQueue.linkGrantAccount(payload.proof);
+            const result = yield* linker.link({ userId, request: payload });
             return {
               ok: true,
-              cloudUserId: grant.sub,
+              cloudUserId: userId,
               environmentId: result.environmentId,
               endpoint: result.endpoint,
               endpointRuntime: result.endpointRuntime,
@@ -1099,35 +1086,19 @@ export const layerClientApi = HttpApiBuilder.group(
     const devices = yield* Devices.Devices;
     const t3Chat = yield* T3ChatAccounts.T3ChatAccounts;
     const tunnelLimits = yield* ManagedTunnelLimits.ManagedTunnelLimits;
-    const sandboxes = yield* EnvironmentWakeClient.SandboxEnsureClient;
-    const sandboxWake = yield* SandboxWake.SandboxWake;
+    const sandboxServices =
+      yield* Effect.context<
+        Effect.Services<ReturnType<typeof SandboxEnsureQueue.ensureForAccount>>
+      >();
     const hostRequests = yield* HostRequests.HostRequests;
     return handlers
       .handle(
         "ensureSandbox",
         Effect.fn("relay.api.client.ensureSandbox")(
           function* () {
-            // Only the caller's own account id reaches the wake worker, so a caller can create,
-            // wake or re-link no sandbox but their own.
             const { userId } = yield* RelayClientPrincipal;
-            const environmentId = sandboxEnvironmentIdForUser(userId);
-            const link = yield* links.getForUser({ userId, environmentId });
-            if (link !== null) {
-              const readiness = yield* sandboxWake.awaitReady(
-                { userId, environmentId, httpBaseUrl: link.endpoint.httpBaseUrl },
-                SANDBOX_ENSURE_WAKE_WAIT,
-              );
-              if (readiness.status === "failed") {
-                return yield* new EnvironmentWakeClient.SandboxEnsureError({
-                  reason: readiness.reason,
-                });
-              }
-              return { status: readiness.status, environmentId };
-            }
-            return yield* SandboxEnsureQueue.ensureUnlinkedSandbox(userId).pipe(
-              Effect.provideService(EnvironmentWakeClient.SandboxEnsureClient, sandboxes),
-              Effect.provideService(RelayTokens.RelayTokens, relayTokens),
-              Effect.provideService(SecureRandom.SecureRandom, random),
+            return yield* SandboxEnsureQueue.ensureForAccount(userId).pipe(
+              Effect.provide(sandboxServices),
             );
           },
           Effect.catchTags({
@@ -1448,18 +1419,6 @@ export const layerDpopClientApi = HttpApiBuilder.group(
                 reason: "endpoint_response_invalid",
                 traceId,
               }),
-            EnvironmentWakeError: (error, traceId) =>
-              error.reason === "wake_timed_out"
-                ? new RelayEnvironmentEndpointTimedOutError({
-                    code: "environment_endpoint_timed_out",
-                    traceId,
-                  })
-                : new RelayEnvironmentEndpointUnavailableError({
-                    code: "environment_endpoint_unavailable",
-                    reason: "endpoint_request_failed",
-                    endpointFailure: "tunnel_down",
-                    traceId,
-                  }),
           }),
         ),
       )

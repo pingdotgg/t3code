@@ -3,7 +3,7 @@
 if [ -n "${T3CODE_WORKSPACE_MCP_TOKEN:-}" ] && command -v node >/dev/null 2>&1; then
   (umask 077; node -e '
     const fs=require("fs"),p="/root/.claude.json";
-    let j={};try{j=JSON.parse(fs.readFileSync(p,"utf8"))}catch{}
+    let j={};try{j=JSON.parse(fs.readFileSync(p,"utf8"))}catch{if(fs.existsSync(p))process.exit(0)}
     j.mcpServers=j.mcpServers||{};
     j.mcpServers.executor={type:"http",url:"https://executor-next.planasolutions.ai/mcp",
       headers:{Authorization:"Bearer "+process.env.T3CODE_WORKSPACE_MCP_TOKEN},alwaysLoad:true};

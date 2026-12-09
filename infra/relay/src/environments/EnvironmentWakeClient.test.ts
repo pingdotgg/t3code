@@ -10,7 +10,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as EnvironmentWakeClient from "./EnvironmentWakeClient.ts";
 
-// Compile-time check: the exact RpcClient returned by `Cloudflare.RpcWorker.bind(...)` fits `layerRpc`.
+// Compile-time check: an `EnvironmentWakeRpcs` RpcClient fits `layerRpc`.
 const _assertRpcClientCompatible = (client: EnvironmentWakeClient.EnvironmentWakeRpcClient) =>
   EnvironmentWakeClient.layerRpc(client);
 void _assertRpcClientCompatible;
@@ -40,6 +40,9 @@ describe("EnvironmentWakeClient.layerRpc", () => {
     const rpcClient: EnvironmentWakeClient.EnvironmentWakeRpcInvoker = {
       retainIdleTunnel: (target) => {
         retentionAsked.push(target.environmentId);
+        if (target.userId === "user-binding-rejects") {
+          return Effect.die(new Error("service binding fetch rejected"));
+        }
         return target.userId === "user-rpc-down" ? rpcDown() : Effect.succeed(true);
       },
       ensureSandbox: (request) =>
@@ -48,7 +51,6 @@ describe("EnvironmentWakeClient.layerRpc", () => {
               new SandboxEnsureRpcError({
                 environmentId: "env-1",
                 reason: "ensure_failed",
-                detail: "quota",
               }),
             )
           : request.userId === "user-binding-rejects"
@@ -77,7 +79,17 @@ describe("EnvironmentWakeClient.layerRpc", () => {
           environmentId: sandboxEnvironmentIdForUser("user-rpc-down"),
         }),
       ).toBe(true);
-      expect(retentionAsked).toEqual([sandbox, sandboxEnvironmentIdForUser("user-rpc-down")]);
+      expect(
+        yield* wakeClient.retainIdleTunnel({
+          userId: "user-binding-rejects",
+          environmentId: sandboxEnvironmentIdForUser("user-binding-rejects"),
+        }),
+      ).toBe(true);
+      expect(retentionAsked).toEqual([
+        sandbox,
+        sandboxEnvironmentIdForUser("user-rpc-down"),
+        sandboxEnvironmentIdForUser("user-binding-rejects"),
+      ]);
 
       yield* wakeClient.keepSandboxAwake({ userId: "user-1", environmentId: sandbox });
       yield* wakeClient.keepSandboxAwake({ userId: "user-1", environmentId: "env-laptop" });
@@ -88,8 +100,7 @@ describe("EnvironmentWakeClient.layerRpc", () => {
       });
       expect(keptAwake).toEqual(["user-1", "user-rpc-down"]);
 
-      const sandboxes = yield* EnvironmentWakeClient.SandboxEnsureClient;
-      expect(yield* sandboxes.ensureSandbox({ userId: "user-1", linked: true })).toEqual({
+      expect(yield* wakeClient.ensureSandbox({ userId: "user-1", linked: true })).toEqual({
         status: "ready",
         environmentId: "env-1",
       });
@@ -98,31 +109,16 @@ describe("EnvironmentWakeClient.layerRpc", () => {
         ["user-binding-rejects", "rpc_failed"],
       ] as const) {
         const failed = yield* Effect.result(
-          sandboxes.ensureSandbox({ userId, linked: false, linkGrant: "grant-1" }),
+          wakeClient.ensureSandbox({ userId, linked: false, linkGrant: "grant-1" }),
         );
         expect(Result.isFailure(failed) && failed.failure.reason).toBe(reason);
       }
     }).pipe(Effect.provide(EnvironmentWakeClient.layerRpc(rpcClient)));
   });
 
-  it.effect("answers unavailable on a relay without a wake worker", () =>
-    Effect.gen(function* () {
-      const sandboxes = yield* EnvironmentWakeClient.SandboxEnsureClient;
-      expect(
-        yield* sandboxes.ensureSandbox({
-          userId: "user-1",
-          linked: false,
-          linkGrant: "grant-1",
-        }),
-      ).toEqual({
-        status: "unavailable",
-      });
-    }).pipe(Effect.provide(EnvironmentWakeClient.layerNoop)),
-  );
-
   it.effect("fails an ensure that outlasts its deadline", () =>
     Effect.gen(function* () {
-      const sandboxes = yield* EnvironmentWakeClient.SandboxEnsureClient;
+      const sandboxes = yield* EnvironmentWakeClient.EnvironmentWakeClient;
       const ensure = yield* Effect.forkChild(
         Effect.result(
           sandboxes.ensureSandbox({ userId: "user-1", linked: false, linkGrant: "grant-1" }),
@@ -131,6 +127,21 @@ describe("EnvironmentWakeClient.layerRpc", () => {
       yield* TestClock.adjust("60 seconds");
       const result = yield* Fiber.join(ensure);
       expect(Result.isFailure(result) && result.failure.reason).toBe("timed_out");
+    }).pipe(Effect.provide(EnvironmentWakeClient.layerRpc(stalled))),
+  );
+
+  it.effect("finishes best-effort keep-awake before the HTTP deadline when the worker stalls", () =>
+    Effect.gen(function* () {
+      const client = yield* EnvironmentWakeClient.EnvironmentWakeClient;
+      const kept = yield* Effect.forkChild(
+        client.keepSandboxAwake({
+          userId: "user-1",
+          environmentId: sandboxEnvironmentIdForUser("user-1"),
+        }),
+      );
+      yield* TestClock.adjust("6 seconds");
+      expect(kept.pollUnsafe()?._tag).toBe("Success");
+      expect(yield* Fiber.join(kept)).toBeUndefined();
     }).pipe(Effect.provide(EnvironmentWakeClient.layerRpc(stalled))),
   );
 

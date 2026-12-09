@@ -95,9 +95,13 @@ export const snapshotMcpApp = Effect.fn("McpAppSnapshot.snapshot")(function* (
         });
   if (attachmentId === null || filePath === null) return undefined;
   const fileSystem = yield* FileSystem.FileSystem;
+  // A file cut short by a crash has the right name but not the right size.
   const reuse =
     !("threadId" in input) &&
-    (yield* fileSystem.exists(filePath).pipe(Effect.orElseSucceed(() => false)));
+    (yield* fileSystem.stat(filePath).pipe(
+      Effect.map((info) => Number(info.size) === encoder.encode(stored).byteLength),
+      Effect.orElseSucceed(() => false),
+    ));
   if (!reuse) {
     // Failed or interrupted writes remove documents that thread deletion cannot yet find.
     yield* fileSystem

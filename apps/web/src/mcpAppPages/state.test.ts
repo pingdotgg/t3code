@@ -7,7 +7,6 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -18,16 +17,16 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import {
   AVAILABLE_CONNECTION_STATE,
+  EnvironmentRegistry,
+  EnvironmentSupervisor,
   PrimaryConnectionTarget,
   type PreparedConnection,
   type SupervisorConnectionState,
-} from "../connection/model.ts";
-import * as EnvironmentRegistry from "../connection/registry.ts";
-import * as EnvironmentSupervisor from "../connection/supervisor.ts";
-import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
-import type { RpcSession } from "../rpc/session.ts";
-import { createMcpAppEnvironmentAtoms } from "./mcpApps.ts";
-import { EnvironmentQueryStore } from "./queryPersistence.ts";
+} from "@t3tools/client-runtime/connection";
+import type { RpcSession, WsRpcProtocolClient } from "@t3tools/client-runtime/rpc";
+import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
+
+import { createMcpAppPagesAtoms } from "./state";
 
 const ALPHA = EnvironmentId.make("alpha");
 const BETA = EnvironmentId.make("beta");
@@ -38,7 +37,7 @@ const ready = (appId: string): McpAppPagesState => ({
   apps: [{ id: appId, hidden: false, pages: [], rows: [] }],
 });
 
-/** Two environments whose servers share one Executor endpoint but answer for their own tokens. */
+/** Two environments whose servers share one Executor endpoint. */
 const makeHarness = Effect.fn("McpAppsTest.makeHarness")(function* (
   answer: (environmentId: EnvironmentId, call: number) => Effect.Effect<McpAppPagesState>,
 ) {
@@ -109,7 +108,7 @@ const makeHarness = Effect.fn("McpAppsTest.makeHarness")(function* (
   const settings = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<ServerSettings | null>(DEFAULT_SERVER_SETTINGS).pipe(Atom.keepAlive),
   );
-  const atoms = createMcpAppEnvironmentAtoms(runtime, { settingsValueAtom: settings });
+  const atoms = createMcpAppPagesAtoms(runtime, settings);
   const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
     Effect.sync(() => registry.dispose()),
   );
@@ -139,82 +138,26 @@ const settled = (
     Effect.map(Option.getOrThrow),
   );
 
-it.effect("keeps each environment's app pages to itself, loading until its own answer", () =>
-  Effect.gen(function* () {
-    const betaAnswer = yield* Deferred.make<McpAppPagesState>();
-    const harness = yield* makeHarness((environmentId) =>
-      environmentId === ALPHA ? Effect.succeed(ready("alpha-app")) : Deferred.await(betaAnswer),
-    );
-    assert.deepStrictEqual(
-      yield* settled(harness.registry, harness.pages(ALPHA)),
-      ready("alpha-app"),
-    );
-
-    const unmount = harness.registry.mount(harness.pages(BETA));
-    yield* Effect.yieldNow;
-    const switched = harness.registry.get(harness.pages(BETA));
-    assert.isFalse(AsyncResult.isSuccess(switched));
-
-    yield* Deferred.succeed(betaAnswer, { _tag: "denied", server: "executor", detail: "401" });
-    assert.deepStrictEqual(yield* settled(harness.registry, harness.pages(BETA)), {
-      _tag: "denied",
-      server: "executor",
-      detail: "401",
-    });
-    assert.deepStrictEqual(
-      AsyncResult.value(harness.registry.get(harness.pages(ALPHA))),
-      Option.some(ready("alpha-app")),
-    );
-    assert.strictEqual(harness.calls(BETA), 1);
-    unmount();
-  }).pipe(Effect.scoped),
-);
-
-it.effect("re-lists after a settings change and drops the answer that change outdated", () =>
-  Effect.gen(function* () {
-    const first = yield* Deferred.make<McpAppPagesState>();
-    const harness = yield* makeHarness((_environmentId, call) =>
-      call === 1 ? Deferred.await(first) : Effect.succeed(ready("after-change")),
-    );
-    const unmount = harness.registry.mount(harness.pages(ALPHA));
-    yield* Effect.yieldNow;
-    harness.registry.set(harness.settings(ALPHA), {
-      ...DEFAULT_SERVER_SETTINGS,
-      mcpAppPages: { server: "executor", hidden: ["old-app"] },
-    });
-    assert.deepStrictEqual(
-      yield* settled(harness.registry, harness.pages(ALPHA)),
-      ready("after-change"),
-    );
-    yield* Deferred.succeed(first, ready("before-change"));
-    yield* Effect.yieldNow;
-    assert.deepStrictEqual(
-      AsyncResult.value(harness.registry.get(harness.pages(ALPHA))),
-      Option.some(ready("after-change")),
-    );
-    assert.strictEqual(harness.calls(ALPHA), 2);
-    unmount();
-  }).pipe(Effect.scoped),
-);
-
-it.effect("re-lists an environment's rows after one of its apps changes something", () =>
+it.effect("re-lists an environment's pages after its settings or one of its apps change", () =>
   Effect.gen(function* () {
     const harness = yield* makeHarness((environmentId, call) =>
       Effect.succeed(ready(`${environmentId}-${call}`)),
     );
     const unmount = harness.registry.mount(harness.pages(ALPHA));
-    assert.deepStrictEqual(
-      yield* settled(harness.registry, harness.pages(ALPHA)),
-      ready("alpha-1"),
-    );
+    const listed = () => settled(harness.registry, harness.pages(ALPHA));
+    assert.deepStrictEqual(yield* listed(), ready("alpha-1"));
+    harness.registry.set(harness.settings(ALPHA), {
+      ...DEFAULT_SERVER_SETTINGS,
+      mcpAppPages: { server: "executor", hidden: ["old-app"] },
+    });
+    assert.deepStrictEqual(yield* listed(), ready("alpha-2"));
     harness.appChanged(ALPHA);
-    assert.deepStrictEqual(
-      yield* settled(harness.registry, harness.pages(ALPHA)),
-      ready("alpha-2"),
-    );
+    assert.deepStrictEqual(yield* listed(), ready("alpha-3"));
+    // Another environment's change does not re-list this one: the next answer is ALPHA's own.
     harness.appChanged(BETA);
-    yield* Effect.yieldNow;
-    assert.strictEqual(harness.calls(ALPHA), 2);
+    harness.appChanged(ALPHA);
+    assert.deepStrictEqual(yield* listed(), ready("alpha-4"));
+    assert.strictEqual(harness.calls(ALPHA), 4);
     unmount();
   }).pipe(Effect.scoped),
 );

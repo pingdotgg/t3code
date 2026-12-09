@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -146,14 +147,20 @@ export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const platform = yield* HostProcess.Platform;
     const fileSystem = yield* FileSystem.FileSystem;
+    // Only a provisioned sandbox pauses when idle; its provisioner names its environment id.
+    const provisioned = Option.isSome(yield* ServerEnvironment.readProvisionedEnvironmentId);
     // Services started by systemd lack WSL_DISTRO_NAME and WSL_INTEROP; the kernel release does not.
     const isWsl =
+      !provisioned &&
       platform === "linux" &&
       (yield* fileSystem.readFileString("/proc/sys/kernel/osrelease").pipe(
         Effect.map((release) => release.toLowerCase().includes("microsoft")),
         Effect.orElseSucceed(() => false),
       ));
-    const command = inhibitorCommand(platform, process.pid, isWsl, yield* HostProcess.Environment);
+    const command = provisioned
+      ? undefined
+      : inhibitorCommand(platform, process.pid, isWsl, yield* HostProcess.Environment);
+    if (command === undefined && !provisioned) return;
     const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
     const secrets = yield* ServerSecretStore.ServerSecretStore;
     const settings = yield* Settings.ServerSettingsService;
@@ -274,10 +281,7 @@ export const layer = Layer.effectDiscard(
       Effect.repeat(Schedule.spaced(RELAY_KEEP_AWAKE_INTERVAL)),
       Effect.asVoid,
     );
-    const hold = Effect.all([holdInhibitor, holdRelay], {
-      concurrency: "unbounded",
-      discard: true,
-    });
+    const hold = provisioned ? holdRelay : holdInhibitor;
 
     yield* forkParked(
       holdWhileWanted(

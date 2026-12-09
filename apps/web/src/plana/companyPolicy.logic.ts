@@ -1,10 +1,24 @@
 import { settingsHoldCredential } from "@t3tools/client-runtime/settings-credentials";
 import { ManagedPolicyDocument } from "@t3tools/contracts";
 import {
+  PolicyHttpApi,
+  PolicyBadRequest,
+  PutSecretPayload,
+  type SecretMetadata,
+  type AuditLogEntry,
+} from "@t3tools/contracts/plana-policy";
+import {
   validateManagedClientSettings,
   validateManagedServerSettings,
 } from "@t3tools/shared/managedPolicySettings";
-import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
+import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
@@ -13,14 +27,11 @@ import type { ManagedSettingRef } from "../components/settings/managedPolicyEdit
 import { m } from "../i18n/messages";
 import { CLIENT_SETTING_ADMIN, SERVER_SETTING_ADMIN } from "./policyAdminSettings";
 
-const manageableKeys = (table: Readonly<Record<string, string | null>>) =>
-  Object.entries(table).flatMap(([key, rowId]) => (rowId === null ? [] : [[key, rowId] as const]));
-
 const SETTING_BY_ROW = new Map<string, ManagedSettingRef>([
-  ...manageableKeys(SERVER_SETTING_ADMIN).map(
+  ...Object.entries(SERVER_SETTING_ADMIN).map(
     ([key, rowId]) => [rowId, { scope: "server", key }] as const,
   ),
-  ...manageableKeys(CLIENT_SETTING_ADMIN).map(
+  ...Object.entries(CLIENT_SETTING_ADMIN).map(
     ([key, rowId]) => [rowId, { scope: "client", key }] as const,
   ),
 ]);
@@ -56,31 +67,8 @@ export function policyDocumentProblem(document: ManagedPolicyDocument): string |
   return client._tag === "Invalid" ? client.reason : undefined;
 }
 
-export interface RemoteSecretMeta {
-  readonly id: string;
-  readonly name: string;
-  readonly kind: "encrypted" | "reference";
-  readonly providerRef: { readonly provider: string; readonly reference: string } | null;
-  readonly updatedBy: string;
-  readonly updatedAt: string;
-}
-
-export interface RemoteAuditRow {
-  readonly id: string;
-  readonly scope: string;
-  readonly action: string;
-  readonly key: string;
-  readonly actor: string;
-  readonly summary: string;
-  readonly createdAt: string;
-}
-
-/** The policy service's origin, from `VITE_PLANA_POLICY_URL`; null when this build has none. */
-export function resolvePolicyApiUrl(): string | null {
-  return normalizeSecureRelayUrl(
-    (import.meta.env.VITE_PLANA_POLICY_URL as string | undefined) ?? "",
-  );
-}
+export type RemoteSecretMeta = SecretMetadata;
+export type RemoteAuditRow = AuditLogEntry;
 
 export interface ControlPlaneConnection {
   /** The policy service origin, from `resolvePolicyApiUrl`. */
@@ -94,21 +82,6 @@ export interface ControlPlaneConnection {
 type ControlPlaneResult<A extends object = {}> =
   | ({ readonly ok: true } & A)
   | { readonly ok: false; readonly error: string; readonly conflict?: true };
-
-const makeAuthHeaders = async (
-  conn: ControlPlaneConnection,
-): Promise<Record<string, string> | null> => {
-  const token = (await conn.getBearerToken())?.trim();
-  if (!token) return null;
-  return {
-    authorization: `Bearer ${token}`,
-    "content-type": "application/json",
-    "x-actor": "plana-admin-ui",
-  };
-};
-
-const orgUrl = (conn: ControlPlaneConnection, path: string) =>
-  `${conn.apiUrl}/v1/orgs/${encodeURIComponent(conn.orgId)}${path}`;
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -128,81 +101,123 @@ export interface CompanyPolicyState {
   readonly auditEntries: ReadonlyArray<RemoteAuditRow>;
 }
 
-/** The organization's policy (the service creates it from the starting policy), secrets, and audit log. */
-export async function fetchCompanyPolicy(
+const encodePolicyDocument = Schema.encodeEffect(Schema.toCodecJson(ManagedPolicyDocument));
+const decodeSecretPayload = Schema.decodeUnknownEffect(PutSecretPayload);
+const decodePolicyError = HttpClientResponse.schemaBodyJson(PolicyBadRequest);
+
+// Promise boundary for the admin UI; auth and redirect options apply to every generated request.
+async function policyRequest<A extends object, E>(
   conn: ControlPlaneConnection,
-): Promise<ControlPlaneResult<CompanyPolicyState>> {
+  request: (client: HttpApiClient.ForApi<typeof PolicyHttpApi>) => Effect.Effect<A, E>,
+  savingPolicy = false,
+): Promise<ControlPlaneResult<A>> {
   try {
-    const headers = await makeAuthHeaders(conn);
-    if (headers === null) return signedOut();
-    const [policyRes, secretsRes, auditRes] = await Promise.all([
-      fetch(orgUrl(conn, "/policy"), { headers, redirect: "error" }),
-      fetch(orgUrl(conn, "/secrets"), { headers, redirect: "error" }),
-      fetch(orgUrl(conn, "/audit"), { headers, redirect: "error" }),
-    ]);
-    for (const res of [policyRes, secretsRes, auditRes]) {
-      if (!res.ok) return { ok: false, error: httpError(res.status) };
+    const token = (await conn.getBearerToken())?.trim();
+    if (!token) return signedOut();
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const client = yield* HttpApiClient.make(PolicyHttpApi, {
+          baseUrl: conn.apiUrl,
+          // Keep HTTP status failures available even when a proxy returns a non-JSON error body.
+          transformClient: (client) =>
+            HttpClient.mapRequest(HttpClient.filterStatusOk(client), (request) =>
+              request.pipe(
+                HttpClientRequest.bearerToken(token),
+                HttpClientRequest.setHeader("content-type", "application/json"),
+                HttpClientRequest.setHeader("x-actor", "plana-admin-ui"),
+              ),
+            ),
+        });
+        return yield* request(client);
+      }).pipe(
+        Effect.provide(FetchHttpClient.layer),
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+        Effect.result,
+      ),
+    );
+    if (Result.isSuccess(result)) return { ok: true, ...result.success };
+    const error = result.failure;
+    const response = HttpClientError.isHttpClientError(error) ? error.response : undefined;
+    const status = response?.status;
+    if (savingPolicy) {
+      if (status === 412)
+        return {
+          ok: false,
+          conflict: true,
+          error: m(
+            msg("Someone saved the policy after you opened it. Reload to see their version."),
+          ),
+        };
+      if (status === 403)
+        return {
+          ok: false,
+          error: m(msg("You don't have permission to save this organization's policy.")),
+        };
+      if (status === 401)
+        return {
+          ok: false,
+          error: m(msg("Sign in again to save this organization's policy.")),
+        };
+      if (response !== undefined) {
+        const detail = await Effect.runPromise(decodePolicyError(response).pipe(Effect.result));
+        if (Result.isSuccess(detail) && detail.success.error.trim()) {
+          return { ok: false, error: detail.success.error.trim() };
+        }
+      }
     }
-    return {
-      ok: true,
-      document: (await policyRes.json()) as ManagedPolicyDocument,
-      etag: policyRes.headers.get("etag") ?? "",
-      version: Number(policyRes.headers.get("x-policy-version") ?? 0),
-      secrets:
-        ((await secretsRes.json()) as { secrets?: ReadonlyArray<RemoteSecretMeta> }).secrets ?? [],
-      auditEntries:
-        ((await auditRes.json()) as { entries?: ReadonlyArray<RemoteAuditRow> }).entries ?? [],
-    };
+    return { ok: false, error: status === undefined ? errorMessage(error) : httpError(status) };
   } catch (error) {
     return { ok: false, error: errorMessage(error) };
   }
 }
 
-export async function saveCompanyPolicy(input: {
+/** The organization's policy (the service creates it from the starting policy), secrets, and audit log. */
+export function fetchCompanyPolicy(
+  conn: ControlPlaneConnection,
+): Promise<ControlPlaneResult<CompanyPolicyState>> {
+  return policyRequest(conn, (client) =>
+    Effect.gen(function* () {
+      const params = { orgId: conn.orgId };
+      const [policy, secrets, audit] = yield* Effect.all(
+        [
+          client.orgs.getPolicy({ params, headers: {} }),
+          client.orgs.listSecrets({ params }),
+          client.orgs.listAuditLog({ params, query: {} }),
+        ],
+        { concurrency: "unbounded" },
+      );
+      // An unconditional admin read must return a document, never a cache-only 304.
+      if (policy.body === undefined) return yield* Effect.fail(httpError(304));
+      return {
+        document: policy.body,
+        etag: policy.headers.etag,
+        version: policy.headers["x-policy-version"],
+        secrets: secrets.secrets,
+        auditEntries: audit.entries,
+      };
+    }),
+  );
+}
+
+export function saveCompanyPolicy(input: {
   readonly conn: ControlPlaneConnection;
   readonly document: ManagedPolicyDocument;
   readonly etag: string;
 }): Promise<ControlPlaneResult> {
-  try {
-    const headers = await makeAuthHeaders(input.conn);
-    if (headers === null) return signedOut();
-    const res = await fetch(orgUrl(input.conn, "/policy"), {
-      method: "PUT",
-      headers: { ...headers, "if-match": input.etag },
-      body: JSON.stringify(input.document),
-      redirect: "error",
-    });
-    if (res.status === 412) {
-      return {
-        ok: false,
-        conflict: true,
-        error: m(msg("Someone saved the policy after you opened it. Reload to see their version.")),
-      };
-    }
-    if (res.status === 403) {
-      return {
-        ok: false,
-        error: m(msg("You don't have permission to save this organization's policy.")),
-      };
-    }
-    if (res.status === 401) {
-      return {
-        ok: false,
-        error: m(msg("Sign in again to save this organization's policy.")),
-      };
-    }
-    if (!res.ok) {
-      const body = (await res.json().catch(() => ({}))) as { error?: unknown };
-      const detail =
-        typeof body.error === "string" && body.error.trim().length > 0
-          ? body.error.trim()
-          : httpError(res.status);
-      return { ok: false, error: detail };
-    }
-    return { ok: true };
-  } catch (error) {
-    return { ok: false, error: errorMessage(error) };
-  }
+  return policyRequest(
+    input.conn,
+    (client) =>
+      Effect.gen(function* () {
+        const payload = yield* encodePolicyDocument(input.document);
+        yield* client.orgs.putPolicy({
+          params: { orgId: input.conn.orgId },
+          headers: { "if-match": input.etag },
+          payload,
+        });
+        return {};
+      }),
+    true,
+  );
 }
 
 export type SecretInput =
@@ -214,47 +229,37 @@ export type SecretInput =
       readonly reference: string;
     };
 
-export async function saveCompanySecret(
+export function saveCompanySecret(
   conn: ControlPlaneConnection,
   secret: SecretInput,
 ): Promise<ControlPlaneResult> {
-  try {
-    const headers = await makeAuthHeaders(conn);
-    if (headers === null) return signedOut();
-    const body =
-      secret.kind === "reference"
-        ? {
-            name: secret.name,
-            kind: "reference",
-            providerRef: { provider: secret.provider.trim(), reference: secret.reference.trim() },
-          }
-        : { name: secret.name, kind: "encrypted", value: secret.value };
-    const res = await fetch(orgUrl(conn, "/secrets"), {
-      method: "PUT",
-      headers,
-      body: JSON.stringify(body),
-      redirect: "error",
-    });
-    return res.ok ? { ok: true } : { ok: false, error: httpError(res.status) };
-  } catch (error) {
-    return { ok: false, error: errorMessage(error) };
-  }
+  return policyRequest(conn, (client) =>
+    Effect.gen(function* () {
+      const payload = yield* decodeSecretPayload(
+        secret.kind === "reference"
+          ? {
+              name: secret.name,
+              kind: "reference",
+              providerRef: { provider: secret.provider.trim(), reference: secret.reference.trim() },
+            }
+          : { name: secret.name, kind: "encrypted", value: secret.value },
+      );
+      yield* client.orgs.putSecret({ params: { orgId: conn.orgId }, payload });
+      return {};
+    }),
+  );
 }
 
-export async function deleteCompanySecret(
+export function deleteCompanySecret(
   conn: ControlPlaneConnection,
   name: string,
 ): Promise<ControlPlaneResult> {
-  try {
-    const headers = await makeAuthHeaders(conn);
-    if (headers === null) return signedOut();
-    const res = await fetch(orgUrl(conn, `/secrets?name=${encodeURIComponent(name)}`), {
-      method: "DELETE",
-      headers,
-      redirect: "error",
-    });
-    return res.ok ? { ok: true } : { ok: false, error: httpError(res.status) };
-  } catch (error) {
-    return { ok: false, error: errorMessage(error) };
-  }
+  return policyRequest(conn, (client) =>
+    client.orgs
+      .deleteSecret({
+        params: { orgId: conn.orgId },
+        query: { name },
+      })
+      .pipe(Effect.as({})),
+  );
 }

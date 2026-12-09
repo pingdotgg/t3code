@@ -57,6 +57,11 @@ export class ServerEnvironment extends Context.Service<
   }
 >()("t3/environment/ServerEnvironment") {}
 
+/** A provisioner (a relay sandbox) names the environment id it registered. */
+export const readProvisionedEnvironmentId = Config.option(
+  Config.NonEmptyString("T3CODE_ENVIRONMENT_ID"),
+).pipe(Effect.orElseSucceed(() => Option.none<string>()));
+
 export class ServerEnvironmentIdentity extends Context.Service<
   ServerEnvironmentIdentity,
   {
@@ -94,9 +99,7 @@ const makeIdentity = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const random = yield* SecureRandom.SecureRandom;
-  const provisionedEnvironmentId = yield* Config.option(
-    Config.NonEmptyString("T3CODE_ENVIRONMENT_ID"),
-  ).pipe(Effect.orElseSucceed(() => Option.none<string>()));
+  const provisionedEnvironmentId = yield* readProvisionedEnvironmentId;
 
   const readPersistedEnvironmentId = Effect.gen(function* () {
     const exists = yield* fileSystem.exists(serverConfig.environmentIdPath).pipe(

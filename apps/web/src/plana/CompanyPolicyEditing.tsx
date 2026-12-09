@@ -1,3 +1,4 @@
+import { CLERK_ORG_ADMIN_ROLE } from "@t3tools/contracts/plana-policy";
 import { useAuth, useClerk, useOrganizationList } from "@clerk/react";
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
@@ -17,7 +18,6 @@ import {
   deleteCompanySecret,
   fetchCompanyPolicy,
   policyDocumentProblem,
-  resolvePolicyApiUrl,
   saveCompanyPolicy,
   saveCompanySecret,
   settingForKey,
@@ -26,9 +26,7 @@ import {
   type ControlPlaneConnection,
   type SecretInput,
 } from "./companyPolicy.logic";
-
-// Clerk's built-in admin role; the policy service requires it in the token.
-const CLERK_ORG_ADMIN_ROLE = "org:admin";
+import { resolvePolicyApiUrl } from "./policyApiUrl";
 
 interface AdminOrganization {
   readonly id: string;
@@ -91,10 +89,11 @@ export function CompanyPolicyEditingProvider(props: { readonly children: ReactNo
   const [session, setSession] = useState<CompanyPolicySession | null>(null);
   const [busy, setBusy] = useState(false);
 
+  /** With `keep`, only secrets and history refresh: its draft, baseline and ETag stay. */
   const load = async (
     organization: AdminOrganization,
     conn: ControlPlaneConnection,
-    keepDocument?: ManagedPolicyDocument,
+    keep?: CompanyPolicySession,
   ) => {
     setBusy(true);
     const result = await fetchCompanyPolicy(conn);
@@ -106,16 +105,27 @@ export function CompanyPolicyEditingProvider(props: { readonly children: ReactNo
     setSession({
       organization,
       conn,
-      saved: result,
-      document: keepDocument ?? result.document,
+      saved:
+        keep === undefined
+          ? result
+          : {
+              ...result,
+              document: keep.saved.document,
+              etag: keep.saved.etag,
+              version: keep.saved.version,
+            },
+      document: keep?.document ?? result.document,
     });
     return true;
   };
 
-  const update: CompanyPolicyController["update"] = (change) =>
+  // A save or secret change reloads the draft when it ends, so edits made meanwhile would be lost.
+  const update: CompanyPolicyController["update"] = (change) => {
+    if (busy) return;
     setSession((current) =>
       current === null ? null : { ...current, document: change(current.document) },
     );
+  };
 
   const controller: CompanyPolicyController = {
     session,
@@ -161,7 +171,7 @@ export function CompanyPolicyEditingProvider(props: { readonly children: ReactNo
         reportError(gt`Secret not saved`, result.error);
         return false;
       }
-      await load(session.organization, session.conn, session.document);
+      await load(session.organization, session.conn, session);
       return true;
     },
     deleteSecret: async (name) => {
@@ -173,7 +183,7 @@ export function CompanyPolicyEditingProvider(props: { readonly children: ReactNo
         reportError(gt`Secret not removed`, result.error);
         return;
       }
-      await load(session.organization, session.conn, session.document);
+      await load(session.organization, session.conn, session);
     },
   };
 
@@ -256,7 +266,7 @@ function ClerkCompanyPolicyEditButton(props: { readonly apiUrl: string }): React
     <div className="flex items-center gap-1.5">
       {organizations.length > 1 ? (
         <Select
-          disabled={busy}
+          disabled={busy || dirty}
           value={session.organization.id}
           onValueChange={(id) => {
             const organization = organizations.find((org) => org.id === id);
