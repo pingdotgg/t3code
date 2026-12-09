@@ -3,12 +3,14 @@ import { msg, plural, part } from "gt-react";
 
 import {
   composerDraftHasUserContent,
+  composerTargetKey,
   type ComposerThreadTarget,
   useComposerDraftStore,
 } from "~/composerDraftStore";
 import { m } from "~/i18n/messages";
 import { discardComposerDraftContent } from "~/lib/discardComposerDraft";
 
+import { countPreparingComposerImages } from "../chat/preparingComposerImages";
 import { toastManager } from "../ui/toast";
 
 export function warnAboutHiddenCharacters(prompt: LinkedPrompt): void {
@@ -47,7 +49,8 @@ export function placeLinkedPrompt(
   const existing = draft?.prompt ?? "";
   if (
     (existing.trim().length === 0 || existing === prompt.text) &&
-    !composerDraftHasUserContent(draft && { ...draft, prompt: "" })
+    !composerDraftHasUserContent(draft && { ...draft, prompt: "" }) &&
+    countPreparingComposerImages(composerTargetKey(target)) === 0
   ) {
     place();
     return;
