@@ -19,7 +19,7 @@ const FilesTrashToolResult = Schema.Struct({
   approved: Schema.Boolean,
 });
 
-export const FilesTrashTool = Tool.make("files_trash", {
+const FilesTrashTool = Tool.make("files_trash", {
   description:
     "Move existing files or directories to the Windows Recycle Bin. Pass explicit absolute paths. Paths outside the thread workspace require user approval before trashing.",
   parameters: Schema.Struct({
