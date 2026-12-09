@@ -11,8 +11,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  assistantCitationBaseHref,
-  findAssistantCitationOccurrenceIndex,
+  findAssistantCitationOccurrence,
   readStoredAssistantCitationComment,
   resolveAssistantCitationCommentDismissal,
   writeStoredAssistantCitationComment,
@@ -44,31 +43,34 @@ describe("stored citation comment persistence", () => {
   };
 
   it("reads and writes a specific duplicate citation occurrence without disturbing siblings", () => {
-    const baseHref = assistantCitationBaseHref(citation);
     const first = serializeAssistantCitation(withAssistantCitationComment(citation, "first note"));
     const second = serializeAssistantCitation(citation);
     const prompt = `Before ${first} middle ${second} after`;
-    const secondStart = `Before ${first} middle `.length;
+    const occurrence = findAssistantCitationOccurrence(
+      prompt,
+      `Before ${first} middle `.length,
+      citation,
+    );
 
-    expect(findAssistantCitationOccurrenceIndex(prompt, secondStart, baseHref)).toBe(1);
-    expect(readStoredAssistantCitationComment(prompt, baseHref, 0)).toBe("first note");
-    expect(readStoredAssistantCitationComment(prompt, baseHref, 1)).toBe("");
-    expect(readStoredAssistantCitationComment(prompt, baseHref, 2)).toBeNull();
-
-    const updated = writeStoredAssistantCitationComment(prompt, baseHref, 1, "second note");
-    expect(updated).toBe(
+    expect(occurrence).toMatchObject({ index: 1, count: 2 });
+    expect(readStoredAssistantCitationComment(prompt, occurrence!)).toBe("");
+    expect(writeStoredAssistantCitationComment(prompt, occurrence!, "second note")).toBe(
       `Before ${first} middle ${serializeAssistantCitation(withAssistantCitationComment(citation, "second note"))} after`,
     );
     expect(
       writeStoredAssistantCitationComment(
         prompt,
-        baseHref,
-        1,
+        occurrence!,
         "x".repeat(ASSISTANT_CITATION_MAX_COMMENT_LENGTH + 1),
       ),
     ).toBeNull();
-    expect(
-      writeStoredAssistantCitationComment("no citations here", baseHref, 0, "note"),
-    ).toBeNull();
+  });
+
+  it("does not retarget a surviving sibling after the dictated occurrence is removed", () => {
+    const first = serializeAssistantCitation(citation);
+    const second = serializeAssistantCitation(withAssistantCitationComment(citation, "keep"));
+    const occurrence = findAssistantCitationOccurrence(`${first} ${second}`, 0, citation)!;
+    expect(readStoredAssistantCitationComment(second, occurrence)).toBeNull();
+    expect(writeStoredAssistantCitationComment(second, occurrence, "dictated")).toBeNull();
   });
 });
