@@ -2467,6 +2467,8 @@ it.effect(
             mcpConfigs,
           }),
         ),
+        // files-trash is granted on Windows hosts only; pin a non-Windows host.
+        Effect.provideService(HostProcess.Platform, "linux"),
       );
     }),
 );
@@ -2575,6 +2577,8 @@ it.effect(
             }).pipe(Layer.orDie),
           }),
         ),
+        // files-trash is granted on Windows hosts only; pin a non-Windows host.
+        Effect.provideService(HostProcess.Platform, "linux"),
       );
     }),
 );
