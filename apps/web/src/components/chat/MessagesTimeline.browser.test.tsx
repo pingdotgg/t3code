@@ -34,6 +34,7 @@ import * as DateTime from "effect/DateTime";
 import { Atom, AsyncResult, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
 
 import "~/index.css";
 
@@ -2175,6 +2176,34 @@ describe("MessagesTimeline citations", () => {
     await expect
       .element(page.getByRole("button", { name: "Cite selection in composer" }))
       .toBeVisible();
+  });
+
+  it("cites the selection with its keyboard shortcut", async () => {
+    const text = "The draft the next question refers to";
+    const onCiteAssistantText = vi.fn(() => true);
+    await using screen = await renderTimeline(
+      [
+        {
+          id: "sent",
+          kind: "sent-message",
+          createdAt: CREATED_AT,
+          runId: RunId.make("run-sent"),
+          text,
+        },
+      ],
+      { onCiteAssistantText },
+    );
+    await userEvent.tripleClick(screen.getByText(text));
+    const cite = page.getByRole("button", { name: "Cite selection in composer" });
+    await expect.element(cite).toBeVisible();
+    const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+    await userEvent.keyboard(`{${mod}>}'{/${mod}}`);
+    expect(onCiteAssistantText).toHaveBeenCalledOnce();
+    expect(onCiteAssistantText).toHaveBeenCalledWith(
+      expect.objectContaining({ text }),
+      expect.anything(),
+    );
+    await expect.element(cite).not.toBeInTheDocument();
   });
 
   it("lands a citation present at mount under StrictMode", async () => {
