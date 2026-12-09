@@ -549,6 +549,7 @@ function useSettingsRestore(onRestored?: () => void) {
     DEFAULT_UNIFIED_SETTINGS.hideWindowControlsWhenSidebarCollapsed
       ? [gt`Hide window controls`]
       : []),
+    ...(settings.usageLimitsShowUsed ? [gt`Show usage consumed`] : []),
     ...(settings.timestampFormat !== DEFAULT_UNIFIED_SETTINGS.timestampFormat
       ? [gt`Time format`]
       : []),
@@ -743,6 +744,7 @@ function useSettingsRestore(onRestored?: () => void) {
       mathRenderingEnabled: DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled,
       language: DEFAULT_UNIFIED_SETTINGS.language,
       surfaceStyle: DEFAULT_UNIFIED_SETTINGS.surfaceStyle,
+      usageLimitsShowUsed: DEFAULT_UNIFIED_SETTINGS.usageLimitsShowUsed,
       timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
       notificationMode: DEFAULT_UNIFIED_SETTINGS.notificationMode,
       inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
@@ -1201,6 +1203,36 @@ export function GeneralSettingsPanel() {
       </SettingsSection>
 
       <SettingsSection id="display" title={gt`Display`}>
+        <SettingsRow
+          {...setting("usage-limits-show-used")}
+          description={
+            <T>
+              Fill usage limit bars from 0% to 100% used instead of draining the remaining
+              allowance.
+            </T>
+          }
+          resetAction={
+            settings.usageLimitsShowUsed !== DEFAULT_UNIFIED_SETTINGS.usageLimitsShowUsed ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset usage limit bar direction to default`}
+                onClick={() =>
+                  updateSettings({
+                    usageLimitsShowUsed: DEFAULT_UNIFIED_SETTINGS.usageLimitsShowUsed,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.usageLimitsShowUsed}
+              onCheckedChange={(checked) =>
+                updateSettings({ usageLimitsShowUsed: Boolean(checked) })
+              }
+              aria-label={gt`Show usage consumed`}
+            />
+          }
+        />
         <SettingsRow
           {...setting("language")}
           description={<T>System default follows your browser or OS language.</T>}

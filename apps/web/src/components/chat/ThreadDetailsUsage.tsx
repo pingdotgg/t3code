@@ -14,6 +14,7 @@ import {
   paceRemainingPercent,
   projectRunOut,
   remainingPercent,
+  usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
 import { formatDuration, formatRunsOutIn, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
@@ -22,7 +23,7 @@ import { GaugeIcon, Minimize2Icon, TimerIcon, TrendingUpIcon } from "lucide-reac
 import * as Schema from "effect/Schema";
 import { useId, useState, type ReactNode } from "react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
-import { usePrimarySettings } from "../../hooks/useSettings";
+import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useEnvironmentScope } from "../../state/session";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
@@ -477,10 +478,12 @@ function LimitTile({
   readonly accountLabel?: string | undefined;
   readonly fullWidth: boolean;
 }) {
+  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const gt = useGT();
   const m = useMessages();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const left = remainingPercent(window);
+  const displayed = usageLimitDisplayPercent(left, showUsed);
   const timeLeft = paceTimeLeft !== undefined ? paceTimeLeft : paceRemainingPercent(window, now);
   const runsOutText = runsOutBeforeReset ? formatRunsOutIn(window, now, m) : null;
   const tone = limitTone(left, runsOutBeforeReset);
@@ -500,7 +503,9 @@ function LimitTile({
   const displayLabel = modelLabel ?? window.label;
   const wide = fullWidth || isWideLimitLabel(displayLabel);
   const ariaLabel = [
-    gt`${{ label: window.label }}: ${{ left }}% left`,
+    showUsed
+      ? gt`${{ label: window.label }}: ${{ used: displayed }}% used`
+      : gt`${{ label: window.label }}: ${{ left }}% left`,
     accountLabel,
     runsOutText,
     !runsOutText && pace ? m(PACE_LABEL[pace]) : null,
@@ -543,14 +548,16 @@ function LimitTile({
           >
             {runsOutBeforeReset ? <TrendingUpIcon className="size-3 shrink-0" aria-hidden /> : null}
             <Text variant="meta" tone="inherit" numeric emphasis>
-              {left}%
+              {displayed}%
             </Text>
           </span>
         </TooltipTrigger>
         <TooltipPopup side="left" sideOffset={12}>
           <div className="flex flex-col gap-0.5 text-muted-foreground">
             <span className="text-foreground">
-              {gt`${{ label: window.label }}: ${{ left }}% left`}
+              {showUsed
+                ? gt`${{ label: window.label }}: ${{ used: displayed }}% used`
+                : gt`${{ label: window.label }}: ${{ left }}% left`}
             </span>
             {accountLabel ? <span>{accountLabel}</span> : null}
             {runsOutText ? (

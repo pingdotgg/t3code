@@ -1,8 +1,13 @@
 import type { LinkedPrompt } from "@t3tools/shared/promptLinks";
 import { msg, plural, part } from "gt-react";
 
-import { type ComposerThreadTarget, useComposerDraftStore } from "~/composerDraftStore";
+import {
+  composerDraftHasUserContent,
+  type ComposerThreadTarget,
+  useComposerDraftStore,
+} from "~/composerDraftStore";
 import { m } from "~/i18n/messages";
+import { discardComposerDraftContent } from "~/lib/discardComposerDraft";
 
 import { toastManager } from "../ui/toast";
 
@@ -38,8 +43,12 @@ export function placeLinkedPrompt(
       description: [m(msg("Read it before you send.")), ...notes].join(" "),
     });
   };
-  const existing = useComposerDraftStore.getState().getComposerDraft(target)?.prompt ?? "";
-  if (existing.trim().length === 0 || existing === prompt.text) {
+  const draft = useComposerDraftStore.getState().getComposerDraft(target);
+  const existing = draft?.prompt ?? "";
+  if (
+    (existing.trim().length === 0 || existing === prompt.text) &&
+    !composerDraftHasUserContent(draft && { ...draft, prompt: "" })
+  ) {
     place();
     return;
   }
@@ -52,6 +61,7 @@ export function placeLinkedPrompt(
       children: m(msg("Replace draft")),
       onClick: () => {
         toastManager.close(id);
+        discardComposerDraftContent(target);
         place();
       },
     },
