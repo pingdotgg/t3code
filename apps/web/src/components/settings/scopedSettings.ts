@@ -3,6 +3,7 @@ import {
   ClientSettingsSchema,
   type ClientSettingsPatch,
   type EnvironmentId,
+  globalFallbackModelSelections,
   globalIdleCompaction,
   idleCompactionPatch,
   isNullableProjectSettingsOverride,
@@ -623,6 +624,18 @@ function droppedSettingKeys(write: ScopedServerWrite, saved: ServerSettings | un
       )
         ? [key]
         : [];
+    }
+    if (key === "fallbackModelSelections" && Array.isArray(value)) {
+      // A server from before the list stores only the singular mirror, so compare the
+      // effective lists; a shorter saved list for a longer submitted one is still a drop.
+      const before = globalFallbackModelSelections(write.previous);
+      const after = globalFallbackModelSelections(saved);
+      const dropped =
+        !Equal.equals(value, before) &&
+        !Equal.equals(after, value) &&
+        after.length <= value.length &&
+        after.every((entry, index) => Equal.equals(entry, value[index]));
+      return dropped ? [key] : [];
     }
     return writeWasDropped(
       value,

@@ -1212,6 +1212,7 @@ describe("resolveAutomaticDraftFallbackSync", () => {
   const draftWith = (
     selection: typeof fallbackB | null,
     explicit = false,
+    automatic = false,
   ): Parameters<typeof resolveAutomaticDraftFallbackSync>[0]["draft"] =>
     selection === null
       ? { activeProvider: null, modelSelectionByProvider: {} }
@@ -1219,6 +1220,7 @@ describe("resolveAutomaticDraftFallbackSync", () => {
           activeProvider: selection.instanceId,
           modelSelectionByProvider: { [selection.instanceId]: selection },
           ...(explicit ? { modelSelectionExplicit: true as const } : {}),
+          ...(automatic ? { modelSelectionAutomatic: true as const } : {}),
         };
 
   it("moves a draft seeded with stale fallback B to the newly resolved fallback C", () => {
@@ -1229,6 +1231,22 @@ describe("resolveAutomaticDraftFallbackSync", () => {
         previousResolutionSelection: fallbackB,
       }),
     ).toEqual(fallbackC);
+    // Persisted automatic provenance advances a restored draft without a previous resolution.
+    expect(
+      resolveAutomaticDraftFallbackSync({
+        draft: draftWith(fallbackB, false, true),
+        fallbackSelection: fallbackC,
+        previousResolutionSelection: null,
+      }),
+    ).toEqual(fallbackC);
+    // When the default recovers, an automatic fallback selection moves back to it.
+    expect(
+      resolveAutomaticDraftFallbackSync({
+        draft: draftWith(fallbackB, false, true),
+        fallbackSelection: defaultSelection,
+        previousResolutionSelection: fallbackB,
+      }),
+    ).toEqual(defaultSelection);
   });
 
   it("moves a draft seeded with the default when resolution first falls back", () => {

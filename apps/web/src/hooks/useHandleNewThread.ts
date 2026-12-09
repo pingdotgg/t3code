@@ -339,6 +339,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           if (modelSelectionOverride) {
             setModelSelection(emptyStoredDraftThread.draftId, modelSelectionOverride, {
               replaceOptions: true,
+              automatic: projectDefaultModelSelection !== null,
             });
           }
         }
@@ -432,7 +433,10 @@ export function createNewThreadHandler(router: AnyRouter) {
       applyStickyState(draftId);
       const modelSelectionOverride = resolveModelSelectionOverride(draftId);
       if (modelSelectionOverride) {
-        setModelSelection(draftId, modelSelectionOverride, { replaceOptions: true });
+        setModelSelection(draftId, modelSelectionOverride, {
+          replaceOptions: true,
+          automatic: projectDefaultModelSelection !== null,
+        });
       }
       seedPrompt(draftId);
       defaultEnvMode?.applyProjectFile(draftId);

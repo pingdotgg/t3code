@@ -75,7 +75,7 @@ export function deniedBy(
   return policy.document?.limits?.[capability] === false ? policy.document.organization : undefined;
 }
 
-/** Links were once a setting; a policy that locked it off still switches them off. */
+</** Links were once a setting; a policy that locked it off still switches them off. */
 const withRetiredLinksSetting = (document: ManagedPolicyDocument): ManagedPolicyDocument => {
   const retired = document.settings?.linkedEnvironmentsEnabled;
   if (retired === undefined) return document;
@@ -86,6 +86,28 @@ const withRetiredLinksSetting = (document: ManagedPolicyDocument): ManagedPolicy
     ...(retired.locked && retired.value === false
       ? { limits: { linkedEnvironments: false, ...document.limits } }
       : {}),
+  };
+};
+
+/**
+ * Policies written before fallbacks became a list name the singular key, which validation
+ * now rejects as derived. Translate it to the list entry (null to an empty list) before
+ * validation; when both exist the plural entry stays authoritative.
+ */
+const migrateLegacyFallbackPolicySettings = (
+  settings: ManagedPolicyDocument["settings"],
+): ManagedPolicyDocument["settings"] => {
+  const legacy = settings?.["fallbackModelSelection"];
+  if (legacy === undefined) return settings;
+  const rest = { ...settings };
+  delete rest["fallbackModelSelection"];
+  if (rest["fallbackModelSelections"] !== undefined) return rest;
+  return {
+    ...rest,
+    fallbackModelSelections: {
+      ...legacy,
+      value: legacy.value === null ? [] : [legacy.value],
+    },
   };
 };
 
@@ -105,7 +127,10 @@ export const fromDocument = Effect.fn("ManagedPolicy.fromDocument")(function* (
     });
   }
   const maxRuntimeMode = document.limits?.maxRuntimeMode;
-  const settings = ManagedSettings.makeManagedSettings(document.settings ?? {}, maxRuntimeMode);
+  const settings = ManagedSettings.makeManagedSettings(
+    migrateLegacyFallbackPolicySettings(document.settings) ?? {},
+    maxRuntimeMode,
+  );
   if (settings._tag === "Invalid") {
     return yield* new ManagedPolicyFileError({ path, reason: settings.reason });
   }

@@ -1027,26 +1027,28 @@ export default function ChatView(props: ChatViewProps) {
   const draftFallbackSelection = draftFallback?.selection ?? null;
   const draftResolutionSelection = draftModelResolution?.selection ?? null;
   const previousDraftResolutionSelectionRef = useRef<ModelSelection | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves a non-explicit draft to the fallback current limits resolve to, instead of the stale fallback it was seeded with
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves a non-explicit draft to the selection current limits resolve to (fallback, or the default once it recovers), instead of the stale one it was seeded with
   useEffect(() => {
+    // While fan-out owns the selection, keep the last applicable resolution so the
+    // draft can catch up to the current one when fan-out ends.
+    if (multipleModelSelections !== null) return;
     const previousResolutionSelection = previousDraftResolutionSelectionRef.current;
     previousDraftResolutionSelectionRef.current = draftResolutionSelection;
-    if (
-      !draftThread ||
-      isServerThread ||
-      multipleModelSelections !== null ||
-      !draftFallbackSelection
-    ) {
+    const targetSelection = draftFallbackSelection ?? draftResolutionSelection;
+    if (!draftThread || isServerThread || !targetSelection) {
       return;
     }
     const store = useComposerDraftStore.getState();
     const nextSelection = resolveAutomaticDraftFallbackSync({
       draft: store.getComposerDraft(composerDraftTarget),
-      fallbackSelection: draftFallbackSelection,
+      fallbackSelection: targetSelection,
       previousResolutionSelection,
     });
     if (nextSelection) {
-      store.setModelSelection(composerDraftTarget, nextSelection, { replaceOptions: true });
+      store.setModelSelection(composerDraftTarget, nextSelection, {
+        replaceOptions: true,
+        automatic: true,
+      });
     }
   }, [
     composerDraftTarget,

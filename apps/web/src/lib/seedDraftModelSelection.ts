@@ -33,5 +33,7 @@ export function seedDraftModelSelection(draftId: DraftId, projectRef: ScopedProj
     now: Date.now(),
   });
   const selection = resolution.fallback ? resolution.selection : defaultSelection;
-  if (selection) store.setModelSelection(draftId, selection, { replaceOptions: true });
+  if (selection) {
+    store.setModelSelection(draftId, selection, { replaceOptions: true, automatic: true });
+  }
 }
