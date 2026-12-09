@@ -9,7 +9,9 @@ import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
+import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
 import { Schema } from "effect";
+import { collectComposerPromptInlineTokens } from "../../composer-editor-mentions";
 import { PLAN_IMPLEMENTATION_PROMPT_PREFIX } from "../../proposedPlan";
 
 const CLAUDE_ULTRATHINK_PREFIX = "Ultrathink:\n";
@@ -37,6 +39,14 @@ interface ComposerPromptHistoryEntry {
   readonly id: string;
   readonly prompt: string;
   readonly mentions: ComposerPromptHistoryMentions;
+}
+
+export interface ComposerPromptHistory {
+  readonly entries: ReadonlyArray<ComposerPromptHistoryEntry>;
+  readonly earlier: {
+    readonly cursor: string;
+    readonly load: () => Promise<void>;
+  } | null;
 }
 
 export interface ComposerPromptHistoryPosition {
@@ -153,15 +163,18 @@ export function recallComposerMessage(
   const records = message.context?.records ?? [];
   const threadRecords = records.filter(isThreadContextRecord);
   const environmentRecords = records.filter(isEnvironmentContextRecord);
-  const prompt = replaceComposerContextReferences(
-    recallableComposerPrompt(
-      message.text,
-      new Set([
-        ...[...threadRecords, ...environmentRecords].map((record) => record.contextId),
-        ...attachmentChips.keys(),
-      ]),
+  const prompt = restoreTrailingTokenSpace(
+    replaceComposerContextReferences(
+      recallableComposerPrompt(
+        message.text,
+        new Set([
+          ...[...threadRecords, ...environmentRecords].map((record) => record.contextId),
+          ...attachmentChips.keys(),
+        ]),
+      ),
+      (occurrence) => attachmentChips.get(occurrence.contextId) ?? occurrence.source,
     ),
-    (occurrence) => attachmentChips.get(occurrence.contextId) ?? occurrence.source,
+    collectComposerPromptInlineTokens,
   );
   // A record whose chip is gone from the text would put the chip back when written to the draft.
   const referenced = new Set<string>(

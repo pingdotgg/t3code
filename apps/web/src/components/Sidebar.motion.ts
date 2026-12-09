@@ -286,14 +286,15 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
       positions = next;
       if (scroller !== null) scrollTop = scroller.scrollTop;
     },
-    release() {
+    release(labelHeight: number) {
       suspend();
-      const origin = parent.getBoundingClientRect().top;
+      const offset = Math.min(labelHeight, scroller?.scrollTop ?? 0);
+      const origin = parent.getBoundingClientRect().top + offset;
       const tops = new Map<HTMLElement, number>();
       forEachSidebarListRow(parent, (node) => {
         if (!exiting.has(node)) tops.set(node, node.getBoundingClientRect().top - origin);
       });
-      released = { tops, scrollTop: scroller?.scrollTop ?? 0 };
+      released = { tops, scrollTop: (scroller?.scrollTop ?? 0) - offset };
     },
     suspend,
     dispose() {

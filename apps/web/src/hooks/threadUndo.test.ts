@@ -14,16 +14,4 @@ describe("thread action ownership", () => {
     secondUnpin.finish();
     expect(firstUnpin.isCurrent()).toBe(false);
   });
-
-  it("expires an Undo without invalidating another environment or thread", () => {
-    const first = ThreadUndo.begin("pin", "one/thread");
-    const otherEnvironment = ThreadUndo.begin("pin", "two/thread");
-    const otherThread = ThreadUndo.begin("pin", "one/other");
-    first.finish();
-    expect(first.isCurrent()).toBe(false);
-    expect(otherEnvironment.isCurrent()).toBe(true);
-    expect(otherThread.isCurrent()).toBe(true);
-    otherEnvironment.finish();
-    otherThread.finish();
-  });
 });

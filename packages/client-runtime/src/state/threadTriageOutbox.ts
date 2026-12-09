@@ -13,6 +13,7 @@ import * as Exit from "effect/Exit";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 
 import {
@@ -41,7 +42,7 @@ const isTransient = (cause: Cause.Cause<unknown>) =>
  * What the user acted on: the thread's work and every triage decision with its time. A rename,
  * tag change or visit is left out, so it does not drop the queued change.
  */
-function seenState(thread: OrchestrationV2ThreadShell) {
+function seenState(thread: OrchestrationV2ThreadShell, withOrder = true) {
   return JSON.stringify([
     thread.latestRunId,
     thread.status,
@@ -55,6 +56,7 @@ function seenState(thread: OrchestrationV2ThreadShell) {
       thread.snoozedAt,
       thread.pinnedAt,
     ].map((time) => (time == null ? null : DateTime.toEpochMillis(time))),
+    ...(withOrder ? [[thread.pinOrderKey ?? null, thread.activeOrderKey ?? null]] : []),
   ]);
 }
 
@@ -87,7 +89,9 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
   const entriesAtom = Atom.make<PendingThreadTriages>([]).pipe(Atom.keepAlive);
   // Storage is shared with other tabs, so memory takes each result in the order storage gave it.
   const order = Semaphore.makeUnsafe(1);
-  const update = Effect.fn("ThreadTriageOutbox.update")(function* (
+  // Untraced, like `replay`: both run on every shell status of every environment, mostly to read
+  // an empty store, and a traced call captures a stack each time.
+  const update = Effect.fnUntraced(function* (
     registry: AtomRegistry.AtomRegistry,
     change: (stored: PendingThreadTriages) => PendingThreadTriages,
   ) {
@@ -124,7 +128,7 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
         ).pipe(provideAtomRuntime(registry, input.runtime), Effect.ignore);
 
   // The live shell is the server's state: it wins over a change made against an older one.
-  const replay = Effect.fn("ThreadTriageOutbox.replay")(function* (
+  const replay = Effect.fnUntraced(function* (
     registry: AtomRegistry.AtomRegistry,
     environmentId: EnvironmentId,
   ) {
@@ -152,7 +156,8 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
       const thread = find(family?.value ?? shell());
       if (
         thread !== undefined &&
-        seenState(thread) === entry.seen &&
+        // A change stored before order keys were compared has none, so it matches without them.
+        (seenState(thread) === entry.seen || seenState(thread, false) === entry.seen) &&
         input.apply(thread, entry.action, DateTime.nowUnsafe()) !== thread
       ) {
         const sent = yield* Effect.exit(input.send(registry, entry));
@@ -170,9 +175,17 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
         : Effect.asVoid(read(get.registry)),
     ),
   );
+  // Another tab's change arrives only through storage; the next shell status would be too late.
+  const storeChangesAtom = input.runtime.atom((get) =>
+    Effect.gen(function* () {
+      const store = yield* ThreadTriageOutboxStore;
+      yield* Stream.runForEach(store.changes, () => Effect.ignore(read(get.registry)));
+    }),
+  );
   const environmentEntriesAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       get.mount(syncAtom(environmentId));
+      get.mount(storeChangesAtom);
       return get(entriesAtom).filter((entry) => entry.environmentId === environmentId);
     }),
   );
