@@ -25,6 +25,7 @@ import {
 import {
   AuthSettingsWriteScope,
   type EnvironmentId,
+  type IssueTrackerAuthentication,
   type IssueTrackerConnection,
   type IssueTrackerConnectionList,
   type ProjectId,
@@ -853,7 +854,7 @@ export function IssueTrackerScreen() {
     <SettingsPage>
       <Note>{issueTrackerSummary(tracker, bindings, m)}</Note>
       <IssueTrackerCredentialForm
-        title={tracker.credential.label}
+        title={tracker.environmentLogin ? tracker.displayName : tracker.credential.label}
         environmentId={environmentId}
         tracker={tracker}
         disabled={disabled}
@@ -894,15 +895,21 @@ function IssueTrackerCredentialForm(props: {
 }) {
   const m = useMessages();
   const { environmentId, tracker } = props;
-  const fields = tracker.credential.fields ?? [];
+  const login = tracker.environmentLogin;
+  const [authentication, setAuthentication] = useState<IssueTrackerAuthentication>(
+    props.addAccount ? "token" : (tracker.authentication ?? "token"),
+  );
+  const environment = authentication === "environment" && login !== undefined;
+  const fields = environment ? login.fields : (tracker.credential.fields ?? []);
   const initialDrafts = props.addAccount ? {} : (tracker.fields ?? {});
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>(initialDrafts);
   const [generation, setGeneration] = useState(0);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const complete = fields.every((field) => drafts[field.key]?.trim());
-  const submit = async (token: string | null) => {
-    if (token !== null && !complete) return;
+  const locked = props.disabled || busy;
+  const submit = async (token: string | null | undefined) => {
+    if (locked || (token !== null && !complete)) return;
     setBusy(true);
     setFailure(null);
     const result = await runAtomCommand(
@@ -912,7 +919,7 @@ function IssueTrackerCredentialForm(props: {
         environmentId,
         input: {
           tracker: tracker.tracker,
-          token,
+          ...(token === undefined ? { authentication: "environment" as const } : { token }),
           ...(props.addAccount ? { addAccount: true } : { accountId: tracker.accountId }),
           ...(token === null || fields.length === 0
             ? {}
@@ -937,42 +944,68 @@ function IssueTrackerCredentialForm(props: {
     setFailure(issueTrackerConnectFailure(error) ?? mNow(msg("The request failed.")));
   };
   const helpUrl = tracker.credential.helpUrl;
-  const locked = props.disabled || busy;
   const replacing = tracker.connected && !props.addAccount;
   return (
     <>
       <GroupedSection title={props.title} {...(props.footer ? { footer: props.footer } : {})}>
+        {login ? (
+          <GroupedRow
+            title={m(msg("Authentication"))}
+            detail={environment ? login.label : tracker.credential.label}
+            disabled={locked}
+            onPress={() => {
+              void chooseOption(m(msg("Authentication")), [
+                { title: tracker.credential.label, selected: !environment },
+                { title: login.label, selected: environment },
+              ]).then((index) => {
+                if (index !== 0 && index !== 1) return;
+                setAuthentication(index === 1 ? "environment" : "token");
+                setFailure(null);
+              });
+            }}
+          />
+        ) : null}
         {fields.map((field) => (
           <LabeledField
             key={`${field.key}-${generation}`}
             label={field.label}
             placeholder={field.placeholder ?? field.label}
-            defaultValue={initialDrafts[field.key] ?? ""}
+            defaultValue={drafts[field.key] ?? ""}
             onChange={(value) => setDrafts({ ...drafts, [field.key]: value })}
           />
         ))}
-        <SecretRow
-          title={
-            busy
-              ? replacing
-                ? m(msg("Replacing…"))
-                : m(msg("Connecting…"))
-              : replacing
+        {environment ? (
+          <GroupedRow
+            icon="key"
+            title={busy ? m(msg("Connecting…")) : m(msg("Connect"))}
+            subtitle={login.description}
+            disabled={locked || !complete}
+            onPress={() => void submit(undefined)}
+          />
+        ) : (
+          <SecretRow
+            title={
+              busy
+                ? replacing
+                  ? m(msg("Replacing…"))
+                  : m(msg("Connecting…"))
+                : replacing
+                  ? m(msg({ context: "verb, replaces a saved credential" })`Replace`)
+                  : m(msg({ context: "verb, connects an issue tracker" })`Connect`)
+            }
+            {...(replacing ? { subtitle: m(msg("Saved. Enter a new value to replace it")) } : {})}
+            promptTitle={tracker.credential.label}
+            placeholder={tracker.credential.label}
+            confirmText={
+              replacing
                 ? m(msg({ context: "verb, replaces a saved credential" })`Replace`)
                 : m(msg({ context: "verb, connects an issue tracker" })`Connect`)
-          }
-          {...(replacing ? { subtitle: m(msg("Saved. Enter a new value to replace it")) } : {})}
-          promptTitle={tracker.credential.label}
-          placeholder={tracker.credential.label}
-          confirmText={
-            replacing
-              ? m(msg({ context: "verb, replaces a saved credential" })`Replace`)
-              : m(msg({ context: "verb, connects an issue tracker" })`Connect`)
-          }
-          disabled={locked || !complete}
-          onEntered={(token) => void submit(token)}
-        />
-        {helpUrl ? (
+            }
+            disabled={locked || !complete}
+            onEntered={(token) => void submit(token)}
+          />
+        )}
+        {!environment && helpUrl ? (
           <ActionLine
             icon="arrow.up.right"
             title={m(msg("Create one"))}

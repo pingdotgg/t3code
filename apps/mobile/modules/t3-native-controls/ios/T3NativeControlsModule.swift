@@ -31,6 +31,7 @@ public final class T3NativeControlsModule: Module {
       Events("onSelectionChange")
       Prop("labels") { (view: T3SegmentedControlView, value: [String]) in view.labels = value }
       Prop("selectedIndex") { (view: T3SegmentedControlView, value: Int) in view.selectedIndex = value }
+      Prop("disabled") { (view: T3SegmentedControlView, value: Bool) in view.disabled = value }
       Prop("trackColor") { (view: T3SegmentedControlView, value: UIColor) in view.trackColor = value }
       Prop("selectedColor") { (view: T3SegmentedControlView, value: UIColor) in view.selectedColor = value }
       Prop("textColor") { (view: T3SegmentedControlView, value: UIColor) in view.textColor = value }

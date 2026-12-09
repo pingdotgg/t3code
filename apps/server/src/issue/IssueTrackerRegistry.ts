@@ -4,12 +4,15 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import type { HttpClient } from "effect/http";
 import { IssueTrackerKind, SourceControlProviderKind } from "@t3tools/contracts";
 import {
   isStandaloneIssueTracker,
   type IssueTrackerApi,
   type StandaloneIssueTrackerApi,
 } from "@t3tools/source-control-core/server/IssueTracker";
+import type { IssueTrackerHost } from "@t3tools/source-control-core/server/IssueTrackerHost";
+import type { SourceControlHost } from "@t3tools/source-control-core/server/SourceControlHost";
 
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import * as IssueTrackerHostLive from "./IssueTrackerHostLive.ts";
@@ -38,7 +41,15 @@ export function fromTrackers(
 }
 
 /** Trackers that are not a git host's own. Each signs requests with a credential from Settings. */
-const STANDALONE_TRACKERS = new Map([
+type StandaloneTrackerImport = () => Promise<{
+  readonly make: Effect.Effect<
+    StandaloneIssueTrackerApi,
+    never,
+    HttpClient.HttpClient | IssueTrackerHost | SourceControlHost
+  >;
+}>;
+
+const STANDALONE_TRACKERS = new Map<IssueTrackerKind, StandaloneTrackerImport>([
   [IssueTrackerKind.make("linear"), () => import("@t3tools/issue-tracker-linear/server/driver")],
   [IssueTrackerKind.make("jira"), () => import("@t3tools/issue-tracker-jira/server/driver")],
 ]);

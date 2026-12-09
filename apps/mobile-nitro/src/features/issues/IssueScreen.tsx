@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { resolveChangeRequestLinkTarget } from "@t3tools/client-runtime/change-request-links";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -33,6 +34,7 @@ import {
   issues,
 } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
@@ -431,25 +433,48 @@ function LinkedPullRequests(props: Rows["linkedPullRequests"]) {
       <SectionHeading title={m(msg("Linked pull requests"))} />
       {props.detail.linkedPullRequests.map((link) => {
         const status = pullRequestStatus(link);
+        const open = () => {
+          if (sameHost) {
+            navigation.push("PullRequest", {
+              environmentId: params.environmentId,
+              projectId: params.projectId,
+              ...(params.host ? { host: params.host } : {}),
+              repository: link.repository,
+              number: link.number,
+              title: `#${link.number}`,
+            });
+            return;
+          }
+          const target = resolveChangeRequestLinkTarget({
+            url: link.url,
+            projects: appAtomRegistry.get(environmentProjects.projectsAtom),
+            configLoaded: (environmentId) =>
+              appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)) !== null,
+            environmentId: params.environmentId,
+            projectId: params.projectId,
+            lendHostProject: true,
+          });
+          if (target === null) {
+            openUrl(link.url);
+            return;
+          }
+          navigation.push("PullRequest", {
+            environmentId: target.project.environmentId,
+            projectId: target.project.id,
+            ...(target.host === undefined ? {} : { host: target.host }),
+            repository: target.repository,
+            number: target.number,
+            title: `#${target.number}`,
+          });
+        };
         return (
           <LinkCard
-            key={`${link.repository}#${link.number}`}
+            key={link.url}
             icon={status.icon}
             iconColor={toneColor(theme, status.tone)}
             title={link.title}
             subtitle={`${link.repository}#${link.number}${link.closesIssue ? ` · ${m(msg({ context: "the pull request closes this issue" })`closes`)}` : ""}`}
-            onPress={() =>
-              sameHost
-                ? navigation.push("PullRequest", {
-                    environmentId: params.environmentId,
-                    projectId: params.projectId,
-                    ...(params.host ? { host: params.host } : {}),
-                    repository: link.repository,
-                    number: link.number,
-                    title: `#${link.number}`,
-                  })
-                : openUrl(link.url)
-            }
+            onPress={open}
           />
         );
       })}

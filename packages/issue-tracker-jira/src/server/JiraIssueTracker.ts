@@ -12,6 +12,7 @@ import {
   type IssueComment,
   type IssueEvent,
   type IssueInvolvement,
+  type IssueLinkedPullRequest,
   type IssueState,
   type IssueViewerPermissions,
   type StandaloneIssueTrackerDescriptor,
@@ -25,7 +26,7 @@ import type {
 import { adfToMarkdown, hasUnwritableContent, markdownToAdf } from "./adf.ts";
 import * as JiraApi from "./JiraApi.ts";
 
-const DESCRIPTOR: StandaloneIssueTrackerDescriptor = {
+export const DESCRIPTOR: StandaloneIssueTrackerDescriptor = {
   tracker: JiraApi.KIND,
   displayName: "Jira",
   // Every Jira Cloud site; the one this server reads is part of the saved credential.
@@ -39,6 +40,11 @@ const DESCRIPTOR: StandaloneIssueTrackerDescriptor = {
       { key: "email", label: "Account email", placeholder: "you@example.com" },
     ],
   },
+  environmentLogin: {
+    label: "TWG",
+    description: "Uses the TWG login on this environment. Run twg login there first.",
+    fields: [{ key: "site", label: "Site", placeholder: "yourteam.atlassian.net" }],
+  },
 };
 
 /** `https://<site>.atlassian.net/browse/<PROJECT>-<n>`, keeping the site as the workspace. */
@@ -51,8 +57,8 @@ export function parseJiraIssueUrl(url: URL) {
   return scope === undefined ? null : { host: DESCRIPTOR.host, workspace: site, scope, key };
 }
 
-/** No reactions or development panel: Jira Cloud's public API serves neither. */
-const CAPABILITIES: IssueCapabilities = {
+/** Jira issues do not support reactions here. */
+export const CAPABILITIES: IssueCapabilities = {
   create: true,
   edit: true,
   comment: true,
@@ -60,7 +66,7 @@ const CAPABILITIES: IssueCapabilities = {
   assignees: true,
   reactions: false,
   templates: false,
-  linkedPullRequests: false,
+  linkedPullRequests: true,
   events: true,
   search: true,
   internalComments: true,
@@ -213,6 +219,38 @@ function toEvents(histories: ReadonlyArray<JiraApi.JiraHistory>): IssueEvent[] {
   return events;
 }
 
+/** The repository path and number in a pull or merge request's address on the common hosts. */
+const PULL_REQUEST_PATH =
+  /^\/(.+?)\/(?:pull|pull-requests|-\/merge_requests|pullrequest)\/(\d+)(?:\/|$)/u;
+
+function toLinkedPullRequests(
+  pullRequests: ReadonlyArray<JiraApi.JiraDevelopmentPullRequest>,
+): IssueLinkedPullRequest[] {
+  const seen = new Set<string>();
+  return pullRequests.flatMap((pullRequest) => {
+    const url = pullRequest.url?.trim() ?? "";
+    const parsed = URL.parse(url);
+    if (parsed === null || !/^https?:$/u.test(parsed.protocol) || seen.has(url)) return [];
+    seen.add(url);
+    const path = PULL_REQUEST_PATH.exec(parsed.pathname);
+    const repository = path?.[1] ?? pullRequest.repositoryName?.trim();
+    const number = Number(path?.[2] ?? /^\D*(\d+)$/u.exec(pullRequest.id ?? "")?.[1]);
+    if (!repository || !Number.isSafeInteger(number) || number < 1) return [];
+    const status = pullRequest.status?.toUpperCase();
+    return [
+      {
+        repository,
+        number,
+        title: pullRequest.name?.trim() || url,
+        url,
+        state: status === "MERGED" ? "merged" : status === "DECLINED" ? "closed" : "open",
+        isDraft: status === "DRAFT",
+        closesIssue: false,
+      } as const,
+    ];
+  });
+}
+
 /** A JQL string literal. */
 const quoted = (value: string) => `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
 
@@ -275,17 +313,6 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
       return key;
     });
 
-    const assignableBeyondPages = Effect.fn("JiraIssueTracker.assignableBeyondPages")(function* (
-      project: string,
-      named: string,
-    ) {
-      const byName = (yield* jira.findUsers(named)).find((user) => matchesUser(user, named));
-      // A picker search past the pages read sends an account id, which user search does not match.
-      if (byName !== undefined || /[\s@]/u.test(named)) return byName;
-      const { users } = yield* jira.assignable(project, { accountId: named });
-      return users.find((user) => user.accountId === named);
-    });
-
     /** The account a client named by display name, email or id, among those the project assigns. */
     const accountId = Effect.fn("JiraIssueTracker.accountId")(function* (
       operation: string,
@@ -299,10 +326,26 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
       }
       const project = projectKey(scope);
       const { users } = yield* jira.assignable(project);
-      // Jira hides users after paging, so the pages read never prove someone is missing.
-      const found =
-        users.find((user) => matchesUser(user, first)) ??
-        (yield* assignableBeyondPages(project, first));
+      if (users.some((user) => user.accountId === first)) return first;
+      // A picker can send an ID outside the loaded pages. Check it before using a display name.
+      if (!/[\s@]/u.test(first)) {
+        const exact = yield* jira.assignable(project, { accountId: first });
+        if (exact.users.some((user) => user.accountId === first)) return first;
+      }
+      const visible = users.filter((user) => matchesUser(user, first));
+      const matches =
+        visible.length > 0
+          ? visible
+          : (yield* jira.findUsers(first)).filter((user) => matchesUser(user, first));
+      const ids = new Set(matches.map((user) => user.accountId));
+      if (ids.size > 1) {
+        return yield* JiraApi.fail(
+          operation,
+          "failed",
+          `"${first}" matches more than one Jira account. Use an account ID.`,
+        );
+      }
+      const [found] = ids;
       if (found === undefined) {
         return yield* JiraApi.fail(
           operation,
@@ -310,7 +353,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
           `"${first}" cannot be assigned issues in this Jira project.`,
         );
       }
-      return found.accountId;
+      return found;
     });
 
     const labelNames = (operation: string, labels: ReadonlyArray<string>) =>
@@ -395,10 +438,10 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
 
       getIssue: Effect.fn("JiraIssueTracker.getIssue")(function* (input) {
         const key = yield* requireKey("getIssue", input.key);
-        const [origin, issue, page, allowed, me] = yield* Effect.all(
+        const [origin, { issue, pullRequests }, page, allowed, me] = yield* Effect.all(
           [
             jira.origin,
-            jira.getIssue(key),
+            jira.getIssueWithPullRequests(key),
             jira.getComments({ key, startAt: 0, limit: COMMENTS_PAGE }),
             jira
               .permissions(key, [
@@ -434,7 +477,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
             : {}),
           commentsCursor: page.total > page.comments.length ? String(page.comments.length) : null,
           events: toEvents(issue.changelog?.histories ?? []),
-          linkedPullRequests: [],
+          linkedPullRequests: toLinkedPullRequests(pullRequests),
         };
       }),
 

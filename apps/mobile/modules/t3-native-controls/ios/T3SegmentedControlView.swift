@@ -15,6 +15,7 @@ final class T3SegmentedControlView: ExpoView {
     }
   }
   var selectedIndex = -1 { didSet { updateSelection() } }
+  var disabled = false { didSet { control.isEnabled = !disabled } }
   var trackColor: UIColor = .secondarySystemBackground { didSet { if trackColor != oldValue { control.backgroundColor = trackColor } } }
   var selectedColor: UIColor = .secondarySystemFill { didSet { if selectedColor != oldValue { control.selectedSegmentTintColor = selectedColor } } }
   var textColor: UIColor = .label { didSet { if textColor != oldValue { updateColors() } } }
