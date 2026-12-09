@@ -31,3 +31,29 @@ export function offeredPromptSuggestion<Suggestion extends { readonly runId: Run
     ? suggestion
     : null;
 }
+
+/**
+ * Whether a native composer may show the suggestion in place of its placeholder. A client names
+ * every state here, so none of them can show a follow-up over a draft, a request or running work.
+ */
+export function composerOffersPromptSuggestion(composer: {
+  /** No text (whitespace counts as text: it hides the placeholder), attachment or review comment. */
+  readonly empty: boolean;
+  /** A run is active or queued, Stop or Resume shows, or a send is in flight. */
+  readonly working: boolean;
+  /** An approval or question owns the composer. */
+  readonly requestOpen: boolean;
+  readonly editingQueuedMessage: boolean;
+  readonly dictating: boolean;
+  /** After `/clear` the next session cannot see what the suggestion refers to. */
+  readonly freshSessionArmed: boolean;
+}): boolean {
+  return (
+    composer.empty &&
+    !composer.working &&
+    !composer.requestOpen &&
+    !composer.editingQueuedMessage &&
+    !composer.dictating &&
+    !composer.freshSessionArmed
+  );
+}

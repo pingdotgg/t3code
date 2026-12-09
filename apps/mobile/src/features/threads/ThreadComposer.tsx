@@ -114,6 +114,7 @@ import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
 import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
 import { useComposerCommandMenu } from "./use-composer-command-menu";
 import { usePromptSuggestion } from "./usePromptSuggestion";
+import { composerOffersPromptSuggestion } from "@t3tools/client-runtime/state/prompt-suggestion";
 import type { ComposerEnvironmentCandidate } from "@t3tools/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import {
@@ -161,8 +162,11 @@ export interface ThreadComposerProps {
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   readonly onFreshSession?: () => void;
   readonly offersSideChat?: boolean;
-  /** False while an approval, question or queued edit owns the composer. */
-  readonly offersPromptSuggestion?: boolean;
+  /** Present where the composer may show the next-prompt suggestion. */
+  readonly promptSuggestion?: {
+    /** An approval or question owns the composer. */
+    readonly requestOpen: boolean;
+  };
   readonly serverConfig: T3ServerConfig | null;
   readonly queueCount: number;
   readonly activeThreadBusy: boolean;
@@ -487,25 +491,23 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const isVoiceInputPresented = voicePresentation.statusKind === "active";
   const promptSuggestion = usePromptSuggestion(
     props.selectedThread,
-    props.offersPromptSuggestion === true &&
+    props.promptSuggestion !== undefined &&
       !props.isDraft &&
       props.canOperateThread &&
       // Older servers decode the missing setting as false, so true also proves the method exists.
       props.serverConfig?.settings.promptSuggestionsEnabled === true,
   );
-  // The editor shows its placeholder only while the draft is empty, whitespace included. After
-  // /clear the next message starts a session that cannot see what the suggestion refers to.
-  const offeredPromptSuggestion =
-    draftMessage.length === 0 &&
-    !hasContent &&
-    !props.activeThreadBusy &&
-    !showStopAction &&
-    !showResumeAction &&
-    !isSubmissionLocked &&
-    !isVoiceInputPresented &&
-    freshSessionArmed !== true
-      ? promptSuggestion
-      : null;
+  const composerWorking =
+    props.activeThreadBusy || showStopAction || showResumeAction || isSubmissionLocked;
+  const offersPromptSuggestion = composerOffersPromptSuggestion({
+    empty: draftMessage.length === 0 && !hasContent,
+    working: composerWorking,
+    requestOpen: props.promptSuggestion?.requestOpen === true,
+    editingQueuedMessage: queuedEdit !== null,
+    dictating: isVoiceInputPresented,
+    freshSessionArmed: freshSessionArmed === true,
+  });
+  const offeredPromptSuggestion = offersPromptSuggestion ? promptSuggestion : null;
   // The latest render's offer, read after an await instead of the one the tap's render captured.
   const currentPromptSuggestionOffer = useEffectEvent(() => ({
     suggestion: offeredPromptSuggestion,
