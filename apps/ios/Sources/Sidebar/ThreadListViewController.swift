@@ -10,6 +10,9 @@ private final class ThreadTableView: UITableView {
 class ThreadListViewController: UITableViewController {
     private var returnInset: CGFloat = 0
     private var preview: Task<Void, Never>?
+    private var highlightingRow = false
+    private var swipingRow = false
+    var deferredRefresh = false
     private(set) var selecting = false
     private var selectionCount: Int?
     private lazy var selectionButton = UIBarButtonItem(menu: UIMenu(children: [
@@ -94,7 +97,46 @@ class ThreadListViewController: UITableViewController {
         }
     }
 
+    // A swipe resolves its actions by index path after the initial press.
+    // Keep that row in place until UIKit dismisses its actions.
+    var interactingWithRows: Bool {
+        highlightingRow || swipingRow || tableView.isDragging || tableView.isDecelerating
+    }
+
+    func refresh() {}
+
+    override func tableView(_ tableView: UITableView, didHighlightRowAt indexPath: IndexPath) {
+        highlightingRow = true
+    }
+
     override func tableView(_ tableView: UITableView, didUnhighlightRowAt indexPath: IndexPath) {
+        highlightingRow = false
+        preview?.cancel()
+        preview = nil
+        if deferredRefresh { refresh() }
+    }
+
+    override func tableView(_ tableView: UITableView, willBeginEditingRowAt indexPath: IndexPath) {
+        swipingRow = true
+    }
+
+    override func tableView(_ tableView: UITableView, didEndEditingRowAt indexPath: IndexPath?) {
+        swipingRow = false
+        if deferredRefresh { refresh() }
+    }
+
+    override func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate && deferredRefresh { refresh() }
+    }
+
+    override func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        if deferredRefresh { refresh() }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        highlightingRow = false
+        swipingRow = false
         preview?.cancel()
         preview = nil
     }

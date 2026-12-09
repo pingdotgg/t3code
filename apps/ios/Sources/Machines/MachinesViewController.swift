@@ -68,7 +68,6 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
     private var display = MachineInbox.Display()
     private var notices: [String: String] = [:]
     private var rendering: Task<Void, Never>?
-    private var deferred = false
 
     private lazy var source = Source(tableView: tableView) { [weak self] table, path, row in
         guard let self else { return nil }
@@ -549,20 +548,20 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
         updateAll()
     }
 
-    private func refresh() {
+    override func refresh() {
         guard visible || pendingJump != nil else { return }
         // Keep the old list until each included machine has applied the new filter.
         guard !listedMachines.contains(where: { feeds[$0]?.changingFilter == true }) else { return }
-        guard rendering == nil, !tableView.isDragging && !tableView.isDecelerating else { deferred = true; return }
-        deferred = false
+        guard rendering == nil, !interactingWithRows else { deferredRefresh = true; return }
+        deferredRefresh = false
         let slices = listedMachines.sorted().compactMap { feeds[$0]?.inbox }
         rendering = Task { [weak self, display] in
             let result = await display.replacing(with: slices)
             guard !Task.isCancelled, let self else { return }
             rendering = nil
-            if tableView.isDragging || tableView.isDecelerating { deferred = true; return }
+            if interactingWithRows { deferredRefresh = true; return }
             apply(result.next, moved: result.moved, changed: result.changed)
-            if deferred { refresh() }
+            if deferredRefresh { refresh() }
             else if let index = pendingJump, !feeds.values.contains(where: \.isRendering) {
                 pendingJump = nil
                 if !visible { pause() }
@@ -680,15 +679,8 @@ final class MachinesViewController: ThreadListViewController, UITextFieldDelegat
         }
     }
 
-    override func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-        if deferred && !decelerate { refresh() }
-    }
-
-    override func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
-        if deferred { refresh() }
-    }
-
     override func tableView(_ tableView: UITableView, didHighlightRowAt indexPath: IndexPath) {
+        super.tableView(tableView, didHighlightRowAt: indexPath)
         guard case .thread(let id) = source.itemIdentifier(for: indexPath) else { return }
         preparePreview(id.thread, on: feeds[id.machine]?.workspace)
     }

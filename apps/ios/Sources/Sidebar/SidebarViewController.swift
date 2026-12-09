@@ -115,7 +115,6 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
     private var wake: Timer?
     private var list = SidebarList()
     private var visible = false
-    private var deferredRefresh = false
     private var newerShell = false
     private var restoreTop = false
     private var searchOnAppear = false
@@ -618,7 +617,7 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
         refresh()
     }
 
-    private func refresh() {
+    override func refresh() {
         if let picker, let owner { picker.configure(machines: [owner]) }
         guard visible else { return }
         renderTask?.cancel()
@@ -628,7 +627,7 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
             updateToolbar(animated: false)
         }
         guard !loadingPreviews else { return }
-        if tableView.isDragging || tableView.isDecelerating {
+        if interactingWithRows {
             deferredRefresh = true
             return
         }
@@ -640,21 +639,13 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
             let changed = await result.changedRows(from: list)
             guard !Task.isCancelled, let self else { return }
             renderTask = nil
-            if tableView.isDragging || tableView.isDecelerating {
+            if interactingWithRows {
                 deferredRefresh = true
             } else {
                 apply(result, changed: changed)
                 if newerShell { refresh() }
             }
         }
-    }
-
-    override func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-        if !decelerate && deferredRefresh { refresh() }
-    }
-
-    override func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
-        if deferredRefresh { refresh() }
     }
 
     private func apply(_ result: SidebarList, changed: [SidebarList.Row]) {
@@ -755,6 +746,7 @@ final class SidebarViewController: ThreadListViewController, UISearchBarDelegate
     }
 
     override func tableView(_ tableView: UITableView, didHighlightRowAt indexPath: IndexPath) {
+        super.tableView(tableView, didHighlightRowAt: indexPath)
         guard case .thread(let id) = source.itemIdentifier(for: indexPath) else { return }
         preparePreview(id, on: owner)
     }
