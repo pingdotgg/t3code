@@ -597,6 +597,40 @@ describe("pull request detail decoding", () => {
     ]);
   });
 
+  it.each([
+    ["skipped while the pull request was a draft", "SKIPPED"],
+    ["cancelled before the pull request was reopened", "CANCELLED"],
+  ])(
+    "waits for a required check whose only run was %s while a newer run of its workflow is underway",
+    (_label, conclusion) => {
+      const ci = { workflowName: "CI", workflowId: "W_kwDORLtfbc4N00ni" };
+      const detail = detailOf([
+        inWorkflow({
+          ...ci,
+          runNumber: 41,
+          name: "gate",
+          isRequired: true,
+          conclusion,
+          startedAt: "2026-12-03T10:00:00Z",
+          completedAt: "2026-12-03T10:00:01Z",
+        }),
+        inWorkflow({
+          ...ci,
+          runNumber: 42,
+          name: "build",
+          isRequired: false,
+          status: "IN_PROGRESS",
+          startedAt: "2026-12-03T10:05:00Z",
+        }),
+      ]);
+
+      expect(detail.checks.map((check) => [check.name, check.status, check.required])).toEqual([
+        ["gate", "pending", true],
+        ["build", "pending", false],
+      ]);
+    },
+  );
+
   it.each([["a pull request run", "pull_request", "pull_request", "FAILURE", false, "failure"]])(
     "keeps an older run's check when the newer run is %s",
     (_label, olderEvent, newerEvent, conclusion, isRequired, status) => {
