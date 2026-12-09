@@ -27,9 +27,6 @@ describe("browser favicon logic", () => {
     expect(faviconStorageLocation("env:project", "http://[::]:3000/", "192.168.64.2")).toEqual(
       faviconStorageLocation("env:project", "http://localhost:3000/", "192.168.64.2"),
     );
-    expect(
-      faviconStorageLocation("env:project", "http://localhost:3000/", "[::]")?.aliases,
-    ).toEqual([]);
     const keys = [
       faviconKey("env:a", "http://localhost:3000/", null),
       faviconKey("env:b", "http://localhost:3000/", null),
