@@ -397,14 +397,14 @@ export function ResetCredits({
 export function UsageLimitsSection({
   selectedEnvironmentIds,
   hiddenProviders,
-  shownLimitGroups,
-  onShowLimitGroup,
+  showOtherAntigravityLimits,
+  onShowOtherAntigravityLimitsChange,
   now,
 }: {
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
   readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
-  readonly shownLimitGroups: ReadonlySet<string>;
-  readonly onShowLimitGroup: (id: string, shown: boolean) => void;
+  readonly showOtherAntigravityLimits: boolean;
+  readonly onShowOtherAntigravityLimitsChange: (shown: boolean) => void;
   readonly now: number;
 }) {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
@@ -440,8 +440,8 @@ export function UsageLimitsSection({
   return (
     <UsageLimitsPooled
       presentations={selected}
-      shownLimitGroups={shownLimitGroups}
-      onShowLimitGroup={onShowLimitGroup}
+      showOtherAntigravityLimits={showOtherAntigravityLimits}
+      onShowOtherAntigravityLimitsChange={onShowOtherAntigravityLimitsChange}
       now={now}
     />
   );
