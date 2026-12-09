@@ -1093,7 +1093,12 @@ function createComposerExtensions(richText: boolean) {
                             "bulletList",
                           ),
                         ]
-                      : [listMarkerInputRule(/^(?<marker>\d+[.)])(?<space>\s)$/, "orderedList")];
+                      : [
+                          listMarkerInputRule(
+                            /^(?<marker>\d{1,9}[.)])(?<space>\s)$/,
+                            "orderedList",
+                          ),
+                        ];
                   },
                 }),
           ),
@@ -1630,7 +1635,9 @@ function ComposerPromptEditorTiptapInner(
           if (event.key === "Enter") {
             // On Android and iOS ProseMirror replays Enter as a made-up event whose `code` is
             // always "Enter". Restore the real keydown's code: empty for a software keyboard.
-            if (!(event instanceof KeyboardEvent)) {
+            // A thread pop-out's keys are `KeyboardEvent`s of its own window.
+            const editorWindow = view.dom.ownerDocument.defaultView ?? window;
+            if (!(event instanceof editorWindow.KeyboardEvent)) {
               Object.assign(event, { code: lastKeydownCodeRef.current });
             }
             const instance = (view.dom as TiptapEditorHTMLElement).editor;
@@ -2309,8 +2316,9 @@ function ComposerPromptEditorTiptapInner(
             />
             {isEmpty && contextRecords.size === 0 && placeholder ? (
               <div
+                dir="auto"
                 className={cn(
-                  "pointer-events-none relative col-start-1 row-start-1 leading-relaxed text-placeholder",
+                  "pointer-events-none relative col-start-1 row-start-1 text-start leading-relaxed text-placeholder",
                   placeholderClassName,
                 )}
               >

@@ -967,12 +967,23 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         );
       }
     }
-    for (const row of yield* store.everyRun("running")) yield* reconcile(row);
-    for (const row of yield* store.everyRun("waiting")) yield* reconcile(row);
-    for (const row of yield* store.everyRun("paused")) {
-      const due = resumesAt(row);
-      if (due === undefined || DateTime.isLessThan(at, due)) continue;
-      yield* Effect.ignore(resumeRun(row.run_id, row));
+    const possiblyEnded = new Set(dispatched);
+    for (const status of ["running", "waiting", "paused"] as const) {
+      for (const row of yield* store.everyRun(status)) {
+        possiblyEnded.delete(row.run_id);
+        if (status !== "paused") {
+          yield* reconcile(row);
+          continue;
+        }
+        const due = resumesAt(row);
+        if (due === undefined || DateTime.isLessThan(at, due)) continue;
+        yield* Effect.ignore(resumeRun(row.run_id, row));
+      }
+    }
+    // A run can move between statuses during these reads, so confirm it has ended.
+    for (const runId of possiblyEnded) {
+      const row = yield* store.run(runId);
+      if (row === undefined || row.ended_at !== null) dispatched.delete(runId);
     }
     yield* prune(at);
   }).pipe(Effect.withSpan("Workflows.sweep"));
@@ -1470,6 +1481,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     cancel: (runId, reason) => cancel(runId, reason),
     withdraw,
     list: Effect.fn("WorkflowEngine.list")(function* (filter) {
+      if (filter.before !== undefined && (yield* store.run(filter.before)) === undefined) {
+        return yield* Effect.die(new Error(`runs' \`before\` names no run: ${filter.before}.`));
+      }
       return (yield* store.runsWhere(filter)).map((row) => ({
         id: row.run_id,
         workflow: row.workflow,
@@ -1530,6 +1544,24 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       };
     }),
     list: Effect.fn("Workflows.list")(function* (filter) {
+      if (filter?.before !== undefined || filter?.limit !== undefined) {
+        if (filter.before !== undefined && (yield* store.run(filter.before)) === undefined) {
+          return yield* new WorkflowInputError({
+            problem: `No run ${filter.before} to list after.`,
+          });
+        }
+        // One ordered list, so a page ends where the next begins. As in `t3 workflow list`, a
+        // skipped run no other run invoked is listed only when asked for by status.
+        const rows = yield* store.runsWhere({
+          status: filter.status,
+          tag: filter.tag,
+          subject: filter.subject,
+          before: filter.before,
+          limit: filter.limit,
+          skippedTopLevel: filter.status === undefined ? false : undefined,
+        });
+        return rows.map(toRun);
+      }
       if (filter?.tag === undefined && filter?.subject === undefined)
         return (yield* store.runs(filter?.status)).map(toRun);
       const where = { status: filter.status, tag: filter.tag, subject: filter.subject };

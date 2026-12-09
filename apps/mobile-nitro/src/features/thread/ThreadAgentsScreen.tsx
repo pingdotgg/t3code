@@ -197,6 +197,7 @@ function AgentRow(props: {
             fontWeight="medium"
             color={theme.foreground}
             numberOfLines={1}
+            iosRenderer="label"
             layout={{ flexShrink: 1 }}
           >
             {title}
@@ -205,7 +206,13 @@ function AgentRow(props: {
             {summarizeSubagentStatuses([subagent.status], m)}
           </Text>
           {subagent.remoteChild === undefined ? null : (
-            <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flexShrink: 1 }}>
+            <Text
+              fontSize={12}
+              color={theme.muted}
+              numberOfLines={1}
+              iosRenderer="label"
+              layout={{ flexShrink: 1 }}
+            >
               {m(msg`on ${{ label: subagent.remoteChild.label }}`)}
             </Text>
           )}

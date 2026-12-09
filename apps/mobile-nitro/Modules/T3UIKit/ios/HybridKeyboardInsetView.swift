@@ -233,11 +233,13 @@ final class KeyboardInsetHostView: UIView {
     _ total: CGFloat, indicator: CGFloat, searching children: ArraySlice<UIView>
   ) {
     if insetScrollView == nil || insetScrollView?.isDescendant(of: self) != true {
+      insetScrollView?.panGestureRecognizer.removeTarget(self, action: #selector(listPanned(_:)))
       insetScrollView = nil
       offsetObservation = nil
       if let scrollView = children.lazy.compactMap({ self.firstScrollView(in: $0) }).first {
         insetScrollView = scrollView
         scrollView.keyboardDismissMode = .interactive
+        scrollView.panGestureRecognizer.addTarget(self, action: #selector(listPanned(_:)))
         appliedInset = 0
         appliedIndicatorInset = 0
         applyAnchoring()
@@ -265,6 +267,27 @@ final class KeyboardInsetHostView: UIView {
       // Non-chat lists (forms, issue detail) let UIKit scroll focused inputs into view; only clamp
       // if shrinking the inset leaves the offset past the new end.
       scrollView.contentOffset.y = maxY
+    }
+  }
+
+  // Interactive dismissal starts only once the finger reaches the keyboard, below the floating
+  // composer, so a drag toward older messages in a chat dismisses it outright, like apps/mobile.
+  private static let keyboardDismissDragDistance: CGFloat = 16
+  private var dismissesKeyboardOnDrag = false
+
+  @objc private func listPanned(_ pan: UIPanGestureRecognizer) {
+    switch pan.state {
+    case .began:
+      dismissesKeyboardOnDrag =
+        anchorsToEnd && tracker.frame.height - safeAreaInsets.bottom > 0
+    case .changed:
+      guard dismissesKeyboardOnDrag,
+        pan.translation(in: self).y > KeyboardInsetHostView.keyboardDismissDragDistance
+      else { return }
+      dismissesKeyboardOnDrag = false
+      window?.endEditing(true)
+    default:
+      dismissesKeyboardOnDrag = false
     }
   }
 
