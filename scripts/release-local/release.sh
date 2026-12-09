@@ -280,7 +280,15 @@ for feed in latest-mac.yml latest-linux-arm64.yml; do
 done
 
 git tag "s3-v$VERSION" "$SHA"
-git push -q origin "s3-v$VERSION" || echo "warning: could not push tag s3-v$VERSION" >&2
+# A GitHub token in the secrets folder, when present: the self-hosted runner's job cannot read
+# gh's token from the keychain.
+if [ -f "$SECRETS/github-token" ]; then
+  GH_TOKEN="$(cat "$SECRETS/github-token")" git -c credential.helper= \
+    -c 'credential.helper=!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' \
+    push -q origin "s3-v$VERSION" || echo "warning: could not push tag s3-v$VERSION" >&2
+else
+  git push -q origin "s3-v$VERSION" || echo "warning: could not push tag s3-v$VERSION" >&2
+fi
 
 log "Released S3 Code $VERSION in $(( (SECONDS - START) / 60 ))m$(( (SECONDS - START) % 60 ))s"
 echo "  Desktop: $FEED_URL/slop3-latest-arm64.dmg"
