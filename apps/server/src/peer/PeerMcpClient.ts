@@ -22,6 +22,15 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 
+const uncertainCall = Symbol("PeerMcpClient.UncertainCall");
+
+/** A transport failure or unusable reply that allows retrying a recorded keyed launch. */
+export class UncertainCall extends OrchestratorMcpFailure {
+  readonly [uncertainCall] = true;
+}
+
+export const isUncertainCall = (error: OrchestratorMcpFailure) => uncertainCall in error;
+
 /** The only MCP protocol version a T3 Code `/mcp` registers. */
 const PROTOCOL_VERSION = "2025-06-18";
 
@@ -51,6 +60,8 @@ export class PeerMcpClient extends Context.Service<
       /** The thread here the call is made for, sent as `T3-Sender-Thread`. */
       readonly sender?: OrchestrationV2LinkedSender;
       readonly success: S;
+      /** Refuse a launch replay through a replacement OAuth grant. */
+      readonly expectedLinkIdentity?: string;
     }) => Effect.Effect<S["Type"], OrchestratorMcpFailure>;
   }
 >()("t3/peer/PeerMcpClient") {}
@@ -81,29 +92,29 @@ const OUTCOME_UNKNOWN =
 
 /**
  * A lost transport, as the agent that asked hears it: what kind of failure it
- * was, whether the call can have run there, and whether to retry. All stay
- * `orchestration_error`, which `RemoteDelegation` already follows again.
+ * was, whether the call can have run there, and whether to retry. All use
+ * the `orchestration_error` code.
  */
 export const transportFailure = {
   /** No address answered as this peer, so the token never left. */
   unreachable: (didNotAnswer: string) =>
-    new OrchestratorMcpFailure({
+    new UncertainCall({
       code: "orchestration_error",
       message: `${didNotAnswer} It may be offline or asleep, or its address may have changed, and the call did not run there. Retrying right away rarely helps: go on with other work and try again later, or tell the user it is unreachable.`,
     }),
   /** The peer answered the reachability check, then no session started. */
-  sessionNotStarted: new OrchestratorMcpFailure({
+  sessionNotStarted: new UncertainCall({
     code: "orchestration_error",
     message: `The linked environment answered a reachability check, then did not start a session. It may be waking up or restarting. ${NOTHING_SENT}`,
   }),
   /** The tool request left and no reply came back. */
-  replyLost: new OrchestratorMcpFailure({
+  replyLost: new UncertainCall({
     code: "orchestration_error",
     message: `The connection to the linked environment dropped before its reply arrived. ${OUTCOME_UNKNOWN}`,
   }),
   /** A 5xx is mostly a tunnel or proxy speaking for a peer behind it, such as Cloudflare's 524. */
   gateway: (status: number, toolRequestSent: boolean) =>
-    new OrchestratorMcpFailure({
+    new (toolRequestSent ? UncertainCall : OrchestratorMcpFailure)({
       code: "orchestration_error",
       message: `The linked environment's address answered HTTP ${status} instead of T3 Code. That is usually a tunnel or proxy in front of it reporting that T3 Code there is down, restarting, or took too long. ${toolRequestSent ? OUTCOME_UNKNOWN : NOTHING_SENT}`,
     }),
@@ -251,6 +262,16 @@ const make = Effect.gen(function* () {
   const call: PeerMcpClient["Service"]["call"] = Effect.fn("PeerMcpClient.call")(
     function* (input) {
       const resolved = yield* links.resolve(input.environmentId);
+      if (
+        input.expectedLinkIdentity !== undefined &&
+        resolved.link.launchIdentity !== input.expectedLinkIdentity
+      ) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message:
+            "The destination was linked again. Its original launch identity cannot be replayed through the replacement link.",
+        });
+      }
       const limitHeader = {
         [McpInvocationContext.MODE_LIMIT_HEADER]: `${input.limits.runtimeMode}/${input.limits.interactionMode}`,
       };
@@ -328,7 +349,7 @@ const make = Effect.gen(function* () {
       ).pipe(
         Effect.mapError(
           () =>
-            new OrchestratorMcpFailure({
+            new UncertainCall({
               code: "orchestration_error",
               message: "The linked environment answered in an unexpected shape.",
             }),

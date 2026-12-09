@@ -177,7 +177,7 @@ export function subagentThreadTarget(
     return { environmentId, threadId: subagent.childThreadId };
   }
   const remote = subagent.remoteChild;
-  if (remote === undefined) return null;
+  if (remote?.threadId === undefined) return null;
   const target = { environmentId: remote.environmentId, threadId: remote.threadId };
   const open = resolveLinkedThreadOpen({
     environmentId: remote.environmentId,

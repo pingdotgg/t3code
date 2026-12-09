@@ -2670,6 +2670,8 @@
   "295506a7f56f39ef": "Pausad",
   "4e534d11043e22f2": "Sover",
   "02f1544098540869": "I kö",
+  "8c8d8d474465a35e": "Startar",
+  "d1bd08c85ff38ffb": [["status"], " på ", ["label"], "."],
   "55023ba0bf45e03e": "Väntar",
   "ec64197f38b8217c": "Klar",
   "f2d69af8bb8ab95f": "Stoppad",

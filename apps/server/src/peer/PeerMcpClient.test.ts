@@ -66,6 +66,7 @@ const probeThrough = Effect.fn(function* (
               Effect.succeed({
                 link: {
                   environmentId: box.environmentId,
+                  launchIdentity: "fixture-grant",
                   label: box.label,
                   urls: ["https://peer.example"],
                   access: "auto",
@@ -216,23 +217,59 @@ it.effect("keeps the expiry the peer answers with, so a used link outlives its f
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("renews a missing peer session once and reuses its replacement", () =>
+it.effect.each([
+  { name: "empty result", status: 200, body: "{}", uncertain: false },
+  { name: "HTTP refusal", status: 403, body: "", uncertain: false },
+  { name: "gateway failure after send", status: 503, body: "", uncertain: true },
+  {
+    name: "tool refusal",
+    status: 200,
+    body: JSON.stringify({
+      result: {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              code: "orchestration_error",
+              message: "The operation could not be completed.",
+            }),
+          },
+        ],
+      },
+    }),
+    uncertain: false,
+  },
+  {
+    name: "version mismatch",
+    status: 200,
+    body: JSON.stringify({ result: { content: [{ type: "text", text: "{}" }] } }),
+    uncertain: false,
+  },
+  { name: "unreadable answer", status: 200, body: "not JSON", uncertain: true },
+  { name: "lost response", status: 200, body: "", uncertain: true },
+])("renews a missing peer session and distinguishes $name from an uncertain call", (answer) =>
   Effect.gen(function* () {
     const sessionHeaders: Array<string | undefined> = [];
-    const statuses = [200, 202, 404, 200, 202, 200, 200, 200];
+    const statuses = [200, 202, 404, 200, 202, 200, 200, answer.status];
     const outcomes: Array<string | null> = [];
     const expiries: Array<string> = [];
     const http = HttpClient.make((request) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         const index = sessionHeaders.length;
         sessionHeaders.push(request.headers["mcp-session-id"]);
+        if (index === 7 && answer.name === "lost response") {
+          return yield* new HttpClientError.HttpClientError({
+            reason: new HttpClientError.TransportError({ request }),
+          });
+        }
         const status = statuses[index];
         if (status === undefined) throw new Error("Unexpected retry");
         return HttpClientResponse.fromWeb(
           request,
           new Response(
             index === 7
-              ? "{}"
+              ? answer.body
               : index >= 5
                 ? JSON.stringify({
                     result: {
@@ -268,6 +305,7 @@ it.effect("renews a missing peer session once and reuses its replacement", () =>
                 Effect.succeed({
                   link: {
                     environmentId: box.environmentId,
+                    launchIdentity: "fixture-grant",
                     label: box.label,
                     urls: ["https://peer.example"],
                     access: "auto",
@@ -310,7 +348,13 @@ it.effect("renews a missing peer session once and reuses its replacement", () =>
         success: Result,
       })
       .pipe(Effect.flip);
-    expect(outcomes).toEqual([null, null, empty.message]);
+    expect(PeerMcpClient.isUncertainCall(empty)).toBe(answer.uncertain);
+    // Transport failures are checked live instead of being stored on the link.
+    expect(outcomes).toEqual(
+      answer.name === "lost response" || answer.status >= 500
+        ? [null, null]
+        : [null, null, answer.name === "tool refusal" ? null : empty.message],
+    );
     // Only the handshake answered with an expiry, and it is kept.
     expect(expiries).toEqual(["1970-01-02T00:00:00.000Z"]);
     expect(sessionHeaders).toEqual([
@@ -392,21 +436,25 @@ const answering = (answers: ReadonlyArray<number | "drop">) => {
 it.effect.each([
   {
     name: "a session that never starts",
+    uncertain: true,
     answers: ["drop"],
     says: [/did not start a session/, /The call did not run there/, /Retry once/],
   },
   {
     name: "a gateway error before the session starts",
+    uncertain: false,
     answers: [502],
     says: [/answered HTTP 502 instead of T3 Code/, /The call did not run there/, /Retry once/],
   },
   {
     name: "a reply lost after the tool request left",
+    uncertain: true,
     answers: [200, 202, "drop"],
     says: [/dropped before its reply arrived/, /may still have run there/, /Retry a read once/],
   },
   {
     name: "a tunnel timeout on the tool request",
+    uncertain: true,
     answers: [200, 202, 524],
     says: [/answered HTTP 524 instead of T3 Code/, /may still have run there/, /Retry a read once/],
   },
@@ -417,8 +465,8 @@ it.effect.each([
       recordOutcome: (_environmentId, outcome) => Effect.sync(() => outcomes.push(outcome.error)),
     });
     const failed = yield* Effect.flip(probe);
-    // Still the code RemoteDelegation follows again, unlike a revoked or expired link.
     expect(failed.code).toBe("orchestration_error");
+    expect(PeerMcpClient.isUncertainCall(failed)).toBe(failure.uncertain);
     for (const said of failure.says) expect(failed.message).toMatch(said);
     // A lost transport says nothing lasting about the link, so the listing stays clean.
     expect(outcomes).toEqual([]);

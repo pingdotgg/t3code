@@ -526,9 +526,12 @@ const reopenedRemoteTasksAtomFamily = Atom.family((key: string) => {
     // Follow-ups share a child thread, so only its newest task shows the live work.
     for (const task of tasks.toReversed()) {
       const child = task.remoteChild;
-      if (child === undefined || seen.has(threadKey(child))) continue;
-      seen.add(threadKey(child));
-      const shell = get(environmentThreadShells.quietThreadShellAtom(child));
+      if (child?.threadId === undefined) continue;
+      const childRef = { environmentId: child.environmentId, threadId: child.threadId };
+      const childKey = threadKey(childRef);
+      if (seen.has(childKey)) continue;
+      seen.add(childKey);
+      const shell = get(environmentThreadShells.quietThreadShellAtom(childRef));
       if (
         task.completedAt !== null &&
         shell?.connectionPhase === "connected" &&
@@ -587,7 +590,7 @@ export function readResponseSubagents(
       const child = { threadId: childThreadId, title };
       byTask.set(taskId, child);
       local.set(childThreadId, child);
-    } else if (remote) {
+    } else if (remote?.threadId !== undefined) {
       // A task sent to a linked environment has no thread here; its thread lives there.
       const { threadId, environmentId } = remote;
       byTask.set(taskId, { threadId, environmentId, title: title ?? remote.title });

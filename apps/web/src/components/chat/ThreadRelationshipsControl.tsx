@@ -321,11 +321,13 @@ function RemoteSubagentRow(props: {
   const gt = useGT();
   const m = useMessages();
   const { remoteChild } = props.agent;
-  const childRef = scopeThreadRef(remoteChild.environmentId, remoteChild.threadId);
+  const remoteThreadId = remoteChild.threadId;
+  const childRef =
+    remoteThreadId === undefined ? null : scopeThreadRef(remoteChild.environmentId, remoteThreadId);
   const child = useQuietThreadShell(childRef);
   const connected = useEnvironment(remoteChild.environmentId)?.connection.phase === "connected";
   const titles = useEnvironmentQuery(
-    connected && child === null
+    childRef !== null && connected && child === null
       ? orchestrationEnvironment.threadTitles({
           environmentId: childRef.environmentId,
           input: { threadIds: [childRef.threadId] },
@@ -340,11 +342,17 @@ function RemoteSubagentRow(props: {
     completedAt: props.agent.completedAt ? DateTime.formatIso(props.agent.completedAt) : null,
   };
   const showElapsed = !failed && deriveSubagentElapsedMs(timing, 0) !== null;
+  const currentTitle =
+    child?.title ?? (remoteThreadId === undefined ? undefined : titles.data?.[remoteThreadId]);
   const title = relationshipThreadTitle({
-    title: child?.title ?? titles.data?.[childRef.threadId] ?? props.agent.title ?? gt`Subagent`,
+    title: currentTitle ?? props.agent.title ?? gt`Subagent`,
     isSubagent: true,
   });
-  const opener = useLinkedThreadOpener(props.parentRef, remoteChild, title);
+  const opener = useLinkedThreadOpener(
+    props.parentRef,
+    remoteThreadId === undefined ? undefined : { ...remoteChild, threadId: remoteThreadId },
+    title,
+  );
   const trigger = useSideThreadTrigger();
   return (
     <li className="group relative flex h-8 items-center rounded-lg">
@@ -356,6 +364,7 @@ function RemoteSubagentRow(props: {
               size="sm"
               variant="ghost"
               part="row"
+              aria-disabled={opener === null || undefined}
               {...(opener ? trigger(opener.open, { panel: opener.mode === "linked" }) : {})}
             />
           }
@@ -383,7 +392,9 @@ function RemoteSubagentRow(props: {
             </span>
             <span className="shrink-0 tabular-nums">
               ·{" "}
-              {showElapsed ? (
+              {remoteThreadId === undefined && props.agent.result === null ? (
+                gt`Launching`
+              ) : showElapsed ? (
                 <AgentElapsed agent={timing} compact />
               ) : (
                 threadRelationshipStatusLabel(status, m)
@@ -395,9 +406,17 @@ function RemoteSubagentRow(props: {
           <LineageTooltipContent
             title={title}
             hint={
-              opener?.mode === "linked"
-                ? gt`Read the thread on ${{ label: remoteChild.label }}`
-                : gt`Open on ${{ label: remoteChild.label }}`
+              remoteChild.launchError ??
+              (remoteThreadId === undefined
+                ? gt`${{
+                    status:
+                      props.agent.result === null
+                        ? gt`Launching`
+                        : threadRelationshipStatusLabel(status, m),
+                  }} on ${{ label: remoteChild.label }}.`
+                : opener?.mode === "linked"
+                  ? gt`Read the thread on ${{ label: remoteChild.label }}`
+                  : gt`Open on ${{ label: remoteChild.label }}`)
             }
           />
         </TooltipPopup>

@@ -63,6 +63,8 @@ import {
 import { ThreadToolkit } from "../thread/tools.ts";
 import { ProjectToolkit } from "./tools.ts";
 
+const isProjectNotFoundError = Schema.is(Project.ProjectNotFoundError);
+
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
 
 function projectFailure(error: Project.ProjectServiceError) {
@@ -539,6 +541,12 @@ const launchesThread = McpToolAccess.startsThreads(
             return new OrchestratorMcpFailure({
               code: "invalid_request",
               message: error.message,
+            });
+          }
+          if (error._tag === "ThreadLaunchError" && isProjectNotFoundError(error.cause)) {
+            return new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: error.cause.message,
             });
           }
           // The administrator's ceiling refuses the mode; say so rather than "unavailable".
