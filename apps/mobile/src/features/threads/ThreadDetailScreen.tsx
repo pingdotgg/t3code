@@ -841,7 +841,7 @@ function ThreadDetailBody(
       icon: pendingBackgroundWork.waiting ? "person.2" : "terminal",
       label: pendingBackgroundWork.title,
       accessibilityLabel: `${pendingBackgroundWork.title}: ${compactBackgroundWorkLabels(
-        pendingBackgroundWork.items,
+        pendingBackgroundWork.items.map((item) => ({ ...item, label: item.detailLabel })),
         messages,
       )
         .map((item) => item.label)

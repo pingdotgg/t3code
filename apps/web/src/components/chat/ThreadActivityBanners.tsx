@@ -263,14 +263,17 @@ export function backgroundWorkNowItem(
       taskId: task.taskId,
       kind: task.kind,
       label:
-        item?.type === "command_execution" && commandDisplayText(item.input) === task.label ? (
+        item?.type === "command_execution" &&
+        commandDisplayText(item.input) === task.detailLabel ? (
           <span className="font-mono in-data-[slot=popover-popup]:whitespace-pre-wrap">
-            {task.label}
+            {task.detailLabel}
           </span>
-        ) : task.label.includes("\n") ? (
-          <span className="in-data-[slot=popover-popup]:whitespace-pre-wrap">{task.label}</span>
+        ) : task.detailLabel.includes("\n") ? (
+          <span className="in-data-[slot=popover-popup]:whitespace-pre-wrap">
+            {task.detailLabel}
+          </span>
         ) : (
-          task.label
+          task.detailLabel
         ),
       activity: subagent?.progress?.replace(/\s+/gu, " ").trim() || null,
       startedAtMs: item?.startedAt ? DateTime.toEpochMillis(item.startedAt) : null,
@@ -287,7 +290,10 @@ export function backgroundWorkNowItem(
     id: `background-work:${input.threadId}`,
     icon: rows.every(isCommand) ? <TerminalIcon /> : <CircleDashedIcon />,
     title:
-      only && typeof only.label !== "string" && only.task.label !== only.task.kind ? (
+      only &&
+      typeof only.label !== "string" &&
+      only.task.label === only.task.detailLabel &&
+      only.task.label !== only.task.kind ? (
         <>
           {presentation.waiting ? (
             <T>

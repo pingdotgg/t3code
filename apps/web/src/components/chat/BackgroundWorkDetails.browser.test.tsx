@@ -169,3 +169,33 @@ it("offers Details for a task the line already shows only when the line is cut o
   await screen.getByRole("button", { name: "Details", exact: true }).click();
   await expect.element(page.getByText("Command output stream")).toBeVisible();
 });
+
+it("names undescribed commands in the line without putting a script in its title", async () => {
+  const view = (commands: ReadonlyArray<string>) => (
+    <ThreadNow
+      attention={null}
+      goal={null}
+      work={backgroundWorkNowItem({
+        environmentId: EnvironmentId.make("test"),
+        threadId: ThreadId.make("thread"),
+        tasks: commands.map((command, index) => ({
+          taskId: `bg-${index}`,
+          kind: "command" as const,
+          command,
+        })),
+        turnItems: [],
+        stopDisabled: false,
+        stopping: false,
+        onStop: async () => undefined,
+        onOpenThread: () => undefined,
+      })}
+    />
+  );
+  await using screen = await render(view(["sleep 25 && echo FIRST", "sleep 30 && echo SECOND"]));
+  await expect
+    .element(page.getByText("sleep 25 && echo FIRST, sleep 30 && echo SECOND"))
+    .toBeVisible();
+
+  await screen.rerender(view(["sleep 25 && echo FIRST"]));
+  await expect.element(page.getByText("Running a command", { exact: true })).toBeVisible();
+});
