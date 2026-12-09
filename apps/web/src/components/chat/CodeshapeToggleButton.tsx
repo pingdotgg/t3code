@@ -67,7 +67,7 @@ export const CodeshapeToggleButton = memo(function CodeshapeToggleButton({
       >
         <span
           className={cn(
-            "absolute top-0.5 left-0.5 size-2.5 rounded-full bg-background shadow-sm transition-transform",
+            "absolute top-0.5 left-0.5 size-2.5 rounded-full bg-primary-foreground shadow-sm transition-transform",
             enabled && "translate-x-2.5",
           )}
         />
