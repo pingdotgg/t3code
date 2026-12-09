@@ -66,10 +66,7 @@ const ready = (status: PluginDispatchReadiness["dp"]["status"]): PluginDispatchR
   tmux: { available: true, version: null, reason: null },
   claude: { found: true, version: null },
   messaging: { usable: false, reason: null },
-  steering: {
-    available: status === "ok",
-    reason: status === "missing" ? "dp-missing" : status === "ok" ? null : "dp-incompatible",
-  },
+  steering: { available: false, reason: null },
 });
 
 const pendingMessage: PluginRunMessage = {
@@ -106,7 +103,6 @@ const setup = Effect.fn("RunsSourceTest.setup")(function* (dpStatus = ready("ok"
   const mappingEvents = yield* Queue.unbounded<void>();
   const readiness = yield* Ref.make(dpStatus);
   const messages = yield* Ref.make<ReadonlyArray<PluginRunMessage>>([]);
-  const nudges: Array<string> = [];
   const lookups: Array<string> = [];
   const watched: Array<string> = [];
   const threads = new Map([
@@ -132,10 +128,6 @@ const setup = Effect.fn("RunsSourceTest.setup")(function* (dpStatus = ready("ok"
       messagesFor: (slug) =>
         Ref.get(messages).pipe(Effect.map((all) => all.filter((m) => m.slug === slug))),
       changes: Stream.fromQueue(queueEvents),
-      nudge: (slug) =>
-        Effect.sync(() => {
-          nudges.push(slug);
-        }),
     },
     readiness: { current: Ref.get(readiness), changes: Stream.fromQueue(readinessEvents) },
   }).pipe(
@@ -227,7 +219,6 @@ const setup = Effect.fn("RunsSourceTest.setup")(function* (dpStatus = ready("ok"
       Effect.map((value) => value.trimEnd().split("\n")),
       Effect.orElseSucceed(() => []),
     ),
-    nudges,
     lookups,
     threads,
     watched,
@@ -289,59 +280,55 @@ it.layer(services)("runs source", (it) => {
     }),
   );
 
-  it.effect(
-    "debounces atomic rewrites into one all-pair status read, nudging only changed records",
-    () =>
-      Effect.gen(function* () {
-        const fixture = yield* setup();
-        const alpha = pair("alpha", { updated_at: "2026-11-28T20:59:00.000Z" });
-        const beta = pair("beta");
-        yield* fixture.seedPair(alpha);
-        yield* fixture.seedPair(beta);
-        yield* fixture.reply(statusReply(beta, alpha));
-        const source = yield* fixture.source;
-        const published = yield* observe(source);
-        expect((yield* source.snapshot).runs.map((run) => run.slug)).toEqual(["alpha", "beta"]);
-        fixture.nudges.length = 0;
+  it.effect("debounces atomic rewrites into one all-pair status read", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup();
+      const alpha = pair("alpha", { updated_at: "2026-11-28T20:59:00.000Z" });
+      const beta = pair("beta");
+      yield* fixture.seedPair(alpha);
+      yield* fixture.seedPair(beta);
+      yield* fixture.reply(statusReply(beta, alpha));
+      const source = yield* fixture.source;
+      const published = yield* observe(source);
+      expect((yield* source.snapshot).runs.map((run) => run.slug)).toEqual(["alpha", "beta"]);
 
-        const updated = pair("alpha", {
+      const updated = pair("alpha", {
+        state: "degraded",
+        state_reason: "supervisor_gone",
+        updated_at: UPDATED,
+      });
+      yield* fixture.reply(statusReply(beta, updated));
+      const record = fixture.path.join(fixture.pairDir("alpha"), "record.json");
+      yield* fixture.rewriteRecord({ ...updated, state: "maintenance" });
+      yield* fixture.fileEvent(record);
+      yield* TestClock.adjust("200 millis");
+      yield* fixture.rewriteRecord(updated);
+      yield* fixture.fileEvent(record);
+      yield* TestClock.adjust("249 millis");
+      expect(yield* Queue.size(published)).toBe(0);
+      expect(yield* fixture.calls).toEqual([STATUS]);
+      yield* TestClock.adjust("1 millis");
+
+      const { runs } = yield* Queue.take(published);
+      expect(
+        runs.map(({ slug, updatedAt, state, flags }) => ({ slug, updatedAt, state, flags })),
+      ).toEqual([
+        {
+          slug: "alpha",
+          updatedAt: UPDATED,
           state: "degraded",
-          state_reason: "supervisor_gone",
-          updated_at: UPDATED,
-        });
-        yield* fixture.reply(statusReply(beta, updated));
-        const record = fixture.path.join(fixture.pairDir("alpha"), "record.json");
-        yield* fixture.rewriteRecord({ ...updated, state: "maintenance" });
-        yield* fixture.fileEvent(record);
-        yield* TestClock.adjust("200 millis");
-        yield* fixture.rewriteRecord(updated);
-        yield* fixture.fileEvent(record);
-        yield* TestClock.adjust("249 millis");
-        expect(yield* Queue.size(published)).toBe(0);
-        expect(yield* fixture.calls).toEqual([STATUS]);
-        yield* TestClock.adjust("1 millis");
-
-        const { runs } = yield* Queue.take(published);
-        expect(
-          runs.map(({ slug, updatedAt, state, flags }) => ({ slug, updatedAt, state, flags })),
-        ).toEqual([
-          {
-            slug: "alpha",
-            updatedAt: UPDATED,
-            state: "degraded",
-            flags: [{ kind: "other", raw: "pair-degraded-supervisor_gone" }],
-          },
-          { slug: "beta", updatedAt: NOW, state: "running", flags: [] },
-        ]);
-        expect(fixture.nudges).toEqual(["alpha"]);
-        yield* TestClock.adjust("10 minutes");
-        expect(yield* Queue.size(published)).toBe(0);
-        expect(yield* fixture.calls).toEqual([STATUS, STATUS]);
-      }),
+          flags: [{ kind: "other", raw: "pair-degraded-supervisor_gone" }],
+        },
+        { slug: "beta", updatedAt: NOW, state: "running", flags: [] },
+      ]);
+      yield* TestClock.adjust("10 minutes");
+      expect(yield* Queue.size(published)).toBe(0);
+      expect(yield* fixture.calls).toEqual([STATUS, STATUS]);
+    }),
   );
 
   it.effect(
-    "nudges a changed record with the same timestamp and retains no run after a successful empty read",
+    "publishes a changed record with the same timestamp and clears runs after a successful empty read",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setup();
@@ -352,7 +339,6 @@ it.layer(services)("runs source", (it) => {
         const source = yield* fixture.source;
         const published = yield* observe(source);
         yield* source.snapshot;
-        fixture.nudges.length = 0;
 
         const updated = pair("alpha", { admission: "closed" });
         yield* fixture.reply(statusReply(updated, old));
@@ -362,7 +348,6 @@ it.layer(services)("runs source", (it) => {
         expect((yield* Queue.take(published)).runs.map((run) => [run.slug, run.admission])).toEqual(
           [["alpha", "closed"]],
         );
-        expect(fixture.nudges).toEqual(["alpha"]);
 
         yield* fixture.reply(statusReply());
         yield* fixture.fs.remove(fixture.pairDir("alpha"), { recursive: true });
@@ -620,7 +605,7 @@ it.layer(services)("runs source", (it) => {
       expect(runs).toEqual([]);
       expect(dispatch.dp.status).toBe("incompatible");
       expect(dispatch.dp.detail).toBe("dp printed pair-status v2; expected pair-status v1.");
-      expect(dispatch.steering).toEqual({ available: false, reason: "dp-incompatible" });
+      expect(dispatch.steering).toEqual({ available: false, reason: null });
       expect(yield* fixture.calls).toEqual([STATUS]);
     }),
   );

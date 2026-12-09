@@ -175,7 +175,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     });
 
   const refuseWhileWorking = Effect.fnUntraced(function* (input: ServerSelfUpdateInput) {
-    if (input.force === true || input.stageOnly === true) return;
+    if (input.force === true) return;
     const workInProgress = yield* restartGuard.workInProgress;
     if (workInProgress.workingThreads + workInProgress.runningParts > 0) {
       return yield* new ServerSelfUpdateError({
@@ -225,7 +225,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     if (!isExactServiceVersion(targetVersion)) {
       return yield* failWith(`'${targetVersion}' is not an exact t3 version.`);
     }
-    yield* refuseWhileWorking(input);
+    if (input.stageOnly !== true) yield* refuseWhileWorking(input);
     if (yield* Ref.getAndSet(inFlight, true)) {
       return yield* failWith("A server update is already in progress.");
     }

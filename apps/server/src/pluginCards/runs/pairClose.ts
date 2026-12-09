@@ -22,20 +22,13 @@ import {
   type DpJsonRead,
 } from "./dpCommand.ts";
 import type { RunsReadinessView } from "./runsSource.ts";
-import { tabSendArgs } from "./tabSend.ts";
 
 /** The first dp that accepts `pair close --operator`, so a person can close from RuCode. */
 const PAIR_CLOSE_MIN_VERSION = "0.83.0";
 export const MAX_REASON = 500;
 
 const PairCloseReply = Schema.Struct({
-  record: Schema.Struct({
-    state: PluginRunPairState,
-    roles: Schema.Struct({
-      supervisor: Schema.Struct({ session_id: Schema.String, incarnation: Schema.Number }),
-    }),
-  }),
-  next: Schema.NullOr(Schema.Array(Schema.String)),
+  record: Schema.Struct({ state: PluginRunPairState }),
 });
 
 const stripDpPrefix = (detail: string) => detail.replace(/^dp:\s*/, "");
@@ -114,30 +107,7 @@ export const makePairClose = Effect.fn("DispatchRuns.makePairClose")(function* (
             { timeout: Duration.seconds(90) },
           );
           if (read.kind !== "ok") return yield* closeFailure(read);
-          const { record, next } = read.value;
-          const state = record.state === "closed" ? "closed" : "closing";
-          const instruction = next?.[0];
-          const supervisor = record.roles.supervisor;
-          // An idle supervisor never takes the turn that confirms its cleanup, so the close
-          // would wait forever; dp hands the closer the instruction to relay.
-          if (state === "closing" && instruction !== undefined && supervisor.session_id !== "") {
-            const sent = yield* runDpJson(
-              dp,
-              tabSendArgs({
-                sessionId: supervisor.session_id,
-                text: instruction,
-                key: `pair-close:${slug}:${supervisor.incarnation}`,
-              }),
-              () => ({ kind: "ok", value: undefined }),
-              { timeout: Duration.seconds(30) },
-            );
-            if (sent.kind !== "ok") {
-              yield* Effect.logWarning("Couldn't pass the close cleanup to the supervisor", {
-                slug,
-                detail: sent.kind === "failed" ? sent.detail : sent.kind,
-              });
-            }
-          }
+          const state = read.value.record.state === "closed" ? "closed" : "closing";
           return { slug, state } satisfies PluginPairCloseResult;
         }),
       () => Effect.sync(() => void claims.delete(slug)),

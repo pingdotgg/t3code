@@ -1,7 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { PluginLiveState, ThreadId } from "@t3tools/contracts";
+import { PluginLiveState, type PluginRunMessage, ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -41,10 +42,6 @@ interface Reply {
   readonly code?: number;
 }
 
-const SENT: Reply = {
-  out: JSON.stringify({ v: 1, type: "tab-send", ok: true, duplicate: false, outcome: "submitted" }),
-};
-
 const services = Layer.provideMerge(ProcessRunner.layer, NodeServices.layer);
 type Services = Layer.Success<typeof services>;
 
@@ -74,7 +71,7 @@ const threadCommands = Layer.succeed(ThreadCommands.ThreadCommands, {
 // the reads the runs view makes at the same time.
 const ROUTING_DP = `#!/bin/sh
 case "$1 $2" in
-  "tab send" | "initiative show" | "initiative close") FAKE_DP_DIR="$FAKE_DP_DIR/writes" ;;
+  "initiative show" | "initiative close") FAKE_DP_DIR="$FAKE_DP_DIR/writes" ;;
 esac
 export FAKE_DP_DIR
 exec "$(dirname "$0")/fake-dp.sh" "$@"
@@ -84,6 +81,7 @@ const setup = Effect.fn("RunsIntegrationTest.setup")(function* (
   options: {
     readonly dp?: "local-bin" | "missing";
     readonly writes?: ReadonlyArray<Reply>;
+    readonly message?: PluginRunMessage["status"];
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -114,6 +112,35 @@ const setup = Effect.fn("RunsIntegrationTest.setup")(function* (
   for (const [position, reply] of (options.writes ?? []).entries()) {
     yield* fs.writeFileString(path.join(writesDir, `${position + 1}.out`), reply.out);
     yield* fs.writeFileString(path.join(writesDir, `${position + 1}.code`), `${reply.code ?? 0}\n`);
+  }
+
+  if (options.message !== undefined) {
+    const at = DateTime.formatIso(yield* DateTime.now);
+    const message = {
+      id: "earlier",
+      slug: SLUG,
+      to: "supervisor",
+      text: "Status?",
+      sentText: "Status?",
+      filePath: null,
+      attachmentCount: 0,
+      status: options.message,
+      reason: null,
+      detail: null,
+      targetSessionId: null,
+      attempts: 0,
+      createdAt: at,
+      updatedAt: at,
+      deliveredAt: null,
+      clientRequestId: "request-1",
+      epoch: 1,
+    } as const;
+    const dir = path.join(stateDir, "dispatch-runs");
+    yield* fs.makeDirectory(dir);
+    yield* fs.writeFileString(
+      path.join(dir, "steering.json"),
+      JSON.stringify({ v: 1, messages: [message] }),
+    );
   }
 
   const cards = yield* PluginCards.make({
@@ -190,8 +217,7 @@ const setup = Effect.fn("RunsIntegrationTest.setup")(function* (
 
 const runIn = (state: PluginLiveState, slug = SLUG) => state.runs?.find((run) => run.slug === slug);
 
-// Live rather than on the test clock: delivery runs a real dp subprocess, and its result is
-// republished through a debounce the test could only reach by advancing the clock blindly.
+// Filesystem watch events and dp subprocess results reach the live state through a debounce.
 const live = <E>(name: string, body: () => Effect.Effect<void, E, Scope.Scope | Services>) =>
   it.live(name, () => body().pipe(Effect.provide(services)));
 
@@ -234,48 +260,36 @@ describe("dispatch runs through PluginCards", () => {
         minimumVersion: "0.81.0",
         detail: null,
       });
-      expect(decoded.dispatch?.steering).toEqual({ available: true, reason: null });
+      expect(decoded.dispatch?.steering).toEqual({ available: false, reason: null });
     }),
   );
 
-  live("delivers a supervisor message to the current supervisor session through tab send", () =>
+  live("refuses supervisor and driver messages and retries with steering unavailable", () =>
     Effect.gen(function* () {
-      const h = yield* setup({ writes: [SENT] });
-      const text = "Pause after this wave";
-      const { message } = yield* h.cards.sendRunMessage({
-        slug: SLUG,
-        to: "supervisor",
-        text,
-        clientRequestId: "request-1",
-      });
-      expect(message).toMatchObject({ slug: SLUG, to: "supervisor", text, status: "queued" });
-
-      const state = yield* h.liveState(
-        (candidate) =>
-          runIn(candidate)?.messages.some(
-            (entry) => entry.id === message.id && entry.status === "delivered",
-          ) === true,
-      );
-      const delivered = runIn(state)?.messages.find((entry) => entry.id === message.id);
-      expect(delivered).toMatchObject({
-        status: "delivered",
-        reason: null,
-        targetSessionId: SUPERVISOR_SESSION,
-        attempts: 1,
-      });
-      expect(delivered?.deliveredAt).not.toBeNull();
-      expect(yield* h.writes).toEqual([
-        [
-          "tab",
-          "send",
-          SUPERVISOR_SESSION,
-          "--text",
-          text,
-          "--key",
-          `rucode:${message.id}:${SUPERVISOR_SESSION}:1`,
-          "--json",
-        ],
+      const h = yield* setup({ message: "queued" });
+      const state = yield* h.liveState(() => true);
+      expect(runIn(state)?.messages).toMatchObject([
+        {
+          id: "earlier",
+          status: "failed",
+          reason: "refused",
+          detail: "Terminal steering was retired. Open the pair's sessions to message them.",
+        },
       ]);
+      for (const to of ["supervisor", "driver"] as const) {
+        const error = yield* Effect.flip(
+          h.cards.sendRunMessage({ slug: SLUG, to, text: "Pause", clientRequestId: "request-1" }),
+        );
+        expect([error.reason, error.detail]).toEqual(["steering-unavailable", undefined]);
+      }
+      const error = yield* Effect.flip(
+        h.cards.retryRunMessage({ slug: SLUG, messageId: "earlier" }),
+      );
+      expect([error.reason, error.detail]).toEqual(["steering-unavailable", undefined]);
+      expect(yield* h.liveState(() => true)).toEqual(state);
+      expect([...(yield* h.reads), ...(yield* h.writes)]).not.toEqual(
+        expect.arrayContaining([expect.arrayContaining(["tab", "send"])]),
+      );
     }),
   );
 
@@ -289,7 +303,7 @@ describe("dispatch runs through PluginCards", () => {
       const error = yield* h.cards
         .sendRunMessage({ slug: SLUG, to: "supervisor", text: "Hello", clientRequestId: "r" })
         .pipe(Effect.flip);
-      expect([error.reason, error.detail]).toEqual(["steering-unavailable", "dp-missing"]);
+      expect([error.reason, error.detail]).toEqual(["steering-unavailable", undefined]);
       const fs = yield* FileSystem.FileSystem;
       expect(yield* fs.exists(`${h.stateDir}/dispatch-runs/steering.json`)).toBe(false);
     }),
@@ -322,7 +336,7 @@ describe("dispatch runs through PluginCards", () => {
 
   live("announces a pair turning degraded once, and reports no run as needing a person", () =>
     Effect.gen(function* () {
-      const h = yield* setup({ writes: [SENT] });
+      const h = yield* setup({ message: "failed" });
       const attention = yield* Queue.unbounded<{ slug: string; kind: string; threadId: unknown }>();
       yield* h.cards.runAttention.pipe(
         Stream.runForEach(({ slug, kind, threadId }) =>
@@ -336,18 +350,8 @@ describe("dispatch runs through PluginCards", () => {
       expect(first.waitingThreadIds).toEqual([]);
 
       // Live states that change nothing about attention must not announce it again.
-      const { message } = yield* h.cards.sendRunMessage({
-        slug: SLUG,
-        to: "supervisor",
-        text: "Status?",
-        clientRequestId: "request-1",
-      });
-      yield* h.liveState(
-        (state) =>
-          runIn(state)?.messages.some(
-            (entry) => entry.id === message.id && entry.status === "delivered",
-          ) === true,
-      );
+      yield* h.cards.cancelRunMessage({ slug: SLUG, messageId: "earlier" });
+      yield* h.liveState((state) => runIn(state)?.messages[0]?.status === "cancelled");
       yield* h.editPairStatus((record) => ({
         ...record,
         state: "degraded",

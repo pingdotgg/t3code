@@ -47,7 +47,6 @@ const MAX_PAGE_SIZE = 200;
 export interface RunsQueueView {
   readonly messagesFor: (slug: string) => Effect.Effect<ReadonlyArray<PluginRunMessage>>;
   readonly changes: Stream.Stream<void>;
-  readonly nudge: (slug: string) => Effect.Effect<void>;
 }
 
 export interface RunsReadinessView {
@@ -130,7 +129,6 @@ const withIncompatibility = (
     : {
         ...dispatch,
         dp: { ...dispatch.dp, status: "incompatible", detail },
-        steering: { available: false, reason: "dp-incompatible" },
       };
 
 export const makeRunsSource = Effect.fn("DispatchRuns.makeSource")(function* (options: {
@@ -313,7 +311,6 @@ export const makeRunsSource = Effect.fn("DispatchRuns.makeSource")(function* (op
       read.kind === "ok" ? read.value : [...previous.pairs.values()].map(({ record }) => record);
     const entries = new Map((yield* listLiveInitiatives(root)).map((entry) => [entry.slug, entry]));
     const pairs = new Map<string, ObservedPair>();
-    const changedSlugs = new Set<string>();
     for (const record of records.toSorted((left, right) =>
       left.slug < right.slug ? -1 : left.slug > right.slug ? 1 : 0,
     )) {
@@ -323,8 +320,6 @@ export const makeRunsSource = Effect.fn("DispatchRuns.makeSource")(function* (op
       const updated = prior?.record.updatedAt !== record.updatedAt;
       const changed = updated || !Equal.equals(prior?.record, record);
       const retained = isRetained(record, now);
-      if (read.kind === "ok" && changed && (retained || prior !== undefined))
-        changedSlugs.add(slug);
       if (retained && changed) {
         for (const role of ["driver", "supervisor"] as const) {
           for (const { sessionId } of roleSessions(record, role))
@@ -350,7 +345,6 @@ export const makeRunsSource = Effect.fn("DispatchRuns.makeSource")(function* (op
     }
     return {
       pairs,
-      changedSlugs,
       statusIncompatible:
         read.kind === "ok"
           ? null
@@ -390,11 +384,9 @@ export const makeRunsSource = Effect.fn("DispatchRuns.makeSource")(function* (op
       reconnect ||
       event === "file" ||
       (event === "readiness" && current.statusIncompatible !== null);
-    let changedSlugs: Iterable<string> = [];
     if (reread) {
       const read = yield* readRecords(executable, current);
       current = { ...current, pairs: read.pairs, statusIncompatible: read.statusIncompatible };
-      changedSlugs = read.changedSlugs;
     }
 
     if (reread || event === "clock") {
@@ -421,7 +413,6 @@ export const makeRunsSource = Effect.fn("DispatchRuns.makeSource")(function* (op
     if (dispatch.dp.status === "ok")
       dispatch = withIncompatibility(dispatch, current.statusIncompatible);
     if (dispatch.dp.status !== "ok") return { dispatch, pairs: NO_PAIRS };
-    for (const slug of changedSlugs) yield* options.queue.nudge(slug);
     return { dispatch, pairs: current.pairs };
   });
 

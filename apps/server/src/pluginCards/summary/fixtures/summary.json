@@ -1,0 +1,85 @@
+{
+  "v": 1,
+  "type": "dp-summary",
+  "generated_at": "2026-12-09T12:00:00Z",
+  "hub": { "machine": "devbox", "account": "biruk" },
+  "attention": [
+    {
+      "level": "urgent",
+      "kind": "needs-you",
+      "text": "Pick a rollout window",
+      "machine": "devbox",
+      "account": "biruk"
+    },
+    {
+      "level": "warn",
+      "kind": "allowance",
+      "text": "Team allowance may run out before reset",
+      "machine": null,
+      "account": null
+    }
+  ],
+  "needs_you": [{ "initiative": "rollout", "question": "Pick a rollout window" }],
+  "pairs": [{ "initiative": "rollout" }, { "initiative": "cleanup" }],
+  "work": [
+    {
+      "machine": "devbox",
+      "account": "biruk",
+      "running": [{ "initiative": "rollout" }, { "initiative": "cleanup" }],
+      "queued": [{ "initiative": "docs" }]
+    },
+    {
+      "machine": "worker",
+      "account": "ops",
+      "running": [{ "initiative": "reporting" }],
+      "queued": [
+        { "initiative": "metrics" },
+        { "initiative": "billing" },
+        { "initiative": "cleanup" }
+      ]
+    }
+  ],
+  "allowance": [
+    {
+      "account_uuid": "00000000-0000-4000-8000-000000000001",
+      "organization_name": "Team",
+      "used_percentage": 76,
+      "resets_at": "2026-12-09T18:00:00Z",
+      "forecast": { "state": "runs-out", "runs_out_at": "2026-12-09T16:00:00Z" },
+      "warning": "early",
+      "hours_left": 4
+    }
+  ],
+  "pause_candidates": [
+    {
+      "machine": "devbox",
+      "account": "biruk",
+      "initiative": "rollout",
+      "usd_per_hour": 12.5,
+      "command": "dp pair pause rollout"
+    },
+    {
+      "machine": "worker",
+      "account": "ops",
+      "initiative": "reporting",
+      "usd_per_hour": 3,
+      "command": null
+    }
+  ],
+  "machines": [
+    {
+      "machine": "devbox",
+      "account": "biruk",
+      "reachable": true,
+      "stale": false,
+      "error": null
+    },
+    {
+      "machine": "worker",
+      "account": null,
+      "reachable": false,
+      "stale": true,
+      "error": "connection timed out"
+    }
+  ]
+}
