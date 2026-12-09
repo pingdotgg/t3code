@@ -7,6 +7,7 @@ import {
   spokenWordAt,
   type ReadAloudCue,
 } from "@t3tools/shared/read-aloud";
+import { isElementOfAnyWindow } from "../lib/ownerWindow";
 import { readAloudController } from "./readAloud";
 
 const BLOCK_HIGHLIGHT = "t3-read-aloud-block";
@@ -142,7 +143,7 @@ function tint(element: HTMLElement, level: "block" | "word") {
 /** Adds `range` to `highlight` around the formulas in it, which get the block tint instead. */
 function addAroundMath(highlight: Highlight, range: Range) {
   const ancestor = range.commonAncestorContainer;
-  const container = ancestor instanceof Element ? ancestor : ancestor.parentElement;
+  const container = isElementOfAnyWindow(ancestor) ? ancestor : ancestor.parentElement;
   let rest = range.cloneRange();
   for (const formula of container?.querySelectorAll<HTMLElement>(MATH_SELECTOR) ?? []) {
     if (!range.intersectsNode(formula)) continue;
@@ -316,7 +317,7 @@ function blockElementByText(root: HTMLElement, highlight: ReadAloudHighlight) {
 export function readAloudSourceAt(id: string, markdown: string, node: Node, offset: number) {
   const root = roots.get(id);
   if (!root?.isConnected || !root.contains(node)) return null;
-  const element = node instanceof Element ? node : node.parentElement;
+  const element = isElementOfAnyWindow(node) ? node : node.parentElement;
   const block = element?.closest<HTMLElement>(SPEECH_BLOCK_SELECTOR);
   const own =
     block && root.contains(block) && block.dataset.speechStart !== undefined
@@ -339,7 +340,7 @@ function wordAtPoint(id: string, event: MouseEvent) {
   const target = event.target;
   if (
     !readAloudController.isReading(id) ||
-    !(target instanceof Element) ||
+    !isElementOfAnyWindow(target) ||
     target.closest(INTERACTIVE_SELECTOR) ||
     target.closest(UNSPOKEN_SELECTOR)
   )
@@ -406,11 +407,11 @@ export function jumpReadAloudOnClick(id: string, markdown: string, event: MouseE
     event.metaKey ||
     event.shiftKey ||
     !readAloudController.isReading(id) ||
-    window.getSelection()?.isCollapsed === false
+    (event.view ?? window).getSelection()?.isCollapsed === false
   )
     return null;
   const target = event.target;
-  if (!(target instanceof Element) || target.closest(INTERACTIVE_SELECTOR)) return null;
+  if (!isElementOfAnyWindow(target) || target.closest(INTERACTIVE_SELECTOR)) return null;
   const word = wordAtPoint(id, event);
   if (word) {
     const from = readAloudSourceAt(id, markdown, word.startContainer, word.startOffset);
