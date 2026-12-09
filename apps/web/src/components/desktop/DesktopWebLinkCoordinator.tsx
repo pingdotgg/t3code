@@ -31,7 +31,11 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { resolveThreadRouteTarget } from "../../threadRoutes";
 import { assetEnvironment } from "../../state/assets";
 import { readProject, readThreadShell } from "../../state/entities";
-import { useEnvironmentHttpBaseUrl, usePrimaryEnvironment } from "../../state/environments";
+import {
+  useEnvironmentHttpBaseUrl,
+  useEnvironments,
+  usePrimaryEnvironment,
+} from "../../state/environments";
 import { previewEnvironment } from "../../state/preview";
 import { allReachableShellsLiveAtom } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -85,6 +89,7 @@ export function DesktopWebLinkCoordinator() {
   const router = useRouter();
   const gt = useGT();
   const primaryEnvironment = usePrimaryEnvironment();
+  const { isReady: environmentsLoaded, environments } = useEnvironments();
   const openPullRequestsInApp = useClientSettings((settings) => settings.pullRequestLinksOpenInApp);
   const openChangeRequest = useOpenChangeRequestLink();
   const { scratchEnvironmentId, openScratchProject } = useScratchProject();
@@ -102,12 +107,13 @@ export function DesktopWebLinkCoordinator() {
   // A sync IPC read; the setting only changes across a relaunch.
   const [localEnvironmentDisabled] = useState(isLocalEnvironmentDisabled);
   // With Local environment disabled there is no primary to wait for, so links run against the
-  // saved remote environments instead of waiting forever.
+  // saved remote environments once the catalog has loaded them.
   const ready =
     webLinks !== undefined &&
-    (localEnvironmentDisabled ||
-      (primaryEnvironment?.connection.phase === "connected" &&
-        primaryEnvironment.serverConfig !== null));
+    (localEnvironmentDisabled
+      ? environmentsLoaded
+      : primaryEnvironment?.connection.phase === "connected" &&
+        primaryEnvironment.serverConfig !== null);
 
   const reportFailure = (url: string, description = url) =>
     toastManager.add(
@@ -240,13 +246,17 @@ export function DesktopWebLinkCoordinator() {
   const receiveLink = useEffectEvent((url: string) => {
     // A connected server publishes its config before its project snapshot, so a source control
     // link delivered at launch would miss its project and fall through to the browser. Hold
-    // those links until discovery settles. Without Local environment, a link also waits for the
-    // saved environments that could open it to connect or give up; a pairing link needs none.
+    // those links until discovery settles. Without Local environment, a web page also waits for
+    // the saved environments that could open it to connect or give up, when there are any.
     const hold =
       (openPullRequestsInApp &&
         (sourceControlClients.parseChangeRequestUrl(url) !== null ||
           sourceControlClients.parseCommitUrl(url) !== null)) ||
-      (localEnvironmentDisabled && readPairingAppLink(url) === null)
+      (localEnvironmentDisabled &&
+        environments.length > 0 &&
+        !url.startsWith("file:") &&
+        readPairingAppLink(url) === null &&
+        promptLinkAppPath(url) === null)
         ? projectsSettled()
         : Promise.resolve();
     void hold.then(() => {
