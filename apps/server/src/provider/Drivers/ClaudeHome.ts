@@ -185,14 +185,10 @@ const quotePowerShellDouble = (value: string): string =>
     .replace(/["\u201C\u201D\u201E]/g, "$&$&")}"`;
 
 /**
- * `set "NAME=VALUE"` keeps spaces, backslashes, and cmd metacharacters literal, except `%`
- * (expanded before quote parsing) and `"` (closes the quote); fall back to caret-escaped unquoted
- * `set` when either appears.
+ * `set "NAME=VALUE"` keeps everything literal except `%`, `"`, and (with delayed expansion on) `!`,
+ * and no escape for those works in every cmd mode, so such paths get no Command Prompt line.
  */
-const formatCmdEnvAssignment = (name: string, value: string): string =>
-  /[%"]/.test(value)
-    ? `set ${name}=${value.replace(/[\^&|<>()"%]/g, "^$&")}&&`
-    : `set "${name}=${value}" &&`;
+const cmdSafePath = (value: string): boolean => !/[%"!]/.test(value);
 
 const isAbsoluteForPlatform = (value: string, platform: NodeJS.Platform): boolean =>
   platform === "win32" ? /^(?:[a-zA-Z]:[\\/]|[\\/])/.test(value) : value.startsWith("/");
@@ -221,7 +217,9 @@ export const claudeSignedOutMessage = (input: {
     return [
       `Claude could not authenticate. Sign in to Claude Code in this provider's settings, or run one of these commands${location} on this environment's machine, then start a new thread:`,
       `PowerShell: $env:CLAUDE_CONFIG_DIR=${quotePowerShellDouble(configDir)}; claude auth login`,
-      `Command Prompt: ${formatCmdEnvAssignment("CLAUDE_CONFIG_DIR", configDir)} claude auth login`,
+      ...(cmdSafePath(configDir)
+        ? [`Command Prompt: set "CLAUDE_CONFIG_DIR=${configDir}" && claude auth login`]
+        : []),
       `Git Bash: CLAUDE_CONFIG_DIR=${quotePosixSingle(configDir)} claude auth login`,
       "For API-key authentication, check this instance's configured credentials.",
     ].join("\n");

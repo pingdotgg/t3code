@@ -119,18 +119,16 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
         ].join("\n"),
       );
 
-      const withPercent = claudeSignedOutMessage({
-        configDir: String.raw`C:\Users\O'Leary\$work\100%TEMP% & co`,
+      const withExpansion = claudeSignedOutMessage({
+        configDir: String.raw`C:\Users\O'Leary\$work\100%TEMP%!x! & co`,
         platform: "win32",
       });
-      expect(withPercent).toContain(
-        'PowerShell: $env:CLAUDE_CONFIG_DIR="C:\\Users\\O\'Leary\\`$work\\100%TEMP% & co"; claude auth login',
+      expect(withExpansion).toContain(
+        'PowerShell: $env:CLAUDE_CONFIG_DIR="C:\\Users\\O\'Leary\\`$work\\100%TEMP%!x! & co"; claude auth login',
       );
-      expect(withPercent).toContain(
-        String.raw`Command Prompt: set CLAUDE_CONFIG_DIR=C:\Users\O'Leary\$work\100^%TEMP^% ^& co&& claude auth login`,
-      );
-      expect(withPercent).toContain(
-        "Git Bash: CLAUDE_CONFIG_DIR='C:\\Users\\O'\\''Leary\\$work\\100%TEMP% & co' claude auth login",
+      expect(withExpansion).not.toContain("Command Prompt");
+      expect(withExpansion).toContain(
+        "Git Bash: CLAUDE_CONFIG_DIR='C:\\Users\\O'\\''Leary\\$work\\100%TEMP%!x! & co' claude auth login",
       );
     });
 
