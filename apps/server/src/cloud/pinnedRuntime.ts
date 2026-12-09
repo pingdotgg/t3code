@@ -40,10 +40,11 @@ const PINNED_RUNTIME_DIR = "runtime";
 const PINNED_RUNTIME_INSTALL_TIMEOUT = Duration.minutes(10);
 const PINNED_RUNTIME_DOWNLOAD_STALL_TIMEOUT = Duration.minutes(1);
 // A trickling connection never stalls, so the stall bound alone let one bad path run at
-// 9-17 KB/s for 14 minutes. Under this rate across a window, the attempt fails as transient
-// and the retry reconnects and resumes by Range.
+// 9-17 KB/s for 14 minutes. Under this rate across a window, the attempt reconnects and
+// resumes by Range, on a fresh path more often than not.
 const PINNED_RUNTIME_DOWNLOAD_RATE_WINDOW_MILLIS = Duration.toMillis(Duration.seconds(60));
 const PINNED_RUNTIME_DOWNLOAD_MINIMUM_BYTES_PER_WINDOW = 3 * 1024 * 1024;
+const TRICKLE_DESCRIPTION = "download stayed below the minimum throughput";
 const PINNED_RUNTIME_ARCHIVE_FILE = "t3-runtime-archive";
 // Separate layers share one install lock across this process.
 const pinnedRuntimeInstallLock = Semaphore.makeUnsafe(1);
@@ -148,6 +149,13 @@ const isTransientDownloadFailure = (
   const status = error.response?.status;
   return status !== undefined && (status >= 500 || status === 429 || status === 408);
 };
+
+// Each trickle reconnect keeps the bytes it held, so a genuinely slow link still finishes
+// instead of spending the retry budget meant for failures.
+const isTrickle = (error: HttpClientError.HttpClientError | Cause.TimeoutError): boolean =>
+  error._tag !== "TimeoutError" &&
+  error.reason._tag === "DecodeError" &&
+  error.reason.description === TRICKLE_DESCRIPTION;
 
 const CONTENT_RANGE = /^bytes (\d+)-\d+\/(\d+|\*)$/;
 
@@ -287,6 +295,8 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
             }),
           });
         }
+        // Reconnecting a trickle only helps when the held bytes carry over.
+        const checkThroughput = resume && (contentRange !== null || received === 0);
         if (contentRange === null) {
           chunks = [];
           received = 0;
@@ -311,25 +321,31 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
               chunks.push(chunk);
               received += chunk.byteLength;
               onProgress?.({ stage: "download", received, total });
-              // A window is judged by the byte after it, so a slow tail that ends the
-              // stream still finishes, while a transfer that keeps going below the floor
-              // fails one chunk later.
-              const trickled = slowWindow;
+              // Only a lengthless response can end on a chunk that closes a slow window
+              // with nothing left to send, so its verdict waits for the next byte.
+              let trickled = slowWindow;
               slowWindow = false;
               const now = yield* Clock.currentTimeMillis;
               windowStart ??= now;
               windowBytes += chunk.byteLength;
-              if (now - windowStart >= PINNED_RUNTIME_DOWNLOAD_RATE_WINDOW_MILLIS) {
-                slowWindow = windowBytes < PINNED_RUNTIME_DOWNLOAD_MINIMUM_BYTES_PER_WINDOW;
+              if (
+                checkThroughput &&
+                now - windowStart >= PINNED_RUNTIME_DOWNLOAD_RATE_WINDOW_MILLIS
+              ) {
+                const slow = windowBytes < PINNED_RUNTIME_DOWNLOAD_MINIMUM_BYTES_PER_WINDOW;
                 windowStart = now;
                 windowBytes = 0;
+                if (slow) {
+                  if (total === undefined) slowWindow = true;
+                  else if (received < total) trickled = true;
+                }
               }
               if (!trickled) return;
               return yield* new HttpClientError.HttpClientError({
                 reason: new HttpClientError.DecodeError({
                   request: response.request,
                   response,
-                  description: "download stayed below the minimum throughput",
+                  description: TRICKLE_DESCRIPTION,
                 }),
               });
             }),
@@ -357,6 +373,7 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
         return concatChunks(chunks, received);
       }),
     ),
+    Effect.retry({ while: isTrickle }),
     Effect.retry({ ...DOWNLOAD_RETRY, while: isTransientDownloadFailure }),
     Effect.mapError(
       (cause) =>
