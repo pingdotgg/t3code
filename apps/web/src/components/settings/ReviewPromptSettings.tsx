@@ -8,13 +8,16 @@ import {
 import { useKanbanStore } from "../kanban/kanbanStore";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
-import { SettingsSection } from "./settingsLayout";
+import { Switch } from "../ui/switch";
+import { SettingsRow, SettingsSection } from "./settingsLayout";
 
 /** The first message the board's Start review sends, kept with the board on this computer. */
 export function ReviewPromptSettingsSection() {
   const gt = useGT();
   const saved = useKanbanStore((state) => state.reviewPromptTemplate);
   const setTemplate = useKanbanStore((state) => state.setReviewPromptTemplate);
+  const screenshots = useKanbanStore((state) => state.reviewScreenshots);
+  const setScreenshots = useKanbanStore((state) => state.setReviewScreenshots);
   const [draft, setDraft] = useState(saved ?? DEFAULT_REVIEW_PROMPT_TEMPLATE);
   const current = saved ?? DEFAULT_REVIEW_PROMPT_TEMPLATE;
   return (
@@ -59,6 +62,17 @@ export function ReviewPromptSettingsSection() {
           </Button>
         </div>
       </div>
+      <SettingsRow
+        title={gt`Screenshots of the changed pages`}
+        description={gt`The agent opens the pages the request touches in the preview, on desktop and on the iPhone 12 Pro size, and adds the screenshots to its summary.`}
+        control={
+          <Switch
+            checked={screenshots}
+            onCheckedChange={(checked) => setScreenshots(Boolean(checked))}
+            aria-label={gt`Screenshots of the changed pages`}
+          />
+        }
+      />
     </SettingsSection>
   );
 }

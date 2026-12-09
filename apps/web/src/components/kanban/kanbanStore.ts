@@ -130,6 +130,9 @@ interface KanbanStoreState {
   /** The first message of a review thread; null keeps the default. */
   readonly reviewPromptTemplate: string | null;
   setReviewPromptTemplate: (template: string | null) => void;
+  /** Start review also asks for desktop and phone screenshots of the pages the request touches. */
+  readonly reviewScreenshots: boolean;
+  setReviewScreenshots: (enabled: boolean) => void;
   /** Plain summaries of merge requests, by URL, kept while the request is unchanged. */
   readonly mergeRequestSummaries: Readonly<Record<string, KanbanMergeRequestSummary>>;
   saveMergeRequestSummary: (url: string, summary: KanbanMergeRequestSummary) => void;
@@ -537,6 +540,7 @@ export const useKanbanStore = create<KanbanStoreState>()(
       settledWorktrees: {},
       reviewLabels: [],
       reviewPromptTemplate: null,
+      reviewScreenshots: true,
       mergeRequestSummaries: {},
       authoredSnapshots: {},
       mergeRequestFeedback: {},
@@ -552,6 +556,7 @@ export const useKanbanStore = create<KanbanStoreState>()(
       setReviewLabels: (reviewLabels) => set({ reviewLabels }),
       setReviewPromptTemplate: (template) =>
         set({ reviewPromptTemplate: decodeTemplate(template) }),
+      setReviewScreenshots: (reviewScreenshots) => set({ reviewScreenshots }),
       setAuthoredSnapshots: (authoredSnapshots) => set({ authoredSnapshots }),
       setForkSource: (forkSource) => set({ forkSource }),
       setForkUpdate: (forkUpdate) => set({ forkUpdate }),
@@ -734,6 +739,7 @@ export const useKanbanStore = create<KanbanStoreState>()(
           settledWorktrees: decodeSettledWorktrees(value.settledWorktrees),
           reviewLabels: decodeReviewLabels(value.reviewLabels),
           reviewPromptTemplate: decodeTemplate(value.reviewPromptTemplate),
+          reviewScreenshots: value.reviewScreenshots !== false,
           mergeRequestSummaries: decodeMergeRequestSummaries(value.mergeRequestSummaries),
           authoredSnapshots: decodeAuthoredSnapshots(value.authoredSnapshots),
           mergeRequestFeedback: decodeFeedback(value.mergeRequestFeedback),
@@ -757,6 +763,7 @@ export const useKanbanStore = create<KanbanStoreState>()(
           settledWorktrees: decodeSettledWorktrees(value.settledWorktrees),
           reviewLabels: decodeReviewLabels(value.reviewLabels),
           reviewPromptTemplate: decodeTemplate(value.reviewPromptTemplate),
+          reviewScreenshots: value.reviewScreenshots !== false,
           mergeRequestSummaries: decodeMergeRequestSummaries(value.mergeRequestSummaries),
           authoredSnapshots: decodeAuthoredSnapshots(value.authoredSnapshots),
           mergeRequestFeedback: decodeFeedback(value.mergeRequestFeedback),
@@ -777,6 +784,7 @@ export const useKanbanStore = create<KanbanStoreState>()(
         settledWorktrees,
         reviewLabels,
         reviewPromptTemplate,
+        reviewScreenshots,
         mergeRequestSummaries,
         authoredSnapshots,
         mergeRequestFeedback,
@@ -795,6 +803,7 @@ export const useKanbanStore = create<KanbanStoreState>()(
         settledWorktrees,
         reviewLabels,
         reviewPromptTemplate,
+        reviewScreenshots,
         mergeRequestSummaries,
         authoredSnapshots,
         mergeRequestFeedback,

@@ -7,6 +7,9 @@ Branch {{source_branch}} into {{target_branch}}, by {{mr_author}}.
 
 Start with a short, plain summary of what it changes and how to test it, without em dashes. Then wait for my questions.`;
 
+/** Appended to a review's first message while screenshots are on in Settings. */
+export const REVIEW_SCREENSHOTS_INSTRUCTION = `Once you have summarized, take screenshots of what the request changes: start this worktree's dev server, find the pages it touches from the changed files, routes and the links in its description, and open each with the preview tools. For each page, take one screenshot at the default desktop size and one with the iphone-12-pro preset (preview_resize, mode preset), using preview_snapshot with save=true. Put them under a "Screenshots" heading in your summary as ![page, desktop](screenshotPath). Skip this if the request changes no page, and say why.`;
+
 export const REVIEW_PROMPT_PLACEHOLDERS = [
   "mr_url",
   "mr_title",

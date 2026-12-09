@@ -8,7 +8,11 @@ import { useProjects } from "../../state/entities";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { Button } from "../ui/button";
 import type { KanbanReviewEntry } from "./kanbanReviewRequests";
-import { DEFAULT_REVIEW_PROMPT_TEMPLATE, fillReviewPrompt } from "./kanbanReviewPrompt";
+import {
+  DEFAULT_REVIEW_PROMPT_TEMPLATE,
+  fillReviewPrompt,
+  REVIEW_SCREENSHOTS_INSTRUCTION,
+} from "./kanbanReviewPrompt";
 import { type KanbanCardKey, useKanbanStore } from "./kanbanStore";
 
 /** A colleague's open request awaiting the user's review, before any thread works on it. */
@@ -21,6 +25,7 @@ export function KanbanReviewCard(props: {
   const gt = useGT();
   const archiveCard = useKanbanStore((state) => state.archiveCard);
   const promptTemplate = useKanbanStore((state) => state.reviewPromptTemplate);
+  const screenshots = useKanbanStore((state) => state.reviewScreenshots);
   const projects = useProjects();
   const project =
     projects.find(
@@ -33,7 +38,10 @@ export function KanbanReviewCard(props: {
   const startReview = () => {
     setStarting(true);
     void handleNewThread(scopeProjectRef(entry.environmentId, entry.projectId), {
-      prompt: fillReviewPrompt(promptTemplate ?? DEFAULT_REVIEW_PROMPT_TEMPLATE, entry),
+      prompt: [
+        fillReviewPrompt(promptTemplate ?? DEFAULT_REVIEW_PROMPT_TEMPLATE, entry),
+        ...(screenshots ? [REVIEW_SCREENSHOTS_INSTRUCTION] : []),
+      ].join("\n\n"),
       envMode: "worktree",
       branch: entry.headBranch,
       worktreePath: null,
