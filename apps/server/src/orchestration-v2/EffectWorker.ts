@@ -831,9 +831,12 @@ export class OrchestrationEffectWorkerV2 extends Context.Service<
   OrchestrationEffectWorkerV2Shape
 >()("t3/orchestration-v2/EffectWorker/OrchestrationEffectWorkerV2") {}
 
+const DEFAULT_SETTLEMENT_RETRY_ATTEMPTS = 3;
+
 export interface OrchestrationEffectWorkerOptions {
   readonly workerId?: string;
   readonly maxAttempts?: number;
+  readonly maxSettlementAttempts?: number;
 }
 
 export const layerWithOptions = (
@@ -850,6 +853,12 @@ export const layerWithOptions = (
       const executor = yield* OrchestrationEffectExecutorV2;
       const workerId = options.workerId ?? `orchestration-v2:${process.pid}`;
       const maxAttempts = Math.max(1, options.maxAttempts ?? 5);
+      // Bound extra settlement retries for effects that own a starting run so
+      // persistent settlement failures cannot deadlock the thread's outbox queue.
+      const maxSettlementAttempts = Math.max(
+        maxAttempts,
+        options.maxSettlementAttempts ?? maxAttempts + DEFAULT_SETTLEMENT_RETRY_ATTEMPTS,
+      );
       const wasCancelled = (effectId: string) =>
         outbox.get(effectId).pipe(
           Effect.map(
@@ -1011,19 +1020,29 @@ export const layerWithOptions = (
 
           const error = Cause.pretty(exit.cause);
           const nonRetryable = isNonRetryableProviderTurnControlFailure(effect.request.type, error);
+          const settlementExhausted =
+            !nonRetryable &&
+            ownsStartingRun(effect.request) &&
+            !cannotSettleRun(exit.cause) &&
+            effect.attemptCount >= maxSettlementAttempts;
+          const shouldFail =
+            effect.attemptCount >= maxAttempts &&
+            (!ownsStartingRun(effect.request) ||
+              cannotSettleRun(exit.cause) ||
+              effect.attemptCount >= maxSettlementAttempts);
           yield* Effect.logWarning("Orchestration effect execution failed", {
             effectId: effect.id,
             effectType: effect.request.type,
             attemptCount: effect.attemptCount,
             nonRetryable,
+            ...(settlementExhausted ? { settlementExhausted: true } : {}),
             error,
           });
           const updated = nonRetryable
             ? yield* outbox
                 .succeed({ effectId: effect.id, workerId })
                 .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
-            : effect.attemptCount >= maxAttempts &&
-                (!ownsStartingRun(effect.request) || cannotSettleRun(exit.cause))
+            : shouldFail
               ? yield* outbox
                   .fail({ effectId: effect.id, workerId, error })
                   .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))

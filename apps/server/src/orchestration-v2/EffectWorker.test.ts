@@ -42,6 +42,7 @@ import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
 const threadId = ThreadId.make("thread:effect-worker-restart");
@@ -91,6 +92,9 @@ function layerExecutorFor(input: {
   readonly threads?: Partial<ThreadManagementService.ThreadManagementService["Service"]>;
   readonly continueAfterRestart?: boolean;
   readonly interrupt?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["interrupt"];
+  readonly applyThreadTitle?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["applyThreadTitle"];
+  readonly start?: ProviderTurnStartService.ProviderTurnStartServiceV2Shape["start"];
+  readonly failStartingRun?: ProviderTurnStartService.ProviderTurnStartServiceV2Shape["failStartingRun"];
   readonly rollback?: CheckpointRollbackService.CheckpointRollbackServiceV2Shape["execute"];
   readonly respond?: RuntimeRequestService.RuntimeRequestServiceV2["Service"]["respond"];
 }) {
@@ -102,7 +106,7 @@ function layerExecutorFor(input: {
         interrupt: input.interrupt ?? (() => Effect.void),
         steer: () => Effect.void,
         applyModelSelection: () => Effect.void,
-        applyThreadTitle: () => Effect.void,
+        applyThreadTitle: input.applyThreadTitle ?? (() => Effect.void),
         interruptAndAwaitTerminal: (request) =>
           record(
             request.replacementProviderSessionId === undefined
@@ -132,20 +136,22 @@ function layerExecutorFor(input: {
     Layer.succeed(
       ProviderTurnStartService.ProviderTurnStartServiceV2,
       ProviderTurnStartService.ProviderTurnStartServiceV2.of({
-        failStartingRun: () => Effect.void,
-        start: () =>
-          Effect.gen(function* () {
-            yield* record("start");
-            if (
-              input.failFirstStart !== undefined &&
-              (yield* Ref.getAndSet(input.failFirstStart, false))
-            ) {
-              return yield* new ProviderTurnStartService.ProviderTurnStartError({
-                runId,
-                cause: "simulated first start failure",
-              });
-            }
-          }),
+        failStartingRun: input.failStartingRun ?? (() => Effect.void),
+        start:
+          input.start ??
+          (() =>
+            Effect.gen(function* () {
+              yield* record("start");
+              if (
+                input.failFirstStart !== undefined &&
+                (yield* Ref.getAndSet(input.failFirstStart, false))
+              ) {
+                return yield* new ProviderTurnStartService.ProviderTurnStartError({
+                  runId,
+                  cause: "simulated first start failure",
+                });
+              }
+            })),
       }),
     ),
     Layer.succeed(
@@ -670,5 +676,176 @@ it.effect.each([3, 4])(
         yield* Ref.get(events),
         processLossCount > 3 ? ["recover-child"] : ["dispatch", "recover-child"],
       );
+    }),
+);
+
+it.effect(
+  "fails an effect owning a starting run at the settlement cap and unblocks the thread outbox",
+  () =>
+    Effect.gen(function* () {
+      const rootNodeId = NodeId.make("node:settlement-deadlock");
+      const startEffectId = "effect:settlement-deadlock:start";
+      const followUpEffectId = "effect:settlement-deadlock:follow-up";
+      const events = yield* Ref.make<ReadonlyArray<string>>([]);
+      const settlementAttempts = yield* Ref.make(0);
+
+      const executorLayer = layerExecutorFor({
+        events,
+        start: () =>
+          Ref.update(events, (entries) => [...entries, "start"]).pipe(
+            Effect.andThen(
+              new ProviderTurnStartService.ProviderTurnStartError({
+                runId,
+                attemptId,
+                rootNodeId,
+                cause: "simulated start failure",
+              }),
+            ),
+          ),
+        failStartingRun: () =>
+          Ref.update(settlementAttempts, (count) => count + 1).pipe(
+            Effect.andThen(
+              new ProviderTurnStartService.ProviderTurnStartError({
+                runId,
+                cause: "simulated persistent settlement failure",
+              }),
+            ),
+          ),
+        applyThreadTitle: () => Ref.update(events, (entries) => [...entries, "follow-up"]),
+      });
+      const outboxLayer = EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory));
+      const workerLayer = EffectWorker.layerWithOptions({
+        workerId: "worker-settlement-cap",
+        maxAttempts: 2,
+      }).pipe(Layer.provideMerge(Layer.merge(outboxLayer, executorLayer)));
+
+      yield* Effect.gen(function* () {
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        yield* outbox.enqueue([
+          {
+            id: startEffectId,
+            commandId: CommandId.make("command:settlement-deadlock:start"),
+            threadId,
+            request: { type: "provider-turn.start", runId },
+          },
+          {
+            id: followUpEffectId,
+            commandId: CommandId.make("command:settlement-deadlock:follow-up"),
+            threadId,
+            request: { type: "provider-session.apply-thread-title", title: "Unblocked" },
+          },
+        ]);
+
+        // maxAttempts = 2 -> default maxSettlementAttempts = 2 + 3 = 5.
+        // Attempts 1..4 retry while keeping the follow-up blocked.
+        for (const expectedAttempt of [1, 2, 3, 4]) {
+          assert.equal(yield* worker.drain(), 1);
+          const startRow = Option.getOrThrow(yield* outbox.get(startEffectId));
+          const followUpRow = Option.getOrThrow(yield* outbox.get(followUpEffectId));
+          assert.equal(startRow.status, "pending");
+          assert.equal(startRow.attemptCount, expectedAttempt);
+          assert.equal(followUpRow.status, "pending");
+          assert.equal(followUpRow.attemptCount, 0);
+          yield* TestClock.adjust(Duration.seconds(30));
+        }
+
+        // Attempt 5 hits the settlement cap, fails the stuck start effect, and lets the follow-up run.
+        assert.equal(yield* worker.drain(), 2);
+        const failedStart = Option.getOrThrow(yield* outbox.get(startEffectId));
+        const completedFollowUp = Option.getOrThrow(yield* outbox.get(followUpEffectId));
+        assert.equal(failedStart.status, "failed");
+        assert.equal(failedStart.attemptCount, 5);
+        assert.include(failedStart.lastError ?? "", "simulated persistent settlement failure");
+        assert.equal(completedFollowUp.status, "succeeded");
+        assert.equal(completedFollowUp.attemptCount, 1);
+
+        // No further retries occur after terminalization.
+        yield* TestClock.adjust(Duration.minutes(1));
+        assert.equal(yield* worker.drain(), 0);
+      }).pipe(Effect.provide(workerLayer));
+
+      // Attempt 1 had willRetry=true; attempts 2..5 each attempted settlement.
+      assert.equal(yield* Ref.get(settlementAttempts), 4);
+      assert.deepEqual(yield* Ref.get(events), [
+        "start",
+        "start",
+        "start",
+        "start",
+        "start",
+        "follow-up",
+      ]);
+    }),
+);
+
+it.effect(
+  "still retries and succeeds when starting-run settlement recovers within the settlement cap",
+  () =>
+    Effect.gen(function* () {
+      const rootNodeId = NodeId.make("node:settlement-recovers");
+      const startEffectId = "effect:settlement-recovers:start";
+      const events = yield* Ref.make<ReadonlyArray<string>>([]);
+      const settlementAttempts = yield* Ref.make(0);
+
+      const executorLayer = layerExecutorFor({
+        events,
+        start: () =>
+          Effect.fail(
+            new ProviderTurnStartService.ProviderTurnStartError({
+              runId,
+              attemptId,
+              rootNodeId,
+              cause: "simulated start failure",
+            }),
+          ),
+        failStartingRun: () =>
+          Effect.gen(function* () {
+            const attempt = yield* Ref.updateAndGet(settlementAttempts, (count) => count + 1);
+            if (attempt === 1) {
+              return yield* new ProviderTurnStartService.ProviderTurnStartError({
+                runId,
+                cause: "simulated transient settlement failure",
+              });
+            }
+          }),
+      });
+      const outboxLayer = EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory));
+      const workerLayer = EffectWorker.layerWithOptions({
+        workerId: "worker-settlement-recovers",
+        maxAttempts: 2,
+      }).pipe(Layer.provideMerge(Layer.merge(outboxLayer, executorLayer)));
+
+      yield* Effect.gen(function* () {
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        yield* outbox.enqueue([
+          {
+            id: startEffectId,
+            commandId: CommandId.make("command:settlement-recovers:start"),
+            threadId,
+            request: { type: "provider-turn.start", runId },
+          },
+        ]);
+
+        // Attempt 1: normal retry (willRetry=true).
+        assert.equal(yield* worker.drain(), 1);
+        assert.equal(Option.getOrThrow(yield* outbox.get(startEffectId)).status, "pending");
+        yield* TestClock.adjust(Duration.seconds(30));
+
+        // Attempt 2: settlement fails transiently -> retries within cap.
+        assert.equal(yield* worker.drain(), 1);
+        const retrying = Option.getOrThrow(yield* outbox.get(startEffectId));
+        assert.equal(retrying.status, "pending");
+        assert.equal(retrying.attemptCount, 2);
+        yield* TestClock.adjust(Duration.seconds(30));
+
+        // Attempt 3: settlement succeeds -> outbox row settles as succeeded.
+        assert.equal(yield* worker.drain(), 1);
+        const settled = Option.getOrThrow(yield* outbox.get(startEffectId));
+        assert.equal(settled.status, "succeeded");
+        assert.equal(settled.attemptCount, 3);
+      }).pipe(Effect.provide(workerLayer));
+
+      assert.equal(yield* Ref.get(settlementAttempts), 2);
     }),
 );
