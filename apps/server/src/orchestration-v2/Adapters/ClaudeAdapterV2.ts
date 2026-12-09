@@ -2703,16 +2703,32 @@ function makeDeleteGuardHook(
   platform: NodeJS.Platform,
   filesTrashAvailable: boolean,
 ): HookCallback {
-  const realPath =
-    platform === HostProcess.Platform.defaultValue()
-      ? (candidate: string): string | undefined => {
-          try {
-            return NodeFS.realpathSync.native(candidate);
-          } catch {
-            return undefined;
-          }
+  const onHost = platform === HostProcess.Platform.defaultValue();
+  const realPath = onHost
+    ? (candidate: string): string | undefined => {
+        try {
+          return NodeFS.realpathSync.native(candidate);
+        } catch {
+          return undefined;
         }
-      : undefined;
+      }
+    : undefined;
+  // Only consulted for `git clean` / `git rm`, so the synchronous spawn stays off the hot path.
+  const gitWorkTree = onHost
+    ? (cwd: string): string | undefined => {
+        try {
+          return NodeChildProcess.execFileSync("git", ["rev-parse", "--show-toplevel"], {
+            cwd,
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "ignore"],
+            timeout: 5_000,
+            windowsHide: true,
+          }).trim();
+        } catch {
+          return undefined;
+        }
+      }
+    : undefined;
   return (hookInput) => {
     if (hookInput.hook_event_name !== "PreToolUse") return Promise.resolve({});
     const command =
@@ -2730,7 +2746,10 @@ function makeDeleteGuardHook(
       hookCwd: hookInput.cwd,
       roots,
       platform,
+      // Claude's Bash tool runs Git Bash on Windows; only its PowerShell tool parses PowerShell.
+      shell: hookInput.tool_name === "PowerShell" ? "powershell" : "posix",
       ...(realPath === undefined ? {} : { realPath }),
+      ...(gitWorkTree === undefined ? {} : { gitWorkTree }),
     });
     if (verdict.kind !== "deny") return Promise.resolve({});
     return Promise.resolve({
