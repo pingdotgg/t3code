@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- Start an isolated server and exercise browser fetch inside Playwright.
+// @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- Start an isolated server and exercise its HTTP endpoints.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
@@ -9,6 +9,8 @@ import * as NodeReadline from "node:readline";
 import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";
 
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
@@ -20,12 +22,18 @@ import {
   type RefreshPluginManifest,
   type ServerSettings,
 } from "@t3tools/contracts";
+import { responsePayloads } from "@t3tools/shared/mcpResponsePayloads";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import { chromium } from "playwright-core";
 import * as Option from "effect/Option";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { expect } from "vite-plus/test";
 
+import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
+import * as ServerConfig from "../../config.ts";
 import { PLUGIN_FIXTURES } from "../fixtures/index.ts";
 import {
   pluginConfigPath,
@@ -75,12 +83,21 @@ export async function withHost(
     readonly post: (path: string, body?: unknown) => Promise<Response>;
     readonly origin: string;
     readonly restart: () => Promise<void>;
+    readonly cli: (...args: string[]) => Promise<string>;
+    readonly home: string;
+    readonly outsideMcpAuthorization: () => Promise<string>;
   }) => Promise<void>,
   {
     browserOrigin,
     settings,
     replayAgent,
-  }: { browserOrigin?: string; settings?: Partial<ServerSettings>; replayAgent?: URL } = {},
+    captureReplayMcp,
+  }: {
+    browserOrigin?: string;
+    settings?: Partial<ServerSettings>;
+    replayAgent?: URL;
+    captureReplayMcp?: true;
+  } = {},
 ) {
   const home = await NodeFSP.realpath(
     await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "refresh-plugin-host-")),
@@ -167,31 +184,48 @@ export async function withHost(
 
     const port = await localPort();
     const origin = `http://127.0.0.1:${port}`;
-    const settingsPath = NodePath.join(stateDir, "settings.json");
+    let providerInstances = settings?.providerInstances;
+    if (captureReplayMcp) {
+      const [capture, replay] = [
+        new URL("../fixtures/m1c-plugin/captureReplayMcp.mjs", import.meta.url),
+        new URL("../../../scripts/dev-replay-agent.ts", import.meta.url),
+      ].map((url) => NodeURL.fileURLToPath(url));
+      providerInstances = {
+        ...providerInstances,
+        fixtureReplay: {
+          displayName: "Replay (fixture)",
+          driver: "acpRegistry",
+          config: {
+            source: "local",
+            commandPath: process.execPath,
+            commandArgs: ["--import", capture, replay],
+            customModels: ["multi-turn"],
+          },
+        },
+      };
+    }
     if (replayAgent !== undefined) {
       // The ACP registry's GLM flavor records the replay's per-turn prompt counters.
       const commandPath = NodePath.join(home, `glm${NodePath.extname(process.execPath)}`);
       await NodeFSP.symlink(process.execPath, commandPath, "file");
-      await NodeFSP.writeFile(
-        settingsPath,
-        JSON.stringify({
-          ...settings,
-          providerInstances: {
-            ...settings?.providerInstances,
-            pluginReplay: {
-              driver: "acpRegistry",
-              displayName: "Replay (dev)",
-              config: {
-                source: "local",
-                commandPath,
-                commandArgs: [NodeURL.fileURLToPath(replayAgent), origin, testToken],
-              },
-            },
+      providerInstances = {
+        ...providerInstances,
+        pluginReplay: {
+          driver: "acpRegistry",
+          displayName: "Replay (dev)",
+          config: {
+            source: "local",
+            commandPath,
+            commandArgs: [NodeURL.fileURLToPath(replayAgent), origin, testToken],
           },
-        }),
+        },
+      };
+    }
+    if (settings !== undefined || providerInstances !== undefined) {
+      await NodeFSP.writeFile(
+        NodePath.join(stateDir, "settings.json"),
+        JSON.stringify({ ...settings, providerInstances }),
       );
-    } else if (settings !== undefined) {
-      await NodeFSP.writeFile(settingsPath, JSON.stringify(settings));
     }
     const start = async () => {
       const child = NodeChildProcess.spawn(
@@ -292,6 +326,34 @@ export async function withHost(
       await check({
         stateDir,
         origin,
+        home,
+        outsideMcpAuthorization: () =>
+          Effect.runPromise(
+            Effect.gen(function* () {
+              const auth = yield* EnvironmentAuth.EnvironmentAuth;
+              const session = yield* auth.issueMcpClientSession({
+                label: "Plugin host fixture",
+                access: "read-only",
+                peerLink: false,
+                client: { deviceType: "bot" },
+              });
+              return `Bearer ${session.token}`;
+            }).pipe(
+              Effect.provide(
+                EnvironmentAuth.layerRuntime.pipe(
+                  Layer.provide(ServerConfig.layerTest(home, baseDir)),
+                  Layer.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+                ),
+              ),
+            ),
+          ),
+        cli: async (...args) => {
+          const { stdout } = await run(process.execPath, [bin, ...args, "--base-dir", baseDir], {
+            cwd: home,
+            env: { PATH: NodePath.dirname(process.execPath), HOME: home, USERPROFILE: home },
+          });
+          return stdout;
+        },
         get: (path, authenticated) => request("GET", path, authenticated),
         post: (path, body) => request("POST", path, true, body),
         restart: async () => {
@@ -305,6 +367,42 @@ export async function withHost(
   } finally {
     await NodeFSP.rm(home, { recursive: true, force: true });
   }
+}
+
+export async function mcpClient(endpoint: string, authorization: string, mode?: "deferred-proxy") {
+  const headers = new Headers({
+    authorization,
+    accept: "application/json, text/event-stream",
+    "content-type": "application/json",
+    ...(mode === undefined ? {} : { "t3-tool-exposure": mode }),
+  });
+  let nextId = 0;
+  const request = async (method: string, params: unknown = {}, notification = false) => {
+    const id = ++nextId;
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ jsonrpc: "2.0", ...(notification ? {} : { id }), method, params }),
+      signal: AbortSignal.timeout(5_000),
+    });
+    expect(response.status).toBe(notification ? 202 : 200);
+    const session = response.headers.get("mcp-session-id");
+    if (session !== null) headers.set("mcp-session-id", session);
+    const messages = await Effect.runPromise(
+      Stream.runCollect(responsePayloads(response, (cause) => new Cause.UnknownError(cause))),
+    );
+    return messages.find((message) => (message as { id?: number }).id === id) as {
+      result?: { tools?: ReadonlyArray<{ name: string }> };
+    };
+  };
+  await request("initialize", {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "plugin-host-test", version: "1" },
+  });
+  headers.set("mcp-protocol-version", "2025-06-18");
+  await request("notifications/initialized", {}, true);
+  return request;
 }
 
 export const verifyPluginIsolation = () =>

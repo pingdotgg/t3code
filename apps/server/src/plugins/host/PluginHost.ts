@@ -301,7 +301,10 @@ const make = Effect.fn("PluginHost.make")(function* (
         generate: (input) => runPromise(textGeneration.generate(pluginId, input)),
       },
       tools: {
-        register: (tool) => runSync(tools.register(pluginId, tool)),
+        register: (tool) => {
+          if (pluginScope.state._tag === "Closed") throw new Error("Plugin is inactive.");
+          return runSync(tools.register(pluginId, tool));
+        },
       },
     };
     const ctx: PluginServerContext = {
@@ -670,9 +673,10 @@ const make = Effect.fn("PluginHost.make")(function* (
   });
 });
 
-const layerOfflineCapabilities = Layer.merge(
+const layerOfflineCapabilities = Layer.mergeAll(
   PluginThreads.layerOffline,
   PluginTextGeneration.layerOffline,
+  PluginTools.layer,
 );
 
 export const layer = Layer.effect(
@@ -682,14 +686,16 @@ export const layer = Layer.effect(
     const version = yield* HostVersion.RefreshHostVersion;
     return yield* make(config.stateDir, version.version, true);
   }),
-).pipe(Layer.provide(PluginTools.layer));
+);
 
 export const layerOffline = layer.pipe(Layer.provide(layerOfflineCapabilities));
 
-export const setPluginEnabledOffline = Effect.fn("PluginHost.setEnabledOffline")(
-  function* (stateDir: string, hostVersion: string, pluginId: string, enabled: boolean) {
-    const host = yield* make(stateDir, hostVersion);
-    return yield* host.setEnabled(pluginId, enabled);
-  },
-  Effect.provide(Layer.merge(PluginTools.layer, layerOfflineCapabilities)),
-);
+export const setPluginEnabledOffline = Effect.fn("PluginHost.setEnabledOffline")(function* (
+  stateDir: string,
+  hostVersion: string,
+  pluginId: string,
+  enabled: boolean,
+) {
+  const host = yield* make(stateDir, hostVersion);
+  return yield* host.setEnabled(pluginId, enabled);
+}, Effect.provide(layerOfflineCapabilities));

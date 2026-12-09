@@ -70,7 +70,20 @@ For structured results, use `ctx.threads` with an `outputSchema`.
 
 ## `ctx.tools`
 
-This section will document how plugins register tools on the built-in MCP endpoint.
+Use `ctx.tools.register({ name, description, inputSchema, handler })` during activation or while
+the plugin is active. The name must use lowercase ASCII letters, digits, and underscores. The
+input schema is a JSON Schema object. The handler receives the arguments and `{ threadId }`,
+and returns text or `{ json: value }` for JSON output.
+
+Registration returns `{ exposedName, dispose }`. The MCP name is `plugin_<normalized_id>_<name>`.
+Normalization lowercases the plugin ID and replaces punctuation with underscores. Registration throws
+if a built-in tool or another registration already uses the name. Call `dispose()` to withdraw the
+tool. The host also withdraws a plugin's tools when it deactivates or reactivates the plugin.
+
+Tools are available through the built-in MCP endpoint to Refresh agent sessions. Provider clients
+that reload on `notifications/tools/list_changed` see updates immediately. Clients that freeze the
+tool list for a turn can discover and invoke active tools with `tool_search` and `tool_call` when
+those entry points are available. Other clients see updates when their next session starts.
 
 ## `openThread`
 

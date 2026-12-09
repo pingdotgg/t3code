@@ -141,6 +141,7 @@ import * as PluginHost from "./plugins/host/PluginHost.ts";
 import * as PluginHttp from "./plugins/routes/http.ts";
 import * as PluginTextGeneration from "./plugins/textGeneration/PluginTextGeneration.ts";
 import * as PluginThreads from "./plugins/threads/PluginThreads.ts";
+import * as PluginTools from "./plugins/tools/PluginTools.ts";
 import * as RefreshHostVersion from "./plugins/hostVersion.ts";
 import * as ServerOwnership from "./serverOwnership.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
@@ -1401,6 +1402,7 @@ const layerMakeServer = Layer.unwrap(
     return layerServerApplication.pipe(
       Layer.provide(CloudLink.layer.pipe(Layer.provideMerge(ConnectReachability.layer))),
       Layer.provideMerge(layerRuntimeServices),
+      Layer.provide(PluginTools.layer),
       // One gateway for the sessions that route through it and the /mcp/up route that serves them.
       Layer.provideMerge(
         McpGateway.layer.pipe(

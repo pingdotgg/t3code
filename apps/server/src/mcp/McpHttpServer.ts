@@ -1683,7 +1683,60 @@ export const layerTools = Layer.mergeAll(
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
-).pipe(Layer.provideMerge(PluginTools.layer));
+);
+
+const pluginToolDescriptors = (plugins: PluginTools.PluginTools["Service"]) =>
+  Array.from(Ref.getUnsafe(plugins.registry), ([name, { tool }]) => ({
+    name,
+    description: tool.description,
+    inputSchema: tool.inputSchema,
+  }));
+
+const pluginToolCaller = Effect.map(
+  McpInvocationContext.McpInvocationContext,
+  ({ client, thread }) => (client === undefined ? thread : undefined),
+);
+
+const layerPluginTools = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const plugins = yield* PluginTools.PluginTools;
+    yield* plugins.connectMcp({
+      isBuiltIn: (name) => server.tools.some(({ tool }) => tool.name === name),
+      listChanged: server.notifications["notifications/tools/list_changed"]({}),
+    });
+    yield* McpServer.registerToolSource({
+      owns: (name) => name.startsWith("plugin_"),
+      list: Effect.map(pluginToolCaller, (thread) =>
+        thread === undefined
+          ? []
+          : pluginToolDescriptors(plugins).map((tool) => new McpSchema.Tool(tool)),
+      ),
+      call: Effect.fn("McpHttpServer.callPluginTool")(function* (name, args) {
+        const thread = yield* pluginToolCaller;
+        if (thread === undefined) return yield* new Cause.NoSuchElementError();
+        const entry = (yield* Ref.get(plugins.registry)).get(name);
+        if (entry === undefined) {
+          return new McpSchema.CallToolResult({
+            isError: true,
+            content: [{ type: "text", text: `Tool unavailable: ${name}` }],
+          });
+        }
+        const result = yield* Effect.promise(() =>
+          entry.tool.handler(args, { threadId: thread.threadId }),
+        );
+        return new McpSchema.CallToolResult({
+          content: [
+            {
+              type: "text",
+              text: typeof result === "string" ? result : encodeJsonText(result.json),
+            },
+          ],
+        });
+      }),
+    });
+  }),
+).pipe(Layer.provide(McpServer.McpServer.layer));
 
 const enabledWhenFallbackClient = {
   protocolVersion: "2025-06-18",
@@ -1709,14 +1762,17 @@ const layerToolExposure = Layer.effect(
   McpToolExposure.McpToolExposure,
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
+    const plugins = yield* Effect.serviceOption(PluginTools.PluginTools);
     return McpToolExposure.make(
-      () =>
-        server.tools.map(({ tool, annotations }) => ({
+      () => [
+        ...server.tools.map(({ tool, annotations }) => ({
           name: tool.name,
           description: tool.description ?? "",
           inputSchema: tool.inputSchema,
           isEnabled: () => isToolRegistrationEnabled(annotations),
         })),
+        ...Option.match(plugins, { onNone: () => [], onSome: pluginToolDescriptors }),
+      ],
       () => server.notifications["notifications/tools/list_changed"]({}),
     );
   }),
@@ -1950,7 +2006,7 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 );
 
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents).pipe(
+  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents, layerPluginTools).pipe(
     Layer.provide(ToolFailures.layer),
   ),
 );

@@ -1,16 +1,19 @@
-// @effect-diagnostics nodeBuiltinImport:off -- S8 hosts a loopback model endpoint.
+// @effect-diagnostics nodeBuiltinImport:off -- Host the S8 model endpoint and read the S9 Replay connection details.
+import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
+import * as NodePath from "node:path";
 import {
   OrchestrationV2ShellHttpSnapshot,
   OrchestrationV2ThreadDetailSnapshot,
   pluginConfigEndpointPath,
+  pluginHostActionPath,
   ProviderInstanceId,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import { openPluginThread } from "../../../../web/src/plugins/openThread.ts";
 import { PLUGIN_FIXTURES } from "../fixtures/index.ts";
-import { withHost } from "../host/host.testkit.ts";
+import { mcpClient, withHost } from "../host/host.testkit.ts";
 import { validateManifest } from "../host/manifest.ts";
 
 const fixture = { directory: PLUGIN_FIXTURES.m1c, id: "fixture.m1c" };
@@ -26,6 +29,16 @@ const decodeSnapshot = Schema.decodeUnknownSync(
 const decodeShellSnapshot = Schema.decodeUnknownSync(
   Schema.toCodecJson(OrchestrationV2ShellHttpSnapshot),
 );
+
+const toolDefinition = {
+  name: "add_entry",
+  description: "Adds an amount",
+  inputSchema: {
+    type: "object",
+    properties: { amount: { type: "number" } },
+    required: ["amount"],
+  },
+};
 
 describe("M1c scenarios index", () => {
   it("exposes the capability facades during activation and passes exact route matches", () =>
@@ -45,7 +58,7 @@ describe("M1c scenarios index", () => {
           result: {
             threads: { error: "ctx.threads.send: 未实现" },
             textGeneration: "function",
-            tools: { error: "ctx.tools.register: 未实现" },
+            tools: { result: { exposedName: "plugin_fixture_m1c_echo" } },
           },
         });
         expect(await (await get(route("match"))).json()).toEqual({
@@ -296,21 +309,113 @@ describe("M1c scenarios index", () => {
     );
   });
 
-  it.fails("S9: tool registration returns a plugin-namespaced name", () =>
-    withHost("0.1.0", [fixture], async ({ post }) => {
-      const response = await post(route("register"), {
-        name: "add_entry",
-        description: "Adds an amount",
-        inputSchema: {
-          type: "object",
-          properties: { amount: { type: "number" } },
-          required: ["amount"],
-        },
-      });
-      expect(await response.json()).toMatchObject({
-        result: { exposedName: "plugin_fixture_m1c_add_entry" },
-      });
-    }));
+  it("S9: lists and calls plugin tools until disposal or disablement", () => {
+    const name = "plugin_fixture_m1c_add_entry";
+    const other = { ...fixture, id: "fixture-m1c" };
+    return withHost(
+      "0.1.0",
+      [fixture, other],
+      async ({ post, cli, home, outsideMcpAuthorization }) => {
+        const register = (path = route("register"), definition = toolDefinition) =>
+          post(path, definition).then((response) => response.json());
+        expect(await register()).toEqual({ result: { exposedName: name } });
+
+        expect(
+          (
+            await post("/api/projects/mutate", {
+              type: "project.create",
+              commandId: "mcp-fixture-project-create",
+              projectId: "mcp-fixture-project",
+              title: "MCP fixture project",
+              workspaceRoot: home,
+            })
+          ).status,
+        ).toBe(200);
+        const { threadId } = JSON.parse(
+          await cli(
+            "thread",
+            "start",
+            "mcp-fixture-project",
+            "Test plugin tools",
+            "--provider",
+            "fixtureReplay",
+            "--model",
+            "multi-turn",
+            "--wait",
+            "--json",
+          ),
+        );
+        const { endpoint, authorization } = JSON.parse(
+          await NodeFSP.readFile(NodePath.join(home, "replay-mcp.json"), "utf8"),
+        );
+        const rpc = await mcpClient(endpoint, authorization);
+        const list = async () => (await rpc("tools/list")).result!.tools!;
+        const args = { amount: 3 };
+        const call = () => rpc("tools/call", { name, arguments: args });
+        const expected = {
+          result: {
+            content: [{ type: "text", text: JSON.stringify({ args, call: { threadId } }) }],
+          },
+        };
+        expect((await list()).filter((tool) => tool.name === name)).toEqual([
+          expect.objectContaining({ name, inputSchema: toolDefinition.inputSchema }),
+        ]);
+        expect(await call()).toMatchObject(expected);
+
+        const outside = await mcpClient(endpoint, await outsideMcpAuthorization());
+        expect(
+          (await outside("tools/list")).result!.tools!.some((tool) => tool.name === name),
+        ).toBe(false);
+        expect(await outside("tools/call", { name, arguments: args })).toMatchObject({
+          error: { message: `Tool '${name}' not found` },
+        });
+
+        const proxy = await mcpClient(endpoint, authorization, "deferred-proxy");
+        expect(
+          await proxy("tools/call", { name: "tool_search", arguments: { query: name } }),
+        ).toMatchObject({
+          result: {
+            structuredContent: { tools: [{ name, inputSchema: toolDefinition.inputSchema }] },
+          },
+        });
+        expect(
+          await proxy("tools/call", { name: "tool_call", arguments: { name, arguments: args } }),
+        ).toMatchObject(expected);
+
+        const competingRoute = `/api/plugins/${other.id}/register`;
+        expect(await register(competingRoute)).toEqual({
+          error: `MCP tool name already registered: ${name}`,
+        });
+        expect(
+          await register(competingRoute, { ...toolDefinition, name: "orchestrator_capabilities" }),
+        ).toEqual({
+          error: "MCP tool name already registered: orchestrator_capabilities",
+        });
+        expect(await call()).toMatchObject(expected);
+
+        const unavailable = {
+          result: { isError: true, content: [{ type: "text", text: `Tool unavailable: ${name}` }] },
+        };
+        expect(await (await post(route("dispose-tool"), { name })).json()).toEqual({
+          result: true,
+        });
+        expect((await list()).some((tool) => tool.name === name)).toBe(false);
+        expect(await call()).toMatchObject(unavailable);
+
+        const description = "Adds an amount after re-registration";
+        expect(await register(route("register"), { ...toolDefinition, description })).toEqual({
+          result: { exposedName: name },
+        });
+        expect((await list()).filter((tool) => tool.name === name)).toEqual([
+          expect.objectContaining({ name, description }),
+        ]);
+        expect((await post(pluginHostActionPath(fixture.id, "disable"))).status).toBe(204);
+        expect((await list()).some((tool) => tool.name === name)).toBe(false);
+        expect(await call()).toMatchObject(unavailable);
+      },
+      { captureReplayMcp: true },
+    );
+  });
 
   it.fails("S10: openThread resolves true for a known thread", async () => {
     await expect(openPluginThread("fixture-thread")).resolves.toBe(true);
