@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { foldSearchText } from "@t3tools/shared/path";
@@ -95,8 +95,12 @@ export function MissingWorkspaceWarning({
 export function ThreadWorkspaceDialogHost() {
   const request = useAtomValue(threadWorkspaceDialogAtom);
   return request === null ? null : (
-    <DialogWindow onWindowClosed={() => closeThreadWorkspaceDialog(request)}>
-      <ThreadWorkspaceDialog key={request.thread.threadId + request.mode} request={request} />
+    // The key is on the window wrapper: a request that replaces another opens in its own window.
+    <DialogWindow
+      key={`${scopedThreadKey(request.thread)}:${request.mode}`}
+      onWindowClosed={() => closeThreadWorkspaceDialog(request)}
+    >
+      <ThreadWorkspaceDialog request={request} />
     </DialogWindow>
   );
 }

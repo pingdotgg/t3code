@@ -699,7 +699,7 @@ export function PullRequestDetailPanel({
       !shortcutsEnabled ||
       backgroundThread ||
       event.defaultPrevented ||
-      isCommandPaletteOpen() ||
+      isCommandPaletteOpen(view) ||
       (event.target instanceof Element && event.target.closest("[data-keybinding-capture]"))
     )
       return;

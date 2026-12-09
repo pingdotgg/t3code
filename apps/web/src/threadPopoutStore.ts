@@ -300,10 +300,10 @@ export async function openThreadPopout(threadRef: ScopedThreadRef): Promise<bool
     child.addEventListener("pagehide", () => closeThreadPopout(threadRef));
     watchMainWindowFocus();
     child.addEventListener("focus", () => useThreadPopoutStore.setState({ workingKey: key }));
-    // A new window opens in front.
+    // A new window opens in front, but the user can leave it while the chat loads.
     useThreadPopoutStore.setState((state) => ({
       popouts: [...state.popouts, popout],
-      workingKey: key,
+      workingKey: child.document.hasFocus() ? key : state.workingKey,
     }));
     pending = null;
     return true;
